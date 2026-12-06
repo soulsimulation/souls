@@ -6432,8 +6432,9 @@ impl Clock {
         self.write_forms(now);
         // 4. What the tick's acts made loose or kept: its timers, in the same tick (F10b, #3476).
         self.set_loose(now);
-        // E14b: a body that left the seat of another thing its form sat it in, by any way but a form, leaves that
-        // form's links too (a listener who rises is no longer in the lecture's audience).
+        // E14b: a body that left the seat or standing place its form put it in, by any act but a form of that same
+        // thing, leaves that form's links too, in this tick (a listener who rises is no longer in the lecture's
+        // audience; a dancer who steps off the floor is no longer a dancer).
         self.untie(now);
         // The bodies as they stand after the tick's steps and starts, for the edit checker (G1d): before the tick's
         // frozen copy (6).

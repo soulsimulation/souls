@@ -1147,6 +1147,12 @@ impl Forms {
         self.runs.get(run)?.runner.at()
     }
 
+    /// The node `body`'s run in progress acts on, while a step of it is in progress ([`Forms::at`]).
+    pub fn at_node(&self, body: Id) -> Option<Id> {
+        let fr = self.runs.get(self.by_body.get(&body)?)?;
+        fr.runner.at().map(|_| fr.node)
+    }
+
     /// Whether `body`'s run is in a hand step (a `move`, `take`, `put` or `hand` step): one a walk of its own Soul does
     /// not end by its claim on the legs, so the world leaves it (intents rule 10, 0.134 I4).
     pub fn in_hand_move(&self, body: Id) -> bool {
