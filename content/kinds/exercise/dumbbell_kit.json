@@ -29,7 +29,7 @@
       ],
       "effects": [
         { "change": "set", "field": "handles", "by": -1, "event": "handle_used" },
-        { "change": "create", "kind": "eden:dumbbell_2kg", "into": "here", "event": "dumbbell_assembled" },
+        { "change": "create", "kind": "eden:dumbbell_2kg", "into": "actor_hand", "event": "dumbbell_assembled" },
         { "change": "set", "field": "made", "by": 1, "event": "made_counted" }
       ]
     },
@@ -50,7 +50,7 @@
       "effects": [
         { "change": "set", "field": "handles", "by": -1, "event": "handle_used" },
         { "change": "set", "field": "plates", "by": -2, "event": "plates_used" },
-        { "change": "create", "kind": "eden:dumbbell_6kg", "into": "here", "event": "dumbbell_assembled" },
+        { "change": "create", "kind": "eden:dumbbell_6kg", "into": "actor_hand", "event": "dumbbell_assembled" },
         { "change": "set", "field": "made", "by": 1, "event": "made_counted" }
       ]
     },
@@ -71,7 +71,7 @@
       "effects": [
         { "change": "set", "field": "handles", "by": -1, "event": "handle_used" },
         { "change": "set", "field": "plates", "by": -4, "event": "plates_used" },
-        { "change": "create", "kind": "eden:dumbbell_10kg", "into": "here", "event": "dumbbell_assembled" },
+        { "change": "create", "kind": "eden:dumbbell_10kg", "into": "actor_hand", "event": "dumbbell_assembled" },
         { "change": "set", "field": "made", "by": 1, "event": "made_counted" }
       ]
     },
