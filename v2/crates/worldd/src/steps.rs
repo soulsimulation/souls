@@ -4022,6 +4022,11 @@ mod leave_tests {
     use sim::walk::town::Town;
 
     #[test]
+    fn stopped_pre_raise_finishes_its_follower_before_retrying_the_lay() {
+        leave_child(LeaveCase::RaiseArrival);
+    }
+
+    #[test]
     fn member_follow_arrival_accepts_the_native_fractional_endpoint() {
         leave_child(LeaveCase::FollowArrival([-453, 190], true));
     }
@@ -4498,6 +4503,7 @@ mod leave_tests {
         PendingLandingDeparture,
         PendingLandingBuild,
         FollowArrival([i64; 2], bool),
+        RaiseArrival,
         PendingLiftDeparture,
         PendingTake(TakeBoundary),
         ParkedNonHolder,
@@ -4519,9 +4525,10 @@ mod leave_tests {
     }
 
     fn leave_child(case: LeaveCase) {
+        let raise_arrival = matches!(case, LeaveCase::RaiseArrival);
         let landing_build = matches!(
             case,
-            LeaveCase::PendingLandingBuild | LeaveCase::FollowArrival(..)
+            LeaveCase::PendingLandingBuild | LeaveCase::FollowArrival(..) | LeaveCase::RaiseArrival
         );
         let carrying = matches!(
             case,
@@ -4543,6 +4550,7 @@ mod leave_tests {
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::PendingLandingBuild
                 | LeaveCase::FollowArrival(..)
+                | LeaveCase::RaiseArrival
                 | LeaveCase::ParkedNonHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
@@ -4588,7 +4596,7 @@ mod leave_tests {
         let body_name = n(
             "test:member_body@12200000000000000000000000000000000000000000000000000000000000000002",
         );
-        let load_name = n(if completion {
+        let load_name = n(if completion || raise_arrival {
             "mars:rack_upright_12ft@12200000000000000000000000000000000000000000000000000000000000000004"
         } else if standing {
             "mars:test_post@12200000000000000000000000000000000000000000000000000000000000000004"
@@ -4671,7 +4679,12 @@ mod leave_tests {
         let load = mint.mint().unwrap();
         let plan = mint.mint().unwrap();
         rules.souls.extend([soul, partner_soul]);
-        let at = Vec3::new(-40_000_000, 0, 30_000_000);
+        // The retained stopped frame approach, translated onto this fixture's open ground.
+        let at = if raise_arrival {
+            Vec3::new(-39_998_256, 0, 29_359_085)
+        } else {
+            Vec3::new(-40_000_000, 0, 30_000_000)
+        };
         let pose = Pose {
             frame: Frame {
                 node: ground,
@@ -4695,11 +4708,15 @@ mod leave_tests {
         } else {
             at
         };
-        let partner_at = Vec3::new(
-            at.x - if completion { 2 * side } else { 2_000_000 },
-            at.y,
-            at.z,
-        );
+        let partner_at = if raise_arrival {
+            Vec3::new(-40_004_588, 0, 33_073_243)
+        } else {
+            Vec3::new(
+                at.x - if completion { 2 * side } else { 2_000_000 },
+                at.y,
+                at.z,
+            )
+        };
         let mut bodies = vec![(body, at)];
         if carrying || completion {
             bodies.push((partner, partner_at));
@@ -4739,11 +4756,26 @@ mod leave_tests {
             c.add(
                 Family {
                     name: n("test:walker"),
-                    resources: vec![Resource {
-                        name: n("test:legs"),
-                        class: Class::Locomotion,
-                        slot: None,
-                    }],
+                    resources: if raise_arrival {
+                        vec![
+                            Resource {
+                                name: n("test:legs"),
+                                class: Class::Locomotion,
+                                slot: None,
+                            },
+                            Resource {
+                                name: n("test:hands"),
+                                class: Class::Manipulator,
+                                slot: None,
+                            },
+                        ]
+                    } else {
+                        vec![Resource {
+                            name: n("test:legs"),
+                            class: Class::Locomotion,
+                            slot: None,
+                        }]
+                    },
                 },
                 town.surfaces[&ground]
                     .place(*id, pose.frame, *at, Quat::IDENTITY)
@@ -4759,7 +4791,11 @@ mod leave_tests {
             roles: vec![Role {
                 name: role.clone(),
                 place: n("souls:here"),
-                claims: vec![Want::All(Class::Locomotion)],
+                claims: vec![Want::All(if raise_arrival {
+                    Class::Manipulator
+                } else {
+                    Class::Locomotion
+                })],
                 mv: None,
                 stands: Vec::new(),
                 within: None,
@@ -4787,7 +4823,9 @@ mod leave_tests {
                         node: plan,
                         kind: plan_name,
                         pose: Pose {
-                            position: if completion {
+                            position: if raise_arrival {
+                                Vec3::new(-39_000_000, 0, 34_052_000)
+                            } else if completion {
                                 Vec3::new(part_at.x + 1_000_000, part_at.y, part_at.z + 1_000_000)
                             } else {
                                 part_at
@@ -5007,6 +5045,7 @@ mod leave_tests {
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::PendingLandingBuild
                     | LeaveCase::FollowArrival(..)
+                    | LeaveCase::RaiseArrival
                     | LeaveCase::ParkedNonHolder
             ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
@@ -5020,6 +5059,11 @@ mod leave_tests {
                 }"#,
                 )
                 .unwrap();
+                let entry = if raise_arrival {
+                    frame_entry.clone()
+                } else {
+                    entry
+                };
                 carry.load = Load::of(&entry).unwrap();
                 e.loads
                     .insert(plain(load_name.as_str()).to_owned(), carry.load);
@@ -5029,7 +5073,12 @@ mod leave_tests {
                 );
             }
             let pending_lift = matches!(case, LeaveCase::PendingLiftDeparture);
-            let (position, orientation) = if pending_lift {
+            let (position, orientation) = if raise_arrival {
+                (
+                    Vec3::new(-1_828_998, 0, 2_841),
+                    Quat::new(537_287_723, -537_287_723, -536_453_777, -536_453_777).unwrap(),
+                )
+            } else if pending_lift {
                 (
                     Vec3::new((at.x + partner_at.x) / 2, 50_000, at.z),
                     Quat::IDENTITY,
@@ -5150,6 +5199,28 @@ mod leave_tests {
             let (point, turn) = Carry::pose_at(at, partner_at, carry.load.carried).unwrap();
             carry.turn_to(&mut tree, 1_000, point, turn).unwrap();
             carry.span = 2_000_000;
+            if raise_arrival {
+                carry.load = carry.load.held_at(position, orientation).unwrap();
+                // Preserve the observed node's actual offset from its carriers, as a native Take does.
+                let node = (
+                    Vec3::new(-39_999_698, 1_050_000, 31_217_959),
+                    Quat::new(759_899_167, 0, 758_600_528, 0).unwrap(),
+                );
+                let [w, x, y, z] = turn.parts();
+                let inverse = Quat::new(w, -x, -y, -z).unwrap();
+                carry.held = Some((
+                    inverse
+                        .rotate(Vec3::new(
+                            node.0.x - point.x,
+                            node.0.y - point.y,
+                            node.0.z - point.z,
+                        ))
+                        .unwrap(),
+                    inverse.then(node.1).unwrap(),
+                ));
+                carry.span = 3_705_246;
+                carry.turn_to(&mut tree, 1_000, node.0, node.1).unwrap();
+            }
             carry.log.parts.clear();
             e.carries.insert(child, carry);
             if matches!(
@@ -5167,6 +5238,7 @@ mod leave_tests {
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::PendingLandingBuild
                     | LeaveCase::FollowArrival(..)
+                    | LeaveCase::RaiseArrival
                     | LeaveCase::ParkedNonHolder
             ) {
                 e.grip(
@@ -5184,7 +5256,11 @@ mod leave_tests {
         if landing_build {
             let stage = include_str!("../../sim/src/structure/fixtures/test_stage.json").replacen(
                 "mars:test_post",
-                "test:member_load",
+                if raise_arrival {
+                    "mars:rack_upright_12ft"
+                } else {
+                    "test:member_load"
+                },
                 1,
             );
             let entries = Arc::new(Json::Obj(vec![
@@ -5196,6 +5272,13 @@ mod leave_tests {
                 ("mars:test_post".into(), replica::rules::json::parse(include_str!("../../sim/src/structure/fixtures/test_post.json")).unwrap()),
                 ("mars:test_rail".into(), replica::rules::json::parse(include_str!("../../sim/src/structure/fixtures/test_rail.json")).unwrap()),
             ]));
+            let entries = if raise_arrival {
+                let mut entries = entries.as_ref().obj().unwrap().to_vec();
+                entries.push(("mars:rack_upright_12ft".into(), frame_entry.clone()));
+                Arc::new(Json::Obj(entries))
+            } else {
+                entries
+            };
             e = e.with_loads(&entries).with_structure(&entries);
             assert_eq!(e.member_mode(&kind_name), Some("assembly"));
             assert!(e.asm.as_ref().unwrap().is_bay("mars:test_stage"));
@@ -5215,6 +5298,125 @@ mod leave_tests {
                 ],
             )
             .unwrap();
+        }
+        if raise_arrival {
+            flush(&mut e, &mut tree);
+            let lay = e
+                .member_raise_lay(&tree, ground, plan, 1, "mars:rack_upright_12ft", frame_spec)
+                .unwrap();
+            let carry = &e.carries[&child];
+            let (center, facing) = carry.load.lying(lay).unwrap();
+            let off = facing.rotate(Vec3::new(carry.span / 2, 0, 0)).unwrap();
+            let destination = Vec3::new(center.x + off.x, 0, center.z + off.z);
+            let actual = Carry::pose_at(at, partner_at, 0).unwrap();
+            let resting = carry.load.resting(actual.0, actual.1).unwrap();
+            assert!(
+                (48_000..50_000).contains(&apart(at, destination)),
+                "retained leader gap"
+            );
+            assert!(
+                (53_000..54_000).contains(&apart(resting.0, lay.0)),
+                "retained load gap"
+            );
+            assert_eq!(
+                pre_raise_next(at, destination, resting, lay).unwrap(),
+                PreRaiseStep::Turn
+            );
+            assert!(e.asm.as_ref().unwrap().approaches.get(&child).is_none());
+            assert!(
+                e.activities
+                    .members(parent)
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.body == body && m.intent == join.intent)
+            );
+            assert!(
+                e.member_follow_arrival(&tree, &c, &mut town, child, body, partner),
+                "a stopped authorized pre-raise approach must finish its follower, not silently retry a completed Turn"
+            );
+            let delta = facing.rotate(Vec3::new(-carry.span, 0, 0)).unwrap();
+            let target = Vec3::new(at.x + delta.x, at.y, at.z + delta.z);
+            let mut runner = sim::host::Runner::new(50_000);
+            runner.controller = c;
+            runner
+                .start(
+                    partner,
+                    Box::new(
+                        skills::close::Follow::at(body, [delta.x, delta.z], Some(20_000_000))
+                            .with_arrival(skills::close::FollowArrival::Exact { tick: 50_000 }),
+                    ),
+                )
+                .unwrap();
+            let fixed = Fixed::of(&tree, ground).unwrap();
+            for i in 1..=20 {
+                runner.tick(&mut town).unwrap();
+                assert!(runner.refused.is_empty());
+                let back = runner.controller.body(partner).unwrap().pose;
+                assert_eq!(back.frame.node, ground);
+                assert!(
+                    matches!(back.support, Support::Surface { surface, height: 0 } if surface == ground)
+                );
+                assert_eq!(runner.controller.body(body).unwrap().pose.position, at);
+                e.carries
+                    .get_mut(&child)
+                    .unwrap()
+                    .step(&mut tree, i * 50_000, at, back.position, &fixed)
+                    .unwrap();
+                if back.position == target {
+                    break;
+                }
+            }
+            assert_eq!(
+                runner.controller.body(partner).unwrap().pose.position,
+                target,
+                "existing native Exact Follow completes the real residual"
+            );
+            let carry = &e.carries[&child];
+            let actual = Carry::pose_at(at, target, 0).unwrap();
+            assert_eq!(
+                pre_raise_next(
+                    at,
+                    destination,
+                    carry.load.resting(actual.0, actual.1).unwrap(),
+                    lay
+                )
+                .unwrap(),
+                PreRaiseStep::SetDown
+            );
+            runner.tick(&mut town).unwrap();
+            let hands = e.activities.members(child).unwrap().to_vec();
+            let mut slots = Slots::new();
+            e.member_part(
+                &tree,
+                &mut runner.controller,
+                &mut slots,
+                &town,
+                2_000_000,
+                child,
+                &hands,
+                (plan, 1),
+            )
+            .unwrap();
+            assert!(
+                e.carries[&child].lowering(),
+                "actual SetDown admitted after the native follower movement"
+            );
+            assert!(e.out.iter().any(|effect| {
+                effect.envelope.cause == Cause::Intent(join.intent)
+                    && effect.events.as_ref().is_some_and(|events| {
+                        events.iter().any(|event| {
+                            event.name.as_str() == "souls:carry-track"
+                                && event.fields.get(&3).and_then(|v| {
+                                    if let Value::Text(t) = v {
+                                        Some(t.as_str())
+                                    } else {
+                                        None
+                                    }
+                                }) == Some("souls:set-down")
+                        })
+                    })
+            }));
+            return;
         }
         if let LeaveCase::FollowArrival(delta, expected) = case {
             let front = Vec3::new(at.x + delta[0], at.y, at.z + delta[1]);
