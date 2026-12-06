@@ -1,0 +1,19 @@
+[
+  {"body": 1, "do": ["act", "walk:?cutting plant"]},
+  {"body": 2, "do": ["act", "walk:?flower press"]},
+  {"body": 3, "do": ["act", "walk:?angling pool"]},
+  {"body": 4, "do": ["act", "walk:?stone cairn"]},
+  {"do": ["sleep", 90]},
+
+  {"body": 1, "do": ["act", "take_cutting:?cutting plant", "--wait"]},
+  {"body": 1, "do": ["act", "plant_cutting:?nursery pot", "--wait"]},
+  {"body": 1, "do": ["act", "prune:?pruning shrub", "shoot=left_low", "--wait"]},
+  {"body": 2, "do": ["act", "close:?flower press", "--wait"]},
+  {"body": 2, "do": ["act", "prepare:?harvest basket", "--wait"]},
+  {"body": 2, "do": ["act", "take:?tomato", "--wait"]},
+  {"body": 2, "do": ["act", "eat:?tomato", "--wait"]},
+  {"body": 3, "do": ["act", "catch:?angling pool", "--wait"]},
+  {"body": 3, "do": ["act", "sit:?bench by the angling pool", "--wait"]},
+  {"body": 4, "do": ["act", "lower_flat:?stone cairn", "--wait"]},
+  {"body": 4, "do": ["act", "brush:?sand garden", "cell=back_left", "pattern=along", "--wait"]}
+]
