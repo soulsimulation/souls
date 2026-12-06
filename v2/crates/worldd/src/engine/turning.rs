@@ -9,7 +9,10 @@
 //!   carry's own step puts the load between its front and its back each tick, so the load turns with them, one motion
 //!   sample a tick, and goes on at its new heading.
 //! - **Refused before anything moves** (`carry-turn-blocked`): when the load, as it is held, would meet fixed
-//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it).
+//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it), or
+//!   a carrier's actual chord passes within [`LANDING_ROOM`] of a body outside the crew (#5851, naming both), or a
+//!   member keeps no hold on the load (#5851). `part.grip-out-of-reach` when a retained contact would be more than
+//!   [`GRIP_REACH`] from its carrier's feet on the plan at any previewed controller step of the turn (#5851).
 //! - **Words.** `souls:carry-track` `souls:turn` with the turn's start and end.
 
 use replica::effects::{Actor, Cause};
@@ -18,8 +21,8 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::activity::carry::{Fixed, HOIST_TICK, outline};
-use sim::controller::{Controller, Track};
+use sim::activity::carry::{Carry, Fixed, GRIP_REACH, HOIST_TICK, outline};
+use sim::controller::{Controller, LANDING_ROOM, Track};
 use sim::walk::town::Town;
 
 use super::{Act, Engine, R, refusal, stands};
@@ -67,7 +70,8 @@ fn turned(p: Vec3, mid: Vec3, mdeg: i64) -> R<Vec3> {
     Ok(Vec3::new(mid.x + v.x, p.y, mid.z + v.z))
 }
 
-/// Read-only admission for the exact movement the existing controller will return.
+/// Read-only admission for the exact movement the existing controller will return: where the body stands, then where
+/// each previewed controller step leaves it.
 fn check_track_support(
     c: &Controller,
     body: Id,
@@ -75,7 +79,7 @@ fn check_track_support(
     town: &Town,
     dt: Micros,
     now: Micros,
-) -> R<()> {
+) -> R<Vec<Vec3>> {
     let blocked = |why: &str| refusal("carry-turn-blocked", format!("{}: {why}", show(body)));
     if dt <= 0 || track.speed <= 0 {
         return Err(blocked("track needs a positive duration and speed"));
@@ -107,6 +111,7 @@ fn check_track_support(
         .carry_on(body, track.clone())
         .map_err(|r| blocked(r.name))?;
     let mut at = now;
+    let mut path = vec![moved.pose.position];
     while preview.carried(body) {
         let before = *preview
             .body(body)
@@ -138,6 +143,7 @@ fn check_track_support(
         floor
             .check_level_chord(&footing, after.pose.position)
             .map_err(|r| blocked(r.name))?;
+        path.push(after.pose.position);
         if preview.carried(body) {
             if after.pose.position == before.pose.position {
                 return Err(blocked("track makes no integer progress"));
@@ -157,6 +163,149 @@ fn check_track_support(
         return Err(blocked(
             "track did not land at its exact supported endpoint",
         ));
+    }
+    Ok(path)
+}
+
+/// Whether the plan segment from `a` to `b` comes strictly within `room` of `p`, exactly in integers. A distance too
+/// large to square counts as near.
+fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
+    let d = |u: i64, v: i64| i128::from(u) - i128::from(v);
+    let (dx, dz, px, pz) = (d(b.x, a.x), d(b.z, a.z), d(p.x, a.x), d(p.z, a.z));
+    let room = i128::from(room);
+    let sq = |x: i128, z: i128| x.checked_mul(x)?.checked_add(z.checked_mul(z)?);
+    let near = || -> Option<bool> {
+        let r2 = room.checked_mul(room)?;
+        let len = sq(dx, dz)?;
+        let t = px.checked_mul(dx)?.checked_add(pz.checked_mul(dz)?)?;
+        Some(if len == 0 || t <= 0 {
+            sq(px, pz)? < r2
+        } else if t >= len {
+            sq(px.checked_sub(dx)?, pz.checked_sub(dz)?)? < r2
+        } else {
+            // Its distance from the segment's line, squared, is cross^2 / len.
+            let cross = px.checked_mul(dz)?.checked_sub(pz.checked_mul(dx)?)?;
+            cross.checked_mul(cross)? < r2.checked_mul(len)?
+        })
+    };
+    near().unwrap_or(true)
+}
+
+/// `carry-turn-blocked` when a carrier's actual chord, `paths` (each carrier's previewed controller positions from
+/// where it stands, [`check_track_support`]), passes within [`LANDING_ROOM`] of a body outside the crew on the crew's
+/// `ground` (#5851): the room the controller keeps between a body it lands and one that stands. Every such body
+/// counts where it is now, still, walking or carried.
+fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<()> {
+    for other in c.ids() {
+        if paths.iter().any(|(b, _)| *b == other) {
+            continue;
+        }
+        let (on, p) = stands(c, other)?;
+        if on != ground {
+            continue;
+        }
+        for (body, path) in paths {
+            if let Some(w) = path
+                .windows(2)
+                .find(|w| near_chord(w[0], w[1], p, LANDING_ROOM))
+            {
+                return Err(refusal(
+                    "carry-turn-blocked",
+                    format!(
+                        "{}'s way round the load, at ({}, {}) mm, passes within {} mm of {}; next: turn it once the \
+                         way is clear, or carry it to open ground",
+                        show(*body),
+                        w[1].x / 1000,
+                        w[1].z / 1000,
+                        LANDING_ROOM / 1000,
+                        show(other)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `carry-turn-blocked` when a carrier of `paths` keeps no hold on the load, and `part.grip-out-of-reach` when one of
+/// its retained contacts would be more than [`GRIP_REACH`] from its feet on the plan at any previewed controller step
+/// of the turn (#5851): the crew's node where the carry's own step puts it between its front and back at that step
+/// ([`Carry::node_at`]), each carrier where its preview has it (`paths`, in crew order, front first, then back).
+fn check_turn_contacts(
+    tree: &Tree,
+    carry: &Carry,
+    activity: Id,
+    paths: &[(Id, Vec<Vec3>)],
+) -> R<()> {
+    let blocked = |why: String| refusal("carry-turn-blocked", why);
+    let pose = |e| refusal("part-pose", format!("{e:?}"));
+    let holds = super::holds_on(tree, activity);
+    let mut contacts = Vec::with_capacity(paths.len());
+    for (body, _) in paths {
+        let hold = holds
+            .as_ref()
+            .and_then(|h| h.holds.iter().find(|h| h.body == *body))
+            .ok_or_else(|| {
+                blocked(format!(
+                    "{} keeps no hold on the load; next: take its grip, then turn",
+                    show(*body)
+                ))
+            })?;
+        contacts.push(hold.hands);
+    }
+    // The load's place in the crew's node, as `Engine::reaches` reads it.
+    let load = holds
+        .as_ref()
+        .and_then(|h| tree.handle(h.load))
+        .and_then(|n| tree.node(n))
+        .filter(|n| n.parent() == Some(activity))
+        .and_then(|n| n.place())
+        .ok_or_else(|| blocked(format!("{} holds no load in its slot", show(activity))))?;
+    let [(_, front), (_, back), ..] = paths else {
+        return Err(blocked(format!(
+            "{} has no front and back to turn it",
+            show(activity)
+        )));
+    };
+    let at = |path: &[Vec3], k: usize| {
+        path.get(k)
+            .or(path.last())
+            .copied()
+            .ok_or_else(|| blocked("a carrier's preview is empty".into()))
+    };
+    let steps = paths.iter().map(|(_, p)| p.len()).max().unwrap_or(0);
+    for k in 0..steps {
+        let node = carry.node_at(at(front, k)?, at(back, k)?)?;
+        for ((body, path), hands) in paths.iter().zip(&contacts) {
+            let feet = at(path, k)?;
+            for hand in hands {
+                let h = load.orientation.rotate(*hand).map_err(pose)?;
+                let h = Vec3::new(
+                    load.position.x + h.x,
+                    load.position.y + h.y,
+                    load.position.z + h.z,
+                );
+                let g = node.1.rotate(h).map_err(pose)?;
+                let (dx, dz) = (
+                    i128::from(node.0.x + g.x - feet.x),
+                    i128::from(node.0.z + g.z - feet.z),
+                );
+                let off = (dx * dx + dz * dz).isqrt();
+                if off > i128::from(GRIP_REACH) {
+                    return Err(refusal(
+                        "part.grip-out-of-reach",
+                        format!(
+                            "{} would stand {} mm from its grip at step {} of the turn; at most {} mm; next: take \
+                             its grip again, then turn",
+                            show(*body),
+                            off / 1000,
+                            k,
+                            GRIP_REACH / 1000
+                        ),
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -283,6 +432,7 @@ impl Engine {
         // Each carrier's arc, a point a tick, over ground its body stands on.
         let span = ticks * HOIST_TICK;
         let mut walks = Vec::new();
+        let mut paths = Vec::new();
         for body in &members {
             let (on, feet) = stands(c, *body)?;
             if on != ground || c.carried(*body) {
@@ -332,9 +482,15 @@ impl Engine {
                 arrive: None,
                 hold: false,
             };
-            check_track_support(c, *body, &track, town, self.controller_tick.unwrap(), now)?;
+            let path =
+                check_track_support(c, *body, &track, town, self.controller_tick.unwrap(), now)?;
             walks.push((*body, track));
+            paths.push((*body, path));
         }
+        // #5851: every carrier's actual chord against the bodies outside the crew, and the crew's retained contacts
+        // at every step of it, before anything is installed.
+        check_turn_room(c, ground, &paths)?;
+        check_turn_contacts(tree, carry, activity, &paths)?;
         // Reserve enough installation identities before changing any carrier's movement.
         c.check_activity_track_capacity(walks.len())?;
         // A walk the front led is over: the world walks every carrier now.
