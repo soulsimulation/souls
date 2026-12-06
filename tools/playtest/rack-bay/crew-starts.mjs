@@ -29,14 +29,19 @@ export function crewStation(records,body,ground,requested) {
   const record=Array.isArray(records)&&records.find(r=>r instanceof Map&&key(r.get(1))===body);
   if(!record||!String(record.get(2)).startsWith('souls:body')||key(record.get(3))!==ground||record.has(4))return null;
   const pose=record.get(7),motion=record.get(8),support=pose?.get(4),owner=motion?.get(4);
+  // hash.rs emits field 8 only for Node::moved() (tree/mod.rs: "while it moves").
+  // A complete public snapshot may therefore publish a supported pose with no active motion.
+  // Preserve that distinction; never manufacture a missing velocity/owner sample.
+  const resting=!record.has(8)||(motion instanceof Map&&zero(motion.get(2))&&zero(motion.get(3))&&
+    (Number(owner?.get(1))===2||(Number(owner?.get(1))===3&&Number(owner.get(2)?.get(1))===1)));
   const at=vector(pose?.get(2)),requestedUm=requested.map(n=>Math.round(n*1e6));
   if(!at||Number(support?.get(1))!==1||key(support.get(2))!==ground||Number(support.get(3))!==0||
-    !zero(motion?.get(2))||!zero(motion?.get(3))||
-    !(Number(owner?.get(1))===2||(Number(owner?.get(1))===3&&Number(owner.get(2)?.get(1))===1)))return null;
+    !resting)return null;
   const residualUm=at.map((n,i)=>n-requestedUm[i]);
   // Ordinary Walk's existing 50 mm arrival qualification; this changes no movement threshold.
   if(residualUm.reduce((sum,n)=>sum+n*n,0)>50_000**2)return null;
-  return {at:at.map(n=>n/1e6),atUm:at,requestedUm,residualUm,support:'ground-surface',stopped:true};
+  return {at:at.map(n=>n/1e6),atUm:at,requestedUm,residualUm,support:'ground-surface',stopped:true,
+    motion:record.has(8)?'published-zero':'not-published'};
 }
 
 export async function positionCrew({seat,viewer,read,ground,row,station,ordinal,save}) {
