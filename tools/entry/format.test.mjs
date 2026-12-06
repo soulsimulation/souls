@@ -193,3 +193,37 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
     refused(bad, 'roles.now.floor', 'a role or a link');
   }
 });
+
+test('plan approach accepts the default and either direction, rejecting any other value', () => {
+  const entry = JSON.parse(read('content/kinds/construction/deck_row_2.json'));
+  const slot = entry.slots.frame_3;
+  for (const value of [undefined, 0, 180000]) {
+    if (value === undefined) delete slot.approach_mdeg;
+    else slot.approach_mdeg = value;
+    assert.deepEqual(F.validateEntry(entry), []);
+  }
+  for (const value of [90000, -180000, '180000', 0.5, null]) {
+    slot.approach_mdeg = value;
+    refused(entry, 'slots.frame_3.approach_mdeg');
+  }
+});
+
+test('grip hand offsets accept the native centered millimetre vectors and omission', () => {
+  const entry = load(ENTRIES[0]);
+  for (const pair of [undefined, [[-100, 0, 0], [100, 0, 0]], [[1, -2, 3], [-1, 2, -3]], [[0, 0, 0], [0, 0, 0]], [[Number.MAX_SAFE_INTEGER, 0, 0], [-Number.MAX_SAFE_INTEGER, 0, 0]]]) {
+    if (pair === undefined) delete entry.points.grip.hand_offsets_mm;
+    else entry.points.grip.hand_offsets_mm = pair;
+    assert.deepEqual(F.validateEntry(entry), []);
+  }
+});
+
+test('grip hand offsets refuse malformed, noninteger, uncentered and overflowing pairs', () => {
+  const entry = load(ENTRIES[0]);
+  for (const pair of [null, {}, [], [[0, 0, 0]], [[0, 0, 0], [0, 0, 0], [0, 0, 0]], [[0, 0], [0, 0, 0]], [[0, 0, 0, 0], [0, 0, 0]], [[0.5, 0, 0], [-0.5, 0, 0]], [['1', 0, 0], [-1, 0, 0]], [[true, 0, 0], [-1, 0, 0]], [[1, 0, 0], [0, 0, 0]], [[9_223_372_036_854_776, 0, 0], [-9_223_372_036_854_776, 0, 0]]]) {
+    entry.points.grip.hand_offsets_mm = pair;
+    refused(entry, 'points.grip.hand_offsets_mm', 'two centered');
+  }
+  entry.points.grip.role = 'contact';
+  entry.points.grip.hand_offsets_mm = [[-100, 0, 0], [100, 0, 0]];
+  refused(entry, 'points.grip.hand_offsets_mm', 'grip only');
+});

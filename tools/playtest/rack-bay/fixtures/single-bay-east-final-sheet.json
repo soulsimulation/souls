@@ -1,0 +1,199 @@
+[
+  {
+    "place": "beam_1_low_l",
+    "op": {
+      "op": "place",
+      "name": 2,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        4.3,
+        0,
+        8.5
+      ],
+      "title": "beam 1 low l"
+    }
+  },
+  {
+    "place": "beam_1_low_r",
+    "op": {
+      "op": "place",
+      "name": 3,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        6.4,
+        0,
+        8.5
+      ],
+      "title": "beam 1 low r"
+    }
+  },
+  {
+    "place": "beam_1_high_l",
+    "op": {
+      "op": "place",
+      "name": 4,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        4.4,
+        0,
+        8.5
+      ],
+      "title": "beam 1 high l"
+    }
+  },
+  {
+    "place": "beam_1_high_r",
+    "op": {
+      "op": "place",
+      "name": 5,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        7,
+        0,
+        8.5
+      ],
+      "title": "beam 1 high r"
+    }
+  },
+  {
+    "place": "joist_1_1",
+    "op": {
+      "op": "place",
+      "name": 10,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        7.327999999999999
+      ],
+      "title": "joist 1 1"
+    }
+  },
+  {
+    "place": "joist_1_2",
+    "op": {
+      "op": "place",
+      "name": 11,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        7.928000000000001
+      ],
+      "title": "joist 1 2"
+    }
+  },
+  {
+    "place": "joist_1_3",
+    "op": {
+      "op": "place",
+      "name": 12,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        8.498
+      ],
+      "title": "joist 1 3"
+    }
+  },
+  {
+    "place": "joist_1_4",
+    "op": {
+      "op": "place",
+      "name": 13,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        9.078
+      ],
+      "title": "joist 1 4"
+    }
+  },
+  {
+    "place": "joist_1_5",
+    "op": {
+      "op": "place",
+      "name": 14,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        9.678
+      ],
+      "title": "joist 1 5"
+    }
+  },
+  {
+    "place": "frame_1",
+    "op": {
+      "op": "place",
+      "name": 1,
+      "kind": "mars:rack_upright_12ft",
+      "in": "fixture-ground",
+      "at": [
+        4,
+        0,
+        3.9629999999999996
+      ],
+      "yaw": 90000,
+      "title": "frame 1"
+    }
+  },
+  {
+    "place": "frame_2",
+    "op": {
+      "op": "place",
+      "name": 1,
+      "kind": "mars:rack_upright_12ft",
+      "in": "fixture-ground",
+      "at": [
+        6,
+        0,
+        4.558999999999999
+      ],
+      "yaw": 90000,
+      "title": "frame 2"
+    }
+  },
+  {
+    "place": "sheet_1_1",
+    "op": {
+      "op": "place",
+      "name": 1,
+      "kind": "mars:plywood_sheet",
+      "in": "fixture-ground",
+      "at": [
+        1.5,
+        0,
+        7.9
+      ],
+      "title": "sheet 1 1"
+    }
+  },
+  {
+    "place": "sheet_1_2",
+    "op": {
+      "op": "place",
+      "name": 2,
+      "kind": "mars:plywood_sheet",
+      "in": "fixture-ground",
+      "at": [
+        11.5,
+        0,
+        11.207
+      ],
+      "title": "sheet 1 2"
+    }
+  }
+]

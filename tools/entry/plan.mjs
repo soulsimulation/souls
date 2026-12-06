@@ -75,7 +75,7 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, kind 
     for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
   }
   for (let b = 1; b <= bays; b++) {
-    if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
+    if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)], {approach_mdeg: 180000});
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
         {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y)},
@@ -100,6 +100,7 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, kind 
     : `${word[0].toUpperCase()}${word.slice(1)} deck bays in a row, a frame shared between each two, ${stair ? 'one stair' : 'no stair'}.`;
   const entry = {
     format: 'souls-entry/1', kind, owner: 'thing', slots,
+    ...(bays === 2 ? {children: {build: {kind: 'mars:carry_activity', most: 1}}} : {}),
     geometry: {bounds_mm: [2 * x, frame.entry.geometry.bounds_mm[1], bays * BAY.length + frame.entry.geometry.bounds_mm[2]]},
     motion: {how: 'fixed'}, loose: {ever: true}, text: {card}, card: {text: 'card'},
   };
