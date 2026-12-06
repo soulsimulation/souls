@@ -175,8 +175,7 @@
     },
     "table": [
       { "part": "light", "field": "playing", "do": "glow", "at": { "false": 150, "true": 1000 } },
-      { "part": "wheel", "field": "playing", "do": "glow", "at": { "false": 400, "true": 1000 } },
-      { "do": "sound", "sound": "music", "mode": "loop", "field": "playing", "at": { "false": 0, "true": 700 }, "reach_mm": 25000 }
+      { "part": "wheel", "field": "playing", "do": "glow", "at": { "false": 400, "true": 1000 } }
     ]
   },
   "text": {
