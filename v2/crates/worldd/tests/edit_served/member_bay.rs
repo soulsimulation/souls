@@ -2204,11 +2204,8 @@ fn a1_v1_last_sheet_with_east_preparation_after_setup_walks_and_four_joins() {
     let tree = initial.tree();
     let entries = json::Value::Obj(seeded_entries(&c.w));
     let structure = sim::structure::Structure::from_entries(&entries);
-    let plan_kind = tree
-        .node(tree.handle(c.site).unwrap())
-        .unwrap()
-        .kind()
-        .as_str();
+    let plan_node = tree.node(tree.handle(c.site).unwrap()).unwrap();
+    let plan_kind = plan_node.kind().as_str();
     let mut seated = 0;
     for place in &c.places {
         let actual = worldd::assembly::in_slot(tree, c.site, place.number);
