@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 import {setupParts} from './build-setup.mjs';
+import {v1BuildPlan} from './v1-build-plan.mjs';
 import {makePlan, PRESETS, V1_PRESETS} from './make-plan.mjs';
 import {ROW} from './first-build.mjs';
 
@@ -144,21 +145,39 @@ test('composed aliases reject changed raw preparation bytes', t => {
 
 
 const corridorComposedFixture = new URL('./fixtures/corridor-composed.json', import.meta.url);
-const corridorComposedHash = '0dffd048efcb1155b7480714cbdc47778d178ebd9c56f31b7fc0119efc090389';
+const corridorComposedHash = '7280e1d493ce49c93dd7547a102be17c1ecc9cb3279c607bed870995ffdbec41';
 
-test('corridor composed changes exactly four future left-beam x fields and preserves all other stock data', () => {
+test('corridor composed changes exactly six future beam x fields and preserves all other stock data', () => {
   const original = setupParts('corridor', 'fixture-ground');
   const candidate = setupParts('corridor_composed', 'fixture-ground');
-  const positions = {beam_2_low_l: 7.1, beam_2_high_l: 7.2, beam_3_low_l: 7.1, beam_3_high_l: 7.2};
+  const positions = {beam_2_low_l: 7.1, beam_2_low_r: 7.3, beam_2_high_l: 7.2,
+    beam_3_low_l: 7.1, beam_3_low_r: 7.3, beam_3_high_l: 7.2};
   assert.equal(original.length, 31);
   assert.equal(candidate.length, 31);
   assert.equal(new Set(candidate.map(part => part.place)).size, 31);
   assert.deepEqual(candidate, original.map(part => Object.hasOwn(positions, part.place)
     ? {...part, op: {...part.op, at: [positions[part.place], ...part.op.at.slice(1)]}}
     : part));
-  assert.equal(candidate.filter((part, i) => JSON.stringify(part) === JSON.stringify(original[i])).length, 27);
+  assert.equal(candidate.filter((part, i) => JSON.stringify(part) === JSON.stringify(original[i])).length, 25);
   assert.equal(createHash('sha256').update(JSON.stringify(original)).digest('hex'),
     '4677703b978c904c3252f5136d7f6577c24cf3cb942dfa9d287def7c61a3d533');
+});
+
+// A crew takes the loose stock of an allowed kind nearest its first free member. In the native journals that
+// member ends a beam's seating 450 mm west and 850 mm north of the beam's middle. From there each bay's own
+// remaining beam stock must be nearer than every later bay's, or the crew carries a later bay's beam past a frame.
+test('corridor composed keeps each bay\'s remaining beam stock nearer than any later bay\'s', () => {
+  const {slots} = v1BuildPlan('corridor_composed').plan;
+  const stock = Object.fromEntries(setupParts('corridor_composed', 'fixture-ground')
+    .map(part => [part.place, [(part.op.at[0] - ROW[0]) * 1000, (part.op.at[2] - ROW[1]) * 1000]]));
+  const sides = ['low_l', 'low_r', 'high_l', 'high_r'];
+  const after = place => [slots[place].at_mm[0] - 450, slots[place].at_mm[2] + 850];
+  const far = (from, place) => Math.hypot(stock[place][0] - from[0], stock[place][1] - from[1]);
+  // The sixth place: the first bay's last stock, seen from where the fifth place (its left low beam) ended.
+  const cases = [[after('beam_1_low_l'), ['beam_1_high_r'], 2],
+    ...sides.map(side => [after(`beam_2_${side}`), sides.map(s => `beam_2_${s}`), 3])];
+  for (const [from, own, later] of cases) for (const mine of own) for (const side of sides)
+    assert.ok(far(from, mine) < far(from, `beam_${later}_${side}`), `${mine} is nearer than beam_${later}_${side}`);
 });
 
 test('corridor composed uses pinned authored bytes and substitutes only the ground placeholder', () => {
