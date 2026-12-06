@@ -788,6 +788,76 @@ fn a1_v1_twenty_five_places_with_eastern_future_beam_candidate_after_four_joins(
     c.replay();
 }
 
+/// Original complete Task 4 corridor inventory; only six actual places are required here.
+#[test]
+fn a1_v1_six_place_corridor_prefix_with_all_thirty_one_stocks_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_corridor_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_corridor_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "2d64a3220183f10219b6f45b3f1b791d3d9bdd3209863083466623662879bd95"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "4677703b978c904c3252f5136d7f6577c24cf3cb942dfa9d287def7c61a3d533"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-corridor-six",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 31);
+    assert_eq!(c.parts.len(), 31);
+    assert_eq!(
+        c.parts
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        31
+    );
+    assert_eq!(
+        c.places
+            .iter()
+            .take(6)
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "frame_2",
+            "frame_1",
+            "beam_1_high_l",
+            "beam_1_high_r",
+            "beam_1_low_l",
+            "beam_1_low_r"
+        ]
+    );
+    let (copy, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert!(
+            worldd::assembly::in_slot(copy.tree(), c.site, place.number).is_none(),
+            "every original corridor place starts empty: {}",
+            place.name
+        );
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(node.parent(), Some(c.w.ground));
+        assert!(matches!(node.place().unwrap().support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_through(&c, 90, 6);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 fn composed_two_bay_preparation() -> &'static str {
     use super::*;
     const PLAN: &str = include_str!("member_bay_two_bays_v1.json");
