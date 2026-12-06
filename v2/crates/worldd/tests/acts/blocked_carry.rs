@@ -70,7 +70,7 @@ fn fixture(blocked: bool) -> Replica {
 fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
     let r = fixture(blocked);
     let g = ground();
-    let mut town = Town::new(
+    let town = Town::new(
         r.tree().frozen(),
         g,
         Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next),
