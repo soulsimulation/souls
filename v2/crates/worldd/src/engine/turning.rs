@@ -1095,6 +1095,88 @@ pub(crate) mod duration_tests {
             "carry-turn-blocked"
         );
     }
+
+    /// The Turn `act` on the fixture is refused `name` before anything is installed or said (#5851).
+    fn refused_without_motion(
+        (mut e, mut tree, mut c, act): (Engine, Tree, Controller, Act),
+        name: &str,
+    ) {
+        e.controller_tick = Some(125_000);
+        let town = town(&e, &tree, &act);
+        let before = tree.to_state();
+        let bodies: Vec<_> = c.bodies().copied().collect();
+        let bases: Vec<_> = c.ids().map(|b| c.build_basis(b).unwrap()).collect();
+        let stream = e.activities.stream.clone();
+        let out = e.out.clone();
+        let led = e.led.clone();
+        let carry_track = e.carries[&act.target.unwrap()].track.clone();
+        let result = e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000);
+        let carried: Vec<_> = c.ids().filter(|b| c.carried(*b)).collect();
+        assert_eq!(
+            result
+                .map(|()| format!("admitted, carried bodies {carried:?}"))
+                .expect_err("unsafe turn refused")
+                .name,
+            name
+        );
+        assert_eq!(
+            tree.to_state(),
+            before,
+            "load, contacts and events stay unchanged"
+        );
+        assert_eq!(c.bodies().copied().collect::<Vec<_>>(), bodies);
+        assert_eq!(
+            c.ids()
+                .map(|b| c.build_basis(b).unwrap())
+                .collect::<Vec<_>>(),
+            bases
+        );
+        assert!(carried.is_empty(), "no partial track installation");
+        assert_eq!(e.activities.stream, stream);
+        assert_eq!(e.out, out, "no success event");
+        assert_eq!(e.led, led);
+        assert_eq!(e.carries[&act.target.unwrap()].track, carry_track);
+    }
+
+    #[test]
+    fn stranger_on_carrier_chord_refuses_before_tracks() {
+        // On the front carrier's 1.5 m arc, 45 degrees into the quarter turn toward +z.
+        refused_without_motion(
+            fixture(Some(Vec3::new(1_060_660, 0, 1_060_660)), 400_000),
+            "carry-turn-blocked",
+        );
+    }
+
+    #[test]
+    fn retained_contact_outside_boundary_refuses_before_tracks() {
+        // Each carrier's retained contact is 700.001 mm from its feet on the plan.
+        refused_without_motion(fixture(None, 700_001), "part.grip-out-of-reach");
+    }
+
+    #[test]
+    fn missing_retained_contacts_refuses_before_tracks() {
+        let (mut e, mut tree, c, act) = fixture(None, 400_000);
+        let activity = act.target.unwrap();
+        let mut holds = super::super::holds_on(&tree, activity).unwrap();
+        holds.holds.clear();
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(
+                &mut tree,
+                activity,
+                &holds,
+                (5_000_000, Actor::World, Cause::World),
+            )
+            .unwrap();
+        e.activities.stream.clear();
+        assert!(
+            super::super::holds_on(&tree, activity)
+                .unwrap()
+                .holds
+                .is_empty()
+        );
+        refused_without_motion((e, tree, c, act), "carry-turn-blocked");
+    }
 }
 
 #[cfg(test)]
