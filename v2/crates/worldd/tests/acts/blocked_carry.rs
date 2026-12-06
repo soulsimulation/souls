@@ -31,14 +31,22 @@ fn panel() -> Json {
 fn fixture(blocked: bool) -> Replica {
     let g = ground();
     let (_, mut floor) = create(g, OPEN_GROUND, zone_place(), Vec3::ZERO);
-    let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
     if let Change::Create { fields, .. } = &mut floor {
-        *fields = im
-            .tree
-            .node(im.tree.handle(g).unwrap())
-            .unwrap()
-            .fields()
-            .clone();
+        // The reduced world has no imported scene to bound its open ground. Give the actual Town
+        // four explicit flat tiles covering both carriers, their full paths and the load sweep.
+        fields.insert(sim::ground::scene::F_TILE_SIZE, Value::Uint(10_000));
+        let mut tiles = Vec::new();
+        for x in [-5_i64, -4] {
+            for z in [2_u64, 3] {
+                tiles.push(Value::Array(vec![
+                    Value::Nint(x.unsigned_abs() - 1),
+                    Value::Uint(z),
+                    Value::Bytes(vec![0; 16]),
+                    Value::Bytes(vec![0]),
+                ]));
+            }
+        }
+        fields.insert(sim::ground::scene::F_TILES, Value::Array(tiles));
     }
     let mut changes = vec![(zone_place(), floor)];
     for (body, p) in positions() {
