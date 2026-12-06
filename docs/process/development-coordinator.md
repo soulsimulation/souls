@@ -98,8 +98,11 @@ Nothing wakes on a timer to pick issues.
 
 Implementers are Opus. Use Fable sparingly: for design, a consequential decision, judgment or taste, tranche
 design, and the review of a change where a mistake is expensive (the engine core, credentials, data loss). A task
-names its model, and says so when it wants a second read by Fable before it merges. Give it that read. An
-engine-core change gets one independent read in any case ([AGENTS.md](../../AGENTS.md)).
+says so when it wants a second read before it merges. Give it that read, by a fresh reviewer that did not write
+the change. An engine-core change gets one independent read in any case ([AGENTS.md](../../AGENTS.md)).
+
+When the owner says the Fable quota is short, everything runs on Opus, the second reads included. The plan says
+which holds now; on 6 December 2026 it is Opus only.
 
 ## Ceilings
 
