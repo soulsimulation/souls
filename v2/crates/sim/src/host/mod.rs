@@ -1483,12 +1483,25 @@ impl Runner {
         town: &mut Town,
         planned: &Planned,
     ) -> (Wants, Result<(), Refusal>) {
-        self.run(town, Some(planned))
+        self.tick_planned_jointly(town, planned, &mut crate::controller::Alone)
+    }
+
+    /// [`Runner::tick_planned`] with `joint`'s crews (#6300): the controller's step of this tick keeps each crew's
+    /// bodies' steps together or not at all ([`Controller::step_jointly`]).
+    pub fn tick_planned_jointly(
+        &mut self,
+        town: &mut Town,
+        planned: &Planned,
+        joint: &mut dyn crate::controller::Joint,
+    ) -> (Wants, Result<(), Refusal>) {
+        let mut wants = Wants::default();
+        let r = self.run_in(town, Some(planned), &mut wants, joint);
+        (wants, r)
     }
 
     fn run(&mut self, town: &mut Town, planned: Option<&Planned>) -> (Wants, Result<(), Refusal>) {
         let mut wants = Wants::default();
-        let r = self.run_in(town, planned, &mut wants);
+        let r = self.run_in(town, planned, &mut wants, &mut crate::controller::Alone);
         (wants, r)
     }
 
@@ -1497,6 +1510,7 @@ impl Runner {
         town: &mut Town,
         planned: Option<&Planned>,
         wants: &mut Wants,
+        joint: &mut dyn crate::controller::Joint,
     ) -> Result<(), Refusal> {
         town.body_classes = self.classes();
         town.water.grounds = self.controller.grounds();
@@ -1708,7 +1722,7 @@ impl Runner {
         // Wading ground and water, the standard class's only (#3225).
         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
-        let stepped = self.controller.step_on_selected(
+        let stepped = self.controller.step_jointly(
             move |_, size, ground| {
                 if ground != crate::gaits::Ground::Dry {
                     return wet[usize::from(ground == crate::gaits::Ground::Water)]
@@ -1724,6 +1738,7 @@ impl Runner {
             self.tick,
             at,
             self.threads,
+            joint,
         );
         refused.extend(stepped.refused);
         // Read again for whatever plans before the next tick (#3225): a body that landed across a shore stands there.

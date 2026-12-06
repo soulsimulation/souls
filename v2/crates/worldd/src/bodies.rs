@@ -2349,6 +2349,16 @@ impl Bodies {
     /// Steps the bodies to world time `now`, a tick at a time, firing each move's phase timers as they fall due.
     /// Returns the intents whose moves ended: done, or the reason by name.
     pub fn step(&mut self, now: Micros) -> Vec<(Id, Result<(), String>)> {
+        self.step_jointly(now, &mut sim::controller::Alone)
+    }
+
+    /// [`Bodies::step`] with `joint`'s crews (#6300): at every tick it catches up, each crew's bodies step together
+    /// with what they hold, or stand ([`sim::controller::Controller::step_jointly`]).
+    pub fn step_jointly(
+        &mut self,
+        now: Micros,
+        joint: &mut dyn sim::controller::Joint,
+    ) -> Vec<(Id, Result<(), String>)> {
         let mut out = std::mem::take(&mut self.ended);
         // What the restart did with each body it could not leave where the log had it: written with the first tick.
         let at = self.runner.now;
@@ -2423,7 +2433,9 @@ impl Bodies {
                     Some((id, b.pose, b.linear))
                 })
                 .collect();
-            let (mut wants, _) = self.runner.tick_planned(&mut self.town, &planned);
+            let (mut wants, _) =
+                self.runner
+                    .tick_planned_jointly(&mut self.town, &planned, &mut *joint);
             for (id, pose, linear) in before {
                 let Some(b) = self.runner.controller.body(id) else {
                     self.motion_starts.remove(&id);

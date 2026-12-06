@@ -301,7 +301,8 @@ standing reach above its feet. No carrier is exempt, at any step:
 
 While it is carried (0.135 C7), with or without a destination named, every step is checked: a step that would take the
 load into walls or other fixed geometry stops the carry, the load is set down where it last was, and the world says why
-(`souls:carry-set-down`, `souls:carry-blocked`); its carriers walk on, free to lift again another way or leave.
+(`souls:carry-set-down`, `souls:carry-blocked`). Its carriers do not take that step either (#6300): they stand with the
+load in their hands, and once it is down are free to lift again another way or leave.
 Held and set down, its longest side runs from one carrier to the other (0.135 C4: a beam whose length is its z is turned
 a quarter turn; an upright, whose length is its y, is laid flat). The carry itself is an entry too,
 `content/kinds/construction/carry.json`: its two roles (`front`, `back`) make it an activity kind in a served world, and

@@ -102,8 +102,10 @@ a large turn on a short walk is a pivot that goes on after the front stops; the 
 it keeps up as the place swings. A walk that ends short of its goal (a granted spot) finishes its turn where the front
 stands, the same way. A front's new walk takes the places again when it or the walk before turns the crew; a straight
 one keeps them. The turn's sweep is not checked before it starts: each step is C7's check, so a load swung into a post
-is set down there (`souls:carry-blocked`). A walk that names no heading and goes to no pose leaves the load turned as it
-is.
+is set down there (`souls:carry-blocked`). The check is made with the crew's own steps of each controller tick, before
+any is kept (#6300, `Controller::step_jointly`, `Engine::joint`): the carriers and the load take the tick together, or
+the crew stands where it stood and the load is set down from their hands. A walk that names no heading and goes to no
+pose leaves the load turned as it is.
 
 
 **Bound while loaded (#5373).** From the lift (or take) until the load rests or is seated, a carrier walks only with
