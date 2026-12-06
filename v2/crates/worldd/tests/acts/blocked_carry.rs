@@ -20,15 +20,24 @@ fn panel() -> Json {
         r#"{ "format": "souls-entry/1", "kind": "test:plank", "owner": "thing",
       "points": {
         "end_a": { "role": "grip", "at_mm": [-700,300,0],
-          "hand_offsets_mm": [[-200,0,-400],[200,0,400]] },
+          "hand_offsets_mm": [[-200,0,400],[200,0,-400]] },
         "end_b": { "role": "grip", "at_mm": [700,300,0],
-          "hand_offsets_mm": [[-200,0,-400],[200,0,400]] } },
-      "geometry": { "bounds_mm": [2000,600,1000] } }"#,
+          "hand_offsets_mm": [[-200,0,400],[200,0,-400]] } },
+      "geometry": { "bounds_mm": [1400,600,1000] } }"#,
     )
     .unwrap()
 }
 
 fn fixture(blocked: bool) -> Replica {
+    built(blocked, true)
+}
+
+/// The fixed geometry the load is swept against: the fixture without the load itself.
+fn fixed(blocked: bool) -> carry::Fixed {
+    carry::Fixed::of(built(blocked, false).tree(), ground()).unwrap()
+}
+
+fn built(blocked: bool, load: bool) -> Replica {
     let g = ground();
     let (_, mut floor) = create(g, OPEN_GROUND, zone_place(), Vec3::ZERO);
     if let Change::Create { fields, .. } = &mut floor {
@@ -52,7 +61,18 @@ fn fixture(blocked: bool) -> Replica {
     for (body, p) in positions() {
         changes.push(create(body, WALKER, g, p));
     }
-    changes.push(create(plank(), PLANK, g, origin()));
+    // A created load carries its canonical resting solids, as a creator's edit records them. Left unrecorded, the
+    // world writes them at startup before its first tick, and a lockstep clock waits for that unpublished part.
+    if load {
+        let (on, mut plank) = create(plank(), PLANK, g, origin());
+        if let Change::Create { fields, .. } = &mut plank {
+            let solids = sim::ground::scene::solids_for_entry(&panel())
+                .unwrap()
+                .expect("the panel has resting geometry");
+            fields.insert(sim::ground::scene::F_SOLIDS, solids);
+        }
+        changes.push((on, plank));
+    }
     if blocked {
         let (on, mut post) = create(id(91), WALLS, g, origin());
         if let Change::Create { fields, .. } = &mut post {
@@ -198,6 +218,48 @@ fn terminal(rx: &Receiver<Vec<u8>>) -> Result<Vec<u64>, String> {
         .expect("an actual terminal answer")
 }
 
+/// The material's actual pose on the ground. Ground geometry reads F_SLOTS only; a carried rider's published frame
+/// is its activity's F_RIDES point (observer as in `held_unstuck.rs`, #5635).
+fn material_xform(tree: &replica::tree::Tree) -> sim::ground::scene::Xform {
+    let gh = tree.handle(ground()).unwrap();
+    let node = tree.node(tree.handle(plank()).unwrap()).unwrap();
+    let Some(slot) = node.slot() else {
+        return sim::ground::scene::xform_to(tree, tree.handle(plank()).unwrap(), gh).unwrap();
+    };
+    let parent = tree.handle(node.parent().unwrap()).unwrap();
+    let local = node.place().unwrap();
+    let Some(Value::Array(rows)) = tree
+        .node(parent)
+        .unwrap()
+        .fields()
+        .get(&replica::activity::F_RIDES)
+    else {
+        panic!("a carried rider's published points");
+    };
+    let mm = |v: &Value| match v {
+        Value::Uint(n) => i64::try_from(*n).unwrap() * 1000,
+        Value::Nint(n) => -(i64::try_from(*n).unwrap() + 1) * 1000,
+        _ => panic!("a rider coordinate"),
+    };
+    let offsets: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            Value::Array(r) if matches!(r.first(), Some(Value::Uint(n)) if *n == slot) => {
+                Some(Vec3::new(mm(&r[1]), mm(&r[2]), mm(&r[3])))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offsets.len(), 1, "one published rider point for the slot");
+    let frame = sim::ground::scene::xform_to(tree, parent, gh).unwrap();
+    sim::ground::scene::Xform {
+        pos: frame
+            .point(offsets[0].plus(local.position).unwrap())
+            .unwrap(),
+        rot: frame.rot.then(local.orientation).unwrap(),
+    }
+}
+
 struct Audit {
     violations: Vec<String>,
     legal_carried: usize,
@@ -237,7 +299,7 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
     };
     let mut original_holds = None;
     let mut original_members = None;
-    let fixed = carry::Fixed::of(r.tree(), ground()).unwrap();
+    let fixed = fixed(blocked);
     let load = Load::of(&panel()).unwrap();
     let mut last_material = None;
     let bytes = clock.run.store.0.lock().unwrap().bytes.clone();
@@ -270,12 +332,7 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
             );
             continue;
         };
-        let material = sim::ground::scene::xform_to(
-            tree,
-            tree.handle(plank()).unwrap(),
-            tree.handle(ground()).unwrap(),
-        )
-        .unwrap();
+        let material = material_xform(tree);
         let material_pose = (material.pos, material.rot);
         assert_eq!(
             holds.load,
@@ -362,12 +419,7 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
         )
         .expect("the actual load sweep between every held sample clears fixed geometry");
         last_material = Some(material_pose);
-        let x = sim::ground::scene::xform_to(
-            tree,
-            tree.handle(plank()).unwrap(),
-            tree.handle(ground()).unwrap(),
-        )
-        .unwrap();
+        let x = material_xform(tree);
         let mut legal = true;
         for hold in &holds.holds {
             let body = feet.get(&hold.body).expect("a real original carrier");
@@ -395,8 +447,7 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
 }
 
 fn run_case(blocked: bool, tick_us: u64) -> Audit {
-    let initial = fixture(blocked);
-    let fixed = carry::Fixed::of(initial.tree(), ground()).unwrap();
+    let fixed = fixed(blocked);
     let load = Load::of(&panel()).unwrap();
     assert_eq!(load.places(), [-1_050_000, 1_050_000]);
     let [(front, f), (back, b)] = positions();
