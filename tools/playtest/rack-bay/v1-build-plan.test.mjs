@@ -151,3 +151,13 @@ test('west candidate selects the unchanged single-bay plan through the case alia
   assert.equal(candidate.file, original.file);
   assert.deepEqual(candidate.pin, {...original.pin, case: 'single_bay_west'});
 });
+
+for (const [alias, original] of [['two_bays_composed', 'two_bays'], ['partial_deck_composed', 'partial_deck']]) {
+  test(`${alias} selects the unchanged authoritative plan through an explicit alias`, () => {
+    const selected = v1BuildPlan(alias), retained = v1BuildPlan(original);
+    assert.deepEqual(selected.bytes, retained.bytes);
+    assert.deepEqual(selected.plan, retained.plan);
+    assert.equal(selected.file, retained.file);
+    assert.deepEqual(selected.pin, {...retained.pin, case: alias});
+  });
+}

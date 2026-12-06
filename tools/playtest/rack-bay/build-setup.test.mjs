@@ -96,3 +96,48 @@ test('west candidate refuses changed raw preparation bytes before using valid JS
     syncBuiltinESMExports();
   }
 });
+
+const composedFixture = new URL('./fixtures/two-bays-composed.json', import.meta.url);
+const composedHash = '7486868cea04bb37dde67171482c057af04162a620d210dba3a8c736125a6525';
+
+for (const preset of ['two_bays_composed', 'partial_deck_composed']) {
+  test(`${preset} preserves the exact native composed operations with only filtering and ground substitution`, () => {
+    const actual = setupParts(preset, 'fixture-ground');
+    const bytes = fs.readFileSync(composedFixture);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), composedHash);
+    const native = JSON.parse(bytes);
+    const expected = native.filter(part => preset === 'two_bays_composed' || !['sheet_2_1', 'sheet_2_2'].includes(part.place));
+    assert.deepEqual(actual, expected);
+    for (const ground of ['composed-ground', null]) {
+      assert.deepEqual(setupParts(preset, ground), expected.map(part => ({...part, op: {...part.op, in: ground}})));
+    }
+    assert.equal(actual.length, preset === 'two_bays_composed' ? 25 : 23);
+    assert.deepEqual(fs.readFileSync(composedFixture), bytes);
+  });
+}
+
+test('partial composed preparation changes only the three accepted future-beam x coordinates', () => {
+  const original = setupParts('partial_deck', 'fixture-ground');
+  const positions = {beam_2_low_l: 7.1, beam_2_low_r: 7.3, beam_2_high_l: 7.2};
+  assert.deepEqual(setupParts('partial_deck_composed', 'fixture-ground'), original.map(part =>
+    Object.hasOwn(positions, part.place)
+      ? {...part, op: {...part.op, at: [positions[part.place], ...part.op.at.slice(1)]}}
+      : part));
+});
+
+test('composed aliases reject changed raw preparation bytes', t => {
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    const bytes = read(file, ...args);
+    return String(file).endsWith('/fixtures/two-bays-composed.json')
+      ? Buffer.concat([Buffer.from(bytes), Buffer.from('\n')]) : bytes;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const preset of ['two_bays_composed', 'partial_deck_composed'])
+      assert.throws(() => setupParts(preset, 'fixture-ground'), /preparation revision mismatch/);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
