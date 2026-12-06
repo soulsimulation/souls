@@ -395,13 +395,27 @@ test('#4700: a copy confirmed within 1 s answers at once, the world not asked; a
   } finally {
     relay.deaf = false;
   }
+  const looked = performance.now();
   // No command for 9 s in a still world: an act's answer, which does not ask, comes from a copy the daemon confirmed
   // by itself seconds ago, not one `unconfirmed` since the last command (FRESH_MS, 8 s).
   await sleep(9000);
-  const act = await request(rt.socket, { op: 'act', verb: 'eden:wave' });
+  // Asked while the next of those confirms is under way (its answer held back, so it stays under way): the copy it has
+  // not yet touched answers, not stale (before, it said stale, `syncing`, whenever an act met a confirm, in CI).
+  relay.deaf = true;
+  let act;
+  try {
+    await waitFor(async () => (await status()).syncing, 10_000);
+    act = await request(rt.socket, { op: 'act', verb: 'eden:wave' });
+  } finally {
+    relay.cut();
+    relay.deaf = false;
+  }
   outputs.push(JSON.stringify(act));
   assert.equal(act.stale, undefined, JSON.stringify(act).slice(0, 300));
-  assert.ok(act.age < 6000, `age ${act.age}`);
+  // Confirmed by the daemon itself since the last command (the look): a copy not confirmed since would be older.
+  const since = performance.now() - looked;
+  assert.ok(act.age < since, `age ${act.age}, ${Math.round(since)} ms after the look`);
+  await waitFor(async () => { const s = await status(); return s.connected && !s.syncing; });
 });
 
 test('another client of the Soul takes it: this one is told so, never takes it from the live one, takes it once that one has gone or at its own next command', async () => {
