@@ -3177,8 +3177,8 @@ mod selection_tests {
             // The recorded straight-up/then-slide path still meets the adjacent sheet.
             // Admission now selects the approved alignment only after this load sweep fails.
             let original_via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
-            let original_sweeps = clear(&tree, from, original_via)
-                .and_then(|()| clear(&tree, original_via, to));
+            let original_sweeps =
+                clear(&tree, from, original_via).and_then(|()| clear(&tree, original_via, to));
             if !exact {
                 let error = original_sweeps.expect_err("recorded original sweep stays blocked");
                 assert_eq!(error.name, "part.way-blocked");
@@ -3189,13 +3189,9 @@ mod selection_tests {
             clear(&tree, admitted.via, to).expect("admitted second load sweep");
             let tick = sim::activity::carry::HOIST_TICK;
             for k in 0..=admitted.rise / tick {
-                let node = sim::activity::carry::between(
-                    from,
-                    admitted.via,
-                    (0, admitted.rise),
-                    k * tick,
-                )
-                .unwrap();
+                let node =
+                    sim::activity::carry::between(from, admitted.via, (0, admitted.rise), k * tick)
+                        .unwrap();
                 out_of_reach(&carriers, node)
                     .expect("both actual hand contacts reach every first-leg sample");
             }
