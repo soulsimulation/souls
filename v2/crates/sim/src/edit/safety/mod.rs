@@ -50,7 +50,7 @@ use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
 use crate::ground::scene::{slot_points, solids_under, within, xform_to};
-use crate::links::Link;
+use crate::links::{Building, Link};
 use crate::routes::{ALL, Map, Mask, Spot};
 use crate::walk::town::{Basis, Fresh, Rebuilt, Town};
 use replica::edit::{BURIES, CUTS_OFF, IN_USE, Unsafe, Use};
@@ -258,21 +258,32 @@ pub struct Known<'a> {
     pub basis: Basis,
     pub versions: &'a Versions,
     links: BTreeMap<Id, &'a Link>,
+    /// Each body class the town prepared (S13b): its route map and links, kept as the standard class's are (#6285).
+    classes: BTreeMap<Size, (&'a Map, BTreeMap<Id, &'a Link>)>,
+}
+
+/// Each link of `buildings`, the first building that holds it (as the town finds it).
+fn links_of(buildings: &[Building]) -> BTreeMap<Id, &Link> {
+    let mut links = BTreeMap::new();
+    for l in buildings.iter().flat_map(|b| &b.links) {
+        links.entry(l.id).or_insert(l);
+    }
+    links
 }
 
 impl<'a> Known<'a> {
     /// What `town` gives the guard; its tree is the copy's.
     pub fn of(town: &'a Town) -> Known<'a> {
-        let mut links = BTreeMap::new();
-        for l in town.buildings.iter().flat_map(|b| &b.links) {
-            links.entry(l.id).or_insert(l);
-        }
         Known {
             ground: town.ground,
             map: &town.map,
             basis: town.basis(),
             versions: &town.versions,
-            links,
+            links: links_of(&town.buildings),
+            classes: town
+                .class_maps()
+                .map(|(size, map, buildings)| (size, (map, links_of(buildings))))
+                .collect(),
         }
     }
 }
@@ -300,16 +311,57 @@ pub fn guard_kept(
     part: &Part,
     known: &Known,
 ) -> Result<(Guard, Rebuilt), String> {
+    guard_kept_classes(before, header, part, known, []).map(|(g, _, r)| (g, r))
+}
+
+/// [`guard_kept`] with the guard for each body class in `sizes` too (#6285): a class the town prepared is judged on
+/// its own map before the change and that map with what the same rebuild cut again for it put on (S13b), as the
+/// standard class is, so an edit cuts no class's whole ground; a class the town has not prepared is built whole on
+/// both sides ([`guard_for`]). The same verdicts as [`guard_for`]; one thread, the classes in order.
+pub fn guard_kept_classes(
+    before: &Tree,
+    header: &Header,
+    part: &Part,
+    known: &Known,
+    sizes: impl IntoIterator<Item = Size>,
+) -> Result<(Guard, BTreeMap<Size, Guard>, Rebuilt), String> {
     crate::commit::off_clock();
     let g = known.ground;
     let mut after = before.frozen();
     let r = Town::rebuild_on(&mut after, header, g, known.versions, &known.basis, part)?;
-    let v = |n: Id| r.versions.of(n);
-    let link_of = |id: Id| known.links.get(&id).map(|l| (*l).clone());
-    let (mut map, bs) = match &r.fresh {
+    let side = |map: &Map, links: &BTreeMap<Id, &Link>, fresh: &Fresh| -> Result<Guard, String> {
+        let a = map_after(g, &r.versions, map, links, fresh)?;
+        let sides = Sides::of(before, &after, part, header.zone, g, map.clone(), a);
+        Ok(Guard::of(before, part, Some(sides)))
+    };
+    let standard = side(known.map, &known.links, &r.fresh)?;
+    let sizes: BTreeSet<Size> = sizes.into_iter().filter(|&s| s != Size::Standard).collect();
+    let mut classes = BTreeMap::new();
+    for size in sizes {
+        let guard = match (known.classes.get(&size), r.class(size)) {
+            (Some((map, links)), Some(fresh)) => side(map, links, fresh)?,
+            _ => guard_for(before, header, Some(g), part, size)?,
+        };
+        classes.insert(size, guard);
+    }
+    Ok((standard, classes, r))
+}
+
+/// One class's route map after a change, from its map `before` it and what the rebuild built for it: the whole
+/// ground, or its squares cut again and its buildings read again put on, as the install puts them (G2b).
+fn map_after(
+    g: Id,
+    versions: &Versions,
+    before: &Map,
+    links: &BTreeMap<Id, &Link>,
+    fresh: &Fresh,
+) -> Result<Map, String> {
+    let v = |n: Id| versions.of(n);
+    let link_of = |id: Id| links.get(&id).map(|l| (*l).clone());
+    let (mut map, bs) = match fresh {
         Fresh::Whole(a) => (a.0.clone(), &[][..]),
         Fresh::Squares(squares, _, bs) => {
-            let mut m = known.map.clone();
+            let mut m = before.clone();
             let cut = squares
                 .iter()
                 .map(|(sq, p, _, wet)| (*sq, p.clone(), wet.clone()))
@@ -317,13 +369,12 @@ pub fn guard_kept(
             m.replace_squares(g, v(g), cut, &link_of)?;
             (m, &bs[..])
         }
-        Fresh::Buildings(bs) => (known.map.clone(), &bs[..]),
+        Fresh::Buildings(bs) => (before.clone(), &bs[..]),
     };
     for (b, _) in bs {
         map.replace(b, &v);
     }
-    let sides = Sides::of(before, &after, part, header.zone, g, known.map.clone(), map);
-    Ok((Guard::of(before, part, Some(sides)), r))
+    Ok(map)
 }
 
 impl Sides {

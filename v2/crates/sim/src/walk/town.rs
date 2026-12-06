@@ -570,6 +570,11 @@ impl Rebuilt {
             .collect()
     }
 
+    /// What this rebuild built for the prepared class `size` (S13b), none for a class it did not prepare (#6285).
+    pub(crate) fn class(&self, size: Size) -> Option<&Fresh> {
+        self.classes.get(&size).map(|(f, _)| f)
+    }
+
     /// The open ground's squares cut again alone (G3b), none when the whole was built.
     pub fn cut_squares(&self) -> Vec<(i32, i32)> {
         match &self.fresh {
@@ -942,6 +947,13 @@ impl Town {
             .map(|(&size, g)| (size, g.basis.clone()))
             .collect();
         basis
+    }
+
+    /// Each prepared class's route map and buildings, as the edit guard keeps them (#6285, `crate::edit::safety`).
+    pub(crate) fn class_maps(&self) -> impl Iterator<Item = (Size, &Map, &[Building])> {
+        self.classes
+            .iter()
+            .map(|(&size, g)| (size, &g.map, g.buildings.as_slice()))
     }
 
     /// Off-clock startup preparation, only for classes admitted by the configured catalogue.
