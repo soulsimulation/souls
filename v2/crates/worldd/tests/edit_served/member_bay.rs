@@ -1057,19 +1057,65 @@ fn a1_v1_thirty_one_place_corridor_on_prepared_south_ground_after_four_joins() {
     prepared_corridor_build("ms-v1-corridor-31-ground", 31);
 }
 
-fn prepared_corridor_build(tag: &str, places: usize) {
-    use super::*;
-    const PLAN: &str = include_str!("member_bay_corridor_v1.json");
-    const PREPARATION: &str = include_str!("member_bay_preparation_corridor_v1.json");
-    assert_eq!(
-        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
-        "2d64a3220183f10219b6f45b3f1b791d3d9bdd3209863083466623662879bd95"
+/// Candidate authored staging; the original prepared-ground corridor controls keep their exact inputs.
+#[test]
+fn a1_v1_six_place_corridor_prefix_with_composed_preparation_on_prepared_ground_after_four_joins() {
+    prepared_corridor_build_with_preparation(
+        "ms-v1-corridor-six-composed",
+        6,
+        composed_corridor_preparation(),
     );
+}
+
+/// Execute only after the composed prepared-ground six-place prefix passes.
+#[test]
+fn a1_v1_thirty_one_place_corridor_with_composed_preparation_on_prepared_ground_after_four_joins() {
+    prepared_corridor_build_with_preparation(
+        "ms-v1-corridor-31-composed",
+        31,
+        composed_corridor_preparation(),
+    );
+}
+
+fn composed_corridor_preparation() -> &'static str {
+    use super::*;
+    const ORIGINAL: &str = include_str!("member_bay_preparation_corridor_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_corridor_composed_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "0dffd048efcb1155b7480714cbdc47778d178ebd9c56f31b7fc0119efc090389"
+    );
+    let expected = ORIGINAL
+        .replacen("{\"place\":\"beam_2_low_l\",\"op\":{\"op\":\"place\",\"name\":8,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.5,0,8.5],\"title\":\"beam 2 low l\"}}", "{\"place\":\"beam_2_low_l\",\"op\":{\"op\":\"place\",\"name\":8,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.1,0,8.5],\"title\":\"beam 2 low l\"}}", 1)
+        .replacen("{\"place\":\"beam_2_high_l\",\"op\":{\"op\":\"place\",\"name\":10,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.3999999999999999,0,8.5],\"title\":\"beam 2 high l\"}}", "{\"place\":\"beam_2_high_l\",\"op\":{\"op\":\"place\",\"name\":10,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.2,0,8.5],\"title\":\"beam 2 high l\"}}", 1)
+        .replacen("{\"place\":\"beam_3_low_l\",\"op\":{\"op\":\"place\",\"name\":13,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.5,0,11.396],\"title\":\"beam 3 low l\"}}", "{\"place\":\"beam_3_low_l\",\"op\":{\"op\":\"place\",\"name\":13,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.1,0,11.396],\"title\":\"beam 3 low l\"}}", 1)
+        .replacen("{\"place\":\"beam_3_high_l\",\"op\":{\"op\":\"place\",\"name\":15,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.3999999999999999,0,11.396],\"title\":\"beam 3 high l\"}}", "{\"place\":\"beam_3_high_l\",\"op\":{\"op\":\"place\",\"name\":15,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.2,0,11.396],\"title\":\"beam 3 high l\"}}", 1)
+        ;
+    assert_eq!(
+        json::parse(PREPARATION).unwrap().to_json(),
+        json::parse(&expected).unwrap().to_json(),
+        "only four future left-beam stock x positions change"
+    );
+    PREPARATION
+}
+
+fn prepared_corridor_build(tag: &str, places: usize) {
+    const PREPARATION: &str = include_str!("member_bay_preparation_corridor_v1.json");
     assert_eq!(
         replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
         "4677703b978c904c3252f5136d7f6577c24cf3cb942dfa9d287def7c61a3d533"
     );
-    let mut c = super::member_steps::Case::exact_plan_with_preparation(tag, PLAN, PREPARATION, 4);
+    prepared_corridor_build_with_preparation(tag, places, PREPARATION);
+}
+
+fn prepared_corridor_build_with_preparation(tag: &str, places: usize, preparation: &str) {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_corridor_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "2d64a3220183f10219b6f45b3f1b791d3d9bdd3209863083466623662879bd95"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(tag, PLAN, preparation, 4);
     assert_eq!(c.places.len(), 31);
     assert_eq!(c.parts.len(), 31);
     assert_eq!(
