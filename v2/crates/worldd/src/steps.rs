@@ -5383,7 +5383,7 @@ mod leave_tests {
                 pre_raise_next(at, destination, resting, lay).unwrap(),
                 PreRaiseStep::Turn
             );
-            assert!(e.asm.as_ref().unwrap().approaches.get(&child).is_none());
+            assert!(!e.asm.as_ref().unwrap().approaches.contains_key(&child));
             assert!(
                 e.activities
                     .members(parent)
@@ -5416,202 +5416,203 @@ mod leave_tests {
                 let fixed = Fixed::of(&tree, ground).unwrap();
                 let mut latest = start;
                 let mut samples = 0;
-                let mut audit = |effects: &[Effect]| {
-                    for effect in effects {
-                        if let replica::effects::Body::Changes(changes) = &effect.body {
-                            for change in changes {
-                                let Change::Motion(m) = &change.change else {
-                                    continue;
-                                };
-                                if m.node != child {
-                                    continue;
-                                }
-                                assert_eq!(m.pose.frame, start.frame);
-                                assert_eq!(
-                                    (m.pose.position.x, m.pose.position.z, m.pose.orientation),
-                                    (start.position.x, start.position.z, start.orientation)
-                                );
-                                assert!(m.pose.position.y <= latest.position.y);
-                                sim::activity::carry::node_way(
-                                    &fixed,
-                                    &actual_load,
-                                    0,
-                                    (latest.position, latest.orientation),
-                                    (m.pose.position, m.pose.orientation),
-                                )
-                                .unwrap();
-                                let (quad, a) = sim::activity::carry::outline_at(
-                                    &actual_load,
-                                    (latest.position, latest.orientation),
-                                    0,
-                                )
-                                .unwrap();
-                                let (next, b) = sim::activity::carry::outline_at(
-                                    &actual_load,
-                                    (m.pose.position, m.pose.orientation),
-                                    0,
-                                )
-                                .unwrap();
-                                assert_eq!(quad, next);
-                                assert!(
-                                    fixed
-                                        .hit_but(&quad, [a[0].min(b[0]), a[1].max(b[1])], &[])
-                                        .is_none()
-                                );
-                                latest = m.pose;
-                                samples += 1;
-                            }
-                        }
-                    }
-                };
                 let mut slots = Slots::new();
                 let mut leaves = Vec::new();
                 let mut completed = BTreeMap::<Id, usize>::new();
-                for (index, (who, owner)) in [(body, soul), (partner, partner_soul)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let leave = Act {
-                        id: mint.mint().unwrap(),
-                        soul: owner,
-                        body: who,
-                        verb: Verb::Leave,
-                        target: Some(parent),
-                        params: BTreeMap::new(),
-                    };
-                    e.act(
-                        &tree,
-                        &mut c,
-                        &mut slots,
-                        &town,
-                        &leave,
-                        2_000 + index as i64,
-                    )
-                    .unwrap();
-                    let answer = PendingLeaveAnswer {
-                        intent: leave.id,
-                        body: who,
-                        key: vec![1, 2, 3],
-                        request: replica::intents::Intent {
-                            actor: Actor::Soul(owner),
-                            verb: n("activity:leave"),
-                            target: Some(replica::intents::Target::Node(parent)),
-                            parameters: BTreeMap::new(),
-                            sequence: 42 + index as u64,
-                            basis: Value::Array(vec![
-                                Value::Bytes(vec![1; 16]),
-                                ground.to_value(),
-                                Value::Uint(1),
-                                Value::Uint(0),
-                            ]),
-                            expiry: i64::MAX,
-                            resources: Vec::new(),
-                            fallbacks: Vec::new(),
-                            replaces: None,
-                            body: None,
-                            reflex: false,
-                        },
-                    };
-                    append_member_leave_answers(&mut e.out, |id| {
-                        (id == leave.id).then(|| answer.clone())
-                    })
-                    .unwrap();
-                    audit(&e.out);
-                    flush(&mut e, &mut tree);
-                    if !e.waits(leave.id) && !e.member_leave_pending(&tree, leave.id) {
-                        *completed.entry(leave.id).or_default() += 1;
-                    }
-                    leaves.push(leave);
-                }
-                assert!(e.carries.get(&child).is_some_and(|carry| carry.lowering()));
                 let mut released = false;
-                for now in (52_000..=10_002_000).step_by(50_000) {
-                    assert!(c.step(&town.surfaces, 50_000, now).refused.is_empty());
-                    e.tick(&tree, &mut c, &mut slots, &town, now);
-                    audit(&e.out);
-                    flush(&mut e, &mut tree);
-                    e.member_builds(&tree, &mut c, &mut slots, &town, now);
-                    audit(&e.out);
-                    flush(&mut e, &mut tree);
-                    let (ready, refused) = e.assembled();
-                    assert!(refused.is_empty());
-                    for ready in ready {
-                        assert_eq!(ready.activity, child);
-                        audit(&ready.effects);
-                        checked_ready(&mut e, &mut tree, now, &ready);
-                    }
-                    for retry in e.reruns() {
-                        assert!(
-                            leaves
-                                .iter()
-                                .any(|leave| leave_ids(leave) == leave_ids(&retry))
-                        );
-                        e.act(&tree, &mut c, &mut slots, &town, &retry, now)
-                            .unwrap();
-                        audit(&e.out);
-                        flush(&mut e, &mut tree);
-                        if !e.waits(retry.id) && !e.member_leave_pending(&tree, retry.id) {
-                            *completed.entry(retry.id).or_default() += 1;
+                {
+                    let mut audit = |effects: &[Effect]| {
+                        for effect in effects {
+                            if let replica::effects::Body::Changes(changes) = &effect.body {
+                                for change in changes {
+                                    let Change::Motion(m) = &change.change else {
+                                        continue;
+                                    };
+                                    if m.node != child {
+                                        continue;
+                                    }
+                                    assert_eq!(m.pose.frame, start.frame);
+                                    assert_eq!(
+                                        (m.pose.position.x, m.pose.position.z, m.pose.orientation),
+                                        (start.position.x, start.position.z, start.orientation)
+                                    );
+                                    assert!(m.pose.position.y <= latest.position.y);
+                                    sim::activity::carry::node_way(
+                                        &fixed,
+                                        &actual_load,
+                                        0,
+                                        (latest.position, latest.orientation),
+                                        (m.pose.position, m.pose.orientation),
+                                    )
+                                    .unwrap();
+                                    let (quad, a) = sim::activity::carry::outline_at(
+                                        &actual_load,
+                                        (latest.position, latest.orientation),
+                                        0,
+                                    )
+                                    .unwrap();
+                                    let (next, b) = sim::activity::carry::outline_at(
+                                        &actual_load,
+                                        (m.pose.position, m.pose.orientation),
+                                        0,
+                                    )
+                                    .unwrap();
+                                    assert_eq!(quad, next);
+                                    assert!(
+                                        fixed
+                                            .hit_but(&quad, [a[0].min(b[0]), a[1].max(b[1])], &[])
+                                            .is_none()
+                                    );
+                                    latest = m.pose;
+                                    samples += 1;
+                                }
+                            }
                         }
-                    }
-                    for id in e.answered() {
-                        assert!(leaves.iter().any(|leave| leave.id == id));
-                        *completed.entry(id).or_default() += 1;
-                    }
-                    for who in [body, partner] {
-                        assert!(matches!(c.body(who).unwrap().pose.support,
-                            Support::Surface { surface, height: 0 } if surface == ground));
-                    }
-                    let material = tree.node(tree.handle(load).unwrap()).unwrap();
-                    if material.parent() == Some(child) {
-                        assert_eq!(
-                            material.place().unwrap(),
-                            held,
-                            "actual held transform remains authoritative"
-                        );
-                        assert_eq!(Fixed::of(&tree, ground).unwrap(), fixed);
-                        assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
-                        assert_eq!(held.support, Support::Slot);
-                        // Carry's dynamic slot uses the published local material transform;
-                        // static scene lookup cannot resolve that slot from a kind point.
-                        let crew_pose = sim::ground::scene::xform_to(
+                    };
+                    for (index, (who, owner)) in [(body, soul), (partner, partner_soul)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let leave = Act {
+                            id: mint.mint().unwrap(),
+                            soul: owner,
+                            body: who,
+                            verb: Verb::Leave,
+                            target: Some(parent),
+                            params: BTreeMap::new(),
+                        };
+                        e.act(
                             &tree,
-                            tree.handle(child).unwrap(),
-                            tree.handle(ground).unwrap(),
+                            &mut c,
+                            &mut slots,
+                            &town,
+                            &leave,
+                            2_000 + index as i64,
                         )
                         .unwrap();
-                        let x = sim::ground::scene::Xform {
-                            pos: crew_pose.point(held.position).unwrap(),
-                            rot: crew_pose.rot.then(held.orientation).unwrap(),
+                        let answer = PendingLeaveAnswer {
+                            intent: leave.id,
+                            body: who,
+                            key: vec![1, 2, 3],
+                            request: replica::intents::Intent {
+                                actor: Actor::Soul(owner),
+                                verb: n("activity:leave"),
+                                target: Some(replica::intents::Target::Node(parent)),
+                                parameters: BTreeMap::new(),
+                                sequence: 42 + index as u64,
+                                basis: Value::Array(vec![
+                                    Value::Bytes(vec![1; 16]),
+                                    ground.to_value(),
+                                    Value::Uint(1),
+                                    Value::Uint(0),
+                                ]),
+                                expiry: i64::MAX,
+                                resources: Vec::new(),
+                                fallbacks: Vec::new(),
+                                replaces: None,
+                                body: None,
+                                reflex: false,
+                            },
                         };
-                        let holds = holds_on(&tree, child).unwrap();
-                        assert!(!holds.holds.is_empty());
-                        let carriers: Vec<_> = holds
-                            .holds
-                            .iter()
-                            .map(|hold| crate::assembly::Carrier {
-                                body: hold.body,
-                                feet: c.body(hold.body).unwrap().pose.position,
-                                reach: slots.reach_of(hold.body),
-                                grip: hold.at,
-                                hands: Some(hold.hands),
-                            })
-                            .collect();
-                        crate::assembly::out_of_reach(&carriers, (x.pos, x.rot)).unwrap();
-                    } else {
-                        assert_eq!(material.parent(), Some(ground));
-                        assert!(matches!(material.place().unwrap().support,
-                            Support::Surface { surface, height: 0 } if surface == ground));
-                        released = true;
-                        if leaves
-                            .iter()
-                            .all(|leave| !e.member_leave_pending(&tree, leave.id))
-                        {
-                            break;
+                        append_member_leave_answers(&mut e.out, |id| {
+                            (id == leave.id).then(|| answer.clone())
+                        })
+                        .unwrap();
+                        audit(&e.out);
+                        flush(&mut e, &mut tree);
+                        if !e.waits(leave.id) && !e.member_leave_pending(&tree, leave.id) {
+                            *completed.entry(leave.id).or_default() += 1;
+                        }
+                        leaves.push(leave);
+                    }
+                    assert!(e.carries.get(&child).is_some_and(|carry| carry.lowering()));
+                    for now in (52_000..=10_002_000).step_by(50_000) {
+                        assert!(c.step(&town.surfaces, 50_000, now).refused.is_empty());
+                        e.tick(&tree, &mut c, &mut slots, &town, now);
+                        audit(&e.out);
+                        flush(&mut e, &mut tree);
+                        e.member_builds(&tree, &mut c, &mut slots, &town, now);
+                        audit(&e.out);
+                        flush(&mut e, &mut tree);
+                        let (ready, refused) = e.assembled();
+                        assert!(refused.is_empty());
+                        for ready in ready {
+                            assert_eq!(ready.activity, child);
+                            audit(&ready.effects);
+                            checked_ready(&mut e, &mut tree, now, &ready);
+                        }
+                        for retry in e.reruns() {
+                            assert!(
+                                leaves
+                                    .iter()
+                                    .any(|leave| leave_ids(leave) == leave_ids(&retry))
+                            );
+                            e.act(&tree, &mut c, &mut slots, &town, &retry, now)
+                                .unwrap();
+                            audit(&e.out);
+                            flush(&mut e, &mut tree);
+                            if !e.waits(retry.id) && !e.member_leave_pending(&tree, retry.id) {
+                                *completed.entry(retry.id).or_default() += 1;
+                            }
+                        }
+                        for id in e.answered() {
+                            assert!(leaves.iter().any(|leave| leave.id == id));
+                            *completed.entry(id).or_default() += 1;
+                        }
+                        for who in [body, partner] {
+                            assert!(matches!(c.body(who).unwrap().pose.support,
+                                Support::Surface { surface, height: 0 } if surface == ground));
+                        }
+                        let material = tree.node(tree.handle(load).unwrap()).unwrap();
+                        if material.parent() == Some(child) {
+                            assert_eq!(
+                                material.place().unwrap(),
+                                held,
+                                "actual held transform remains authoritative"
+                            );
+                            assert_eq!(Fixed::of(&tree, ground).unwrap(), fixed);
+                            assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
+                            assert_eq!(held.support, Support::Slot);
+                            // Carry's dynamic slot uses the published local material transform;
+                            // static scene lookup cannot resolve that slot from a kind point.
+                            let crew_pose = sim::ground::scene::xform_to(
+                                &tree,
+                                tree.handle(child).unwrap(),
+                                tree.handle(ground).unwrap(),
+                            )
+                            .unwrap();
+                            let x = sim::ground::scene::Xform {
+                                pos: crew_pose.point(held.position).unwrap(),
+                                rot: crew_pose.rot.then(held.orientation).unwrap(),
+                            };
+                            let holds = holds_on(&tree, child).unwrap();
+                            assert!(!holds.holds.is_empty());
+                            let carriers: Vec<_> = holds
+                                .holds
+                                .iter()
+                                .map(|hold| crate::assembly::Carrier {
+                                    body: hold.body,
+                                    feet: c.body(hold.body).unwrap().pose.position,
+                                    reach: slots.reach_of(hold.body),
+                                    grip: hold.at,
+                                    hands: Some(hold.hands),
+                                })
+                                .collect();
+                            crate::assembly::out_of_reach(&carriers, (x.pos, x.rot)).unwrap();
+                        } else {
+                            assert_eq!(material.parent(), Some(ground));
+                            assert!(matches!(material.place().unwrap().support,
+                                Support::Surface { surface, height: 0 } if surface == ground));
+                            released = true;
+                            if leaves
+                                .iter()
+                                .all(|leave| !e.member_leave_pending(&tree, leave.id))
+                            {
+                                break;
+                            }
                         }
                     }
                 }
-                drop(audit);
                 assert!(
                     released && samples > 1,
                     "actual continuous native lowering precedes release"
