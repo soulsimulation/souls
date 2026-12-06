@@ -68,27 +68,12 @@ fn a1_v1_thirteen_places_with_near_final_sheet_after_four_joins() {
     c.replay();
 }
 
-/// The failed film's south-side approach, expressed through ordinary prejoin Walks.
-/// Its historical Turn stall remains evidence; exact follower arrival may prevent Turn.
-#[test]
-fn a1_v1_west_frames_progress_after_south_setup_walks_and_four_joins() {
+/// Admit the named site's extended south outline before any participant sends an act.
+/// Reuse the film fixture's creator edit; all other boundaries and positions stay authored.
+fn prepare_south_ground(c: &super::member_steps::Case) {
     use super::*;
-    use replica::effects::Cause;
-    let mut c = super::member_steps::Case::exact_plan_with_preparation(
-        "ms-v1-west-south",
-        include_str!("member_bay_single_high_first_v1.json"),
-        include_str!("member_bay_preparation_west_staging_v1.json"),
-        4,
-    );
-    assert_eq!(c.places.len(), 13);
-    assert_eq!(c.parts.len(), 13);
+    assert!(c.hands.iter().all(|hand| hand.sequence == 0));
     let (copy, _) = served_copy(&c.w);
-    let plan_pose = sim::ground::scene::xform_to(
-        copy.tree(),
-        copy.tree().handle(c.site).unwrap(),
-        copy.tree().handle(c.w.ground).unwrap(),
-    )
-    .unwrap();
     // The film's flat terrain covers its south stations. This testworld instead cuts
     // open ground around authored areas: explicitly extend its named site's south
     // boundary before participants exist, leaving its other three boundaries alone.
@@ -171,6 +156,30 @@ fn a1_v1_west_frames_progress_after_south_setup_walks_and_four_joins() {
         prepared_site.fields().get(&import_eden::F_OUTLINE),
         Some(&prepared)
     );
+}
+
+/// The failed film's south-side approach, expressed through ordinary prejoin Walks.
+/// Its historical Turn stall remains evidence; exact follower arrival may prevent Turn.
+#[test]
+fn a1_v1_west_frames_progress_after_south_setup_walks_and_four_joins() {
+    use super::*;
+    use replica::effects::Cause;
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-west-south",
+        include_str!("member_bay_single_high_first_v1.json"),
+        include_str!("member_bay_preparation_west_staging_v1.json"),
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    let (copy, _) = served_copy(&c.w);
+    let plan_pose = sim::ground::scene::xform_to(
+        copy.tree(),
+        copy.tree().handle(c.site).unwrap(),
+        copy.tree().handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    prepare_south_ground(&c);
     // A participant has no body before its first act. As in the other prejoin
     // fixtures, that one ordinary Walk births it and approaches an authored station.
     // These are the retained film's four stations relative to its plan: the successful
@@ -1029,6 +1038,82 @@ fn a1_v1_six_place_corridor_prefix_with_all_thirty_one_stocks_after_four_joins()
     let joins = c.joins.clone();
     assert_eq!(joins.len(), 4);
     high_first_audit_through(&c, 90, 6);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+/// Separate prepared-ground prefix; the original corridor refusal fixture stays unchanged.
+#[test]
+fn a1_v1_six_place_corridor_prefix_on_prepared_south_ground_after_four_joins() {
+    prepared_corridor_build("ms-v1-corridor-six-ground", 6);
+}
+
+/// Execute only after the prepared six-place prefix passes; this is not map-consistency proof.
+#[test]
+fn a1_v1_thirty_one_place_corridor_on_prepared_south_ground_after_four_joins() {
+    prepared_corridor_build("ms-v1-corridor-31-ground", 31);
+}
+
+fn prepared_corridor_build(tag: &str, places: usize) {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_corridor_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_corridor_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "2d64a3220183f10219b6f45b3f1b791d3d9bdd3209863083466623662879bd95"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "4677703b978c904c3252f5136d7f6577c24cf3cb942dfa9d287def7c61a3d533"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(tag, PLAN, PREPARATION, 4);
+    assert_eq!(c.places.len(), 31);
+    assert_eq!(c.parts.len(), 31);
+    assert_eq!(
+        c.parts
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        31
+    );
+    assert_eq!(
+        c.places
+            .iter()
+            .take(6)
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "frame_2",
+            "frame_1",
+            "beam_1_high_l",
+            "beam_1_high_r",
+            "beam_1_low_l",
+            "beam_1_low_r"
+        ]
+    );
+    prepare_south_ground(&c);
+    let (copy, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert!(
+            worldd::assembly::in_slot(copy.tree(), c.site, place.number).is_none(),
+            "every original corridor place starts empty: {}",
+            place.name
+        );
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(node.parent(), Some(c.w.ground));
+        assert!(matches!(node.place().unwrap().support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_through(&c, 90, places);
     assert_eq!(c.joins, joins);
     assert!(c.hands.iter().all(|h| h.sequence == 1));
     c.server.child.kill().unwrap();
