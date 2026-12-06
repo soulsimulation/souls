@@ -41,7 +41,7 @@ use replica::pose::Frame;
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::Audience;
-use safety::{Guard, Known, Who, guard, guard_kept, guard_on};
+use safety::{Guard, Known, Who, guard, guard_kept_classes, guard_on};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -180,17 +180,12 @@ pub fn plan_classes(
 ) -> Result<Planned, Refused> {
     let mut classes = BTreeMap::new();
     let planned = plan_with(checked, copy, ground, names, |part| {
-        for size in sizes {
-            if size != Size::Standard && !classes.contains_key(&size) {
-                classes.insert(
-                    size,
-                    safety::guard_for(copy.tree(), copy.header(), ground, part, size)?,
-                );
-            }
-        }
         match known {
+            // Each class on the town's kept basis for it, as the standard class's (#6285): no whole ground cut.
             Some(k) => {
-                let (g, rebuilt) = guard_kept(copy.tree(), copy.header(), part, k)?;
+                let (g, kept, rebuilt) =
+                    guard_kept_classes(copy.tree(), copy.header(), part, k, sizes)?;
+                classes = kept;
                 let map = PlannedMap {
                     part: part.clone(),
                     ground: k.ground,
@@ -200,7 +195,17 @@ pub fn plan_classes(
                 };
                 Ok((g, Some(map)))
             }
-            None => Ok((guard(copy.tree(), copy.header(), ground, part)?, None)),
+            None => {
+                for size in sizes {
+                    if size != Size::Standard && !classes.contains_key(&size) {
+                        classes.insert(
+                            size,
+                            safety::guard_for(copy.tree(), copy.header(), ground, part, size)?,
+                        );
+                    }
+                }
+                Ok((guard(copy.tree(), copy.header(), ground, part)?, None))
+            }
         }
     })?;
     Ok(Planned { classes, ..planned })
