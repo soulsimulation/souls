@@ -17,6 +17,9 @@
 // #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, v2/client/src/mcp/server.mjs); the
 // install checks it, its card, discovery, registration and sign-in paths come from it through the front door, and each
 // paired Soul answers eden_find through it from its own world's gatewayd.
+// (6) frontdoor-0157.sh, release 0.157's reinstall, on the live-shaped file again, through each of its endings: not
+// root; the connector down; Caddy's global options without the CDN's trusted_proxies; a line that differs from
+// worlds.json; a file without /v2/kinds (installed, then undone); and OK, after which /w/eden/v2/kinds is gatewayd's.
 //   node v2/tools/ops/proxy/moved-standin.mjs     (BRAIN_MODE=fake is set for every process; nothing leaves loopback)
 // Needs caddy on the path, and directoryd, gatewayd, worldd and testworld (v2/target/debug, or DIRECTORYD=... and so
 // on) and replica's wasm-bindgen package (v2/target/wasm-load/pkg, or SOULS_REPLICA_PKG). Exit 0 when all of it holds.
@@ -113,6 +116,10 @@ const launcherPort = await listen(createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   const a = req.method === 'GET' && /^\/w\/(eden|hamlet)\//.test(path) ? answer(client, path) : null;   // as cutover.mjs answers a moved world's client
   if (a) { res.writeHead(a.status, { 'content-type': a.type, 'content-length': a.body.length, 'x-stand-in': 'old-launcher' }); res.end(a.body); return; }
+  if (/^\/w\/(eden|hamlet)\/v2\/kinds$/.test(path)) {   // as cutover.mjs answers a moved world's path it does not serve (0.157)
+    res.writeHead(404, { 'content-type': 'application/json', 'x-stand-in': 'old-launcher' }).end(JSON.stringify({ ok: false, code: 'world.new-engine', message: 'This world uses the new engine.' }));
+    return;
+  }
   const pageOf = /^\/w\/(eden|hamlet)\/$/.exec(path)?.[1];
   if (pageOf) {   // the page with its inline config, as the real launcher writes a moved world's page (page-meta.mjs)
     const config = { worldKey: pageOf, worldId: `${pageOf}-world`, worldPath: `/w/${pageOf}`, v2Stream: `/s/${pageOf}/` };
@@ -353,6 +360,51 @@ writeFileSync(join(dir, 'broken.caddy'), readFileSync(join(dir, 'moved.caddy'), 
 const broken = await sh('install', { SRC: join(dir, 'broken.caddy') });
 check(broken.code !== 0 && /validate failed/.test(broken.out) && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === live, 'a file that fails `caddy validate` is not installed and Caddy is not reloaded');
 await pairFails('after the refused install');
+
+// (6) frontdoor-0157.sh on the live-shaped file: production's front door before release 0.157's reinstall
+const asLive = () => readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === live;
+const fd = async (what, extra = {}) => {
+  // its output and errors in one stream, in the order a terminal shows them: the final line must be the last
+  const r = await new Promise((ok) => execFile('bash', ['-c', 'exec bash "$0" 2>&1', join(here, 'frontdoor-0157.sh')], { env: { ...env, ROOT_UID: String(process.getuid()), ...extra } },
+    (e, out) => ok({ code: e ? e.code : 0, out: out.trim() })));
+  console.log(`--- frontdoor-0157.sh, ${what} (exit ${r.code}):\n${r.out}`);
+  return { ...r, last: r.out.split('\n').at(-1) };
+};
+const kinds = async (when, fromLauncher) => {
+  const k = await get('/w/eden/v2/kinds');
+  check(fromLauncher ? k.old && k.status === 404 && k.body.includes('world.new-engine') : k.sys === 'v2' && !k.old && !k.body.includes('world.new-engine'),
+    `${when}: GET /w/eden/v2/kinds is ${fromLauncher ? 'today\'s launcher\'s 404 world.new-engine' : 'gatewayd\'s, not world.new-engine'} (${k.status} ${k.sys ?? 'today'} ${k.body.slice(0, 60)})`);
+};
+await kinds('live-shaped file', true);
+const notRoot = await fd('not root', { ROOT_UID: '0' });
+check(notRoot.code !== 0 && notRoot.last.includes('FAILED: run it as root') && notRoot.last.endsWith('nothing was changed') && asLive(), 'not root: refused, nothing changed');
+const down = await fd('connector down', { MCP: `127.0.0.1:${await freePort()}` });
+check(down.code !== 0 && down.last.includes('the chat-app connector') && down.last.includes('rerun the same release\'s move') && down.last.endsWith('nothing was changed') && asLive(),
+  'the connector does not answer on loopback: stops, says to wait for or rerun the release\'s move, nothing changed');
+const caddyfile = readFileSync(join(etc, 'Caddyfile'), 'utf8');
+const untrusted = await fd('no trusted_proxies in the global options');
+check(untrusted.code !== 0 && untrusted.out.includes(`the missing line, inside the global options block (the { … } at the very top) of ${join(etc, 'Caddyfile')}:\nfrontdoor-0157: \timport cdn-trust.snippet`)
+  && untrusted.last.endsWith('nothing was changed') && asLive() && readFileSync(join(etc, 'Caddyfile'), 'utf8') === caddyfile,
+  'Caddy\'s global options without the CDN\'s trusted_proxies: stops with the missing line and where it goes; the Caddyfile and the site untouched');
+// as production's Caddyfile has it (docs/operations/cdn.md, step 1)
+copyFileSync(join(repo, 'tools/world-launcher/deploy/caddy/cdn-trust.snippet'), join(etc, 'cdn-trust.snippet'));
+writeFileSync(join(etc, 'Caddyfile'), caddyfile.replace(/^\{\n/, '{\n\timport cdn-trust.snippet\n'));
+await reloaded();
+const mismatch = await fd('a line that differs from worlds.json', { SRC: join(dir, 'crossed.caddy') });
+check(mismatch.code !== 0 && mismatch.out.includes(`only in worlds.json (moved-install.sh lines): import moved-gateway hamlet ${W.hamlet.port}`)
+  && mismatch.out.includes(`only in ${join(dir, 'crossed.caddy')}: import moved-gateway hamlet ${W.eden.port}`) && mismatch.last.endsWith('nothing was changed') && asLive(),
+  'a line that differs from `moved-install.sh lines`: both sides printed, nothing changed');
+const movedText = readFileSync(join(dir, 'moved.caddy'), 'utf8');
+writeFileSync(join(dir, 'stale.caddy'), movedText.replace('|entries|kinds|', '|entries|'));
+const stale = await fd('a file without /v2/kinds', { SRC: join(dir, 'stale.caddy') });
+check(movedText.includes('|entries|kinds|') && stale.code !== 0 && stale.out.includes('moved-install: installed;') && stale.out.includes('front door GET /w/eden/v2/kinds: 404 today world.new-engine')
+  && stale.last.includes('it was undone') && asLive(), 'a file without /v2/kinds installs, its kinds check fails, and the file before is put back and reloaded');
+await kinds('after that undo', true);
+const ok = await fd('OK');
+check(ok.code === 0 && ok.last.startsWith('frontdoor-0157: OK') && ok.out.includes('front door GET /.well-known/mcp/server.json: 200 v2')
+  && ok.out.includes('front door POST /w/eden/mcp (no token): 401 v2'), 'frontdoor-0157.sh: OK, with the connector\'s card 200 and a tokenless /w/eden/mcp 401 through the front door');
+await kinds('after frontdoor-0157.sh', false);
+check((await get('/w/eden/mcp', { method: 'POST' })).status === 401, 'the connector\'s routes are live after frontdoor-0157.sh');
 
 console.log(failures.length ? `standin: ${failures.length} failed` : 'standin: all passed');
 stopAll();
