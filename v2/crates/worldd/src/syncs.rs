@@ -45,6 +45,9 @@ use std::time::{Duration, Instant};
 /// The least time between two seals of the sync copy (#1960). Parts that arrive sooner wait; a hashes request answers
 /// from the last seal. The client's `FOLLOW_AGAIN_MS` (`v2/client/src/daemon/daemon.mjs`) is the same.
 pub const SEAL_EVERY: Duration = Duration::from_millis(250);
+/// The clock the sync thread paces its seals by ([`SEAL_EVERY`]); none is the machine's. A test drives it to put a
+/// request within or past `SEAL_EVERY` of a seal with no race against the machine's load.
+pub type SealClock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// How many seal times are kept: enough to age the small window ([`sync::SMALL_SEALS`]).
 const SEAL_TIMES: usize = sync::SMALL_SEALS as usize + 1;
 
@@ -76,6 +79,7 @@ pub(crate) fn public_words(
 
 /// Starts the sync thread on `copy`, sealed, and the records its seal gave; answers carry the version `(lineage,
 /// zone, epoch)` at the copy's sequence. It ends once every sender is dropped.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn start(
     mut copy: Replica,
     mut kept: Records,
@@ -84,6 +88,7 @@ pub(crate) fn start(
     library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     text: Arc<sim::text::Store>,
     closed: Closed,
+    clock: Option<SealClock>,
 ) -> std::io::Result<Sender<ToSync>> {
     let (tx, rx) = channel();
     thread::Builder::new().name("sync".into()).spawn(move || {
@@ -98,7 +103,7 @@ pub(crate) fn start(
             // The seals' pace is this thread's, off the clock: no world state reads it (the wall-clock rule, K7, binds
             // the engine; v2/clippy.toml).
             #[allow(clippy::disallowed_methods)]
-            let now = Instant::now();
+            let now = clock.as_ref().map_or_else(Instant::now, |c| c());
             if let ToSync::Parts(parts) = &r {
                 for b in parts {
                     match Part::read(b) {
