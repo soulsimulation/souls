@@ -45,6 +45,15 @@ export function setupParts(preset, ground) {
       throw new Error('V1 preparation revision mismatch');
     return JSON.parse(bytes).map(part => ({...part, op: {...part.op, in: ground}}));
   }
+  // Explicit authored recipes share the native composed stock operations.
+  if (['two_bays_composed', 'partial_deck_composed'].includes(preset)) {
+    const bytes = readFileSync(new URL('./fixtures/two-bays-composed.json', import.meta.url));
+    if (createHash('sha256').update(bytes).digest('hex') !== '7486868cea04bb37dde67171482c057af04162a620d210dba3a8c736125a6525')
+      throw new Error('V1 preparation revision mismatch');
+    const {slots} = v1BuildPlan(preset).plan;
+    return JSON.parse(bytes).filter(part => Object.hasOwn(slots, part.place))
+      .map(part => ({...part, op: {...part.op, in: ground}}));
+  }
   // Existing served shade preparation: standing bents on their targets, rails
   // 500 mm outside theirs, and the cloth below its target. All remain loose.
   if (preset === 'timber_shade') {
