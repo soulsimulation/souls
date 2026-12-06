@@ -116,7 +116,8 @@ function oneFrame(): CarryPageFrame {
     holds: [{body: 'body', grip: 'point:end', gripUm: [0, 0, 0] as [number, number, number],
       handsUm: [[0, 0, 0], [0, 0, 200000]] as [[number, number, number], [number, number, number]]}]};
   return {at: 0, loads: {}, bodies: {person: {body: 'body', crew: 'crew', load: 'board', grip: 'point:end',
-    phase: grips.phase, sinceUs: 0, hands: {left: [0, 0, 0], right: [0, 0, .2]}, order: [0, 1], weight: 1}},
+    phase: grips.phase, sinceUs: 0, hands: {left: [0, 0, 0], right: [0, 0, .2]}, order: [0, 1], weight: 1,
+    assignment: {source: 'current-sample-cosmetic', chosenAt: 0}}},
     observations: [{grips, pose: {p: [0, 0, 0], q: [1, 0, 0, 0]}, members: [{body: 'body', soul: 'soul', role: 'side', link: 'link', intent: 'intent'}], at: 0}],
     preparations: [], contactStates: [], phaseHistory: {}, evidence: {}, errors: []};
 }

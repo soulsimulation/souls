@@ -6,9 +6,10 @@ const entry = name => JSON.parse(readFileSync(new URL(`../../../content/kinds/co
 
 test('focused history fixture keeps the proved frame geometry and one join per builder', () => {
   const frame = entry('rack_upright_12ft'), bay = entry('deck_bay');
-  assert.throws(() => focusedFrame({frame, bay}), /pinned owner/);
-  // Model the admitted owner revision; runtime must verify its exact source bytes.
-  frame.state.hold_crew.default = 1;
+  // The library frame is now the admitted one-holder owner revision; any other revision is refused.
+  const twoHolder = structuredClone(frame); twoHolder.state.hold_crew.default = 2;
+  assert.throws(() => focusedFrame({frame: twoHolder, bay}), /pinned owner/);
+  assert.equal(frame.state.hold_crew.default, 1);
   const original = structuredClone(frame);
   const recipe = focusedFrame({frame, bay});
   assert.deepEqual(frame, original, 'source revision is not changed');
