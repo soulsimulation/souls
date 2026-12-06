@@ -44,9 +44,24 @@ test('actual public station requires the right body, stopped motion and ground s
     r=>r.get(7).get(4).set(1,0),r=>r.get(7).get(4).set(2,id(3)),r=>r.get(7).get(4).set(3,1),
     r=>r.get(7).set(2,[1e6,1e6,3.5e6]),r=>r.get(7).set(2,[1e6,0,3e6]),
     r=>r.get(8).set(2,[1,0,0]),r=>r.get(8).set(3,[0,1,0]),
-    r=>r.get(8).set(4,map([[1,3],[2,map([[1,2]])]])),r=>r.delete(8)]) {
+    r=>r.get(8).set(4,map([[1,3],[2,map([[1,2]])]])),r=>r.set(8,new Map()),r=>r.set(8,null)]) {
     const r=record();change(r);assert.equal(crewStation([r],body,ground,requested),null);
   }
+});
+
+test('captured stopped public pose with no published motion qualifies without inventing velocity',async()=>{
+  const {crewStation}=await import('./crew-starts.mjs');
+  // Failed setup public stream, replayed through its pinned WASM: identifiers normalized.
+  // The exact [1,0,3.5] m position and surface support are present; field 8 is absent.
+  const captured=map([[1,id(2)],[2,'souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2'],
+    [3,id(1)],[5,map([[1,1]])],[6,new Map()],
+    [7,map([[2,[1000000,0,3500000]],[3,[0,0,1073741824,0]],[4,map([[1,1],[2,id(1)],[3,0]])]])],
+    [9,[]],[10,70]]);
+  const observed=crewStation([captured],body,ground,[1,0,3.5]);
+  assert.deepEqual(observed?.atUm,[1000000,0,3500000]);
+  assert.equal(observed.motion,'not-published');
+  captured.set(8,map([[1,10],[2,[1,0,0]],[3,[0,0,0]],[4,map([[1,2]])]]));
+  assert.equal(crewStation([captured],body,ground,[1,0,3.5]),null);
 });
 
 test('ordinal setup sends only an ordinary prejoin Walk and retains observed pose',async()=>{
