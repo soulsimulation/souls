@@ -45,6 +45,13 @@ export function setupParts(preset, ground) {
       throw new Error('V1 preparation revision mismatch');
     return JSON.parse(bytes).map(part => ({...part, op: {...part.op, in: ground}}));
   }
+  // Separate authored final-sheet approach; native single-bay execution remains unproved.
+  if (preset === 'single_bay_east_final_sheet') {
+    const bytes = readFileSync(new URL('./fixtures/single-bay-east-final-sheet.json', import.meta.url));
+    if (createHash('sha256').update(bytes).digest('hex') !== 'e819b101f1643f745b58410aba02897f6fb96dfcf716209a58e871d4430df66e')
+      throw new Error('V1 preparation revision mismatch');
+    return JSON.parse(bytes).map(part => ({...part, op: {...part.op, in: ground}}));
+  }
   // Authored future-beam piles; original corridor staging stays available as its own case.
   if (preset === 'corridor_composed') {
     const bytes = readFileSync(new URL('./fixtures/corridor-composed.json', import.meta.url));
