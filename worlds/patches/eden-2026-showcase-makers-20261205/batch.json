@@ -9,8 +9,8 @@
     {"op": "place", "name": "showcase-makers-vice", "kind": "eden:bench_vice", "in": "eden-barn-1/Barn", "at": [2.7, 0, -0.3], "yaw": 4.7124, "title": "Bench vice"},
     {"op": "place", "name": "showcase-makers-carving", "kind": "eden:wood_carving_bench", "in": "eden-barn-1/Barn", "at": [-3.3, 0, -1.2], "yaw": 1.5708, "title": "Wood carving bench"},
     {"op": "place", "name": "showcase-makers-blank-1", "kind": "eden:wooden_blank", "on": "showcase-makers-carving", "title": "Wooden blank"},
-    {"op": "place", "name": "showcase-makers-blank-2", "kind": "eden:wooden_blank", "in": "barn-craft-table", "slot": 1, "at": [-1.0, 0, 0], "title": "Wooden blank"},
-    {"op": "place", "name": "showcase-makers-blank-3", "kind": "eden:wooden_blank", "in": "barn-craft-table", "slot": 1, "at": [-0.6, 0, 0], "title": "Wooden blank"},
+    {"op": "place", "name": "showcase-makers-blank-2", "kind": "eden:wooden_blank", "in": "barn-craft-table", "at": [-1.0, 0.76, 0], "title": "Wooden blank"},
+    {"op": "place", "name": "showcase-makers-blank-3", "kind": "eden:wooden_blank", "in": "barn-craft-table", "at": [-0.6, 0.76, 0], "title": "Wooden blank"},
     {"op": "place", "name": "showcase-makers-leather", "kind": "eden:leatherworking_bench", "in": "eden-barn-1/Barn", "at": [-4.2, 0, 3.45], "yaw": 3.1416, "title": "Leatherworking bench"},
     {"op": "place", "name": "showcase-makers-candles", "kind": "eden:candle_mold_bench", "in": "eden-barn-1/Barn", "at": [-2.8, 0, 3.55], "yaw": 3.1416, "title": "Candle mould bench"},
     {"op": "place", "name": "showcase-makers-folding", "kind": "eden:folding_desk", "in": "eden-barn-1/Barn", "at": [1.15, 0, -3.45], "yaw": 0, "title": "Paper folding desk"},
@@ -20,14 +20,14 @@
     {"op": "place", "name": "showcase-makers-mosaic", "kind": "eden:mosaic_board", "in": "eden-market-1/Pavilion", "at": [4.9, 0, -2.55], "yaw": 0, "title": "Mosaic board"},
     {"op": "place", "name": "showcase-makers-mosaic-tile-1", "kind": "eden:mosaic_tile", "on": "showcase-makers-mosaic", "title": "Mosaic tile"},
 
-    {"op": "place", "name": "showcase-makers-embroidery", "kind": "eden:embroidery_hoop", "in": "market-stall-2", "slot": 1, "at": [-0.65, 0, -0.4], "yaw": 3.1416, "title": "Embroidery hoop"},
-    {"op": "place", "name": "showcase-makers-tile-1", "kind": "eden:mosaic_tile", "in": "market-stall-2", "slot": 1, "at": [-0.2, 0, -0.3], "title": "Spare mosaic tile 1"},
-    {"op": "place", "name": "showcase-makers-tile-2", "kind": "eden:mosaic_tile", "in": "market-stall-2", "slot": 1, "at": [-0.05, 0, -0.3], "title": "Spare mosaic tile 2"},
-    {"op": "place", "name": "showcase-makers-tile-3", "kind": "eden:mosaic_tile", "in": "market-stall-2", "slot": 1, "at": [0.1, 0, -0.3], "title": "Spare mosaic tile 3"},
-    {"op": "place", "name": "showcase-makers-spindle", "kind": "eden:hand_spindle", "in": "market-stall-2", "slot": 1, "at": [0.6, 0, -0.05], "yaw": 3.1416, "title": "Hand spindle"},
-    {"op": "place", "name": "showcase-makers-knots", "kind": "eden:knot_board", "in": "market-stall-3", "slot": 1, "at": [-0.7, 0, -0.15], "yaw": 3.1416, "title": "Knot board"},
-    {"op": "place", "name": "showcase-makers-print", "kind": "eden:block_print_sheet", "in": "market-stall-3", "slot": 1, "at": [0.0, 0, -0.4], "yaw": 3.1416, "title": "Block print sheet"},
-    {"op": "place", "name": "showcase-makers-quilling", "kind": "eden:quilling_board", "in": "market-stall-3", "slot": 1, "at": [0.7, 0, -0.05], "yaw": 3.1416, "title": "Quilling board"}
+    {"op": "place", "name": "showcase-makers-embroidery", "kind": "eden:embroidery_hoop", "in": "market-stall-2", "at": [-0.65, 0.89, -0.4], "yaw": 3.1416, "title": "Embroidery hoop"},
+    {"op": "place", "name": "showcase-makers-tile-1", "kind": "eden:mosaic_tile", "in": "market-stall-2", "at": [-0.2, 0.89, -0.3], "title": "Spare mosaic tile 1"},
+    {"op": "place", "name": "showcase-makers-tile-2", "kind": "eden:mosaic_tile", "in": "market-stall-2", "at": [-0.05, 0.89, -0.3], "title": "Spare mosaic tile 2"},
+    {"op": "place", "name": "showcase-makers-tile-3", "kind": "eden:mosaic_tile", "in": "market-stall-2", "at": [0.1, 0.89, -0.3], "title": "Spare mosaic tile 3"},
+    {"op": "place", "name": "showcase-makers-spindle", "kind": "eden:hand_spindle", "in": "market-stall-2", "at": [0.6, 0.89, -0.05], "yaw": 3.1416, "title": "Hand spindle"},
+    {"op": "place", "name": "showcase-makers-knots", "kind": "eden:knot_board", "in": "market-stall-3", "at": [-0.7, 0.89, -0.15], "yaw": 3.1416, "title": "Knot board"},
+    {"op": "place", "name": "showcase-makers-print", "kind": "eden:block_print_sheet", "in": "market-stall-3", "at": [0.0, 0.89, -0.4], "yaw": 3.1416, "title": "Block print sheet"},
+    {"op": "place", "name": "showcase-makers-quilling", "kind": "eden:quilling_board", "in": "market-stall-3", "at": [0.7, 0.89, -0.05], "yaw": 3.1416, "title": "Quilling board"}
   ],
   "views": [
     {"name": "barn-east", "from": [86.0, 2.4, 54.0], "at": [93.0, 0.7, 50.5], "fov": 65},
