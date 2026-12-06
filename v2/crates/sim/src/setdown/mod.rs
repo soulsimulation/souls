@@ -48,6 +48,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::place::{Facing, Outlines, Word};
+use replica::kinds::sizes::Size;
 use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Track, Vec3};
 use replica::select::{self, Anchor, Spot};
 use replica::time::Micros;
@@ -56,8 +57,8 @@ use replica::world_model::{Audience, show};
 
 use crate::activity::carry::yaw_toward;
 use crate::edit::safety::{self, Who};
+use crate::ground::MARGIN;
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
-use crate::ground::{HUMAN_RADIUS, MARGIN};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -99,8 +100,9 @@ pub enum What {
     Make(Name),
 }
 
-/// A set-down as asked: by whom, what, the words, and the bodies standing (each a Soul's body and where it stands,
-/// µm in the root's frame), which no place is chosen under.
+/// A set-down as asked: by whom, what, the words, and the bodies standing (each a Soul's body, where it stands, µm in
+/// the root's frame, and its size class), which no place is chosen under: each kept clear by its own class's radius,
+/// as its class's ground is cut round the thing (#6320).
 #[derive(Clone, Debug)]
 pub struct Ask<'a> {
     pub soul: Id,
@@ -109,7 +111,7 @@ pub struct Ask<'a> {
     pub word: Word,
     pub anchor: Option<Id>,
     pub facing: Facing,
-    pub bodies: &'a [Vec3],
+    pub bodies: &'a [(Vec3, Size)],
 }
 
 /// The engine's choice: the thing, its new parent, its pose there, what it rests on, and the place taken (its ring
@@ -542,7 +544,6 @@ fn on_ground(
     let q = turn(w, a, o, target, now)?;
     let half = turned(o.clear, q)?;
     let h = o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000;
-    let clear = (HUMAN_RADIUS + MARGIN) * 1000;
     let near: Vec<&Foot> = feet
         .iter()
         .filter(|f| f.base < h)
@@ -585,7 +586,9 @@ fn on_ground(
         if near.iter().any(|f| f.meets(lo, hi)) {
             continue;
         }
-        let body = |b: &&Vec3| {
+        // Each body by its own class's clearance (#6320): a wider body's ground is cut wider round the thing.
+        let body = |(b, size): &&(Vec3, Size)| {
+            let clear = (size.radius_mm() + MARGIN) * 1000;
             b.x > lo[0] - clear && b.x < hi[0] + clear && b.z > lo[1] - clear && b.z < hi[1] + clear
         };
         if a.bodies.iter().any(|b| body(&b)) {
