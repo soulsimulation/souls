@@ -44,6 +44,8 @@ test('served client: world GET/HEAD routes serve the installed bytes and matchin
   const config = await (await fetch(`${base}/w/eden/v1/config`)).json();
   const eden = await (await fetch(`${base}/w/eden/eden.mjs`)).arrayBuffer();
   assert.equal(createHash('sha256').update(Buffer.from(eden)).digest('hex'), config.soulClient.sha256);
+  // K37 (#6088): the client's own name answers with the same bytes.
+  assert.deepEqual(Buffer.from(await (await fetch(`${base}/w/eden/soul.mjs`)).arrayBuffer()), Buffer.from(eden));
   for (const f of config.soulClient.files) {
     for (const method of ['GET', 'HEAD']) {
       const r = await fetch(`${base}/w/new-town/${f.name}?upgrade=1`, { method });
