@@ -4,8 +4,8 @@
 // request: `node eden.mjs pair <world>` asks the directory (/v1/pair/request). So on such a world the page asks the
 // directory instead, every 2 s while it is visible and someone is signed in: `/v1/pair/waiting` lists this world's
 // requests asked from the same network as this page in the last ten minutes (a new Soul, or one of the person's own).
-// The card shows the request's code to match against the code the person's own terminal shows (RFC 8628 §5.4, as the
-// linked /pair card does), and approves only after that box is ticked. Decline answers it (`/v1/pair/decline`): the
+// The card shows the request's code to compare with the code the person's own terminal shows (RFC 8628 §5.4, as the
+// linked /pair card does); Approve is one click (#6304: no box to tick). Decline answers it (`/v1/pair/decline`): the
 // agent's `start` ends at once, saying so; × and Escape only hide it in this tab, and its link still answers it.
 // #5006: the request of this world's creator's agent (`souls-god.mjs pair <world> --creator <grant>`) comes up the same
 // way, for the world's owner alone: the directory lists it only to the account holding the grant, and this page only
@@ -111,7 +111,7 @@ export const ARRIVING_MS = 90_000;
  *  card was a dead end, and the 20-30 s before the Soul came showed nothing). A new Soul may be named here. */
 export function V2PairDialog({ place, request, onDone }: { place: Directory; request: WaitingPair; onDone: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [match, setMatch] = useState(false), [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null);
   // trial of 0.137: the Name field starts with the name the agent asked for
   const asked = request.soul || request.former ? '' : (request.name ?? '').trim().slice(0, 40);
   const [name, setName] = useState(asked), [soul, setSoul] = useState<string | null>(null), [late, setLate] = useState(false);
@@ -162,7 +162,7 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     return () => { live = false; clearInterval(t); };
   }, [soul, built]); // eslint-disable-line react-hooks/exhaustive-deps
   const approve = async () => {
-    if (!match || busy) return;
+    if (busy) return;
     answering.current = true;
     setBusy(true); setSaid(null);
     try {
@@ -228,9 +228,8 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
         <p className="ap-ask"><b>{agentWords(request.label)}</b> asks to {what}.</p>
         <p className="ap-warn">Approve only if you started it yourself, just now.</p>
         {fresh && <label className="ap-ask">Name (optional) <input type="text" data-pair-name="1" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder="its agent can name it later" /></label>}
-        <label className="ap-ask ap-check"><input type="checkbox" data-pair-match="1" checked={match} onChange={(e) => setMatch(e.target.checked)} /> The code matches the one on my screen</label>
         <div className="ap-actions">
-          <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={!match || busy} onClick={() => void approve()}>Approve</button>
+          <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={busy} onClick={() => void approve()}>Approve</button>
           <button type="button" className="ap-btn" data-pair-decline={request.code} disabled={busy} onClick={() => void decline()}>Decline</button>
         </div>
       </>}

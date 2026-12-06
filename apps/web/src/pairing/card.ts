@@ -20,7 +20,6 @@ function invalidate() {
   generation++; session = null; unsubscribe?.(); unsubscribe = undefined;
   $('card').hidden = true; $('signin').hidden = false;
   $('who').hidden = !localTestSignIn(location.href);
-  $<HTMLInputElement>('match').checked = false;
   $<HTMLButtonElement>('approve').disabled = true; $('decline').hidden = true;
   for (const id of ['code', 'device', 'label', 'name', 'soul', 'age', 'connected']) $(id).textContent = '';
   nameShown(false); connectedShown(true); $('asked-code').hidden = false;
@@ -62,15 +61,15 @@ async function show() {
     $('age').textContent = age(body.age);
     $('connected').textContent = body.connected ? `${body.connected}${body.force ? ' (this request replaces it)' : ' (this request will be refused unless the agent forces it)'}` : '';
     connectedShown(!!body.connected);
-    $('card').hidden = false; $('decline').hidden = false;
+    // #6304: Approve is one click; the code stays shown to compare, with no box to tick first
+    $('card').hidden = false; $('decline').hidden = false; $<HTMLButtonElement>('approve').disabled = false;
   }
   // First day (26 Nov): the card's Code row (the world's own copy) replaces the one read from the link, so it shows once
   if (!$('card').hidden) $('asked-code').hidden = true;
   $('who').hidden = true;
 }
-$('match').onchange = () => { $<HTMLButtonElement>('approve').disabled = !$<HTMLInputElement>('match').checked; };
 $('approve').onclick = async () => {
-  if (!session || !$<HTMLInputElement>('match').checked) return;
+  if (!session) return;
   $<HTMLButtonElement>('approve').disabled = true;
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
