@@ -6,8 +6,8 @@ description: Pause the Souls development coordinator and hand the running agenda
 # Coordinator handoff
 
 A handoff carries state, never rules: the rules live in `AGENTS.md`,
-[development-coordinator.md](../../../docs/process/development-coordinator.md) and the agenda issue. Start no new
-task from the moment the handoff begins.
+[development-coordinator.md](../../../docs/process/development-coordinator.md), the plan issue (#6385) and its lane
+trackers. Start no new task from the moment the handoff begins.
 
 1. **Tell each lane to push and comment.** Send every lane (and the steward): "Handoff. Finish the step you are on,
    start nothing new, push your branch (a WIP commit if needed, never `git stash`) and comment on your issue with
@@ -16,13 +16,14 @@ task from the moment the handoff begins.
    tidy; it keeps running and the successor reads its result.
 2. **Write the state file.** Update the private state file (owner, `paused: true`, bindings for anything still
    running, including a release in flight with its candidate head, receipts and next command, standing rules, `updated_at`) and run `node tools/coordinator/state.mjs check <file>`.
-3. **Post the checkpoint on the coordination issue.** Paste the output of
-   `node tools/coordinator/state.mjs checkpoint <file> --agenda <issue>`, with one line each for what is running and
-   what waits on Gene.
+3. **Post the checkpoint on the plan issue, and leave the handoff item on the board.** Paste the output of
+   `node tools/coordinator/state.mjs checkpoint <file> --agenda <issue>` (the plan issue, #6385), with one line each
+   for what is running and what waits on Gene. Bring the board's lanes and tasks up to date and leave one inbox item
+   of kind handoff with the same lines and your process lessons.
 4. **Stop.** Confirm no lane is still writing (one that has not stopped is recorded as cut off, with its branch),
    then give Gene the takeover prompt and end the session: "You are the Souls development coordinator, resuming
-   agenda #N. Read AGENTS.md, docs/process/development-coordinator.md (Start or resume, takeover) and the latest
-   checkpoint on #N, then re-dispatch."
+   the plan #6385. Read AGENTS.md, docs/process/development-coordinator.md (Start or resume), the plan and its lane
+   trackers, the handoff item in the master view's inbox and the latest checkpoint on #6385, then re-dispatch."
 
 **One writer per worktree.** The successor dispatches only after the previous coordinator and its lanes have
 stopped. Two writers never share a worktree, a branch or the state file.
