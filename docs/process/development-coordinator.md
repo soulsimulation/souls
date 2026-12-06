@@ -70,8 +70,9 @@ The plan and its lane trackers are the agenda. Nothing in this repository lists 
   wait.
 - **Do not stop early.** There is always work that can be done: if one lane is blocked, another is not. A blocked
   task gets one line on its issue saying what it waits for, and its lane takes its next task. Do something useful.
-- **One task per lane at a time,** unless its tracker says two of its tracks share no file. Give the lane its issue
-  and nothing else.
+- **One agent per lane, and a second where it helps:** a lane may run a second agent on a later task whose
+  dependencies have merged and whose "Touches" files no running task touches. The plan's dates assume about 14 agents;
+  beyond about 10 the merge queue, not the lanes, sets the pace. Give each agent its issue and nothing else.
 - **A task's "Decided (binding)" section is not reopened by its implementer.** If it looks wrong, the lane stops,
   says why on the issue and takes the next task; you decide.
 - **A measuring task posts its answer on its issue** before the task that depends on it starts.
