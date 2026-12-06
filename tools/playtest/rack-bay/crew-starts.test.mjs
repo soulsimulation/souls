@@ -28,12 +28,18 @@ test('authored starts load the native recipe and reject malformed or foreign inp
   writeFileSync(file,'null');
   const {main}=await import('./build-runtime.mjs');
   await assert.rejects(main(['--crew-starts',file]),/crew starts/);
+  await assert.rejects(main(['--crew-starts']),/crew starts/);
 });
 
 test('actual public station requires the right body, stopped motion and ground support',async()=>{
   const {crewStation}=await import('./crew-starts.mjs');
   const requested=[1,0,3.5];
   assert.deepEqual(crewStation([record()],body,ground,requested).at,[1,0,3.5]);
+  const boundary=record();boundary.get(7).set(2,[1_050_000,0,3.5e6]);
+  assert.deepEqual(crewStation([boundary],body,ground,requested).residualUm,[50_000,0,0]);
+  boundary.get(7).set(2,[1_050_001,0,3.5e6]);assert.equal(crewStation([boundary],body,ground,requested),null);
+  const resting=record();resting.get(8).set(4,map([[1,3],[2,map([[1,1]])]]));
+  assert.equal(crewStation([resting],body,ground,requested).stopped,true);
   for(const change of [r=>r.set(1,id(3)),r=>r.set(3,id(3)),r=>r.set(4,1),
     r=>r.get(7).get(4).set(1,0),r=>r.get(7).get(4).set(2,id(3)),r=>r.get(7).get(4).set(3,1),
     r=>r.get(7).set(2,[1e6,1e6,3.5e6]),r=>r.get(7).set(2,[1e6,0,3e6]),
@@ -52,4 +58,6 @@ test('ordinal setup sends only an ordinary prejoin Walk and retains observed pos
   assert.deepEqual(calls,[['walk','1,3.5','--wait']]);assert.deepEqual(observed.requested,[1,0,3.5]);
   assert.deepEqual(observed.observed.at,[1,0,3.5]);assert.equal(saved.length,1);
   await assert.rejects(positionCrew({seat,viewer:{until:async()=>false},read:()=>[],ground,row:[4,8.5],station:stations[0],ordinal:1,save:()=>{}}),/crew start.*observed/);
+  await assert.rejects(positionCrew({seat:{...seat,cli:async()=>({ok:true,phase:'running'})},
+    viewer:{until:()=>assert.fail('unfinished Walk must stop setup')},read:()=>assert.fail(),ground,row:[4,8.5],station:stations[0],ordinal:1,save:()=>assert.fail()}),/intent not completed/);
 });

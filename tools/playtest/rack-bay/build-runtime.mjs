@@ -14,7 +14,8 @@ import {localOutputPath, localRuntime} from './input-path.mjs';
 import {runJoinedBuild, filledPlaces} from './build-case.mjs';
 import {sendBuildAct} from './build-request.mjs';
 import {prebuiltArtifacts} from './build-artifacts.mjs';
-import {observePublicStream} from './public-capture.mjs';
+import {observePlayer, observePublicStream} from './public-capture.mjs';
+import {readCrewStarts, positionCrew} from './crew-starts.mjs';
 import {beginPhysicalMeasurement, observerExecutable, physicalVerdict, startPublicObserver, invariantFields} from './physical-observer.mjs';
 import {focusedFrame} from './focused-frame.mjs';
 import {focusedPin, sha256} from './focused-pin.mjs';
@@ -59,6 +60,8 @@ export async function main(argv = process.argv.slice(2)) {
   const seconds = Number(opt('seconds', '900'));
   if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('invalid joined-build deadline');
   if (![...Object.keys(V1_BUILD_CASES), 'one_wall', 'focused_frame'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  if(argv.includes('--crew-starts')&&!opt('crew-starts'))throw Error('crew starts file missing');
+  const crewStarts=readCrewStarts(REPO_ROOT,opt('crew-starts'),count);
   // Refuse unavailable staging before artifacts, world creation or Soul commands.
   const staged = preset === 'focused_frame' ? null : setupParts(preset, null);
   const selection = Object.hasOwn(V1_BUILD_CASES, preset) ? v1BuildPlan(preset) : null;
@@ -77,6 +80,7 @@ export async function main(argv = process.argv.slice(2)) {
   const pin = focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts);
   writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
   if (cameraTrack) writeFileSync(join(dir, 'camera-track.json'), cameraTrack.bytes);
+  if (crewStarts) writeFileSync(join(dir,'crew-starts-input.json'),crewStarts.bytes);
   const fixturePin = selection ? fixtureReaderPin({root:REPO_ROOT,file:opt('fixture-pin'),executable,engineHead:JSON.parse(pin.manifest).engineHead}) : null;
   const focus = preset === 'focused_frame' ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
   if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
@@ -96,12 +100,14 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
   const seats = [], setupActors = ['setup-proposer'];
-  let run, viewer, god, browser, context, capture, observer, video, measurement, filmPage;
+  let run, viewer, god, browser, context, capture, observer, video, measurement, filmPage, poses;
+  const crewArrivals=[];
   const invariants = [];
   const samples = [], codes = namesInSource();
   return preserveBuildFailure(async () => {
     const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
+    if (crewStarts) poses=observePlayer(StreamPlayer);
     run = await startLocalPage({root:REPO_ROOT,pin,artifacts,template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...(bodiesDir ? {bodies: bodiesDir} : {})});
     viewer = await streamViewer({world: run.world, pkg});
     const born = async label => {
@@ -120,16 +126,27 @@ export async function main(argv = process.argv.slice(2)) {
     };
     const proposer = await born(setupActors[0]);
     requireOk(await proposer.cli('walk', '-6,-6', '--wait'));
+    let ground;
+    if (crewStarts) {
+      god=await pairCreator({world:run.world,worldDir:run.world.dir,dir,pkg});
+      ground=await groundOf(god);
+      if(!ground)throw Error('setup ground unavailable');
+    }
     const participants = [];
     for (let i = 0; i < count; i++) {
       const seat = await born(`builder-${i + 1}`);
+      if (crewStarts) await positionCrew({seat,viewer,read:()=>decode(poses.read()),ground,row:ROW,
+        station:crewStarts.stations[i],ordinal:i+1,save:arrival=>{
+          crewArrivals.push(arrival);
+          writeFileSync(join(dir,'crew-starts.json'),evidenceJson({sha256:crewStarts.sha256,arrivals:crewArrivals}));
+        }});
       participants.push({name: seat.label, command: (verb, activity) => {
         if (verb !== 'join') throw new Error('only joining is authorized during the measured build');
         return seat.act({op: 'act', verb: 'activity:join', target: activity, params: {}});
       }});
     }
-    god = await pairCreator({world: run.world, worldDir: run.world.dir, dir, pkg});
-    const ground = await groundOf(god);
+    god ??= await pairCreator({world: run.world, worldDir: run.world.dir, dir, pkg});
+    ground ??= await groundOf(god);
     if (!ground) throw new Error('setup ground unavailable');
     const place = async op => {
       const before = new Set(viewer.nodes.keys());
@@ -223,12 +240,13 @@ export async function main(argv = process.argv.slice(2)) {
       coverage: {physical:'every complete captured public baseline and Part',continuousCarriedSupport:false,
         continuousCarriedGeometry:false,landingAbsenceProved:false},
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
-      setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},
+      setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size,
+        ...(crewStarts?{crewStarts:{sha256:crewStarts.sha256,arrivals:crewArrivals}}:{})},
       publicNodes: [...viewer.nodes.values()]};
     writeFileSync(join(dir, 'joined-build.json'), evidenceJson(report));
     return report.pass ? 0 : report.faults.length ? 3 : 4;
   }, () => [
-    () => observer?.close(), () => capture?.close(),
+    () => observer?.close(), () => poses?.close(), () => capture?.close(),
     () => context?.close(), () => browser?.close(), () => god?.quit(),
     ...seats.map(seat => () => seat.stop()), () => closeViewers(), () => run?.stop(),
   ], (error, phase) => appendFileSync(join(dir, 'runtime-failures.jsonl'), JSON.stringify({phase, ...safeBuildFailure(error)}) + '\n'));
