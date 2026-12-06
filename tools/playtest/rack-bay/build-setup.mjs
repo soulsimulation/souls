@@ -45,6 +45,13 @@ export function setupParts(preset, ground) {
       throw new Error('V1 preparation revision mismatch');
     return JSON.parse(bytes).map(part => ({...part, op: {...part.op, in: ground}}));
   }
+  // Authored future-beam piles; original corridor staging stays available as its own case.
+  if (preset === 'corridor_composed') {
+    const bytes = readFileSync(new URL('./fixtures/corridor-composed.json', import.meta.url));
+    if (createHash('sha256').update(bytes).digest('hex') !== '0dffd048efcb1155b7480714cbdc47778d178ebd9c56f31b7fc0119efc090389')
+      throw new Error('V1 preparation revision mismatch');
+    return JSON.parse(bytes).map(part => ({...part, op: {...part.op, in: ground}}));
+  }
   // Explicit authored recipes share the native composed stock operations.
   if (['two_bays_composed', 'partial_deck_composed'].includes(preset)) {
     const bytes = readFileSync(new URL('./fixtures/two-bays-composed.json', import.meta.url));
