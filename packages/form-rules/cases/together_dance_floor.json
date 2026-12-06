@@ -1,0 +1,78 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:dance_floor (#6220, its playing revision): one DJ at the deck, up to 120 dancers on the floor. A case where every need of each form is met, and one per need unmet (the deck taken; leaving the deck while the music plays; already a dancer, as one who walked off without leaving the dance; every place on the floor taken).",
+  "cases": [
+    {
+      "name": "play_the_deck_every_need_met",
+      "act": { "this": "d1", "form": "play_the_deck" },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor" }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "play_the_deck_someone_is_at_the_deck",
+      "act": { "this": "d1", "form": "play_the_deck" },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "slots": { "at_the_deck": ["b2"] } }, "b1": { "hands": {} }, "b2": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "d1", "slot": "at_the_deck" }, "fix": null }
+    },
+    {
+      "name": "join_the_dance_every_need_met",
+      "act": { "this": "d1", "form": "join_the_dance", "args": { "spot": { "node": "d1", "slot": "on_the_floor" } } },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor" }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "join_the_dance_every_place_is_taken",
+      "act": { "this": "d1", "form": "join_the_dance", "args": { "spot": { "node": "d1", "slot": "on_the_floor" } } },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "d1": {
+            "kind": "eden:dance_floor",
+            "slots": { "on_the_floor": ["x001", "x002", "x003", "x004", "x005", "x006", "x007", "x008", "x009", "x010", "x011", "x012", "x013", "x014", "x015", "x016", "x017", "x018", "x019", "x020", "x021", "x022", "x023", "x024", "x025", "x026", "x027", "x028", "x029", "x030", "x031", "x032", "x033", "x034", "x035", "x036", "x037", "x038", "x039", "x040", "x041", "x042", "x043", "x044", "x045", "x046", "x047", "x048", "x049", "x050", "x051", "x052", "x053", "x054", "x055", "x056", "x057", "x058", "x059", "x060", "x061", "x062", "x063", "x064", "x065", "x066", "x067", "x068", "x069", "x070", "x071", "x072", "x073", "x074", "x075", "x076", "x077", "x078", "x079", "x080", "x081", "x082", "x083", "x084", "x085", "x086", "x087", "x088", "x089", "x090", "x091", "x092", "x093", "x094", "x095", "x096", "x097", "x098", "x099", "x100", "x101", "x102", "x103", "x104", "x105", "x106", "x107", "x108", "x109", "x110", "x111", "x112", "x113", "x114", "x115", "x116", "x117", "x118", "x119", "x120"] }
+          },
+          "b1": { "hands": {} }
+        }
+      },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 1, "detail": { "node": "d1", "slot": "on_the_floor" } }
+    },
+    {
+      "name": "join_the_dance_already_a_dancer_who_walked_off",
+      "act": { "this": "d1", "form": "join_the_dance", "args": { "spot": { "node": "d1", "slot": "on_the_floor" } } },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "links": { "dancer": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "already_linked", "need": 0, "detail": { "link": "dancer", "count": 1 } }
+    },
+    {
+      "name": "stop_the_music_every_need_met",
+      "act": { "this": "d1", "form": "stop_the_music" },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "fields": { "playing": true }, "links": { "dj": ["b1"] }, "slots": { "at_the_deck": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "stop_playing_every_need_met",
+      "act": { "this": "d1", "form": "stop_playing" },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "fields": { "playing": false }, "links": { "dj": ["b1"] }, "slots": { "at_the_deck": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "stop_playing_while_the_music_plays",
+      "act": { "this": "d1", "form": "stop_playing" },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "fields": { "playing": true }, "links": { "dj": ["b1"] }, "slots": { "at_the_deck": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "playing", "found": true, "wanted": { "is": false } }, "fix": null, "says": "stop_the_music_first" }
+    },
+    {
+      "name": "leave_the_dance_every_need_met",
+      "act": { "this": "d1", "form": "leave_the_dance" },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "links": { "dancer": ["b1"] }, "slots": { "on_the_floor": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    }
+  ]
+}
