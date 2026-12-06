@@ -1430,6 +1430,7 @@ impl Ladder {
                         .bodies()
                         .filter(|b| {
                             !runner.staying.contains(&b.id)
+                                && !runner.holding(b.id)
                                 && !running.contains(&b.id)
                                 && !self.outs.contains(&b.id)
                                 && !runner.controller.carried(b.id)

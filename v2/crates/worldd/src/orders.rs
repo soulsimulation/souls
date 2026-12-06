@@ -74,6 +74,27 @@ fn available(slots: &Slots, thing: Id) -> bool {
 
 /// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field.
 pub fn accept(b: &mut Bodies, source: &Intent, body: Id, id: Id, now: Micros) -> R<()> {
+    accept_with_arrival(b, source, body, id, now, false)
+}
+
+pub(crate) fn accept_precise_follow(
+    b: &mut Bodies,
+    source: &Intent,
+    body: Id,
+    id: Id,
+    now: Micros,
+) -> R<()> {
+    accept_with_arrival(b, source, body, id, now, true)
+}
+
+fn accept_with_arrival(
+    b: &mut Bodies,
+    source: &Intent,
+    body: Id,
+    id: Id,
+    now: Micros,
+    precise: bool,
+) -> R<()> {
     let mut intent = source.clone();
     intent.body = Some(body);
     if intent.verb.as_str() == "souls:queue"
@@ -91,8 +112,19 @@ pub fn accept(b: &mut Bodies, source: &Intent, body: Id, id: Id, now: Micros) ->
             slots: &b.slots,
             approaches: &BTreeMap::new(),
         };
-        b.orders
-            .accept(&mut b.runner.controller, &w, &intent, id, now)?;
+        if precise {
+            b.orders.accept_precise_follow(
+                &mut b.runner.controller,
+                &w,
+                &intent,
+                id,
+                now,
+                b.runner.tick,
+            )?;
+        } else {
+            b.orders
+                .accept(&mut b.runner.controller, &w, &intent, id, now)?;
+        }
         if intent.verb.as_str() == "souls:queue"
             && let Some(Target::Node(slot)) = intent.target
             && available(&b.slots, slot)
@@ -242,4 +274,129 @@ pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
         }
         Ok(())
     })
+}
+
+/// Walks authorized by joined memberships use the same route and body admission as sent walks. A refused or
+/// short walk remains visibly unfinished; it never pretends the member reached the entry's place.
+pub fn member_steps(
+    live: &replica::tree::Tree,
+    b: &mut Bodies,
+    e: &mut crate::engine::Engine,
+    now: Micros,
+) {
+    // A remembered destination is not a live order: refused, short and completed walks are read again from
+    // the current world. Only the same in-flight order suppresses another attempt.
+    e.member_walks
+        .retain(|body, old| b.moving(*body) == Some(old.join));
+    let mut todo = e.member_places(&b.runner.controller);
+    todo.extend(e.member_builds(live, &mut b.runner.controller, &mut b.slots, &b.town, now));
+    let gone: Vec<_> = e
+        .member_walks
+        .iter()
+        .filter(|(_, old)| {
+            !todo
+                .iter()
+                .any(|w| w.body == old.body && w.join == old.join)
+        })
+        .map(|(body, old)| (*body, old.join))
+        .collect();
+    for (body, join) in gone {
+        b.cancel(join);
+        e.member_walks.remove(&body);
+    }
+    let mut done = Vec::new();
+    for w in todo {
+        let Some(body) = b.runner.controller.body(w.body) else {
+            continue;
+        };
+        if sim::index::place_of(body).0 != w.node || body.pose.frame.slot.is_some() {
+            continue;
+        }
+        let at = body.pose.position;
+        let near = i128::from(at.x - w.point.x).pow(2) + i128::from(at.z - w.point.z).pow(2)
+            <= i128::from(skills::route::AT_SPOT).pow(2);
+        if near {
+            b.cancel(w.join);
+            e.member_walks.remove(&w.body);
+            if w.crew {
+                // The carry's admitted walk/turn owns its orientation. Never turn a loaded leader directly.
+                continue;
+            }
+            let shape = replica::bodies::SkillShape {
+                name: replica::encode::Name::new("souls:member-place").expect("literal name"),
+                claims: vec![replica::bodies::Want::All(
+                    replica::bodies::Class::Locomotion,
+                )],
+                blocks: Vec::new(),
+                cancelled_by: Vec::new(),
+            };
+            if let Ok(driver) = b.runner.controller.claim(w.body, &shape) {
+                let _ = b.runner.controller.set(
+                    w.body,
+                    driver,
+                    sim::controller::Part::Facing(w.facing),
+                );
+                let _ = b.runner.controller.release(w.body, driver);
+                done.push((w.activity, w.body));
+            }
+            continue;
+        }
+        if e.member_walks.get(&w.body) == Some(&w) && b.moving(w.body) == Some(w.join) {
+            continue;
+        }
+        if b.moving(w.body).is_some_and(|id| id != w.join) {
+            continue;
+        }
+        if let Err(r) = e.member_walk_said(live, &w, now) {
+            eprintln!("worldd: member's walk was not written: {r}");
+            continue;
+        }
+        b.runner.places_of([(w.join, w.activity)]);
+        if w.crew {
+            e.mark_walk(
+                w.join,
+                w.body,
+                &BTreeMap::from([(crate::engine::CREW_WALK, w.activity.to_value())]),
+            );
+        }
+        let result = b.start(vec![(
+            w.join,
+            Asked {
+                body: w.body,
+                actor: Actor::Soul(w.soul),
+                ask: Ask::Walk {
+                    node: w.node,
+                    point: Some(w.point),
+                    gait: None,
+                },
+                fallbacks: Vec::new(),
+            },
+        )]);
+        let mut accepted = false;
+        for (_, r) in result {
+            accepted |= r.is_ok();
+            if r.is_ok() && w.crew {
+                e.walked(
+                    live,
+                    &mut b.runner.controller,
+                    w.body,
+                    w.join,
+                    now,
+                    true,
+                    Some((w.node, w.point)),
+                    w.heading,
+                );
+            }
+            if let Err(r) = r {
+                eprintln!("worldd: member's place remains unfinished: {r}");
+            }
+        }
+        if accepted {
+            e.member_walks.insert(w.body, w);
+        }
+    }
+    match e.member_tree(live) {
+        Ok(tree) => e.placed(&tree, &mut b.runner.controller, &done, now),
+        Err(r) => eprintln!("worldd: member places were not completed: {r}"),
+    }
 }

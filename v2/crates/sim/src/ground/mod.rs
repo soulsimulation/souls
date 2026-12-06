@@ -637,7 +637,14 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         // a load) it is walked round, or stepped over when no higher than a stride.
         let (top, stood) = if s.open {
             let over = scene::box_over_lowest(s.terrain.as_ref(), b);
-            let stood = s.terrain.is_some() && !b.loose && scene::wide(b) && scene::low(over);
+            // A collision envelope of an oblique box is not a horizontal supporting face.
+            // Ring order may differ between the face reader and the collision projection.
+            let stood = !b.loose
+                && s.tops.iter().any(|top| {
+                    top.y == b.y1
+                        && top.ring.len() == 4
+                        && b.ring.iter().all(|p| top.ring.contains(p))
+                });
             ((b.y1 - lift).max(over), stood)
         } else {
             (b.y1, false)

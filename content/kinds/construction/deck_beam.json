@@ -11,6 +11,24 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "member_across_mm": {
+   "n": 64,
+   "type": "int",
+   "unit": "mm",
+   "default": 450,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "member_stand_mm": {
+   "n": 62,
+   "type": "int",
+   "unit": "mm",
+   "default": 850,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "links": {

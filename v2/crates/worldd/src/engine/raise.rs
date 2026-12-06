@@ -33,14 +33,14 @@ use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use sim::activity::carry::Carry;
 use sim::activity::carry::grips::{self, Hold, Holds};
-use sim::activity::carry::raise::{PACE, Raise};
+use sim::activity::carry::raise::{PACE, Raise, Spec};
 use sim::controller::{Controller, Track};
 use sim::ground::scene::xform_to;
 use sim::slots::Slots;
 
 use super::{
-    Act, Engine, R, Verb, apart, face_holds, hold_standing, param_id, param_point, refusal, regrip,
-    stands, way_is_ground,
+    Act, Engine, R, Verb, apart, face_holds, param_id, param_point, refusal, regrip, stands,
+    way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
 
@@ -68,6 +68,61 @@ const INTO_COS: i128 = 966;
 const M: i64 = 1_000_000;
 /// Half the distance between a carrier's two hands along its post, µm.
 const HAND_HALF: i64 = 100_000;
+
+/// Hand contacts along a raising post, clamped to its ends; all distances are in micrometres.
+pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
+    [
+        Vec3::new(p.x, (p.y - HAND_HALF).max(0), p.z),
+        Vec3::new(p.x, (p.y + HAND_HALF).min(height), p.z),
+    ]
+}
+
+/// The last part of a raise: hands slide on their posts while the seated frame remains supported.
+pub(super) struct Finishing {
+    from: Holds,
+    start: Option<Micros>,
+}
+const CONTACT_SETTLE: Micros = 1_000_000;
+
+fn settled_contacts(from: &Holds, half: Vec3, elapsed: Micros) -> Holds {
+    let mut next = from.clone();
+    let to = grips::standing(&from.holds, half);
+    let k = elapsed.clamp(0, CONTACT_SETTLE);
+    for (hold, target) in next.holds.iter_mut().zip(to) {
+        for (p, q) in hold.hands.iter_mut().zip(target.hands) {
+            let blend = |a: i64, b: i64| {
+                a + ((i128::from(b - a) * i128::from(k)) / i128::from(CONTACT_SETTLE)) as i64
+            };
+            *p = Vec3::new(blend(p.x, q.x), blend(p.y, q.y), blend(p.z, q.z));
+        }
+    }
+    next
+}
+
+/// A frame laid toward the authored side of its slot using the existing carry orientation. The reverse
+/// approach raises to the opposite upright half turn, so it requires the part's existing front/back symmetry.
+pub fn approach(spec: Spec, slot_turn: Quat, approach_mdeg: i64) -> R<Quat> {
+    if !matches!(approach_mdeg, 0 | 180_000) {
+        return Err(refusal(
+            "raise.approach",
+            "approach must be 0 or 180000 millidegrees",
+        ));
+    }
+    if approach_mdeg != 0 && !spec.symmetric {
+        return Err(refusal(
+            "raise.not-at-slot",
+            "reverse approach requires front_back symmetry",
+        ));
+    }
+    let pose = |e| refusal("part-pose", format!("{e:?}"));
+    // Same face-up lay as a normal carry set-down, with the long axis toward local -Z (two_bays).
+    let half = 759_250_125;
+    let lay = Quat::new(half, -half, 0, 0).map_err(pose)?;
+    slot_turn
+        .then(Quat::from_yaw_mdeg(approach_mdeg).map_err(pose)?)
+        .and_then(|q| q.then(lay))
+        .map_err(pose)
+}
 
 /// A part on its way up or down.
 pub struct Raising {
@@ -146,12 +201,14 @@ impl Raising {
         let h = self.geo.holds(self.r)?;
         Ok([
             Carrier {
+                hands: Some(contact_pair(h[0], self.geo.spec.height)),
                 body: self.lifter,
                 feet: lifter,
                 reach: self.reach,
                 grip: h[0],
             },
             Carrier {
+                hands: Some(contact_pair(h[1], self.geo.spec.height)),
                 body: self.footer,
                 feet: footer,
                 reach: self.reach,
@@ -321,7 +378,7 @@ impl Engine {
                 ));
             }
         };
-        let mut ra = Raising {
+        let ra = Raising {
             geo,
             part,
             ground,
@@ -374,7 +431,26 @@ impl Engine {
             part,
             ground,
         )?;
-        ra.since = now;
+        // Contacts become true in the same commit that attaches the part to its crew, never a tick later.
+        let phase = if ra.up { RAISE } else { LOWER };
+        let hands = self.raise_holds(&ra, phase)?;
+        let start = self.activities.stream.len();
+        self.activities.next = tree.next();
+        self.activities.carry_grips(
+            tree,
+            activity,
+            &hands,
+            (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
+        )?;
+        let contacts = self.activities.stream.split_off(start);
+        self.asm
+            .as_mut()
+            .expect("assembly above")
+            .ready
+            .last_mut()
+            .expect("pivot ready")
+            .effects
+            .extend(contacts);
         self.raising.insert(activity, ra);
         Ok(())
     }
@@ -471,22 +547,19 @@ impl Engine {
 
     /// The holds of a part on its way, said in `phase`: the lifter's post where it holds it now, the footer's near the
     /// foot, each with two hands a hand's width apart along the post.
-    fn raise_holds(&self, ra: &Raising, phase: &str, now: Micros) -> R<Holds> {
+    fn raise_holds(&self, ra: &Raising, phase: &str) -> R<Holds> {
         let own = ra.geo.holds(ra.r)?;
         let h = ra.geo.spec.height;
         let hold = |body: Id, name: &str, at: Vec3, p: Vec3| Hold {
             body,
             grip: name.to_owned(),
             at,
-            hands: [
-                Vec3::new(p.x, (p.y - HAND_HALF).max(0), p.z),
-                Vec3::new(p.x, (p.y + HAND_HALF).min(h), p.z),
-            ],
+            hands: contact_pair(p, h),
         };
         Ok(Holds {
             load: ra.part,
             phase: phase.to_owned(),
-            since: now,
+            since: ra.since,
             until: None,
             holds: vec![
                 hold(ra.lifter, &ra.grip.0, ra.grip.1, own[0]),
@@ -498,13 +571,16 @@ impl Engine {
     /// A raise's or a lowering's commit was written (`written`) or refused: its take starts its track; a part stood up
     /// is said raised and held; one refused there turns back.
     pub(super) fn raise_written(&mut self, r: &Ready, written: bool, now: Micros, live: &Tree) {
+        let Some((intent, soul)) = r.by else {
+            return;
+        };
         if let Some(asm) = self.asm.as_mut() {
             asm.written(r.activity, r.step, written);
         }
         let Some(mut ra) = self.raising.remove(&r.activity) else {
             return;
         };
-        let word = (now, Actor::Soul(r.soul), Cause::Intent(r.intent));
+        let word = (now, Actor::Soul(soul), Cause::Intent(intent));
         match (r.step, written) {
             (Step::Taken, true) => {
                 let Some(audience) = live
@@ -539,17 +615,9 @@ impl Engine {
                 ) {
                     eprintln!("worldd: a raise's track was not said: {e}");
                 }
-                let said = self.raise_holds(&ra, phase, now).and_then(|h| {
-                    self.activities.next = tree.next();
-                    self.activities.carry_grips(&mut tree, r.activity, &h, word)
-                });
-                if let Err(e) = said {
-                    eprintln!("worldd: a raise's holds were not said: {e}");
-                }
                 ra.carry = Some(carry);
-                ra.since = now;
                 self.raising.insert(r.activity, ra);
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             (Step::Seated, true) => {
                 let mut tree = live.frozen();
@@ -565,14 +633,26 @@ impl Engine {
                 ) {
                     eprintln!("worldd: a raise's end was not said: {e}");
                 }
-                // Standing, its crew holds it on: each holder's hands on its post at a standing body's height (#5067).
-                let w = self.half_width(&tree, ra.part);
-                self.stances.insert(r.activity);
-                if let Err(e) = hold_standing(&mut self.activities, &mut tree, r.activity, w, word)
-                {
-                    eprintln!("worldd: a raise's holds were not said at its end: {e}");
+                // HELD is true only after the actual contact samples have reached the settled hand positions.
+                if let Some(mut from) = super::holds_on(&tree, r.activity) {
+                    from.until = Some(now + CONTACT_SETTLE);
+                    self.activities.next = tree.next();
+                    if let Err(e) = self
+                        .activities
+                        .carry_grips(&mut tree, r.activity, &from, word)
+                    {
+                        eprintln!("worldd: the raise's final contacts were not started: {e}");
+                    } else {
+                        self.finishing_holds.insert(
+                            r.activity,
+                            Finishing {
+                                from,
+                                start: Some(now),
+                            },
+                        );
+                    }
                 }
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             (Step::Seated, false) => {
                 ra.settling = false;
@@ -580,7 +660,7 @@ impl Engine {
                 ra.walking = false;
                 unslide(&mut ra, now);
                 let mut tree = live.frozen();
-                self.turned_back(&mut tree, r.activity, &ra, "souls:raise-refused", now);
+                self.turned_back(&mut tree, r.activity, &mut ra, "souls:raise-refused", now);
                 self.collect(None);
                 self.raising.insert(r.activity, ra);
             }
@@ -641,7 +721,7 @@ impl Engine {
             .iter()
             .map(|m| m.body)
             .collect();
-        let ra = Raising {
+        let mut ra = Raising {
             geo,
             part: load,
             ground,
@@ -665,7 +745,7 @@ impl Engine {
             slide: None,
             parked: false,
         };
-        self.turned_back(tree, activity, &ra, "souls:world-restarted", now);
+        self.turned_back(tree, activity, &mut ra, "souls:world-restarted", now);
         self.raising.insert(activity, ra);
         None
     }
@@ -747,16 +827,16 @@ impl Engine {
         };
         ra.parked = false;
         ra.waited = 0;
+        ra.by = (a.id, a.soul);
         if !up {
             ra.up = false;
             ra.walking = false;
             unslide(&mut ra, now);
-            self.turned_back(tree, activity, &ra, "souls:lower-asked", now);
+            self.turned_back(tree, activity, &mut ra, "souls:lower-asked", now);
             self.raising.insert(activity, ra);
             self.collect(Some((a.id, a.soul)));
             return Ok(());
         }
-        ra.by = (a.id, a.soul);
         let put = match self.asm.as_mut() {
             None => Err(refusal("seating-off", "the world's kinds join no parts")),
             Some(asm) => match ra.into {
@@ -811,6 +891,9 @@ impl Engine {
     /// [`RAISE_HELD`] why [`BUSY_WORD`] and `souls:carry-grips` `souls:held`; the intent that ended it, if still open, is
     /// refused [`MAP_BUSY`]. `false` when it is no raise.
     pub(super) fn raise_busy(&mut self, r: &Ready, now: Micros, live: &Tree) -> bool {
+        let Some((intent, soul)) = r.by else {
+            return false;
+        };
         let Some(ra) = self.raising.get_mut(&r.activity) else {
             return false;
         };
@@ -844,8 +927,8 @@ impl Engine {
         }
         if let Some(asm) = self.asm.as_mut() {
             asm.refused.push((
-                r.intent,
-                r.soul,
+                intent,
+                soul,
                 refusal(
                     MAP_BUSY,
                     format!(
@@ -875,11 +958,13 @@ impl Engine {
         &mut self,
         tree: &mut Tree,
         activity: Id,
-        ra: &Raising,
+        ra: &mut Raising,
         why: &'static str,
         now: Micros,
     ) {
-        let word = (now, Actor::World, Cause::World);
+        // All subsequent contact samples identify this lowering, never the earlier raise.
+        ra.since = now;
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
         self.activities.next = tree.next();
         if let Err(e) = self.activities.carry_track(
             tree,
@@ -894,6 +979,117 @@ impl Engine {
         }
         if let Err(e) = regrip(&mut self.activities, tree, activity, LOWER, None, word) {
             eprintln!("worldd: a raise's holds were not said as it turned back: {e}");
+        }
+    }
+
+    pub(super) fn restore_finishing(&mut self, live: &Tree) {
+        for activity in self.activities.ids() {
+            let Some(from) = super::holds_on(live, activity) else {
+                continue;
+            };
+            if from.phase == RAISE
+                && from.until.is_some()
+                && live
+                    .handle(activity)
+                    .and_then(|h| live.node(h))
+                    .and_then(|n| n.parent())
+                    == Some(from.load)
+            {
+                self.finishing_holds
+                    .insert(activity, Finishing { from, start: None });
+            }
+        }
+    }
+
+    pub(super) fn finish_holds(
+        &mut self,
+        tree: &mut Tree,
+        c: &Controller,
+        slots: &Slots,
+        now: Micros,
+    ) {
+        for activity in self.finishing_holds.keys().copied().collect::<Vec<_>>() {
+            let Some(mut motion) = self.finishing_holds.remove(&activity) else {
+                continue;
+            };
+            let Some(members) = self.activities.members(activity) else {
+                continue;
+            };
+            motion
+                .from
+                .holds
+                .retain(|h| members.iter().any(|m| m.body == h.body));
+            if motion.from.holds.is_empty() {
+                continue;
+            }
+            let Some(half) = self.half_width(tree, motion.from.load) else {
+                continue;
+            };
+            let start = *motion.start.get_or_insert(now);
+            let elapsed = now.saturating_sub(start);
+            let mut next = settled_contacts(&motion.from, half, elapsed);
+            let checked = next.holds.iter().try_for_each(|h| {
+                let (ground, feet) = stands(c, h.body)?;
+                let (ph, gh) = tree
+                    .handle(next.load)
+                    .zip(tree.handle(ground))
+                    .ok_or_else(|| refusal("part-nowhere", super::show(next.load)))?;
+                let x = xform_to(tree, ph, gh).map_err(|e| refusal("part-pose", e))?;
+                out_of_reach(
+                    &[Carrier {
+                        body: h.body,
+                        feet,
+                        reach: slots.reach_of(h.body),
+                        grip: h.middle(),
+                        hands: Some(h.hands),
+                    }],
+                    (x.pos, x.rot),
+                )
+            });
+            if let Err(r) = checked {
+                eprintln!("worldd: raise completion waits: {r}");
+                self.finishing_holds.insert(activity, motion);
+                continue;
+            }
+            let done = elapsed >= CONTACT_SETTLE;
+            let (soul, intent) = (members[0].soul, members[0].intent);
+            next.until = Some(start + CONTACT_SETTLE);
+            self.activities.next = tree.next();
+            if done {
+                // Close the interpolation under its original phase/onset before changing phase. Both
+                // actual public field writes carry identical checked contacts at this same instant.
+                if let Err(r) = self.activities.carry_grips(
+                    tree,
+                    activity,
+                    &next,
+                    (now, Actor::Soul(soul), Cause::Intent(intent)),
+                ) {
+                    eprintln!("worldd: raise endpoint was not written: {r}");
+                    self.finishing_holds.insert(activity, motion);
+                    continue;
+                }
+                next.phase = grips::HELD.to_owned();
+                next.since = now;
+                next.until = None;
+            }
+            self.activities.next = tree.next();
+            match self.activities.carry_grips(
+                tree,
+                activity,
+                &next,
+                (now, Actor::Soul(soul), Cause::Intent(intent)),
+            ) {
+                Ok(()) if done => {
+                    self.stances.insert(activity);
+                }
+                Ok(()) => {
+                    self.finishing_holds.insert(activity, motion);
+                }
+                Err(r) => {
+                    eprintln!("worldd: raise completion was not written: {r}");
+                    self.finishing_holds.insert(activity, motion);
+                }
+            }
         }
     }
 
@@ -969,7 +1165,7 @@ impl Engine {
                     ra.walking = false;
                     ra.waited = 0;
                     unslide(&mut ra, now);
-                    self.turned_back(tree, activity, &ra, "souls:raise-refused", now);
+                    self.turned_back(tree, activity, &mut ra, "souls:raise-refused", now);
                     false
                 }
                 (false, false) => false,
@@ -1083,11 +1279,31 @@ impl Engine {
             let (p, q) = ra.geo.node(next)?;
             if let Some(carry) = ra.carry.as_mut() {
                 carry.turn_to(tree, now, p, q)?;
+                let word = self.member_recovery_word(tree, activity, ra.lifter, now);
                 self.activities
                     .stream
-                    .extend(carry.log.parts.drain(..).flatten());
+                    .extend(carry.log.parts.drain(..).flatten().map(|mut effect| {
+                        if matches!(word.2, Cause::Intent(_)) {
+                            effect.envelope.actor = word.1;
+                            effect.envelope.cause = word.2;
+                        }
+                        effect
+                    }));
             }
             ra.r = next;
+            let phase = if ra.up { RAISE } else { LOWER };
+            let hands = self.raise_holds(ra, phase)?;
+            self.activities.next = tree.next();
+            let member_scope = tree
+                .handle(activity)
+                .and_then(|h| tree.node(h))
+                .is_some_and(|node| node.fields().contains_key(&super::steps::F_MEMBER_ACTIVITY));
+            let word = if member_scope || ra.by == (activity, activity) {
+                self.member_recovery_word(tree, activity, ra.lifter, now)
+            } else {
+                (now, Actor::Soul(ra.by.1), Cause::Intent(ra.by.0))
+            };
+            self.activities.carry_grips(tree, activity, &hands, word)?;
         }
         // Each carrier faces its hold.
         if let (Some(l), Some(f)) = (lf, ff) {
@@ -1105,11 +1321,18 @@ impl Engine {
                 .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
             if let Some(carry) = ra.carry.as_mut() {
                 carry.rest_at(tree, now, ra.ground, p, q, transfer)?;
+                let word = self.member_recovery_word(tree, activity, ra.lifter, now);
                 self.activities
                     .stream
-                    .extend(carry.log.parts.drain(..).flatten());
+                    .extend(carry.log.parts.drain(..).flatten().map(|mut effect| {
+                        if matches!(word.2, Cause::Intent(_)) {
+                            effect.envelope.actor = word.1;
+                            effect.envelope.cause = word.2;
+                        }
+                        effect
+                    }));
             }
-            let word = (now, Actor::World, Cause::World);
+            let word = self.member_recovery_word(tree, activity, ra.lifter, now);
             // It is down: from here nothing keeps its crew. A word not said is said so on the world's own lines.
             self.activities.next = tree.next();
             if let Err(e) = self.activities.carry_track(
@@ -1185,9 +1408,16 @@ impl Engine {
             }
             if let Some(carry) = ra.carry.as_mut() {
                 carry.turn_to(tree, now, to.0, to.1)?;
+                let word = self.member_recovery_word(tree, activity, ra.lifter, now);
                 self.activities
                     .stream
-                    .extend(carry.log.parts.drain(..).flatten());
+                    .extend(carry.log.parts.drain(..).flatten().map(|mut effect| {
+                        if matches!(word.2, Cause::Intent(_)) {
+                            effect.envelope.actor = word.1;
+                            effect.envelope.cause = word.2;
+                        }
+                        effect
+                    }));
             }
             let asm = self
                 .asm
@@ -1245,5 +1475,285 @@ impl Engine {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+pub(super) mod contact_tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([1; 16]), n).unwrap()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::engine) fn explicit_lower(
+        e: &mut Engine,
+        tree: &mut Tree,
+        c: &mut Controller,
+        town: &sim::walk::town::Town,
+        activity: Id,
+        part: Id,
+        ground: Id,
+        lifter: Id,
+        footer: Id,
+        soul: Id,
+        previous: Id,
+        lower: Id,
+    ) {
+        let spec = Spec {
+            height: 3_657_600,
+            half_width: 609_500,
+            half_thick: 38_000,
+            crew: 2,
+            symmetric: true,
+        };
+        let at = stands(c, lifter).unwrap().1;
+        let geo = Raise::down(spec, at, Quat::IDENTITY, None, at).unwrap();
+        e.raising.insert(
+            activity,
+            Raising {
+                geo,
+                part,
+                ground,
+                lifter,
+                footer,
+                up: true,
+                r: 0,
+                by: (previous, soul),
+                reach: 1_950_000,
+                carry: None,
+                walking: false,
+                settling: false,
+                still: 0,
+                driven: true,
+                waited: 0,
+                failed: 0,
+                since: 1_000,
+                grip: ("top".into(), Vec3::new(0, spec.height, 0)),
+                into: None,
+                slide: None,
+                parked: true,
+            },
+        );
+        let act = Act {
+            id: lower,
+            soul,
+            body: lifter,
+            verb: Verb::Lower,
+            target: Some(activity),
+            params: Default::default(),
+        };
+        e.raise_again(tree, c, &act, activity, false, 2_000)
+            .unwrap();
+        e.activities.stream.clear();
+        let mut ra = e.raising.remove(&activity).unwrap();
+        // Exercise the subsequent production tick, not merely the retained request field.
+        assert!(
+            !e.raise_step(tree, c, town, activity, &mut ra, 52_000)
+                .unwrap()
+        );
+        assert!(ra.r > 0, "lowering advanced");
+        assert!(
+            !e.activities.stream.is_empty(),
+            "contact samples were emitted"
+        );
+        for effect in &e.activities.stream {
+            assert_eq!(effect.envelope.actor, Actor::Soul(soul));
+            assert_eq!(effect.envelope.cause, Cause::Intent(lower));
+        }
+    }
+
+    /// The public reader interpolates only within a phase and onset. A final HELD sample cannot finish RAISE.
+    pub(in crate::engine) fn finishing_endpoint(
+        e: &mut Engine,
+        tree: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        lifter: Id,
+        footer: Id,
+    ) {
+        let half = e.half_width(tree, load).unwrap();
+        let onset = 100;
+        let start = 10_000;
+        let from = Holds {
+            load,
+            phase: RAISE.to_owned(),
+            since: onset,
+            until: Some(start + CONTACT_SETTLE),
+            holds: vec![
+                Hold {
+                    body: lifter,
+                    grip: "grip_high".into(),
+                    at: Vec3::ZERO,
+                    hands: contact_pair(Vec3::new(half.x, 1_650_000, 0), 3_657_600),
+                },
+                Hold {
+                    body: footer,
+                    grip: "foot".into(),
+                    at: Vec3::ZERO,
+                    hands: contact_pair(Vec3::new(-half.x, 400_000, 0), 3_657_600),
+                },
+            ],
+        };
+        e.finishing_holds
+            .insert(activity, Finishing { from, start: None });
+        e.finish_holds(tree, c, &Slots::new(), start);
+        let end = start + CONTACT_SETTLE;
+        e.finish_holds(tree, c, &Slots::new(), end - 50_000);
+        e.activities.stream.clear();
+        let before = tree.to_state();
+        e.finish_holds(tree, c, &Slots::new(), end);
+        // Use the public writer's Full-view projection and packed StreamPart wire format. Events and
+        // the final state alone cannot prove that the page receives both ordered field changes.
+        let part = replica::effects::Part::of_effects(
+            e.header.hash().to_bytes(),
+            e.activities.stream.clone(),
+        )
+        .unwrap();
+        let views = replica::views::build(
+            &before,
+            &e.header,
+            &[part],
+            &[replica::views::Key {
+                node: before.root,
+                level: replica::views::Level::Full,
+                audience: replica::world_model::Audience::Everyone,
+            }],
+            &replica::views::Redactions::default(),
+        )
+        .unwrap();
+        let bytes = replica::encode::encode(&Value::Map(std::collections::BTreeMap::from([
+            (1, Value::Bytes(e.header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(
+                    views[0]
+                        .records
+                        .iter()
+                        .map(|(_, record)| record.clone())
+                        .collect(),
+                ),
+            ),
+        ])))
+        .unwrap();
+        let wire = replica::stream::StreamPart {
+            number: 0,
+            from: end,
+            to: end,
+            first: before.next,
+            entries: views[0].records.len() as u64,
+            part: bytes,
+            hash: None,
+            gaps: Vec::new(),
+            carried: Vec::new(),
+        }
+        .to_bytes()
+        .unwrap();
+        let decoded = replica::stream::StreamPart::read(&wire).unwrap();
+        let decoded = replica::effects::Part::read(&decoded.part).unwrap();
+        let mut samples = Vec::new();
+        for effect in &decoded.effects {
+            let replica::effects::Body::Changes(changes) = &effect.body else {
+                continue;
+            };
+            for change in changes {
+                if let replica::effects::Change::Set {
+                    node, field, to, ..
+                } = &change.change
+                    && *node == activity
+                    && *field == grips::F_GRIPS
+                {
+                    assert_eq!(effect.envelope.at, end);
+                    samples.push(Holds::read(to).expect("serialized public contact field"));
+                }
+            }
+        }
+        assert_eq!(
+            samples.len(),
+            2,
+            "publish the final RAISE endpoint before changing phase"
+        );
+        assert_eq!(samples[0].phase, RAISE);
+        assert_eq!(samples[0].since, onset);
+        assert_eq!(samples[1].phase, grips::HELD);
+        assert_eq!(samples[1].since, end);
+        assert_eq!(samples[0].holds, samples[1].holds);
+        for hold in &samples[0].holds {
+            assert_eq!(hold.hands.map(|point| point.y), grips::HOLD_HANDS);
+        }
+        assert!(!e.finishing_holds.contains_key(&activity));
+    }
+
+    #[test]
+    fn finishing_contacts_stay_on_posts_and_resume_without_a_jump() {
+        let half = Vec3::new(609_500, 1_828_800, 38_000);
+        let from = Holds {
+            load: id(1),
+            phase: RAISE.to_owned(),
+            since: 100,
+            until: Some(100 + CONTACT_SETTLE),
+            holds: vec![
+                Hold {
+                    body: id(2),
+                    grip: "top".into(),
+                    at: Vec3::ZERO,
+                    hands: contact_pair(Vec3::new(half.x, 1_900_000, 0), 3_657_600),
+                },
+                Hold {
+                    body: id(3),
+                    grip: "foot".into(),
+                    at: Vec3::ZERO,
+                    hands: contact_pair(Vec3::new(-half.x, 400_000, 0), 3_657_600),
+                },
+            ],
+        };
+        assert_eq!(settled_contacts(&from, half, 0), from);
+        let mut previous = from.clone();
+        for elapsed in (50_000..=CONTACT_SETTLE).step_by(50_000) {
+            let next = settled_contacts(&from, half, elapsed);
+            for (a, b) in previous.holds.iter().zip(&next.holds) {
+                for (p, q) in a.hands.iter().zip(b.hands) {
+                    assert_eq!((p.x, p.z), (q.x, q.z), "hands stay on their posts");
+                    assert!((p.y - q.y).abs() <= 50_000, "no contact jump in one tick");
+                }
+            }
+            previous = next;
+        }
+        for hold in &previous.holds {
+            assert_eq!(hold.hands.map(|p| p.y), grips::HOLD_HANDS);
+        }
+        let mid = settled_contacts(&from, half, 450_000);
+        let restored = Holds::read(&Value::Map(mid.fields(id(4)).unwrap())).unwrap();
+        assert_eq!(
+            settled_contacts(&restored, half, 0),
+            mid,
+            "restart begins at the published contacts"
+        );
+        let finished = settled_contacts(&restored, half, CONTACT_SETTLE);
+        assert_eq!(
+            finished.holds, previous.holds,
+            "restart reaches the same holds"
+        );
+    }
+
+    #[test]
+    fn raise_contact_pair_checks_the_upper_hand_before_accepting() {
+        let p = Vec3::new(0, 1_900_000, 0);
+        let carrier = Carrier {
+            body: id(2),
+            feet: Vec3::new(420_000, 0, 0),
+            reach: 1_950_000,
+            grip: p,
+            hands: Some(contact_pair(p, 3_657_600)),
+        };
+        assert_eq!(
+            out_of_reach(&[carrier], (Vec3::ZERO, Quat::IDENTITY))
+                .unwrap_err()
+                .name,
+            "part.grip-out-of-reach"
+        );
     }
 }
