@@ -272,9 +272,11 @@ jobs:
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
-          # The pick-up's download of a `soul` release (v2/client/pin.mjs). This run's own token reads only this
-          # repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN (contents: read on it) is what reads it.
-          GH_TOKEN: ${{ matrix.kind == 'pickup' && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
+          # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
+          # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
+          # (contents: read on it) is what reads it.
+          GH_TOKEN: ${{ (matrix.kind == 'pickup' || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in

@@ -857,6 +857,8 @@ pub struct Config {
     /// (nothing more can be answered): `worldd serve` ends the process with [`EXIT_DISK_FAILED`] there, so its
     /// supervisor restarts the world from its log rather than leave it ticking with no answers (#4134).
     pub halted: Option<Box<dyn FnOnce(String) + Send>>,
+    /// The clock the sync thread paces its seals by ([`crate::SEAL_EVERY`]); `None` is the machine's. A test sets one.
+    pub seal_clock: Option<crate::SealClock>,
 }
 
 /// The exit code of a world process whose log or text store failed ([`Config::halted`]).
@@ -1109,6 +1111,7 @@ impl Config {
             wear: None,
             hatches: Vec::new(),
             halted: None,
+            seal_clock: None,
         }
     }
 }
@@ -7739,6 +7742,7 @@ pub fn start<S: Storage + 'static>(
         Arc::clone(&cfg.library_words),
         Arc::clone(&text),
         std::mem::take(&mut cfg.closed),
+        cfg.seal_clock.take(),
     )
     .map_err(io)?;
     let fresh = if cfg.checkpoints.is_some() {
