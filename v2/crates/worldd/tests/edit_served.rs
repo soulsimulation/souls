@@ -455,20 +455,36 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
             .insert(base.to_owned());
     }
     let prefix = import_eden::header(w.root, &rules).unwrap();
-    let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
-        .unwrap()
-        .records;
-    let first = records
-        .iter()
-        .find(|record| !sim::recorder::is_input(record))
-        .expect("the served log has a part");
-    let first = replica::effects::Part::read(first).expect("a non-input log record is a part");
-    let path = PathBuf::from(replica::stream::header_path(&prefix))
-        .with_file_name(replica::encode::to_hex(&first.header));
-    let header = replica::effects::Header::read(
-        &std::fs::read(w.dir.join("views").join(&path)).expect("the actual served header"),
-    )
-    .expect("a canonical served header");
+    // The served world writes its log first and its views (the header file) a moment later, on its own thread, so
+    // under load a copy asked for right after an answer can find a log with no view yet. Wait for what the copy
+    // needs to exist, the log's first part and the header file it names, rather than for a time.
+    let end = Instant::now() + Duration::from_secs(300);
+    let (records, first, path, header) = loop {
+        let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+            .unwrap()
+            .records;
+        let found = records
+            .iter()
+            .find(|record| !sim::recorder::is_input(record))
+            .map(|first| {
+                replica::effects::Part::read(first).expect("a non-input log record is a part")
+            })
+            .and_then(|first| {
+                let path = PathBuf::from(replica::stream::header_path(&prefix))
+                    .with_file_name(replica::encode::to_hex(&first.header));
+                let bytes = std::fs::read(w.dir.join("views").join(&path)).ok()?;
+                let header = replica::effects::Header::read(&bytes).ok()?;
+                Some((first, path, header))
+            });
+        if let Some((first, path, header)) = found {
+            break (records, first, path, header);
+        }
+        assert!(
+            Instant::now() < end,
+            "the served log has a part, and its served header arrives"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert_eq!(
         header.hash().to_bytes(),
         first.header,
