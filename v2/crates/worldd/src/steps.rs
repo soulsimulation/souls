@@ -5398,11 +5398,19 @@ mod leave_tests {
                     .place()
                     .unwrap();
                 let actual_load = e.carries[&child].load;
-                let start = tree
-                    .node(tree.handle(child).unwrap())
-                    .unwrap()
-                    .place()
-                    .unwrap();
+                let crew_node = tree.node(tree.handle(child).unwrap()).unwrap();
+                assert_eq!(crew_node.parent(), Some(ground));
+                assert_eq!(crew_node.slot(), None);
+                let place = crew_node.place().unwrap();
+                let start = Pose {
+                    frame: Frame {
+                        node: crew_node.parent().unwrap(),
+                        slot: crew_node.slot(),
+                    },
+                    position: place.position,
+                    orientation: place.orientation,
+                    support: place.support,
+                };
                 let fixed = Fixed::of(&tree, ground).unwrap();
                 let mut latest = start;
                 let mut samples = 0;
