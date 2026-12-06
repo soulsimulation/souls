@@ -1386,8 +1386,8 @@ impl Town {
 
     /// The open ground's squares `part` changes, cut again alone from `after` (G3b, #3449, `crate::ground::open`),
     /// with the basis as they leave it, and the buildings `things` (those whose floors the part touches, S13) read
-    /// again on them; refused with why when the whole ground must be built (a change the index cannot cut alone, or
-    /// a building that cannot be read alone).
+    /// again on them; refused with why when the whole ground must be built (a change the index cannot cut alone, one
+    /// that moves the open ground's edge, or a building that cannot be read alone).
     fn recut(
         before: &BTreeSet<Id>,
         after: &Tree,
@@ -1411,6 +1411,32 @@ impl Town {
         let r = basis
             .index
             .recut(before, after, ids, basis.size.radius_mm(), &cut)?;
+        // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
+        // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
+        // standing there would have no ground (#6290). There the squares a whole build cuts are read again from the
+        // tree (its scene, prepared, not cut), and a change that moves the edge builds the whole ground; one that moves
+        // it out already does (a square not cut before).
+        let edge = open
+            .squares
+            .keys()
+            .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |e, &(i, j)| {
+                [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)]
+            });
+        if r.squares
+            .iter()
+            .any(|((i, j), ..)| *i == edge[0] || *j == edge[1] || *i == edge[2] || *j == edge[3])
+        {
+            let now = OpenGround::of(after, basis.index.ground(), basis.size.radius_mm())
+                .map_err(|_| "the open ground's edge")?
+                .squares();
+            let span = now
+                .first()
+                .zip(now.last())
+                .map(|(a, b)| [a.0, a.1, b.0, b.1]);
+            if span != Some(edge) {
+                return Err("a change that moves the open ground's edge");
+            }
+        }
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared.

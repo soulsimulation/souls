@@ -5,6 +5,8 @@
 //!   `guard_kept_classes` (each class's own map and what the rebuild cut again for it) and by `guard_for` (each
 //!   class's whole ground cut on both sides); their verdicts for bodies spread over the ground are the same, and the
 //!   standard class's, the reference G2b compares with, too.
+//! - **#6290** (`ring_to_crate_kept_guard_judges_as_the_whole_rebuild`, in CI): the ring, which holds the open ground's
+//!   east edge, set to a crate: the edge moves in, every class is built whole, and the verdicts are the same.
 //! - **A1** (`eden_edit_classes_timed`, `--ignored`, needs the exported Eden facts file): the same on Eden, timed: the
 //!   guard for the standard class alone (an edit with no other body class present), the guard as `plan_classes` made it
 //!   before #6285 (the standard class kept, each other class built whole), and the kept guard for all four classes.
@@ -209,6 +211,52 @@ fn each_class_kept_guard_judges_as_the_whole_rebuild() {
         12,
         who.len()
     );
+}
+
+/// #6290: the ring (22 m across, the open ground's east edge) set to a 1 m crate moves the edge in from x 96 m to 80 m.
+/// A whole build cuts no squares past it, so the bodies standing there have no ground after the change; the kept
+/// rebuild builds the whole ground for every class, and every class's kept guard judges as its whole rebuild.
+#[test]
+fn ring_to_crate_kept_guard_judges_as_the_whole_rebuild() {
+    let (mut t, names) = common::town(b"souls/edit-classes-test/1");
+    t.prepare_classes(CLASSES).unwrap();
+    let who = bodies(&t, 64);
+    let p = set_box(&t, names["ring"], 500, 500);
+    let header = t.doors.header.clone();
+    let known = Known::of(&t);
+    let (standard, mut kept, r) =
+        guard_kept_classes(&t.tree, &header, &p, &known, CLASSES).expect("the kept guard");
+    drop(known);
+    assert!(r.whole(), "the standard class is built whole: {:?}", r.why);
+    assert_eq!(
+        r.whole_classes().len(),
+        CLASSES.len(),
+        "every class built whole"
+    );
+    kept.insert(Size::Standard, standard);
+    for (&size, guard) in &kept {
+        let whole = guard_for(&t.tree, &header, Some(t.ground), &p, size).expect("the whole guard");
+        let v = guard.judge(&who);
+        assert_eq!(
+            v,
+            whole.judge(&who),
+            "{size:?}'s kept guard judges as its whole rebuild"
+        );
+        assert!(
+            !v.is_empty(),
+            "{size:?}: bodies past the new edge are named"
+        );
+        for u in &v {
+            println!(
+                "{size:?}: {} at x {} mm, z {} mm",
+                u.name,
+                u.at.x / 1000,
+                u.at.z / 1000
+            );
+        }
+    }
+    t.install(r, &p)
+        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
 }
 
 fn eden() -> Town {
