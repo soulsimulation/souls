@@ -1,1 +1,4 @@
-Regression coverage for a blocked carried load keeping both carriers within reach through lowering and release.
+---
+type: internal
+---
+Preserve the unfinished native blocked-carry regression and its setup failures for continued safety work.
