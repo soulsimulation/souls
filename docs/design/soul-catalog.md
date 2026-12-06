@@ -9,6 +9,20 @@ Words: the **client** is the program an owner's agent runs to control a Soul. Th
 of the world, held by its background process (the daemon). The **catalog** is that copy as the agent sees it. A
 **row** is one node of the world as the catalog shows it. A **creator** is the one god of a world.
 
+## Decisions of 6 Dec 2026
+
+Binding, from the search lane's tracker [#6389](https://github.com/soulsimulation/souls/issues/6389). They add to this page; they withdraw nothing in it.
+
+- Three layers of names meet in one search space: the world's own words for a kind and its parts; the god's labels
+  for things and places; and the conventions of the god's agent ("also called", "used for", the place path).
+- Two stored fields join section 9's list: a node's uses (field 109, #6447) and a world's own words for a kind
+  (field 110, #6449). A kind's card carries its other names (`card.aka`) and its named parts (`card.parts`).
+- Meaning is written when a thing is named, by the god's agent, which has a model. A Soul's `find` only matches
+  and ranks: no model and no embedding at query time.
+- The write side is the god's: `label --on <thing>`, `names todo`, `names apply`, `names export`, `names check`,
+  and a `search` that reads the same copy a Soul would. A naming pass on a production world needs the owner's yes
+  and is capped in bytes.
+
 ## 1. Decisions in short
 
 1. **A row is a node.** There is no side table. Everything the catalog knows about a thing is a field on its node in
@@ -27,7 +41,7 @@ of the world, held by its background process (the daemon). The **catalog** is th
    records. The compiled library needs no export and no change.
 8. **A read answers from the rows of the last finished sync, at once, with its age.** Only an act and `--fresh` wait.
 9. **On the wire: nothing changes.** In the world's store: three new field numbers (106, 107, 108) and one library
-   kind. Section 9 lists them. The escape hatch (a change of more than a day) is not needed.
+   kind (6 Dec 2026: and fields 109 and 110, above). Section 9 lists them. The escape hatch (a change of more than a day) is not needed.
 
 ## 2. What a row is
 
