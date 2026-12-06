@@ -40,8 +40,12 @@
 //!   buries the body in it; one that leaves neither end's piece with a way out cuts it off.
 //! - **A zone with no open ground** (`ground` none): no ground is cut, so only what a body uses is judged.
 //!
-//! Not here: moving a Soul aside, today's same-batch repair of blocked approaches to empty places to sit, other body
-//! sizes (B12: the map is cut for today's walking body), who may pass a door (F6).
+//! - **Other body classes** (S12): [`guard_for`] cuts the whole world for a class on both sides;
+//!   [`guard_kept_classes`] judges each class the town prepared on its own kept map, with what the same rebuild cut
+//!   again for it (#6285), as [`guard_on`] does the standard class, with the same verdicts.
+//!
+//! Not here: moving a Soul aside, today's same-batch repair of blocked approaches to empty places to sit, who may pass
+//! a door (F6).
 
 #[cfg(test)]
 mod tests;

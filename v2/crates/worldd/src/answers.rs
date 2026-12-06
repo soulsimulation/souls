@@ -143,7 +143,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope, Version};
-use replica::intents::{Answer, BULK_MOST, Intent, Kind, Target};
+use replica::intents::{Answer, BULK_MOST, INTENT_MOST, Intent, Kind, Target};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::Pose;
 use replica::pose::{Frame, Quat, Support, Vec3};
@@ -1603,6 +1603,23 @@ struct EditQueue {
 const EDITS_WAITING_MOST: usize = 8;
 /// An edit sent while [`EDITS_WAITING_MOST`] edits are on the checker's thread (#5216).
 const EDIT_BUSY: &str = "edit.checker-busy";
+/// How long a creator's edit, undo or redo stays open from its arrival, world time µs (#6285): 2 s inside the 10 s
+/// the creator's client waits for its answer (the soul client's `EDIT_WITHIN`, `src/daemon/ops-creator.mjs`; a bulk
+/// edit, over [`INTENT_MOST`], is waited for 120 s and keeps the act's deadline). An edit whose check is still waiting
+/// or running then is refused `act.timed-out` while its creator still listens, and its check, when it comes back, is
+/// dropped: never committed after its creator was told it was not. At the act's own 10 s both ended together, and the
+/// refusal went to nobody: the edit was lost with no reason given.
+pub const EDIT_ANSWERED_WITHIN: Micros = 8_000_000;
+
+/// How long an act stays open from its arrival when its expiry is later: a creator's edit, undo or redo (`edit`) at
+/// most [`EDIT_ANSWERED_WITHIN`], any other act the world's `deadline`.
+fn open_for(edit: bool, deadline: Micros) -> Micros {
+    if edit {
+        deadline.min(EDIT_ANSWERED_WITHIN)
+    } else {
+        deadline
+    }
+}
 
 impl Drop for EditQueue {
     fn drop(&mut self) {
@@ -2904,7 +2921,13 @@ impl Clock {
             verb: intent.verb.clone(),
             words: None,
         });
-        let due = intent.expiry.min(now.saturating_add(self.deadline));
+        // A creator's edit, undo or redo is answered while its creator still waits (#6285, [`EDIT_ANSWERED_WITHIN`]).
+        // A bulk edit (over the agents' frame limit, a landform) is waited for 120 s: it keeps the act's deadline.
+        let edit =
+            matches!(&taken, Taken::Edit(_) | Taken::Undo(_)) && bytes.len() as u64 <= INTENT_MOST;
+        let due = intent
+            .expiry
+            .min(now.saturating_add(open_for(edit, self.deadline)));
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
         self.open.insert(
@@ -9647,6 +9670,24 @@ mod tests {
         assert_eq!(reason(&answer(&rx)), "act.timed-out");
         assert!(started.elapsed() >= Duration::from_millis(100));
         w.stop();
+    }
+
+    /// #6285 A2: a creator's edit, undo or redo ends by its answer, or `act.timed-out`, 2 s before the 10 s its
+    /// creator's client waits (`EDIT_WITHIN`), so the refusal of an edit whose check is late reaches it; at the act's
+    /// own 10 s the client had stopped listening and the edit was lost with no reason. Other acts keep the deadline.
+    #[test]
+    fn an_edit_is_answered_while_its_creator_still_waits() {
+        const CLIENT_WAITS: Micros = 10_000_000;
+        let world = Config::new(LINEAGE, 1).deadline;
+        assert_eq!(
+            world, CLIENT_WAITS,
+            "the act deadline the client's wait matches"
+        );
+        assert_eq!(open_for(true, world), EDIT_ANSWERED_WITHIN);
+        assert!(open_for(true, world) + 2_000_000 <= CLIENT_WAITS);
+        assert_eq!(open_for(false, world), world);
+        // A world with a shorter deadline (a test's) keeps it for edits too.
+        assert_eq!(open_for(true, 100_000), 100_000);
     }
 
     // --- O4 (#2694): measures. A1 and A3 are the `measures` bench. ---------------------------------------------

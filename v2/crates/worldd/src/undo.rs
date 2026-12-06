@@ -15,7 +15,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::world_model::Kind;
 use sim::edit::safety::{self, Guard, Known, Who};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// An undo or a redo checked off the clock: the effects previewed, G2's guard for them with the Souls it judged, and
@@ -131,19 +131,21 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     let ground = buildsafe::open_ground(a.copy);
     let header = a.copy.header();
     let unchecked = |e: String| refused("edit.unsafe-check", e);
-    let guard = match town.on(a.copy, ground, false) {
-        Some(t) => safety::guard_on(a.copy.tree(), header, &part, &Known::of(t)),
-        None => safety::guard(a.copy.tree(), header, ground, &part),
+    // Each body class on the town's kept basis, as an edit's (#6285): no class's whole ground cut.
+    let sizes: BTreeSet<Size> = a.sizes.values().copied().collect();
+    let (guard, classes) = match town.on(a.copy, ground, false) {
+        Some(t) => safety::guard_kept_classes(a.copy.tree(), header, &part, &Known::of(t), sizes)
+            .map(|(g, classes, _)| (g, classes)),
+        None => safety::guard(a.copy.tree(), header, ground, &part).and_then(|g| {
+            let mut classes = BTreeMap::new();
+            for size in sizes.into_iter().filter(|&s| s != Size::Standard) {
+                let c = safety::guard_for(a.copy.tree(), header, ground, &part, size)?;
+                classes.insert(size, c);
+            }
+            Ok((g, classes))
+        }),
     }
     .map_err(unchecked)?;
-    let mut classes = BTreeMap::new();
-    for &size in a.sizes.values() {
-        if size != Size::Standard && !classes.contains_key(&size) {
-            let g =
-                safety::guard_for(a.copy.tree(), header, ground, &part, size).map_err(unchecked)?;
-            classes.insert(size, g);
-        }
-    }
     judge(&guard, &classes, a.sizes, &souls)?;
     let maps = a
         .source
