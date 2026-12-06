@@ -386,7 +386,8 @@ speed_bars() {
     cargo test --release --locked -p sim -p assets -p worldd -p gatewayd -- --include-ignored --nocapture \
       speed_bar a3_a4_a5_twenty_panics n19_a1_a2 a1_to_a5_ground_rebuilt a3_child_bounds a1_the_real_clock \
       c8_an_intent_with_no_answer &&
-    node --test client/src/reflex/*.test.mjs client/src/cli/*.test.mjs client/src/daemon/daemon.test.mjs ||
+    node --test client/src/reflex/*.test.mjs client/src/cli/*.test.mjs client/src/daemon/daemon.test.mjs \
+      client/src/wake/pending.test.mjs ||
     echo "::warning::a speed bar was missed (see above)"'
 }
 
