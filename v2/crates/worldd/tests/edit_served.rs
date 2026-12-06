@@ -1979,6 +1979,201 @@ fn clear_row(text: &str) -> (i64, i64) {
     panic!("no clear row on Eden's open ground");
 }
 
+/// A Soul's wear of the body preset `preset` (B15a), on the world's socket.
+fn wear(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, preset: &str) {
+    let words = BTreeMap::from([(
+        worldd::words::WORDS,
+        Value::Bytes(preset.as_bytes().to_vec()),
+    )]);
+    let i = Intent {
+        actor: Actor::Soul(body),
+        verb: Name::new(skills::wear::VERB).unwrap(),
+        target: None,
+        parameters: BTreeMap::from([(1, Value::Map(words))]),
+        sequence,
+        basis: basis(w.root.scope(), 0),
+        expiry: answers::now() + 120_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let bytes = encode(&i.to_value()).unwrap();
+    s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    s.write_all(&bytes).unwrap();
+}
+
+/// #6285 on a served Eden through a real gateway: a creator's one-op edits, timed, first with three idle Souls of
+/// the standard body, then with the same three wearing a medium, a large and a giant body (the S17 reproduction:
+/// each edit took 9.7 to 10.2 s, and of two sent at once one was lost); then two edits sent at the same moment, each
+/// answered. `cargo test -p worldd --release --test edit_served eden_6285 -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the exported Eden facts file"]
+async fn eden_6285_edits_with_every_body_class_present_answer_fast() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text =
+        std::fs::read_to_string(path).expect("run v2/tools/import-eden/export/export.ts first");
+    let (x0, z0) = clear_row(&text);
+    let d = scratch("e6285");
+    let w = seed(&d, &text, 3, (x0, z0));
+    // A catalogue of one preset per class (the world prepares each class's ground at its start, as the served Eden's).
+    let preset = |name: &str, size: &str, n: u8| {
+        format!(
+            r#"{{"preset":"{name}","hash":"{}","size":"{size}","height":1500,"hover":0}}"#,
+            format!("{n:02x}").repeat(32)
+        )
+    };
+    let catalogue = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{},{},{}]}}"#,
+        preset("medium", "medium", 1),
+        preset("large", "large", 2),
+        preset("giant", "giant", 3)
+    );
+    std::fs::write(w.dir.join("bodies.json"), catalogue).unwrap();
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xc0);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 600);
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let mut souls = connect_socket(&socket);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(120)))
+        .unwrap();
+    // Three Souls stand 10 m apart on the row (no Soul stands until it acts, C3), idle.
+    for (k, &body) in w.souls.iter().enumerate() {
+        walk(&mut souls, &w, body, 1, (x0 + 10 * k as i64) * M, z0 * M);
+        let got = socket_end(&mut souls);
+        assert_eq!(got.kind, 1, "Soul {k} stands: {got:?}");
+    }
+    let (mut sequence, mut version) = (0u64, 0u64);
+    let mut edits = |label: &'static str| {
+        let mut out = Vec::new();
+        for i in 0..5 {
+            sequence += 1;
+            // A 1 m wall 30 m north of the row, a new place each time.
+            let (x, z) = ((x0 + 4 * i) * M, (z0 + 30 + 4 * out.len() as i64) * M);
+            out.push((label, sequence, x, z));
+        }
+        out
+    };
+    let mut times = BTreeMap::new();
+    for (label, list) in [("standard", edits("standard"))] {
+        let mut t = Vec::new();
+        for (_, sq, x, z) in list {
+            let (got, took) = send(
+                &mut ws,
+                edit_intent(&w, creator, sq, version, wall(&w, x, z)),
+            )
+            .await;
+            println!(
+                "  {label}: {:?} in {} ms",
+                (got.kind, &got.reason),
+                took.as_millis()
+            );
+            assert_eq!(got.kind, 1, "a wall where no Soul is commits: {got:?}");
+            version = got.version;
+            t.push(took.as_secs_f64() * 1000.0);
+        }
+        times.insert(label, t);
+    }
+    // The same three Souls put on a medium, a large and a giant body.
+    for (k, (&body, name)) in w.souls.iter().zip(["medium", "large", "giant"]).enumerate() {
+        wear(&mut souls, &w, body, 2, name);
+        let got = socket_end(&mut souls);
+        assert_eq!(got.kind, 1, "Soul {k} wears the {name} body: {got:?}");
+    }
+    let mut t = Vec::new();
+    for (_, sq, x, z) in edits("classes") {
+        let (got, took) = send(
+            &mut ws,
+            edit_intent(&w, creator, sq + 100, version, wall(&w, x + 2 * M, z)),
+        )
+        .await;
+        println!(
+            "  every class: {:?} in {} ms",
+            (got.kind, &got.reason),
+            took.as_millis()
+        );
+        assert_eq!(got.kind, 1, "a wall where no Soul is commits: {got:?}");
+        version = got.version;
+        t.push(took.as_secs_f64() * 1000.0);
+    }
+    times.insert("medium, large and giant", t);
+    for (label, t) in &times {
+        let list: Vec<String> = t.iter().map(|ms| format!("{ms:.0}")).collect();
+        println!(
+            "#6285 Eden, one-op edits, {label} bodies present: {} ms",
+            list.join(", ")
+        );
+    }
+    // Two edits sent at the same moment, both planned at the same version: each is answered.
+    let started = Instant::now();
+    put(
+        &mut ws,
+        edit_intent(
+            &w,
+            creator,
+            200,
+            version,
+            wall(&w, (x0 + 40) * M, (z0 + 50) * M),
+        ),
+    )
+    .await;
+    put(
+        &mut ws,
+        edit_intent(
+            &w,
+            creator,
+            201,
+            version,
+            wall(&w, (x0 + 44) * M, (z0 + 50) * M),
+        ),
+    )
+    .await;
+    let a = read_answer(&next(&mut ws).await);
+    let first = started.elapsed();
+    let b = read_answer(&next(&mut ws).await);
+    let second = started.elapsed();
+    println!(
+        "#6285 two edits at once: {:?} in {} ms, {:?} in {} ms",
+        (a.kind, &a.reason),
+        first.as_millis(),
+        (b.kind, &b.reason),
+        second.as_millis()
+    );
+    assert!(
+        second < Duration::from_secs(8),
+        "both answered inside the client's wait"
+    );
+    for got in [&a, &b] {
+        assert!(
+            got.kind == 1 || !got.reason.is_empty(),
+            "committed or refused by name: {got:?}"
+        );
+    }
+    let classes = &times["medium, large and giant"];
+    let standard = &times["standard"];
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    println!(
+        "#6285 mean: standard {:.0} ms, every class {:.0} ms ({:.2}x)",
+        mean(standard),
+        mean(classes),
+        mean(classes) / mean(standard)
+    );
+    assert!(
+        mean(classes) <= 2.0 * mean(standard).max(100.0),
+        "A1: no more than about twice"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the exported Eden facts file"]
 async fn g1e_a2_a3_eden_buildsafe_refuses_a_wall_on_a_soul_and_answers_fast() {
