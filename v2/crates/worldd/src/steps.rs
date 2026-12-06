@@ -5570,12 +5570,20 @@ mod leave_tests {
                             "actual held transform remains authoritative"
                         );
                         assert_eq!(Fixed::of(&tree, ground).unwrap(), fixed);
-                        let x = sim::ground::scene::xform_to(
+                        assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
+                        assert_eq!(held.support, Support::Slot);
+                        // Carry's dynamic slot uses the published local material transform;
+                        // static scene lookup cannot resolve that slot from a kind point.
+                        let crew_pose = sim::ground::scene::xform_to(
                             &tree,
-                            tree.handle(load).unwrap(),
+                            tree.handle(child).unwrap(),
                             tree.handle(ground).unwrap(),
                         )
                         .unwrap();
+                        let x = sim::ground::scene::Xform {
+                            pos: crew_pose.point(held.position).unwrap(),
+                            rot: crew_pose.rot.then(held.orientation).unwrap(),
+                        };
                         let holds = holds_on(&tree, child).unwrap();
                         assert!(!holds.holds.is_empty());
                         let carriers: Vec<_> = holds
