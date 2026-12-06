@@ -89,6 +89,88 @@ fn a1_v1_west_frames_progress_after_south_setup_walks_and_four_joins() {
         copy.tree().handle(c.w.ground).unwrap(),
     )
     .unwrap();
+    // The film's flat terrain covers its south stations. This testworld instead cuts
+    // open ground around authored areas: explicitly extend its named site's south
+    // boundary before participants exist, leaving its other three boundaries alone.
+    let site = copy
+        .tree()
+        .children(copy.tree().handle(c.w.ground).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|h| copy.tree().node(*h))
+        .find(|node| {
+            node.fields().get(&import_eden::F_ORIGIN) == Some(&Value::Bytes(b"site".to_vec()))
+        })
+        .expect("testworld's named build site");
+    let site_id = site.id();
+    let site_pose = site.place();
+    assert_eq!(site.parent(), Some(c.w.ground));
+    assert_eq!(site_pose.unwrap().position, Vec3::ZERO);
+    assert_eq!(site_pose.unwrap().orientation, Quat::IDENTITY);
+    let half = testworld::SITE_SIDE / 2;
+    let outline = |south| {
+        Value::Array(
+            [
+                [testworld::SITE_X - half, south],
+                [testworld::SITE_X + half, south],
+                [testworld::SITE_X + half, testworld::YARD_Z + half],
+                [testworld::SITE_X - half, testworld::YARD_Z + half],
+            ]
+            .map(|p| Value::Array(p.into_iter().map(int).collect()))
+            .to_vec(),
+        )
+    };
+    assert_eq!(
+        site.fields().get(&import_eden::F_OUTLINE),
+        Some(&outline(testworld::YARD_Z - half))
+    );
+    let prepared = outline(testworld::YARD_Z - 12_000);
+    let (_, actor) = creator(0xe4);
+    let mut maker = connect_socket(&c.w.dir.parent().unwrap().join("s"));
+    maker
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut basis = copy.version();
+    let mut accepted = false;
+    for sequence in 21..=40 {
+        let bytes = edit_batch_intent(
+            &c.w,
+            actor,
+            sequence,
+            basis,
+            vec![Op::Set {
+                node: Ref::Node(site_id),
+                field: import_eden::F_OUTLINE,
+                to: prepared.clone(),
+            }],
+        );
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut maker);
+        basis = got.version;
+        if got.reason == "edit.stale" {
+            continue;
+        }
+        assert_eq!(
+            got.kind, 1,
+            "prepared south ground must be admitted: {got:?}"
+        );
+        accepted = true;
+        break;
+    }
+    assert!(accepted, "prepared south ground exhausted stale retries");
+    let (prepared_copy, _) = served_copy(&c.w);
+    let prepared_site = prepared_copy
+        .tree()
+        .node(prepared_copy.tree().handle(site_id).unwrap())
+        .unwrap();
+    assert_eq!(prepared_site.place(), site_pose);
+    assert_eq!(
+        prepared_site.fields().get(&import_eden::F_OUTLINE),
+        Some(&prepared)
+    );
     // A participant has no body before its first act. As in the other prejoin
     // fixtures, that one ordinary Walk births it and approaches an authored station.
     // These are the retained film's four stations relative to its plan: the successful
