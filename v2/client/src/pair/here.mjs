@@ -12,10 +12,14 @@
 // - A world creator's agent pairs in the same two steps (`god pair`, `god start`: `creator/souls-god.mjs`), with its
 //   grant kept in the request and its own words (CREATOR_WORDS).
 // - `pair <world>` again for the same world within ten minutes gives the same request (the same code: the card the
-//   person may already have open); after that, or for another world, it asks afresh, so the card shows on the world
-//   page again (the page lists requests of the last ten minutes).
+//   person may already have open); after that it asks afresh, so the card shows on the world page again (the page
+//   lists requests of the last ten minutes). #6304: a request asked afresh supersedes the one this folder waited on
+//   (the directory refuses the old one `superseded`, and its card says so). A world creator's requests are kept per
+//   world (`pairing-god-<world>.json`, #6304 G4): godmode asked in two worlds keeps both waiting, and `god start` waits
+//   for all of them. A Soul's `pair` for another world while this folder's Soul request is younger than ten minutes is
+//   refused `pairing-other-world`, never a silent overwrite.
 
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { pairAddress } from './address.mjs';
@@ -37,14 +41,29 @@ export function startNote(name) {
     `${who}'s card on the world page.`;
 }
 
-/** The request this home is waiting on (`pairing.json`), or null. */
-export function waitingIn(home) {
-  try { return JSON.parse(readFileSync(join(home, FILE), 'utf8')); } catch { return null; }
+/** #6304 G4: a world creator's request is kept per world (`pairing-god-<world>.json`), so one home holds a pending
+ *  request for each world it asks godmode in; a Soul's stays `pairing.json`. */
+export const godFile = (world) => `pairing-god-${String(world).replace(/[^a-z0-9-]/gi, '_')}.json`;
+
+/** Every world creator's request this home is waiting on: the per-world files, and an older client's `pairing.json`
+ *  when it holds a creator's request. `[{file, held}]`. */
+export function godWaiting(home) {
+  let names = [];
+  try { names = readdirSync(home).filter((n) => /^pairing-god-[\w-]+\.json$/.test(n)); } catch { /* no home yet */ }
+  const out = names.map((file) => ({ file, held: waitingIn(home, file) })).filter((w) => w.held?.secret);
+  const legacy = waitingIn(home);
+  if (legacy?.secret && legacy.creator) out.push({ file: FILE, held: legacy });
+  return out;
 }
 
-function keep(home, held) {
+/** The request this home is waiting on (`pairing.json`, or `file`), or null. */
+export function waitingIn(home, file = FILE) {
+  try { return JSON.parse(readFileSync(join(home, file), 'utf8')); } catch { return null; }
+}
+
+function keep(home, held, file = FILE) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  const f = join(home, FILE);
+  const f = join(home, file);
   writeFileSync(`${f}.tmp`, JSON.stringify(held) + '\n', { mode: 0o600 });
   chmodSync(`${f}.tmp`, 0o600);
   renameSync(`${f}.tmp`, f);
@@ -87,19 +106,32 @@ export const CREATOR_WORDS = {
  * A world creator's `god pair <url> --creator <grant>` is the same with `creator` (its grant) and CREATOR_WORDS.
  */
 export async function pairAsk({ home, url, name, label, creator, force = false, words = SOUL_WORDS, say = () => {}, now = Date.now }) {
-  let held = waitingIn(home);
-  busy(held);
   const address = await pairAddress(url);
-  // A request asked without --force is not the one a --force asks for (#5915): that one is asked afresh.
-  if (held && !(held.secret && held.world === address.world && held.directory === address.directory && (held.creator ?? null) === (creator ?? null) && !!held.force === !!force && now() - held.asked < RESUME_WITHIN_MS)) held = null;
+  // #6304 G4: a world creator's request is kept per world, so asking godmode in Eden and then Mars keeps both
+  const file = creator ? godFile(address.world) : FILE;
+  let held = waitingIn(home, file);
+  busy(held);
+  const same = held?.secret && held.world === address.world && held.directory === address.directory;
+  const young = held?.secret && now() - held.asked < RESUME_WITHIN_MS;
+  // #6304 A3: a Soul's request waits alone in its folder: a young one for another world is never silently replaced;
+  // this `pair` is refused, naming it.
+  if (young && !same) {
+    throw new Refused('pairing-other-world', `this folder is already waiting on a Soul's request for the world ${held.world} (code ${held.code}): ` +
+      'answer it on that world\'s page and run start, or pair this world from another folder');
+  }
+  // #6304 A3: asked afresh for the same world, the new request supersedes the old one at the directory (its card says
+  // "Replaced"), proved by the old request's secret, which goes only to the directory that issued it.
+  const replaces = same ? held.secret : undefined;
+  // The same world's young request is given again (the same code); #6304 G2: --force no longer asks afresh.
+  if (held && !(young && same && (held.creator ?? null) === (creator ?? null))) held = null;
   if (held) name = held.name ?? undefined;
   const answer = (link, code) => ({ ok: true, step: 'approve', link, code, ...(held ? { resumed: true } : {}), next: 'start', say: words.asked(name) });
   if (held) { say(answer(held.link, held.code)); return answer(held.link, held.code); }
   let asked;
   await pair({
-    home, ...address, device: hostname().slice(0, 64), label, name: name || undefined, ...(creator ? { creator } : {}), force: !!force, now, until: now(),
+    home, ...address, device: hostname().slice(0, 64), label, name: name || undefined, ...(creator ? { creator } : {}), force: !!force, replaces, now, until: now(),
     onAsked: ({ secret, link, code, interval, polled }) => {
-      keep(home, { ...address, label, name: name ?? null, ...(creator ? { creator } : {}), ...(force ? { force: true } : {}), secret, link, code, interval, polled, asked: polled, pid: null });
+      keep(home, { ...address, label, name: name ?? null, ...(creator ? { creator } : {}), ...(force ? { force: true } : {}), secret, link, code, interval, polled, asked: polled, pid: null }, file);
       writeFileSync(join(home, LOG), '', { mode: 0o600 });
       log(home, { ok: true, step: 'approve', link, code });
       asked = answer(link, code);
@@ -114,13 +146,13 @@ export async function pairAsk({ home, url, name, label, creator, force = false, 
  * for the person (stderr). Resolves to the answer, with `exit`: 0 approved (the token kept; the caller starts the
  * client), 1 refused, 2 still waiting.
  */
-export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {}, words = SOUL_WORDS, unit, sleep, now = Date.now }) {
-  const held = waitingIn(home);
+export async function startWait({ home, file = FILE, within = PAIR_WITHIN_S, tell = () => {}, words = SOUL_WORDS, unit, sleep, now = Date.now }) {
+  const held = waitingIn(home, file);
   if (!held?.secret) throw new Refused('pairing-none', words.none);
   busy(held);
   const bound = Math.max(0, Math.min(600, Number(within) || 0));
   let asked = { ...held };
-  const mark = (extra) => { asked = { ...asked, ...extra }; keep(home, { ...asked, pid: process.pid }); };
+  const mark = (extra) => { asked = { ...asked, ...extra }; keep(home, { ...asked, pid: process.pid }, file); };
   mark({});
   tell(`Waiting here up to ${bound} s for the answer on the page (code ${held.code}).\n`);
   let out;
@@ -133,19 +165,19 @@ export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {},
     });
   } catch (e) {
     if (!(e instanceof Refused || e.code)) throw e;
-    rmSync(join(home, FILE), { force: true });
+    rmSync(join(home, file), { force: true });
     log(home, { ok: false, code: e.code ?? 'failed' });
     // First day (28 Nov): the person's Decline on either card ends the wait at once, and the agent does not ask again.
     if (e.code === 'declined') return { ok: false, code: 'declined', step: 'declined', exit: 1, say: words.declined };
     return { ok: false, code: e.code ?? 'failed', ...(e.device ? { device: e.device } : {}), step: 'refused', say: words.refused(e.code ?? 'failed'), exit: 1 };
   }
   if (out.pending) {
-    keep(home, { ...asked, interval: out.interval, polled: out.polled, pid: null });
+    keep(home, { ...asked, interval: out.interval, polled: out.polled, pid: null }, file);
     log(home, { ok: true, step: 'waiting', link: held.link, code: held.code });
     return { ok: true, step: 'waiting', link: held.link, code: held.code,
       say: words.waiting(bound), exit: 2 };
   }
-  rmSync(join(home, FILE), { force: true });
+  rmSync(join(home, file), { force: true });
   const { soul, history, entries, kinds, named, guide, welcome } = out, name = held.name ?? undefined;
   log(home, { ok: true, soul, ...(name ? { name } : {}) });
   return { ok: true, step: 'approved', soul, ...(name ? { name, named } : {}), history, entries, ...(kinds ? { kinds } : {}), guide, ...(welcome ? { welcome } : {}),

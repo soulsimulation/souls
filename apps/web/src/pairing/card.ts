@@ -1,6 +1,6 @@
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, pairWords } from './words.ts';
+import { alreadyLine, answeredLine, pairWords, refusedLine } from './words.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -20,9 +20,10 @@ function invalidate() {
   generation++; session = null; unsubscribe?.(); unsubscribe = undefined;
   $('card').hidden = true; $('signin').hidden = false;
   $('who').hidden = !localTestSignIn(location.href);
-  $<HTMLButtonElement>('approve').disabled = true; $('decline').hidden = true;
+  $<HTMLButtonElement>('approve').disabled = true; $('approve').hidden = false; $('decline').hidden = true;
   for (const id of ['code', 'device', 'label', 'name', 'soul', 'age', 'connected']) $(id).textContent = '';
   nameShown(false); connectedShown(true); $('asked-code').hidden = false;
+  for (const id of ['warn', 'label-row-label', 'label', 'soul-label', 'soul']) $(id).hidden = false;
 }
 async function post(path: string, body: Record<string, unknown>) {
   const owned = session, attempt = generation;
@@ -35,6 +36,15 @@ async function post(path: string, body: Record<string, unknown>) {
 }
 const age = (s: number) => s < 90 ? `${s} seconds ago` : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 129600 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`;
 const accountPath = `/v1/account/requests/${encodeURIComponent(request ?? '')}`;
+/** #6304 G1: the world's name for a creator's card (its page's public `/v1/config`), else its key, else null. */
+async function worldName(world: unknown): Promise<string | null> {
+  if (typeof world !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(world)) return null;
+  try {
+    const r = await fetch(`/w/${world}/v1/config`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(3000) });
+    const n = r.ok ? (await r.json())?.worldName : null;
+    return typeof n === 'string' && n.trim() ? n.trim().slice(0, 60) : world;
+  } catch { return world; }
+}
 async function show() {
   const { status, body } = await post(request ? accountPath : '/v1/pair/show', { code });
   // #5914: a code answered in the last day says how it was answered, with no Approve button
@@ -56,11 +66,16 @@ async function show() {
     $('code').textContent = body.code; $('device').textContent = body.device; $('label').textContent = body.label;
     // trial of 0.137: the name the agent asked for (`souls.mjs pair --name`), for a new Soul
     $('name').textContent = typeof body.name === 'string' ? body.name : ''; nameShown(typeof body.name === 'string');
-    words = pairWords(body.scope); say();
+    const god = body.scope === 'creator';
+    words = pairWords(body.scope, god ? await worldName(body.world) : null); say();
     $('soul').textContent = words.what ?? body.soul ?? (body.former ? `${body.former}, brought over from today's client` : 'a new Soul');
     $('age').textContent = age(body.age);
-    $('connected').textContent = body.connected ? `${body.connected}${body.force ? ' (this request replaces it)' : ' (this request will be refused unless the agent forces it)'}` : '';
-    connectedShown(!!body.connected);
+    // #6304 G2: approving moves it from the device that holds it now
+    $('connected').textContent = body.connected ? `${body.connected} (approving moves it to this device)` : '';
+    connectedShown(!!body.connected && !god);
+    // #6304 G1: a creator's request shows Code, Device and Asked, and nothing more
+    $('warn').hidden = god; $('label-row-label').hidden = god; $('label').hidden = god;
+    $('soul-label').hidden = god; $('soul').hidden = god;
     // #6304: Approve is one click; the code stays shown to compare, with no box to tick first
     $('card').hidden = false; $('decline').hidden = false; $<HTMLButtonElement>('approve').disabled = false;
   }
@@ -74,7 +89,7 @@ $('approve').onclick = async () => {
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
     $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
-      : alreadyLine(body.refused) ?? `Refused: ${body.refused}${body.device ? ` (connected to ${body.device})` : ''}`;
+      : refusedLine(body.refused);
   } catch (e) { $('said').textContent = (e as Error).message; }
 };
 // First day (28 Nov): a Soul's request is declined here too, and its agent's `start` ends with it at once.

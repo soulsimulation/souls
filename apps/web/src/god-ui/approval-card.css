@@ -49,6 +49,11 @@
 .ap-pairing i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #d6a700; }
 .ap-dim { color: var(--dim); }
 .ap-ask { margin: 0 0 6px; font-size: 13.5px; overflow-wrap: anywhere; }
+/* #6304 G1: a creator's card is Code, Device and Asked, each term above its value */
+.ap-rows { margin: 4px 0 12px; font-size: 13.5px; }
+.ap-rows dt { color: var(--dim); margin-top: 8px; }
+.ap-rows dd { margin: 0; overflow-wrap: anywhere; }
+.ap-rows .ap-code b { font-family: ui-monospace, monospace; letter-spacing: .08em; font-size: 16px; }
 .ap-warn { margin: 0; font-size: 12.5px; color: var(--dim); }
 .ap-embedded .ap-head { padding-right: 40px; }
 .ap-embedded .ap-name { font-size: 20px; }

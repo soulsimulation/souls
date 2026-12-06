@@ -184,13 +184,17 @@ pub fn route(
                     // Refused by its own name: an unplaced world is the caller's (400), the store's is ours (500).
                     Err(e) => refuse(if e == "store" { 500 } else { 400 }, e),
                     Ok(()) => {
+                        // #6304 A3: the request this home waited on before for this world (proved by its secret) is
+                        // superseded: its card says "Replaced", never a silent overwrite
+                        let replaced = text(&b, "replaces")
+                            .and_then(|old| p.supersede(&old, now()).ok().flatten());
                         if let Some(ip) = from {
                             p.ask_from(&a.code, ip, now());
                         }
                         json(
                             200,
                             json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
-                               "interval": a.interval}),
+                               "interval": a.interval, "replaced": replaced}),
                             "asked",
                         )
                     }
@@ -274,7 +278,7 @@ pub fn route(
                         200,
                         json!({"device": c.device, "label": c.label, "soul": c.soul, "code": c.code,
                                "age": c.age, "scope": c.scope, "force": c.force, "connected": c.connected,
-                               "former": c.former, "name": c.name}),
+                               "former": c.former, "name": c.name, "world": c.world}),
                         note,
                     ),
                     // #5914: an answered code's tombstone, for a day: how it was answered, never `unknown-code`

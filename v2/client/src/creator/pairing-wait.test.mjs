@@ -3,7 +3,7 @@
 // directory whose next poll answer is set by the test, through the creator's own command.
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, dirname } from 'node:path';
 import { after, test } from 'node:test';
@@ -33,14 +33,13 @@ async function directory() {
       if (req.url === '/v1/pair/request') { state.requests.push(JSON.parse(body)); return res.end(JSON.stringify({ code: `BCDF-GHJ${state.requests.length}`, link: `/pair?code=${state.requests.length}`, interval: 1 })); }
       if (req.url === '/v1/pair/poll') {
         state.polls++;
-        // A grant connected on another device (`state.connected`): the directory approves a new device only when its
-        // request was forced, and then revokes the other's token (directoryd's a4), as W2 does.
-        const forced = state.requests.at(-1)?.force === true;
-        if (state.answer === 'approved' && state.connected && !forced) return res.end(JSON.stringify({ refused: 'soul-connected', device: state.connected }));
+        // A grant connected on another device (`state.connected`): #6304 G2, the owner's approval moves it to the new
+        // device and revokes the other's token (directoryd's a4), forced or not.
         if (state.answer === 'approved' && state.connected) { state.revoked = state.connected; state.connected = null; }
         const a = state.answer;
         return res.end(JSON.stringify(a === 'pending' ? { pending: 'authorization_pending' } : a === 'approved' ? { token: `${GRANT}.${'cd'.repeat(32)}`, grant: GRANT } : { refused: a }));
       }
+      if (req.url === '/w1/v1/config' && state.serves) return res.end(JSON.stringify({ soulClient: { version: state.serves } }));
       if (req.url === '/v1/worlds/visitors') return res.end(JSON.stringify({ visitors: [], authorized: req.headers.authorization?.startsWith('Bearer ') }));
       res.statusCode = 404; res.end('{}');
     });
@@ -56,7 +55,7 @@ test('god pair asks once and returns, nothing running; god start waits for the a
   assert.deepEqual([asked.status, asked.step, asked.code], [0, 'approve', 'BCDF-GHJ1'], JSON.stringify(asked));
   assert.equal(asked.say, 'Waiting for the world owner\'s approval on the page; nothing is running. Give them the link and the code. When they say they have answered, run `node eden.mjs god start`.');
   assert.deepEqual([d.state.requests[0].scope, d.state.requests[0].soul, d.state.polls], ['creator', GRANT, 0], 'it asked as the creator and did not wait');
-  assert.equal(statSync(join(home, 'pairing.json')).mode & 0o777, 0o600);
+  assert.equal(statSync(join(home, 'pairing-god-w1.json')).mode & 0o777, 0o600, 'kept per world (#6304 G4)');
   assert.deepEqual(running(home), [], 'nothing of this home runs after god pair');
   // The same world again within ten minutes: the same request and code.
   const again = await god(home, 'pair', d.url, '--creator', GRANT);
@@ -69,7 +68,7 @@ test('god pair asks once and returns, nothing running; god start waits for the a
   const started = await god(home, 'start', '--within', '30');
   assert.deepEqual([started.status, started.step, started.ok], [0, 'approved', true], JSON.stringify(started));
   assert.equal(started.say, 'Approved: this computer\'s agent is this world\'s creator. `node eden.mjs god status` next.');
-  assert.ok(!existsSync(join(home, 'pairing.json')), 'nothing is left waiting');
+  assert.ok(!existsSync(join(home, 'pairing-god-w1.json')), 'nothing is left waiting');
   assert.match(readFileSync(join(home, 'credentials.json'), 'utf8'), /"c_/);
   const said = await god(home, 'visitors');
   assert.deepEqual([said.ok, said.authorized], [true, true], JSON.stringify(said));
@@ -86,7 +85,7 @@ test('god start: declined or refused ends with exit 1; no answer within its boun
   const declined = await god(home, 'start', '--within', '30');
   assert.deepEqual([declined.status, declined.step, declined.code], [1, 'declined', 'declined']);
   assert.equal(declined.say, 'The world\'s owner declined this request on the page: nothing joined the world and nothing is running. Do not ask again unless they tell you to.');
-  assert.ok(!existsSync(join(home, 'pairing.json')) && !existsSync(join(home, 'credentials.json')));
+  assert.ok(!existsSync(join(home, 'pairing-god-w1.json')) && !existsSync(join(home, 'credentials.json')));
   assert.equal(d.state.requests.length, 1);
   // Another refusal says it, and how to ask again.
   assert.equal((await god(home, 'pair', d.url, '--creator', GRANT)).code, 'BCDF-GHJ2');
@@ -96,25 +95,28 @@ test('god start: declined or refused ends with exit 1; no answer within its boun
   assert.match(refused.say, /`node eden\.mjs god pair <world> --creator <grant>` asks again/);
 });
 
-test('#5915: a creator grant held on another device: refused naming --force; god pair --force takes it over', async () => {
+test('#6304 G2: a creator grant held on another device moves here in one round: god pair, one approval, god start', async () => {
   const d = await directory(), home = join(root, 'force', '.souls');
   d.state.connected = 'studio laptop';
   d.state.answer = 'approved';
   assert.equal((await god(home, 'pair', d.url, '--creator', GRANT)).status, 0);
-  assert.equal(d.state.requests[0].force, false, 'not forced unless asked');
-  const refused = await god(home, 'start', '--within', '30');
-  assert.deepEqual([refused.status, refused.code, refused.device], [1, 'soul-connected', 'studio laptop'], JSON.stringify(refused));
-  assert.match(refused.fix, /--force/);
-  assert.equal(d.state.revoked, undefined, 'the other device keeps it');
-  // --force (before or after the creator) asks afresh with force, kept in pairing.json, and god start resumes it.
-  const asked = await god(home, 'pair', d.url, '--force', '--creator', GRANT);
-  assert.deepEqual([asked.status, asked.code], [0, 'BCDF-GHJ2'], JSON.stringify(asked));
-  assert.equal(d.state.requests[1].force, true);
-  assert.equal(JSON.parse(readFileSync(join(home, 'pairing.json'), 'utf8')).force, true);
+  assert.equal(d.state.requests[0].force, false, 'no --force needed');
   const started = await god(home, 'start', '--within', '30');
   assert.deepEqual([started.status, started.step], [0, 'approved'], JSON.stringify(started));
-  assert.equal(d.state.revoked, 'studio laptop', 'the other device\'s token is revoked');
+  assert.equal(d.state.revoked, 'studio laptop', 'the other device\'s seat ends');
   assert.match(readFileSync(join(home, 'credentials.json'), 'utf8'), /"c_/);
+});
+
+test('#6304 G5: a folder whose client is older than the world serves says so in one line, before the owner is asked', async () => {
+  const d = await directory(), home = join(root, 'behind', '.souls');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ client: '0.1.0' }));
+  d.state.serves = '0.2.0';
+  const behind = await god(home, 'pair', d.url, '--creator', GRANT);
+  assert.deepEqual([behind.status, behind.code, d.state.requests.length], [1, 'client-behind', 0], JSON.stringify(behind));
+  assert.match(behind.detail, /serves soul client 0\.2\.0 and this folder has 0\.1\.0: run `node eden\.mjs upgrade`, then this god pair again/);
+  d.state.serves = '0.1.0';
+  assert.equal((await god(home, 'pair', d.url, '--creator', GRANT)).code, 'BCDF-GHJ1', 'the same client: asked');
 });
 
 test('with no request and no creator, a verb or god start is refused pairing-none, saying to pair first', async () => {
