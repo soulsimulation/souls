@@ -5392,6 +5392,8 @@ mod leave_tests {
                     .any(|m| m.body == body && m.intent == join.intent)
             );
             if matches!(case, LeaveCase::RaiseArrivalAbort) {
+                // Direct fixture setup is already committed; do not replay its activity creates.
+                e.activities.stream.clear();
                 let held = tree
                     .node(tree.handle(load).unwrap())
                     .unwrap()
