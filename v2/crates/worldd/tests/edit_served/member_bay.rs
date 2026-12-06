@@ -82,9 +82,24 @@ fn a1_v1_west_frames_progress_after_south_setup_walks_and_four_joins() {
     );
     assert_eq!(c.places.len(), 13);
     assert_eq!(c.parts.len(), 13);
-    for hand in &mut c.hands {
-        let before = stand_now(&c.w, hand.soul, hand.soul).unwrap().0;
-        let at = v3(before.x, before.y, before.z - 3_500_000);
+    let (copy, _) = served_copy(&c.w);
+    let plan_pose = sim::ground::scene::xform_to(
+        copy.tree(),
+        copy.tree().handle(c.site).unwrap(),
+        copy.tree().handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    // A participant has no body before its first act. As in the other prejoin
+    // fixtures, that one ordinary Walk births it and approaches an authored station.
+    // These are the retained film's four stations relative to its plan: the successful
+    // native birth stations shifted 3.5 m south. Observe actual admission below.
+    for (hand, station) in c.hands.iter_mut().zip([
+        v3(-3_000_000, 0, -8_500_000),
+        v3(-3_500_000, 0, -7_634_000),
+        v3(-4_500_000, 0, -7_634_000),
+        v3(-5_000_000, 0, -8_500_000),
+    ]) {
+        let at = plan_pose.point(station).unwrap();
         let moved = hand.act(
             "eden:walk",
             c.w.ground,
