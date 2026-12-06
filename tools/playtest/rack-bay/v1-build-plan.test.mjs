@@ -170,3 +170,12 @@ test('corridor composed selects the unchanged authoritative thirty-one-place pla
   assert.equal(selected.file, original.file);
   assert.deepEqual(selected.pin, {...original.pin, case: 'corridor_composed'});
 });
+
+
+test('east final-sheet candidate selects the exact unchanged west single-bay plan', () => {
+  const candidate = v1BuildPlan('single_bay_east_final_sheet'), west = v1BuildPlan('single_bay_west');
+  assert.deepEqual(candidate.bytes, west.bytes);
+  assert.deepEqual(candidate.plan, west.plan);
+  assert.equal(candidate.file, west.file);
+  assert.deepEqual(candidate.pin, {...west.pin, case: 'single_bay_east_final_sheet'});
+});

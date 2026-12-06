@@ -186,3 +186,45 @@ test('corridor composed refuses changed raw preparation bytes', t => {
     syncBuiltinESMExports();
   }
 });
+
+
+const eastFinalSheetFixture = new URL('./fixtures/single-bay-east-final-sheet.json', import.meta.url);
+const eastFinalSheetHash = 'e819b101f1643f745b58410aba02897f6fb96dfcf716209a58e871d4430df66e';
+
+test('east final-sheet candidate changes exactly one west stock position and no other preparation field', () => {
+  const west = setupParts('single_bay_west', 'fixture-ground');
+  const candidate = setupParts('single_bay_east_final_sheet', 'fixture-ground');
+  assert.equal(candidate.length, 13);
+  assert.equal(new Set(candidate.map(part => part.place)).size, 13);
+  assert.deepEqual(west.find(part => part.place === 'sheet_1_2').op.at, [1.5, 0, 9.2]);
+  assert.deepEqual(candidate, west.map(part => part.place === 'sheet_1_2'
+    ? {...part, op: {...part.op, at: [11.5, 0, 11.207]}} : part));
+  assert.equal(candidate.filter((part, i) => JSON.stringify(part) === JSON.stringify(west[i])).length, 12);
+  assert.equal(createHash('sha256').update(fs.readFileSync(westFixture)).digest('hex'), westHash);
+});
+
+test('east final-sheet candidate pins authored raw bytes and substitutes only ground', () => {
+  const bytes = fs.readFileSync(eastFinalSheetFixture);
+  assert.equal(bytes.length, 3270);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), eastFinalSheetHash);
+  const authored = JSON.parse(bytes);
+  for (const ground of ['fixture-ground', 'east-ground', null])
+    assert.deepEqual(setupParts('single_bay_east_final_sheet', ground), authored.map(part => ({...part, op: {...part.op, in: ground}})));
+  assert.deepEqual(fs.readFileSync(eastFinalSheetFixture), bytes);
+});
+
+test('east final-sheet candidate refuses changed raw fixture bytes', t => {
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    const bytes = read(file, ...args);
+    return String(file).endsWith('/fixtures/single-bay-east-final-sheet.json')
+      ? Buffer.concat([Buffer.from(bytes), Buffer.from('\n')]) : bytes;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => setupParts('single_bay_east_final_sheet', 'fixture-ground'), /preparation revision mismatch/);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
