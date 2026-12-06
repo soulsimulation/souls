@@ -5520,6 +5520,7 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
 
 /// External exact-checkpoint control, not a reconstructed pose fixture or gateway-authentication proof.
 /// Restore the preserved diagnostic archive without credentials and set SOULS_STALLED_CHECKPOINT to it.
+/// Set TMPDIR to an approved short ignored scratch directory before running (Unix sockets have a path limit).
 /// From v2, rebuild with `cargo build -p worldd --bin worldd`, then run:
 /// `SOULS_STALLED_CHECKPOINT=<archive> cargo test -p worldd --test edit_served
 /// member_bay::a1_v1_exact_stalled_west_checkpoint_recovers_original_four_members_and_walks
@@ -5748,8 +5749,7 @@ fn a1_v1_exact_stalled_west_checkpoint_recovers_original_four_members_and_walks(
     };
     let before_poses = poses(&original_parts);
     assert!(bodies.values().all(|body| before_poses.contains_key(body)));
-    let d = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../../.local/r5734-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("r5734-{}", std::process::id()));
     assert!(!d.exists(), "isolated recovery destination must be fresh");
     let dir = d.join("w");
     copy_directory(&original, &dir);
