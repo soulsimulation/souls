@@ -68,6 +68,87 @@ fn a1_v1_thirteen_places_with_near_final_sheet_after_four_joins() {
     c.replay();
 }
 
+/// The failed film's south-side approach, expressed through ordinary prejoin Walks.
+/// Its historical Turn stall remains evidence; exact follower arrival may prevent Turn.
+#[test]
+fn a1_v1_west_frames_progress_after_south_setup_walks_and_four_joins() {
+    use super::*;
+    use replica::effects::Cause;
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-west-south",
+        include_str!("member_bay_single_high_first_v1.json"),
+        include_str!("member_bay_preparation_west_staging_v1.json"),
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    for hand in &mut c.hands {
+        let before = stand_now(&c.w, hand.soul, hand.soul).unwrap().0;
+        let at = v3(before.x, before.y, before.z - 3_500_000);
+        let moved = hand.act(
+            "eden:walk",
+            c.w.ground,
+            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
+        );
+        assert_eq!(moved.kind, 1, "ordinary south setup Walk: {moved:?}");
+        walked(&c.w, hand.soul, &moved, at, "south setup Walk");
+        settled(&c.w, hand.soul, at, "south setup Walk");
+        still(&c.w, hand.soul);
+        assert_eq!(hand.sequence, 1);
+        eprintln!(
+            "south setup requested={at:?}; actual={:?}",
+            stand_now(&c.w, hand.soul, hand.soul)
+        );
+    }
+    c.join_after_setup_walks();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    // Native identity, support, contacts, joins and continuous-motion audits through
+    // both actual frames and the following high beam, with no postjoin commands.
+    high_first_audit_through(&c, 90, 3);
+    let stock = c.parts["frame_1"];
+    let parts = feed_restart_parts(&c);
+    let mut lifted = false;
+    let mut set_down = false;
+    let mut turns = 0;
+    for effect in parts.iter().flat_map(|part| &part.effects) {
+        for event in effect.events.iter().flatten() {
+            if event.name.as_str() != "souls:carry-track"
+                || event.fields.get(&2) != Some(&stock.to_value())
+            {
+                continue;
+            }
+            let Some(Value::Text(phase)) = event.fields.get(&3) else {
+                continue;
+            };
+            match phase.as_str() {
+                "souls:lift" => lifted = true,
+                "souls:turn" => turns += 1,
+                "souls:set-down" => {
+                    assert!(lifted, "real Lift precedes frame arrival and SetDown");
+                    assert!(joins.values().any(|join| *join
+                        == match effect.envelope.cause {
+                            Cause::Intent(id) => id,
+                            _ => panic!("frame SetDown retains its original join"),
+                        }));
+                    set_down = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        lifted && set_down,
+        "frame progresses through actual held arrival and SetDown"
+    );
+    eprintln!("south setup frame Turn events observed: {turns}");
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 2));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// Separate full-build acceptance of the west-staged supported-site recipe.
 /// Every stock starts loose; the historical near-final-sheet case remains unchanged.
 #[test]
