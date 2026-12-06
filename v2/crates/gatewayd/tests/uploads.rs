@@ -347,11 +347,19 @@ fn a_top_whose_centre_falls_on_a_half_millimetre_stays_within_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_measurement_cut_off_by_the_child_s_bounds_leaves_the_upload_kept_and_served() {
-    // The tops child is given 1 ms, so every measurement is cut off; the check itself keeps its own bounds.
+    // The tops child never answers, so its time bound cuts every measurement off; the check itself keeps its own bounds.
+    // (Before, the real measurer was given 1 ms, and a fast runner measured a small deck within it.)
+    use std::os::unix::fs::PermissionsExt;
+    let silent =
+        std::env::temp_dir().join(format!("gatewayd-uploads-silent-{}", std::process::id()));
+    std::fs::create_dir_all(&silent).unwrap();
+    let program = silent.join("never-answers");
+    std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let (base, creator, _, dir) = gateway_with("tops-cut", false, |u| {
         u.with_tops_checker(assets::child::Checker {
-            time: std::time::Duration::from_millis(1),
-            ..assets::child::Checker::new(checker())
+            time: std::time::Duration::from_millis(50),
+            ..assets::child::Checker::new(&program)
         })
     })
     .await;
@@ -362,7 +370,8 @@ async fn a_measurement_cut_off_by_the_child_s_bounds_leaves_the_upload_kept_and_
     assert_eq!(status, 200, "{answer}");
     assert_eq!(field(&answer, "state"), Some("allowed"));
     assert!(
-        tops_of(&answer).starts_with(r#"{"refused":"tops.limit","detail":"#),
+        tops_of(&answer)
+            .starts_with(r#"{"refused":"tops.limit","detail":"the check ran past 50 ms""#),
         "{answer}"
     );
     // Written before it was measured: on the disk and served.
@@ -375,4 +384,5 @@ async fn a_measurement_cut_off_by_the_child_s_bounds_leaves_the_upload_kept_and_
         200
     );
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&silent);
 }
