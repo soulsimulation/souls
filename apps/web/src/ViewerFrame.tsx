@@ -8,6 +8,7 @@ import { requestBroadcast } from './follow-soul-request.ts';
 import { arrivalMark } from './arrival-marks.ts';
 import { earlyArrival } from './early-arrival.ts';
 import { arrivalFraction, heldLabel, initialPending, reasonDelayMs } from './viewer-arrival.ts';
+import { GRAPHICS_LOST } from './explore-control.ts';
 import { ArrivalLag, arrivalCatching } from './arrival-catching.ts';
 import { ArrivalLight } from './ArrivalLight.tsx';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
@@ -318,6 +319,8 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
         </div>, document.body)}
         {!arriving&&!!state?.assetDownloads?.pending&&<span className="asset-download-note" role="status" title="Actual asset downloads; the world stays usable while art arrives.">Art loading · {state.assetDownloads.loaded}/{state.assetDownloads.total}</span>}
         {settledReason && !lost && <span role="status" className="warn viewer-reason" title={settledReason}>{settledReason}</span>}
+        {/* 0.156: a context the browser never restores (a GPU runner's) left the view paused for good: one plain way out */}
+        {settledReason && GRAPHICS_LOST.test(settledReason) && <button type="button" className="graphics-reload" data-graphics-reload onClick={() => location.reload()}>Graphics were reset · Reload</button>}
       </div>
     </div>;
   // #893: phones get the camera menu as a bottom sheet; Follow appears when a Soul is selected.
