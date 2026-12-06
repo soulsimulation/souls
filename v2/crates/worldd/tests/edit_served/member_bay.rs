@@ -1084,6 +1084,124 @@ fn a1_v1_twenty_five_places_with_composed_two_bay_preparation_after_four_joins()
     composed_two_bay_build("ms-v1-25-composed", 25);
 }
 
+/// The accepted partial-deck recipe must execute every place from four original joins.
+#[test]
+fn a1_v1_twenty_three_places_with_composed_partial_deck_preparation_after_four_joins() {
+    use super::*;
+    use std::collections::BTreeSet;
+    const PLAN: &str = include_str!("member_bay_partial_deck_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_partial_deck_composed_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "4216d0682954ea58ad036a1bc9add7a325dbf2597f08e7869ce9c87d9e9acb65"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "388fcefbafd8466f77e197f88e3cf3aaed103b856200aab9890b067643fced6f"
+    );
+    let plan_entry = json::parse(PLAN).unwrap();
+    let slots = plan_entry.get("slots").unwrap().obj().unwrap();
+    let composed = json::parse(composed_two_bay_preparation()).unwrap();
+    let expected = json::Value::Arr(
+        composed
+            .arr()
+            .unwrap()
+            .iter()
+            .filter(|row| {
+                let place = row.get("place").unwrap().str().unwrap();
+                slots.iter().any(|(name, _)| name.as_str() == place)
+            })
+            .cloned()
+            .collect(),
+    );
+    assert_eq!(
+        json::parse(PREPARATION).unwrap().to_json(),
+        expected.to_json(),
+        "the partial recipe only filters absent places from the pinned composed operations"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-23-composed",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 23);
+    assert_eq!(c.parts.len(), 23);
+    let original_stocks: BTreeSet<_> = c.parts.values().copied().collect();
+    assert_eq!(original_stocks.len(), 23);
+    let (copy, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert!(
+            worldd::assembly::in_slot(copy.tree(), c.site, place.number).is_none(),
+            "no authored partial-deck progress is seeded: {}",
+            place.name
+        );
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(node.parent(), Some(c.w.ground));
+        assert!(matches!(node.place().unwrap().support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_through(&c, 90, 23);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    for (place, stock) in [
+        ("frame_2", "frame_1"),
+        ("frame_1", "frame_2"),
+        ("beam_1_high_l", "beam_1_high_l"),
+        ("beam_1_high_r", "beam_1_low_l"),
+        ("beam_1_low_l", "beam_1_low_r"),
+        ("beam_1_low_r", "beam_1_high_r"),
+        ("sheet_1_1", "sheet_1_2"),
+        ("sheet_1_2", "sheet_1_1"),
+    ] {
+        let slot = c.places.iter().find(|p| p.name == place).unwrap().number;
+        assert_eq!(
+            worldd::assembly::in_slot(tree, c.site, slot),
+            Some(c.parts[stock]),
+            "preserve the accepted composed first-bay material assignments"
+        );
+    }
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let plan_node = tree.node(tree.handle(c.site).unwrap()).unwrap();
+    let plan = plan_node.kind().as_str();
+    let mut seated_stocks = BTreeSet::new();
+    let mut actual_joints = BTreeSet::new();
+    for place in &c.places {
+        let stock = worldd::assembly::in_slot(tree, c.site, place.number).unwrap();
+        assert!(seated_stocks.insert(stock), "original stock used twice");
+        for other in structure.plan_joins(plan, place.number) {
+            let other = worldd::assembly::in_slot(tree, c.site, other).unwrap();
+            assert_ne!(stock, other);
+            assert!(
+                tree.links_at(stock)
+                    .iter()
+                    .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == other),
+                "every partial-deck place retains its actual native joints: {}",
+                place.name
+            );
+            actual_joints.insert(if stock < other {
+                (stock, other)
+            } else {
+                (other, stock)
+            });
+        }
+    }
+    assert_eq!(seated_stocks, original_stocks);
+    assert_eq!(actual_joints.len(), 42);
+    c.replay();
+}
+
 fn composed_two_bay_build(tag: &str, places: usize) {
     use super::*;
     assert!(places == 6 || places == 25);
