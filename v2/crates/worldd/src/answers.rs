@@ -1596,8 +1596,9 @@ struct EditQueue {
 }
 
 /// The most creator's edits that may be on the edit checker's thread at once, waiting or being checked (#5216). The
-/// checker is one thread, and an act is kept open [`Config::deadline`] (10 s): a longer line could not all be
-/// answered in time when one check is slow, and each would end `act.timed-out` only after its 10 s. An edit sent
+/// checker is one thread, and an edit is kept open [`EDIT_ANSWERED_WITHIN`] (8 s, a bulk edit [`Config::deadline`],
+/// 10 s): a longer line could not all be answered in time when one check is slow, and each would end `act.timed-out`
+/// only at its deadline. An edit sent
 /// while that many wait is refused at once, by [`EDIT_BUSY`], and is sent again. `edit_check` in `health.json` has the
 /// line's length, this limit and the edits refused by it.
 const EDITS_WAITING_MOST: usize = 8;
@@ -8319,6 +8320,10 @@ fn edit_checker(
                         continue;
                     }
                 };
+                #[cfg(test)]
+                while world.as_ref().is_some_and(|w| tests::held(w.creator)) {
+                    thread::sleep(Duration::from_millis(1));
+                }
                 let (id, e, reserved) = match job {
                     CheckJob::Edit(id, e, reserved) => (id, e, reserved),
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
@@ -8653,7 +8658,8 @@ fn edit_checker(
                         })
                 }))
                 .unwrap_or_else(|p| {
-                    town = buildsafe::TownCopy::new(kinds.clone());
+                    // Built whole again for the next edit, its classes prepared (#6285).
+                    town.reset();
                     Err(Refused {
                         op: None,
                         name: EDIT_FAILED,
@@ -9672,22 +9678,141 @@ mod tests {
         w.stop();
     }
 
-    /// #6285 A2: a creator's edit, undo or redo ends by its answer, or `act.timed-out`, 2 s before the 10 s its
-    /// creator's client waits (`EDIT_WITHIN`), so the refusal of an edit whose check is late reaches it; at the act's
-    /// own 10 s the client had stopped listening and the edit was lost with no reason. Other acts keep the deadline.
+    /// The creators whose worlds' edit checkers hold each job before checking it (#6285): an edit whose check cannot
+    /// finish. Keyed by the creator, so no other test's checker is held.
+    static HELD: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
+
+    /// Whether the edit checker of `creator`'s world holds its jobs ([`HELD`]).
+    pub(super) fn held(creator: Id) -> bool {
+        HELD.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&creator)
+    }
+
+    /// #6285 A2, on a world whose act deadline is the served 10 s and whose edit checker is held (no check comes
+    /// back): a creator's edit is answered `act.timed-out` by 8 s of world time, 2 s inside the 10 s its client waits
+    /// (`EDIT_WITHIN`), so the refusal reaches it. At the act's own 10 s the client had stopped listening and the edit
+    /// was lost with no reason. An ordinary act (no checker answers it) and a bulk edit (over `INTENT_MOST`, waited
+    /// 120 s) stay open past 8 s, to their 10 s. The world's clock runs 20 times real time.
     #[test]
-    fn an_edit_is_answered_while_its_creator_still_waits() {
-        const CLIENT_WAITS: Micros = 10_000_000;
-        let world = Config::new(LINEAGE, 1).deadline;
-        assert_eq!(
-            world, CLIENT_WAITS,
-            "the act deadline the client's wait matches"
-        );
-        assert_eq!(open_for(true, world), EDIT_ANSWERED_WITHIN);
-        assert!(open_for(true, world) + 2_000_000 <= CLIENT_WAITS);
-        assert_eq!(open_for(false, world), world);
-        // A world with a shorter deadline (a test's) keeps it for edits too.
-        assert_eq!(open_for(true, 100_000), 100_000);
+    fn an_edit_whose_check_is_late_is_answered_while_its_creator_still_waits() {
+        use replica::edit::wire::{VERB, parameters};
+        use replica::edit::{Op, Ref, Spot};
+        const FAST: i64 = 20;
+        const W0: Micros = 1_800_000_000_000_000;
+        struct Fast(Instant);
+        impl Pace for Fast {
+            fn now(&mut self) -> Micros {
+                W0 + self.0.elapsed().as_micros() as Micros * FAST
+            }
+            fn sleep_until(&mut self, t: Micros) {
+                let wait = (t - self.now()) / FAST;
+                if wait > 0 {
+                    std::thread::sleep(Duration::from_micros(wait as u64));
+                }
+            }
+        }
+        let t0 = Instant::now();
+        let world_now = || W0 + t0.elapsed().as_micros() as Micros * FAST;
+        let w = toggles::World::build(1, 4, 0);
+        let (body, thing) = w.pairs[0];
+        let tree = w.replica.tree();
+        let room = tree
+            .children(tree.root())
+            .and_then(|c| c.first())
+            .and_then(|h| tree.node(*h))
+            .map(|n| n.id())
+            .expect("a room");
+        let kinds = toggles::kinds();
+        let item = kinds
+            .keys()
+            .find(|k| k.starts_with("souls:item@"))
+            .map(|k| Name::new(k).unwrap())
+            .unwrap();
+        let creator = Id::new(Scope([0xc6; 16]), 6285).unwrap();
+        // Held until the test ends, however it ends: a held checker never lets its world stop.
+        struct Release(Id);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                HELD.lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&self.0);
+            }
+        }
+        HELD.lock().unwrap().insert(creator);
+        let release = Release(creator);
+        let mut cfg = Config::new(LINEAGE, 1);
+        assert_eq!(cfg.deadline, 10_000_000, "the served act deadline");
+        cfg.checkers = 0;
+        cfg.measures = false;
+        cfg.clock = Some(Box::new(Fast(t0)));
+        cfg.edits = Some(edit::World { creator, kinds });
+        let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
+        let edit = |sequence: u64, words: usize| {
+            let mut fields = BTreeMap::new();
+            if words > 0 {
+                fields.insert(900, Value::Bytes(vec![b'w'; words]));
+            }
+            Intent {
+                actor: Actor::Creator(creator),
+                verb: Name::new(VERB).unwrap(),
+                target: None,
+                parameters: parameters(&[Op::Place {
+                    name: 1,
+                    kind: item.clone(),
+                    parent: Ref::Node(room),
+                    at: Spot {
+                        slot: None,
+                        position: Vec3::new(1_000_000, 0, 0),
+                        orientation: Quat::IDENTITY,
+                        support: Support::None,
+                    },
+                    audience: Audience::Everyone,
+                    fields,
+                }]),
+                sequence,
+                basis: Version {
+                    lineage: LINEAGE,
+                    zone: Id::new(LINEAGE, 0).unwrap(),
+                    epoch: 1,
+                    sequence: 0,
+                }
+                .to_value(),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            }
+        };
+        let (small, bulk) = (edit(1, 0), edit(2, 6_000));
+        assert!(encode(&small.to_value()).unwrap().len() as u64 <= INTENT_MOST);
+        assert!(encode(&bulk.to_value()).unwrap().len() as u64 > INTENT_MOST);
+        let sent = world_now();
+        let small = send(&world, &small);
+        let bulk = send(&world, &bulk);
+        let act = send(&world, &toggle(body, thing, 1, i64::MAX));
+        // The edit: `act.timed-out` from 8 s (its deadline) and before 10 s, while the other two are still open.
+        let a = answer(&small);
+        let at = world_now() - sent;
+        assert_eq!(reason(&a), TIMED_OUT, "the late edit is refused by name");
+        assert!(at >= EDIT_ANSWERED_WITHIN, "not before its 8 s: {at} µs");
+        assert!(at < 10_000_000, "inside the client's 10 s wait: {at} µs");
+        assert!(bulk.try_recv().is_err(), "the bulk edit is still open");
+        assert!(act.try_recv().is_err(), "the act is still open");
+        // The bulk edit and the act: at their 10 s.
+        for (what, rx) in [("bulk edit", &bulk), ("act", &act)] {
+            let a = answer(rx);
+            let at = world_now() - sent;
+            assert_eq!(reason(&a), TIMED_OUT, "{what}");
+            assert!(
+                at >= 10_000_000,
+                "the {what} stays open to its 10 s: {at} µs"
+            );
+        }
+        drop(release);
+        world.stop();
     }
 
     // --- O4 (#2694): measures. A1 and A3 are the `measures` bench. ---------------------------------------------

@@ -290,6 +290,12 @@ impl<'a> Known<'a> {
                 .collect(),
         }
     }
+
+    /// Whether the town keeps a basis for body class `size`, so [`guard_kept_classes`] judges it on its kept map, never
+    /// a whole build (#6285). The standard class always.
+    pub fn keeps(&self, size: Size) -> bool {
+        size == Size::Standard || self.classes.contains_key(&size)
+    }
 }
 
 /// Off the clock thread: [`guard`] for a zone with a town (G2b, #3488), cutting only what the change can affect. G3b's

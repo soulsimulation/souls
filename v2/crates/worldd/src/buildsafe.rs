@@ -1122,6 +1122,9 @@ pub struct TownCopy {
     built: Option<(u64, Option<Id>, Option<Town>)>,
     /// The edits handed off and not yet installed, in order ([`TownCopy::add`]).
     pending: Vec<Committed>,
+    /// The body classes the seed had prepared (the catalogue's, S12): a town built whole again prepares them too, so
+    /// an edit judges each on its kept basis (#6285), never a whole build per class per edit.
+    classes: BTreeSet<Size>,
 }
 
 /// The version after a part's last entry.
@@ -1146,13 +1149,31 @@ impl TownCopy {
             kinds,
             built: None,
             pending: Vec::new(),
+            classes: BTreeSet::new(),
         }
+    }
+
+    /// The same copy with no town (after a check that panicked), keeping its kinds and classes: the next
+    /// [`TownCopy::on`] builds the town whole, its classes prepared.
+    pub fn reset(&mut self) {
+        self.built = None;
+        self.pending.clear();
+    }
+
+    /// The body classes a town built whole again prepares ([`TownCopy::classes`]).
+    pub fn classes(&self) -> &BTreeSet<Size> {
+        &self.classes
     }
 
     /// What the clock thread handed off since the last take ([`Moving::take`]): the seed replaces the town, and the
     /// edits wait for the next [`TownCopy::on`]. Every take is added, so no committed edit is missed.
     pub fn add(&mut self, taken: Taken) {
         if let Some((version, town)) = taken.seed {
+            let all = [Size::Small, Size::Medium, Size::Large, Size::Giant];
+            self.classes = all
+                .into_iter()
+                .filter(|&s| town.surfaces_for(s).is_some())
+                .collect();
             self.built = Some((version, Some(town.ground), Some(town)));
         }
         self.pending.extend(taken.parts);
@@ -1208,7 +1229,10 @@ impl TownCopy {
             };
             let town = ground.and_then(|g| {
                 let doors = Doors::new(copy.header().clone(), rules, copy.version());
-                Town::new(copy.tree().frozen(), g, doors).ok()
+                let mut t = Town::new(copy.tree().frozen(), g, doors).ok()?;
+                // The seed's classes, prepared as the boot prepared them: one whole cut each, here, once (#6285).
+                t.prepare_classes(self.classes.iter().copied()).ok()?;
+                Some(t)
             });
             self.built = Some((copy.version(), ground, town));
         }
@@ -1485,6 +1509,48 @@ mod checker_town_tests {
         ])))
         .unwrap();
         Part::read(&bytes).unwrap()
+    }
+
+    /// #6285: the checker's town built whole again (after a check that panicked, or an edit it could not install)
+    /// prepares the classes its seed had, so an edit with a medium body present is still judged on the kept basis,
+    /// never a whole build of the class's ground on each edit until the world restarts.
+    #[test]
+    fn a_checkers_town_built_whole_again_keeps_its_seeds_classes() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let mut town = Town::new(
+            imported.tree,
+            ground,
+            Doors::new(header.clone(), imported.rules.clone(), next),
+        )
+        .unwrap();
+        town.prepare_classes([Size::Medium]).unwrap();
+        let mut checker = TownCopy::new(imported.rules.kinds.clone());
+        let moving = Moving::default();
+        moving.1.lock().unwrap().seed = Some((next, town.duplicate()));
+        checker.add(moving.take());
+        assert_eq!(checker.classes(), &BTreeSet::from([Size::Medium]));
+        let kept = |t: &Town| sim::edit::safety::Known::of(t).keeps(Size::Medium);
+        assert!(
+            kept(checker.on(&copy, Some(ground), false).unwrap()),
+            "the seed"
+        );
+        // A check that panicked: the town is dropped and built whole for the next edit.
+        checker.reset();
+        assert!(checker.built.is_none());
+        let built = checker.on(&copy, Some(ground), false).expect("built whole");
+        assert!(
+            built.surfaces_for(Size::Medium).is_some() && kept(built),
+            "the medium class prepared, judged on its kept basis"
+        );
+        // Built whole again on another ground (none): the next town on the ground prepares it too.
+        assert!(checker.on(&copy, None, false).is_none());
+        let built = checker.on(&copy, Some(ground), false).expect("built whole");
+        assert!(kept(built), "the medium class prepared again");
     }
 
     /// #3743: every edit the clock thread hands off reaches the checker's town, including those taken while the
