@@ -377,6 +377,10 @@ impl std::ops::Deref for PartRefusal {
 
 impl std::fmt::Display for PartRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(debug_assertions)]
+        if !self.unsafe_bodies.is_empty() {
+            return write!(f, "{} {:?}", self.reason, self.unsafe_bodies);
+        }
         self.reason.fmt(f)
     }
 }
