@@ -141,3 +141,48 @@ test('composed aliases reject changed raw preparation bytes', t => {
     syncBuiltinESMExports();
   }
 });
+
+
+const corridorComposedFixture = new URL('./fixtures/corridor-composed.json', import.meta.url);
+const corridorComposedHash = '0dffd048efcb1155b7480714cbdc47778d178ebd9c56f31b7fc0119efc090389';
+
+test('corridor composed changes exactly four future left-beam x fields and preserves all other stock data', () => {
+  const original = setupParts('corridor', 'fixture-ground');
+  const candidate = setupParts('corridor_composed', 'fixture-ground');
+  const positions = {beam_2_low_l: 7.1, beam_2_high_l: 7.2, beam_3_low_l: 7.1, beam_3_high_l: 7.2};
+  assert.equal(original.length, 31);
+  assert.equal(candidate.length, 31);
+  assert.equal(new Set(candidate.map(part => part.place)).size, 31);
+  assert.deepEqual(candidate, original.map(part => Object.hasOwn(positions, part.place)
+    ? {...part, op: {...part.op, at: [positions[part.place], ...part.op.at.slice(1)]}}
+    : part));
+  assert.equal(candidate.filter((part, i) => JSON.stringify(part) === JSON.stringify(original[i])).length, 27);
+  assert.equal(createHash('sha256').update(JSON.stringify(original)).digest('hex'),
+    '4677703b978c904c3252f5136d7f6577c24cf3cb942dfa9d287def7c61a3d533');
+});
+
+test('corridor composed uses pinned authored bytes and substitutes only the ground placeholder', () => {
+  const bytes = fs.readFileSync(corridorComposedFixture);
+  assert.equal(bytes.length, 4432);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), corridorComposedHash);
+  const authored = JSON.parse(bytes);
+  for (const ground of ['fixture-ground', 'other-ground', null])
+    assert.deepEqual(setupParts('corridor_composed', ground), authored.map(part => ({...part, op: {...part.op, in: ground}})));
+  assert.deepEqual(fs.readFileSync(corridorComposedFixture), bytes);
+});
+
+test('corridor composed refuses changed raw preparation bytes', t => {
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    const bytes = read(file, ...args);
+    return String(file).endsWith('/fixtures/corridor-composed.json')
+      ? Buffer.concat([Buffer.from(bytes), Buffer.from('\n')]) : bytes;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => setupParts('corridor_composed', 'fixture-ground'), /preparation revision mismatch/);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});

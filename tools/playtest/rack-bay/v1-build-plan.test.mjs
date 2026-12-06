@@ -161,3 +161,12 @@ for (const [alias, original] of [['two_bays_composed', 'two_bays'], ['partial_de
     assert.deepEqual(selected.pin, {...retained.pin, case: alias});
   });
 }
+
+
+test('corridor composed selects the unchanged authoritative thirty-one-place plan', () => {
+  const selected = v1BuildPlan('corridor_composed'), original = v1BuildPlan('corridor');
+  assert.deepEqual(selected.bytes, original.bytes);
+  assert.deepEqual(selected.plan, original.plan);
+  assert.equal(selected.file, original.file);
+  assert.deepEqual(selected.pin, {...original.pin, case: 'corridor_composed'});
+});
