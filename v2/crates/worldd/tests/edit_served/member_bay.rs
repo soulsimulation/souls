@@ -2151,6 +2151,217 @@ fn a1_v1_last_sheet_with_near_preparation_after_four_joins() {
     last_sheet_with_preparation("ms-v1-last-near", PLAN, PREPARATION);
 }
 
+/// New authored operation acceptance, not the saved west-sheet retake or full-build stock selection.
+/// Twelve connected parts are static creator setup; only the final operation is executed here.
+#[test]
+fn a1_v1_last_sheet_with_east_preparation_after_setup_walks_and_four_joins() {
+    use super::*;
+    use sim::activity::carry::Load;
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_east_final_sheet_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "e819b101f1643f745b58410aba02897f6fb96dfcf716209a58e871d4430df66e",
+        "exact Task 4 east-sheet candidate bytes"
+    );
+    let mut expected =
+        json::parse(include_str!("member_bay_preparation_west_staging_v1.json")).unwrap();
+    let json::Value::Arr(rows) = &mut expected else {
+        panic!("preparation array")
+    };
+    let row = rows
+        .iter_mut()
+        .find(|row| row.get("place").and_then(json::Value::str) == Some("sheet_1_2"))
+        .unwrap();
+    let json::Value::Obj(fields) = row else {
+        panic!("preparation row")
+    };
+    let json::Value::Obj(op) = &mut fields.iter_mut().find(|(key, _)| key == "op").unwrap().1
+    else {
+        panic!("placement")
+    };
+    op.iter_mut().find(|(key, _)| key == "at").unwrap().1 = json::parse("[11.5,0,11.207]").unwrap();
+    assert_eq!(
+        json::parse(PREPARATION).unwrap(),
+        expected,
+        "only the final stock's authored position changes"
+    );
+
+    let mut c = super::member_steps::Case::exact_plan_one_with_preparation(
+        "ms-v1-last-east",
+        PLAN,
+        PREPARATION,
+        "sheet_1_2",
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    let (initial, _) = served_copy(&c.w);
+    let tree = initial.tree();
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let structure = sim::structure::Structure::from_entries(&entries);
+    let plan_kind = tree
+        .node(tree.handle(c.site).unwrap())
+        .unwrap()
+        .kind()
+        .as_str();
+    let mut seated = 0;
+    for place in &c.places {
+        let actual = worldd::assembly::in_slot(tree, c.site, place.number);
+        assert_eq!(
+            actual,
+            (place.name != "sheet_1_2").then_some(c.parts[&place.name])
+        );
+        let Some(stock) = actual else { continue };
+        seated += 1;
+        assert_eq!(
+            tree.node(tree.handle(stock).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+                .support,
+            Support::Slot
+        );
+        for other in structure.plan_joins(plan_kind, place.number) {
+            if let Some(other) = worldd::assembly::in_slot(tree, c.site, other) {
+                assert!(
+                    tree.links_at(stock)
+                        .iter()
+                        .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == other),
+                    "static support has its actual authored joint: {}",
+                    place.name
+                );
+            }
+        }
+    }
+    assert_eq!(seated, 12);
+    let stock = c.parts["sheet_1_2"];
+    let material = tree.node(tree.handle(stock).unwrap()).unwrap();
+    assert_eq!(material.parent(), Some(c.w.ground));
+    assert!(matches!(material.place().unwrap().support,
+        Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    let actual = sim::ground::scene::xform_to(
+        tree,
+        tree.handle(stock).unwrap(),
+        tree.handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (actual.pos, actual.rot),
+        preparation_at(PREPARATION, "sheet_1_2", "mars:plywood_sheet")
+    );
+    let entry = entries.get("mars:plywood_sheet").unwrap();
+    let distance = |name: &str, absent: Option<i64>| {
+        let Some(field) = entry.get("state").unwrap().get(name) else {
+            return absent.expect("kind-authored standing distance");
+        };
+        assert_eq!(field.get("type").and_then(json::Value::str), Some("int"));
+        assert_eq!(field.get("unit").and_then(json::Value::str), Some("mm"));
+        let json::Value::Int(value) = field.get("default").unwrap() else {
+            panic!("standing distance")
+        };
+        i64::try_from(*value).unwrap().checked_mul(1000).unwrap()
+    };
+    let stand = distance("member_stand_mm", None);
+    let across = distance("member_across_mm", Some(0));
+    let load = Load::of(entry).unwrap();
+    let axis = load
+        .lies_along(actual.rot)
+        .unwrap()
+        .expect("flat authored stock");
+    let middle = actual.point(load.middle).unwrap();
+    let stations = [[stand, across], [-stand, -across]].map(|station| {
+        let along = Load::stand_at([0, 0], axis, [station[0], 0]);
+        let across = Load::stand_at([0, 0], axis, [0, station[1]]);
+        v3(middle.x, 0, middle.z)
+            .plus(v3(along[0], 0, along[1]))
+            .and_then(|p| p.plus(v3(across[0], 0, across[1])))
+            .unwrap()
+    });
+    // The idle original members wait north, clear of the westward/southward working approach.
+    for (hand, at) in c.hands.iter_mut().zip(stations.into_iter().chain([
+        v3(middle.x - 500_000, 0, middle.z + 2_000_000),
+        v3(middle.x + 500_000, 0, middle.z + 2_000_000),
+    ])) {
+        let moved = hand.act(
+            "eden:walk",
+            c.w.ground,
+            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
+        );
+        assert_eq!(moved.kind, 1, "east-sheet prejoin Walk: {moved:?}");
+        walked(&c.w, hand.soul, &moved, at, "east-sheet prejoin Walk");
+        settled(&c.w, hand.soul, at, "east-sheet prejoin Walk");
+        still(&c.w, hand.soul);
+        assert_eq!(hand.sequence, 1);
+    }
+    c.join_after_setup_walks();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    // Replays every Part: real Take/lift clearance, ground-supported contacts,
+    // original join authority, material identities and all three final native joints.
+    high_first_audit_from(&c, 90, true, Some(&["sheet_1_2"]));
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|hand| hand.sequence == 2));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let parts = feed_restart_parts(&c);
+    let mut phases = std::collections::BTreeSet::new();
+    let mut crews = std::collections::BTreeSet::new();
+    for effect in parts.iter().flat_map(|part| &part.effects) {
+        for event in effect.events.iter().flatten() {
+            if event.name.as_str() != "souls:carry-track"
+                || event.fields.get(&2) != Some(&stock.to_value())
+            {
+                continue;
+            }
+            let replica::effects::Cause::Intent(join) = effect.envelope.cause else {
+                panic!("sheet movement has original join authority")
+            };
+            assert!(joins.values().any(|original| *original == join));
+            crews.insert(replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap());
+            let Some(Value::Text(phase)) = event.fields.get(&3) else {
+                panic!("native sheet track names its phase")
+            };
+            phases.insert(phase.as_str().to_owned());
+        }
+    }
+    assert!(
+        phases.contains("souls:lift") && phases.contains("souls:fit"),
+        "actual Take and fit tracks precede the final seat"
+    );
+    let mut horizontal = std::collections::BTreeSet::new();
+    for effect in parts.iter().flat_map(|part| &part.effects) {
+        if let replica::effects::Body::Changes(changes) = &effect.body {
+            for change in changes {
+                if let replica::effects::Change::Motion(motion) = &change.change
+                    && crews.contains(&motion.node)
+                {
+                    horizontal.insert((motion.pose.position.x, motion.pose.position.z));
+                }
+            }
+        }
+    }
+    assert!(
+        horizontal.len() > 1,
+        "native crew actually carries the sheet horizontally"
+    );
+    let (complete, _) = served_copy(&c.w);
+    let target = c
+        .places
+        .iter()
+        .find(|place| place.name == "sheet_1_2")
+        .unwrap();
+    assert_eq!(
+        worldd::assembly::in_slot(complete.tree(), c.site, target.number),
+        Some(stock)
+    );
+    c.replay();
+}
+
 fn last_sheet_with_preparation(tag: &str, plan: &str, preparation: &str) {
     use super::*;
     let mut c = super::member_steps::Case::exact_plan_one_with_preparation(
