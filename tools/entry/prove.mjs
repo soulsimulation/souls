@@ -54,7 +54,9 @@ function effectCase(kinds, c) {
   const timers = caseTimers();
   for (const [k, step] of c.do.entries()) {
     const now = step.now_us ?? state.now_us ?? 0;
-    const missing = step.due && (c.world_timers ? timers.fire(step.act.this, step.act.form, now) : 'due is for a case with world_timers');
+    const byTimer = kinds[state.nodes[step.act.this]?.kind]?.forms?.[step.act.form]?.starts === 'timer';
+    const missing = (c.world_timers && (timers.overdue(now) || (byTimer !== !!step.due && 'a form a timer starts is a due step, and only such a form'))) ||
+      (step.due && (c.world_timers ? timers.fire(step.act.this, step.act.form, now) : 'due is for a case with world_timers'));
     if (missing) { out.push(`step ${k}: ${missing}`); break; }
     const nodes = c.world_timers ? timers.on(state.nodes) : state.nodes;
     const result = effects({kinds, act: step.act, state: {...state, nodes, actor: step.actor ?? state.actor, now_us: now}, receipt: step.receipt});

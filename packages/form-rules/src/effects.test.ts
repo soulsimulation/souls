@@ -16,6 +16,11 @@ for (const [file, c] of cases) {
     const timers = caseTimers();
     c.do.forEach((step, k) => {
       const now = step.now_us ?? state.now_us ?? 0;
+      if (c.world_timers) {
+        const late = timers.overdue(now);
+        assert.equal(late, null, `step ${k}: ${late}`);
+        assert.equal(kinds[state.nodes[step.act.this]?.kind ?? '']?.forms?.[step.act.form]?.starts === 'timer', !!step.due, `step ${k}: a form a timer starts is a due step, and only such a form`);
+      }
       if (step.due) {
         assert.ok(c.world_timers, `step ${k}: due is for a case with world_timers`);
         const missing = timers.fire(step.act.this, step.act.form, now);
@@ -137,6 +142,26 @@ function results(): Done[] {
   }
   return out;
 }
+
+test('#6372: a timer effect with keep_pending keeps a pending timer, sets one when none is pending, and refuses any other value', () => {
+  const entry = { ...kinds['eden:planter'], forms: { ...kinds['eden:planter'].forms, water: { ...kinds['eden:planter'].forms!.water, needs: [], effects: [{ change: 'timer', form: 'sprout', after_us: 5, keep_pending: true, event: 'due' }] } } };
+  const act = { this: 'p1', form: 'water', args: {} };
+  const state = (timers: { id: string; form: string; due_us: number }[]): State => ({ actor: 'b1', now_us: 0, nodes: { room: { loose: ['b1', 'p1'] }, p1: { kind: 'eden:planter', timers }, b1: { hands: { left: null, right: null } } } });
+  const run = (e: unknown, timers: { id: string; form: string; due_us: number }[]) => effects({ kinds: { ...kinds, 'eden:planter': e as never }, act, state: state(timers), receipt: 'k' });
+  const kept = run(entry, [{ id: 't1', form: 'sprout', due_us: 9 }]);
+  assert.ok(kept.verdict === 'yes' && 'timers' in kept, JSON.stringify(kept));
+  assert.deepEqual(kept.timers, [], 'kept: none set');
+  assert.equal(kept.events.length, 1, 'its event still written');
+  const set = run(entry, [{ id: 't1', form: 'leaf', due_us: 9 }]);
+  assert.ok(set.verdict === 'yes' && 'timers' in set);
+  assert.deepEqual(set.timers, [{ node: 'p1', form: 'sprout', after_us: 5, event: 0 }], 'none of that form pending: one set');
+  for (const bad of [false, 1, null, 'true']) {
+    const e = { ...entry, forms: { ...entry.forms, water: { ...entry.forms.water, effects: [{ ...entry.forms.water.effects[0], keep_pending: bad }] } } };
+    const r = run(e, []);
+    assert.equal(r.verdict, 'no', JSON.stringify(bad));
+    assert.deepEqual('detail' in r && r.detail, { what: 'malformed_timer' }, JSON.stringify(bad));
+  }
+});
 
 test('T0 values: every change, event and timer of every result is inside Engine v2\'s encoding profile', () => {
   const all = results();

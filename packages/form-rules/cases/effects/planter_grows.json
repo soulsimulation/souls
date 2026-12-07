@@ -649,32 +649,6 @@
     {
      "act": {
       "this": "p1",
-      "form": "sprout"
-     },
-     "now_us": 129600000000,
-     "receipt": "rs4",
-     "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 1
-     }
-    },
-    {
-     "act": {
-      "this": "p1",
-      "form": "leaf"
-     },
-     "now_us": 129600000000,
-     "receipt": "rs5",
-     "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 2
-     }
-    },
-    {
-     "act": {
-      "this": "p1",
       "form": "flower"
      },
      "now_us": 129600000000,
@@ -854,32 +828,6 @@
     {
      "act": {
       "this": "p1",
-      "form": "leaf"
-     },
-     "now_us": 216000000000,
-     "receipt": "rs11",
-     "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 1
-     }
-    },
-    {
-     "act": {
-      "this": "p1",
-      "form": "flower"
-     },
-     "now_us": 216000000000,
-     "receipt": "rs12",
-     "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 2
-     }
-    },
-    {
-     "act": {
-      "this": "p1",
       "form": "fruit"
      },
      "now_us": 216000000000,
@@ -1054,32 +1002,6 @@
       "verdict": "no",
       "reason": "field_differs",
       "need": 1
-     }
-    },
-    {
-     "act": {
-      "this": "p1",
-      "form": "flower"
-     },
-     "now_us": 302400000000,
-     "receipt": "rs18",
-     "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 1
-     }
-    },
-    {
-     "act": {
-      "this": "p1",
-      "form": "fruit"
-     },
-     "now_us": 302400000000,
-     "receipt": "rs19",
-     "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 2
      }
     },
     {

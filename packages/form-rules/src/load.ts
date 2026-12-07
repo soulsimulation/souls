@@ -56,7 +56,8 @@ export type EffectCase = { name: string; state: Input['state']; do: EffectStep[]
  * A case's pending timers, kept as the world keeps them (#6372), for a case with `world_timers`: a done act's timers are
  * set at its time plus `after_us`, each id `<receipt>.t<k>`, clearing those it `replaces`; a `due` step is the world
  * starting that form as its timer comes due, so one of that form must be due at exactly the step's time, and it is
- * cleared whether the form is then done or refused.
+ * cleared whether the form is then done or refused. Every form a timer starts is a `due` step, and no timer is left
+ * pending past its time.
  */
 export function caseTimers() {
   const pending: Record<string, { id: string; form: string; due_us: number }[]> = {};
@@ -79,6 +80,11 @@ export function caseTimers() {
         pending[t.node] = (pending[t.node] ?? []).filter((p) => !t.replaces?.includes(p.id));
         pending[t.node].push({ id: `${receipt}.t${j}`, form: t.form, due_us: now + t.after_us });
       });
+    },
+    /** A pending timer that came due before `now` and was not fired, as the world would have fired it; or null. */
+    overdue(now: number): string | null {
+      for (const [node, list] of Object.entries(pending)) for (const t of list) if (t.due_us < now) return `the ${t.form} timer of ${node} came due at ${t.due_us} and was not fired`;
+      return null;
     },
     /** `node`'s pending timers as sorted [form, due_us] pairs. */
     of(node: string): [string, number][] {

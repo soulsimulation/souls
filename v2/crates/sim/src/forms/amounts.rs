@@ -27,8 +27,8 @@
 //!   entry; its subtree goes with it (T2).
 //!
 //! - **Timers, timed values, a body staying, and what a body uses** (C24, #3495). A timer is the node's timer record,
-//!   clearing that form's timer pending there; a kept timer (#6372) leaves a pending one as it is and writes nothing. A timed set settles the value to the effect's instant and writes F5's
-//!   three numbers. The actor `here` moves nothing (`body-seated` while it is in a slot of the node). BUILDSAFE: a
+//!   clearing that form's timer pending there; a kept timer (#6372) leaves a pending one as it is, its entry carrying
+//!   no change. A timed set settles the value to the effect's instant and writes F5's three numbers. The actor `here` moves nothing (`body-seated` while it is in a slot of the node). BUILDSAFE: a
 //!   take or put of a thing another run reserves, or of one holding it, and an unlink of every end of a node another
 //!   run holds, are refused `thing-reserved`, never done from under the body using it.
 //!
