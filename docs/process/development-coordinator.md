@@ -78,6 +78,11 @@ The plan and its lane trackers are the agenda. Nothing in this repository lists 
 - **A measuring task posts its answer on its issue** before the task that depends on it starts.
 - **Files several lanes change** have one open pull request at a time. The plan and each tracker's "File ownership"
   section say who goes first.
+- **Contracts between lanes** are in [contracts.md](../architecture/contracts.md): sixteen, each with one owner
+  lane, a page, a test and a rule for how it grows. A task whose footer says it changes one gets a pull request that
+  says `Contract: C<n>` and updates the contract's page and test with the change. When the owner is another lane,
+  that lane's binding design holds and a fresh reviewer checks the change against it before merge. Add, never
+  change a meaning; a breaking change needs the owner lane's design and a version step.
 - **Minds are fake on a local world,** except the live-model walks the plan lists. Those need a signed-in seat
   from Gene and run one at a time.
 
@@ -138,20 +143,29 @@ in one line, and what the next release will hold.
 
 ## The board
 
-Keep using the board (the master view). Keep all of it current after every wave: the Lanes and Summary tabs,
-which read the `lanes`, `tasks`, `parts` and `releases` collections, and not only the Messages tab, which reads
-the `inbox`. Use the Messages tab too: it is how you and Gene talk. The plan and the trackers stay the record of
-what the tasks are; the board is the record of where each one stands.
+Keep using the board (the master view). Keep all of it current after every wave: the Summary tab (the horizons,
+the milestones, every lane and the contracts), the Lanes and Parts tabs (every task, by lane and by part), and not
+only the Messages tab, which reads the `inbox`. Use the Messages tab too: it is how you and Gene talk. The plan and
+the trackers stay the record of what the tasks are; the board is the record of where each one stands.
 
-The page reads five collections. Write them with the artifact data tool; never republish the page to change them.
+The board was rebuilt from the plan's trackers on 6 Dec 2026, with one document per task, lane, part, contract and
+milestone. Write them with the artifact data tool; never republish the page to change them. After every wave, update
+each task's `status` and `pr`, each lane's `status`, `latest`, `worker`, `spent` and `next`, and each milestone's
+`status`. When the lanes start, set `startedAt` in `meta/plan`: the Summary tab then shows each milestone's clock
+time and what is late. A task added later gets its document in the same wave as its issue.
 
 | Collection | One document is | Fields |
 |---|---|---|
 | `inbox` | a message | `from` (coordinator or gene), `kind` (decision, action, update, handoff, note), `title`, `body`, `options`, `status` (open, answered, done), `answer`, `reply`, `part`, `lane`, `links`, `createdAt` |
-| `tasks` | a task | `title`, `part`, `lane`, `release` (`r1` for a Horizon 1 task, `r2` for a Horizon 2 task), `status` (todo, doing, review, done, blocked, held), `issue`, `pr`, `note`, `order` |
-| `lanes` | a lane | `name`, `release`, `status`, `summary`, `latest`, `worker`, `ceiling`, `spent`, `order` |
-| `parts` | a part | `name`, `group`, `old`, `new`, `direction`, `summary`, `gaps`, `order` |
-| `releases` | a release | `version`, `summary` |
+| `tasks` (id `t<issue>`) | a task | `title`, `issue`, `lane`, `part`, `release` (`r1` for Horizon 1, `r2` for Horizon 2), `place`, `leverage`, `ceiling`, `usual`, `after` (issue numbers), `contracts` (the ids it changes), `crossLane` (those another lane owns), `status` (todo, doing, review, done, blocked, held), `pr`, `note`, `order`, `updatedAt` |
+| `lanes` (id the lane's key) | a lane | `name`, `tracker`, `tier`, `release`, `status`, `summary`, `latest`, `next`, `worker`, `ceiling`, `spent`, `h1` and `h2` (`tasks`, `ceiling`, `usual`), `owns` (contract ids), `order`, `updatedAt` |
+| `parts` | a part of the system | `name`, `group`, `direction`, `summary`, `gaps`, `order` |
+| `contracts` (id `C1` to `C16`) | a contract between lanes | `name`, `what`, `owner`, `users`, `where`, `test`, `grow`, `h1` and `h2` (issues that change it), `crossLanes`, `status` (held, gap), `note`, `order` |
+| `milestones` (id `m1`…) | a date of the plan | `name`, `hour`, `range`, `status` (todo, done, late), `at`, `note`, `order` |
+| `releases` | a horizon | `version`, `summary` |
+| `meta` | `plan` and `status` | `plan`: `startedAt`, `aim`, `issue`; `status`: `line`, `updatedAt` |
+
+Documents from before the plan carry `era` and stay out of every view except the Lanes tab's "Earlier" filter.
 
 ## Release cadence
 
