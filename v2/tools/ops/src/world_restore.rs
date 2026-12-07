@@ -310,12 +310,7 @@ fn records_from(pieces: &[Piece], from: u64, end: u64) -> R<Vec<Vec<u8>>> {
 
 /// Writes the shipped checkpoint to `<to>/checkpoints/` and reads it as a served world's start does: it must verify,
 /// be this world's, hold `record` records and name its place in the log.
-fn checked_checkpoint(
-    to: &Path,
-    world: &supervisor::World,
-    record: u64,
-    bytes: &[u8],
-) -> R<At> {
+fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: &[u8]) -> R<At> {
     let dir = to.join("checkpoints");
     io(&dir, std::fs::create_dir_all(&dir))?;
     let path = dir.join(format!("ckpt-{record:020}"));
