@@ -427,8 +427,9 @@ pub fn with_buildings(
             continue;
         };
         // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
-        // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it.
-        if entry.get("building").is_none() {
+        // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it. A creator's
+        // record brings only those: `defined::read` refuses a `building` section, and none is read from one here.
+        if own.is_some() || entry.get("building").is_none() {
             if fields.contains_key(&F_SOLIDS)
                 || floored.contains(name)
                 || !admits(kind.as_str(), FLOOR, None)

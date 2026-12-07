@@ -15,6 +15,8 @@
 //!   cannot hold, or a number that is not whole;
 //! - `kind.too-large`: over [`ENTRY_MOST`] bytes as stored, or `geometry.bounds_mm` or a `geometry.solids_mm` value over
 //!   [`BOUNDS_MOST_MM`];
+//! - `kind.floor-outside`: a record that declares floors, stairs or ladders with no `geometry.bounds_mm`, or a floor
+//!   that reaches outside them (#6859);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -256,7 +258,10 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     // A record that declares ways (`geometry.floors`, `stairs`, `ladders`: a god's model's measured tops) admits the
     // floors a thing of it is given for them (`worldd::buildsafe::with_buildings`), as the import lets a boot kind
     // with ways hold them: by what its record says, never by its name.
-    if super::ways::Ways::read(&entry).is_ok_and(|w| !w.is_empty()) {
+    // Ways it cannot read are refused, never dropped; each floor lies within its bounds ([`floors_within`]).
+    let ways = super::ways::Ways::read(&entry).or_else(invalid)?;
+    if !ways.is_empty() {
+        floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
     }
     Ok(Defined {
@@ -265,6 +270,46 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
         kind,
         entry,
     })
+}
+
+/// `kind.floor-outside` (#6859): a record that declares ways states its `geometry.bounds_mm` `[x, y, z]`, and each of
+/// its floors lies within them (x and z about the thing's origin, its top from 0 to y), so a floor is never where the
+/// thing draws nothing. Every length here is within [`BOUNDS_MOST_MM`] (`Ways::read`, and the bounds' own check), so
+/// no sum overflows.
+fn floors_within(entry: &Json, ways: &super::ways::Ways) -> Result<(), Why> {
+    let outside = |why: String| Err(("kind.floor-outside", why));
+    let bounds: Option<Vec<i64>> = entry
+        .get("geometry")
+        .and_then(|g| g.get("bounds_mm"))
+        .and_then(Json::arr)
+        .and_then(|b| {
+            b.iter()
+                .map(|v| match v {
+                    Json::Int(n) => i64::try_from(*n).ok().filter(|n| *n >= 0),
+                    _ => None,
+                })
+                .collect()
+        });
+    let Some([w, h, d]) = bounds.and_then(|b| <[i64; 3]>::try_from(b).ok()) else {
+        return outside(
+            "a record that declares floors, stairs or ladders states geometry.bounds_mm [x, y, z] in whole mm"
+                .to_owned(),
+        );
+    };
+    for (k, f) in ways.floors.iter().enumerate() {
+        let within = |at: i64, size: i64, span: i64| 2 * at.abs() + size <= span;
+        if !within(f.at[0], f.size[0], w)
+            || !within(f.at[1], f.size[1], d)
+            || !(0..=h).contains(&f.top)
+        {
+            return outside(format!(
+                "geometry.floors row {k}: top {} mm, size {:?} mm at {:?} mm reaches outside geometry.bounds_mm \
+                 [{w}, {h}, {d}]; a floor lies within the thing's bounds",
+                f.top, f.size, f.at
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The most records [`stored`] keeps read.

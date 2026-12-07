@@ -53,8 +53,14 @@ impl Ladder {
     /// Its line, foot to top, for a thing whose face lies `half_depth` mm from its origin: from `run` out from the face
     /// to the face.
     pub fn path(&self, half_depth: i64) -> [[i64; 2]; 2] {
-        let face = self.face * half_depth;
-        [[self.at, face + self.face * self.run], [self.at, face]]
+        let face = self.face.saturating_mul(half_depth);
+        [
+            [
+                self.at,
+                face.saturating_add(self.face.saturating_mul(self.run)),
+            ],
+            [self.at, face],
+        ]
     }
 }
 
@@ -78,9 +84,13 @@ pub const STANDING_HEIGHT_MM: i64 = 1_800;
 const DEFAULT_WIDTH: i64 = 600;
 const DEFAULT_RUN: i64 = 600;
 
+/// A length of the ways, whole mm, at most [`super::defined::BOUNDS_MOST_MM`] either way (#6859): the most a thing's
+/// bounds may be, so every sum the readers of the ways make (a floor's corners, a ladder's foot) stays in `i64`.
 fn whole(v: Option<&Value>, what: &str) -> Result<i64, String> {
+    let most = super::defined::BOUNDS_MOST_MM;
     match v {
-        Some(Value::Int(n)) => i64::try_from(*n).map_err(|_| format!("{what} is out of range")),
+        Some(Value::Int(n)) if n.unsigned_abs() <= u128::from(most.unsigned_abs()) => Ok(*n as i64),
+        Some(Value::Int(_)) => Err(format!("{what} is over {most} mm either way")),
         _ => Err(format!("{what} is a whole number of mm")),
     }
 }
