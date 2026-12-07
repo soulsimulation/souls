@@ -523,6 +523,9 @@ pub fn back_out(
     None
 }
 
+/// Each body's place and class (body, point, class), by node.
+type PlacesByNode = BTreeMap<Id, Vec<(Id, Vec3, Size)>>;
+
 /// A body's size class, as its controller slot holds it (standard for one it does not hold).
 fn size_of(runner: &Runner, body: Id) -> Size {
     runner
@@ -1295,7 +1298,7 @@ impl Ladder {
         // the first time a walker asks (N17b): nothing below moves a body, starts a run or changes the walk-outs.
         let mut still: Option<Vec<(Id, Id, Vec3)>> = None;
         // Every body's place and class by node, read once the same way: what a step aside keeps apart from.
-        let mut placed: Option<BTreeMap<Id, Vec<(Id, Vec3, Size)>>> = None;
+        let mut placed: Option<PlacesByNode> = None;
         let mut asked: BTreeSet<(Id, Id)> = BTreeSet::new();
         let ids: Vec<Id> = self.walkers.keys().copied().collect();
         // Each walker's own reads, on the runner's threads (N17b): nothing below changes another walker's.
@@ -1468,7 +1471,7 @@ impl Ladder {
                             _ => (p, leg.to),
                         };
                         let placed = placed.get_or_insert_with(|| {
-                            let mut by: BTreeMap<Id, Vec<(Id, Vec3, Size)>> = BTreeMap::new();
+                            let mut by = PlacesByNode::new();
                             // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.
                             for b in runner.controller.bodies() {
                                 // A crossing under way too, by where it lands (#6263).
