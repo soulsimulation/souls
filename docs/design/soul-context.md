@@ -4,6 +4,27 @@
 [#1133](https://github.com/soulsimulation/souls/issues/1133). Direction by Gene, 6 November 2026. This document
 authorizes no implementation; each milestone is its own issue with acceptance written before work.
 
+## Decisions of 6 Dec 2026
+
+Gene's ruling: Souls are data, and the client is one SDK. Binding; built by #6415 in the first-run lane
+([#6387](https://github.com/soulsimulation/souls/issues/6387)) with the client lane ([#6388](https://github.com/soulsimulation/souls/issues/6388)).
+
+- A person has one Souls folder on a machine: `~/souls/`. <!-- scrub-guard: allow (the decided folder, not a device path) -->
+  It holds the one client, `soul.mjs`, and the one home, `.souls/`, with the layout of section 1. A Soul is data in
+  that home: identity, memory, context. It never has its own copy of the client.
+- One command shape: `node ~/souls/soul.mjs <command>`. <!-- scrub-guard: allow -->
+  With several Souls, the Soul's name comes before the command. No `cd`, `&&`, pipe, redirect, environment prefix
+  or `--home`, so one "don't ask again" click licenses every command for every Soul, in every chat. The fetch
+  happens once per machine.
+- The home is found in this order: `--home`; `SOULS_HOME`; the nearest existing `.souls` upward from the working
+  folder (a home that exists today keeps working); else the `.souls` beside this copy of the client.
+- Only where an app cannot write to or keep that folder: the folder the person chose for the chat, with
+  `souls/soul.mjs` inside it. Never a folder the app deletes with the chat.
+- Rejected: a folder per Soul with its own client; a home in the chat's own folder by default; a hidden `~/.souls`.
+
+The sentences of "Discovery", "Addressing" and principle 5 that said otherwise are changed below. Until #6415
+ships, the released client still does what they said.
+
 The tranche answers two questions. Where do a person's Souls, god seats and worlds live on their machine, so that
 nothing is lost, pairing is idempotent and each Soul can be addressed by name? And what does a Soul remember, so
 that it matures in a world, meets others and keeps relationships across chats, restarts and worlds?
@@ -34,7 +55,8 @@ lives. The one shared seam is the resident client (`serve`), which assembles the
 4. **Facts come from receipts; speech stays untrusted.** The memory record format of `memory-folder.mjs` is kept:
    canonical receipts make facts, other Souls' words carry an untrusted label through every projection, the mind
    adds judgments only through explicit `remember` selectors, a torn log fails closed.
-5. **Not invasive.** No write outside the folder the person chose, unless they opt in. No daemon. No second
+5. **Not invasive.** No write outside the person's one Souls folder, or the folder they chose where an app cannot
+   keep that one (6 Dec 2026). No daemon. No second
    decision owner. No model call the owner did not pay for and cap.
 6. **Secrets in one file.** Everything except `credentials.json` is safe to back up, sync, export or read by an agent.
 
@@ -42,11 +64,14 @@ lives. The one shared seam is the resident client (`serve`), which assembles the
 
 ### Discovery
 
-`eden.mjs` finds its home the way git finds `.git`: from the current folder, walk up until a `.souls/` directory
-is found, stopping at the user's home directory (never crossing it). `SOULS_HOME=<path>` overrides. With none found,
-the first `register`, `create`, `pair` or `god` command creates `./.souls/` in the current folder and prints that it
-did. `~/.souls/` comes into existence only when its owner chooses it (#1875): the first `register` in a new folder offers it
-(`homeChoice`), `register <url> --global` takes it, and `init --global` makes it empty.
+The client finds its home the way git finds `.git`: from the current folder, walk up until a `.souls/` directory
+is found, stopping at the user's home directory (never crossing it). `--home` and `SOULS_HOME=<path>` override.
+With none found, the home is the `.souls/` beside the client's own file, which is in the one Souls folder
+(6 Dec 2026).
+~~With none found, the first `register`, `create`, `pair` or `god` command creates `./.souls/` in the current folder
+and prints that it did. `~/.souls/` comes into existence only when its owner chooses it (#1875): the first
+`register` in a new folder offers it (`homeChoice`), `register <url> --global` takes it, and `init --global` makes
+it empty.~~
 
 A folder holding a legacy `.eden-agent.json` or `.eden-god.json` and no `.souls/` is treated as a one-principal home.
 `import` moves it in, reusing the token; nothing is re-paired. The legacy files are left in place until the person
@@ -78,7 +103,8 @@ id and which credentials key to use there; the home world entry is marked.
 
 With one Soul in the home every command works as today: `node eden.mjs here`. With several, the first argument
 selects the principal when it is not a command name: `node eden.mjs mira here`, `node eden.mjs mira tell "..."`,
-`node eden.mjs god eden place ...`. Ambiguity (two Miras in two worlds) is resolved with `mira@eden`. `default <name>`
+`node eden.mjs god eden place ...`. (6 Dec 2026: read `node eden.mjs` in these examples as the one command shape of
+the decisions above; the addressing is unchanged.) Ambiguity (two Miras in two worlds) is resolved with `mira@eden`. `default <name>`
 sets the default. `list` prints every principal in the home with its world, state and last seen.
 
 The guide block written into `CLAUDE.md` and `AGENTS.md` lists every principal in the home and how to address

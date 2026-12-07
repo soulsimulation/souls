@@ -9,8 +9,10 @@ repository. The [coordinator contract](development-coordinator.md) defines intak
 
 - **An issue records a claim.** Before starting, an agent assigns the issue to itself (or to the person running it) and adds
   the `agent:claimed` label. Record the active worker/session and scope in a comment. Nobody else starts on a claimed issue;
-  confirm the outgoing writer has stopped before takeover. A label is not an atomic filesystem lock. Pick from
-  issues labelled `agent:ready`. Unclaim (remove the label, unassign) when you stop without a PR.
+  confirm the outgoing writer has stopped before takeover. A label is not an atomic filesystem lock. Under the plan
+  ([#6385](https://github.com/soulsimulation/souls/issues/6385)) a lane takes the task its coordinator gives it:
+  the next unchecked one of its lane tracker. Outside the plan, pick from issues labelled `agent:ready`. Unclaim
+  (remove the label, unassign) when you stop without a PR.
 - **One branch per issue:** `agent/<issue>-<slug>`, for example `agent/412-reading-seat`, cut from the current
   `origin/main`. One worktree per branch when several agents share a machine. Never commit to `main`, never
   force-push a branch someone else is reviewing.
@@ -103,8 +105,10 @@ The strict steps:
      T3 (PROOF-POLICY.yml `when: tests-only`), so it lands on green; its review checks that no assertion was dropped
      or loosened and no `skip`/`todo` was added.
 
-   The maintainer gate lives in the required `proof-ok` check, not only in the train: for a T3 or T4 PR, `proof-ok`
-   fails until the maintainer's latest decisive review is an approval or, on a PR the maintainer authored (GitHub
+   Since 0.132 no check asks for a sign-off: `proof-ok` always passes (`.github/workflows/proof-check.yml`), and the
+   approval matrix below is what the coordinator applies. Before 0.132 the maintainer gate lived in the required
+   `proof-ok` check, not only in the train: for a T3 or T4 PR, `proof-ok`
+   failed until the maintainer's latest decisive review was an approval or, on a PR the maintainer authored (GitHub
    forbids self-approval), until they add `approved:maintainer` themselves (the label's actor is read from the PR's
    events; a label someone else added does not count). Approvals and labels re-run the check. The `main` ruleset
    requires no approving review, so that T0–T2 merge on green; without the gate in `proof-ok`, `gh pr merge --auto`
@@ -125,7 +129,9 @@ The strict steps:
       `.claude/settings.json` and `.claude/agents/*`. Agents may draft these PRs; Gene merges them.
    4. Hosts and accounts: DNS, services that are not Soul's, SSH keys, GitHub organization/plan/settings and bot identities.
    5. Irreversible third-party publishing, such as registry submissions, outreach or posts.
-   6. Product decisions Gene has not already made, including design-note signatures, family order and hardware purchases.
+   6. Product decisions Gene has not already made: high-level priorities and wishes, and hardware purchases.
+      Engineering choices, design notes and the order of work inside the plan included, are the coordinator's
+      (Gene, 6 December 2026); it says what it decided in the daily update.
 
    The coordinator owns routine gates, ships, tags, GitHub Releases, changelog PRs, runner variables, worktree pruning,
    label hygiene, stale issue/PR closure and CI triage within the authorized agenda and existing budgets; Gene is

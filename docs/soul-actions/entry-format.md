@@ -9,6 +9,23 @@ into the world, and `worldd serve` loads that world's `entries/` into its rules 
 world ([run.sh](../../v2/tools/dev/run.sh)). Editing a catalogue file alone neither updates an already-running
 world nor places an instance; a thing still needs the world's normal admission and placement path.
 
+## Decisions of 6 Dec 2026
+
+Group activities are data, built from the same few blocks. Binding design: the activities lane's tracker
+[#6391](https://github.com/soulsimulation/souls/issues/6391).
+
+- The blocks are role, place, arrangement, order, time, shared state, props, moves, part, talk, join and leave,
+  and announcing. An activity is one entry made of them, with nothing about it in engine, client or page code, and
+  the same entry runs with 2 Souls and with 20, in a small room and in a hall.
+- Keys that are not in the format until their task lands: a role's `least` (#6373) and `open` (#6477); a slot's
+  `arrange` (#6479, #6480) and a role's shaped `places` on open ground (#6481); a role's `part` (#6482); a
+  calendar item's `part_of` (#6483); `link` with `from: {"next": "<role>"}` (#6485).
+- One `join` and one `leave` for every activity (#6477). The engine's two paths (activities offered between
+  bodies; things with roles played through forms) stay, and are made one only where agents and viewers meet them.
+- The rack bay is one more entry plus a plan ([#6392](https://github.com/soulsimulation/souls/issues/6392)).
+
+This page says what `format.mjs` accepts today; each key is added here in the pull request that adds it.
+
 ```sh
 node tools/entry/format.mjs content/kinds      # validate every entry; prints each kind's provisional reference
 node --test tools/entry/format.test.mjs        # the format's own tests

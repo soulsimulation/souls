@@ -18,15 +18,15 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   acceptable. A delay is not. Speed comes first; safety is restored by fixing what breaks, the same day.
 - **Scope: swap the engine, keep the product.** The work is a scalable engine and a fuller Soul Actions system
   (`v2/`), fed into the product that already exists. The web app (`apps/web`: renderer, camera, sound, music, home,
-  sign-in, panels) stays and is fed from the new engine; it is never re-made. The new Soul client (`v2/client`) and
-  the new creator client stay. Rebuild a working thing only when that makes it better or is needed to connect it,
+  sign-in, panels) stays and is fed from the new engine; it is never re-made. The new Soul client and the new
+  creator client stay; their source is the `soulsimulation/soul` repository, and `v2/client` holds the pin of the
+  release the worlds serve. Rebuild a working thing only when that makes it better or is needed to connect it,
   and say the cost first.
-- **Releases, in order:** 0.132 Core (Eden on the new engine, on the old page), 0.133 Robust (every world moved,
-  limits met), 0.134 Complete (Soul Actions expansion, v1 deleted), 0.135 Super (group scenarios). Fixes between
-  them take a third number.
+- **The plan, in order:** Horizon 1 (the core for the first ten users), then Horizon 2 (the long tail). The plan
+  issue (#6385) and its lane trackers (#6386 to #6396) hold the lanes, the order and every task.
 - **Parts:** engine, world model, Soul Actions, Soul gateway and Soul API, Soul client, creator client, public
-  stream, scene renderer, camera, app shell, identity and directory, infrastructure. Every task names its part and
-  its release.
+  stream, scene renderer, camera, app shell, identity and directory, infrastructure. Every task names its part, its
+  horizon and the release it is for.
 - **Terms:** intent (what a Soul's controller asks), receipt (the world's record of one intent, through its
   phases), event and event log (what happened), kind (a sort of thing), Soul API, Soul gateway.
 
@@ -121,17 +121,19 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 
 ## How work is done
 
-- **A task is one issue:** what is wrong or wanted, how we will know it is done, its part, its release, and a
-  ceiling in agent-hours. One lane works one task, does what it asks and stops. The ceiling is a limit, not a
-  target; at about twice the ceiling, say so on the issue and carry on unless told to stop.
+- **A task is one issue:** what is wrong or wanted, what is decided, how we will know it is done, its part, its
+  horizon and release, and a ceiling in agent-hours. One lane works one task, does what it asks and stops. The ceiling is the
+  hour at which the task stops and reports on its issue, finished or not; the work usually takes about half.
 - **Stay in scope.** A small defect found on the way (about 30 minutes) is fixed in the same pull request. Anything
-  larger is a new task. Widening scope or rebuilding a working thing needs Gene's yes, with the cost stated.
+  larger is a new task. Widening scope or rebuilding a working thing needs the coordinator's yes, with the cost
+  stated.
 - **One branch `agent/<issue>-<slug>` and one worktree per task.** Small pull requests. Unfinished work sits behind
   a flag. No status, brief or report files in the tree.
 - **A pull request says:** the issue, one line on what changed, and how it was checked. Add one short clip, taken
   on the old page, only when a viewer would see the change.
 - **Merging:** when `ci` is green and the change does what the task asked, the coordinator merges it. Engine-core
-  changes get one independent read first. Nothing else needs a label, a tier or a sign-off.
+  changes, and a task that asks for a second read, get one independent read first. Nothing else needs a label, a
+  tier or a sign-off.
 - **Done** means seen working on the real address with real input.
 - Never commit secrets or bypass the secret scanner. Never publish device details (see above).
 - Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `coordinator-handoff`. Agent definitions in
@@ -139,22 +141,26 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 
 ## Development coordinator
 
-- **The plan lives in two places.** The pinned agenda issue lists the releases, the lanes and every task. The
-  master view is Gene's page: his inbox, the blueprint, and the state of every part and lane. Keep both true.
+- **The plan lives in two places.** The plan issue (#6385) and its lane trackers (#6386 to #6396) list the lanes,
+  the order across them and every task. The master view is Gene's page: his inbox, the blueprint, and the state of
+  every part and lane. Keep both true.
 - **Talk to Gene through the master view's inbox.** A decision or an action he must take is one inbox item with
-  the choice stated and a recommendation. Read his answers and notes there at the start of every wave. Do not ask
-  what is already decided; decide small things yourself and record them.
+  the choice stated, a recommendation and what happens if he says nothing. Read his answers and notes there at the
+  start of every wave. Do not ask what is already decided. Decide engineering questions yourself, low and
+  medium-level ones alike, and say what you decided in the daily update.
 - **Stay thin:** dispatch one task per lane, read each result against its task, merge, release. Do not do a lane's
-  work. Run as many lanes as have independent tasks and the usage budget allows.
-- **After each wave:** update the tasks and lanes on the master view, and leave one short update in the inbox. No
-  separate checkpoint documents.
-- **Gene alone decides** scope, priority, spend and anything that deletes data on the production machine.
-  [Coordinator contract](docs/process/development-coordinator.md)
+  work. Keep at least six lanes running, more as far as processor, memory, `ci` and testing allow. The usage quota
+  is not a reason to slow down, and a blocked lane is not a reason to stop: another lane is not blocked.
+- **After each wave:** update the tasks, lanes, parts and releases on the master view, and leave one short update
+  in the inbox. No separate checkpoint documents.
+- **Gene alone decides** high-level priorities and wishes, spend, anything on production, and what only he can do
+  (accounts, sign-ins, DNS, mail, payments). [Coordinator contract](docs/process/development-coordinator.md)
 
 ## Release and operations
 
-- A release is main at a green nightly, built once, deployed, then looked at in a real browser on the real
-  address: the world draws, a Soul moves, sign-in works, the home page is intact. If not, switch back and fix.
+- A release is main at a green nightly (or its summary says why not), built once, deployed, then looked at in a
+  real browser on the real address: the world draws, a Soul moves, sign-in works, the home page is intact. If not,
+  switch back and fix.
 - **First day comes first.** A release is not done until the `first-day` skill passes on the real address: a fresh
   agent that knows nothing of this repository takes a new person from New Soul to a named Soul they can see and
   instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
@@ -163,8 +169,8 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   won't draw, sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else
   (first-day polish, timing, wording, tests) merges to main and waits for the next real release, about once a day,
   in the morning EST. Prove a fix works on the real address or a production-like setup before releasing it. A
-  release costs about two hours and real usage, so never release because a lane finished; at most one a night
-  unless a core path is broken, and say why in the morning report.
+  release costs about two hours and restarts every awake world, so never release because a lane finished; at most
+  one a night unless a core path is broken, and say why in the daily update.
   [Release cadence](docs/process/development-coordinator.md#release-cadence)
 - Never touch services, users, DNS or proxies on the host that aren't Soul's. [docs/operations.md](docs/operations.md)
 
