@@ -2,13 +2,17 @@
 //! passes.
 //!
 //! - **By reference (T8, `v2/docs/audience.md` rule 6):** an upload is kept apart under a minted reference, and a thing
-//!   names it as `{21: id}`. The record says which bytes, by their `souls/upload/1` hash; the bytes are kept once
-//!   per hash. Removing deletes the bytes and lists the reference for redaction (W9's button).
+//!   names it as `{21: id}`. The record says which bytes, by their `souls/upload/1` hash. The store keeps records,
+//!   never bytes (#6583): [`Store::upload`] hands the checked bytes back once, and its caller keeps them once per
+//!   hash (the gateway in the world's uploads folder). Removing deletes the bytes and lists the reference for
+//!   redaction (W9's button).
 //! - **A record's state** is allowed, held, hidden or removed. Only an allowed upload is served or placed.
 //! - **Hide and show (#3698):** the world's creator hides an allowed upload: it stops being served and placed, and its
 //!   bytes and reference are kept, so showing it again makes it allowed as before. Only an allowed upload is hidden
 //!   and only a hidden one shown (`upload.not-allowed`, `upload.not-hidden`); a held upload waits for its release.
-//! - **Per world:** at most [`WorldLimits::default`]'s 10,000 uploads and 2 GB, refused by name.
+//! - **Per world:** at most [`WorldLimits::default`]'s 2,000 uploads and 500 MB (`upload.world-count`,
+//!   `upload.world-bytes`), counted once per hash: a file already kept adds nothing. What the world held before this
+//!   store started is counted in with [`Store::counting`], so a limit holds across a restart.
 //! - **The upload call** is the creator's, as G1's gate checks an edit (`upload.not-the-creator`): one call takes the
 //!   file and answers with the reference or the refusal. Check (in a child), hold point, store.
 //! - **The place gate:** [`placeable`] runs beside G1's check on every edit. A placed or set value that is a
@@ -53,10 +57,12 @@ pub struct WorldLimits {
 }
 
 impl Default for WorldLimits {
+    /// 2,000 files and 500 MB: one world's uploads cannot take the disk every world's log shares (about 160 models of
+    /// the largest size allowed).
     fn default() -> WorldLimits {
         WorldLimits {
-            count: 10_000,
-            bytes: 2_000_000_000,
+            count: 2_000,
+            bytes: 500_000_000,
         }
     }
 }
@@ -78,7 +84,11 @@ pub struct Store {
     pub classify_within: Duration,
     pub limits: WorldLimits,
     minter: Minter,
-    blobs: BTreeMap<Hash, Vec<u8>>,
+    /// Every file the world holds, by its hash as the uploads folder names it (`1220` and 64 hex digits), with its
+    /// size: what the limits count, once per hash.
+    counted: BTreeMap<String, u64>,
+    /// The sum of `counted`'s sizes.
+    counted_bytes: u64,
     records: BTreeMap<Id, Record>,
 }
 
@@ -106,14 +116,32 @@ impl Store {
             classify_within: CLASSIFY_WITHIN,
             limits: WorldLimits::default(),
             minter,
-            blobs: BTreeMap::new(),
+            counted: BTreeMap::new(),
+            counted_bytes: 0,
             records: BTreeMap::new(),
         }
     }
 
-    /// The upload call: `actor` sends `file`; the answer is the reference or the refusal (see the module's notes). A
-    /// refused or rejected file stores nothing.
-    pub fn upload(&mut self, actor: Actor, file: &[u8]) -> Result<Receipt, Refused> {
+    /// Counts a file the world already holds, `bytes` long, named by `hash` (`1220` and 64 hex digits): it counts
+    /// against the limits and a later upload of the same hash adds nothing. A hash counted already adds nothing.
+    pub fn counting(&mut self, hash: String, bytes: u64) {
+        if let std::collections::btree_map::Entry::Vacant(e) = self.counted.entry(hash) {
+            e.insert(bytes);
+            self.counted_bytes += bytes;
+        }
+    }
+
+    /// What the limits count now: files, and their bytes.
+    pub fn used(&self) -> WorldLimits {
+        WorldLimits {
+            count: self.counted.len() as u64,
+            bytes: self.counted_bytes,
+        }
+    }
+
+    /// The upload call: `actor` sends `file`; the answer is the reference and the checked bytes, handed over once for
+    /// the caller to keep, or the refusal (see the module's notes). A refused or rejected file counts nothing.
+    pub fn upload(&mut self, actor: Actor, file: &[u8]) -> Result<(Receipt, Vec<u8>), Refused> {
         if actor != Actor::Creator(self.creator) {
             return refuse(
                 "upload.not-the-creator",
@@ -123,8 +151,12 @@ impl Store {
             );
         }
         let checked = self.checker.check(file).result?;
-        let count = self.records.len() as u64 + 1;
-        if count > self.limits.count {
+        let key = checked.hash.to_string();
+        let len = checked.bytes.len() as u64;
+        // A file the world holds already counts once.
+        let new = !self.counted.contains_key(&key);
+        let count = self.counted.len() as u64 + 1;
+        if new && count > self.limits.count {
             return refuse(
                 "upload.world-count",
                 Some(count),
@@ -132,14 +164,8 @@ impl Store {
                 format!("{count} uploads, over {}", self.limits.count),
             );
         }
-        let used: u64 = self
-            .records
-            .values()
-            .filter(|r| r.state != State::Removed)
-            .map(|r| r.bytes)
-            .sum();
-        let bytes = used + checked.bytes.len() as u64;
-        if bytes > self.limits.bytes {
+        let bytes = self.counted_bytes + len;
+        if new && bytes > self.limits.bytes {
             return refuse(
                 "upload.world-bytes",
                 Some(bytes),
@@ -162,10 +188,7 @@ impl Store {
             .mint()
             .or_else(|e| refuse("upload.ids-exhausted", None, None, e.to_string()))?;
         let Checked { hash, format, .. } = *checked;
-        let len = checked.bytes.len() as u64;
-        self.blobs
-            .entry(hash)
-            .or_insert_with(|| checked.bytes.clone());
+        self.counting(key, len);
         self.records.insert(
             reference,
             Record {
@@ -175,11 +198,17 @@ impl Store {
                 state: state.clone(),
             },
         );
-        Ok(Receipt {
-            reference,
-            hash,
-            state,
-        })
+        // The classifier's thread may still hold the check (past its time, or not yet ended); then the bytes are
+        // copied once, and the copy goes when the caller lets it go.
+        let bytes = Arc::try_unwrap(checked).map_or_else(|c| c.bytes.clone(), |c| c.bytes);
+        Ok((
+            Receipt {
+                reference,
+                hash,
+                state,
+            },
+            bytes,
+        ))
     }
 
     /// The creator hides an allowed upload (see the module's notes); answers its record.
@@ -242,18 +271,6 @@ impl Store {
 
     pub fn record(&self, reference: Id) -> Option<&Record> {
         self.records.get(&reference)
-    }
-
-    /// The bytes kept for `reference` whatever its state, to keep them on disk (#3697): never to serve.
-    pub fn kept(&self, reference: Id) -> Option<&[u8]> {
-        let r = self.records.get(&reference)?;
-        (r.state != State::Removed).then(|| self.blobs.get(&r.hash).map(Vec::as_slice))?
-    }
-
-    /// The bytes a viewer may be sent for `reference`: only an allowed upload's.
-    pub fn served(&self, reference: Id) -> Option<&[u8]> {
-        let r = self.records.get(&reference)?;
-        (r.state == State::Allowed).then(|| self.blobs.get(&r.hash).map(Vec::as_slice))?
     }
 }
 
