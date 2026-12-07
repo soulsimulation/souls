@@ -5499,6 +5499,12 @@ impl Clock {
             effects.extend(e.out());
             assembled = e.assembled();
         }
+        // #5730: a run's entries carry the time its step was due (a timer fired a tick late, a place's hand-off), which
+        // can be the tick before this one, whose motion at `now` is already written: the authoritative effect happens
+        // at commit, as a delayed part's does (`crews_parts`), so the log's world time never runs backward.
+        for e in &mut effects {
+            e.envelope.at = now;
+        }
         if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
