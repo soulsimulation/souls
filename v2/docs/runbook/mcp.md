@@ -95,7 +95,10 @@ The front door is `v2/tools/ops/proxy/soul-game-moved.caddy` (and `soul-game.cad
 listed above goes to `localhost:7360` with `X-Forwarded-For` replaced by `{client_ip}`; the file writes no access log,
 so no path or query is logged. It is installed by hand, not by a release: `sudo bash moved-install.sh install` checks
 the service on loopback first, and after the reload that its card and a world's tokenless `/mcp` (401) come through
-the front door from it. The old server no longer answers 410 for MCP: a path that reaches it anyway is 404
+the front door from it. For release 0.157, `sudo bash frontdoor-0157.sh` (same folder) does that install once, after
+checking the connector on loopback, the CDN's `trusted_proxies` in Caddy's global options and the file's lines, and then
+checks the card, a tokenless `/w/eden/mcp` (401) and `/w/eden/v2/kinds` through the front door; it prints one last
+line, OK or what failed. The old server no longer answers 410 for MCP: a path that reaches it anyway is 404
 `mcp.not-here`, never a world's. Caddy has no rate limiter of its own, so `/w/*/oauth/*` is not rate-limited at the
 front door; the service's own limits per source (above) stand. `eden_news` needs nothing more: soul.game serves
 `GET /v1/feed`.
