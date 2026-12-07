@@ -140,11 +140,12 @@ facts_names() {
 # attributes, the names, the paths and the tests cargo ran must all be the same count, or the step fails.
 tests_facts() {
   local crate=$1 attrs names n paths p log ran failing= dir set_aside aside line
+  shift # the rest: cargo's options for both builds (facts-sim's --release)
   attrs=$(grep -rE '#\[ignore = "needs [^"]*facts' "crates/$crate" | wc -l | tr -d ' ')
   names=$(facts_names "$crate")
   n=$(printf '%s\n' "$names" | grep -c . || true)
   step export-facts export_facts
-  paths=$(cargo test -p "$crate" --locked -- --ignored --list --format terse |
+  paths=$(cargo test -p "$crate" "$@" --locked -- --ignored --list --format terse |
     sed -n 's/: test$//p' | awk 'NR == FNR { want[$0] = 1; next } { k = $0; sub(/.*::/, "", k) } want[k]' \
       <(printf '%s\n' "$names") -)
   p=$(printf '%s\n' "$paths" | grep -c . || true)
@@ -156,7 +157,7 @@ tests_facts() {
   log=$(mktemp)
   # shellcheck disable=SC2086 # one filter per test
   step "tests-facts-$crate" bash -c 'set -o pipefail
-    cargo test -p "$1" --locked --no-fail-fast -- --ignored --exact ${@:3} 2>&1 | tee "$2"' _ "$crate" "$log" $paths ||
+    cargo test -p "$1" $3 --locked --no-fail-fast -- --ignored --exact ${@:4} 2>&1 | tee "$2"' _ "$crate" "$log" "$*" $paths ||
     failing=1
   ran=$(sed -n 's/^test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed;.*/\1 \2/p' "$log" |
     awk '{ s += $1 + $2 } END { print s + 0 }')
@@ -485,7 +486,8 @@ if on worldd; then
 fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
-if on facts-sim && [[ -n $full ]]; then tests_facts sim; fi
+# sim's in release: in a debug build its lib tests alone took 12 minutes on 48 cores (#6365).
+if on facts-sim && [[ -n $full ]]; then tests_facts sim --release; fi
 if on facts-worldd && [[ -n $full ]]; then tests_facts worldd; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
