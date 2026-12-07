@@ -6,12 +6,12 @@
   "links": { "player": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } },
   "points": {
     "by_break_end": { "role": "stand", "at_mm": [-1600, 0, 0] },
-    "by_side": { "role": "stand", "at_mm": [0, 0, 1100] },
+    "by_side": { "role": "stand", "at_mm": [-600, 0, 1100] },
     "cue_ball": { "role": "contact", "at_mm": [-600, 800, 0] }
   },
   "slots": {
     "break_end": { "admits": "body", "most": 1, "at_mm": [-1350, 0, 0], "stand": "by_break_end" },
-    "side": { "admits": "body", "most": 1, "at_mm": [0, 0, 750], "stand": "by_side" }
+    "side": { "admits": "body", "most": 1, "at_mm": [-600, 0, 750], "stand": "by_side" }
   },
   "geometry": { "bounds_mm": [2554, 912, 1352] },
   "forms": {

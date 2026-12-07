@@ -170,6 +170,38 @@ fn entry(kind: &str) -> Json {
     .unwrap()
 }
 
+/// Where `section`'s `name` (a slot or a point) of `kind`'s entry lies off its thing (`at_mm`, as µm, the thing
+/// unturned), and the entry's record of it.
+fn at_of(kind: &str, section: &str, name: &str) -> (Vec3, Json) {
+    let it = entry(kind)
+        .get(section)
+        .and_then(|s| s.get(name))
+        .cloned()
+        .unwrap();
+    let mm: Vec<i64> = it
+        .get("at_mm")
+        .and_then(Json::arr)
+        .unwrap()
+        .iter()
+        .map(|n| match n {
+            Json::Int(n) => *n as i64 * 1000,
+            _ => panic!("{kind} {name}: a whole number of mm"),
+        })
+        .collect();
+    (Vec3::new(mm[0], mm[1], mm[2]), it)
+}
+
+/// Slot `slot` of `kind`'s entry as a served world registers it: where it lies off its thing (µm) and its stand point
+/// off the slot (`[x, z]`, mm), both read from the entry.
+fn slot_of(kind: &str, slot: &str) -> (Vec3, String) {
+    let (at, it) = at_of(kind, "slots", slot);
+    let (to, _) = at_of(kind, "points", it.get("stand").and_then(Json::str).unwrap());
+    (
+        at,
+        format!("[{}, {}]", (to.x - at.x) / 1000, (to.z - at.z) / 1000),
+    )
+}
+
 /// The furniture: (node, kind, where, fields).
 fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
     vec![
@@ -384,9 +416,12 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 more: Vec::new(),
             })?;
         }
-        // The pool table's `break_end` (slot 1) and `side` (slot 2), each stood off its slot as the entry has it, and
-        // the piste's `circle`, six places a body's clearance apart along its width.
+        // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
+        // slot as the entry has it, and the piste's `circle`, six places a body's clearance apart along its width.
         let (p, c) = (pool_at(), circle_at());
+        let at = |d: Vec3| Vec3::new(p.x + d.x, p.y + d.y, p.z + d.z);
+        let ((end, end_stand), (side, side_stand)) =
+            (slot_of(POOL, "break_end"), slot_of(POOL, "side"));
         let circle = [
             Vec3::new(700_000, 0, 0),
             Vec3::new(-700_000, 0, 0),
@@ -395,27 +430,15 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
             Vec3::new(0, 0, 700_000),
         ];
         for (thing, slot, stand, point, more) in [
-            (
-                pool(),
-                1,
-                "[-250, 0]",
-                Vec3::new(p.x - 1_350_000, 0, p.z),
-                Vec::new(),
-            ),
-            (
-                pool(),
-                2,
-                "[0, 350]",
-                Vec3::new(p.x, 0, p.z + 750_000),
-                Vec::new(),
-            ),
-            (piste(), 1, "[0, 400]", c, circle.to_vec()),
+            (pool(), 1, end_stand, at(end), Vec::new()),
+            (pool(), 2, side_stand, at(side), Vec::new()),
+            (piste(), 1, "[0, 400]".to_owned(), c, circle.to_vec()),
             // The dance floor's `on_the_floor` (its second slot), stood on its own point, and four more places 900 mm
             // apart round it.
             (
                 dance_floor(),
                 2,
-                "[0, 0]",
+                "[0, 0]".to_owned(),
                 dance_floor_at(),
                 vec![
                     Vec3::new(900_000, 0, 0),
@@ -1621,8 +1644,9 @@ fn a5774_a_player_back_during_its_step_off_keeps_control() {
     let walk = |n| intent_bytes(w2(), n, "eden:walk", Some(ground()), point(target));
     let (done, t, _) = run_to(&world, off + 300, Some((off + 1, walk(2))));
     let r = replay(&initial, &store);
-    // The side's stand point ([`hall_bodies`]).
-    let stand_at = Vec3::new(pool_at().x, 0, pool_at().z + 1_100_000);
+    // The side's stand point, where the entry puts it.
+    let (by_side, _) = at_of(POOL, "points", "by_side");
+    let stand_at = Vec3::new(pool_at().x + by_side.x, 0, pool_at().z + by_side.z);
     let stood = at(&r, w2());
     println!(
         "#5774 back during the step off (off at tick {off}): walk {done:?}; by tick {t} w2 at {stood:?}, {} µm from \
