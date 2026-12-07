@@ -42,6 +42,8 @@ pub struct Places {
     poses: BTreeMap<Id, Pose>,
     /// The bodies resting in a slot now.
     slotted: BTreeSet<Id>,
+    /// Every node a body has stood on (its pose's surface): the floors a seated body is carried down to (#6851).
+    stood_on: BTreeSet<Id>,
 }
 
 impl Places {
@@ -64,22 +66,31 @@ impl Places {
 
     /// Where body `id` is over a floor (#5788): one standing, the surface it stands on; one in a slot (a bench, a
     /// lectern, a ride's seat), carried up through the thing it rests in (and what that rests in, while it too rests
-    /// in a slot) to that thing's place: the surface it stands on, else its frame, as the engine's reach measures a
-    /// seated body's feet (`engine.rs` `feet_of`). By the poses as the log has them now; the thing's own place stands
-    /// for its slot's point, which the log does not hold. `None` when a thing's pose is not known.
+    /// in a slot) to that thing's place, as the engine's reach measures a seated body's feet (`engine.rs` `feet_of`).
+    /// A thing that stands on a frame inside a floor (a bench on a room, which is placed in its floor with no support
+    /// of its own) is carried on up to the floor a body has stood on (#6851), so a seated body and a standing one in
+    /// the same room are measured on one node; with no such floor above it, the thing's own place. By the poses as
+    /// the log has them now; the thing's own place stands for its slot's point, which the log does not hold. `None`
+    /// when a thing's pose is not known.
     pub fn on_floor(&self, id: Id) -> Option<(Id, [i64; 2])> {
         let mut p = self.poses.get(&id)?;
         let mut at = p.position;
+        let mut first = None;
         for _ in 0..16 {
             if p.support != Support::Slot {
                 let (node, _) = place(p);
-                return Some((node, [at.x, at.z]));
+                if self.stood_on.contains(&node) {
+                    return Some((node, [at.x, at.z]));
+                }
+                first.get_or_insert((node, [at.x, at.z]));
             }
-            let up = self.poses.get(&p.frame.node)?;
+            let Some(up) = self.poses.get(&p.frame.node) else {
+                break;
+            };
             at = up.position.plus(up.orientation.rotate(at).ok()?).ok()?;
             p = up;
         }
-        None
+        first
     }
 
     /// The bodies resting in a slot now, in id order.
@@ -94,6 +105,9 @@ impl Places {
 
     fn put(&mut self, id: Id, p: &Pose) {
         let (node, at) = place(p);
+        if let Support::Surface { surface, .. } = p.support {
+            self.stood_on.insert(surface);
+        }
         self.index.put_body(id, node, at);
         if p.support == Support::Slot {
             self.slotted.insert(id);

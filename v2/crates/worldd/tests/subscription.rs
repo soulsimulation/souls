@@ -832,11 +832,21 @@ fn a_standing_holder_and_a_body_seated_in_a_room_hear_each_other() {
     let (floor, room, bench, held) = (id(1), id(2), id(3), id(4));
     let (seated_body, holder) = (id(10), id(11));
     let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
-    let line = |w: &str, by: Id| store.write(w.as_bytes(), Audience::Everyone, by).expect("kept");
-    let (from_holder, from_seat) = (line("two bars, then the chorus", holder), line("ready", seated_body));
+    let line = |w: &str, by: Id| {
+        store
+            .write(w.as_bytes(), Audience::Everyone, by)
+            .expect("kept")
+    };
+    let (from_holder, from_seat) = (
+        line("two bars, then the chorus", holder),
+        line("ready", seated_body),
+    );
     let mut w = w();
     let room_in_floor = Pose {
-        frame: Frame { node: floor, slot: None },
+        frame: Frame {
+            node: floor,
+            slot: None,
+        },
         position: Vec3::new(3_000_000, 0, 900_000),
         orientation: Quat::IDENTITY,
         support: Support::None,
@@ -858,7 +868,9 @@ fn a_standing_holder_and_a_body_seated_in_a_room_hear_each_other() {
     hub.tick(&spoken).expect("a tick");
     let got = heard_by(&mut hub, &subs);
     assert!(
-        got[&seated_body].iter().any(|l| l == "two bars, then the chorus"),
+        got[&seated_body]
+            .iter()
+            .any(|l| l == "two bars, then the chorus"),
         "the seated body hears the standing holder 1 m away: {got:?}"
     );
     assert!(
