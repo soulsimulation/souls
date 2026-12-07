@@ -3,11 +3,12 @@
 // main.tsx's HomeFrame draws it too (without the choices, which need the list), so nothing moves when the list comes.
 import { useEffect, useRef, useState } from 'react';
 
-/** The film: one muted loop on the CDN and the still it opens on (the loop's first frame). To change the film, put the
- *  new files on the CDN and change these two addresses; nothing else reads them. */
+/** The film: one muted loop on the CDN and the still it opens on (the loop's first frame). These two are the first
+ *  13.6 s of the README's film, 960x540, 1.35 MB. To change the film, put the new files on the CDN and change these two
+ *  addresses; nothing else reads them. */
 export const HOME_FILM = {
-  loop: 'https://cdn.soul.game/home/v1/loop.mp4',
-  still: 'https://cdn.soul.game/home/v1/loop.jpg',
+  loop: 'https://cdn.soul.game/proofs/pr-6747/home-loop.mp4',
+  still: 'https://cdn.soul.game/proofs/pr-6747/home-loop-poster.jpg',
 };
 export const HOME_LINE = 'Persistent 3D worlds where every character is run by its owner’s own AI agent.';
 
