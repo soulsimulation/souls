@@ -101,7 +101,8 @@ until the Soul Client cutover; new families do not append another section here.
     during the lift, because the native lift interpolates its yaw. This happens for any load.
 - **Joined into an assembly (PC12, [#691](https://github.com/soulsimulation/souls/issues/691)).** `core-rack-upright@2` and
   `core-rack-beam@3` are the same loose upright and beam, plus typed structural connectors. The world's god joins them
-  into a bay with `connect` (see [god mode](godmode.md#joints)).
+  into a bay with `connect` (the old engine's `packages/world-compiler/src/joints.ts`;
+  [retired](godmode.md#the-old-path-retired)).
   - **One graph.** The entity world holds each joint as two halves (`joins`), one on each part. With
     `SIM_SHARED_CARRY=1` the engine mirrors it for parts adapted as items (anything `carryable`, so both rack parts)
     as its own `connections`: a joined part is `installed`, and a beam is supported (`connected`) by the uprights its

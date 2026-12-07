@@ -1,5 +1,8 @@
 # Worlds and the launcher
 
+The god routes and command this page names (`/v1/god/*`, `eden-god`) are the old engine's and are retired; a world on
+the new engine serves none of them. Its creator's path is in [god mode](godmode.md).
+
 A world is one world-server process (`apps/server/src/main.ts`) with its own database, clock and log. What kind of world
 it is comes from configuration:
 

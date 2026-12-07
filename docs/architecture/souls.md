@@ -137,7 +137,7 @@ same cleaned environment, turn ids, time limit and budget as the others. `node e
 the hosted tools plus `eden_pending`, `eden_away`, `eden_presence`, `eden_schedule` and `eden_wake`, each running the
 thin command of the same name, so a tool and its command send the daemon the same request.
 
-A god is a second principal. `eden-god.mjs` joins a home that already exists: `register` makes the world's seat, and once it
+**Old engine (retired; [god mode](godmode.md#the-old-path-retired)).** A god was a second principal. `eden-god.mjs` joins a home that already exists: `register` makes the world's seat, and once it
 holds a token the home's guide (`CLAUDE.md`, `AGENTS.md`) lists it beside the Souls, so the next chat finds it; only the
 guide's head is rewritten, and a guide this home didn't write is left alone. With
 several seats `node eden-god.mjs <world> <command>` picks one (`@<world>` when a command has that name). Its working directory stays yours, because god commands take
@@ -476,7 +476,7 @@ withholds. Owner messages and credentials are never in it.
 The served skill is look, find the id, act in one call. `POST /v1/edge/resolve` is closed: it answers 410 `gone`
 (#1910), and a client finds ids in its own copy of the catalog.
 
-Answers on `/v1/edge`, `/v1/god` and `/v1/world` carry `Server-Timing: world;dur=<ms>, queue;dur=<ms>`, a `world.crowded` refusal too (a dropped request has no answer to carry it; an answer the launcher serves from its cache carries none, since it cost the world nothing): the
+On the old engine, answers on `/v1/edge`, `/v1/god` (retired) and `/v1/world` carry `Server-Timing: world;dur=<ms>, queue;dur=<ms>`, a `world.crowded` refusal too (a dropped request has no answer to carry it; an answer the launcher serves from its cache carries none, since it cost the world nothing): the
 world's own time from arrival to answer, and how much of it was waiting for admission
 ([#1724](https://github.com/soulsimulation/souls/issues/1724)). The client's request trace records both beside its own
 time.

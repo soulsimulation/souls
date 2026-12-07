@@ -24,13 +24,13 @@ Terms as used in this repository.
 | **Eyes** | Optional rendering of what a Soul sees (`/v1/edge/view`); always returns a caption |
 | **Travel** | A Soul visiting another world of the same launcher site; its home world stays the authority |
 | **God** | A world's one owner-builder, acting through their agent. No co-builders |
-| **God token** | `god_<worldId>_<secret>`: lets one agent edit one world |
-| **God mode** | `/v1/god/*` plus the God panel: validated edit batches, undo/redo, weather, terrain, builds |
+| **Creator token** | The token of a world's creator grant (`creator-<scope hex>-<counter>`), held by the creator's background process; it lets one agent edit one world |
+| **God mode** | The God Mode panel plus the creator's command, `node ~/souls/soul.mjs god <verb>`: all-or-none edit batches, undo/redo, weather, terrain, builds ([god mode](architecture/godmode.md); the old engine's `/v1/god/*` is retired) |
 | **Batch / op** | A god edit: a list of ops (`place`, `move`, `set`, `remove`, …) compiled to a commit or a refusal |
 | **Def** | A kind of object a god can place: from the core library or defined in the world |
 | **Core library** | The built-in object definitions in `@souls/world-compiler` (`CORE_KIT`) |
 | **Build** | A multi-step god construction with checkpoints (`build start`, `check`, `continue`) |
-| **Prayer** | A Soul's message to the world's god (`/v1/god/pray`), answered by the god |
+| **Prayer** | A Soul's message to the world's god, read with `god prayers` and answered with `god answer` |
 | **Mars engine** | The deterministic activity engine hard-forked under `mars/`, run through `packages/engine-mars` |
 | **Toy engine** | `packages/engine-toy`: a small reference engine behind the same contract |
 | **Engine contract** | `packages/engine-contract`: what the server needs from any engine, plus its conformance suite |

@@ -150,7 +150,7 @@ node tools/playtest/eden-showcase/showcase.mjs [--only <area>] [--bodies <n>] [-
 It exports Eden's facts from its template with Eden's map, starts a world from them behind the product page (apps/web,
 as `old-page.mjs` does) in a new folder under `.local/eden-showcase/`, pairs the world's creator and applies every
 `worlds/patches/eden-2026-showcase-<area>-<yyyymmdd>/batch.json` (only that area's with `--only`) with
-`souls-god.mjs apply-batch`. `--bodies <n>` pairs and joins n test bodies with no minds, each wearing a different body
+the creator command's `apply-batch`. `--bodies <n>` pairs and joins n test bodies with no minds, each wearing a different body
 preset. `--act <file>` runs their acts through the normal client (`[{"body": 1, "do": ["act", "?dance floor",
 "--wait"]}]`; `"*"` is every body). `--shots` opens the page and saves one 1280x720 picture at noon per view in each
 plan's `views` (`[{"name", "from": [x, y, z], "at": [x, y, z], "fov"?}]`, metres in the world's frame) into the run
@@ -214,7 +214,7 @@ an issue, a pull request or a proof. A proof is an analysing agent's written fin
 
 The world's per-request record (`server/requests.jsonl`, `world-request/1`) is written by a dev world started with
 `SIM_REQUEST_RECORD=<file>` (`apps/server/src/load/request-record.ts`; off by default, and only on a `DEV_AUTH` world):
-one line per `/v1/edge`, `/v1/god` or `/v1/world` request with its arrival, status, world and queue ms (the same numbers
+one line per `/v1/edge`, `/v1/god` (the old engine's, retired) or `/v1/world` request with its arrival, status, world and queue ms (the same numbers
 as `Server-Timing`), the client's idempotency key, and the receipt and message ids in the answer. It joins the client's
 record by key and ids. A run against `--world <url>` has none; production's is #1750's.
 
