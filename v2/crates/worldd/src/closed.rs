@@ -375,14 +375,7 @@ impl Withhold {
                 continue;
             };
             if let Some(Value::Array(kids)) = m.get(&10) {
-                let kids = kids
-                    .iter()
-                    .filter_map(|k| match k {
-                        Value::Bytes(b) if gone.contains(b) => None,
-                        Value::Bytes(b) => Some(Value::Bytes(new_of.get(b).unwrap_or(b).clone())),
-                        other => Some(other.clone()),
-                    })
-                    .collect();
+                let kids = rewritten(kids, &gone, &new_of, records, &mut out);
                 m.insert(10, Value::Array(kids));
             }
             let public =
@@ -435,6 +428,63 @@ impl Withhold {
             .collect();
         self.keep_past(filler);
     }
+}
+
+/// A record's child list (field 10) for a redaction: each withheld hash left out, each rewritten one named by its new
+/// hash, and a chunk record (#6675: `{5: audience, 10: [hash, ...]}`, no id) that holds either rewritten the same way,
+/// its new record kept with the redaction's.
+fn rewritten(
+    list: &[Value],
+    gone: &BTreeSet<Vec<u8>>,
+    new_of: &BTreeMap<Vec<u8>, Vec<u8>>,
+    records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
+    out: &mut Redaction,
+) -> Vec<Value> {
+    let mut kept = Vec::with_capacity(list.len());
+    for k in list {
+        let Value::Bytes(b) = k else {
+            kept.push(k.clone());
+            continue;
+        };
+        if gone.contains(b) {
+            continue;
+        }
+        if let Some(n) = new_of.get(b) {
+            kept.push(Value::Bytes(n.clone()));
+            continue;
+        }
+        let chunk = records(b)
+            .and_then(|r| decode(&r).ok())
+            .and_then(|d| match d.value {
+                Value::Map(m) if !m.contains_key(&1) => Some(m),
+                _ => None,
+            });
+        let Some(mut m) = chunk else {
+            kept.push(k.clone());
+            continue;
+        };
+        let Some(Value::Array(inner)) = m.get(&10) else {
+            kept.push(k.clone());
+            continue;
+        };
+        let inner_new = rewritten(inner, gone, new_of, records, out);
+        if &inner_new == inner {
+            kept.push(k.clone());
+            continue;
+        }
+        m.insert(10, Value::Array(inner_new));
+        let public = matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
+        let Ok(bytes) = encode(&Value::Map(m)) else {
+            kept.push(k.clone());
+            continue;
+        };
+        let purpose = if public { Purpose::StatePublic } else { Purpose::StatePrivate };
+        let hb = Hash::of(purpose, &bytes).to_bytes();
+        out.records.insert(hb.clone(), bytes);
+        out.replaced.insert(b.clone());
+        kept.push(Value::Bytes(hb));
+    }
+    kept
 }
 
 impl Redaction {

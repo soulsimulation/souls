@@ -629,3 +629,105 @@ fn a_kept_head_is_let_go_when_its_node_leaves_and_lands() {
     g.same_as_whole("returned");
     assert_eq!(g.replica.tree().heads_kept(), 1);
 }
+
+/// #6675: Eden's open ground lists 2,226 children, and its record held every one's hash: each step a body took on it
+/// re-sent 80 KB to every Soul that follows. Past `tree::CHUNK` children a node lists its chunks' hashes, so one body's
+/// step changes its own record, its chunk's and its parent's below the root, whatever the number of its siblings. The
+/// copy follows it by fetching those and the root's, the state hash is the seal's and the whole tree's, and a
+/// checkpoint's records read the tree back.
+#[test]
+fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
+    use replica::effects::Refusal;
+    use replica::sync::{Copy, Records, Served};
+    use replica::tree::{CHUNK, Tree};
+    const SIBLINGS: usize = 5 * CHUNK + 7;
+    let mut g = Gen::new(6675);
+    let root = g.nodes[0];
+    let create = |g: &mut Gen, parent: Id| {
+        let node = g.id();
+        let pose = g.pose(parent, None);
+        let kind = g.kinds[0].clone();
+        g.apply(
+            parent,
+            Change::Create {
+                node,
+                kind,
+                pose,
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        );
+        g.nodes.push(node);
+        node
+    };
+    let ground = create(&mut g, root);
+    let bodies: Vec<Id> = (0..SIBLINGS).map(|_| create(&mut g, ground)).collect();
+    let mut records = Records::default();
+    records.keep(&g.replica.tree_for_seal().seal().unwrap());
+    let mut copy = Copy::default();
+    copy.sync(
+        &[root],
+        &mut Served {
+            tree: g.replica.tree(),
+            records: &records,
+        },
+    )
+    .unwrap();
+    for (round, body) in [bodies[0], bodies[SIBLINGS / 2], bodies[SIBLINGS - 1]].into_iter().enumerate() {
+        let (parent, slot, _) = g.at(body);
+        let pose = g.pose(parent, slot);
+        let step = HandOff {
+            node: body,
+            at: g.seq as i64 * 50_000,
+            from: Owner::Mover,
+            to: Owner::Mover,
+            pose,
+            linear: Vec3::new(1_000_000, 0, 0),
+            angular: Vec3::ZERO,
+        };
+        g.apply(body, Change::Motion(step));
+        let sealed = g.replica.tree_for_seal().seal().unwrap();
+        records.keep(&sealed);
+        let s = copy
+            .sync(
+                &[root],
+                &mut Served {
+                    tree: g.replica.tree(),
+                    records: &records,
+                },
+            )
+            .unwrap();
+        // The root's record, then below it the ground's, the body's chunk's and the body's own.
+        assert_eq!(s.fetched, 4, "round {round}: {} records fetched", s.fetched);
+        assert!(
+            s.got < 8 * 1024,
+            "round {round}: a step fetched {} B among {SIBLINGS} siblings",
+            s.got
+        );
+        let t = g.replica.tree_for_seal();
+        assert_eq!(t.state_hashes().unwrap(), t.state_hashes_whole().unwrap());
+        assert_eq!(
+            t.state_hashes().unwrap().into_iter().collect::<BTreeMap<_, _>>(),
+            sealed.hashes()
+        );
+    }
+    // A checkpoint's records read the tree back, chunks and all.
+    let whole = g.replica.tree().seal_whole().unwrap();
+    let mut all = BTreeMap::new();
+    for (h, b) in &whole.nodes {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    for (_, h, b) in &whole.audiences {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    let audiences: Vec<_> = whole.audiences.iter().map(|(a, h, _)| (*a, h.to_bytes())).collect();
+    let back = Tree::unseal(&audiences, &mut |h| {
+        all.get(h).cloned().ok_or(Refusal {
+            name: "checkpoint-missing",
+            detail: String::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(back.state_hashes_whole().unwrap(), g.replica.tree().state_hashes_whole().unwrap());
+    assert_eq!(back.children(back.handle(ground).unwrap()).unwrap().len(), SIBLINGS);
+}

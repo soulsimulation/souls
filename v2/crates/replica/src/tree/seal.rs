@@ -6,6 +6,11 @@
 //!   9 the links it owns that share its audience, `[[id, link], ...]` in id order, and 10 the hashes of its children
 //!   that share its audience, in id order. Its hash is T3's: `souls/state-public/1` for a public node,
 //!   `souls/state-private/1` for a private one, over the record's bytes, so it covers its children's hashes.
+//! - **A long child list is chunked** (#6675): past [`CHUNK`] children, field 10 lists the hashes of chunk records
+//!   `{5: audience, 10: [hash, ...]}`, each the next run of up to [`CHUNK`] children's hashes in id order (and chunks
+//!   of chunks past [`CHUNK`] chunks), hashed with the node's audience's label. A chunk has no id (key 1): a reader
+//!   that walks field 10 reads its hashes as the node's children. A child that moves changes its chunk's record and
+//!   its parent's short list, not a record of every sibling's hash.
 //! - **A big field is a record of its own** (#4713): a field whose value takes [`BIG_FIELD`] bytes or more (the open
 //!   ground's terrain tiles, megabytes) is left out of field 6, and the record's key 0 names it, `[[field, hash],
 //!   ...]` in field order. Its record is `{1: id, 5: audience, 6: {field: value}}`, hashed with the node's audience's
@@ -61,6 +66,45 @@ pub const BIG_FIELD: usize = 64 * 1024;
 
 /// Each of a node's big fields' record hashes, by field ([`BIG_FIELD`]).
 type Bigs = BTreeMap<u64, Hash>;
+
+/// A record lists at most this many child hashes (field 10) (#6675): a node with more lists the hashes of chunk
+/// records instead, each `{5: audience, 10: [hash, ...]}` holding the next run of up to this many, in id order, and
+/// chunks of chunks past this many chunks. One child that moves changes its chunk's record, not a list of every
+/// sibling: a step on Eden's open ground (2,226 children) re-sends a chunk of about 2.3 KB, not 80 KB.
+pub const CHUNK: usize = 64;
+
+/// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
+/// `ids`): above every field number.
+pub const CHUNK_KEY: u64 = 1 << 63;
+
+/// A chunk record of hashes ([`CHUNK`]) and its hash, with its node's audience's label.
+fn chunk_record(a: Audience, hashes: &[Hash]) -> R<(Hash, Vec<u8>)> {
+    let bytes = bytes_of(&Value::Map(BTreeMap::from([
+        (5, audience_value(a)),
+        (10, Value::Array(hashes.iter().map(|h| h.to_value()).collect())),
+    ])))?;
+    Ok((Hash::of(purpose(a), &bytes), bytes))
+}
+
+/// What a node of `id` and audience `a` lists in its field 10 for its children's `hashes` ([`CHUNK`]): the hashes
+/// themselves when they are at most [`CHUNK`], else its chunks' (and their chunks'), each chunk's record given to `out`.
+fn chunked(id: Id, a: Audience, mut hashes: Vec<Hash>, mut out: Option<Giving<'_>>) -> R<Vec<Hash>> {
+    let mut level = 0u64;
+    while hashes.len() > CHUNK {
+        let mut up = Vec::with_capacity(hashes.len().div_ceil(CHUNK));
+        for (k, run) in hashes.chunks(CHUNK).enumerate() {
+            let (h, bytes) = chunk_record(a, run)?;
+            if let Some((o, ids)) = out.as_mut() {
+                o.push((h, bytes));
+                ids.push((id, CHUNK_KEY + (level << 32) + k as u64));
+            }
+            up.push(h);
+        }
+        hashes = up;
+        level += 1;
+    }
+    Ok(hashes)
+}
 
 /// Where a seal puts the records it gives, and whose each is ([`Sealed`]'s `nodes` and `ids`).
 type Giving<'a> = (&'a mut Vec<(Hash, Vec<u8>)>, &'a mut Vec<(Id, u64)>);
@@ -229,13 +273,23 @@ impl Tree {
     }
 
     /// A node's record and its hash, given its children's hashes (those that share its audience, in id order) and
-    /// its big fields' record hashes.
-    fn node_record(&self, slot: u32, children: Vec<Value>, bigs: &Bigs) -> R<(Hash, Vec<u8>)> {
+    /// its big fields' record hashes. Past [`CHUNK`] children it lists its chunks, whose records go to `out`.
+    fn node_record(
+        &self,
+        slot: u32,
+        children: Vec<Hash>,
+        bigs: &Bigs,
+        out: Option<Giving<'_>>,
+    ) -> R<(Hash, Vec<u8>)> {
         let rec = &self.nodes[slot as usize];
+        let listed = chunked(rec.id, rec.audience, children, out)?;
         let Value::Map(mut m) = self.record(rec, self.parent_id(rec), bigs) else {
             unreachable!("a record is a map")
         };
-        m.insert(10, Value::Array(children));
+        m.insert(
+            10,
+            Value::Array(listed.into_iter().map(Hash::to_value).collect()),
+        );
         let bytes = bytes_of(&Value::Map(m))?;
         Ok((Hash::of(purpose(rec.audience), &bytes), bytes))
     }
@@ -290,10 +344,10 @@ impl Tree {
         }
         let mut hashes = Vec::new();
         for c in self.covered(slot) {
-            hashes.push(self.seal_node(c, out, ids)?.to_value());
+            hashes.push(self.seal_node(c, out, ids)?);
         }
         let bigs = self.bigs(slot, Some((&mut *out, &mut *ids)))?;
-        let (h, bytes) = self.node_record(slot, hashes, &bigs)?;
+        let (h, bytes) = self.node_record(slot, hashes, &bigs, Some((&mut *out, &mut *ids)))?;
         let rec = &mut self.nodes[slot as usize];
         (rec.hash, rec.state) = (Some(h), Some(h));
         out.push((h, bytes));
@@ -309,12 +363,17 @@ impl Tree {
             return Ok(h);
         }
         let covered = self.covered(slot);
+        let mut hashes = Vec::with_capacity(covered.len());
+        for c in covered {
+            hashes.push(self.state_node(c)?);
+        }
+        let rec = &self.nodes[slot as usize];
+        let listed = chunked(rec.id, rec.audience, hashes, None)?;
         // The children's array as `bytes_of` writes it (each hash a byte string of 34), written straight from the
         // hashes: a node such as the ground has thousands of children, and one walking Soul rehashes it every tick.
-        let mut children = crate::encode::head(4, covered.len() as u64);
-        children.reserve(covered.len() * 36);
-        for c in covered {
-            let h = self.state_node(c)?;
+        let mut children = crate::encode::head(4, listed.len() as u64);
+        children.reserve(listed.len() * 36);
+        for h in listed {
             children.extend([0x58, 34, crate::ids::SHA2_256, 32]);
             children.extend(h.digest());
         }
@@ -373,14 +432,14 @@ impl Tree {
     fn whole_node(&self, slot: u32) -> R<Hash> {
         let mut hashes = Vec::new();
         for c in self.covered(slot) {
-            hashes.push(self.whole_node(c)?.to_value());
+            hashes.push(self.whole_node(c)?);
         }
         let bigs = self
             .whole_bigs(slot)?
             .into_iter()
             .map(|(n, h, _)| (n, h))
             .collect();
-        Ok(self.node_record(slot, hashes, &bigs)?.0)
+        Ok(self.node_record(slot, hashes, &bigs, None)?.0)
     }
 
     /// Each audience's tops (by slot, in id order), loose links, timers and flights: a scan without hashing.
@@ -590,7 +649,7 @@ impl Tree {
     ) -> R<Hash> {
         let mut hashes = Vec::new();
         for c in self.covered(slot) {
-            hashes.push(self.whole_record(c, out, ids)?.to_value());
+            hashes.push(self.whole_record(c, out, ids)?);
         }
         let id = self.nodes[slot as usize].id;
         let mut bigs = Bigs::new();
@@ -599,7 +658,7 @@ impl Tree {
             ids.push((id, n));
             bigs.insert(n, h);
         }
-        let (h, bytes) = self.node_record(slot, hashes, &bigs)?;
+        let (h, bytes) = self.node_record(slot, hashes, &bigs, Some((&mut *out, &mut *ids)))?;
         out.push((h, bytes));
         ids.push((id, 0));
         Ok(h)
@@ -683,6 +742,11 @@ impl Tree {
                 .collect::<R<_>>()?;
             while let Some(h) = stack.pop() {
                 let (v, hash) = read(*a, &h)?;
+                // A chunk's record continues its node's children (#6675): its hashes are read as the node's were.
+                if let Some(more) = chunk_in(&v, *a)? {
+                    stack.extend(more);
+                    continue;
+                }
                 let v = with_bigs(v, &mut |h| read(*a, h).map(|(v, _)| v))?;
                 let mut n = node_in(v, &mut links)?;
                 if n.audience != *a {
@@ -1111,6 +1175,24 @@ fn with_bigs(v: Value, read: &mut dyn FnMut(&[u8]) -> R<Value>) -> R<Value> {
     }
     m.insert(6, Value::Map(fields));
     Ok(Value::Map(m))
+}
+
+/// A chunk record's hashes ([`CHUNK`]), or none when `v` is a node's record (it has an id). A chunk holds its
+/// audience and its hashes and nothing more.
+fn chunk_in(v: &Value, a: Audience) -> R<Option<Vec<Vec<u8>>>> {
+    let Value::Map(m) = v else {
+        return refuse("checkpoint-record", "not a map");
+    };
+    if m.contains_key(&1) {
+        return Ok(None);
+    }
+    if m.len() != 2 || m.get(&5).map(read_audience).transpose()? != Some(a) {
+        return refuse("checkpoint-record", "a chunk is {5: audience, 10: hashes}");
+    }
+    let Some(Value::Array(hs)) = m.get(&10) else {
+        return refuse("checkpoint-record", "a chunk is {5: audience, 10: hashes}");
+    };
+    hs.iter().cloned().map(hash_bytes).collect::<R<_>>().map(Some)
 }
 
 fn node_in(v: Value, links: &mut BTreeMap<Id, LinkIn>) -> R<NodeIn> {
