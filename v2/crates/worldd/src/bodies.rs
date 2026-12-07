@@ -4085,13 +4085,38 @@ mod class_reach_tests {
             .place(
                 other,
                 frame,
-                Vec3::new(from.x + beside.x, 0, from.z + beside.z),
+                Vec3::new(from.x + beside.x, 0, from.z + beside.z - 400_000),
                 Quat::IDENTITY,
             )
             .expect("placed");
         let mut b = Bodies::new(town, 50_000).expect("the bodies");
         b.add_body_built(humanoid(), walker, build).expect("added");
         b.add_body(humanoid(), neighbour).expect("added");
+        // The neighbour walks onto its point first, so it holds its place there at rest, as a Soul that walked does.
+        let first = id(89);
+        let there = Vec3::new(from.x + beside.x, 0, from.z + beside.z);
+        let ask = Asked {
+            body: other,
+            actor: Actor::Soul(other),
+            ask: move_check::Ask::Walk {
+                node: ground,
+                point: Some(there),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let _ = b.start(vec![(first, ask)]);
+        for _ in 0..200 {
+            let now = b.runner.now + b.runner.tick;
+            if b.step(now).iter().any(|(i, _)| *i == first) {
+                break;
+            }
+            let _ = b.start(Vec::new());
+        }
+        for _ in 0..10 {
+            let now = b.runner.now + b.runner.tick;
+            b.step(now);
+        }
         let act = id(90);
         let ask = Asked {
             body,
