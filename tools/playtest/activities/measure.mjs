@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Measure first (#6476): the seven kinds of group activity on a local Eden, counted from an agent's side and on the page.
 //
-//   node tools/playtest/activities/measure.mjs [--kind <scenario>] [--no-shots] [--hold]
+//   node tools/playtest/activities/measure.mjs [--kind <scenario>] [--no-shots] [--plain] [--hold]
 //
 // One local Eden with every showcase plan applied (eden-showcase/showcase.mjs: its template, map, plans, views and body
 // presets; showcase.mjs runs as a program, so its pieces are started here as it starts them), the rack yard placed live
@@ -123,7 +123,7 @@ async function pair(seat, { world, page }) {
 }
 
 /** The world, its plans, the rack yard, the creator and n dressed seats. → {world, god, seats, served, stop} */
-export async function startEden({ dir, n = 8, log }) {
+export async function startEden({ dir, n = 8, dress = true, log }) {
   const record = (row) => appendFileSync(join(dir, 'commands.jsonl'), JSON.stringify(row) + '\n');
   const served = join(dir, 'served');
   await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', served], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
@@ -157,7 +157,9 @@ export async function startEden({ dir, n = 8, log }) {
       await pair(seat, world);
       seats.push(seat);
       seat.phase = 'dress';
-      const end = await wear({ cli: (...w) => seat.cli(...w), body: presets[k], away: [DRESS_AT[0] + 2 * k, DRESS_AT[1]], record: () => {} });
+      const away = [DRESS_AT[0] + 2 * k, DRESS_AT[1]];
+      if (!dress) { await seat.cli('walk', away.join(','), '--wait'); seat.phase = null; continue; }
+      const end = await wear({ cli: (...w) => seat.cli(...w), body: presets[k], away, record: () => {} });
       log(`${seat.name} wears ${presets[k]} (${end})`);
       seat.phase = null;
     }
@@ -376,7 +378,7 @@ async function main() {
   const views = Object.fromEntries(viewsOf(plansIn()).map((v) => [`${v.area}/${v.name}`, v]));
   for (const sc of scenarios) if (sc.view) { const v = views[sc.view.join('/')]; sc.camera = { from: v.from, at: v.at, fov: v.fov }; }
   const n = only ? Math.max(...scenarios.map((s) => s.people.length)) + 1 : 8;
-  const eden = await startEden({ dir, n, log });
+  const eden = await startEden({ dir, n, dress: !argv.includes('--plain'), log });
   const stopping = () => eden.stop().then(() => process.exit(0));
   process.on('SIGINT', stopping); process.on('SIGTERM', stopping);
   const browser = argv.includes('--no-shots') ? null : await browserFor(eden.world.page, log);
