@@ -102,13 +102,12 @@ pub const OVERFLOW_EACH: usize = 4;
 pub const SWEEP_EVERY: Micros = 60_000_000;
 /// Bodies this far apart in height stand on different levels: neither keeps the other from a place, µm.
 const LEVEL: i64 = 1_000_000;
-/// A place's way in (#6040). Within this of the asker, µm, a place is granted only if the asker's straight way to it
-/// keeps both radii and [`WAY_SLACK`] from every body at rest ([`way_shut`]); farther, only if bodies at rest have not
-/// walled it in ([`walled`]). So the places deep in a crowd go to those who can still walk in, in the order they
-/// arrive, whatever order their walks were sent in, and a walker asking again from inside a crowd keeps a place
-/// beside it.
-pub const LANE: i64 = 6_000_000;
-/// Kept on top of both radii along a way out of a place, µm: the walk's own slack (`skills::route::SLACK`) and a margin.
+/// A place's way in (#6040, #6776): a place is granted only if the asker's straight way to it keeps both radii and
+/// this, µm (the walk's own slack, `skills::route::SLACK`, and a margin), from every body at rest ([`way_shut`]),
+/// however far off the asker stands; an asker with no ground to start from, only if bodies at rest have not walled
+/// the place in ([`walled`]). So the places deep in a crowd go to those who can still walk in, in the order they
+/// arrive, whatever order their walks were sent in; a walker asking again from inside a crowd keeps a place beside
+/// it; and a walk held on its way into a crowd is granted a place at the crowd's edge, never one across it.
 pub const WAY_SLACK: i64 = 20_000;
 /// A holder this near its place stands on it, µm: a body at rest for the others' places.
 pub const ARRIVED: i64 = 100_000;
