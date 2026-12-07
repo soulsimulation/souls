@@ -26,7 +26,7 @@ use replica::effects::{
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::{Build, Size};
-use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::pose::{Frame, Pose, Quat, Vec3};
 use replica::world_model::Audience;
 use sim::controller::Controller;
 use sim::edit::safety::{Known, Who, guard_for, guard_kept_classes};
@@ -243,9 +243,11 @@ fn edit_check_and_mover_agree_at_an_edge() {
                             panic!("{size:?} {axis} {line} {off:?}: on its ground before: {}", e.name)
                         });
                     ctl.add_built(common::humanoid(), b, build(size)).unwrap();
-                    t.set_class(id, size);
                     souls.push((k, off, b));
                 }
+            }
+            for &(k, _, b) in &souls {
+                t.set_class(b.id, CLASSES[k]);
             }
             let p = part(&t, changes);
             let header = t.doors.header.clone();
