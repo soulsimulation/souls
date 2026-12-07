@@ -119,7 +119,7 @@ export const ROWS = [
         ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`),
         ck('line-again-asks-anew', !!card && !!r2.asked && r2.asked.code !== r1.asked?.code, card ? `a new card, code ${card.code}` : `no new card on the page; the agent was told: ${r2.text.slice(0, 200)}`)] };
     } },
-  { id: 'R2', quality: 'Idiot-proof: refused', title: 'A card older than ten minutes, clicked', expect: 'One plain sentence naming the one thing to do, nothing left running (or the Soul arrives, once).',
+  { id: 'R2', quality: 'Idiot-proof: refused', title: 'A card older than ten minutes, clicked', expect: 'One plain sentence naming the one thing to do (ask again), nothing left running; or the Soul arrives, once.',
     // the request is made as the battery starts, and its card is clicked last, once it is old enough
     begin: async (b) => {
       if (!b.oldCardMs) return null;
@@ -140,7 +140,8 @@ export const ROWS = [
       if (card) await b.person.approve(card);
       const s = await a.client('start', { cwd }), souls = await b.person.souls(name, { want: 1, sec: 10 });
       if (souls.length) return { saw: s.text, checks: [ck('one-soul', one(souls) && connected(souls), `the old card still made a Soul: ${soulsWords(souls)}`)] };
-      const p = plain(s.text, /pair|again|new code/i), running = await b.running(a.home);
+      // the request is over: the one thing to do is to ask again (`pair`), never to wait on for this one
+      const p = plain(s.text, /\bpair\b|ask again|new code/i), running = await b.running(a.home);
       return { saw: s.text, checks: [ck('plain-sentence', p.ok, `${card ? 'the old card was still on the page and was clicked' : 'the old card had left the page'}: ${p.detail}`), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
     } },
   { id: 'R3', quality: 'Idiot-proof: refused', title: 'Run with Node 18', expect: 'One plain sentence naming the one thing to do (a newer Node); no card; nothing left running.',
