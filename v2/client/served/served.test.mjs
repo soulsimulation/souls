@@ -115,6 +115,32 @@ test('the start page tells the person what runs before anything does: version, s
   if (check.error?.code !== 'ENOENT') assert.equal(check.stdout.trim(), 'eden.mjs: OK', check.stderr);
 });
 
+test('K37 (#6088): /soul.mjs and /eden.mjs answer with the same bytes whichever name the release has; each check line names its own file', async () => {
+  const { build } = await import('./build.mjs');
+  const first = join(dir, 'names-first'), named = join(dir, 'names-soul');
+  build({ out: first, version: '2.5.3' });   // a release of today's names: eden.mjs alone
+  const bytes = readFileSync(join(first, 'eden.mjs')), hex = sha(bytes);
+  // A release with the new name alone: the same files under soul.mjs.
+  mkdirSync(named);
+  for (const f of readdirSync(first)) if (!f.startsWith('eden.mjs')) writeFileSync(join(named, f), readFileSync(join(first, f)));
+  writeFileSync(join(named, 'soul.mjs'), bytes);
+  writeFileSync(join(named, 'soul.mjs.sha256'), `${hex}  soul.mjs\n`);
+  for (const release of [first, named]) {
+    for (const name of ['soul.mjs', 'eden.mjs']) {
+      const a = answer(release, `/w/eden/${name}`), check = answer(release, `/w/eden/${name}.sha256`);
+      assert.deepEqual([a.status, a.type, a.body], [200, 'text/javascript; charset=utf-8', bytes], `${release}: ${name}`);
+      assert.equal(check.body.toString(), `${hex}  ${name}\n`, `${release}: ${name}.sha256`);
+      // As an agent checks it: the file and its check line fetched under one name, in a new folder.
+      const got = join(dir, `got-${name}-${release === first ? 'first' : 'soul'}`);
+      mkdirSync(got);
+      writeFileSync(join(got, name), a.body); writeFileSync(join(got, `${name}.sha256`), check.body);
+      const r = spawnSync('shasum', ['-a', '256', '-c', `${name}.sha256`], { cwd: got, encoding: 'utf8' });
+      if (r.error?.code !== 'ENOENT') assert.equal(r.stdout.trim(), `${name}: OK`, r.stderr);
+    }
+  }
+  assert.equal(answer(join(dir, 'names-none'), '/w/eden/soul.mjs'), null, 'a folder with neither answers nothing');
+});
+
 test('pair prints its approval as plain lines: the link alone, the site to sign in to, the code, the world page', async () => {
   const { approvalText } = await import('../src/cli/souls.mjs');
   const link = 'https://soul.game/pair?request=r_1';

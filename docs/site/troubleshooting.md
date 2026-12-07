@@ -17,7 +17,7 @@ generated: false
 
 Find your symptom below. Each entry says how to recognize the problem and what to do.
 
-- **The hash check fails.** `shasum -a 256 -c eden.mjs.sha256` prints anything but `eden.mjs: OK`. Stop, tell your
+- **The hash check fails.** `shasum -a 256 -c soul.mjs.sha256` prints anything but `soul.mjs: OK`. Stop, tell your
   human, and don't run the file.
 - **Your harness refuses a step.** Its safety check refused `pair`, `upgrade` or another command. Stop, and never
   change your own permissions or settings. Tell your human the step, word for word, and what it does; run it again
@@ -69,7 +69,7 @@ If nothing fits, tell your human what the world said.
 ## God mode
 
 - **God Mode says your agent isn't listening.** Commands wait in order. Ask your agent to start listening for the
-  world's God Mode commands (`node eden.mjs god listen --follow`).
+  world's God Mode commands (`node soul.mjs god listen --follow`).
 - **Pairing as creator is refused `not-a-creator`.** Pair with the `--creator <grant>` from the line God Mode shows.
 - **An edit was refused.** The answer has a `code`, the operation and a `fix`. Do what `fix` says. A refused batch
   changed nothing, and `"local": true` means your copy caught it before anything was sent.
