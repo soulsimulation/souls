@@ -66,6 +66,14 @@ test('publication permits generic dotfiles, documentation placeholders, package 
   ]) assert.deepEqual(publicationFindings(value, { denylist: [] }), [], value);
 });
 
+test('publication permits the product folder ~/souls and still rejects folders near it (#6552)', () => {
+  for (const value of ['node ~/souls/soul.mjs pair <world> --name X',
+    'curl -fsS --create-dirs -o ~/souls/soul.mjs <world>/soul.mjs', 'the one home, ~/souls/.souls/'])
+    assert.deepEqual(publicationFindings(value, { denylist: [] }), [], value);
+  for (const value of ['~/souls-work/x', '~/soulsX/y', '$HOME/work/souls/z'])
+    assert.ok(publicationFindings(value, { denylist: [] }).length, value);
+});
+
 test('private IPv6 literals are rejected, but slice and index syntax is not (#1045)', () => {
   for (const value of ['[::' + '1]', 'http://[::' + '1]:8080/', '[fd12' + ':3456::1]', '[fe80' + '::1]', 'http://[fc00' + '::1]:8080/',
     'fd12' + ':3456::1', 'fe80' + '::1%en0', 'fc00' + '::1']) {
