@@ -1440,10 +1440,11 @@ struct Clock {
     fresh: Vec<(Hash, Vec<u8>)>,
     checked: Vec<(Act, Checks)>,
     replies: Vec<Out>,
-    /// Progress answers (C20), by act: to whom, its actor and sequence, and the µs it has left. Framed at the tick's
-    /// end with the tick's last version and sent after the tick's sync and its answers, so no stream sees a version go
-    /// back (W11, #4087); never kept or logged; one whose act ends in the same tick is dropped, as its answer says more.
-    progress: Vec<(Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>)>,
+    /// Progress answers (C20), by act: to whom, its actor and sequence, the µs it has left and, for a walk, the µs it
+    /// is expected to take (#6621). Framed at the tick's end with the tick's last version and sent after the tick's
+    /// sync and its answers, so no stream sees a version go back (W11, #4087); never kept or logged; one whose act ends
+    /// in the same tick is dropped, as its answer says more.
+    progress: Vec<Progress>,
     rows: Vec<Value>,
     effects: Vec<Effect>,
     parts: Vec<Arc<Part>>,
@@ -2059,6 +2060,9 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 /// deadline, world time µs (its start plus its steps' span or planned route time). Its cause is the intent, so the
 /// act's receipt names it.
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
+
+/// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
+type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
 
 /// The answer's field of a progress answer that holds how long the act has left, µs ([`progress`]).
 pub const LEFT: u64 = 5;
