@@ -37,7 +37,7 @@
 //! be empty: a restore never writes over a world.
 //!
 //! Prints the fetch's lines, then `world-restore: <instance> records <first> to <end>, checkpoint <record|none>,
-//! <n> stores, header <hash>`.
+//! <n> stores, header <hash>, build <the build the directory pins>`.
 
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -198,12 +198,13 @@ pub fn run(args: &[String]) -> R<()> {
     }
     let hash = replica::effects::Header::read(&header)?.hash().to_bytes();
     say(&format!(
-        "world-restore: {instance} records {first} to {end}, checkpoint {}, {} stores, header {}",
+        "world-restore: {instance} records {first} to {end}, checkpoint {}, {} stores, header {}, build {}",
         f.checkpoint
             .as_ref()
             .map_or_else(|| "none".to_owned(), |(r, _)| r.to_string()),
         restored.len(),
-        to_hex(&hash)
+        to_hex(&hash),
+        to_hex(&f.record.build)
     ));
     Ok(())
 }
@@ -212,7 +213,7 @@ pub fn run(args: &[String]) -> R<()> {
 fn support_world(from: &Path, instance: &str) -> R<bool> {
     let path = from.join("world.json");
     let text = io(&path, std::fs::read_to_string(&path))?;
-    let meta = replica::rules::json::parse(&text)?;
+    let meta = replica::rules::json::parse(&text).map_err(|e| err("restore-support-invalid", &e))?;
     if meta.get("name").and_then(|v| v.str()) != Some(instance) {
         return refuse(
             "restore-support-mismatch",
