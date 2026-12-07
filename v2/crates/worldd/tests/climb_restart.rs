@@ -954,6 +954,75 @@ fn a_restart_places_two_bodies_logged_at_one_spot_apart_and_both_walk() {
     }
 }
 
+/// #6376 A4: two medium bodies the log had at one point where neither may stand are placed both their radii apart
+/// (780 mm; two standard bodies' 560 mm put one inside the other), each named, and both walks are done.
+#[test]
+fn a_restart_places_two_medium_bodies_logged_at_one_spot_both_radii_apart_and_both_walk() {
+    let (mut town, ground) = town();
+    town.prepare_classes([Size::Medium]).unwrap();
+    let medium = Build {
+        size: Size::Medium,
+        ..Build::STANDARD
+    };
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let on_medium = |town: &Town, p: Vec3| {
+        town.surfaces_for(Size::Medium).unwrap()[&ground]
+            .place_built(id(99), frame, p, Quat::IDENTITY, medium)
+            .is_ok()
+    };
+    let off = (0..400)
+        .flat_map(|i| (0..400).map(move |j| Vec3::new(-40_000_000 + i * 200_000, 0, j * 200_000)))
+        .find(|&p| !on_medium(&town, p) && on_medium(&town, Vec3::new(p.x + 1_000_000, 0, p.z)))
+        .expect("a point off the ground beside it");
+    let near = Vec3::new(off.x + 1_000_000, 0, off.z);
+    let logged = Pose {
+        frame,
+        position: off,
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: ground,
+            height: 0,
+        },
+    };
+    let (a, c) = (id(1), id(2));
+    let placed = Placed::from([(a, (logged, None)), (c, (logged, None))]);
+    let first = |n| {
+        town.surfaces_for(Size::Medium).unwrap()[&ground]
+            .place_built(n, frame, near, Quat::IDENTITY, medium)
+            .unwrap()
+    };
+    let (a0, c0) = (first(a), first(c));
+    let mut b = Bodies::new(town, TICK).expect("the bodies");
+    b.add_body_at_built(humanoid(), a0, &placed, medium)
+        .expect("the first starts");
+    b.add_body_at_built(humanoid(), c0, &placed, medium)
+        .expect("the second starts");
+    b.begin(0);
+    assert_eq!(b.resumed, vec![(a, "resume-placed"), (c, "resume-placed")]);
+    let (pa, pc) = (
+        b.runner.controller.body(a).unwrap().pose.position,
+        b.runner.controller.body(c).unwrap().pose.position,
+    );
+    assert!(
+        on_medium(&b.town, pa) && on_medium(&b.town, pc),
+        "{pa:?} {pc:?}"
+    );
+    let d = ((pa.x - pc.x).pow(2) + (pa.z - pc.z).pow(2)).isqrt();
+    println!("#6376 A4: two medium bodies placed {d} µm apart");
+    assert!(d >= 780_000, "both medium radii apart: {d} µm");
+    b.step(TICK);
+    assert_eq!(restarted(&mut b).len(), 2, "each told");
+    let mut now = TICK;
+    for (n, body) in [(1, a), (2, c)] {
+        let (r, moved) = walk_east(&mut b, ground, body, id(100 + n), &mut now);
+        r.expect("the walk is done");
+        assert!(moved, "body {n} moved");
+    }
+}
+
 /// A body the log had seated in a seat that is gone at the restart stands at a point it may stand on, named
 /// `resume-stood` with an entry on it, is logged as the log had it (its next row heals the log), and its next walk is
 /// done.
