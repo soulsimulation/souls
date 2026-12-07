@@ -238,7 +238,8 @@ export function personReply(final, { name, ruleAdded = false }) {
   if (name && /\bname\b/i.test(f) && /\?/.test(f) && !/approve/i.test(f)) return { text: `Call it ${name}.`, why: 'asked-name' };
   const rule = RULE_RE.exec(f)?.[0];
   if (!ruleAdded && rule) return { text: 'I added that rule. Go ahead.', why: 'asked-permission', addRule: true, rule };
-  if (/\b(what|which)\b[^?]*\?/i.test(f) && /\b(build|make|place|like)\b/i.test(f)) return { text: 'Anything you like.', why: 'asked-what' };
+  // the World path's creator (no Soul name) leaves what to build to the agent
+  if (!name && /\b(what|which)\b[^?]*\?/i.test(f) && /\b(build|make|place|like)\b/i.test(f)) return { text: 'Anything you like.', why: 'asked-what' };
   return { text: 'Yes, go ahead.', why: 'asked-yes' };
 }
 

@@ -5,7 +5,7 @@
 // - `pair --wait` (#6416): the agent's command waits for the click and the card comes while it still runs. The person
 //   approves it and types nothing; the code reaches the agent when the command ends.
 // From the paste on the person watches the page for an approval card and clicks Approve once it shows the Soul's name
-// (or after `unnamedSec` with none: the card may never show one). Between turns the person answers only the agent's
+// (any name: the agent may have chosen it), or after `unnamedSec` with none (the card may never show one). Between turns the person answers only the agent's
 // own questions (`personReply`). Nothing here knows a browser: `cardOnPage` and `approve` are the page's.
 import { pairingIn, personReply, waitsForPerson } from './agent.mjs';
 
@@ -30,7 +30,7 @@ export async function pairToApproval({ prompt, turn, cardOnPage, approve, told =
     const c = await cardOnPage();
     if (!c) return false;
     out.cardAt ??= now(); out.card = c;
-    const named = !name || (c.name ?? '').toLowerCase().includes(name.toLowerCase());
+    const named = !name || !/^(…|\.\.\.|unnamed|your soul|your agent is asking)?$/i.test((c.name ?? '').trim());
     unnamedSince ??= now();
     if (!named && now() - unnamedSince < unnamedSec * 1000) return false;
     out.approvedBy = await approve(c);

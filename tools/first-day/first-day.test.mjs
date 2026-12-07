@@ -276,10 +276,12 @@ test('the person answers the agent\'s own question, then approves the card that 
   const turn = player(turns, page), said = [];
   const p = await pairToApproval({ prompt: 'paste', name: 'Juniper', pollMs: 5, unnamedSec: 0.05, sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)),
     turn: (t) => { said.push(t); return turn(); }, told: async (t) => { said.push(t); return {}; },
-    cardOnPage: async () => (page.asked ? { code: 'C', name: 'Unnamed', button: '#a' } : null), approve: async () => { page.approved = true; return 'the card on the page'; } });
+    cardOnPage: async () => (page.asked ? { code: 'C', name: '…', button: '#a' } : null), approve: async () => { page.approved = true; return 'the card on the page'; } });
   assert.deepEqual(said, ['paste', 'Call it Juniper.', 'I approved it.']);
   assert.equal(p.typed.length, 2);
-  assert.equal(p.unnamed, 'Unnamed', 'a card that never names the Soul is approved after a wait, and noted');
+  assert.equal(p.unnamed, '…', 'a card that never names the Soul is approved after a wait, and noted');
+  assert.equal(personReply('What would you like me to build first?', { name: 'Juniper' }).text, 'Yes, go ahead.', 'the Soul path answers yes');
+  assert.equal(personReply('What would you like me to build first?', { name: null }).text, 'Anything you like.');
 });
 
 test('A2: a run leaves the tester\'s own ~/souls untouched, and the agent\'s first command finds no client', async () => {
