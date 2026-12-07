@@ -522,6 +522,9 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
     for (const k of ['test', 'newer', 'previous']) if (sets[k] && !existsSync(join(sets[k], 'soul-client.json'))) throw new Error(`${sets[k]} is not a served set (no soul-client.json)`);
     const versionOf = (dir) => JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8')).version;
     log(`served sets: ${Object.entries(sets).filter(([, d]) => d).map(([k, d]) => `${k} ${versionOf(d)}`).join(', ')}`);
+    // the battery makes more Souls for its one test person than an account may hold (20, directoryd's `too-many`); no
+    // row is about that cap, so the local stacks' directories allow more (#6566: the full run hit it at N1)
+    process.env.DIRECTORYD_SOULS_PER_ACCOUNT ??= '200';
     const starting = [startStack({ repo, template, dir: join(out, 'stack'), log }), ...(second ? [startStack({ repo, template, dir: join(out, 'stack-2'), log })] : [])];
     for (const s of starting) s.then((x) => stops.push(x.stop), () => {});
     // a run stopped while its stacks start still stops them: a stack can be stopped only once it is ready
