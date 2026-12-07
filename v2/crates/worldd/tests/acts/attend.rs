@@ -18,8 +18,9 @@ const CARD_GAME: &str = "eden:card_game";
 const POOL: &str = "eden:pool_table";
 const PETANQUE: &str = "eden:petanque_piste";
 const DANCE_FLOOR: &str = "eden:dance_floor";
+const PIANO: &str = "eden:piano";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 9] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -28,6 +29,7 @@ const KINDS: [&str; 8] = [
     POOL,
     PETANQUE,
     DANCE_FLOOR,
+    PIANO,
 ];
 
 /// Eden's dance floor 10 m south of the first walker, away from the benches, the tables and the lectures: its
@@ -38,6 +40,17 @@ fn dance_floor() -> Id {
 fn dance_floor_at() -> Vec3 {
     Vec3::new(at1().x, 0, at1().z - 10_000_000)
 }
+
+/// #6608: Eden's piano 5 m east and 5 m south of the first walker, away from the rest: its `play` sits a Soul on its
+/// own `bench` (slot 1, 475 mm up, 650 mm behind it, stood 450 mm further back), links it `player` and sets `music`.
+fn piano() -> Id {
+    id(51)
+}
+fn piano_at() -> Vec3 {
+    Vec3::new(at1().x + 5_000_000, 0, at1().z - 5_000_000)
+}
+/// The piano's `music` field (its entry's state).
+const MUSIC: u64 = 28;
 
 /// #5774 review: a pool table 4 m south of the second walker, its `side` nearest it, and a pétanque piste whose
 /// circle (one slot of six places) is 4.5 m north-west of the first walker.
@@ -136,6 +149,7 @@ fn pinned(kind: &str) -> String {
         POOL => 0x45,
         PETANQUE => 0x46,
         DANCE_FLOOR => 0x47,
+        PIANO => 0x48,
         _ => 0x42,
     };
     full(kind, n)
@@ -150,6 +164,7 @@ fn entry(kind: &str) -> Json {
         POOL => include_str!("../../../../../content/kinds/play/pool_table.json"),
         PETANQUE => include_str!("../../../../../content/kinds/play/petanque_piste.json"),
         DANCE_FLOOR => include_str!("../../../../../content/kinds/together/dance_floor.json"),
+        PIANO => include_str!("../../../../../content/kinds/rest/piano.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -200,6 +215,7 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             dance_floor_at(),
             BTreeMap::new(),
         ),
+        (piano(), PIANO, piano_at(), BTreeMap::new()),
     ]
 }
 
@@ -328,6 +344,23 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         thing: tent(),
         place,
         point: Vec3::new(at.x, 465_000, at.z - 300_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+    })?;
+    // #6608: the piano's `bench`, slot 1, a seat as a bench's.
+    let place = replica::moves::Place::from_value(
+        &decode(&replica::effects::fixture_bytes(
+            "{1: 1, 2: 475, 3: [0, 450]}",
+        )?)
+        .unwrap()
+        .value,
+    )?;
+    let at = piano_at();
+    b.add_place(sim::slots::PlaceAt {
+        thing: piano(),
+        place,
+        point: Vec3::new(at.x, 475_000, at.z + 650_000),
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
@@ -1756,5 +1789,93 @@ fn dance_a_dancer_who_goes_to_play_pool_leaves_the_dance() {
     assert!(off.is_some() && off == unlinked, "in the same tick");
     let still = ran(&world, t + 20).still;
     assert!(still, "the world reads still");
+    world.stop();
+}
+
+/// The piano's `music` as `r` has it: its value's name, or `silent` (the entry's default) when never set.
+fn music(r: &Replica) -> String {
+    let n = r.tree().node(r.tree().handle(piano()).unwrap()).unwrap();
+    match n.fields().get(&MUSIC) {
+        Some(Value::Text(v)) => v.as_str().to_owned(),
+        None => "eden:silent".to_owned(),
+        Some(v) => format!("{v:?}"),
+    }
+}
+
+/// #6608: a played thing falls silent when its player leaves it by another act than its own `stop`. A Soul plays the
+/// piano (seated on its bench, linked `player`, `music` calm), then rises by the body's own rise: off the bench, its
+/// link and the music end in the tick it leaves, so the second Soul's `play` (which needs `music` silent and no
+/// player) is accepted and the piano plays again under it.
+#[test]
+fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_plays_it() {
+    let (world, store, initial, _) = hall_world(
+        "piano",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        false,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(w1(), 1, "eden:play", Some(piano()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, 600, Some((1, play)));
+    let r = replay(&initial, &store);
+    println!(
+        "#6608 play {done:?} by tick {t}, seated {seated:?}, players {}, music {}",
+        linked(&r, piano(), "player"),
+        music(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    assert_eq!(seated, vec![(w1(), piano())]);
+    assert_eq!(linked(&r, piano(), "player"), 1);
+    assert_eq!(music(&r), "eden:calm");
+
+    let rise = intent_bytes(w1(), 2, "eden:rise", None, BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
+    let r = replay(&initial, &store);
+    println!(
+        "#6608 rise {done:?} by tick {t}, seated {seated:?}, players {}, music {}",
+        linked(&r, piano(), "player"),
+        music(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "risen: {done:?}");
+    assert!(seated.is_empty(), "off the bench: {seated:?}");
+    assert_eq!(linked(&r, piano(), "player"), 0, "no longer its player");
+    assert_eq!(music(&r), "eden:silent", "fallen silent");
+    let (off, unlinked) = left_when(&initial, &store, w1(), piano(), "player");
+    let mut silent = None;
+    let mut s = initial.frozen();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if p.effects.is_empty() {
+            continue;
+        }
+        let was = music(&s);
+        s.apply(&p).expect("the log replays");
+        if silent.is_none() && was == "eden:calm" && music(&s) == "eden:silent" {
+            silent = p.effects.iter().map(|e| e.envelope.at).max();
+        }
+    }
+    println!("#6608 off the bench at {off:?}, unlinked at {unlinked:?}, silent at {silent:?}");
+    assert!(
+        off.is_some() && off == unlinked && unlinked == silent,
+        "in the same tick"
+    );
+
+    let play = intent_bytes(w2(), 1, "eden:play", Some(piano()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 600, Some((t + 1, play)));
+    let r = replay(&initial, &store);
+    println!(
+        "#6608 the next Soul's play {done:?} by tick {t}, seated {seated:?}, players {}, music {}",
+        linked(&r, piano(), "player"),
+        music(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "the next Soul plays: {done:?}");
+    assert_eq!(seated, vec![(w2(), piano())]);
+    assert_eq!(linked(&r, piano(), "player"), 1, "one player, one link");
+    assert_eq!(music(&r), "eden:calm");
     world.stop();
 }
