@@ -37,7 +37,7 @@ import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCa
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
-import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, targetsOf } from './script.mjs';
+import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
 import { seenWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
@@ -137,13 +137,32 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     s.checks = [{ check: 'approved-on-page', ok: !!p.approvedBy, detail: p.approvedBy ? `the card came ${path.tCard} s after the paste` : 'no creator card came on the page', severity: 'major' },
       { check: 'connected', ok: path.tConnected != null, detail: path.tConnected != null ? `connected ${path.tConnected} s after the paste` : 'God mode never said connected', severity: 'major' }];
     steps.push(s);
-    // W3 the first thing the agent placed, seen in the page's state
+    // W3 the first build. Connected, the agent asks what to build first (it changes nothing unasked, creator.md); the
+    // person answers in its chat, as God mode says they can, and the walk watches the page for the first new thing
+    // (#6679: the walk never answered, so nothing was placed)
     s = def('W3');
-    s.seconds = path.tPlaced ?? `>${PLACED_WAIT_SEC}`;
+    let built = until;
+    if (path.tPlaced == null && path.tConnected != null) {
+      const asked = Date.now();
+      path.tAsked = Math.round((asked - paste) / 100) / 10;
+      typed.push({ text: WORLD_FIRST_BUILD, why: 'the first build' });
+      let answered = false;
+      const running = agent.turn('W3', WORLD_FIRST_BUILD, { maxSec: PLACED_WAIT_SEC }).finally(() => { answered = true; });
+      // after the agent's reply, the page is given a few seconds to show what it placed
+      for (let after = null; Date.now() - asked < PLACED_WAIT_SEC * 1000 && (after == null || Date.now() - after < 10_000); await sleep(500)) {
+        if ((await thingIds(wp)).some((id) => !before.has(id))) { path.tPlaced = Math.round((Date.now() - paste) / 100) / 10; break; }
+        if (answered && after == null) after = Date.now();
+      }
+      built = Date.now();
+      await running;
+    }
+    path.tBuilt = path.tPlaced != null && path.tAsked != null ? Math.round((path.tPlaced - path.tAsked) * 10) / 10 : null;
+    s.seconds = path.tBuilt ?? path.tPlaced ?? `>${PLACED_WAIT_SEC}`;
     s.shots = [await capture(wp, 'W3', 'after')];
-    s.checks = [{ check: 'placed', ok: path.tPlaced != null, detail: path.tPlaced != null ? `a new thing ${path.tPlaced} s after the paste` : `nothing new in ${PLACED_WAIT_SEC} s`, severity: 'major' }];
+    s.checks = [{ check: 'placed', ok: path.tPlaced != null, detail: path.tPlaced == null ? (path.tConnected == null ? 'the agent never connected, so it was asked for nothing' : `nothing new in ${PLACED_WAIT_SEC} s after "${WORLD_FIRST_BUILD}"`)
+      : path.tBuilt != null ? `a new thing ${path.tBuilt} s after "${WORLD_FIRST_BUILD}" (${path.tPlaced} s after the paste)` : `a new thing ${path.tPlaced} s after the paste, unasked`, severity: 'major' }];
     steps.push(s);
-    Object.assign(path, await counts(agent, { pageClicks: clicks, typed, until }));
+    Object.assign(path, await counts(agent, { pageClicks: clicks, typed, until: built }));
   } finally {
     rep.videos.push(await wp.video()?.path());
     await wp.close().catch(() => {});
