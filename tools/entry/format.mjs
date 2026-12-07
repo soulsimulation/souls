@@ -268,7 +268,7 @@ function arrange(s, points, p, err) {
   const f = a.facing;
   if (f === undefined) return;
   if (f === 'partner' && a.shape !== 'pairs') err(`${p}.facing`, 'partner is for pairs: the two of a pair face each other');
-  else if (!(ARRANGE_FACINGS.includes(f) || (typeof f === 'string' && points[f] !== undefined))) err(`${p}.facing`, `one of ${ARRANGE_FACINGS.join(', ')}, or a point of this entry each place faces`);
+  else if (!(ARRANGE_FACINGS.includes(f) || (typeof f === 'string' && Object.hasOwn(points, f)))) err(`${p}.facing`, `one of ${ARRANGE_FACINGS.join(', ')}, or a point of this entry each place faces`);
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.

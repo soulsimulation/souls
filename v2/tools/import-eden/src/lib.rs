@@ -2719,21 +2719,14 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                         yaw,
                     },
                 );
-                // The first place is the slot's own point (a seat's place 0): the slot and its stand point move to it
-                // when the shape begins beside it (a row of an even count), and the others are offsets from it.
-                let first = all.first().map_or(Vec3::ZERO, |p| p.0);
-                let moved = |p: Vec3| Vec3::new(p.x + first.x, p.y, p.z + first.z);
-                let more = all
-                    .iter()
-                    .skip(1)
-                    .map(|(o, _)| Vec3::new(o.x - first.x, 0, o.z - first.z))
-                    .collect();
+                // The first place is the slot's own point (a seat's place 0); the others are offsets from it.
+                let more = all.iter().skip(1).map(|(o, _)| *o).collect();
                 let facings = if all.len() > 1 {
                     all.iter().map(|p| p.1).collect()
                 } else {
                     Vec::new()
                 };
-                Some((n, lie, moved(at), moved(stand), board, more, facings))
+                Some((n, lie, at, stand, board, more, facings))
             })
             .collect();
         if !found.is_empty() {

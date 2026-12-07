@@ -101,3 +101,9 @@ test('#6479: a body slot of several places names its arrangement; one the format
   const extra = copy(floor); extra.slots.in_the_audience.arrange.per_row = 8;
   refused(extra, 'slots.in_the_audience.arrange.per_row');
 });
+
+test('#6479: a facing names a point of the entry itself, never an inherited name', () => {
+  const floor = load('content/kinds/hall/audience_floor.json');
+  const inherited = copy(floor); inherited.slots.in_the_audience.arrange.facing = 'constructor';
+  refused(inherited, 'slots.in_the_audience.arrange.facing', 'point');
+});

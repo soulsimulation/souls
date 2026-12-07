@@ -4,11 +4,12 @@ use super::*;
 
 const R: i64 = 280_000;
 
-/// The audience floor's: 6.4 m by 5 m, the slot's point at the front row's middle, 0.5 m inside its front edge.
+/// The audience floor's: 6.4 m by 5 m, the slot's point half a pitch off the middle of the front row of eight, 0.5 m
+/// inside its front edge.
 fn audience() -> Space {
     Space {
         size: [6_400_000, 5_000_000],
-        at: Vec3::new(0, 0, -2_000_000),
+        at: Vec3::new(-400_000, 0, -2_000_000),
         yaw: 180_000,
     }
 }
@@ -55,15 +56,24 @@ fn rows_fill_the_front_row_from_its_middle() {
     let row_of = |o: &Vec3| (o.z.abs() + 500_000) / 1_000_000;
     // Two bodies: side by side in the front row, 800 mm apart.
     let (a, b) = (all[0].0, all[1].0);
+    assert_eq!(a, Vec3::ZERO, "the first place is the slot's point");
+    assert_eq!(
+        audience().at.x * 2 + a.x + b.x,
+        0,
+        "the two either side of the floor's middle"
+    );
     assert_eq!((row_of(&a), row_of(&b)), (0, 0));
     assert_eq!((a.x - b.x).abs(), 800_000, "{a:?} {b:?}");
     assert!(a.z.abs() < 10 && b.z.abs() < 10, "on the front row's line");
     // Twenty: two rows of eight and half the third, each of them filled from its middle.
     let rows: Vec<i64> = all[..20].iter().map(|(o, _)| row_of(o)).collect();
     assert_eq!(rows, [[0; 8].as_slice(), &[1; 8], &[2; 4]].concat());
-    let third: Vec<i64> = all[16..20].iter().map(|(o, _)| o.x.abs()).collect();
+    let third: Vec<i64> = all[16..20]
+        .iter()
+        .map(|(o, _)| (audience().at.x + o.x).abs())
+        .collect();
     assert!(
-        third.iter().all(|x| *x < 1_300_000),
+        third.iter().all(|x| *x <= 1_200_010),
         "the third row's middle four: {third:?}"
     );
     // Every one faces the stage within 5 degrees (to the millidegree, in fact).
@@ -149,8 +159,8 @@ fn pairs_face_each_other() {
             "face to face"
         );
     }
-    // Pair by pair from the middle: four fit across, so the first pair is beside the middle.
-    assert_eq!(all[0].0.x.abs(), 450_000);
+    // Pair by pair from the slot's point, which is the first place, then outward.
+    assert_eq!(all[0].0, Vec3::ZERO);
     check_room(&all, space);
 }
 

@@ -8,14 +8,14 @@
   },
   "points": {
     "stage": { "role": "stand", "at_mm": [0, 0, -3800], "yaw_mdeg": 0 },
-    "front_of_the_audience": { "role": "stand", "at_mm": [0, 0, -1500], "yaw_mdeg": 180000 }
+    "front_of_the_audience": { "role": "stand", "at_mm": [-400, 0, -1500], "yaw_mdeg": 180000 }
   },
   "slots": {
     "on_the_stage": { "admits": "body", "most": 1, "at_mm": [0, 0, -3800], "stand": "stage" },
     "in_the_audience": {
       "admits": "body",
       "most": 40,
-      "at_mm": [0, 0, -1500],
+      "at_mm": [-400, 0, -1500],
       "yaw_mdeg": 180000,
       "arrange": { "shape": "rows", "apart_mm": 800, "row_mm": 1000, "facing": "stage" },
       "stand": "front_of_the_audience"

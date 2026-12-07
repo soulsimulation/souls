@@ -130,7 +130,26 @@ fn a2_the_audience_stands_in_rows_facing_the_stage() {
                 .map(|o| Vec3::new(audience.at.x + o.x, 0, audience.at.z + o.z)),
         )
         .collect();
-    // The stand point moved with the slot's point: its walk ends where it stands.
+    // The first place is the slot's point as the thing's slot row (field 13) gives it to the world and the page, so a
+    // body held at place k is at that row's point and the offset `more[k - 1]`, where these tests put it.
+    let row = match replica::kinds::defined::slots_of(&entry("hall/audience_floor.json")) {
+        Some(replica::encode::Value::Array(rows)) => rows[1].clone(),
+        v => panic!("the slot rows: {v:?}"),
+    };
+    let mm = |v: &replica::encode::Value| match v {
+        replica::encode::Value::Uint(u) => *u as i64 * 1000,
+        replica::encode::Value::Nint(n) => -(*n as i64 + 1) * 1000,
+        v => panic!("{v:?}"),
+    };
+    let replica::encode::Value::Array(row) = row else {
+        panic!()
+    };
+    assert_eq!(
+        [mm(&row[1]), mm(&row[3])],
+        [audience.at.x, audience.at.z],
+        "the slot row's point"
+    );
+    // The stand point is the slot's point: a walk ends where the body stands.
     assert_eq!(
         [
             audience.stand.x - audience.at.x,
@@ -149,7 +168,7 @@ fn a2_the_audience_stands_in_rows_facing_the_stage() {
     // Two: the front row, side by side, 800 mm apart, either side of its middle.
     assert_eq!((row(&at[0]), row(&at[1])), (0, 0));
     assert_eq!((at[0].x - at[1].x).abs(), 800_000);
-    assert_eq!(at[0].x + at[1].x, 0, "about the middle");
+    assert_eq!(at[0].x + at[1].x, 0, "either side of the floor's middle");
     // Twenty: rows of eight, then the third's middle four.
     let rows: Vec<i64> = at[..20].iter().map(row).collect();
     assert_eq!(rows, [[0; 8].as_slice(), &[1; 8], &[2; 4]].concat());

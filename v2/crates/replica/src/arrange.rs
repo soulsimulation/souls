@@ -4,13 +4,17 @@
 //! `{"shape": "grid" | "rows" | "line" | "pairs", "apart_mm": n, "row_mm": n, "facing": "front" | "centre" | "partner"
 //! | "<a point of the entry>"}`. Absent, it is today's `grid`. [`places`] is the one place every slot's places are worked
 //! out: a pure function of the arrangement, the count, the space the places must fit in and the slot's point and
-//! facing, integers only. Its order is the fill order: the first places are the ones the first bodies take.
+//! facing, integers only. Its order is the fill order, and the first place is the slot's point (a seat's place 0). The
+//! world hands a body that sits into the lowest free place, but one handed in standing into the free place nearest it
+//! (`sim::slots`, #5883), so standing bodies follow this order only when they come from the front.
 //!
 //! - `grid`: the points of a triangular grid around the slot's point, ring by ring outward (E16, #5883).
-//! - `rows`: rows across the way the places face, the one nearest the facing point first (the slot's point is its
-//!   middle), each filled from its middle outward, each further back by `row_mm`: an audience facing a stage.
+//! - `rows`: rows across the way the places face, the one nearest the facing point first (its first place the slot's
+//!   point), each filled from the slot's point's column, then from its middle outward, each further back by `row_mm`:
+//!   an audience facing a stage. A row of an even count has its middle half a pitch from that column, so an entry
+//!   that wants one centred puts its slot's point half a pitch off its space's middle.
 //! - `line`: one behind another from the slot's point, its head: a queue at a counter.
-//! - `pairs`: two lines `row_mm` apart, filled two by two from the middle outward, the two of a pair face to face.
+//! - `pairs`: two lines `row_mm` apart, filled two by two as a row is, the two of a pair face to face.
 //!
 //! A place's facing is a yaw in millidegrees in the same axes and sense as a slot's own `yaw_mdeg` (its +z turned by
 //! it). `front` faces every place the slot's way; `centre` toward the middle of the space; `partner` toward the other
@@ -169,9 +173,9 @@ pub fn place(a: &Arrange, k: u64, most: u64, space: Space) -> Option<(Vec3, i64)
 }
 
 /// The places of a slot that holds `most` bodies in `space`, in fill order: each one's offset from the slot's point in
-/// the space's frame, µm (its height 0), and its facing, millidegrees. At most `most`; fewer when fewer fit. A grid's
-/// first place is the slot's point; a row's, a line's or a pair's first is where its shape begins (a row of an even
-/// count has no place at its middle).
+/// the space's frame, µm (its height 0), and its facing, millidegrees. At most `most`; fewer when fewer fit. The first
+/// place is always the slot's point (offset 0), as a seat's place 0 is; none when it does not fit (but for a grid's,
+/// which is today's).
 pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
     let r = Size::Standard.radius_mm() * 1000;
     let pitch = a.apart.map_or(2 * r, |p| p.max(2 * r));
@@ -279,19 +283,25 @@ fn grid(most: u64, pitch: i64, fits: &dyn Fn(Vec3) -> bool) -> Vec<Vec3> {
         .collect()
 }
 
-/// The most places `pitch` apart, centred on the line's middle, that all `fit` (the first and the last do: the space
-/// is a box), as their distances along it in fill order: the middle first, then outward, the far side (+) before the
-/// near. `None` when not one fits.
+/// The places of one row `pitch` apart, as their distances along it from the slot's point's column, in fill order: that
+/// column first (so a row's first place is on the line through the slot's point, and the first row's is the slot's point,
+/// a seat's place 0), then the others from the row's middle outward, the far side (+) first on a tie. A row is as long
+/// as its places `fit` on both sides of that column (the space is a box, so they are one run); `None` when that column
+/// does not fit.
 fn across_fit(pitch: i64, fit: &dyn Fn(i64) -> Option<Vec3>) -> Option<Vec<i64>> {
-    // A box no wider than this many places, so the count is bounded.
+    // A box no wider than this many places either side, so the count is bounded.
     const MOST: i64 = 1_000;
-    let at = |n: i64, i: i64| (2 * i - (n - 1)) * pitch / 2;
-    let n = (1..=MOST)
-        .take_while(|&n| fit(at(n, 0)).is_some() && fit(at(n, n - 1)).is_some())
-        .last()?;
-    let mut out: Vec<i64> = (0..n).map(|i| at(n, i)).collect();
-    out.sort_by_key(|&u| (u.abs(), -u));
-    Some(out)
+    fit(0)?;
+    let reach = |side: i64| {
+        (1..=MOST)
+            .take_while(|k| fit(side * k * pitch).is_some())
+            .last()
+            .unwrap_or(0)
+    };
+    let (lo, hi) = (-reach(-1), reach(1));
+    let mut out: Vec<i64> = (lo..=hi).collect();
+    out.sort_by_key(|&k| (k != 0, (2 * k - (lo + hi)).abs(), -k));
+    Some(out.into_iter().map(|k| k * pitch).collect())
 }
 
 /// The yaw, millidegrees in `[0, 360000)`, that turns +z toward `(dx, dz)` (a slot's sense: its +z turned by its yaw),

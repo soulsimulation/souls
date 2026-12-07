@@ -586,21 +586,25 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
 ### A slot's arrangement (`arrange`, #6479)
 
 A body slot of several places says how its bodies stand. `shape` is one of `grid` (the default, and every slot with no
-`arrange`: a triangular grid round its point, ring by ring), `rows` (rows across the way the places face; the slot's
-point is the front row's middle; each row is filled from its middle outward, as many as its space holds, and each next
-row is `row_mm` further back), `line` (one behind another from the slot's point, its head) and `pairs` (two lines
-`row_mm` apart, filled two by two from the middle outward, the two of a pair face to face). `apart_mm` spaces places
+`arrange`: a triangular grid round its point, ring by ring), `rows` (rows across the way the places face, as many in each as its space holds; the slot's
+point is the front row's first place, each row is filled from the slot point's column, then from its middle outward,
+and each next row is `row_mm` further back; a row of eight is centred when the slot's point is half a pitch off the
+space's middle), `line` (one behind another from the slot's point, its head) and `pairs` (two lines
+`row_mm` apart, filled two by two as a row is, the two of a pair face to face). `apart_mm` spaces places
 along a row or line (else the slot's own `apart_mm`, else a body's clearance diameter); `row_mm` spaces rows and the
 two of a pair (else `apart_mm`); neither is ever under 560 mm. `facing` is `front` (the default but for pairs: each
 faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's space), `partner` (pairs only, their
 default) or the name of one of the entry's points: rows and lines are laid across the way to it, and each place faces
-it. The places' order is the fill order: 2 bodies in a 40-place audience stand together in its front row. Every place
+it. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the
+fill order: a body seated into the slot takes the lowest free place, so 2 stand together in a 40-place audience's front
+row; a body handed in standing takes the free place nearest it (#5883), which is the fill order only when bodies come
+from the front. Each place's facing is published on the import's body slots (`BodySlot::facings`); the world does not
+yet turn a body to it (a body in a slot faces the slot's way). Every place
 keeps its clearance inside the slot's space (`fits_mm`, else the thing's footprint), as a grid's do. The places come
 from one function, `replica::arrange::places`, which also gives each place's facing (millidegrees, a slot yaw's
 sense). Example: `content/kinds/hall/audience_floor.json`, 40 standing places in rows of eight facing its `stage`.
 A running world's entry whose slot is arranged otherwise is refused by `worldd entries` (`entries.slot-narrowed`).
 
-## A form
 ## A form
 
 ```json
