@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkMarks, EVENT_MARKS, HOPS, MARKS, nodeKey, partMoves, splitOf, summarise, table, unpack } from './intent.mjs';
+import { cbor, checkMarks, EVENT_MARKS, HOPS, MARKS, nodeKey, partMoves, readPointer, splitOf, summarise, table, unpack } from './intent.mjs';
 
 const marks = (o = 0) => ({ t0: 1000 + o, line: 2100 + o, act: 2500 + o, send: 2560 + o, accepted: 2620 + o, part: 2900 + o, pixel: 4300 + o });
 const event = (o = 0, wait = 0) => ({ marks: { t0: 9000 + o, line: 9400 + o + wait, turn: 9420 + o + wait } });
@@ -52,4 +52,11 @@ test('a part moves a body by its own motion sample, read through the LZ and CBOR
   assert.equal(partMoves(partOf(t6(entry(3, 7))), 'ab-3'), true);
   assert.equal(partMoves(partOf(t6(entry(3, 4))), 'ab-3'), false); // a field set is not a move
   assert.equal(partMoves(partOf(t6(entry(4, 7))), 'ab-3'), false); // another node's sample
+});
+
+test('the pointer is read by the local reader: newest, anchor and generation', () => {
+  // {1: 7, 5: 1000, 6: 2000, 8: h'0aff'}
+  const p = readPointer(Buffer.from([0xa4, 0x01, 0x07, 0x05, 0x19, 0x03, 0xe8, 0x06, 0x19, 0x07, 0xd0, 0x08, 0x42, 0x0a, 0xff]));
+  assert.deepEqual([p.newest, p.anchorWorld, p.anchorWallMs, p.generation], [7, 1000, 2000, '0aff']);
+  assert.deepEqual([cbor(Buffer.from([0xf5])), cbor(Buffer.from([0x20]))], [true, -1]);
 });
