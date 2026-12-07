@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // A local stand-in for the front door (Engine v2 O19, #2830). A scratch host under .local/: Caddy in today's layout
-// (a Caddyfile importing sites/*.caddy and cdn-trust.snippet, today's soul-game.caddy and sim-eden-art.caddy) on
-// loopback, in front of a real launcher (fake minds, a synthetic Clerk issuer, production's satellite and primary
-// settings, an alias and the /worlds prefix from reslug), a directory answering W3's GET /v1/worlds, the viewers' origin
-// and the new page's built files. Then, from outside with front-check.mjs: before the switch (must fail), the README's
-// SWITCH script, every point, the poster and the new system's parts (stream, gateway, pairing) with the launcher stopped, the README's
-// BACK script, and again (must fail).
+// (a Caddyfile importing sites/*.caddy and cdn-trust.snippet, today's soul-game.caddy) on loopback, in front of a real
+// launcher (fake minds, a synthetic Clerk issuer, soul.game as the sign-in home as on production since #4972, an alias
+// and the /worlds prefix from reslug), a directory answering W3's GET /v1/worlds, the viewers' origin and the new
+// page's built files. sim.eden.art has no stand-in: the CDN redirects it before the machine sees it. Then, from outside
+// with front-check.mjs: before the switch (must fail), the README's SWITCH script, every point, the poster and the new
+// system's parts (stream, gateway, pairing) with the launcher stopped, the README's BACK script, and again (must fail).
 // Production's names, paths and ports are swapped for the scratch host's; the scripts run as written otherwise, with a
 // systemctl that reloads the scratch Caddy and runs the unit's ExecStart.
 //   BRAIN_MODE=fake node v2/tools/ops/proxy/standin.mjs --web <the install's page folder> --today-web <apps/web build> [--keep]
@@ -32,21 +32,21 @@ const web = resolve(opt('--web', join(repo, 'v2/web/dist'))), todayWeb = resolve
 mkdirSync(join(repo, '.local'), { recursive: true });
 const dir = mkdtempSync(join(repo, '.local', 'front-door-'));
 const P0 = await testPort(17);
-const port = { launcher: P0 + 9, directory: P0 + 10, origin: P0 + 11, admin: P0 + 12, public: P0 + 13, primary: P0 + 14, old: P0 + 15, agents: P0 + 16 };
+const port = { launcher: P0 + 9, directory: P0 + 10, origin: P0 + 11, admin: P0 + 12, public: P0 + 13, old: P0 + 15, agents: P0 + 16 };
 const at = (p) => `http://127.0.0.1:${p}`;
-const PUBLIC = 'https://soul.game', PRIMARY = 'https://sim.eden.art', OLD = 'https://souls.game';
+const PUBLIC = 'https://soul.game', OLD = 'https://souls.game';
 const stops = [];
 const log = (s) => console.log(`standin: ${s}`);
 
-// today's launcher, as production runs it: the public origin, the satellite and the primary's sign-in bridge
+// today's launcher, as production runs it: the public origin is the sign-in home, with no satellite and no bridge
 const keys = await clerkKeys(PUBLIC);
 writeFileSync(join(dir, 'jwks.json'), JSON.stringify({ keys: [keys.jwk] }));
 const envFile = join(dir, 'clerk.env'), templatesDir = join(dir, 'templates'), dataDir = join(dir, 'data');
 mkdirSync(templatesDir);
-writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${PUBLIC},${PRIMARY}`,
+writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${PUBLIC}`,
   `SIM_TEST_JWKS_FILE=${join(dir, 'jwks.json')}`, `NODE_OPTIONS=--import=${join(repo, 'tools/lib/clerk-jwks-preload.mjs')}`, 'BRAIN_MODE=fake', ''].join('\n'));
 const launcherCfg = { port: port.launcher, range: [P0, P0 + 8], dataDir, templatesDir, webDir: todayWeb, authEnvFile: envFile, publicOrigin: PUBLIC,
-  clerkSatellite: 'soul.game', clerkSignInUrl: `${PRIMARY}/sign-in`, eager: 0, log: () => {} };
+  eager: 0, log: () => {} };
 let L = await openLauncher(launcherCfg);
 const slugs = [];
 for (const name of ['Eden 2026', 'Mars College 2027', 'Rehearsal (scratch)']) {
@@ -91,7 +91,6 @@ const src = join(release, 'v2/tools/ops/proxy');
 for (const d of [join(etc, 'caddy/sites'), join(etc, 'sim-worlds'), join(etc, 'systemd/system'), src, shims, routes]) mkdirSync(d, { recursive: true });
 const names = (text) => text
   .replace(/^https:\/\/soul\.game \{/m, `http://127.0.0.1:${port.public} {`)
-  .replace(/^https:\/\/sim\.eden\.art \{/m, `http://127.0.0.1:${port.primary} {`)
   .replace(/^https:\/\/souls\.game \{/m, `http://127.0.0.1:${port.old} {`)
   .replaceAll('localhost:7310', `localhost:${port.directory}`).replaceAll('localhost:7320', `localhost:${port.origin}`).replaceAll('localhost:7330', `localhost:${port.agents}`)
   .replaceAll('/usr/local/lib/souls/web', web).replaceAll('/var/lib/souls/models', join(dir, 'models')).replaceAll('/var/lib/souls-routes', routes).replaceAll('/usr/bin/node', process.execPath)
@@ -107,7 +106,7 @@ writeFileSync(join(release, 'v2/tools/ops/is-main.mjs'), readFileSync(join(here,
 writeFileSync(join(etc, 'sim-worlds/production.conf'), `SIM_WORLDS_ARGS="--port ${port.launcher} --data /nowhere"\n`);
 writeFileSync(join(etc, 'caddy/cdn-trust.snippet'), readFileSync(join(today, 'cdn-trust.snippet')));
 writeFileSync(join(etc, 'caddy/Caddyfile'), `{\n\tadmin localhost:${port.admin}\n\tauto_https off\n\timport cdn-trust.snippet\n}\nimport sites/*.caddy\n`);
-for (const f of ['soul-game.caddy', 'sim-eden-art.caddy']) writeFileSync(join(etc, 'caddy/sites', f), names(readFileSync(join(today, f), 'utf8')).replaceAll('@@PRODUCTION_PORT@@', String(port.launcher)));
+writeFileSync(join(etc, 'caddy/sites/soul-game.caddy'), names(readFileSync(join(today, 'soul-game.caddy'), 'utf8')).replaceAll('@@PRODUCTION_PORT@@', String(port.launcher)));
 // systemctl on the scratch host: a reload is the scratch Caddy's, a start runs the unit's ExecStart, the rest does nothing
 writeFileSync(join(shims, 'systemctl'), `#!/bin/bash\ncase "$*" in\n  "reload caddy") exec caddy reload --config ${join(etc, 'caddy/Caddyfile')} --address localhost:${port.admin} 2>/dev/null ;;\n`
   + `  "start souls-routes.service") eval "$(sed -n 's/^ExecStart=//p' ${join(etc, 'systemd/system/souls-routes.service')})" ;;\n  *) exit 0 ;;\nesac\n`, { mode: 0o755 });
@@ -134,9 +133,9 @@ async function script(name) {
   if (code !== 0) throw Error(`${name} failed`);
 }
 
-const map = { [PUBLIC]: at(port.public), [PRIMARY]: at(port.primary), [OLD]: at(port.old) };
+const map = { [PUBLIC]: at(port.public), [OLD]: at(port.old) };
 const run = async (title, extra, quiet = false) => {
-  const r = await frontCheck({ public: PUBLIC, primary: PRIMARY, old: [OLD], v2: 'eden', today: slugs[1], aliases: [[slugs[0], 'eden']], unlisted: slugs[2], stream: '/s/standin/', map, ...extra });
+  const r = await frontCheck({ public: PUBLIC, old: [OLD], v2: 'eden', today: slugs[1], aliases: [[slugs[0], 'eden']], unlisted: slugs[2], stream: '/s/standin/', map, ...extra });
   console.log(`== ${title}`);
   if (!quiet) for (const s of r.seen) console.log(`  ${s}`);
   for (const p of r.problems) console.log(`  PROBLEM ${p}`);
