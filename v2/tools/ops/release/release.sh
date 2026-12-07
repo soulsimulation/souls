@@ -189,12 +189,13 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
   # The served client (R17): the `soul` release the pin names (K36b #6094, $client/release.json), fetched and checked
   # by its hash, not built from this tree; its files by name, version, length and hash, as soul-client.json gives them.
-  node "$client/pin.mjs" served --out "$out/served" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
+  # Beside them, the pin's copy (release.json) naming this release: /v1/config's window and `world` (#6398).
+  node "$client/pin.mjs" served --out "$out/served" --release "$version" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
   local stamp
   stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
   for t in "$out"/served/*; do
-    [ "${t##*/}" = soul-client.json ] && continue
+    case ${t##*/} in soul-client.json | release.json) continue ;; esac
     served+=("$(printf '{"served":"%s","version":"%s","hash":"%s","bytes":%s}' "${t##*/}" "$stamp" "$(hash "$t")" "$(wc -c < "$t" | tr -d ' ')")")
   done
   rm -rf "$out/served"

@@ -43,13 +43,26 @@ function servedNames(dir) {
   } catch { return new Set(); }
 }
 const servedPath = (dir, path) => path === '/v1/config' || path === '/llms.txt' || (path.startsWith('/') && servedNames(dir).has(path.slice(1)));
+/**
+ * #6398: `/v1/config`'s client part: the set's soul-client.json as `soulClient`, and, when the set carries the pin's copy
+ * (release.json, v2/client/pin.mjs `served`), the world's window (minVersion, supported) laid over it and the world
+ * beside it, `{release, protocol, kit}`. As v2/client/served/serve.mjs `config` gives it; read here as data.
+ */
+function clientConfig(dir) {
+  const soulClient = JSON.parse(readBounded(join(dir, 'soul-client.json'), 64 * 1024));
+  let pin;
+  try { pin = JSON.parse(readBounded(join(dir, 'release.json'), 64 * 1024)); } catch { return { soulClient }; }
+  const window = {
+    ...(typeof pin?.minVersion === 'string' ? { minVersion: pin.minVersion } : {}),
+    ...(Array.isArray(pin?.supported) ? { supported: pin.supported.map((r) => r?.version).filter((v) => typeof v === 'string') } : {}),
+  };
+  const w = pin?.world;
+  return { soulClient: { ...soulClient, ...window }, ...(w && typeof w === 'object' ? { world: { release: w.release ?? null, protocol: w.protocol ?? null, kit: w.kit ?? null } } : {}) };
+}
 function answer(dir, path) {
   if (!servedPath(dir, path)) return null;
   try {
-    if (path === '/v1/config') {
-      const soulClient = JSON.parse(readBounded(join(dir, 'soul-client.json'), 64 * 1024));
-      return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient })) };
-    }
+    if (path === '/v1/config') return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify(clientConfig(dir))) };
     const name = path === '/llms.txt' ? 'instructions.md' : path.slice(1);
     return { status: 200, type: typeOf(name), body: readBounded(join(dir, name), 32 * 1024 * 1024) };
   } catch { return null; }
@@ -606,11 +619,12 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
         return true;
       }
       let a = answer(clientDir, path);
-      // the routed world's page config (launcher.mjs movedConfig, `o.config`) beside the client's `soulClient`, as an old
-      // world's /v1/config gives both: a page that reads the route gets what its inline config says
+      // the routed world's page config (launcher.mjs movedConfig, `o.config`) beside the client's `soulClient` and the
+      // world's `world` (#6398), as an old world's /v1/config gives both: a page that reads the route gets what its
+      // inline config says
       if (a && path === '/v1/config' && o?.config) {
         let page = null; try { page = o.config(); } catch { page = null; }
-        if (page) a = { ...a, body: Buffer.from(JSON.stringify({ ...page, soulClient: JSON.parse(a.body).soulClient })) };
+        if (page) a = { ...a, body: Buffer.from(JSON.stringify({ ...page, ...JSON.parse(a.body) })) };
       }
       if (!a) {
         res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
