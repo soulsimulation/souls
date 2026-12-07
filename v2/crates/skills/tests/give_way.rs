@@ -1,10 +1,11 @@
-//! #6775: two walkers held head-on in a passage narrower than two bodies' room. Neither can go round the other, so the
-//! higher id gives way: it stands and names the lower on its own body (`F_GIVES_WAY`), and the lower passes it one
-//! radius and slack off. Both arrive, and the mark is taken off once the lower is past.
+//! #6775: giving way in a passage too narrow to go round a body, at the walk's own step. A walker held head-on by a
+//! lower id with no way round it stands and names it on its own body (`F_GIVES_WAY`), for a bounded time and once;
+//! and a walker passes a body at rest that names it one radius and slack off, where one that names nobody holds it.
+//! The whole exchange between two walkers is `unstick`'s scene of a stair opening onto a narrow door, with #6185's
+//! guard: without that guard a walker along the passage's side slides past, and is never held.
 //!
 //! The host is a fake: a strip of ground 218 mm wide for a body's centre (a 0.9 m passage), whose mover refuses any
 //! step that would leave it and slides none, so no step closes on a body but one the walk's own guard let through.
-//! The two walk in to where #6775's pair stood on the stair's landing: 292 mm apart, each against its own side.
 
 use std::collections::BTreeMap;
 
@@ -117,120 +118,90 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
     (x * x + z * z).isqrt() as i64
 }
 
+/// The one named passes: a body at rest against one side of the passage names the walker, and the walker, along
+/// the other side 218 mm off, passes it nearer than the walk's whole room and never nearer than one radius and slack.
+/// The same body naming nobody holds the walker: the control.
 #[test]
-fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_passes() {
+fn c6775_the_one_named_passes_one_radius_and_slack_off_and_one_not_named_is_held() {
     let (a, b) = (id(1), id(2));
-    // Each walks in against its own side of the strip, carried the first `IN` ticks to where #6775's pair stood: 292 mm
-    // apart and so inside the other's room (two radii and slack), where the guard lets neither nearer. Each walks to
-    // a point 8 m on along its side, past the other by more than the walk's `CROWDED`, so neither ends as near as the
-    // crowd allows.
-    let start = [
-        (a, Vec3::new(-IN * STEP, 0, HALF)),
-        (b, Vec3::new(195_000 + IN * STEP, 0, -HALF)),
-    ];
-    let goal = BTreeMap::from([
-        (a, Vec3::new(8_000_000, 0, HALF)),
-        (b, Vec3::new(-7_805_000, 0, -HALF)),
-    ]);
-    let mut was: BTreeMap<Id, Was> = start
-        .iter()
-        .map(|&(i, at)| {
+    let to = Vec3::new(8_000_000, 0, HALF);
+    let mut out = Vec::new();
+    for named in [true, false] {
+        let mut was: BTreeMap<Id, Was> = [
+            (a, Vec3::new(-600_000, 0, HALF)),
+            (b, Vec3::new(195_000, 0, -HALF)),
+        ]
+        .into_iter()
+        .map(|(i, at)| {
+            let mut fields = BTreeMap::new();
+            if named && i == b {
+                fields.insert(F_GIVES_WAY, a.to_value());
+            }
             (
                 i,
                 Was {
                     at,
                     velocity: Vec3::ZERO,
-                    fields: BTreeMap::new(),
+                    fields,
                 },
             )
         })
         .collect();
-    let mut runs: BTreeMap<Id, Route> = goal
-        .iter()
-        .map(|(&i, &to)| (i, Route::new(vec![Leg { to, link: None }], SPEED, TICK)))
-        .collect();
-    let mut done: BTreeMap<u64, i64> = BTreeMap::new();
-    let (mut nearest, mut named, mut passed_at) = (i64::MAX, Vec::new(), None);
-    let mut now = 0;
-    for tick in 0..1_200i64 {
-        if runs.is_empty() {
-            break;
-        }
-        let mut next = was.clone();
-        let ids: Vec<Id> = runs.keys().copied().collect();
-        for who in ids {
+        let mut run = Route::new(vec![Leg { to, link: None }], SPEED, TICK);
+        let (mut nearest, mut arrived, mut now) = (i64::MAX, None, 0);
+        for tick in 0..400i64 {
+            let mut next = was.clone();
             let mut host = Strip {
-                body: who,
+                body: a,
                 now,
                 was: &was,
                 input: None,
                 set: Vec::new(),
             };
-            let end = runs.get_mut(&who).expect("a run").step(&mut host);
-            let me = next.get_mut(&who).expect("a body");
-            for (f, to) in host.set {
-                me.fields.insert(f, to);
-            }
+            let end = run.step(&mut host);
+            let me = next.get_mut(&a).expect("a body");
             let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
-            // Walking in: the first ticks' steps are the test's, straight along its side.
-            let v = if tick < IN {
-                Vec3::new(if who == a { SPEED } else { -SPEED }, 0, 0)
-            } else {
-                v
-            };
-            let to = Vec3::new(
+            let at = Vec3::new(
                 me.at.x + v.x * TICK / 1_000_000,
                 0,
                 me.at.z + v.z * TICK / 1_000_000,
             );
-            // The mover: a step that would leave the strip is not taken, and nothing is slid.
-            if to.z.abs() <= HALF && to != me.at {
-                (me.at, me.velocity) = (to, v);
+            if at.z.abs() <= HALF && at != me.at {
+                (me.at, me.velocity) = (at, v);
             } else {
                 me.velocity = Vec3::ZERO;
             }
+            was = next;
+            now += TICK;
+            nearest = nearest.min(apart(was[&a].at, was[&b].at));
             if end != Progress::Going {
-                assert_eq!(end, Progress::Done, "{} ended", who.counter());
-                done.insert(who.counter(), tick);
-                runs.remove(&who);
+                arrived =
+                    (end == Progress::Done && apart(was[&a].at, to) < 300_000).then_some(tick);
+                break;
             }
         }
-        was = next;
-        now += TICK;
-        nearest = nearest.min(apart(was[&a].at, was[&b].at));
-        for (who, other) in [(a, b), (b, a)] {
-            let names = was[&who]
-                .fields
-                .get(&F_GIVES_WAY)
-                .and_then(|v| read_id(v).ok());
-            if names == Some(other) && !named.contains(&(who.counter(), tick)) && named.len() < 4 {
-                named.push((who.counter(), tick));
-            }
-        }
-        if passed_at.is_none() && was[&a].at.x > was[&b].at.x {
-            passed_at = Some(tick);
-        }
+        println!(
+            "#6775 strip, a body at rest {}: the walker arrived at tick {arrived:?}, nearest {} mm",
+            if named {
+                "naming the walker"
+            } else {
+                "naming nobody"
+            },
+            nearest / 1000
+        );
+        out.push((arrived, nearest));
     }
-    let mark = was[&b].fields.get(&F_GIVES_WAY).cloned();
-    println!(
-        "#6775 strip: gave way (who, tick) {named:?}; the lower passed at tick {passed_at:?}; arrived (who, tick) \
-         {done:?}; nearest {} mm; the mark at the end {mark:?}",
-        nearest / 1000
-    );
-    assert_eq!(done.len(), 2, "both arrive: {done:?}");
+    let [(passed, near), (held, far)] = out[..] else {
+        unreachable!()
+    };
+    assert!(passed.is_some(), "the one named passes and arrives");
     assert!(
-        named.first().is_some_and(|n| n.0 == 2) && named.iter().all(|n| n.0 == 2),
-        "the higher id gives way, never the lower: {named:?}"
+        (ROOM + SLACK - 5_000..2 * ROOM + SLACK).contains(&near),
+        "nearer than the whole room, never nearer than one radius and slack: {near} um"
     );
-    assert!(passed_at.is_some(), "the lower passes it");
     assert!(
-        nearest >= ROOM + SLACK - 5_000,
-        "never nearer than one radius and slack: {nearest} um"
-    );
-    assert_eq!(
-        mark,
-        Some(Value::Array(Vec::new())),
-        "the mark is taken off once the lower is past"
+        held.is_none() && far >= 2 * ROOM + SLACK - 5_000,
+        "one not named keeps its whole room: {held:?}, {far} um"
     );
 }
 
