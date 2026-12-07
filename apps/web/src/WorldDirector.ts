@@ -182,7 +182,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     const phase = label === 'walking' ? 'walking' : label === 'presenting' ? 'presenting' : score >= 4 ? 'working' : 'idle';
     out.push({ kind: 'subjects', key: (label === 'group' ? 'group:' : 'soul:') + b.id, label, score, focus: b.id, members, phase, twoShot: false });
   }
-  // #6506: each live story is one candidate; its members are not also offered alone
+  // #6506: each live story is one candidate
   const inStory = new Set<string>();
   for (const s of input.stories ?? []) {
     if (!live(s, input.now)) continue;
@@ -198,7 +198,9 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
   }
   // One group per cluster: keep the best-scoring anchor of each overlapping group.
   const seen = new Set<string>();
-  if (inStory.size) for (let i = out.length - 1; i >= 0; i--) if (/^(soul|group|arrival):/.test(out[i].key) && inStory.has(out[i].focus)) out.splice(i, 1);
+  // (a member's own shot stays offered, as on main: it is where the stage's push-ins and close shots of a Soul come
+  // from; it is a shot of the story, so it is tier 1 too)
+  if (inStory.size) for (const c of out) if (/^(soul|group|arrival):/.test(c.key) && inStory.has(c.focus)) { c.tier = 1; c.why = 'story member'; }
   return out.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)).filter(c => {
     if (!c.key.startsWith('group:')) return true;
     if (c.members.some(id => seen.has(id))) return false;
@@ -415,12 +417,12 @@ export class WorldDirector {
   }
   /** #6506: the tier-1 floor. While a story is live: under FLOOR_LOW of the last FLOOR_WINDOW seconds on tier-1 shots,
    *  only tier-1 candidates are in the draw ('only'); over FLOOR_HIGH, once a story has been live FLOOR_AFTER seconds,
-   *  the tier-1 shot on screen gives way to a candidate of another tier worth LANDMARK_SCORE (any, in a world with no
+   *  only candidates of another tier worth LANDMARK_SCORE (any, in a world with no
    *  views), or a view, when there is one ('away'). The share is of the air time while a story was live. Both are decided
    *  early enough to keep the share inside: a change of tier is a cut, held at least MIN_CUT, and over it the share can
-   *  move twice as fast as it is filled (the window's other end drops out), so a tier-1 shot is left only with room for
-   *  that (FLOOR_LOW + LEAVE) and returned to only with room for it (FLOOR_HIGH − LEAVE); the shot on screen changes
-   *  tier a decision step (STEP) before a bound. */
+   *  move twice as fast as it is filled (the window's other end drops out), so a shot of another tier is chosen only
+   *  with room for that (FLOOR_LOW + LEAVE); a tier-1 shot is left a decision step (STEP) before FLOOR_HIGH, and taken
+   *  back with half that room (FLOOR_HIGH − LEAVE / 2). */
   private floor(input: DirectorInput, all: SubjectChoice[]): 'only' | 'away' | null {
     const now = input.now;
     this.wasLive = (input.stories ?? []).some(s => live(s, now));
@@ -432,13 +434,13 @@ export class WorldDirector {
     const share = total > 0 ? first / total : 0;
     const on = this.current?.kind === 'subjects' && this.current.tier === 1, LEAVE = 2 * MIN_CUT / FLOOR_WINDOW, STEP = 1 / FLOOR_WINDOW;
     const keep = (f: (c: SubjectChoice) => boolean) => { const k = all.filter(f); all.length = 0; all.push(...k); };
-    if (share < FLOOR_LOW + (on ? LEAVE : STEP)) {
+    if (share < FLOOR_LOW + LEAVE) {
       if (!all.some(c => c.tier === 1)) return null;
       keep(c => c.tier === 1); return 'only';
     }
-    // (it cuts away from a tier-1 shot; the shot cut to then has the usual rules, as any other, so a story takes the
-    // camera back after one cut, as the director's other turns away do)
-    if (on && share > FLOOR_HIGH - STEP && now - this.liveSince >= FLOOR_AFTER) {
+    // (a tier-1 shot is left a step before the bound; tier-1 shots come back once the share has half a cut's room
+    // under it, so a turn away is about one cut long, as the director's other turns away are)
+    if (share > FLOOR_HIGH - (on ? STEP : LEAVE / 2) && now - this.liveSince >= FLOOR_AFTER) {
       // (in a world with no town views any subject is worth a shot, as everywhere in the director)
       const other = (c: SubjectChoice) => c.tier !== 1 && (!input.landmarks.length || this.effective(c, now) >= LANDMARK_SCORE);
       if (!all.some(other) && !input.landmarks.length) return null;
