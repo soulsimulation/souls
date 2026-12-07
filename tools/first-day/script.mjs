@@ -38,7 +38,8 @@ export const EXPLORE = [
 
 /** The name a newcomer gives their Soul when the agent asks. */
 export const SOUL_NAME = 'Juniper';
-/** The local test person (a dev sign-in name; never the world's creator, Ada). */
+/** The local test person (a dev sign-in name): never Eden's creator, Ada; the World path's create stack is made for
+ *  them, so the world they make there is theirs (old-page.mjs --maker). */
 export const TEST_PERSON = 'Newcomer';
 
 /** The clocks of a run (#6411), each from its own start, in seconds. Watch: `tLanding` (open `/` to the first frame that
