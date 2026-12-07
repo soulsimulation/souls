@@ -223,6 +223,9 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
   target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
   the daily full run and the remote gate are the net after merging.
+- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest` changes, and
+  in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
+  in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
 - **The full battery runs daily at 06:23 UTC and before each release, not per change** (Gene, 18 Nov: startup mode,

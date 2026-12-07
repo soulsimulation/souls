@@ -106,5 +106,6 @@ test('H-h (#371): cast seats get 480 s turns at every economy level, by default 
   const dir = new URL('../../../scenarios/casts/', import.meta.url).pathname;
   const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
   assert.ok(files.length >= 4);
-  for (const f of files) { const c = loadCast(j(dir, f)); assert.equal(c.rails.maxTurnWallSec, 480, f); for (const [k, v] of Object.entries(c.economy)) assert.equal(v.maxTurnWallSec, 480, `${f} ${k}`); }
+  // A cast whose seats are all scripted owners runs no model turn; it keeps its own shorter wall.
+  for (const f of files) { const c = loadCast(j(dir, f)); if (!c.seats.every((s) => s.adapter === 'scripted-owner')) assert.equal(c.rails.maxTurnWallSec, 480, f); for (const [k, v] of Object.entries(c.economy)) assert.equal(v.maxTurnWallSec, 480, `${f} ${k}`); }
 });

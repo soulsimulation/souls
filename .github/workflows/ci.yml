@@ -373,6 +373,16 @@ jobs:
               node --test --test-concurrency=4 tools/entry/*.test.mjs
               node --test --test-concurrency=4 packages/form-rules/src/*.test.ts
               ;;
+            playtest)
+              # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
+              # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs ci)
+              BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
+              ;;
+            playtest-nightly)
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly)
+              BRAIN_MODE=fake node --test --test-concurrency=1 "${files[@]}"
+              ;;
             v2)
               # Engine v2 (K15, #2637): not a gate step; picked by ci-scope.mjs from its own paths
               bash v2/tools/ci.sh "$V2_LEG"
