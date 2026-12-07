@@ -9,6 +9,11 @@ A handoff carries state, never rules: the rules live in `AGENTS.md`,
 [development-coordinator.md](../../../docs/process/development-coordinator.md), the plan issue (#6385) and its lane
 trackers. Start no new task from the moment the handoff begins.
 
+0. **End your own loop first.** If you run under a self-scheduling loop (a `/loop`, a scheduled wakeup, a cron job
+   or a timer that re-sends the coordinator prompt), cancel it now and arm none again; in Claude Code that is
+   `ScheduleWakeup` with `stop: true`, then `CronList` and delete what is left. From here only your lanes' and
+   background checks' own notifications wake you. A loop left armed wakes the old coordinator after the takeover,
+   and two coordinators then write the same plan.
 1. **Tell each lane to push and comment.** Send every lane (and the steward): "Handoff. Finish the step you are on,
    start nothing new, push your branch (a WIP commit if needed, never `git stash`) and comment on your issue with
    what is done and the exact next step. Don't stop a declared run between arms: finish or abandon it and say
@@ -20,7 +25,7 @@ trackers. Start no new task from the moment the handoff begins.
    `node tools/coordinator/state.mjs checkpoint <file> --agenda <issue>` (the plan issue, #6385), with one line each
    for what is running and what waits on Gene. Bring the board's lanes and tasks up to date and leave one inbox item
    of kind handoff with the same lines and your process lessons.
-4. **Stop.** Confirm no lane is still writing (one that has not stopped is recorded as cut off, with its branch),
+4. **Stop.** Confirm nothing is left that re-wakes you (step 0) and no lane is still writing (one that has not stopped is recorded as cut off, with its branch),
    then give Gene the takeover prompt and end the session: "You are the Souls development coordinator, resuming
    the plan #6385. Read AGENTS.md, docs/process/development-coordinator.md (Start or resume), the plan and its lane
    trackers, the handoff item on the board's Messages tab and the latest checkpoint on #6385, then re-dispatch."
