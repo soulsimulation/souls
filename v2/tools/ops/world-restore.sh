@@ -13,7 +13,8 @@
 #   a created world (a row of the list): its support is `worldd fork` of its template (<templates>/<template>, default
 #                 /usr/local/lib/souls/templates) under its own lineage and creator, by --worldd (default
 #                 /usr/local/lib/souls/worldd), which must be the build the directory pins for it: the restore says
-#                 that build, and this refuses when they differ (a fork's `boot` and `header` are its pinned build's).
+#                 that build, and this refuses when they differ, naming <data root>/builds/<pinned>/worldd (a fork's
+#                 `boot` and `header` are its pinned build's).
 #   an imported world (Eden, not in the list): --instance and --support, a seed of the same facts on its build (what
 #                 the release's reseed makes), with its `generation` file when the world has one.
 #   --store       the world's store, else $WORLDD_STORE or $DIRECTORY_STORE_URL; a read-only key is enough.
@@ -30,7 +31,7 @@ die() {
   echo "world-restore: $*" >&2
   exit 2
 }
-usage() { sed -n '2,26s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,27s/^# \{0,1\}//p' "$0"; }
 
 [ "${1:-}" != --help ] && [ "${1:-}" != -h ] || { usage; exit 0; }
 SLUG=${1:-}
@@ -87,7 +88,10 @@ fi
 TO=$ROOT/worlds/$INSTANCE
 [ ! -e "$TO" ] || [ -z "$(ls -A "$TO")" ] || die "$TO is not empty: a restore never writes over a world"
 
-OUT=$("$OPS" world-restore "$INSTANCE" --to "$TO" --from "$SUPPORT" --store "$STORE") || {
+# Written beside its place and moved in only once checked, so a refused restore leaves nothing to clear.
+STAGE=$ROOT/worlds/.restoring-$INSTANCE
+[ ! -e "$STAGE" ] || die "$STAGE is there: a restore is running, or one stopped; remove it to run again"
+OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" --from "$SUPPORT" --store "$STORE") || {
   printf '%s\n' "$OUT" >&2
   die "ops world-restore refused"
 }
@@ -95,6 +99,11 @@ printf '%s\n' "$OUT"
 if [ -n "$ROW" ]; then
   PINNED=$(printf '%s\n' "$OUT" | sed -n 's/^world-restore: .*, build \([0-9a-f]*\)$/\1/p')
   USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
-  [ "$PINNED" = "$USED" ] || die "the directory pins build $PINNED and the fork used $USED: fork again with --worldd <that build's worldd>; $TO is left for inspection"
+  if [ "$PINNED" != "$USED" ]; then
+    rm -rf "$STAGE"
+    die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
+  fi
 fi
+[ ! -e "$TO" ] || rmdir "$TO" || die "$TO is not empty: a restore never writes over a world"
+mv "$STAGE" "$TO"
 echo "world-restore: $SLUG restored to $TO; start it with no store for a drill copy, or by its unit to take it over"

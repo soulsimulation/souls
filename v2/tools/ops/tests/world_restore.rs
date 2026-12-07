@@ -202,6 +202,17 @@ impl Served {
         panic!("no line {prefix:?}; it printed:\n{}", self.seen.join("\n"))
     }
 
+    /// Every line printed within `wait`, kept.
+    fn drain(&mut self, wait: Duration) {
+        let end = Instant::now() + wait;
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            match self.lines.recv_timeout(left) {
+                Ok(l) => self.seen.push(l),
+                Err(_) => break,
+            }
+        }
+    }
+
     fn kill(mut self) {
         // SIGKILL: no flush, no goodbye.
         let _ = self.child.kill();
@@ -418,6 +429,8 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         "the last shipped state is the lost world's last"
     );
     println!("lost: {end} records, checkpoint at {checkpoint:?}, state {want}");
+    let checkpoint = checkpoint.expect("a checkpoint");
+    assert!(end > checkpoint, "records follow the shipped checkpoint");
     let original_tokens = std::fs::read(lost.join("tokens")).unwrap();
     std::fs::remove_dir_all(&lost).unwrap();
     // The lost writer, still holding its claim (see the module's notes): the claim in force when it was lost.
@@ -431,11 +444,16 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let before = (files(&bucket_dir), files(&backup_dir));
     let b = d.join("b");
     let said = restore(&ops, &instance, &b, &support, &spec, &backup);
+    // Kept from where the archive's closed objects reach (none closed here: a world day has not ended), never after
+    // the checkpoint; cut there, as the compactor leaves a log, when that is past record 0.
+    let kept: u64 = said
+        .lines()
+        .find_map(|l| l.strip_prefix("log: kept from record "))
+        .and_then(|l| l.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(kept <= checkpoint, "{said}");
     assert!(
-        said.contains(&format!(
-            "world-restore: {instance} records {}",
-            checkpoint.unwrap()
-        )),
+        said.contains(&format!("world-restore: {instance} records {kept} to {end}, checkpoint {checkpoint}")),
         "{said}"
     );
     assert_eq!(
@@ -443,10 +461,7 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         before,
         "the tool wrote nothing to either store"
     );
-    assert!(
-        b.join("log.cut").is_file(),
-        "the log is cut at the checkpoint, as the compactor leaves it"
-    );
+    assert_eq!(b.join("log.cut").is_file(), kept > 0, "a cut where the log is kept from");
     assert_eq!(
         std::fs::read(b.join("tokens")).unwrap(),
         original_tokens,
@@ -505,6 +520,13 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         walk(&mut s, body, ground, seq, -34, 30),
         1,
         "the restored world answers"
+    );
+    // The archive took the restored log on with no gap: its thread never stopped.
+    w.drain(Duration::from_secs(5));
+    assert!(
+        w.seen.iter().all(|l| !l.contains("the archiver stopped")),
+        "{}",
+        w.seen.join("\n")
     );
     w.kill();
     let _ = std::fs::remove_dir_all(&d);
