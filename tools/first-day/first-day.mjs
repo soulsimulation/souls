@@ -308,10 +308,12 @@ export async function firstDay(opts) {
       await waitLive(page, 20);
     }
 
-    // The Soul path. S3b New Soul signed in: the prompt to copy
+    // The Soul path. S3b New Soul signed in: the person types the Soul's name into the dialog (#6565), then copies the
+    // prompt, which must carry the name
     const soulClicks = [], click = (list, what) => list.push({ what, at: Date.now() });
     s = def('S3b'); n = con.errors.length; t0 = Date.now();
     await page.locator('button.bring-agent-open, [data-menu="new-soul"]').first().click({ timeout: 5000 }).then(() => click(soulClicks, 'New Soul')).catch(() => {});
+    const named = await page.locator('section.bring-agent .bring-agent-name input').first().fill(SOUL_NAME, { timeout: 10_000 }).then(() => { click(soulClicks, 'Name'); return true; }, () => false);
     const prompt = (await page.locator('p.bring-agent-prompt').first().innerText({ timeout: 10_000 }).catch(() => '')).trim();
     await page.locator('section.bring-agent button.primary').first().click({ timeout: 2000 }).then(() => click(soulClicks, 'Copy')).catch(() => {});
     s.seconds = Math.round((Date.now() - t0) / 100) / 10;
@@ -319,7 +321,8 @@ export async function firstDay(opts) {
     st = await pageState(page);
     s.checks = [{ check: 'signed-in', ok: st.signedIn, detail: st.signedIn ? 'the account menu shows' : 'still signed out', severity: 'blocker' },
       { check: 'prompt-shown', ok: !!prompt, detail: prompt || 'no prompt', severity: 'blocker' },
-      { check: 'prompt-plain', ok: /instructions\.md/.test(prompt) && prompt.length < 400, detail: `${prompt.length} characters`, severity: 'minor' }];
+      { check: 'prompt-plain', ok: /instructions\.md/.test(prompt) && prompt.length < 400, detail: `${prompt.length} characters`, severity: 'minor' },
+      { check: 'prompt-named', ok: named && prompt.includes(`named ${SOUL_NAME} `), detail: named ? prompt || 'no prompt' : 'no name field in the dialog', severity: 'major' }];
     s.consoleErrors = con.since(n); steps.push(s);
     s.prompt = prompt;
     await page.locator('button.bring-agent-close').click({ timeout: 1000 }).catch(() => {});
