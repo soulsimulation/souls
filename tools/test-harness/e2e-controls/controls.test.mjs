@@ -24,7 +24,7 @@ test('#6555: a served manifest fails on a sourcePath or localPath key or a strin
   assert.deepEqual(manifestPathFindings({ sha256: 'ab', sourcePath: 'x' }), ['key sourcePath']);
   assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', localPath: 'a' }] }), ['key localPath']);
   assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', from: '/srv/a' }] }), ['a string value that is a folder path']);
-  assert.deepEqual(manifestPathFindings({ note: '~/a' }), ['a string value that is a folder path']);
+  assert.deepEqual(manifestPathFindings({ note: '~/example' }), ['a string value that is a folder path']);
   assert.deepEqual(manifestPathFindings({ source: 'existing published campus derivative', renderAt: [40, 0.16, -30] }), []);
 });
 
