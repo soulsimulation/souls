@@ -108,12 +108,13 @@ export function subjectFraction(pose: CameraPose, aspect: number, p: readonly nu
  *  `cut`: the record began with a cut. `souls`: the page's ids of the bodies the shot is of, its subject first (empty for
  *  a town view). `scale` is measured once, SCALE_AFTER s after the record opens (or when it closes, if sooner): `A` a
  *  town view or a camera AERIAL_ABOVE m or more over the subject, else by the subject's share of the frame height, `W`
- *  under 25%, `M` 25 to 60%, `C` above. `tier` (#6506) and `mine` (#6508) are left for the tasks that fill them. */
+ *  under 25%, `M` 25 to 60%, `C` above. `tier` is left for #6506. `mine` (#6508): the choice filmed has a Soul of the
+ *  viewer's among its members (for the tests and the reel only; nothing about the viewer leaves the page). */
 export type RundownScale = 'A' | 'W' | 'M' | 'C';
 export type RundownRecord = { t0: number; t1: number; cut: boolean; key: string; tier: number | null; why: string; souls: string[]; things: string[];
   scale: RundownScale | null; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
 /** The framing on screen: which path filmed it (a change of path is a cut), its identity, and what the record keeps. */
-export type Framing = { path: 'planner' | 'view' | 'ride' | 'track' | 'old'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string };
+export type Framing = { path: 'planner' | 'view' | 'ride' | 'track' | 'old'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string; mine?: boolean };
 export const RUNDOWN_KEEP = 400, SCALE_AFTER = 2, AERIAL_ABOVE = 25;
 /** A shot's scale from its pose and its first subject (`subject` null: a town view, or a subject not in the frame data). */
 export function shotScale(pose: CameraPose, aspect: number, subject: { p: readonly number[]; height: number } | null): RundownScale {
@@ -139,7 +140,7 @@ export class Rundown {
     }
     if (r && o) { r.t1 = now; if (r.scale === null) r.scale = scale(o.pose, r.souls[0] ?? null); }
     const cut = !o || f.cut || o.path !== f.path || f.path === 'ride' || f.path === 'old';
-    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: null, why: f.why, souls: [...f.souls], things: [], scale: null, move: f.move,
+    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: null, why: f.why, souls: [...f.souls], things: [], scale: null, move: f.move, ...(f.mine ? { mine: true } : {}),
       eye0: at2(pose.position), look0: at2(pose.target), eye1: at2(pose.position), look1: at2(pose.target) });
     if (this.list.length > RUNDOWN_KEEP) this.list.shift();
     this.open = { path: f.path, id: f.id, pose, framing: f };
@@ -172,6 +173,8 @@ export class WorldBroadcast {
   private readonly costKeep = costKeep();
   /** #5765: the bodies speaking at the last pick (the stage pushes in on a Soul who starts). */
   private speaking: ReadonlySet<string> = new Set();
+  /** #6508: the bodies of the viewer's own Souls drawn at the last pick (empty: the plain programme). */
+  private mine: ReadonlySet<string> = new Set();
   private rendered=new WorldRenderedVisibility();
   // Rendered occluders also bound indoor framing: clearance around the camera
   // and the reach of a blocked sightline (see feasibleShots' enclosed pass).
@@ -217,7 +220,9 @@ export class WorldBroadcast {
     /** V1: where the world's ride carriers are this frame (basket floor centre and yaw): Eden's balloon, a god's balloons. */
     carriers?: readonly CarrierPose[];
     /** C21: the page's chunks, for the planner's forecast of where bodies are going. */
-    chunks?: readonly ChunkLike[] };
+    chunks?: readonly ChunkLike[];
+    /** #6508: the bodies of the viewer's own Souls in this world (none: the plain programme). */
+    mine?: () => readonly string[] };
   private godViews: { key: string; tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null = null;
   /** The establishing views of this world: Eden's town, a god world's own landmarks, or none. */
   private viewsOf(hints: ReturnType<NonNullable<WorldBroadcast['hints']>> | undefined): { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null {
@@ -252,6 +257,9 @@ export class WorldBroadcast {
     const started = performance.now();
     this.staged = null; this.framing = null;
     const shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots);
+    // (`direct` sets the framing; read it back through its declared type, not the null it was cleared to above)
+    const framing = this.framing as Framing | null;
+    if (framing && this.mine.size && this.choice?.kind === 'subjects' && this.choice.members.some(id => this.mine.has(id))) this.framing = { ...framing, mine: true };
     if (!shot || !('planned' in shot)) this.stage?.leave();
     if (this.stage && shot?.pose) {
       // C21 fix round: one cut clock for every path
@@ -289,7 +297,8 @@ export class WorldBroadcast {
       const before = this.choice?.key;
       const carriers = hints?.carriers ?? [];
       if (this.stage) this.speaking = new Set(speaking.keys());
-      this.choice = this.picker.choose({ bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null });
+      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
+      this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null });
       if (this.choice?.key !== before) { this.cutAt = wallSeconds; const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); this.emptySince = null; if (this.choice?.kind === 'landmark' || before?.startsWith('landmark:')) this.director.reset('live-world'); }
     }
     const choice = this.choice;

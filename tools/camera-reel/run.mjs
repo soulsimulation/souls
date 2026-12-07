@@ -9,8 +9,8 @@
 //
 // --variants  comma-separated names: `old` (the old Follow, `?camera=old`), `new` (the page's default, the new Follow
 //             since C13), or `name=query` for any other (`old,old-b=camera=old` films two pages of the old camera;
-//             `new,wide=shot=wide`). Left to right in the
-//             side-by-side clip in this order.
+//             `new,wide=shot=wide`). `$a` to `$f` in a query are that seat's Soul id (`'new,mine=mine=$d'`: a
+//             page that leans toward seat d, #6508). Left to right in the side-by-side clip in this order.
 // --out       default .local/camera-reel/runs/<UTC stamp>/; one folder per scene.
 // --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, the engine's four,
 //             and the launcher's shell worlds in the top ten.
@@ -146,11 +146,13 @@ async function setupStep(step, ctx, poll = true) {
   return answer;
 }
 
-/** Opens one take per variant (take.mjs); `takesReady` waits until every one is capturing. */
-function openTakes({ scene, variants, page, follow, dir, software, gpu }) {
+/** Opens one take per variant (take.mjs); `takesReady` waits until every one is capturing. `$a` to `$f` in a variant's
+ *  query are that seat's Soul id (#6508: `mine=mine=$d`). */
+function openTakes({ scene, variants, page, follow, dir, software, gpu, souls = {} }) {
   const viewport = scene.shape === 'portrait' ? 'phone' : 'desktop', hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
   return variants.map((v) => {
-    const url = variantUrl(page, { query: [v.query, `hour=${hour}`, 'camera-log=1'].filter(Boolean).join('&') }, follow);
+    const query = v.query.replace(/\$([a-f])\b/g, (m, k) => { if (!souls[k]) throw new StageError(`variant ${v.name}: no seat ${k}`); return souls[k]; });
+    const url = variantUrl(page, { query: [query, `hour=${hour}`, 'camera-log=1'].filter(Boolean).join('&') }, follow);
     return { variant: v, url, ...openTake({ url, name: v.name, dir, viewport, follow, software, gpu }) };
   });
 }
@@ -278,7 +280,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     const s0 = Date.now();
     // the pages open (a minute or more on a busy machine) while the setup places the Souls
     const follow = scene.camera?.mode === 'follow' ? seats[scene.camera.subject].soul : null;
-    takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software, gpu });
+    takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software, gpu, souls: Object.fromEntries(scene.souls.map((id) => [id, seats[id].soul])) });
     const opened = takesReady(takes, log).then(() => Date.now());
     opened.catch(() => {});
     for (const step of before) await setupStep(step, sctx);
