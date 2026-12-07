@@ -678,7 +678,10 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   nothing moved ([#4086](https://github.com/soulsimulation/souls/issues/4086)).
 - **A timer is named by the form it starts.** Starting a timer replaces the thing's pending timer for the same form
   (Engine v2 T6 rule 15: the engine clears it, a clear being "fired or cancelled"; T5: it is due at a world time in
-  microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. The
+  microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. A
+  timer effect with `"keep_pending": true` instead keeps a pending timer of its form and sets none; with none pending
+  it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
+  ([#6372](https://github.com/soulsimulation/souls/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of

@@ -27,7 +27,7 @@
 //!   entry; its subtree goes with it (T2).
 //!
 //! - **Timers, timed values, a body staying, and what a body uses** (C24, #3495). A timer is the node's timer record,
-//!   clearing that form's timer pending there. A timed set settles the value to the effect's instant and writes F5's
+//!   clearing that form's timer pending there; a kept timer (#6372) leaves a pending one as it is and writes nothing. A timed set settles the value to the effect's instant and writes F5's
 //!   three numbers. The actor `here` moves nothing (`body-seated` while it is in a slot of the node). BUILDSAFE: a
 //!   take or put of a thing another run reserves, or of one holding it, and an unlink of every end of a node another
 //!   run holds, are refused `thing-reserved`, never done from under the body using it.
@@ -757,10 +757,18 @@ impl Cx<'_> {
                 }
                 super::links::unlink(self, ty, *soul, *all)
             }
-            Bound::Timer { form, after } => {
-                let mut timers: Vec<TimerRec> = self
-                    .view
-                    .timers(self.node, form)
+            Bound::Timer { form, after, keep } => {
+                let pending = self.view.timers(self.node, form);
+                // A kept timer (#6372): one pending stays as it is and none is set; the entry writes nothing, as `here`
+                // does, so the form's events keep their numbers.
+                if *keep && !pending.is_empty() {
+                    return Ok(vec![(
+                        self.node,
+                        Audience::Everyone,
+                        Body::Changes(Vec::new()),
+                    )]);
+                }
+                let mut timers: Vec<TimerRec> = pending
                     .into_iter()
                     .map(|timer| TimerRec::Clear { timer })
                     .collect();

@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:planter over days, by the rules alone. The soil dries 15 mg a second, a third of 4 L a world day, as today's planter (god/garden.ts, #3717). Sown moist (4 L) it sprouts and leafs a world day apart, and on day 3 it is too dry to flower, naming water; sown dry (1 L) its first stage is refused and nothing more is armed. Watered on four days and picked twice: each watering soaks the soil full and arms all four stage timers, only the one for its stage and a day old is done, and the two picks move 3 + 3 tomatoes into the basket. Each act carries its own world time.",
+ "about": "eden:planter over days, by the rules alone. The soil dries 15 mg a second, a third of 4 L a world day, as today's planter (god/garden.ts, #3717). Sown moist (4 L) it sprouts and leafs a world day apart, and on day 3 it is too dry to flower, naming water; sown dry (1 L) its first stage is refused and nothing more is armed. Watered on four days and picked twice: each watering soaks the soil full and arms the stage timers not already pending, leaving a pending one where it is (#6372), only the one for its stage is done when it comes due, and the two picks move 3 + 3 tomatoes into the basket. Each act carries its own world time. With the world's timers kept (#6372): sown and watered at hours 0, 20, 40 and 60 it sprouts at hour 24 and leafs at hour 48, the waterings moving no pending step; sown dry its sprout comes due and does nothing, a watering at hour 30 arms it for hour 54, and a second at hour 40 leaves it there.",
  "cases": [
   {
    "name": "sown_moist_leafs_then_too_dry_to_flower_on_day_3_with_no_soul",
@@ -404,6 +404,7 @@
   },
   {
    "name": "watered_four_times_then_picked_twice",
+   "world_timers": true,
    "state": {
     "actor": "b1",
     "now_us": 0,
@@ -562,12 +563,6 @@
       "timers": [
        {
         "node": "p1",
-        "form": "sprout",
-        "after_us": 86400000000,
-        "event": 1
-       },
-       {
-        "node": "p1",
         "form": "leaf",
         "after_us": 86400000000,
         "event": 2
@@ -594,6 +589,7 @@
      },
      "now_us": 86400000000,
      "receipt": "rs3",
+     "due": true,
      "expect": {
       "verdict": "yes",
       "changes": [
@@ -642,7 +638,10 @@
         "node": "p1",
         "form": "leaf",
         "after_us": 86400000000,
-        "event": 2
+        "event": 2,
+        "replaces": [
+         "rs2.t0"
+        ]
        }
       ]
      }
@@ -680,6 +679,7 @@
      },
      "now_us": 129600000000,
      "receipt": "rs6",
+     "due": true,
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
@@ -693,6 +693,7 @@
      },
      "now_us": 129600000000,
      "receipt": "rs7",
+     "due": true,
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
@@ -759,12 +760,6 @@
        },
        {
         "node": "p1",
-        "form": "leaf",
-        "after_us": 86400000000,
-        "event": 2
-       },
-       {
-        "node": "p1",
         "form": "flower",
         "after_us": 86400000000,
         "event": 3
@@ -785,6 +780,7 @@
      },
      "now_us": 172800000000,
      "receipt": "rs9",
+     "due": true,
      "expect": {
       "verdict": "yes",
       "changes": [
@@ -833,7 +829,10 @@
         "node": "p1",
         "form": "flower",
         "after_us": 86400000000,
-        "event": 2
+        "event": 2,
+        "replaces": [
+         "rs8.t1"
+        ]
        }
       ]
      }
@@ -845,6 +844,7 @@
      },
      "now_us": 216000000000,
      "receipt": "rs10",
+     "due": true,
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
@@ -884,6 +884,7 @@
      },
      "now_us": 216000000000,
      "receipt": "rs13",
+     "due": true,
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
@@ -956,12 +957,6 @@
        },
        {
         "node": "p1",
-        "form": "flower",
-        "after_us": 86400000000,
-        "event": 3
-       },
-       {
-        "node": "p1",
         "form": "fruit",
         "after_us": 86400000000,
         "event": 4
@@ -976,6 +971,7 @@
      },
      "now_us": 259200000000,
      "receipt": "rs15",
+     "due": true,
      "expect": {
       "verdict": "yes",
       "changes": [
@@ -1024,7 +1020,10 @@
         "node": "p1",
         "form": "fruit",
         "after_us": 86400000000,
-        "event": 2
+        "event": 2,
+        "replaces": [
+         "rs14.t2"
+        ]
        }
       ]
      }
@@ -1036,6 +1035,7 @@
      },
      "now_us": 302400000000,
      "receipt": "rs16",
+     "due": true,
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
@@ -1049,6 +1049,7 @@
      },
      "now_us": 302400000000,
      "receipt": "rs17",
+     "due": true,
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
@@ -1088,6 +1089,7 @@
      },
      "now_us": 345600000000,
      "receipt": "rs20",
+     "due": true,
      "expect": {
       "verdict": "yes",
       "changes": [
@@ -1301,12 +1303,6 @@
         "form": "flower",
         "after_us": 86400000000,
         "event": 3
-       },
-       {
-        "node": "p1",
-        "form": "fruit",
-        "after_us": 86400000000,
-        "event": 4
        }
       ]
      }
@@ -1318,6 +1314,7 @@
      },
      "now_us": 435600000000,
      "receipt": "rs22",
+     "due": true,
      "expect": {
       "verdict": "yes",
       "changes": [
@@ -1485,6 +1482,591 @@
       "fruit": 6
      }
     }
+   }
+  },
+  {
+   "name": "a1_sown_and_watered_every_20_hours_sprouts_at_24_and_leafs_at_48",
+   "world_timers": true,
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "bare"
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "sow"
+     },
+     "now_us": 0,
+     "receipt": "rs1",
+     "expect": {
+      "verdict": "yes",
+      "timers": [
+       {
+        "node": "p1",
+        "form": "sprout",
+        "after_us": 86400000000,
+        "event": 2
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "now_us": 0,
+     "receipt": "rw1",
+     "expect": {
+      "verdict": "yes",
+      "events": [
+       {
+        "event": "eden:watered",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sprout_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:leaf_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:flower_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:fruit_due",
+        "node": "p1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "p1",
+        "form": "leaf",
+        "after_us": 86400000000,
+        "event": 2
+       },
+       {
+        "node": "p1",
+        "form": "flower",
+        "after_us": 86400000000,
+        "event": 3
+       },
+       {
+        "node": "p1",
+        "form": "fruit",
+        "after_us": 86400000000,
+        "event": 4
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "now_us": 72000000000,
+     "receipt": "rw2",
+     "expect": {
+      "verdict": "yes",
+      "events": [
+       {
+        "event": "eden:watered",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sprout_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:leaf_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:flower_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:fruit_due",
+        "node": "p1",
+        "changes": []
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "sprout"
+     },
+     "now_us": 86400000000,
+     "receipt": "rs2",
+     "due": true,
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "stage",
+        "n": 29,
+        "to": "sprout"
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "ripening",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1,
+         "set_us": 86400000000
+        }
+       }
+      ],
+      "timers": [
+       {
+        "node": "p1",
+        "form": "leaf",
+        "after_us": 86400000000,
+        "event": 2,
+        "replaces": [
+         "rw1.t0"
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "flower"
+     },
+     "now_us": 86400000000,
+     "receipt": "rs3",
+     "due": true,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "fruit"
+     },
+     "now_us": 86400000000,
+     "receipt": "rs4",
+     "due": true,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "now_us": 144000000000,
+     "receipt": "rw3",
+     "expect": {
+      "verdict": "yes",
+      "timers": [
+       {
+        "node": "p1",
+        "form": "sprout",
+        "after_us": 86400000000,
+        "event": 1
+       },
+       {
+        "node": "p1",
+        "form": "flower",
+        "after_us": 86400000000,
+        "event": 3
+       },
+       {
+        "node": "p1",
+        "form": "fruit",
+        "after_us": 86400000000,
+        "event": 4
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "leaf"
+     },
+     "now_us": 172800000000,
+     "receipt": "rs5",
+     "due": true,
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "stage",
+        "n": 29,
+        "to": "leafy"
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "ripening",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1,
+         "set_us": 172800000000
+        }
+       }
+      ],
+      "timers": [
+       {
+        "node": "p1",
+        "form": "flower",
+        "after_us": 86400000000,
+        "event": 2,
+        "replaces": [
+         "rw3.t1"
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "now_us": 216000000000,
+     "receipt": "rw4",
+     "expect": {
+      "verdict": "yes",
+      "timers": [
+       {
+        "node": "p1",
+        "form": "leaf",
+        "after_us": 86400000000,
+        "event": 2
+       }
+      ]
+     }
+    }
+   ],
+   "pending_after": {
+    "p1": [
+     [
+      "flower",
+      259200000000
+     ],
+     [
+      "fruit",
+      230400000000
+     ],
+     [
+      "leaf",
+      302400000000
+     ],
+     [
+      "sprout",
+      230400000000
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a2_sown_dry_watered_at_30_sprouts_at_54_and_a_second_watering_at_40_moves_nothing",
+   "world_timers": true,
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "bare",
+       "water": {
+        "value": 1000000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "sow"
+     },
+     "now_us": 0,
+     "receipt": "rs1",
+     "expect": {
+      "verdict": "yes",
+      "timers": [
+       {
+        "node": "p1",
+        "form": "sprout",
+        "after_us": 86400000000,
+        "event": 2
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "sprout"
+     },
+     "now_us": 86400000000,
+     "receipt": "rs2",
+     "due": true,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 0
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "now_us": 108000000000,
+     "receipt": "rw1",
+     "expect": {
+      "verdict": "yes",
+      "timers": [
+       {
+        "node": "p1",
+        "form": "sprout",
+        "after_us": 86400000000,
+        "event": 1
+       },
+       {
+        "node": "p1",
+        "form": "leaf",
+        "after_us": 86400000000,
+        "event": 2
+       },
+       {
+        "node": "p1",
+        "form": "flower",
+        "after_us": 86400000000,
+        "event": 3
+       },
+       {
+        "node": "p1",
+        "form": "fruit",
+        "after_us": 86400000000,
+        "event": 4
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "now_us": 144000000000,
+     "receipt": "rw2",
+     "expect": {
+      "verdict": "yes",
+      "events": [
+       {
+        "event": "eden:watered",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sprout_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:leaf_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:flower_due",
+        "node": "p1",
+        "changes": []
+       },
+       {
+        "event": "eden:fruit_due",
+        "node": "p1",
+        "changes": []
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "sprout"
+     },
+     "now_us": 194400000000,
+     "receipt": "rs3",
+     "due": true,
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "stage",
+        "n": 29,
+        "to": "sprout"
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "ripening",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1,
+         "set_us": 194400000000
+        }
+       }
+      ],
+      "timers": [
+       {
+        "node": "p1",
+        "form": "leaf",
+        "after_us": 86400000000,
+        "event": 2,
+        "replaces": [
+         "rw1.t1"
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "flower"
+     },
+     "now_us": 194400000000,
+     "receipt": "rs4",
+     "due": true,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "fruit"
+     },
+     "now_us": 194400000000,
+     "receipt": "rs5",
+     "due": true,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1
+     }
+    }
+   ],
+   "pending_after": {
+    "p1": [
+     [
+      "leaf",
+      280800000000
+     ]
+    ]
    }
   }
  ]

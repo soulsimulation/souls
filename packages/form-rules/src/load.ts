@@ -45,9 +45,47 @@ export function loadCases(dir: string = CASES, format: string = 'souls-form-case
   return out;
 }
 
-/** `now_us`: world time of this act, when it differs from the state's (a timed value read later). */
-export type EffectStep = { act: Input['act']; actor?: string; now_us?: number; receipt: string; draw?: number[]; expect?: Record<string, unknown> };
-export type EffectCase = { name: string; state: Input['state']; do: EffectStep[]; after?: Record<string, unknown>; lists?: { node: string; actor?: string; expect: unknown }[] };
+/** `now_us`: world time of this act, when it differs from the state's (a timed value read later). `due`: the world
+ *  starts this form as its pending timer comes due (in a case with `world_timers`). */
+export type EffectStep = { act: Input['act']; actor?: string; now_us?: number; receipt: string; draw?: number[]; due?: boolean; expect?: Record<string, unknown> };
+/** `world_timers`: the runner keeps each node's pending timers as the world does; `pending_after`: each node's pending
+ *  timers at the end, as sorted [form, due_us] pairs. */
+export type EffectCase = { name: string; state: Input['state']; do: EffectStep[]; after?: Record<string, unknown>; lists?: { node: string; actor?: string; expect: unknown }[]; world_timers?: boolean; pending_after?: Record<string, [string, number][]> };
+
+/**
+ * A case's pending timers, kept as the world keeps them (#6372), for a case with `world_timers`: a done act's timers are
+ * set at its time plus `after_us`, each id `<receipt>.t<k>`, clearing those it `replaces`; a `due` step is the world
+ * starting that form as its timer comes due, so one of that form must be due at exactly the step's time, and it is
+ * cleared whether the form is then done or refused.
+ */
+export function caseTimers() {
+  const pending: Record<string, { id: string; form: string; due_us: number }[]> = {};
+  return {
+    /** Clears the `form` timer of `node` due at `now`; what is wrong when there is none. */
+    fire(node: string, form: string, now: number): string | null {
+      const list = pending[node] ?? [];
+      const at = list.findIndex((t) => t.form === form && t.due_us === now);
+      if (at < 0) return `no ${form} timer of ${node} is due at ${now}: ${JSON.stringify(list)}`;
+      list.splice(at, 1);
+      return null;
+    },
+    /** The nodes with their pending timers on them, as `effects` reads them. */
+    on<N extends object>(nodes: Record<string, N>): Record<string, N> {
+      return Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, pending[id]?.length ? { ...n, timers: pending[id] } : n]));
+    },
+    /** A done result's timers, set at `now`. */
+    set(timers: { node: string; form: string; after_us: number; replaces?: string[] }[], receipt: string, now: number): void {
+      timers.forEach((t, j) => {
+        pending[t.node] = (pending[t.node] ?? []).filter((p) => !t.replaces?.includes(p.id));
+        pending[t.node].push({ id: `${receipt}.t${j}`, form: t.form, due_us: now + t.after_us });
+      });
+    },
+    /** `node`'s pending timers as sorted [form, due_us] pairs. */
+    of(node: string): [string, number][] {
+      return (pending[node] ?? []).map((t): [string, number] => [t.form, t.due_us]).sort();
+    },
+  };
+}
 
 /** Every effect case in `dir` (souls-effect-cases/1), as [file, case]. */
 export function loadEffectCases(dir: string = join(CASES, 'effects')): [string, EffectCase][] {

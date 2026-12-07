@@ -880,8 +880,13 @@ pub enum Effect {
     /// every one when `all`.
     Unlink { ty: Name, soul: bool, all: bool },
     /// Form `form` (`namespace:form`) of the node, started by the world `after` µs from the effect's instant (C24); it
-    /// replaces that form's timer pending on the node.
-    Timer { form: Name, after: Micros },
+    /// replaces that form's timer pending on the node, or, when `keep` (the entry's `keep_pending`, #6372), keeps a
+    /// pending one and sets none.
+    Timer {
+        form: Name,
+        after: Micros,
+        keep: bool,
+    },
     /// A timed field (F5's three numbers) settled to the effect's instant and given rate `per_s`, from value `to`
     /// when given (C24).
     Timed {
@@ -1305,9 +1310,20 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 if entry.get("forms").and_then(|fs| fs.get(form)).is_none() {
                     return refuse("form-unknown", form);
                 }
+                let keep = match e.get("keep_pending") {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => {
+                        return refuse(
+                            "effect-malformed",
+                            "timer.keep_pending: true, or left out",
+                        );
+                    }
+                };
                 Effect::Timer {
                     form: a_name(&format!("{}:{form}", namespace(entry)))?,
                     after,
+                    keep,
                 }
             }
             ("reparent", _) => reparent_alone(entry, e, args)?,

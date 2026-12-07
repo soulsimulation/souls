@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import {checkFiles, KINDS_DIR} from './check.mjs';
 import {loadDir} from './format.mjs';
 import {defOf, look} from './look.mjs';
-import {CASES, KIND_DIRS, loadCases, loadEffectCases, loadKinds, mismatches, same} from '../../packages/form-rules/src/load.ts';
+import {CASES, KIND_DIRS, caseTimers, loadCases, loadEffectCases, loadKinds, mismatches, same} from '../../packages/form-rules/src/load.ts';
 import {decide} from '../../packages/form-rules/src/rules.ts';
 import {apply, effects} from '../../packages/form-rules/src/effects.ts';
 
@@ -46,12 +46,18 @@ function ruleCase(kinds, c) {
   return off.length ? [`${off.join(', ')} differ: got ${JSON.stringify(Object.fromEntries(off.map(k => [k, v[k]])))}`] : [];
 }
 
-/** Run one effect case as packages/form-rules runs it: each act through effects and apply, again with its receipt, then the state after. */
+/** Run one effect case as packages/form-rules runs it: each act through effects and apply, again with its receipt, then the state after;
+ *  a case with `world_timers` keeps its pending timers (`caseTimers`, #6372). */
 function effectCase(kinds, c) {
   const out = [];
   let state = structuredClone(c.state);
+  const timers = caseTimers();
   for (const [k, step] of c.do.entries()) {
-    const result = effects({kinds, act: step.act, state: {...state, actor: step.actor ?? state.actor, now_us: step.now_us ?? state.now_us}, receipt: step.receipt});
+    const now = step.now_us ?? state.now_us ?? 0;
+    const missing = step.due && (c.world_timers ? timers.fire(step.act.this, step.act.form, now) : 'due is for a case with world_timers');
+    if (missing) { out.push(`step ${k}: ${missing}`); break; }
+    const nodes = c.world_timers ? timers.on(state.nodes) : state.nodes;
+    const result = effects({kinds, act: step.act, state: {...state, nodes, actor: step.actor ?? state.actor, now_us: now}, receipt: step.receipt});
     const off = step.expect ? mismatches(step.expect, result) : [];
     if (off.length) { out.push(`step ${k}: ${off.join(', ')} differ: got ${JSON.stringify(Object.fromEntries(off.map(x => [x, result[x]])))}`); break; }
     const once = apply(state, result);
@@ -60,7 +66,9 @@ function effectCase(kinds, c) {
     const twice = apply(once.state, result);
     if (!(twice.ok && twice.again && same(twice.state, once.state))) { out.push(`step ${k}: applied again with its receipt, it changed the state`); break; }
     state = once.state;
+    if (c.world_timers) timers.set(result.timers, step.receipt, now);
   }
+  if (!out.length) for (const [id, want] of Object.entries(c.pending_after ?? {})) if (!same(timers.of(id), want)) out.push(`pending after: ${id} has ${JSON.stringify(timers.of(id))}`);
   if (!out.length) for (const [id, want] of Object.entries(c.after ?? {})) if (!same(state.nodes[id] ?? null, want)) out.push(`after: ${id} is ${JSON.stringify(state.nodes[id] ?? null)}`);
   return out;
 }
