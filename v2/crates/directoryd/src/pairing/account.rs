@@ -72,6 +72,15 @@ struct Login {
     name: String,
     label: String,
 }
+/// Deletes the agent login requests, pending or cancelled, made before `before` (#6584); a `ready` one stays, its poll
+/// derives the token again. The count deleted.
+pub(super) fn sweep_logins(db: &rusqlite::Connection, before: i64) -> rusqlite::Result<usize> {
+    db.execute(
+        "DELETE FROM agent_login_requests_v1 WHERE state IN ('pending', 'cancelled') AND created < ?1",
+        params![before],
+    )
+}
+
 impl Pairing {
     fn login_request(&self, id: &str) -> Result<Request> {
         sql(self.db.lock().expect("the store").query_row(
