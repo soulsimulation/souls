@@ -401,7 +401,13 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
     // in its parent is left as the other tests have it): the hall lecture's `lectern` 520 mm and the card game's
     // `at_the_deck` 1600 mm on the walkers' side of their things, as the entries place them.
     if standing {
-        for (thing, point) in [(hall_lecture(), lectern_at()), (card_game(), deck_at())] {
+        // #6482: and the dance floor's `at_the_deck` (slot 1), 6.4 m behind its middle, as the entry places it.
+        let floor_deck = Vec3::new(dance_floor_at().x, 0, dance_floor_at().z - 6_400_000);
+        for (thing, point) in [
+            (hall_lecture(), lectern_at()),
+            (card_game(), deck_at()),
+            (dance_floor(), floor_deck),
+        ] {
             let place = replica::moves::Place::from_value(
                 &decode(&replica::effects::fixture_bytes(STANDING)?)
                     .unwrap()
@@ -1909,3 +1915,7 @@ fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_pla
     assert_eq!(music(&r), "eden:calm");
     world.stop();
 }
+
+/// #6482: a role's part, kept running by the world on the dance floor.
+#[path = "role_part.rs"]
+mod role_part;

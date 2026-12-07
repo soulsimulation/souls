@@ -1,0 +1,328 @@
+//! #6482: a role's part on a served world (lockstep, 50 ms a tick). Eden's dance floor says its `dancer` dances while
+//! its `playing` is true, on the beat. The second walker plays the deck; the first joins the dance and sends nothing
+//! more. The world starts the dance itself, as the dancer's own act, under an intent minted from its `dancer` link
+//! (`worldd::parts::scope_of`), and keeps it going until the music stops, the Soul acts on its own, or it leaves.
+//! `cargo test -p worldd --test acts role_part -- --nocapture`.
+use super::*;
+use replica::time::Micros;
+
+/// Ticks a second.
+const SECOND: i64 = 20;
+
+/// One act the world started for a part: its intent, the body, and the world times it started and ended (if it has).
+#[derive(Debug)]
+struct PartRun {
+    intent: Id,
+    body: Id,
+    started: Micros,
+    ended: Option<(Micros, String)>,
+}
+
+/// Every act in the log whose intent a role link's part minted (`scope_of` one of `links`), in log order; and how many
+/// entries those intents caused that are not a form's own start, move or end (none: nothing about parts is written
+/// beyond the acts' own records).
+fn part_runs(store: &Mem, links: &[Id]) -> (Vec<PartRun>, usize) {
+    let scopes: Vec<_> = links.iter().map(|l| worldd::parts::scope_of(*l)).collect();
+    let (mut runs, mut other) = (Vec::<PartRun>::new(), 0);
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let Cause::Intent(intent) = e.envelope.cause else {
+                continue;
+            };
+            if !scopes.contains(&intent.scope()) {
+                continue;
+            }
+            for ev in e.events.iter().flatten() {
+                match ev.name.as_str() {
+                    "souls:form-started" => runs.push(PartRun {
+                        intent,
+                        body: ev
+                            .fields
+                            .get(&2)
+                            .map(|v| replica::effects::read_id(v).unwrap())
+                            .unwrap(),
+                        started: e.envelope.at,
+                        ended: None,
+                    }),
+                    "souls:form-ended" => {
+                        let how = ev.fields.values().find_map(|v| match v {
+                            Value::Text(n) => Some(n.as_str().to_owned()),
+                            _ => None,
+                        });
+                        if let Some(r) = runs.iter_mut().find(|r| r.intent == intent) {
+                            r.ended = Some((e.envelope.at, how.unwrap_or_default()));
+                        }
+                    }
+                    "souls:form-move" => {}
+                    _ => other += 1,
+                }
+            }
+        }
+    }
+    (runs, other)
+}
+
+/// Whether `body` is in a part's act at world time `at`.
+fn dancing(runs: &[PartRun], body: Id, at: Micros) -> bool {
+    runs.iter()
+        .any(|r| r.body == body && r.started <= at && r.ended.as_ref().is_none_or(|e| e.0 > at))
+}
+
+/// The links of `ty` on `thing` from `body`.
+fn link_of(r: &Replica, thing: Id, ty: &str, body: Id) -> Option<Id> {
+    let t = r.tree();
+    t.links_at(thing)
+        .iter()
+        .find_map(|e| (t.ty(e).as_str().ends_with(ty) && e.other == body).then_some(e.link))
+}
+
+/// The world time at tick `tick`, read from the log's last record: its tick and its entries' time (lockstep: 50 ms a
+/// tick, an entry at most a tick past its tick's start).
+fn at_tick(store: &Mem, tick: i64) -> Micros {
+    let mut base = None;
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if let (Some(Value::Uint(k)), Some(e)) = (p.rest.get(&answers::TICK), p.effects.first()) {
+            base = Some(e.envelope.at - *k as i64 * 50_000);
+        }
+    }
+    base.expect("a record with entries") + tick * 50_000
+}
+
+/// The world time of the last entry with an event named `…<suffix>`.
+fn event_at(store: &Mem, suffix: &str) -> Micros {
+    let mut at = None;
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            if e.events
+                .iter()
+                .flatten()
+                .any(|ev| ev.name.as_str().ends_with(suffix))
+            {
+                at = Some(e.envelope.at);
+            }
+        }
+    }
+    at.unwrap_or_else(|| panic!("no {suffix} in the log"))
+}
+
+/// The DJ (the second walker) plays the deck: the music is on.
+fn music_on(world: &answers::World, n: u64, t: i64) -> i64 {
+    let play = intent_bytes(
+        w2(),
+        n,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(world, t + 900, Some((t + 1, play)));
+    assert!(matches!(done, Some(Ok(_))), "the deck plays: {done:?}");
+    t
+}
+
+#[test]
+fn a_dancer_dances_until_the_music_stops_it_acts_or_it_leaves_and_again_after_a_restart() {
+    let (world, store, initial, _) = hall_world(
+        "part",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let t = music_on(&world, 1, 0);
+    // A1: one join, and nothing more from its client.
+    let (done, t, _) = join_the_dance(&world, w1(), 1, t);
+    assert!(matches!(done, Some(Ok(_))), "joined: {done:?}");
+    let r = replay(&initial, &store);
+    let link = link_of(&r, dance_floor(), "dancer", w1()).expect("the dancer's link");
+    let joined_at = at_tick(&store, t);
+    // Five minutes of world time, the client present but silent.
+    let mut t = t;
+    for _ in 0..10 {
+        tell(&world, vec![(w1(), true), (w2(), true)], false);
+        t = run_to(&world, t + 30 * SECOND, None).1;
+    }
+    let now = at_tick(&store, t);
+    let (runs, other) = part_runs(&store, &[link]);
+    println!(
+        "#6482 A1: joined at {joined_at}, now {now} ({} s later): part runs {runs:?}",
+        (now - joined_at) / 1_000_000
+    );
+    assert!(now - joined_at >= 300_000_000, "five minutes of world time");
+    assert!(dancing(&runs, w1(), now), "still dancing five minutes on");
+    assert!(runs.iter().all(|r| r.body == w1()));
+    assert_eq!(other, 0, "nothing but the acts' own records");
+    // A2: the music stops; the dancer is still within a second.
+    let stop = intent_bytes(
+        w2(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 2 * SECOND, Some((t + 1, stop)));
+    assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
+    let (runs, _) = part_runs(&store, &[link]);
+    let off_at = event_at(&store, "music_off");
+    let stilled = runs.last().and_then(|r| r.ended.clone());
+    println!("#6482 A2: music off at {off_at}; the dance ended {stilled:?}");
+    let (stilled, how) = stilled.expect("the dance ended");
+    assert!(
+        stilled - off_at <= 1_000_000,
+        "still within a second: {} µs",
+        stilled - off_at
+    );
+    assert!(how.contains("left"), "ended as a stop ends a run: {how}");
+    // It stays still while the music is off.
+    let (_, t, _) = run_to(&world, t + 5 * SECOND, None);
+    let (quiet, _) = part_runs(&store, &[link]);
+    assert_eq!(
+        quiet.len(),
+        runs.len(),
+        "no part started while the music is off"
+    );
+    // The DJ steps off and plays again: the dancer dances again within a beat.
+    let off = intent_bytes(
+        w2(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, off)));
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "the DJ stops playing: {done:?}"
+    );
+    let t = music_on(&world, 4, t);
+    let on_at = event_at(&store, "music_on");
+    let (runs, _) = part_runs(&store, &[link]);
+    let again = runs.last().expect("a run");
+    println!("#6482 A2: music on at {on_at}; dancing again {again:?}");
+    assert!(
+        again.started >= on_at && again.ended.is_none(),
+        "dancing again"
+    );
+    assert!(
+        again.started - on_at <= 1_100_000,
+        "within a beat: {} µs",
+        again.started - on_at
+    );
+    // A3: the Soul's own act replaces the part; when it is done, the part runs again.
+    let wave = intent_bytes(w1(), 2, "test:wave", Some(w1()), BTreeMap::new());
+    let sent = at_tick(&store, t + 1);
+    let (done, _, _) = run_to(&world, t + 200, Some((t + 1, wave)));
+    assert!(matches!(done, Some(Ok(_))), "it waves: {done:?}");
+    let (runs, _) = part_runs(&store, &[link]);
+    println!("#6482 A3: waved, sent at {sent}; part runs {runs:?}");
+    let cut = runs
+        .iter()
+        .find(|r| r.started < sent && r.ended.as_ref().is_some_and(|e| e.0 >= sent))
+        .expect("the wave ended the dance");
+    assert!(cut.ended.as_ref().unwrap().1.contains("left"));
+    let last = runs.last().unwrap();
+    assert!(
+        last.started > cut.ended.as_ref().unwrap().0 && last.ended.is_none(),
+        "dancing again after the wave"
+    );
+    // A4: the world restarts in the middle; the dancer dances again within 2 s.
+    world.stop();
+    let (world, store, _, _) =
+        hall_world("part", true, store, worldd::away::GONE_AFTER, None, true);
+    let (_, now, _) = run_to(&world, 0, None);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let back = at_tick(&store, now);
+    let (_, t, _) = run_to(&world, now + 2 * SECOND, None);
+    let (runs, other) = part_runs(&store, &[link]);
+    let last = runs.last().unwrap();
+    println!("#6482 A4: restarted at tick {now} ({back}); last part run {last:?}");
+    assert!(
+        last.started >= back && last.ended.is_none(),
+        "dancing again after the restart"
+    );
+    assert!(
+        last.started - back <= 2_000_000,
+        "within 2 s: {} µs",
+        last.started - back
+    );
+    assert_eq!(other, 0);
+    // A3: leave frees it at once, and nothing starts it again.
+    let leave = intent_bytes(
+        w1(),
+        3,
+        "eden:leave_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + SECOND, Some((t + 1, leave)));
+    assert!(matches!(done, Some(Ok(_))), "left: {done:?}");
+    let (_, _, _) = run_to(&world, t + 5 * SECOND, None);
+    let (after, _) = part_runs(&store, &[link]);
+    println!("#6482 A3: left; part runs {after:?}");
+    assert!(after.iter().all(|r| r.ended.is_some()), "free");
+    assert_eq!(after.len(), runs.len(), "never started again");
+    world.stop();
+}
+
+/// A6: a dancer holding a thing (`dance` needs empty hands) is not danced, and nothing is written to it.
+#[test]
+fn a_dancer_holding_a_thing_is_not_danced_and_hears_no_refusal() {
+    let (world, store, initial, _) = hall_world(
+        "part-held",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let take = intent_bytes(w1(), 1, "test:take", Some(vessel()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, 300, Some((1, take)));
+    assert!(matches!(done, Some(Ok(_))), "holding the vessel: {done:?}");
+    let t = music_on(&world, 1, t);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let join = intent_bytes(
+        w1(),
+        2,
+        "eden:join_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: t + 1,
+            bytes: join,
+            reply: tx,
+        })
+        .unwrap();
+    let ran = ran(&world, t + 900 + 10 * SECOND);
+    let answers: Vec<_> = rx
+        .try_iter()
+        .filter(|f| answers::progress_of(f).is_none())
+        .map(|f| answer_in(&f))
+        .collect();
+    let r = replay(&initial, &store);
+    let link = link_of(&r, dance_floor(), "dancer", w1()).expect("joined, holding it");
+    let (runs, other) = part_runs(&store, &[link]);
+    println!(
+        "#6482 A6: by tick {} answers {answers:?}, part runs {runs:?}",
+        ran.tick
+    );
+    assert_eq!(answers.len(), 1, "the join's own answer, and nothing else");
+    assert!(answers[0].1.is_ok(), "joined: {answers:?}");
+    assert!(runs.is_empty(), "not danced");
+    assert_eq!(other, 0);
+    world.stop();
+}
