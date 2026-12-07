@@ -23,7 +23,7 @@ trackers. Start no new task from the moment the handoff begins.
 4. **Stop.** Confirm no lane is still writing (one that has not stopped is recorded as cut off, with its branch),
    then give Gene the takeover prompt and end the session: "You are the Souls development coordinator, resuming
    the plan #6385. Read AGENTS.md, docs/process/development-coordinator.md (Start or resume), the plan and its lane
-   trackers, the handoff item in the master view's inbox and the latest checkpoint on #6385, then re-dispatch."
+   trackers, the handoff item on the board's Messages tab and the latest checkpoint on #6385, then re-dispatch."
 
 **One writer per worktree.** The successor dispatches only after the previous coordinator and its lanes have
 stopped. Two writers never share a worktree, a branch or the state file.

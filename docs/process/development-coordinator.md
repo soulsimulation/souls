@@ -43,8 +43,8 @@ trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
 
 1. Read `AGENTS.md`, this page, the plan and every tracker: above all each tracker's binding decisions and its
    checklist.
-2. Open the master view (its address is in the private state file). Read the Messages tab: Gene's answers and notes
-   come first. Then read the lanes and tasks.
+2. Open the board (its address and its client are bindings in the private state file). Read the Messages tab:
+   Gene's answers and notes come first. Then read the lanes and tasks.
 3. Check what is actually running and what is open on GitHub against the tasks
    (`node tools/coordinator/status.mjs` gives merges, the queue and what needs a rebase). Fix the board where it
    is wrong.
@@ -151,17 +151,23 @@ in one line, and what the next release will hold.
 
 ## The board
 
-Keep using the board (the master view). Gene watches it to follow the work, so keep all of it current, not only
+Keep the board current. Gene watches it to follow the work, so keep all of it current, not only
 the Messages tab, which reads the `inbox`: the Summary tab (each tranche, the horizons, the milestones, the lanes
 now, every area and the contracts), the Tranches tab (each goal, its checks, what is done, in flight and in trouble),
 and the Areas and Parts tabs (every task, by area and by part). Use the Messages tab too: it is how you and Gene talk. The plan and
 the trackers stay the record of what the tasks are; the board is the record of where each one stands.
 
 The board was rebuilt from the plan's trackers on 6 Dec 2026, with one document per task, area, part, contract,
-milestone and tranche. Write them with the artifact data tool; never republish the page to change them.
+milestone and tranche. The board is private, like the state file: it is not on GitHub, and nothing about where it
+runs goes into the repository, an issue or a pull request. Its address and its client are bindings in the private
+state file, and the client's own notes say which command fits each moment. Each write is one short command that
+waits a few seconds at most and is queued when the board cannot be reached, so writing it never holds up a lane.
+The coordinator writes it; lanes never do. What GitHub knows moves by itself: an open pull request that will close
+a task's issue makes the task `review`, and a closed issue makes it `done` with the pull request that closed it.
 
-- **As each task moves**, set its `status`; when a lane takes it, its `agent` (the lane's name, such as `lane 3`);
-  when it merges, its `pr` and `spent` (agent-hours). One small write each. The page works out each tranche's
+- **As each task moves**, write what GitHub cannot show: `doing` and its `agent` (the lane's name, such as
+  `lane 3`) when a lane takes it, `blocked` or `held` with a `note`, and `spent` (agent-hours) when it merges.
+  One small write each. The page works out each tranche's
   progress, what is in flight, what ran over its ceiling and which checks passed from these.
 - **Every two hours, and at every compaction or hand-over**, update each tranche that moved: `done` (one or two
   lines on what was accomplished), `inFlight`, `trouble` (what is frustrating, over its ceiling or blocked, and
