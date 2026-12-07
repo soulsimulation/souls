@@ -107,22 +107,21 @@ test('God box disappears on sign-out even if the provider retains the same label
 });
 test.after(() => rm(dir, {recursive: true, force: true}));
 
-// Lane PAIR-INWINDOW (Gene's review 2026-10-22 #1): the card's start prompt carries the window code like the New Soul prompt
-// Test ID kept from main (the gate compares assertion IDs); the command is now `pair` (eden.mjs 2.x), was `pair-soul`.
-test('Soul card start prompt names pair-soul with the window code; without a code it still names the command', () => {
-  const withCode = soulStartPrompt('http://localhost:5960/w/inbox', 's_abc', 'Ada', 'K7QX-M2PA');
-  assert.match(withCode, /node eden\.mjs pair "s_abc" --for K7QX-M2PA/);
-  assert.match(withCode, /Soul "Ada" \(ID "s_abc"\)/);
-  assert.match(withCode, /open Sim window/);
-  assert.match(withCode, /start listening/);
-  assert.doesNotMatch(withCode, /eden-agent|pair-soul|approval wait|auto mode/);
-  assert.match(withCode, /Do not create another Soul/);
-  assert.match(withCode, /in this folder\. Do not create another Soul\.\n/, 'PROMPT-SHORT: line 1 = read the skill, resume this Soul here, no new Soul');
-  assert.equal(withCode.split('\n').length, 2); assert.doesNotMatch(withCode, /Always listen|run_in_background|ack each/);
-  assert.ok(withCode.length < 400, `short prompt (${withCode.length} chars)`);
-  const plain = soulStartPrompt('http://localhost:5960/w/inbox', 's_abc', 'Ada', null);
-  assert.match(plain, /node eden\.mjs pair "s_abc" \(/);
-  assert.doesNotMatch(plain, /--for/);
+// #6837: the card's line for a new chat names the one client command a new chat runs from any folder, in the start
+// page's shape (`node ~/souls/soul.mjs pair <world> --name "<Name>" --wait`, which answers `here` for a Soul of this computer)
+test('Soul card start prompt names the one ~/souls/soul.mjs pair --wait command; no eden.mjs, no Soul id, no "this folder"', () => {
+  const line = soulStartPrompt('http://localhost:5960/w/inbox', 'Ada');
+  assert.match(line, /\nFrom any folder, run node ~\/souls\/soul\.mjs pair http:\/\/localhost:5960\/w\/inbox --name "Ada" --wait \(/);
+  assert.match(line, /^Read http:\/\/localhost:5960\/w\/inbox\/skill\.md and resume my existing Soul "Ada"\. Do not create another Soul\.\n/);
+  assert.match(line, /open world page/);
+  assert.match(line, /start listening/);
+  assert.doesNotMatch(line, /eden\.mjs|eden-agent|pair-soul|s_abc|this folder|--for|approval wait|auto mode/);
+  assert.equal((line.match(/node /g) ?? []).length, 1, 'one command');
+  assert.equal(line.split('\n').length, 2); assert.doesNotMatch(line, /Always listen|run_in_background|ack each/);
+  assert.ok(line.length < 400, `short prompt (${line.length} chars)`);
+  // the battery's stand-in (tools/first-day/stand-in.mjs follow) reads the command as a person's agent would
+  const ran = [...line.matchAll(/(?:`|\brun\s+)(node\s+[^`;(\n]+?)(?:`|\s*\(|;|\.\s|$)/g)].map((m) => m[1].trim());
+  assert.deepEqual(ran, ['node ~/souls/soul.mjs pair http://localhost:5960/w/inbox --name "Ada" --wait']);
 });
 
 test('AWAY-UI: the page-wide agent presence store follows owner-inbox reports both ways; unknown makes no claim', async () => {
