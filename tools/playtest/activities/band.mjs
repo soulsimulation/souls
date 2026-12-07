@@ -99,6 +99,14 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     // everyone walks to the hall's door first, together, each to its end
     await Promise.all(seats.map(async (s, k) => ended(s, await s.cli('walk', `${DOOR[0] - 0.5 * (k % 3)},${DOOR[1] - 0.6 * Math.floor(k / 3)}`, '--wait'))));
     log('all at the door');
+    // A4's check is shown to work first: at the door, before anyone has joined, the bystander hears a line the
+    // leader-to-be says (its `heard` event is found)
+    await Promise.all(seats.map((s) => s.cli('wait', '--for', '1')));
+    const probe = 'Can everyone hear me at the back?';
+    await seats[LEADER].cli('say', probe);
+    await sleep(3000);
+    const control = { line: probe, bystanderHeard: await heard(seats[BYSTANDER], probe) };
+    log(`check: the bystander heard the leader's first line at the door: ${control.bystanderHeard}`);
     // the players: sit at (or take up) an instrument and play it, each act to its end, then join the band
     await Promise.all(PLAYERS.map(async (p, k) => {
       const seat = seats[k], thing = await find(seat, p.words, p.kind);
@@ -116,14 +124,8 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     out.countIn = await lead.cli('act', `count_in:${band.id}`, '--wait');
     out.looks.leader = await lead.cli('look');
     out.looks.player = await seats[0].cli('look');
-    // A4: the check is shown to work first (the bystander, at the door, hears a line from the leader), then the
-    // bystander goes 30 m away and the leader's measured line is looked for in every seat's events
+    // A4: the bystander goes 30 m away; the leader's measured line is looked for in every seat's events
     const bystander = seats[BYSTANDER], others = seats.filter((s) => s !== lead);
-    await Promise.all(seats.map((s) => s.cli('wait', '--for', '1')));
-    const probe = 'Can everyone hear me at the back?';
-    await lead.cli('say', probe);
-    await sleep(3000);
-    const control = { line: probe, bystanderHeard: await heard(bystander, probe), bystanderM: (await find(bystander, 'band stand', 'eden:band'))?.metres ?? null };
     await Promise.all(others.filter((s) => s !== bystander).map((s) => s.cli('wait', '--for', '1')));
     control.walk = await ended(bystander, await bystander.cli('walk', AWAY.join(','), '--wait'));
     const line = 'Two bars, then the chorus.';
