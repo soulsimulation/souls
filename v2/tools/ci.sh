@@ -486,9 +486,9 @@ if on worldd; then
 fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
-# sim's in release: in a debug build its lib tests alone took 12 minutes on 48 cores (#6365).
+# Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 if on facts-sim && [[ -n $full ]]; then tests_facts sim --release; fi
-if on facts-worldd && [[ -n $full ]]; then tests_facts worldd; fi
+if on facts-worldd && [[ -n $full ]]; then tests_facts worldd --release; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
