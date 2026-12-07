@@ -1011,8 +1011,9 @@ impl Skill for Route {
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
         }
-        // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2).
-        if self.detour.is_none() {
+        // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
+        // stands for the one it named, and a step back would end the giving uncounted (#6775).
+        if self.detour.is_none() && self.giving.is_none() {
             let close = room + 2 * self.speed * self.tick / 1_000_000;
             let standing = |id: Id| self.resting.iter().any(|(i, k)| *i == id && *k >= STANDING);
             let blocker = near

@@ -15,7 +15,7 @@ use replica::host::{Answer, Ask, F_GIVES_WAY, Host, Near, Progress, Seen, Skill}
 use replica::ids::{Id, Scope};
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
-use skills::route::{GIVE_MOST, Leg, ROOM, Route, SLACK};
+use skills::route::{GIVE, GIVE_MOST, Leg, ROOM, Route, SLACK};
 
 const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
@@ -205,13 +205,11 @@ fn c6775_the_one_named_passes_one_radius_and_slack_off_and_one_not_named_is_held
     );
 }
 
-/// Nobody is frozen: a body that keeps moving ahead of the one giving way, and never passes, holds it `GIVE_MOST`
-/// ticks at most, and is not given way to again while it stays near.
-#[test]
-fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
+/// A walker held by a lower id with no walk, which came toward it and stands in the strip's middle, no way round
+/// it. Once named that body shuffles 5 mm to and fro every tick (so it never stands and never passes) or stands
+/// still. The first and last tick the walker's mark named it, the ticks it did in all, and whether it does at the end.
+fn held_by_one_that_never_passes(shuffles: bool) -> (i64, i64, i64, bool) {
     let (a, b) = (id(1), id(2));
-    // The lower id has no walk: it comes toward the walker, then stands in the strip's middle, no way round it. Once named, it shuffles 5 mm to
-    // and fro every tick, so it never stands and never passes.
     let mut was: BTreeMap<Id, Was> = [(a, Vec3::new(800_000 + IN * STEP, 0, 0)), (b, Vec3::ZERO)]
         .into_iter()
         .map(|(i, at)| {
@@ -230,7 +228,7 @@ fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
     let names = |w: &BTreeMap<Id, Was>| {
         w[&b].fields.get(&F_GIVES_WAY).and_then(|v| read_id(v).ok()) == Some(a)
     };
-    let (mut first, mut last, mut now) = (None, None, 0);
+    let (mut first, mut last, mut count, mut now) = (None, None, 0, 0);
     for tick in 0..600i64 {
         let mut next = was.clone();
         let mut host = Strip {
@@ -264,8 +262,7 @@ fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
         } else {
             other.velocity = Vec3::ZERO;
         }
-        if first.is_some() {
-            let other = next.get_mut(&a).expect("a body");
+        if shuffles && first.is_some() {
             let dx = if tick % 2 == 0 { 5_000 } else { -5_000 };
             other.at.x += dx;
             other.velocity = Vec3::new(dx * 1_000_000 / TICK, 0, 0);
@@ -275,16 +272,137 @@ fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
         if names(&was) {
             first.get_or_insert(tick);
             last = Some(tick);
+            count += 1;
         }
         if end != Progress::Going {
             break;
         }
     }
-    println!("#6775 strip, one that never passes: named from tick {first:?} to tick {last:?}");
-    let (first, last) = (first.expect("it gives way"), last.expect("it gives way"));
-    assert!(
-        last - first <= i64::from(GIVE_MOST) + 1,
-        "it gives way {GIVE_MOST} ticks at most, and once: from {first} to {last}"
+    (
+        first.expect("it gives way"),
+        last.expect("it gives way"),
+        count,
+        names(&was),
+    )
+}
+
+/// Nobody is frozen: a body that keeps moving ahead of the one giving way, and never passes, holds it `GIVE_MOST`
+/// ticks at most, and is not given way to again while it stays near.
+#[test]
+fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
+    let (first, last, count, named) = held_by_one_that_never_passes(true);
+    println!(
+        "#6775 strip, one that never passes: named from tick {first} to tick {last}, {count} ticks"
     );
-    assert!(!names(&was), "the mark is off at the end");
+    assert!(
+        last - first <= i64::from(GIVE_MOST) + 1 && count == last - first + 1,
+        "it gives way {GIVE_MOST} ticks at most, and once: from {first} to {last}, {count} ticks"
+    );
+    assert!(!named, "the mark is off at the end");
+}
+
+/// One that stands still where it is named took no way: the giver stands `GIVE` ticks for it, once, and its own step
+/// back while it gives way does not start the count again (review of #6792).
+#[test]
+fn c6775_one_that_stands_still_holds_the_giver_give_ticks_and_once() {
+    let (first, last, count, named) = held_by_one_that_never_passes(false);
+    println!(
+        "#6775 strip, one that stands still: named from tick {first} to tick {last}, {count} ticks"
+    );
+    assert!(
+        last - first <= i64::from(GIVE) + 1 && count == last - first + 1,
+        "it gives way {GIVE} ticks, and once: from {first} to {last}, {count} ticks"
+    );
+    assert!(!named, "the mark is off at the end");
+}
+
+/// Two walkers head-on along the strip's middle, where neither passes the other at all: the walk itself sets the mark.
+/// The higher id names the lower, the lower never names the higher, and the higher stands for it `GIVE` ticks, once;
+/// the two are never nearer than the walk's whole room.
+#[test]
+fn c6775_two_walkers_head_on_the_higher_id_names_the_lower_once() {
+    let (a, b) = (id(1), id(2));
+    let goal = BTreeMap::from([
+        (a, Vec3::new(8_000_000, 0, 0)),
+        (b, Vec3::new(-7_000_000, 0, 0)),
+    ]);
+    let mut was: BTreeMap<Id, Was> = [(a, Vec3::ZERO), (b, Vec3::new(1_000_000, 0, 0))]
+        .into_iter()
+        .map(|(i, at)| {
+            (
+                i,
+                Was {
+                    at,
+                    velocity: Vec3::ZERO,
+                    fields: BTreeMap::new(),
+                },
+            )
+        })
+        .collect();
+    let mut runs: BTreeMap<Id, Route> = goal
+        .iter()
+        .map(|(&i, &to)| (i, Route::new(vec![Leg { to, link: None }], SPEED, TICK)))
+        .collect();
+    let (mut nearest, mut now) = (i64::MAX, 0);
+    // The ticks each one's mark named the other: first, last and count.
+    let mut named: BTreeMap<u64, (i64, i64, i64)> = BTreeMap::new();
+    for tick in 0..400i64 {
+        let mut next = was.clone();
+        for (&who, run) in runs.iter_mut() {
+            let mut host = Strip {
+                body: who,
+                now,
+                was: &was,
+                input: None,
+                set: Vec::new(),
+            };
+            assert_eq!(run.step(&mut host), Progress::Going, "neither passes");
+            let me = next.get_mut(&who).expect("a body");
+            for (f, to) in host.set {
+                me.fields.insert(f, to);
+            }
+            let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
+            let at = Vec3::new(
+                me.at.x + v.x * TICK / 1_000_000,
+                0,
+                me.at.z + v.z * TICK / 1_000_000,
+            );
+            if at.z.abs() <= HALF && at != me.at {
+                (me.at, me.velocity) = (at, v);
+            } else {
+                me.velocity = Vec3::ZERO;
+            }
+        }
+        was = next;
+        now += TICK;
+        nearest = nearest.min(apart(was[&a].at, was[&b].at));
+        for (who, other) in [(a, b), (b, a)] {
+            if was[&who]
+                .fields
+                .get(&F_GIVES_WAY)
+                .and_then(|v| read_id(v).ok())
+                == Some(other)
+            {
+                let n = named.entry(who.counter()).or_insert((tick, tick, 0));
+                (n.1, n.2) = (tick, n.2 + 1);
+            }
+        }
+    }
+    println!(
+        "#6775 strip, two walkers head-on: named (who: first, last, ticks) {named:?}; nearest {} mm",
+        nearest / 1000
+    );
+    let &(first, last, count) = named.get(&2).expect("the higher id gives way");
+    assert!(
+        !named.contains_key(&1),
+        "the lower id never gives way: {named:?}"
+    );
+    assert!(
+        last - first <= i64::from(GIVE) + 1 && count == last - first + 1,
+        "it gives way {GIVE} ticks, and once: from {first} to {last}, {count} ticks"
+    );
+    assert!(
+        nearest >= 2 * ROOM + SLACK - 5_000,
+        "never nearer than the walk's whole room: {nearest} um"
+    );
 }
