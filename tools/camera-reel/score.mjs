@@ -639,5 +639,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!entries.length && !rundowns.length) { console.error(`no ${LOG_FORMAT} logs or Broadcast rundowns found`); process.exit(1); }
   if (entries.length) console.log(report(entries, cat));
   // #6505: a Broadcast take's rundown, the yardstick's table per scene
-  for (const [id, takes] of Map.groupBy(rundowns, (r) => r.scene)) console.log(`\n== ${id}: the yardstick (rundown)\n${printRundown(Object.fromEntries(takes.map((t) => [t.variant, t.card])))}`);
+  // two takes of one variant (two runs) are told apart by their run folder's name
+  for (const [id, takes] of Map.groupBy(rundowns, (r) => r.scene)) {
+    const name = (t) => (takes.filter((x) => x.variant === t.variant).length > 1 ? `${t.variant} ${basename(dirname(t.dir))}` : t.variant);
+    console.log(`\n== ${id}: the yardstick (rundown)\n${printRundown(Object.fromEntries(takes.map((t) => [name(t), t.card])))}`);
+  }
 }

@@ -157,7 +157,24 @@ from the scripted events, not from a record's `tier`, so main and every branch a
 | Cuts under 6 s apart; shots over 30 s | from `cut`, `t0`, `t1` | 0; 0 |
 | Camera cost per frame | mean and 95th percentile | stated; not worse than main by more than 0.2 ms |
 
-NOISE_SECTION
+**Baseline and noise (main, 7 December 2026).** Two takes of n. 49 and one of n. 43, each a single page on a build
+machine's GPU (36 fps median in Eden, 60 in the hamlet), `--variants new`. Broadcast seeds from the page's clock, so
+two takes differ by design: the difference between the two live takes is the noise a branch must beat.
+
+| Number | Live take 1 | Live take 2 | Noise | Quiet (n. 43) |
+|---|---|---|---|---|
+| Social share | 80.8% of 120 s | 84.1% of 120 s | 3 points | no social event |
+| Time to cover: median; within 15 s | 6.9 s; 100% | 2.8 s; 100% | 4 s | – |
+| Repeat index | 31.4% | 42.9% | 11 points | 12.5% |
+| Early returns | 14 | 17 | 3 | 6 |
+| Scale mix A+W / M / C | 26 / 66 / 9% | 20 / 71 / 6% | 6 points | 0 / 100 / 0% |
+| Moving shots, by shots / air | 40 / 39% | 49 / 51% | 9 / 13 points | 0 / 0% |
+| Cast shown | 100% | 100% | – | 100% |
+| Cuts under 6 s; shots over 30 s | 0; 0 | 0; 0 | – | 0; 0 |
+| Camera cost, mean / p95 ms | 0.77 / 4.0 | 0.66 / 3.8 | 0.1 / 0.2 | 0.32 / 0.8 |
+
+The chess game did not stage in either take (`play_white` refused `souls:no-way`; the scene's `gap`), and the
+balloon was away on its lap at 0 s in take 1, so take 1 scores five events and take 2 six.
 
 ## Running the reel
 
