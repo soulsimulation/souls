@@ -102,7 +102,7 @@ const KEY_KEYS = ['at_permille', 'hands', 'lean_mrad', 'look_mrad', 'hop_mm'];
 
 /** Validate one drawing of `move` (its move record, or undefined when content/moves has none); `poses` are the page's
  *  pose ids. Returns `{path, reason}` items; an empty list means it is accepted. */
-export function validateDraw(d, name, move, poses) {
+export function validateDraw(d, name, move, poses, reaching = new Set()) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
   if (!isObj(d)) return [{path: '', reason: 'a drawing is a table'}];
@@ -115,7 +115,9 @@ export function validateDraw(d, name, move, poses) {
   if (d.hold !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('hold', 'a hold is drawn with the member it reaches: no pose flags');
   if (d.pose !== undefined && !poses.has(d.pose)) err('pose', `"${d.pose}" is not a pose the page has (activity-poses.ts)`);
   if (d.keys !== undefined) {
-    if (poses.has(name)) err('keys', `"${name}" is a pose id of the page: a keyed move's name would hide it`);
+    // A drawing never overrides a published contact: a move the world puts a hand on a point with (its `contact`, a
+    // held point, or a form that makes it `at` a point of a thing) is drawn by the pose that goes there.
+    if (move?.contact !== undefined || move?.effector === 'held_point' || reaching.has(name)) err('keys', `"${name}" touches a point the world publishes; it is drawn by a pose that goes there, never by keys`);
     if (!Array.isArray(d.keys) || d.keys.length === 0) { err('keys', 'a list of keys'); return errors; }
     let last = -1, shape;
     d.keys.forEach((key, i) => {
@@ -141,12 +143,12 @@ export function validateDraw(d, name, move, poses) {
 export const ownLength = m => Object.entries(m.phases).filter(([k]) => k !== 'hold_us').reduce((n, [, v]) => n + v, 0);
 
 /** Load and validate every drawing in a folder, against the moves loaded from content/moves and the page's pose ids. */
-export function loadDraws(dir, moves, poses) {
+export function loadDraws(dir, moves, poses, reaching = new Set()) {
   const byName = new Map(moves.filter(r => r.move).map(r => [r.move.move, r.move]));
   const out = [];
   for (const f of readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
     const name = f.slice(0, -5), {entry, errors} = parseEntry(readFileSync(join(dir, f), 'utf8'));
-    out.push({file: f, name, draw: entry, move: byName.get(name), errors: [...errors, ...(entry === undefined ? [] : validateDraw(entry, name, byName.get(name), poses))]});
+    out.push({file: f, name, draw: entry, move: byName.get(name), errors: [...errors, ...(entry === undefined ? [] : validateDraw(entry, name, byName.get(name), poses, reaching))]});
   }
   return out;
 }

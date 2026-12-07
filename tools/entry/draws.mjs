@@ -6,22 +6,36 @@
 //   node tools/entry/draws.mjs            write the module (the web build runs this first)
 //   node tools/entry/draws.mjs --check    exit 1 when a drawing is refused or the module is not what the files give
 import {isMain} from '../lib/is-main.mjs';
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadDraws, loadMoves, ownLength} from './move.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const OUT = root + 'apps/web/src/v2-engine/draws.generated.ts';
 
+/** The moves some form in content/kinds makes `at` a point of a thing: the world publishes where the hand touches. */
+export function reachingMoves(dir = root + 'content/kinds', out = new Set()) {
+  for (const e of readdirSync(dir, {withFileTypes: true})) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) { reachingMoves(p, out); continue; }
+    if (!e.name.endsWith('.json')) continue;
+    let entry; try { entry = JSON.parse(readFileSync(p, 'utf8')); } catch { continue; }
+    for (const f of Object.values(entry?.forms ?? {})) for (const s of f?.steps ?? []) if (s?.step === 'move' && s.at !== undefined) out.add(s.move);
+  }
+  return out;
+}
+
 /** The drawings by move name as the page reads them, and every refused file's errors. */
 export async function drawsOf() {
   const {POSE_IDS} = await import('../../mars/viewer/app/engine-view/activity-poses.ts');
-  const loaded = loadDraws(root + 'content/draws', loadMoves(root + 'content/moves'), POSE_IDS);
+  const loaded = loadDraws(root + 'content/draws', loadMoves(root + 'content/moves'), POSE_IDS, reachingMoves());
   const draws = {};
   for (const r of loaded) {
     if (r.errors.length) continue;
     const d = r.draw;
     draws[r.name] = {
+      ...(d.hold ? {} : {activity: d.pose ?? `keys:${r.name}`}),
       ...(d.pose !== undefined ? {pose: d.pose} : {}),
       ...(d.keys !== undefined ? {keys: d.keys, us: ownLength(r.move)} : {}),
       whole_body: d.whole_body ?? false, loop: d.loop ?? false, seated_ok: d.seated_ok ?? !(d.whole_body ?? false),
@@ -54,6 +68,6 @@ if (isMain(import.meta.url)) {
     if (now !== text) console.error('apps/web/src/v2-engine/draws.generated.ts is not what content/draws gives: run node tools/entry/draws.mjs');
     process.exit(refused.length || now !== text ? 1 : 0);
   }
+  if (refused.length) process.exit(1);
   writeFileSync(OUT, text);
-  process.exit(refused.length ? 1 : 0);
 }

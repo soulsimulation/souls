@@ -10,8 +10,9 @@ import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 // exercise/dance ids, and small hand props. Pure function of (activity, base, prop, seconds, id): canonical
 // roots, contacts, seats and hands stay the engine's; engine hand points / grips always win over this layer.
 
-/** #6486: the drawings made of keys (`content/draws/<move>.json` with `keys`), by activity id (the move's name). */
-const KEYED: ReadonlyMap<string, KeyedDrawing & { whole_body: boolean }> = new Map(Object.entries(DRAWS).flatMap(([move, d]) => d.keys && d.us ? [[move, { keys: d.keys, us: d.us, loop: d.loop, whole_body: d.whole_body }]] : []));
+/** #6486: the drawings made of keys (`content/draws/<move>.json` with `keys`), by their activity id (`keys:<move>`, an id
+ *  space of its own, so a keyed move never hides an activity drawn below or in humans.ts). */
+const KEYED: ReadonlyMap<string, KeyedDrawing & { whole_body: boolean }> = new Map(Object.values(DRAWS).flatMap((d) => d.keys && d.us && d.activity ? [[d.activity, { keys: d.keys, us: d.us, loop: d.loop, whole_body: d.whole_body }]] : []));
 const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_body === wholeBody).map(([id]) => id);
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). */
 const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch'];
@@ -74,8 +75,9 @@ export type FrameOpts = { groundSeat?: boolean; since?: number; gap?: number;ins
 export type DrawKey = { at_permille: number; hands: readonly [readonly [number, number, number] | null, readonly [number, number, number] | null] | null; lean_mrad?: number; look_mrad?: number; hop_mm?: number };
 /** A drawing made of keys over the move's own length (`us`, its phases); `loop` repeats it for as long as its record runs. */
 export type KeyedDrawing = { keys: readonly DrawKey[]; us: number; loop: boolean };
-/** A drawing file as the page reads it (`draws.generated.ts`): a pose of the code below by id, or keys; or a hand hold. */
-export type Drawing = { pose?: string; keys?: readonly DrawKey[]; us?: number; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean };
+/** A drawing file as the page reads it (`draws.generated.ts`): a pose of the code below by id, or keys; or a hand hold.
+ *  `activity` is the activity id the take plays: the pose's id, or `keys:<move>` for keys; none for a hold. */
+export type Drawing = { activity?: string; pose?: string; keys?: readonly DrawKey[]; us?: number; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean };
 const GAP: Record<string, number> = { hug: 0.52, handshake: 0.85, 'high-five': 0.75, give: 0.9, take: 0.9 };
 /** #1977: a rider's hand on a basket's front rim, from the body root: [forward, outward, height above the floor]. */
 export const RIDE_RIM_HAND: HandGoal = [0.3, 0.16, 1.04];

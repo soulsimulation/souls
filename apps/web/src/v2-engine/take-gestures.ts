@@ -9,9 +9,9 @@ import { DRAWS } from './draws.generated.ts';
 
 /** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
  *  (`content/draws/<move>.json`, `draws.generated.ts`): the old renderer's pose its `pose` names, or, for a drawing made of
- *  keys, the move's own name (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none. */
-const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && (d.pose || d.keys));
-export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries(DRAWN.map(([move, d]) => [move, d.pose ?? move]));
+ *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none. */
+const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && d.activity);
+export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries(DRAWN.map(([move, d]) => [move, d.activity!]));
 /** Only moves whose drawing is not whole-body (`seated_ok`) may overlay an authoritative seat; and a reading. */
 export const SEATED_GESTURES: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read']);
 /** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose (`hold`). */

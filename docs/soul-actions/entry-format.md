@@ -843,12 +843,16 @@ page data beside the catalog, read by no engine, so it changes without a new mov
 - `{"keys": [{"at_permille": n, "hands": [[x, y, z], [x, y, z]] | null, "lean_mrad": n, "look_mrad": n, "hop_mm": n}], "loop": bool, "whole_body": bool}`:
   a new pose as data. Each key is at a thousandth of the move's own length (its phases, a held last one left out);
   each hand's goal is from its shoulder (forward, outward, up) in whole millimetres, or `null` to leave that arm to the
-  base posture, in every key or in none; values are eased from key to key. A keyed move's name is its activity id, so
-  it may not be a pose id;
+  base posture, in every key or in none (so a hand with goals starts and ends at its first and last key, seated or
+  not); values are eased from key to key. Its activity id is `keys:<move>`, so it never hides a pose. A drawing with a
+  goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
+  point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
+  move is drawn by a pose that goes there;
 - `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`).
 
-`whole_body` lays out the whole body (it never overlays a seat; `seated_ok` defaults to its opposite), `loop` repeats
-the drawing for as long as its record runs, `pair` marks a move that touches another body. Where the world's record
+`whole_body` lays out the whole body (it never overlays a seat; `seated_ok` defaults to its opposite); `loop` repeats
+keys for as long as the record runs, and for any drawing draws one record on until the next cycle's begins (a dance on
+the beat), where a one-shot pose is not repeated by it; `pair` marks a move that touches another body. Where the world's record
 names a target and a contact, the hand goes there: a drawing never overrides a published contact. A move with no
 drawing file draws nothing.
 

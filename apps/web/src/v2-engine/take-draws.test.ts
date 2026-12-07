@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, activityFrame, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { drawsOf, moduleOf } from '../../../../tools/entry/draws.mjs';
 import { DRAWS } from './draws.generated.ts';
-import { GESTURES, LOOPS, SEATED_GESTURES, gestureFrom, gestureOf } from './take-gestures.ts';
+import { GESTURES, LOOP_HOLD, LOOPS, SEATED_GESTURES, gestureFrom, gestureOf } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
@@ -29,7 +29,8 @@ test('every move draws its drawing, and a move with none draws nothing: the page
   for (const move of moves) {
     const d = DRAWS[move], activity = gestureOf(`eden:${move}@1`);
     if (!d || d.hold) { assert.equal(activity, null, `${move} plays no pose`); continue; }
-    assert.equal(activity, d.pose ?? move, move);
+    assert.equal(activity, d.activity, move);
+    assert.equal(d.activity, d.pose ?? `keys:${move}`, `${move}: a keyed move has its own id space`);
     assert.ok(known.has(activity!), `${move}'s ${activity} is drawn`);
     if (d.pose) assert.ok(POSE_IDS.has(d.pose), `${move}'s pose ${d.pose} is the page's`);
     assert.ok(activityFrame(activity!, 'idle', 1, 'a', { since: 0.5 }), `${move} gives a frame`);
@@ -59,11 +60,18 @@ test('keys are played by interpolation, in metres and radians, and a looped draw
   assert.deepEqual(at(9, once).hands, at(2, once).hands, 'a drawing that does not loop holds its last key');
 });
 
-test('a move whose drawing loops is drawn for as long as its record runs', () => {
-  const looped = Object.entries(DRAWS).find(([, d]) => d.loop && !d.hold)!;
-  assert.ok(looped, 'a drawing file loops');
-  const g = gestureFrom({ name: `eden:${looped[0]}@1`, start: t0, ends: [t0 + 400_000, t0 + 30_000_000] })!;
-  const body: Body = { entity: 'v2_l', soul: 's-l', name: 'Lo', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }], gestures: [g] };
-  const take = chunkOf([body], FROM, frame).take as unknown as Take;
-  for (const s of [0.5, 10, 29]) assert.equal(sampleTake(take, s).entities.v2_l.activity, gestureOf(looped[0]), `at ${s} s`);
+test('a move whose drawing loops is drawn for as long as its record runs, and on to the next cycle; one that does not, to its end', () => {
+  const drawnFor = (move: string) => {
+    const g = gestureFrom({ name: `eden:${move}@1`, start: t0, ends: [t0 + 400_000, t0 + 30_000_000] })!;
+    const body: Body = { entity: 'v2_l', soul: 's-l', name: 'Lo', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }], gestures: [g] };
+    // a take chunk is a second of world time: each time is read from the chunk that holds it
+    return (s: number) => sampleTake(chunkOf([body], FROM + Math.floor(s * 20), frame).take as unknown as Take, s % 0.05).entities.v2_l.activity;
+  };
+  const looped = Object.entries(DRAWS).filter(([, d]) => d.loop && !d.hold), once = Object.entries(DRAWS).filter(([, d]) => !d.loop && !d.hold && !RETURNS.has(d.activity!));
+  assert.ok(looped.length && once.length);
+  for (const [move, d] of [...looped, ...once]) {
+    const at = drawnFor(move);
+    for (const s of [0.5, 10, 29]) assert.equal(at(s), d.activity, `${move} at ${s} s`);
+    assert.equal(at(30 + LOOP_HOLD / 2e6), d.loop ? d.activity : 'idle', `${move} just past its record's end`);
+  }
 });

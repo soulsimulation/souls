@@ -156,7 +156,10 @@ test('#6486: a drawing names a move and a pose the page has, or keys in order; a
   assert.match(refused({pose: 'juggle'}), /not a pose the page has/);
   assert.match(refused({pose: 'wave', keys: []}), /exactly one/);
   assert.match(refused({pose: 'wave', colour: 'red'}), /unknown key/);
-  assert.match(refused({keys: [{at_permille: 0, hands: null}]}), /would hide it/);
+  // A drawing never overrides a published contact: a move with a contact, a held point, or made at a point is not keys.
+  assert.match(refused({keys: [{at_permille: 0, hands: null}]}, 'handshake', moves.handshake), /touches a point/);
+  assert.match(refused({keys: [{at_permille: 0, hands: null}]}, 'pour', moves.pour), /touches a point/);
+  assert.match(validateDraw({keys: [{at_permille: 0, hands: null}]}, 'press', moves.press, poses, new Set(['press'])).map(e => e.reason).join(), /touches a point/);
   assert.match(refused({keys: [{at_permille: 500, hands: null}, {at_permille: 400, hands: null}]}, 'clap', moves.clap), /in order/);
   assert.match(refused({keys: [{at_permille: 0, hands: [null, hand]}, {at_permille: 9, hands: [hand, hand]}]}, 'clap', moves.clap), /every key or in none/);
   assert.match(refused({keys: [{at_permille: 0, hands: [null, [0.06, 0, 0]]}]}, 'clap', moves.clap), /whole millimetres/);
