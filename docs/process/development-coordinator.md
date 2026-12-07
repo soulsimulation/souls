@@ -46,7 +46,8 @@ trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
 2. Open the board (its address and its client are bindings in the private state file). Read the Messages tab:
    Gene's answers and notes come first. Then read the lanes and tasks.
 3. Check what is actually running and what is open on GitHub against the tasks
-   (`node tools/coordinator/status.mjs` gives merges, the queue and what needs a rebase). Fix the board where it
+   (`node tools/coordinator/status.mjs` gives merges, the queue and what needs a rebase; `--plan 6385` gives every
+   open task by lane, with its state, PR and ceiling). Fix the board where it
    is wrong.
 4. Read the previous coordinator's process lessons (its handoff). Apply the mechanical ones before dispatching,
    such as a rule in the lane brief or a small script, and say in your first inbox update what you changed.

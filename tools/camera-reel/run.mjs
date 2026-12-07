@@ -138,6 +138,9 @@ async function setupStep(step, ctx, poll = true) {
   if (state === 'refused' && /stopped-short/.test(code)) ({ answer, state } = await toEnd(seat, words, ctx));
   if (state === 'timeout') failStage(`setup ran past setup_max_s at ${step.who}: ${step.cmd.join(' ')}`);
   if (state === 'refused') failStage(`setup refused at ${step.who}: ${step.cmd.join(' ')} → ${code || JSON.stringify(answer).slice(0, 200)}`);
+  // a `wait` that captures can answer first with events already waiting (a sync, earlier answers): it is asked again,
+  // up to three times, until its answer holds what it captures
+  for (let n = 0; n < 3 && words[0] === 'wait' && Object.values(step.capture ?? {}).some((key) => findKey(answer, key) === undefined); n++) ({ answer, state } = await toEnd(seat, words, { ...ctx, poll }));
   for (const [v, key] of Object.entries(step.capture ?? {})) {
     const value = findKey(answer, key);
     if (value === undefined) failStage(`setup: no ${key} in the answer to ${step.who}: ${step.cmd.join(' ')}`);
