@@ -143,6 +143,11 @@ pub trait Host {
         self.legs(node, at, reach)
             .map_or(WalkPlan::Unplanned, WalkPlan::Legs)
     }
+    /// How much further than a standard body this body reaches, µm (#6521): its class's radius less the standard
+    /// radius, so a reach counts from the body's edge. 0 when the world does not say.
+    fn reach_more(&self) -> i64 {
+        0
+    }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
     /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.
     fn within_reach(&self, _node: Id) -> Option<bool> {

@@ -99,3 +99,10 @@ fn a_bad_body_section_is_refused_by_name() {
     }
     assert_eq!(kinds.refused().len(), 3);
 }
+
+/// #6521: a class reaches further than a standard body by its radius less the standard radius, never less.
+#[test]
+fn a_class_reaches_further_by_its_radius_beyond_the_standard() {
+    let more: Vec<i64> = Size::ALL.iter().map(|s| s.reach_more_mm()).collect();
+    assert_eq!(more, vec![0, 0, 110, 220, 1_020]);
+}
