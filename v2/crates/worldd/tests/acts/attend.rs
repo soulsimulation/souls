@@ -1865,6 +1865,12 @@ fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_pla
         "in the same tick"
     );
 
+    // The first Soul walks back to where it began, off the bench's stand point, so the next one's way to it is clear.
+    let walk = intent_bytes(w1(), 3, "eden:walk", Some(ground()), point(at1()));
+    let (done, t, _) = run_to(&world, t + 600, Some((t + 1, walk)));
+    println!("#6608 the first Soul walks away: {done:?} by tick {t}");
+    assert!(matches!(done, Some(Ok(_))), "walked away: {done:?}");
+
     let play = intent_bytes(w2(), 1, "eden:play", Some(piano()), BTreeMap::new());
     let (done, t, seated) = run_to(&world, t + 600, Some((t + 1, play)));
     let r = replay(&initial, &store);
