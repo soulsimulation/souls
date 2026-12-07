@@ -29,7 +29,7 @@ const OWN: [&str; 3] = [
 ];
 
 /// Every file of `content/moves`, by name. A test holds this list to the folder (`tests/content_moves.rs`).
-pub const CONTENT: [(&str, &str); 43] = [
+pub const CONTENT: [(&str, &str); 44] = [
     ("bow", include_str!("../../../../content/moves/bow.json")),
     (
         "cheer",
@@ -99,6 +99,10 @@ pub const CONTENT: [(&str, &str); 43] = [
     (
         "push_ups",
         include_str!("../../../../content/moves/push_ups.json"),
+    ),
+    (
+        "raise_glass",
+        include_str!("../../../../content/moves/raise_glass.json"),
     ),
     (
         "shake_head",

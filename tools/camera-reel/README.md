@@ -10,7 +10,7 @@ the same moment, and a scorecard worked out from a per-frame camera log.
 
 ## Scenes
 
-47 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
+49 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
 length, the camera mode, portrait or landscape, the light, and its set.
 
 | Group | Kinds | Scenes |
@@ -20,7 +20,7 @@ length, the camera mode, portrait or landscape, the light, and its set.
 | Still | bench, activity with an object, two talking, circle of four | 8 |
 | Rides | balloon, cable car, big wheel, boat, carousel | 6 |
 | Groups | six in a line, carry crew, field game, others crossing | 6 |
-| Broadcast | three-minute sessions: quiet, busy, medium | 3 |
+| Broadcast | three-minute sessions: quiet, busy, medium, still; the five-minute live yardstick | 5 |
 
 Round a building, the carousel and the medium Broadcast session are kinds added to the plan's list. Stairs inside a
 building (scenes 46 and 47, added 29 November 2026) take a Soul up flights of indoor stairs, a pause on an upper
@@ -50,7 +50,7 @@ world's map (`worlds` in the file names each). The stock launcher passes a map o
 
 ## Tuning set and held-out set
 
-Scenes are numbered in file order and every third is held out: 15 of 47. The order was fixed on 28 November 2026,
+Scenes are numbered in file order and every third is held out: 16 of 49. The order was fixed on 28 November 2026,
 before any camera ran on any scene, so that the held-out set covers all six worlds and all six groups, each named
 failure keeps at least two tuning scenes, and no kind the plan asks for is only held out. `set` never changes. A new
 scene goes at the end and takes the next number. Held-out scenes run only at gates.
@@ -102,6 +102,79 @@ Soul does not count there: "Another Soul in the line" is that share, worked out 
 `align.startTick` of the `scene.json` beside each log, for the scene's length. A take's log also holds the seconds of
 setup before it (the page opening, Souls running to their marks), which scored whole added climbs and cuts that are
 not in the scene. A log with no `scene.json` beside it is scored whole, and the report says so.
+
+## The yardstick: what Broadcast showed (#6505)
+
+The live director's tasks (#6506 onward) are measured on one scene, n. 49 `broadcast-live-eden`: five minutes in Eden
+2026 with six Souls and seven scripted events that overlap and hand over (a balloon ride, a chess game, two talking,
+then dancing with a third, a jogger who ends on a bench, three at the fire for a story circle, a solo dance, and 40 s
+with nothing new). The step that begins an event names it (`event`), and the scene's `events` give each event its
+Souls, its time and its tier (1 social, 2 eventful). N. 48 `broadcast-still-eden` (six Souls who never move) is held
+out for the tranche's close; the quiet world is n. 43 `broadcast-quiet-hamlet`.
+
+```sh
+node tools/camera-reel/run.mjs --scene broadcast-live-eden --variants new
+```
+
+Film `new` only (`old` is the old Broadcast). The runner prints the table below for a Broadcast scene and keeps it in
+`scene.json` `rundown`; `node tools/camera-reel/score.mjs <run or scene folder>` prints it again from the files.
+
+**The rundown.** A Broadcast page keeps `window.__soulsRundown` (apps/web/src/WorldBroadcast.ts), the last 400 shots,
+always; a Broadcast take saves it with the camera's cost per frame as `<variant>.rundown.json`. One record per framing
+(a framing is the planner's choice and beat, a town view's move, or the ride, tracker or old-path shot of a choice);
+a record closes when the next opens, so the records cover the take with no gap.
+
+| Field | What |
+|---|---|
+| `t0`, `t1` | wall seconds (`Date.now() / 1000`) the framing opened and closed |
+| `cut` | it began with a cut (a change of path, an old-path or ride change, or the planner's, tracker's or tour's own cut) |
+| `key` | the director's choice (`view:<id>` for a town view) |
+| `tier` | null until #6506 |
+| `why` | the planner's reason for its beat, the choice's label, or `view` / `ride` |
+| `souls` | the page's ids of the bodies the shot is of, its subject first; empty for a view |
+| `things` | empty for now |
+| `scale` | measured once, 2 s in (or at its close, if sooner), from the first Soul's share of the frame height: `A` a town view or a camera 25 m or more above the subject, `W` under 25%, `M` 25 to 60%, `C` above 60% |
+| `move` | `pan`, `push-in`, `pull-out` (the stage's move); `track`, `lead`, `trail` (the planner's shot); a town view's or the tracker's move (`flyover`, `crane-up`, `crane-down`, `dolly`, `orbit`, `push`, `glide`, `detail`); `drift` (the ride); else `still` |
+| `mine` | unset until #6508 |
+| `eye0`, `look0`, `eye1`, `look1` | the camera's eye and look point when the record opened and when it closed |
+
+`__soulsBroadcastCost` (ms in `WorldBroadcast.sample` per frame) keeps 20,000 frames with `?camera-log=1`, so a
+five-minute take is whole (600 otherwise). `__soulsBroadcastCuts` is unchanged.
+
+**The numbers** (score.mjs `scoreRundown`, from the rundown, the scene's `events` and the take's `scene.json`). An event
+whose beginning step the world refused in a take is listed as not staged and not scored. The social share is counted
+from the scripted events, not from a record's `tier`, so main and every branch are measured alike.
+
+| Number | How it is counted | Target at #6513 |
+|---|---|---|
+| Social share | air time of shots with a Soul of a live social event, over the time any social event is live | 60 to 85% |
+| Time to cover an event | from its start to the first shot of 4 s or more with one of its Souls (0 when one is running) | median 8 s or less, nine in ten within 15 s |
+| Repeat index | shots whose `key`, scale and side (the eye's bearing round the look point, 45° steps) all occurred in the 3 minutes before | 10% or less |
+| Early returns | a set of Souls back on screen within 120 s of leaving it, no scripted event of theirs beginning between | 0 |
+| Scale mix by shots | A and W, M, C; three alike in a row | A+W 20 to 35%, M 35 to 55%, C 15 to 30%; never three alike |
+| Moving shots | `move` is not `still` | half of shots, 35% of air time; never three still in a row |
+| Cast shown | Souls in some shot's `souls`, of six; each seat's share of air time | 80% or more |
+| Cuts under 6 s apart; shots over 30 s | from `cut`, `t0`, `t1` | 0; 0 |
+| Camera cost per frame | mean and 95th percentile | stated; not worse than main by more than 0.2 ms |
+
+**Baseline and noise (main, 7 December 2026).** Two takes of n. 49 and one of n. 43, each a single page on a build
+machine's GPU (36 fps median in Eden, 60 in the hamlet), `--variants new`. Broadcast seeds from the page's clock, so
+two takes differ by design: the difference between the two live takes is the noise a branch must beat.
+
+| Number | Live take 1 | Live take 2 | Noise | Quiet (n. 43) |
+|---|---|---|---|---|
+| Social share | 80.8% of 120 s | 84.1% of 120 s | 3 points | no social event |
+| Time to cover: median; within 15 s | 6.9 s; 100% | 2.8 s; 100% | 4 s | – |
+| Repeat index | 31.4% | 42.9% | 11 points | 12.5% |
+| Early returns | 14 | 17 | 3 | 6 |
+| Scale mix A+W / M / C | 26 / 66 / 9% | 20 / 71 / 6% | 6 points | 0 / 100 / 0% |
+| Moving shots, by shots / air | 40 / 39% | 49 / 51% | 9 / 13 points | 0 / 0% |
+| Cast shown | 100% | 100% | – | 100% |
+| Cuts under 6 s; shots over 30 s | 0; 0 | 0; 0 | – | 0; 0 |
+| Camera cost, mean / p95 ms | 0.77 / 4.0 | 0.66 / 3.8 | 0.1 / 0.2 | 0.32 / 0.8 |
+
+The chess game did not stage in either take (`play_white` refused `souls:no-way`; the scene's `gap`), and the
+balloon was away on its lap at 0 s in take 1, so take 1 scores five events and take 2 six.
 
 ## Running the reel
 

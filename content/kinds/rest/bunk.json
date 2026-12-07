@@ -109,7 +109,11 @@
   "text": {
     "card": "A bunk bed: two berths, one above the other, with a ladder; two Souls move it.",
     "bed": "bed",
-    "sleep": "sleep"
+    "sleep": "sleep",
+    "bunk_bed": "bunk bed",
+    "lower_bunk": "lower bunk",
+    "upper_bunk": "upper bunk",
+    "top_bunk": "top bunk"
   },
-  "card": { "text": "card", "category": "bed", "synonyms": ["sleep"] }
+  "card": { "text": "card", "category": "bed", "synonyms": ["bunk_bed"], "parts": [{ "name": "lower_bunk", "at": "lower" }, { "name": "upper_bunk", "aka": ["top_bunk"], "at": "upper" }] }
 }

@@ -136,6 +136,18 @@
       ],
       "effects": []
     },
+    "toast": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "raise_glass"
+        }
+      ],
+      "effects": []
+    },
     "shrug": {
       "who": "anyone",
       "starts": "act",

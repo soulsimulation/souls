@@ -182,7 +182,9 @@
     "water_fountain": "water fountain",
     "bubbler": "bubbler",
     "drinking_tap": "drinking tap",
-    "water": "water"
+    "water": "water",
+    "button": "button",
+    "spout": "spout"
   },
   "card": {
     "text": "card",
@@ -191,6 +193,16 @@
       "water_fountain",
       "bubbler",
       "drinking_tap"
+    ],
+    "parts": [
+      {
+        "name": "button",
+        "at": "button"
+      },
+      {
+        "name": "spout",
+        "at": "spout"
+      }
     ]
   }
 }

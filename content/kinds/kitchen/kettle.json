@@ -93,9 +93,12 @@
     "kitchen": "kitchen",
     "heat": "heat",
     "brew": "brew",
-    "howto_tea": "Take the kettle, fill it at a sink, switch it on, wait for it to boil, then pour it into a cup."
+    "howto_tea": "Take the kettle, fill it at a sink, switch it on, wait for it to boil, then pour it into a cup.",
+    "button": "button",
+    "switch": "switch",
+    "spout": "spout"
   },
-  "card": { "text": "card", "category": "kitchen", "synonyms": ["heat", "brew"] },
+  "card": { "text": "card", "category": "kitchen", "synonyms": ["heat", "brew"], "parts": [{ "name": "button", "aka": ["switch"], "at": "button" }, { "name": "spout", "at": "spout" }] },
   "howtos": {
     "tea": { "text": "howto_tea", "steps": [{ "form": "fill" }, { "form": "switch_on" }, { "form": "pour" }] }
   }

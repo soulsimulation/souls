@@ -226,15 +226,33 @@
     "kitchen_sink": "kitchen sink",
     "basin": "basin",
     "tap": "tap",
-    "water": "water"
+    "water": "water",
+    "faucet": "faucet",
+    "plughole": "plughole",
+    "drain": "drain"
   },
   "card": {
     "text": "card",
     "category": "water",
     "synonyms": [
       "kitchen_sink",
-      "basin",
-      "tap"
+      "basin"
+    ],
+    "parts": [
+      {
+        "name": "tap",
+        "aka": [
+          "faucet"
+        ],
+        "at": "tap"
+      },
+      {
+        "name": "plughole",
+        "aka": [
+          "drain"
+        ],
+        "at": "outlet"
+      }
     ]
   }
 }

@@ -231,7 +231,9 @@
   "text": {
     "card": "Two curved rows of stone steps facing the stage, eleven places to sit.",
     "seat": "seat",
-    "steps": "steps"
+    "steps": "steps",
+    "stone_seats": "stone seats",
+    "terraces": "terraces"
   },
-  "card": { "text": "card", "category": "seat", "synonyms": ["steps"] }
+  "card": { "text": "card", "category": "seat", "synonyms": ["stone_seats", "steps", "terraces"] }
 }

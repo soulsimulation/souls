@@ -144,3 +144,23 @@ test('0.134: a last hold_us holds until released and replaces recovery_us; anywh
   m.phases = {start_up_us: 600000, hold_us: 400000, recovery_us: 300000};
   assert.deepEqual(validateMove(m).map(e => e.path), ['phases.hold_us']);
 });
+
+test('#6486: a drawing names a move and a pose the page has, or keys in order; anything else is refused', async () => {
+  const {validateDraw} = await import('./move.mjs');
+  const poses = new Set(['wave', 'bow']), hand = [60, 20, -600];
+  const refused = (d, name = 'wave', move = moves.wave) => validateDraw(d, name, move, poses).map(e => `${e.path}: ${e.reason}`).join('; ');
+  assert.equal(refused({pose: 'wave', whole_body: false, loop: false, seated_ok: true, pair: false}), '');
+  assert.equal(refused({keys: [{at_permille: 0, hands: [null, hand]}, {at_permille: 1000, hands: [null, hand], lean_mrad: 20}]}, 'clap', moves.clap), '');
+  assert.equal(refused({hold: true}, 'hold_hand', moves.hold_hand), '');
+  assert.match(refused({pose: 'wave'}, 'no_such', null), /no move "no_such"/);
+  assert.match(refused({pose: 'juggle'}), /not a pose the page has/);
+  assert.match(refused({pose: 'wave', keys: []}), /exactly one/);
+  assert.match(refused({pose: 'wave', colour: 'red'}), /unknown key/);
+  // A drawing never overrides a published contact: a move with a contact, a held point, or made at a point is not keys.
+  assert.match(refused({keys: [{at_permille: 0, hands: null}]}, 'handshake', moves.handshake), /touches a point/);
+  assert.match(refused({keys: [{at_permille: 0, hands: null}]}, 'pour', moves.pour), /touches a point/);
+  assert.match(validateDraw({keys: [{at_permille: 0, hands: null}]}, 'press', moves.press, poses, new Set(['press'])).map(e => e.reason).join(), /touches a point/);
+  assert.match(refused({keys: [{at_permille: 500, hands: null}, {at_permille: 400, hands: null}]}, 'clap', moves.clap), /in order/);
+  assert.match(refused({keys: [{at_permille: 0, hands: [null, hand]}, {at_permille: 9, hands: [hand, hand]}]}, 'clap', moves.clap), /every key or in none/);
+  assert.match(refused({keys: [{at_permille: 0, hands: [null, [0.06, 0, 0]]}]}, 'clap', moves.clap), /whole millimetres/);
+});

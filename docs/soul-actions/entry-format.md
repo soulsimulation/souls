@@ -844,6 +844,34 @@ and `aim` as a non-contact target ([Move::from_entry](../../v2/crates/replica/sr
 sheet do not supply the page with actual hand targets: generic press/touch and take/put contact, including crew
 hand feeds, still need their stream-to-page integration and final-draw validation.
 
+### How a move is drawn
+
+The page draws a move from its drawing file, `content/draws/<move>.json` ([#6486](https://github.com/soulsimulation/souls/issues/6486)):
+page data beside the catalog, read by no engine, so it changes without a new move hash or a world upgrade. It is one of
+
+- `{"pose": "<id>", "whole_body": bool, "loop": bool, "seated_ok": bool, "pair": bool}`: a pose the page already has,
+  by its id (`POSE_IDS` in `mars/viewer/app/engine-view/activity-poses.ts`);
+- `{"keys": [{"at_permille": n, "hands": [[x, y, z], [x, y, z]] | null, "lean_mrad": n, "look_mrad": n, "hop_mm": n}], "loop": bool, "whole_body": bool}`:
+  a new pose as data. Each key is at a thousandth of the move's own length (its phases, a held last one left out);
+  each hand's goal is from its shoulder (forward, outward, up) in whole millimetres, or `null` to leave that arm to the
+  base posture, in every key or in none (so a hand with goals starts and ends at its first and last key, seated or
+  not); values are eased from key to key. Its activity id is `keys:<move>`, so it never hides a pose. A drawing with a
+  goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
+  point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
+  move is drawn by a pose that goes there;
+- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`).
+
+`whole_body` lays out the whole body (it never overlays a seat; `seated_ok` defaults to its opposite); `loop` repeats
+keys for as long as the record runs, and for any drawing draws one record on until the next cycle's begins (a dance on
+the beat), where a one-shot pose is not repeated by it; `pair` marks a move that touches another body. Where the world's record
+names a target and a contact, the hand goes there: a drawing never overrides a published contact. A move with no
+drawing file draws nothing.
+
+**The cost of a new move** is two files and a page build, no page code: `content/moves/<name>.json` (and its line in
+worldd's list, `v2/crates/worldd/src/moves.rs`, which a test holds to the folder), and `content/draws/<name>.json`
+naming a pose the page has, or keys for a new one. `node tools/entry/draws.mjs` (run by the web build) validates the
+drawings and writes the page's table, `apps/web/src/v2-engine/draws.generated.ts`; `--check` says whether it is current.
+
 ## The looks table
 
 `looks.table` is a list of rows that say how a thing looks in each state, with no code: a state `field`, a `part` of
