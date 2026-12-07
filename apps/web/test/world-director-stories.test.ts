@@ -23,20 +23,20 @@ const tier1=(c:DirectorChoice|null)=>c?.kind==='subjects'&&c.tier===1;
 test('#6506 A1: a started activity of three walkers beats a lone dancer and a town view', () => {
   const scene:Scene=t=>({input:{bodies:[body('a',t*.8,0,'walk'),body('b',t*.8,1,'walk'),body('c',t*.8,2,'walk'),body('d',40,40,'dance')],speaking:new Map(),now:t,landmarks:L},
     activities:[{id:'carry:1',started:true,members:[{body:'a'},{body:'b'},{body:'c'}]}]});
-  const shot=film(new WorldDirector(3,{cast:true}),scene,0,20);
+  const shot=film(new WorldDirector(3,{cast:true,stories:true}),scene,0,20);
   assert.equal(shot[0].c?.key,'activity:carry:1','the activity, not the opening view');
   assert.deepEqual(keys(shot),['activity:carry:1']);
   const c=shot[0].c!;assert.ok(c.kind==='subjects'&&c.tier===1&&c.why==='activity started');
   assert.deepEqual(c.kind==='subjects'&&c.members,['a','b','c']);
   // (main: three walkers at 1.5 each; the town view, then the dancer)
-  const before=new WorldDirector(3,{cast:true});
+  const before=new WorldDirector(3,{cast:true,stories:true});
   assert.equal(before.choose({...scene(0).input})?.key,'landmark:commons','without its story: the opening view');
 });
 
 test('#6506 a held story keeps its focus while its members speak in turn (the planner keeps one lead)', () => {
   const scene:Scene=t=>({input:{bodies:[body('a',0,0,'sit'),body('b',1,0,'sit'),body('c',0,1,'sit')],speaking:new Map([[['a','b','c'][Math.floor(t/3)%3],{thread:'x',at:Math.floor(t/3)*3}]]),now:t,landmarks:[]},
     activities:[{id:'table',started:true,members:[{body:'a'},{body:'b'},{body:'c'}]}]});
-  const shot=film(new WorldDirector(2,{cast:true}),scene,0,20),run=shot.slice(0,shot.findIndex(x=>x.c?.key!=='activity:table'));
+  const shot=film(new WorldDirector(2,{cast:true,stories:true}),scene,0,20),run=shot.slice(0,shot.findIndex(x=>x.c?.key!=='activity:table'));
   assert.ok(run.length>=24,'the story is held at least its 6 s ('+keys(shot).join()+')');
   const focus=new Set(run.map(x=>x.c?.kind==='subjects'?x.c.focus:''));
   assert.equal(focus.size,1,'one lead while a, b and c speak in turn: '+[...focus].join());
@@ -47,7 +47,7 @@ test('#6506 a story\'s focus is never a member walking off, even the last to spe
   const run=(jogs:boolean)=>{
     const scene:Scene=t=>({input:{bodies:[body('a',0,0,'idle'),body('b',1,0,'idle'),body('c',jogs&&t>=10?2*Math.cos(t-10):2,jogs&&t>=10?1+2*Math.sin(t-10):1,jogs&&t>=10?'walk':'idle')],speaking:t>=9?new Map([['c',{thread:'x',at:9}]]):new Map(),now:t,landmarks:[]},
       activities:[{id:'talk',started:t>=10,members:[{body:'a'},{body:'b'},{body:'c'}]}]});
-    const c=film(new WorldDirector(4,{cast:true}),scene,0,25).find(x=>x.c?.key==='activity:talk')?.c;
+    const c=film(new WorldDirector(4,{cast:true,stories:true}),scene,0,25).find(x=>x.c?.key==='activity:talk')?.c;
     return c?.kind==='subjects'?c.focus:null;
   };
   assert.equal(run(false),'c','the last to speak');
@@ -59,11 +59,11 @@ test('#6506 A2: a started activity of two sitters beats a walker; a member joini
   const speaking=(t:number)=>new Map([['x',{thread:'t1',at:Math.floor(t/5)*5}],['y',{thread:'t1',at:Math.floor(t/5)*5-2}]]);
   const sitters=(t:number):Scene=>u=>({input:{bodies:[body('s1',0,0,'sit'),body('s2',1,0,'sit'),body('s3',u>=t?1:30,u>=t?1:30,u>=t?'sit':'walk'),body('w',10+u,5,'walk')],speaking:new Map(),now:u,landmarks:L},
     activities:[{id:'table',started:true,members:(u>=t?['s1','s2','s3']:['s1','s2']).map(b=>({body:b}))}]});
-  assert.equal(film(new WorldDirector(5,{cast:true}),sitters(1e9),0,1)[0].c?.key,'activity:table','two sitters beat a walker and the town');
+  assert.equal(film(new WorldDirector(5,{cast:true,stories:true}),sitters(1e9),0,1)[0].c?.key,'activity:table','two sitters beat a walker and the town');
   const talking=(t:number):Scene=>u=>{const s=sitters(t)(u);return {...s,input:{...s.input,speaking:speaking(u),bodies:[...s.input.bodies,body('x',60,60,'idle'),body('y',61,60,'idle')]}};};
   const key=(shot:{t:number;c:DirectorChoice|null}[],t:number)=>shot.find(x=>Math.abs(x.t-t)<1e-9)!.c?.key;
   // seed 5: the table first, then the talk from 6 s; a third sits down at 15 s, 9 s into the talk's shot
-  const plain=film(new WorldDirector(5,{cast:true}),talking(1e9),0,40),joined=film(new WorldDirector(5,{cast:true}),talking(15),0,40);
+  const plain=film(new WorldDirector(5,{cast:true,stories:true}),talking(1e9),0,40),joined=film(new WorldDirector(5,{cast:true,stories:true}),talking(15),0,40);
   assert.equal(key(plain,14.75),'conversation:t1');assert.equal(key(joined,14.75),'conversation:t1');
   assert.ok(plain.filter(x=>x.t>=15&&x.t<30).every(x=>x.c?.key==='conversation:t1'),'with nobody joining the talk keeps the camera');
   assert.equal(key(joined,15),'activity:table','the join makes the table fresh: it takes the camera (the talk has had 6 s)');
@@ -80,7 +80,7 @@ test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shot
   for(const seed of [1,2,3,4,5]) for(const cast of [true,false]) for(const views of [L,[]]){
     const scene:Scene=t=>({input:{bodies:[body('s1',0,0,'sit'),body('s2',1,0,'sit'),body('s3',0,1,'sit'),...(views.length?[body('r',40,-5,'read'),body('d',-30,30,'dance'),body('p',30,40,'paint')]:[body('i',40,-5,'idle'),body('j',-30,30,'idle')]),body('w',10+t*.5,-20,'walk')],speaking:new Map(),now:t,landmarks:views},
       activities:[{id:'game',started:true,members:[{body:'s1'},{body:'s2'},{body:'s3'}]}]});
-    const shot=film(new WorldDirector(seed,{cast}),scene,0,240);
+    const shot=film(new WorldDirector(seed,{cast,stories:true}),scene,0,240);
     for(let end=120;end<=240;end+=5){
       const w=shot.filter(x=>x.t>=end-120&&x.t<end),share=w.filter(x=>tier1(x.c)).length/w.length;
       assert.ok(share>=.75&&share<=.85,`seed ${seed} cast ${cast} views ${views.length}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
@@ -88,16 +88,21 @@ test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shot
   }
 });
 
-test('#6506 A4: no stories and nobody talking gives exactly main\'s choices for a fixed seed', () => {
+test('#6506 A4: no stories and nobody talking, or the switch off, gives exactly main\'s choices for a fixed seed', () => {
   const main=["landmark:commons@|0","soul:g1@g1|7","landmark:farm@|31","soul:r@r|37","group:w2@w2|50","soul:g2@g2|56","landmark:market@|80","soul:g1@g1|86","landmark:farm@|110","soul:d@d|116","landmark:market@|140","soul:g1@g1|146","landmark:commons@|170","soul:r@r|180","landmark:farm@|204","soul:s2@s2|218","soul:g1@g1|226","landmark:market@|250","soul:s2@s2|264","soul:r@r|272","landmark:commons@|296"];
   const L3=L;
   const scene=(t:number):DirectorInput=>({bodies:[
     body('w1',10+Math.sin(t/20)*15,t%40,'walk'),body('w2',-20+t%30,5,'walk'),body('r',70,-5,t%90<50?'read':'idle'),
     body('s1',0,0,'sit'),body('s2',1.2,0,'sit'),body('d',30,30,t>100&&t<160?'dance':'idle'),body('sw',5,60,'swim',-1),
     body('g1',-10,-30,'wave'),body('g2',-11,-31,'clap'),body('g3',-9,-32,'idle')],speaking:new Map(),now:t,landmarks:L3});
-  for(const cast of [false,true]) for(const s of [undefined,[]]){
-    const d=new WorldDirector(7,{cast}),seen:string[]=[];
+  // (with the switch off, a live story is ignored: `?director=stories` is off by default, and then Broadcast is main's)
+  const table=stories({activities:[{id:'table',started:true,members:[{body:'s1'},{body:'s2'}]}],bodies:scene(0).bodies,speaking:new Map(),now:0,before:null});
+  const run=(d:WorldDirector,s?:readonly Story[])=>{const seen:string[]=[];
     for(let t=0;t<300;t+=.25){const c=d.choose({...scene(t),...(s?{stories:s}:{})});const k=(c?.key??'none')+'@'+(c?.kind==='subjects'?c.focus:'');if(seen.at(-1)?.split('|')[0]!==k)seen.push(k+'|'+t);}
-    assert.deepEqual(seen,main,`cast ${cast}, stories ${s?'[]':'absent'}`);
+    return seen;};
+  for(const cast of [false,true]) for(const s of [undefined,[],table]){
+    if(s!==table) assert.deepEqual(run(new WorldDirector(7,{cast,stories:true}),s),main,`switch on, cast ${cast}, stories ${s?'[]':'absent'}`);
+    assert.deepEqual(run(new WorldDirector(7,{cast}),s),main,`switch off, cast ${cast}, stories ${s===table?'live':s?'[]':'absent'}`);
   }
+  assert.notDeepEqual(run(new WorldDirector(7,{cast:true,stories:true}),table),main,'switch on, the live story changes the choices');
 });

@@ -225,11 +225,14 @@ type TalkScene = { id: string; rawKey: string; members: readonly string[] };
 
 export class WorldDirector {
   /** #2202: seeded once per page load; tests pass a seed. */
-  constructor(seed: number = Date.now(), options: { cast?: boolean } = {}) { this.random = rng(seed); this.cast = !!options.cast; }
+  constructor(seed: number = Date.now(), options: { cast?: boolean; stories?: boolean } = {}) { this.random = rng(seed); this.cast = !!options.cast; this.stories = !!options.stories; }
   private random: () => number;
   /** C21 (Broadcast on the planner, `?broadcast=new`): with nothing happening, town views and walking Souls take turns
    *  (`cast:<id>`). Without it no line runs differently. */
   private readonly cast: boolean;
+  /** #6506 (`?director=stories`, off by default): stories are offered and the tier-1 floor holds. Off, `input.stories`
+   *  is ignored and every choice is as before it. */
+  private readonly stories: boolean;
   /** #2202: when each subject (entity), place (cell) and shot type (label) was last on screen. */
   private shown = { subject: new Map<string, number>(), place: new Map<string, number>(), type: new Map<string, number>() };
   /** #2202: one Gumbel draw per candidate key, kept until the next cut, so the choice is stable between cuts. */
@@ -343,6 +346,7 @@ export class WorldDirector {
   }
 
   choose(input: DirectorInput): DirectorChoice | null {
+    if (!this.stories && input.stories) input = { ...input, stories: undefined };
     const now = input.now;
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
@@ -549,7 +553,7 @@ export class WorldDirector {
     const best = this.draw(worth.length ? worth : all, input, effective);
     // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
-    if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9) && !(curNow && curNow.score >= 9)) return this.landmark(input, now, true);
+    if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9) && !(this.stories && curNow && curNow.score >= 9)) return this.landmark(input, now, true);
     if (this.cast && cur?.kind === 'subjects' && cur.key.startsWith('cast:')) {
       // C21: a walker's turn lasts while it walks, at most CAST_HOLD; something happening takes over by the usual rules
       // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view

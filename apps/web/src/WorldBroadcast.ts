@@ -15,7 +15,7 @@ import { speakingNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { Tracker, tracked } from './broadcast-tracking.ts';
-import { newBroadcast } from './camera/stream-tap.ts';
+import { newBroadcast, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage } from './camera/broadcast-page.ts';
 import { retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
@@ -160,7 +160,7 @@ export class WorldBroadcast {
     // C21: under the flag the planner films Souls and scenes (its own lazy chunk); until it loads, the old path does
     if (newBroadcast()) {
       const seed = Date.now();
-      this.picker = new WorldDirector(seed, { cast: true });
+      this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
       void retryImport('Broadcast camera',()=>import('./camera/broadcast-page.ts')).then(m => { this.stage = new m.BroadcastStage(seed); }).catch(() => {});
     }
   }
@@ -171,6 +171,8 @@ export class WorldBroadcast {
   private rundown: Rundown;
   private framing: Framing | null = null;
   private readonly costKeep = costKeep();
+  /** #6506: `?director=stories` (off by default): the director's stories and its tier-1 floor. */
+  private readonly storiesFirst = storiesFirst();
   /** #5765: the bodies speaking at the last pick (the stage pushes in on a Soul who starts). */
   private speaking: ReadonlySet<string> = new Set();
   private rendered=new WorldRenderedVisibility();
@@ -291,7 +293,7 @@ export class WorldBroadcast {
       const carriers = hints?.carriers ?? [];
       if (this.stage) this.speaking = new Set(speaking.keys());
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
-      const stories = this.stage?.stories(frame, tick, dt, speaking, wallSeconds) ?? [];
+      const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds) ?? [] : [];
       this.choice = this.picker.choose({ bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories });
       if (this.choice?.key !== before) { this.cutAt = wallSeconds; const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); this.emptySince = null; if (this.choice?.kind === 'landmark' || before?.startsWith('landmark:')) this.director.reset('live-world'); }
     }
