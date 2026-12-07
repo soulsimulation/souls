@@ -438,10 +438,6 @@
                   "ended"
                 ],
                 "default": "announced"
-              },
-              "left_us": {
-                "type": "number",
-                "default": 3600000000
               }
             },
             "size": {

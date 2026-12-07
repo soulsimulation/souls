@@ -132,3 +132,13 @@ test('#6592: a role\'s part is a form of the body\'s kind that takes no thing or
   const r = run(`${root}content/kinds/together/dance_floor.json`, `${root}content/kinds/games/chess_table.json`);
   assert.equal(r.status, 0, r.stdout);
 });
+
+test('#6375: a timer form whose only "arming" is a need on a timed field\'s crossing is refused way-out; one a form arms is not', () => {
+  const e = JSON.parse(FIX.bounded()); e.kind = 'fixture:crossing'; e.links.listener.most = 40;
+  e.state.left_us = {n: 40, type: 'timed', unit: 'us', default: {value: 3600000000, per_s: -1000000, set_us: 0}, min: 0, audience: {rule: 'everyone'}};
+  e.forms.lapse = {who: 'world', starts: 'timer', needs: [{need: 'state', field: 'left_us', at_most: 0}], steps: [], effects: [{change: 'remove', what: 'this', event: 'lapsed'}]};
+  const found = C.checkText(JSON.stringify(e)).findings;
+  assert.deepEqual(found.map(f => [f.rule, f.path]), [['way-out', 'forms.lapse']], JSON.stringify(found));
+  const armedByAForm = structuredClone(e); Object.values(armedByAForm.forms).find(f => f.starts === 'act').effects.push({change: 'timer', form: 'lapse', after_us: 3600000000, event: 'lapse_armed'});
+  assert.deepEqual(C.checkText(JSON.stringify(armedByAForm)).findings, []);
+});

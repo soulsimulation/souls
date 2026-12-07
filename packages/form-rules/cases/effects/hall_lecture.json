@@ -1,6 +1,6 @@
 {
   "format": "souls-effect-cases/1",
-  "about": "eden:hall_lecture (SA-V5, #2877), each form done once: a speaker takes the lectern, a listener sits on a bench and leaves, the speaker steps down; and a lecture nobody entered is removed at its time by its own world form.",
+  "about": "eden:hall_lecture (SA-V5, #2877), each form done once: a speaker takes the lectern, a listener sits on a bench and leaves, the speaker steps down and the lecture reads ended, and a second Soul takes the lectern and it reads speaking again.",
   "cases": [
     {
       "name": "hall_lecture_take_the_lectern_attend_leave_step_down",
@@ -71,31 +71,35 @@
             "verdict": "yes",
             "changes": [
               { "change": "unlink", "node": "h1", "link": "speaker", "n": 1, "end": "b1" },
-              { "change": "reparent", "node": "b1", "to": { "node": "room" } }
+              { "change": "reparent", "node": "b1", "to": { "node": "room" } },
+              { "change": "set", "node": "h1", "field": "phase", "n": 28, "to": "ended" }
             ],
             "events": [
               { "event": "eden:stepped_down", "node": "h1", "changes": [0] },
-              { "event": "eden:left_the_lectern", "node": "h1", "changes": [1] }
+              { "event": "eden:left_the_lectern", "node": "h1", "changes": [1] },
+              { "event": "eden:lecture_ended", "node": "h1", "changes": [2] }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": { "this": "h1", "form": "take_the_lectern", "args": { "place": { "node": "h1", "slot": "lectern" } } },
+          "receipt": "hl5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "link", "node": "h1", "link": "speaker", "n": 1, "end": "b2" },
+              { "change": "reparent", "node": "b2", "to": { "node": "h1", "slot": "lectern" } },
+              { "change": "set", "node": "h1", "field": "phase", "n": 28, "to": "speaking" }
+            ],
+            "events": [
+              { "event": "eden:took_the_lectern", "node": "h1", "changes": [0] },
+              { "event": "eden:stood_at_the_lectern", "node": "h1", "changes": [1] },
+              { "event": "eden:lecture_began", "node": "h1", "changes": [2] }
             ]
           }
         }
       ]
-    },
-    {
-      "name": "hall_lecture_nobody_entered_lapses_at_its_time",
-      "state": {
-        "actor": "b1",
-        "now_us": 3600000000,
-        "nodes": {
-          "room": { "loose": ["b1", "h1"] },
-          "h1": { "kind": "eden:hall_lecture" },
-          "b1": { "hands": { "left": null, "right": null } }
-        }
-      },
-      "do": [
-        { "act": { "this": "h1", "form": "lapse" }, "receipt": "hl5", "expect": { "verdict": "yes", "events": [{ "event": "eden:lapsed", "node": "h1", "changes": [0] }] } }
-      ],
-      "after": { "h1": null, "room": { "loose": ["b1"] } }
     }
   ]
 }
