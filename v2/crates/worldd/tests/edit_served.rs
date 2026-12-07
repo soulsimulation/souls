@@ -7944,7 +7944,6 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
-    const H: i64 = 1_200_000;
     let d = scratch("a3bay");
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 6, (36, -20), Some(&d.join("entries")));
@@ -8056,8 +8055,17 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             (3, Value::Array(vec![int(at.x), int(at.y), int(at.z)])),
         ])
     };
-    // Crew `c` of Souls `ab` takes `p` (a frame across x, a beam along z), carries it to `to` and puts it there.
-    let frame_across = |at: Vec3| (v3(at.x + H, 0, at.z), v3(at.x - H, 0, at.z));
+    // A frame's second crew of two, while its first two stand beside its edges ([`frame_ends`]): off the frame's face
+    // outside the bay (`out`, toward -z or +z), in line with its edges, so each is within reach of the grip at its
+    // edge and a body's room from the holder there. Beside the holders' places (the old 1.2 m) a body is 0.24 m from
+    // a holder, and bodies at rest keep two radii apart (#6040): the world answers a walk there `goal-unreachable`.
+    let frame_off = |at: Vec3, out: i64| {
+        let edge = FRAME_FROM - sim::activity::carry::grips::HOLD_STAND;
+        (
+            v3(at.x + edge, 0, at.z + out * FRAME_OFF),
+            v3(at.x - edge, 0, at.z + out * FRAME_OFF),
+        )
+    };
     // A frame's carriers stand beside its edges and a beam's at its ends, at a bay's slot at its mouth ([`frame_ends`],
     // [`beam_ends`]): each within reach of its hold (#5067).
     let beam_along = beam_ends;
@@ -8093,9 +8101,9 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
         holds.push(c);
     }
     let [crew_a, crew_b] = [holds[0], holds[1]];
-    // The change of crew on frame A, held in its slot: a new crew of two (Souls 5, 6) on the frame, beside its edges,
-    // before the old two leave (four holding it, then two).
-    let (f0, f1) = frame_across(ua);
+    // The change of crew on frame A, held in its slot: a new crew of two (Souls 5, 6) on the frame, off its face by its
+    // edges ([`FRAME_OFF`]), before the old two leave (four holding it, then two).
+    let (f0, f1) = frame_off(ua, if ua.z < ub.z { -1 } else { 1 });
     both(
         &w,
         &mut souls,
@@ -8694,6 +8702,10 @@ const BEAM_END: i64 = 760_000;
 /// the bay (its mouth), µm: no carrier can stand on that line within reach of an end grip (the frames' columns stand on
 /// it), so the beam is set in from here on the world's straight track, each end carrier 0.57 m from its grip then.
 const BEAM_MOUTH: i64 = 450_000;
+/// How far off a held frame's face a second crew stands to join its holders, µm: within a grip's reach (0.7 m,
+/// `carry::GRIP_REACH`) of the grip at its edge, and with the holder 0.35 m beyond that edge 0.69 m away, more than two
+/// bodies' radii (0.56 m) from it.
+const FRAME_OFF: i64 = 600_000;
 /// A rack bay's beam slots' lines either side of its middle, x µm (`rack_bay.json`).
 const BEAM_LINE: i64 = 572_000;
 
