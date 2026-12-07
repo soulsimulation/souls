@@ -3,11 +3,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {GodWorldLiving} from './world-env.ts';
 
 type E={id:string;def:string;state?:Record<string,unknown>;in:{parent:string};p:[number,number,number]};
-function world(entities:E[]){
+function world(entities:E[],floors:THREE.Object3D[]=[]){
  const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
  const model={entities:map,state:{},constants:{extent:200},ground:()=>({extent:[-100,-100,100,100]}),resolvedDef:(ref:string)=>defs[ref],
   worldPose:(e:E)=>{let x=0,y=0,z=0;for(let c:E|undefined=e;c;c=map.get(c.in.parent)){x+=c.p[0];y+=c.p[1];z+=c.p[2];}return{x,y,z,yaw:0,s:1};}};
- const layer={active:true,seq:0,group:new THREE.Group(),model,groundAt:()=>0};
+ const layer={active:true,seq:0,group:new THREE.Group(),model,groundAt:()=>0};for(const f of floors)layer.group.add(f);layer.group.updateMatrixWorld(true);
  const living=new GodWorldLiving(layer);
  const pools=()=>(living as unknown as {sourcePools:{x:number;z:number}[]}).sourcePools;
  const halos=()=>living.group.userData.edenLightSources as unknown[]|undefined;
@@ -36,5 +36,15 @@ test('a light on an upper storey paints no pool over the room below; its halo is
  assert.equal(w.halos()?.length,2,'both bulbs keep their halo');
  below.state={on:false};w.step();
  assert.equal(w.living.lights,0,'switching the ground lamp off leaves no pool there');
+ w.living.dispose();
+});
+
+test('a light standing on an upper floor paints no pool; one standing high over open ground still does',()=>{
+ // an upstairs floor slab (top at 3 m) under one lamp; a tall lamp whose light stands 6 m up with nothing under it
+ const slab=new THREE.Mesh(new THREE.BoxGeometry(6,.2,6),new THREE.MeshBasicMaterial());slab.position.set(0,2.9,0);
+ const upstairs:E={id:'up',def:'lamp',state:{on:true},in:{parent:'world'},p:[0,3,0]},tall:E={id:'tall',def:'lamp',state:{on:true},in:{parent:'world'},p:[20,6,0]};
+ const w=world([upstairs,tall],[slab]);w.step();
+ assert.deepEqual(w.pools().map(s=>s.x),[20],'only the lamp over open ground paints the map');
+ assert.equal(w.halos()?.length,2);
  w.living.dispose();
 });
