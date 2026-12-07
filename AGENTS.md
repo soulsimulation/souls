@@ -5,10 +5,11 @@ file. Keep it short: every rule here binds; detail lives in the linked docs.
 
 ## What this is
 
-Souls, the server and web app behind soul.game: persistent worlds, Souls driven by their owners' own agents at the
-edge, god mode for world creators, and a vendored deterministic engine under `mars/` (its invariants:
-[mars/AGENTS.md](mars/AGENTS.md)). **Code wins over docs**; fix a doc you find wrong. Start at
-[docs/README.md](docs/README.md). Checkout placement and recovery:
+Souls, the engine and web app behind soul.game: persistent worlds, Souls driven by their owners' own agents at the
+edge, and god mode for world creators. The engine is `v2/` (`worldd`, `gatewayd`, `directoryd`); the site is the
+launcher (`tools/world-launcher`). `mars/` still holds the page's renderer (its invariants:
+[mars/AGENTS.md](mars/AGENTS.md)); `apps/server` and `packages/engine-mars` are the old engine, leaving. **Code wins
+over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md). Checkout placement and recovery:
 [workspace relocation](docs/process/workspace-relocation.md).
 
 ## Where the project is
@@ -34,7 +35,7 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 
 - Node ≥ 22.18 runs TypeScript by type stripping: no `enum`, no parameter properties, no other non-erasable syntax.
   pnpm 10: `pnpm install --frozen-lockfile`, then `pnpm assets:pull` (media is not in git).
-- Local server: `BRAIN_MODE=fake DEV_AUTH=1 DATA_DIR=.local/dev node --env-file=.env apps/server/src/main.ts`.
+- Local world: `v2/tools/dev/run.sh --port <port> --dir .local/dev` (dev sign-in, no model; needs `caddy`).
   See [docs/development.md](docs/development.md).
 - Before a PR: `pnpm typecheck` (or `tsc -p` for the packages you touched), `node --test` on the affected test files,
   and the walk and bundle checks below when your change can affect them. What to run when:
@@ -84,7 +85,10 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 ## Checks
 
 - **One check before merging:** `ci` on the pull request: build, plus the tests for the area the change touches.
-  Before pushing a `v2/` change, run `v2/tools/ci.sh quick`. There is no second run in a merge queue.
+  Before pushing a `v2/` change, run `v2/tools/ci.sh quick`. `ci` runs again on the merge group, where it only
+  compiles the combined code (job `group-check`); no test runs twice.
+- **Required checks** (main's ruleset): `ci-ok`, `gitleaks`, `path-guard`, `scrub-guard`, `proof-ok` and `fragment`.
+  `proof-ok` and `fragment` can only pass.
 - **Style never blocks.** Formatting, lint, changelog and description problems are fixed automatically or left as
   advice. A green, working change is never held for them.
 - **Objects are tested when they change.** A kind's case files run when that kind is added or edited, when the
@@ -97,13 +101,13 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 
 ## God mode build safety and seats
 
-- **BUILDSAFE:** under legal-edits/1 (adopted at boot where the engine factory is described, so not Eden core), god
-  edits that would cut off or bury a Soul (stand where it stands, put it inside a building, change the seat, bed or
-  thing it uses) are refused, not repaired, while ways an edit newly cuts off are still repaired in the same batch
-  (`apps/server/src/god/engine-bridge.ts` `legalCheck`, `buildsafe-rule.ts`). Never add a separate after-the-fact
-  walk fix.
-- **SEATDEF:** seat heights come from the def's model geometry. A change is a new def revision; old revisions keep
-  their bytes. A seat is refused only above the body's standing reach (`seat.out-of-reach`).
+- **BUILDSAFE:** god edits that would cut off or bury a Soul (stand where it stands, put it inside a building,
+  change the seat, bed or thing it uses) are refused, not repaired (`v2/crates/sim/src/edit/safety/mod.rs`, checked
+  by `v2/crates/gatewayd/tests/edit_buildsafe.rs`). The same-batch repair of ways an edit newly cuts off is old
+  engine only. Never add a separate after-the-fact walk fix.
+- **SEATDEF:** seat heights come from the kind's model geometry (`v2/crates/replica/src/moves.rs`). A changed
+  definition is a new revision; old revisions keep their bytes (`v2/crates/replica/src/kinds/defined.rs`). A seat is
+  refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`).
 
 ## Scaling
 
@@ -131,9 +135,9 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   a flag. No status, brief or report files in the tree.
 - **A pull request says:** the issue, one line on what changed, and how it was checked. Add one short clip, taken
   on the old page, only when a viewer would see the change.
-- **Merging:** when `ci` is green and the change does what the task asked, the coordinator merges it. Engine-core
-  changes, and a task that asks for a second read, get one independent read first. Nothing else needs a label, a
-  tier or a sign-off.
+- **Merging:** when `ci` is green and the change does what the task asked, the coordinator adds `merge:ready`; the
+  merge train (`merge-train.yml`) puts it in main's merge queue, which lands it. Engine-core changes, and a task that
+  asks for a second read, get one independent read first. Nothing else needs a tier or a sign-off.
 - **Done** means seen working on the real address with real input.
 - Never commit secrets or bypass the secret scanner. Never publish device details (see above).
 - Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `coordinator-handoff`. Agent definitions in
@@ -158,13 +162,15 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 
 ## Release and operations
 
-- A release is main at a green nightly (or its summary says why not), built once, deployed, then looked at in a
-  real browser on the real address: the world draws, a Soul moves, sign-in works, the home page is intact. If not,
-  switch back and fix.
+- A release is main at a green nightly, or its summary says why. It is built by the release run (the engine in
+  `release-v2.yml`'s job `release`, the page in `release.yml`'s job `ship`), deployed, then looked at in a real
+  browser on the real address: the world draws, a Soul moves, sign-in works, the home page is intact. If not, switch
+  back and fix.
 - **First day comes first.** A release is not done until the `first-day` skill passes on the real address: a fresh
   agent that knows nothing of this repository takes a new person from New Soul to a named Soul they can see and
   instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
-- No freeze, no gate receipt, no rehearsal.
+- No freeze and no required gate receipt: a release pins a commit. How a release runs, job by job:
+  [docs/release.md](docs/release.md).
 - **When to release:** only for a significant upgrade, or a critical fix: a core path broken on the live site (a world
   won't draw, sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else
   (first-day polish, timing, wording, tests) merges to main and waits for the next real release, about once a day,
