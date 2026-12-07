@@ -8704,8 +8704,8 @@ const BEAM_END: i64 = 760_000;
 /// it), so the beam is set in from here on the world's straight track, each end carrier 0.57 m from its grip then.
 const BEAM_MOUTH: i64 = 450_000;
 /// How far off a held frame's face a second crew stands to join its holders, µm: within a grip's reach (0.7 m,
-/// `carry::GRIP_REACH`) of the grip at its edge, and with the holder 0.35 m beyond that edge 0.69 m away, more than two
-/// bodies' radii (0.56 m) from it.
+/// `carry::GRIP_REACH`) of the grip at its edge, and about 0.68 m from the holder 0.35 m beyond that edge, more than
+/// two bodies' radii (0.56 m) from it.
 const FRAME_OFF: i64 = 600_000;
 /// A rack bay's beam slots' lines either side of its middle, x µm (`rack_bay.json`).
 const BEAM_LINE: i64 = 572_000;
@@ -9633,9 +9633,10 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
         "team 1 seats frame A in the west bay and holds it",
     )
     .await;
-    // Frame B from the west yard's second stand is first carried 3 m east along the stand's line: led straight at the
-    // bay from where its crew steps out (#6022's routes take the straight line), the back, still beside the stand, was
-    // pressed onto the stand's corner and the crew held up (`souls:crew-held-up`, 0.5 m off its place).
+    // Frame B from the west yard's second stand is first carried 3 m east of it ([`frame_legs`]: out of the stand's
+    // line, along it, and back in): led straight at the bay from where its crew steps out (#6022's routes take the
+    // straight line), the back, still beside the stand, was pressed onto the stand's corner and the crew held up
+    // (`souls:crew-held-up`, 0.5 m off its place).
     let past_w2 = v3(home(3).x + 3_000_000, 0, home(3).z);
     let crew_wb = carry_in(
         &s,
