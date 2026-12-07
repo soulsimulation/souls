@@ -1526,6 +1526,107 @@ async fn a_placed_bench_on_a_standing_soul_is_refused_and_beside_it_commits() {
     assert_eq!(rose.kind, 1, "the Soul rises from it: {rose:?}");
 }
 
+/// #6732: a thing placed along a line (`god place <kind> --path …`) sits at the open ground's origin with its line and
+/// outline in the world's frame, and is judged where that shape runs, not by its kind's bounds about the origin. Placed
+/// 30 m from the only Soul, which stands at the origin, it commits; placed along a line through the Soul, it is
+/// refused `edit.would-bury`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_placed_along_a_line_is_judged_where_the_line_runs() {
+    let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("kinds", json::Value::Arr(a)) = (k.as_str(), v) {
+            a.push(
+                json::parse(&format!(
+                    r#"{{"ref": "core-bench@1", "hash": "{}", "name": "core:bench", "form": "point", "layer": "solid",
+                        "door": false, "mesh": false, "slots": 2}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-bench@1"))
+                ))
+                .unwrap(),
+            );
+        }
+    }
+    let d = scratch("bury-line");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/seating/bench.json"),
+        entries.join("bench.json"),
+    )
+    .unwrap();
+    let w = seed_entries(&d, &f.to_json(), 1, (4, 4), Some(&entries));
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xc2);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let mut souls = connect_socket(&socket);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    walk(&mut souls, &w, w.souls[0], 1, 0, 0);
+    let got = socket_end(&mut souls);
+    assert_eq!(got.kind, 1, "the Soul walks to the origin: {got:?}");
+    let (_, rules) = served_copy(&w);
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| replica::world_model::plain(k) == "eden:bench")
+        .expect("the world pins the kind")
+        .clone();
+    // Along z = `z` m from x = `x0` m to `x1` m, 1 m wide, as the creator client sends `--path … --width 1` (mm).
+    let along = |x0: i64, x1: i64, z: i64| {
+        let pts = |p: &[[i64; 2]]| {
+            Value::Array(
+                p.iter()
+                    .map(|q| Value::Array(q.iter().map(|&v| int(v)).collect()))
+                    .collect(),
+            )
+        };
+        let (x0, x1, z) = (x0 * 1000, x1 * 1000, z * 1000);
+        Op::Place {
+            name: 1,
+            kind: Name::new(&kind).unwrap(),
+            parent: Ref::Node(w.ground),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(0, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: w.ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (import_eden::F_LINE, pts(&[[x0, z], [x1, z]])),
+                (import_eden::F_LINE_WIDTH, int(1_000)),
+                (
+                    import_eden::F_OUTLINE,
+                    pts(&[[x0, z - 500], [x1, z - 500], [x1, z + 500], [x0, z + 500]]),
+                ),
+            ]),
+        }
+    };
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, along(-3, 3, 0))).await;
+    println!("placed along a line through the Soul: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    let (got, _) = send(
+        &mut ws,
+        edit_intent(&w, creator, 2, got.version, along(-25, -20, 30)),
+    )
+    .await;
+    assert_eq!(
+        got.kind, 1,
+        "placed along a line 30 m from the Soul: {got:?}"
+    );
+}
+
 /// A thing on the open ground at the origin whose solids are `boxes`, each `[cx, cz, hx, hz]` mm (its middle and half
 /// sizes), 2.5 m tall: a wall, a pen or a block.
 fn solids(w: &Seeded, boxes: &[[i64; 4]]) -> Op {

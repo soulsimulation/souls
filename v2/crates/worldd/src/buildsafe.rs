@@ -46,7 +46,9 @@ use replica::tree::Rules;
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
-use sim::ground::scene::{F_LINE, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
+use sim::ground::scene::{
+    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND,
+};
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -599,6 +601,32 @@ pub fn bounds_clear(
         {
             continue;
         }
+        // A path or area thing on the open ground (#6732) is judged by its line or outline, in the world's frame, as
+        // the scene reads it: its node stands at the frame's origin, so bounds about that origin would refuse it for a
+        // Soul standing there, however far away it runs. A Soul on the open ground over its shape is refused.
+        let shape = tree
+            .node(th)
+            .filter(|n| n.parent() == ground)
+            .and_then(|n| Shape::of(n.fields()));
+        if let Some(shape) = shape {
+            for (who, at) in &feet {
+                if Some(who.pose.frame.node) == ground && shape.holds([at.x, at.z]) {
+                    let u = Unsafe {
+                        name: replica::edit::BURIES,
+                        soul: who.soul,
+                        node: who.pose.frame.node,
+                        at: who.pose.position,
+                        thing: None,
+                    };
+                    return Err(replica::edit::Refused {
+                        op: Some(i),
+                        name: replica::edit::BURIES,
+                        detail: u.text(),
+                    });
+                }
+            }
+            continue;
+        }
         let Ok(x) = xform_to(tree, th, gh) else {
             continue;
         };
@@ -633,6 +661,54 @@ pub fn bounds_clear(
         }
     }
     Ok(())
+}
+
+/// The shape of a path or area thing (#6732): its outline (field 11) or its line (field 16) as wide as field 17 says,
+/// in the world's frame, µm.
+struct Shape {
+    outline: Vec<[i64; 2]>,
+    line: Vec<[i64; 2]>,
+    half_width: i64,
+}
+
+impl Shape {
+    /// The shape `fields` carry, if they carry a line or an outline.
+    fn of(fields: &BTreeMap<u64, replica::encode::Value>) -> Option<Shape> {
+        use replica::encode::Value;
+        let um = |v: &Value| match v {
+            Value::Uint(u) => i64::try_from(*u).ok()?.checked_mul(1000),
+            Value::Nint(n) => (-1 - i64::try_from(*n).ok()?).checked_mul(1000),
+            _ => None,
+        };
+        let ring = |f: u64| -> Option<Vec<[i64; 2]>> {
+            let Some(Value::Array(pts)) = fields.get(&f) else {
+                return Some(Vec::new());
+            };
+            pts.iter()
+                .map(|p| match p {
+                    Value::Array(xz) if xz.len() >= 2 => Some([um(&xz[0])?, um(&xz[1])?]),
+                    _ => None,
+                })
+                .collect()
+        };
+        let s = Shape {
+            outline: ring(F_OUTLINE)?,
+            line: ring(F_LINE)?,
+            half_width: fields.get(&F_LINE_WIDTH).and_then(um).unwrap_or(0) / 2,
+        };
+        (!s.outline.is_empty() || !s.line.is_empty()).then_some(s)
+    }
+
+    /// Whether the point `p` (µm) lies on the shape: inside its outline, or within half its width of its line.
+    fn holds(&self, p: [i64; 2]) -> bool {
+        use sim::ground::scene::within;
+        (self.outline.len() >= 3 && within(&self.outline, p, 0))
+            || self
+                .line
+                .windows(2)
+                .any(|ab| within(ab, p, self.half_width))
+            || (self.line.len() == 1 && within(&self.line, p, self.half_width))
+    }
 }
 
 /// The most new ids each building kind's place can mint with its parts, by entry name
