@@ -12,6 +12,7 @@
     "A book yielded carries its title and first page by reference to its books row (the stock's carries). A garment yielded gets its style from its garments row, and is drawn by the row's look for the wearer's family (Engine v2 E15).",
     "A row that names no stock names copies of a yielded kind placed in the world (the commons' one book): each carries the top row of its own pile, as a take would yield it, from the world's start (#4837).",
     "A closed container (a wardrobe, a dresser, a fridge) shows its stock only once opened (its closed section; Engine v2 E22). A shelf, a crate and a stall are open.",
+    "Used-up stock fills again by itself: a take from a crate, a shop counter, a market stall, a fridge, a woodpile, a wardrobe or a dresser arms its entry's restock form, which sets the count back to the full count its entry names 600 s after the last take; a book put back on a bookcase, a bookshelf or a stack raises its count again; a copy whose row says 0 is never taken from, so it stays empty (#6593).",
     "Stock is free to take. Buying, lending and debts are not here."
   ],
   "rows": [

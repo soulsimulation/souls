@@ -103,6 +103,19 @@
                   0,
                   1
                 ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
               }
             ]
           }
@@ -276,6 +289,19 @@
                   0,
                   1
                 ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
               }
             ]
           }
@@ -481,6 +507,13 @@
               {
                 "change": "remove",
                 "node": "rb1.0"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "books",
+                "n": 28,
+                "to": 40
               }
             ],
             "events": [
@@ -490,8 +523,16 @@
                 "changes": [
                   0
                 ]
+              },
+              {
+                "event": "eden:shelved",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
               }
-            ]
+            ],
+            "timers": []
           }
         }
       ],
@@ -499,7 +540,7 @@
         "x1": {
           "kind": "eden:bookshelf",
           "fields": {
-            "books": 39,
+            "books": 40,
             "neat": 1
           }
         },
@@ -647,6 +688,13 @@
               {
                 "change": "remove",
                 "node": "rc1.0"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "books",
+                "n": 28,
+                "to": 100
               }
             ],
             "events": [
@@ -656,8 +704,16 @@
                 "changes": [
                   0
                 ]
+              },
+              {
+                "event": "eden:shelved",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
               }
-            ]
+            ],
+            "timers": []
           }
         }
       ],
@@ -665,7 +721,7 @@
         "x1": {
           "kind": "eden:bookcase",
           "fields": {
-            "books": 99,
+            "books": 100,
             "neat": 1
           }
         },
@@ -1230,6 +1286,19 @@
                   0,
                   1
                 ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
               }
             ]
           }
@@ -1548,6 +1617,13 @@
               {
                 "change": "remove",
                 "node": "rc1.0"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "books",
+                "n": 28,
+                "to": 6
               }
             ],
             "events": [
@@ -1557,8 +1633,16 @@
                 "changes": [
                   0
                 ]
+              },
+              {
+                "event": "eden:shelved",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
               }
-            ]
+            ],
+            "timers": []
           }
         }
       ],
@@ -1566,7 +1650,1006 @@
         "x1": {
           "kind": "eden:book_stack",
           "fields": {
-            "books": 5
+            "books": 6
+          }
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        }
+      }
+    },
+    {
+      "name": "crate_six_takes_empty_it_and_it_restocks_600_s_after_the_last",
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "b3",
+              "b4",
+              "b5",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:crate",
+            "fields": {
+              "apples": 6
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b4": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b5": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b1",
+          "now_us": 0,
+          "receipt": "rcr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rcr1.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 5,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b1",
+          "now_us": 10000000,
+          "receipt": "rcr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rcr2.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b1",
+                  "hand": "right"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 4,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b2",
+          "now_us": 20000000,
+          "receipt": "rcr3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rcr3.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b2",
+                  "hand": "left"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 3,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b2",
+          "now_us": 30000000,
+          "receipt": "rcr4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rcr4.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b2",
+                  "hand": "right"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 2,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b3",
+          "now_us": 40000000,
+          "receipt": "rcr5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rcr5.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b3",
+                  "hand": "left"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 1,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b3",
+          "now_us": 50000000,
+          "receipt": "rcr6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rcr6.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b3",
+                  "hand": "right"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 0,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b5",
+          "now_us": 60000000,
+          "receipt": "rcr7",
+          "expect": {
+            "verdict": "no",
+            "reason": "empty",
+            "detail": {
+              "kind": "eden:crate",
+              "stock": "apples"
+            }
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "restock"
+          },
+          "now_us": 650000000,
+          "receipt": "rcrr",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 6
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:restocked",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b5",
+          "now_us": 660000000,
+          "receipt": "rcr8",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rcr8.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b5",
+                  "hand": "left"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 5,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:crate",
+          "fields": {
+            "apples": 5
+          }
+        }
+      }
+    },
+    {
+      "name": "wardrobe_restocks_shut_600_s_after_the_last_take",
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:wardrobe"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "open"
+          },
+          "now_us": 0,
+          "receipt": "rwro",
+          "expect": {
+            "verdict": "yes"
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b1",
+          "now_us": 10000000,
+          "receipt": "rwr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rwr1.0",
+                "kind": "eden:garment",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                },
+                "stock": "garments"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "garments",
+                "n": 29,
+                "to": 5,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b1",
+          "now_us": 100000000,
+          "receipt": "rwr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rwr2.0",
+                "kind": "eden:garment",
+                "to": {
+                  "node": "b1",
+                  "hand": "right"
+                },
+                "stock": "garments"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "garments",
+                "n": 29,
+                "to": 4,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "close"
+          },
+          "now_us": 110000000,
+          "receipt": "rwrc",
+          "expect": {
+            "verdict": "yes"
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "restock"
+          },
+          "now_us": 700000000,
+          "receipt": "rwrr",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "garments",
+                "n": 29,
+                "to": 6
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:restocked",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:wardrobe",
+          "fields": {
+            "open": 0,
+            "garments": 6
+          },
+          "links": {
+            "opener": []
+          }
+        }
+      }
+    },
+    {
+      "name": "dresser_restocks_shut_600_s_after_the_last_take",
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:dresser"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "open",
+            "args": {
+              "drawer": "top"
+            }
+          },
+          "now_us": 0,
+          "receipt": "rdro",
+          "expect": {
+            "verdict": "yes"
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b1",
+          "now_us": 10000000,
+          "receipt": "rdr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rdr1.0",
+                "kind": "eden:garment",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                },
+                "stock": "garments"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "garments",
+                "n": 29,
+                "to": 8,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "actor": "b1",
+          "now_us": 100000000,
+          "receipt": "rdr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rdr2.0",
+                "kind": "eden:garment",
+                "to": {
+                  "node": "b1",
+                  "hand": "right"
+                },
+                "stock": "garments"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "garments",
+                "n": 29,
+                "to": 7,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "close"
+          },
+          "now_us": 110000000,
+          "receipt": "rdrc",
+          "expect": {
+            "verdict": "yes"
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "restock"
+          },
+          "now_us": 700000000,
+          "receipt": "rdrr",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "garments",
+                "n": 29,
+                "to": 9
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:restocked",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:dresser",
+          "fields": {
+            "open": "shut",
+            "garments": 9
+          },
+          "links": {
+            "opener": []
+          }
+        }
+      }
+    },
+    {
+      "name": "bookshelf_a_book_taken_and_put_back_leaves_its_count",
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:bookshelf"
+          },
+          "w9": {
+            "kind": "eden:book"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "now_us": 0,
+          "receipt": "rbs1",
+          "expect": {
+            "verdict": "yes"
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "put_back",
+            "args": {
+              "book": "rbs1.0"
+            }
+          },
+          "now_us": 10000000,
+          "receipt": "rbs2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "remove",
+                "node": "rbs1.0"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "books",
+                "n": 28,
+                "to": 40
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:put_back",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:shelved",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:bookshelf",
+          "fields": {
+            "books": 40,
+            "neat": 0
           }
         },
         "b1": {
