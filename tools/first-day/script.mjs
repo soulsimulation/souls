@@ -15,6 +15,10 @@ export const PLAYBOOK = [
   { id: 'S7b', title: 'Say hello', ask: 'Say hello to whoever is near.', expect: 'Words such as "hello" appear in a speech bubble above the Soul.', checks: ['spoke'], limitSec: 15, severity: 'major' },
   { id: 'S7c', title: 'Sit on a bench', ask: 'Sit on a bench.', expect: 'The Soul is sitting on a bench (seated posture, on the seat, not standing or floating).', checks: ['seated'], limitSec: 15, severity: 'major' },
   { id: 'S8', title: 'Reload and come back', expect: 'After a reload the Soul is still yours, still named, and still where it was.', limitSec: 20, severity: 'blocker' },
+  // the World path (#6411): a person who makes a world; no Soul in it
+  { id: 'W1', title: 'New world', expect: 'From the home page, + New world makes a world and opens it: a 3D world is drawn and the time pill says Live.', limitSec: 180, severity: 'major' },
+  { id: 'W2', title: 'God line: the agent connects', expect: 'God mode shows one line to give an agent; given only that line, the agent pairs (the card on the page approved) and God mode says it is connected.', limitSec: 300, severity: 'major' },
+  { id: 'W3', title: 'The first thing placed', expect: 'Something the creator\'s agent placed stands in the world, on the page.', limitSec: 180, severity: 'major' },
 ];
 
 export const EXPLORE = [
@@ -34,5 +38,44 @@ export const EXPLORE = [
 
 /** The name a newcomer gives their Soul when the agent asks. */
 export const SOUL_NAME = 'Juniper';
-/** The local test person (a dev sign-in name; never the world's creator, Ada). */
+/** The local test person (a dev sign-in name): never Eden's creator, Ada; the World path's create stack is made for
+ *  them, so the world they make there is theirs (old-page.mjs --maker). */
 export const TEST_PERSON = 'Newcomer';
+
+/** The clocks of a run (#6411), each from its own start, in seconds. Watch: `tLanding` (open `/` to the first frame that
+ *  differs from the one before), `tLive` (click on Eden to the Live pill). Soul, all from the paste: `tCard` (to the
+ *  card on the page), `tVisible` (the owner's Soul in the page's state), `tMoving` (it is 1.5 m from where it first
+ *  stood), `tActing` (an activity other than idle, walk or posture), with no owner message after the paste except
+ *  answers to the agent's own questions. World: `tDrawn` (`+ New world`'s create to the world drawn), then from the
+ *  paste of the God line `tConnected` (God mode says connected) and `tPlaced` (the first new thing in the page's state). */
+export const CLOCKS = { watch: ['tLanding', 'tLive'], soul: ['tCard', 'tVisible', 'tMoving', 'tActing'], world: ['tDrawn', 'tConnected', 'tPlaced'] };
+
+/** How long the walk watches for the Soul to move and act on its own before the scripted asks (A4). */
+export const ACTING_WAIT_SEC = 300;
+/** How long the World path watches for the first placed thing after the paste. */
+export const PLACED_WAIT_SEC = 300;
+
+/** The targets (.claude/skills/first-day/SKILL.md): reported as met or missed, never a failed release (yet). Each is
+ *  [path, what, the measure's key, at most]. */
+export const TARGETS = [
+  ['soul', 'prompts', 'prompts', 3],
+  ['soul', 'clicks', 'clicks', 5],
+  ['soul', 'typed replies', 'typed', 0],
+  ['soul', 'tMoving after the paste (s)', 'tMoving', 120],
+  ['soul', 'tActing after the paste (s)', 'tActing', 300],
+  ['soul', 'bytes read before the first act', 'bytesBeforeFirstAct', 4700],
+  ['soul', 'prompts for a later command', 'laterPrompts', 0],
+  ['soul', 'a second Soul: prompts', 'secondSoulPrompts', 0],
+  ['soul', 'a second Soul: clicks', 'secondSoulClicks', 1],
+  ['world', 'first placed thing after the paste (s)', 'tPlaced', 180],
+];
+
+/** Met, missed or not measured, per target, from the report's paths. */
+export function targetsOf(paths) {
+  return TARGETS.map(([path, what, key, max]) => {
+    const p = paths?.[path], v = p?.[key];
+    // a clock the walk watched for and never saw is missed, not unmeasured
+    if (v === null && /^t[A-Z]/.test(key) && p && !p.skipped) return { path, what, max, value: 'not seen', met: false };
+    return { path, what, max, value: v ?? null, met: typeof v === 'number' ? v <= max : null };
+  });
+}

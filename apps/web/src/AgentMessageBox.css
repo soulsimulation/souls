@@ -31,3 +31,8 @@
 .agent-message .agent-message-unavailable{margin:5px 0 0;font-size:12px;line-height:1.45}
 .agent-message[data-unavailable] button[type=submit]{opacity:.5}
 .agent-message .agent-message-hint{margin:4px 0 0;font-size:12px;line-height:1.45;opacity:.85}
+/* #6518: three things to ask under an empty box; a tap sends one as if typed */
+.agent-message .agent-message-asks{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;margin:8px 0 0}
+.agent-message .agent-message-ask{flex:0 1 auto;max-width:100%;margin:0;padding:5px 10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:12.5px;line-height:1.35;text-align:left;white-space:normal;cursor:pointer}
+.agent-message .agent-message-ask:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+.agent-message .agent-message-asks-close{flex:0 0 auto;margin:0 0 0 auto;padding:2px 8px;border:0;background:transparent;color:inherit;font:inherit;font-size:15px;line-height:1.2;opacity:.6;cursor:pointer}

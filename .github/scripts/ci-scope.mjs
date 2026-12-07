@@ -86,6 +86,11 @@ export const JOBS = [
   // a case, the form rules or the entry tools change (`pathsOnly`: full scope on a pull request, merge group or push never
   // adds it), and in the daily full run on main.
   { name: 'kinds', kind: 'kinds', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/kinds|packages\/form-rules|tools\/entry)\// },
+  // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
+  // tools/playtest (or the list itself) and the daily full run add it. The slow ones run in playtest-nightly below.
+  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|\.github\/scripts\/playtest-tests\.mjs$)/ },
+  // The playtest tests over a minute each (NIGHTLY in playtest-tests.mjs): only the daily and manual full runs.
+  { name: 'playtest-nightly', kind: 'playtest-nightly', light: true, assets: true, steps: [], fullOnly: true },
   // Engine v2 (#2635, K15 #2637): no gate step (v2/ is scope `none`), picked by its own paths. It builds and tests the
   // Rust workspace with v2/tools/ci.sh, on the toolchain v2/rust-toolchain.toml pins, without the pnpm install, in
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.

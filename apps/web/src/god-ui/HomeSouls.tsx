@@ -2,7 +2,8 @@
 // tools/world-launcher/my-souls.mjs), below the worlds and only when there are some. This part is what the homepage
 // bundle carries: the read and the section's frame. The cards and their modal are a chunk loaded beside the read
 // (HomeSoulCards.tsx), and the 3D body in the modal another (HomeSoulBody.tsx), loaded when a modal opens.
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { lazyPart } from '../optional-part.tsx';
 import { BASE } from '../base-path.ts';
 import { useSession, userAuthHeaders } from '../auth-session.ts';
 import './home-souls.css';
@@ -10,7 +11,7 @@ import './home-souls.css';
 export type HomeSoul = { id: string; name: string; description: string; bornAt: number | null; photoUrl: string | null;
   body: { family: 'humanoid'; model: string; params: Record<string, unknown> } | null; worlds: { slug: string; name: string; url: string }[] };
 const loadCards = () => import('./HomeSoulCards.tsx');
-const Cards = lazy(loadCards);
+const Cards = lazyPart('My Souls', () => loadCards().then((m) => m.default));   // #6356: its own boundary
 
 /** Per viewer: how many cards the last visit showed, so the section holds its place while the list loads (no shift). */
 const HELD = 'soul.home-souls';

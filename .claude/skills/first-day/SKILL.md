@@ -20,8 +20,15 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
   If the pane is signed out, stop and ask Gene to sign the test person in again: that is the only thing he does.
 - **The naive agent:** a fresh Claude Code session that has never seen this repository:
   - an empty folder outside this repository's checkout, e.g. `mktemp -d` under the scratchpad;
-  - `claude -p --bare --setting-sources project --permission-mode auto --output-format stream-json --verbose`
-    run in that folder, so no hooks, plugins, user settings or this repo's `AGENTS.md` reach it;
+  - a home folder of its own: `HOME` is a new empty folder (so `~/souls` is the walk's, never yours, and the agent's
+    first command finds no client), and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at your
+    configuration; its working folder is inside that home;
+  - `claude -p --setting-sources project --permission-mode default --permission-prompt-tool mcp__person__answer
+    --output-format stream-json --verbose` run in that folder, so no hooks, plugins, user settings or this repo's
+    `AGENTS.md` reach it, and every approval dialog the app would show goes to the person's hand
+    (`tools/first-day/hand.mjs`), which counts it and answers allow. After the first ask for the client's command it
+    remembers its first two words (`node ~/souls/soul.mjs`), as the real dialog does. `--auto` runs it with
+    `--permission-mode auto` instead: faster, no dialogs to count;
   - check its first event in the transcript: no memory file and no instruction file from the home folder or this repository loaded.
     If any is, the run is contaminated: fix the isolation, start again.
   - Give it only what a person would paste: the prompt the page's New Soul button shows. Nothing else.
@@ -41,15 +48,42 @@ screenshot and the exact text on the screen; do not work around it and carry on 
 | 1 | Open `https://soul.game/` in a fresh tab, storage cleared, signed out. | The home page explains Souls and shows Eden, within 10 s. |
 | 2 | Click Eden. | The world draws, Live, Souls moving or resting, within 15 s. No error banner. |
 | 3 | Sign in as the test person (the pane's saved session), then click **New Soul**. Also try New Soul signed out first. | Signed out: a clear sign-in step, no dead end. Signed in: a prompt to copy, in plain words. |
-| 4 | Paste that prompt, and only that prompt, as the naive agent's first message. Let it work. Answer its questions the way a new person would ("yes", "go ahead"). If it asks you to change a permission, do exactly what it says through its own words, once. | The agent gets to "approve your Soul" without you opening a terminal or running a command yourself. Record every refusal by a safety check, verbatim. |
-| 5 | Look at the Eden page you already have open. | The approval card appears **on that page**, showing the same code the agent printed, within 10 s of the agent asking. Having to open a separate link is a FAIL (note it, then use the link to continue). |
-| 6 | Approve. | Within 30 s: the Soul stands in the world, the page tells you it is arriving until it does, the camera goes to it, it has a name (or the page or agent asks for one), and it is under **your Souls** in the navbar. Its `#soul/<id>` link, opened in a new tab, puts the camera on it. |
+| 4 | Paste that prompt, and only that prompt, as the naive agent's first message. Let it work. Answer only its own questions, the way a new person would ("yes", "go ahead"); click Yes on each dialog its app shows. If it asks you to change a permission, do exactly what it says through its own words, once. | The agent gets to "approve your Soul" without you opening a terminal or running a command yourself. Record every refusal by a safety check, verbatim. |
+| 5 | Watch the Eden page you already have open from the paste on. The card may come while the agent's command still runs (`pair --wait`). | The approval card appears **on that page**, naming the Soul. Having to open a separate link is a FAIL (note it, then use the link to continue). |
+| 6 | Approve. If the agent has ended its turn and waits for you, tell it "I approved it." (a typed reply, counted); if its command was still running, type nothing. Then send nothing until the Soul has moved and acted on its own (or 5 minutes have passed): those are the clocks. | Within 30 s: the Soul stands in the world, the page tells you it is arriving until it does, the camera goes to it, it has a name (or the page or agent asks for one), and it is under **your Souls** in the navbar. Its `#soul/<id>` link, opened in a new tab, puts the camera on it. |
 | 7 | Tell the naive agent, one at a time, in plain words: "walk to the fountain", "go to the fire", "say hello to whoever is near", "sit in an armchair", "take a book and read it", "dance for a minute". Also send "go explore" from the Soul's own card on the page. | Each time, within 15 s, you see it on the page, looking right: it walks there and ends facing the thing; its words appear above it; it sits facing out of the seat, legs in front, nothing through the furniture; the book is in its hands; it dances without stopping for the whole minute; the card's message reaches the agent and the card shows the agent as connected. The agent's own report alone is not a pass. |
 | 8 | Reload the page and come back to the Soul. | It is still yours, still named, still where it was. |
 
+## What a run counts (targets)
+
+Three paths in one report: **Watch** (signed out: the home page, a click on Eden), **Soul** (New Soul to a Soul that
+moves and acts on its own), **World** (`+ New world` to the first thing the creator's agent placed; no Soul in it).
+The headline numbers are **prompts** (approval dialogs the agent's app showed) and **clicks** (every owner action: a
+click on the page, a click on a dialog, a typed reply). Seconds and bytes come after them. Targets are reported as met
+or missed; they do not fail a release. After three releases in a row that meet them, the coordinator proposes to the
+owner that they do.
+
+| Path | Target |
+|---|---|
+| Soul | at most 3 prompts (the page, the program, the download) |
+| Soul | at most 5 clicks, no typed reply |
+| Soul | `tMoving` (1.5 m from where it first stood) within 120 s of the paste |
+| Soul | `tActing` (an activity other than idle, walk or posture) within 300 s of the paste |
+| Soul | at most 4,700 bytes read before the first act (the first client command) |
+| Soul | a later command shows 0 prompts |
+| Soul | a second Soul: 0 prompts and at most 1 click (not measured by the walk yet) |
+| World | the first placed thing within 180 s of the paste |
+
+The clocks: `tLanding` (open `/` to the first frame that differs from the one before), `tLive` (click on Eden to the
+Live pill), `tCard`, `tVisible`, `tMoving`, `tActing` (from the paste), `tDrawn` (Create to the new world drawn),
+`tConnected` and `tPlaced` (from the paste of the God line). Step 7's asks and the explore phase run after the clocks
+stop. A clean run (`node tools/first-day/first-day.mjs`, explore phase off unless `--explore all`) takes at most 15
+minutes and archives every world it made.
+
 ## Report
 
-One table: step, pass or fail, seconds, what was on the screen, screenshot path. Then the naive agent's transcript
+The paths table first (prompts, clicks, typed replies, the clocks, bytes, then the targets met or missed and the
+commands by shape), then one table: step, pass or fail, seconds, what was on the screen, screenshot path. Then the naive agent's transcript
 path, the video path, and every safety-check refusal it hit. Put the table in the release's notes and on Gene's
 page. Any FAIL means the release is not done: fix it first, as an emergency, then run this again from step 1.
 

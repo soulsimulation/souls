@@ -27,6 +27,7 @@ import {createApiRequest} from './api-request.ts';
 import {VisitorWelcome} from './VisitorWelcome.tsx';
 import { LiveWorld } from './LiveWorld.tsx';
 import { SoulFocus } from './SoulFocus.tsx';
+import {StrangerLine,awakeCount} from './StrangerLine.tsx';
 import {approvedMe,authIdentity} from './auth-projection.ts';
 import { useViewerInsets, ViewerFrame } from './ViewerFrame.tsx';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
@@ -51,11 +52,13 @@ import {publishSession,type SessionMode} from './auth-session.ts';
 import {getStatus as godStatus} from './god-ui/god-api.ts';
 import {worldTitle} from './world-title.ts';
 import { GodButton } from './god-ui/GodButton.tsx';
+import { lazyPart } from './optional-part.tsx';
 import {SoulChip} from './SoulChip.tsx';
 import {doingText} from './place-names.ts';
 // P1 phones: the advanced surface's panels are lazy chunks, fetched the first time the advanced surface shows them
 // (never on a world's arrival)
-const lazyNamed=<M,K extends keyof M>(load:()=>Promise<M>,name:K)=>lazy(()=>load().then(m=>({default:m[name] as ComponentType<any>})));
+// #6356: each in its own boundary (optional-part.tsx), its import retried once
+const lazyNamed=<M,K extends keyof M>(load:()=>Promise<M>,name:K)=>lazyPart(String(name).replace(/Panel$/,'').replace(/(?<=[a-z])(?=[A-Z])/g,' '),()=>load().then(m=>m[name] as ComponentType<any>));
 const grammar=()=>import('./Grammar.tsx'),brainPanels=()=>import('./BrainPanels.tsx');
 const BrainPanel=lazyNamed(brainPanels,'BrainPanel'),BroadcastPanel=lazyNamed(brainPanels,'BroadcastPanel'),NarrativePanel=lazyNamed(brainPanels,'NarrativePanel');
 const AdminPanel=lazyNamed(()=>import('./AdminPanel.tsx'),'AdminPanel'),SoulHome=lazyNamed(()=>import('./SoulHome.tsx'),'SoulHome');
@@ -234,6 +237,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
       <VisitorWelcome key={privatePanelKey} api={api} siteApi={siteApi} worldPath={worldPath} ownerId={currentMe?.userId??null} worldId={cfg.worldId} worldName={worldName} build={cfg.build} handle={viewerHandle} state={viewerState}/>
       <WorldSpeechOverlay root={frame} sim={sim} state={viewerState} active={!advanced} handle={viewerHandle}/>
       {!advanced && <ViewerFrame handle={viewerHandle} state={viewerState} dt={sim.conn.welcome?.dt ?? 0.05} navigationOpen={navigationOpen} onNavigationChange={setNavigationOpen} onNavigationOpen={openNavigation} worldTime={worldTimeText(worldClock)} worldMinutes={worldMinutes(worldClock)} connected={!connectionLost(sim.conn)} connecting={!sim.conn.welcome} worldName={worldName} followName={viewerState?.cameraMode === 'follow' || viewerState?.flyingTo ? r.souls.get(viewerState.flyingTo ?? viewerState.selection.soulId ?? '')?.name ?? null : null} selectedName={r.souls.get(viewerState?.selection.soulId ?? '')?.name ?? null} slots={{ status: statusSlot, camera: cameraSlot }} initial={initialProgress} />}
+      {!advanced && <StrangerLine worldName={worldName} awake={awakeCount(r.souls.keys(),soulBodies)} signedOut={auth.ready&&!auth.authed} following={viewerState?.cameraMode==='follow'} drawn={viewerState?.shownTick!=null&&!viewerState.unavailableReason}/>}
       <header className={`world-hud${advanced ? '' : ' slim'}`}>
         {advanced && <>
         <a href="/" className="world-home">SIM</a>

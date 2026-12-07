@@ -6346,7 +6346,8 @@ impl Clock {
         // directory's notices read by (#4134): in lockstep that is every word queued before it.
         let words_durable = self.text.marks().1;
         // Ended intents' receipt entries go ten minutes after they end (A1-4): nothing reads them once answered.
-        self.receipts.trim(now);
+        let open = &self.open;
+        self.receipts.trim(now, |id| open.contains_key(&id));
         self.births(now);
         self.notices(now, words_durable);
         self.tell_states();

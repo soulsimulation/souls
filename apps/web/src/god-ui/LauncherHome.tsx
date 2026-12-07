@@ -12,6 +12,7 @@ import { AccountPicture } from '../AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
 import { local } from '../browser-storage.ts';
 import { keepMakersHint } from './god-early.ts';
+import { agentOnboarding } from '../auth-ui.ts';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
 export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
@@ -86,7 +87,7 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
         </div>
       </header>
       {/* Souls are for agents: the one line to hand an agent comes first, above the worlds */}
-      <ForAgents/>
+      <ForAgents worlds={worlds}/>
       {worlds.length === 0 && (
         <div className="lh-empty">
           <p>No worlds yet. Be the first.</p>
@@ -129,11 +130,16 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
   );
 }
 
-/** #897: the one line a person gives their agent to start here; the page it names says what to fetch, in order. */
-export const agentPrompt = (origin: string) => `Read ${origin}${BASE}/docs/for-agents and help me take part in Souls: watch a world, run a Soul for me, or build my world as its god.`;
+/** #6565: the one line a person gives their agent to start here is Eden's New Soul line (the first listed world when
+ *  there is no Eden), the same sentence the world's New Soul dialog, the docs and the README give. With no world listed
+ *  it is #897's line to the agents' page, which `How it works` links beside it in any case. */
+export const agentPrompt = (origin: string, worlds: Pick<LauncherWorldCard, 'slug' | 'name' | 'basePath'>[]) => {
+  const w = worlds.find((x) => x.slug === 'eden') ?? worlds[0];
+  return w ? agentOnboarding(origin + w.basePath, w.name).text : `Read ${origin}${BASE}/docs/for-agents and help me take part in Souls: watch a world, run a Soul for me, or build my world as its god.`;
+};
 
-function ForAgents() {
-  const prompt = agentPrompt(location.origin), [copied, setCopied] = useState(false), box = useRef<HTMLParagraphElement>(null);
+function ForAgents({ worlds }: { worlds: LauncherWorldCard[] }) {
+  const prompt = agentPrompt(location.origin, worlds), [copied, setCopied] = useState(false), box = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
   // no clipboard (an insecure origin, a refusal): select the line so the person can copy it themselves
   const selectLine = () => { const s = getSelection(); if (box.current && s) { s.selectAllChildren(box.current); } };

@@ -223,6 +223,9 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
   target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
   the daily full run and the remote gate are the net after merging.
+- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest` changes, and
+  in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
+  in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
 - **The full battery runs daily at 06:23 UTC and before each release, not per change** (Gene, 18 Nov: startup mode,
@@ -318,6 +321,14 @@ representative Eden world through the real pairing and join path on every v2 PR 
 sit, gesture, say and whisper, a malformed word, a restart) against the public stream and the client's copy. With a
 full-Eden served smoke on every release head, it is the gate for what no unit test reaches: a real body through the
 world loop to the public stream.
+
+<a id="object-state"></a>**Object state: the test of record.** `v2/crates/worldd/tests/visible_state.rs` (#5436, in the
+`v2-worldd` leg, about 45 s) is the test of record for a thing's state: on a served N2 world with the library's own
+entries, a Soul switches a desk lamp on, opens a door and switches a screen on; each field is read under the thing's id,
+kept over a restart from the log, and switched back by the restarted world (which its entry allows only from on). Then
+the lamp, lit, is carried into another room and set down, and is there and lit after a second restart. What the page
+draws of the same three (lit and unlit, open and shut, on and off, held while carried, again after a reload) is judged
+by looking, on a local Eden on the old page; the pull request names the stills.
 
 **Self-hosted runners.** The `qualify` legs that `ci-scope.mjs` marks `heavy: true` (the server shards and the legs
 whose hosted median is over about 8 minutes: `packages`, `launcher-*`, `soul-actions-*`) run on the runners named by the

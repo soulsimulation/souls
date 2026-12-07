@@ -14,7 +14,7 @@
 // run.sh's programs are release builds, as on soul.game (`releaseBin`: built once, or V2_BIN's): a debug world does not
 // keep real time on Eden on a busy laptop.
 //
-//   node tools/playtest/arena/new-engine/old-page.mjs [--template worlds/templates/hello-hamlet.json] [--dir <folder>] [--create] [--bodies <dir>]
+//   node tools/playtest/arena/new-engine/old-page.mjs [--template worlds/templates/hello-hamlet.json] [--dir <folder>] [--create [--maker <name>]] [--bodies <dir>]
 //
 // --bodies: a built body catalogue (`v2/tools/import-body/presets.ts --out <dir>`), served at the world's `v2/bodies/`
 // as soul.game's binding `bodiesDir` serves it, so the page draws a body kind a Soul wears (`souls.mjs wear <preset>`;
@@ -26,6 +26,11 @@
 // directory's create contract (`POST /v1/worlds`, `world-starting` until placed), the creator the person the directory
 // signs in, and the world placed by routing its name like run.sh's world (its gateway and stream), as placement's
 // route does on soul.game (v2/tools/ops/place-created-world.mjs). It prints `ready <url>`: the home page.
+// Every world made is run.sh's one world under another name, and that world has one creator, fixed when it is seeded
+// (its gateway's `--creator`, the directory's `--test-own`, worldd's record): `--maker` names that test person (run.sh's
+// V2_CREATOR; default Ada). The page's dev sign-in lower-cases a name, so a person who makes worlds on the page signs
+// in as a lower-case maker (`--maker newcomer`). A create by anyone else is refused `not-the-creator` (#6652: it made a
+// world whose maker had no God mode).
 //
 // It prints `ready <url>` (the old page of the world), and runs until stopped (Ctrl-C or SIGTERM), which stops everything
 // it started. A recorder sets its picture's time of day with `?hour=HH:MM` on that address (the light only; the world's
@@ -175,7 +180,7 @@ export function genesisFor({ template, add = [], dir, checkout = REPO_ROOT }) {
  *  door's `slugs` folder, the row's creator the principal run.sh's directory signs that test person in as. `GET
  *  /v1/worlds` lists what was made; every other ask goes to run.sh's directory as it is. Only `template` is offered.
  *  → {url, rows, close()} */
-export async function localCreate({ directory, routesFile, slugs, template, from = WORLD }) {
+export async function localCreate({ directory, routesFile, slugs, template, from = WORLD, maker = 'Ada' }) {
   const rows = new Map(), placing = new Set();
   const answer = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   const server = createServer(async (req, res) => {
@@ -190,6 +195,7 @@ export async function localCreate({ directory, routesFile, slugs, template, from
     }
     const person = /^Bearer test:(\S+)$/.exec(req.headers.authorization ?? '')?.[1];
     if (!person) return answer(res, 401, { refused: 'token-missing' });
+    if (person !== maker) return answer(res, 403, { refused: 'not-the-creator', detail: `this local stack makes worlds for ${maker}, its one world's creator: sign in as ${maker}` });
     let ask; try { ask = JSON.parse(body.toString('utf8')); } catch { return answer(res, 400, { refused: 'bad-json' }); }
     if (ask.template !== template) return answer(res, 409, { refused: 'template-missing', detail: ask.template });
     if (!/^(?!-)[a-z0-9-]{1,40}(?<!-)$/.test(ask.name ?? '')) return answer(res, 409, { refused: 'name-not-allowed', detail: String(ask.name) });
@@ -236,10 +242,11 @@ export function bindCanonicalAppearance(bindingFile, slug, appearance) {
 /** `childRange` ('<from>-<to>'): the ports the launcher may give the page's shell world; default 100 above its own. */
 /** `shellWaitMs`: how long the launcher waits for that shell world to start, and lets its boot go without progress (its
  *  defaults, 90 s and 60 s, when not given). */
-export async function startOldPage({ template = 'worlds/templates/hello-hamlet.json', add = [], facts = null, dir, marsWeb = MARS_WEB, pkg = REPLICA_PKG, history = true, create = false, bodies = null, log = () => {}, checkout = REPO_ROOT, bin = null, port: requestedPort = null, signal, onSpawn, onCommand, timeoutMs = 180000, caddy = process.env.CADDY ?? 'caddy', pinnedArtifacts = false, childRange = null, shellWaitMs = null } = {}) {
+export async function startOldPage({ template = 'worlds/templates/hello-hamlet.json', add = [], facts = null, dir, marsWeb = MARS_WEB, pkg = REPLICA_PKG, history = true, create = false, maker = null, bodies = null, log = () => {}, checkout = REPO_ROOT, bin = null, port: requestedPort = null, signal, onSpawn, onCommand, timeoutMs = 180000, caddy = process.env.CADDY ?? 'caddy', pinnedArtifacts = false, childRange = null, shellWaitMs = null } = {}) {
   dir = resolve(dir);
   const bodyArgs=oldPageBodyArgs(bodies);
   if (create && checkout !== REPO_ROOT) throw Error('old-page: checkout binding requires ordinary world recipe');
+  if (maker && !create) throw Error('old-page: --maker is for --create');
   const until = Date.now() + timeoutMs;
   const remaining = () => { signal?.throwIfAborted(); const ms = until - Date.now(); if (ms <= 0) throw Error('old-page: startup timeout'); return ms; };
   const command = async (name, executable, args, options) => onSpawn
@@ -262,12 +269,12 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
     // the front door's, as on soul.game, where this page and its sign-in are, not run.sh's own page
     const port = await freePorts(requestedPort ?? undefined, requestedPort === null ? 50 : 1), launcher = port + 1, frontPort = port;
     world = await startWorld({ template: genesis.template, facts, ...bodyArgs.world, dir: join(dir, 'world'), history, port: await freePorts(port + 4, requestedPort === null ? 50 : 1),
-      checkout, signal, onSpawn, onCommand, readyMs: remaining(), env: { V2_BIN: bin ?? releaseBin(), V2_REPLICA_PKG: pkg, ...(pinnedArtifacts ? { V2_WEB: join(checkout, 'v2/web/dist'), CADDY: caddy } : {}), V2_PUBLIC_URL: `http://127.0.0.1:${frontPort}` } });
+      checkout, signal, onSpawn, onCommand, readyMs: remaining(), env: { V2_BIN: bin ?? releaseBin(), V2_REPLICA_PKG: pkg, ...(pinnedArtifacts ? { V2_WEB: join(checkout, 'v2/web/dist'), CADDY: caddy } : {}), V2_PUBLIC_URL: `http://127.0.0.1:${frontPort}`, ...(maker ? { V2_CREATOR: maker } : {}) } });
     log(`new engine: ${world.page} (${(world.bootMs / 1000).toFixed(1)} s)`);
     // --create's directory row is run.sh's own world's; the old page's is its slug's, once the launcher has made it (below)
     if (history && create) await registerCreator(world);
     const binding = join(dir, 'binding.json');
-    if (create) return await withCreate({ world, genesis, dir, marsWeb, pkg, launcher, frontPort, binding, front, procs, stop, setMade: (m) => { creating = m; }, log });
+    if (create) return await withCreate({ world, genesis, maker: maker ?? 'Ada', dir, marsWeb, pkg, launcher, frontPort, binding, front, procs, stop, setMade: (m) => { creating = m; }, log });
     procs.push(await start('launcher', process.execPath, [join(checkout, 'tools/world-launcher/launcher.mjs'), '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth',
       '--range', childRange ?? `${launcher + 100}-${launcher + 120}`, '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])], /\[launcher\] http/, { dir, checkout, signal, onSpawn, remaining, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: world.directory, ...(shellWaitMs ? { SIM_ENSURE_WAIT_MS: String(shellWaitMs) } : {}) } }));   // MS: My Souls reads a moved world's Souls there
     const made = await fetch(`http://127.0.0.1:${launcher}/__sim/worlds`, { signal: AbortSignal.any([signal, AbortSignal.timeout(remaining())].filter(Boolean)), method: 'POST', headers: { authorization: 'Bearer dev:Ada', 'content-type': 'application/json' },
@@ -312,17 +319,21 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
 /** W1 (--create): the launcher with no old world, making worlds on the new engine through `localCreate`. Its binding
  *  binds run.sh's own world (so the launcher has the routes file and client a world with no old twin is served with);
  *  that world is not listed. → {page: the home page, slug: null, base, world, made, stop} */
-async function withCreate({ world, genesis, dir, marsWeb, pkg, launcher, frontPort, binding, front, procs, stop, setMade, log }) {
+async function withCreate({ world, genesis, maker, dir, marsWeb, pkg, launcher, frontPort, binding, front, procs, stop, setMade, log }) {
   const routesFile = join(world.dir, 'routes.json'), slugs = join(dir, 'slugs'), caddyDir = join(dir, 'caddy');
   mkdirSync(slugs, { recursive: true }); mkdirSync(caddyDir, { recursive: true });
-  const made = await localCreate({ directory: world.directory, routesFile, slugs, template: genesis.name });
+  const made = await localCreate({ directory: world.directory, routesFile, slugs, template: genesis.name, maker });
   setMade(made);
   const client = join(dir, 'client');
   execFileSync(process.execPath, [CLIENT_BUILD, '--out', client, '--version', '0.0.0', '--pkg', pkg], { cwd: REPO_ROOT, stdio: 'ignore' });
   const routes = JSON.parse(readFileSync(routesFile, 'utf8'));
   execFileSync(process.execPath, [SWITCH, '--binding', binding, '--slug', WORLD, '--stream', routes.worlds[WORLD].stream, '--routes', routesFile, '--client', client,
     '--static', join(dir, 'static'), '--no-unit'], { cwd: REPO_ROOT, stdio: 'ignore' });
-  procs.push(await start('launcher', process.execPath, [LAUNCHER, '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth',
+  // the New world dialog offers the directory's published templates (production's folder by default, absent here): the
+  // one template localCreate makes, so the dialog has it to send (7 Dec, #6411: an empty list sent `empty`, refused)
+  const offered = join(dir, 'new-engine-templates');
+  mkdirSync(join(offered, genesis.name), { recursive: true }); writeFileSync(join(offered, genesis.name, 'template'), '');
+  procs.push(await start('launcher', process.execPath, [LAUNCHER, '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth', '--new-engine-templates', offered,
     '--range', `${launcher + 100}-${launcher + 120}`, '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])], /\[launcher\] http/,
     { dir, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: made.url } }));
   const base = `http://127.0.0.1:${frontPort}`;
@@ -331,14 +342,14 @@ async function withCreate({ world, genesis, dir, marsWeb, pkg, launcher, frontPo
   procs.push(await start('caddy', process.env.CADDY ?? 'caddy', ['run', '--adapter', 'caddyfile', '--config', join(dir, 'Caddyfile')], null,
     { dir, env: { XDG_CONFIG_HOME: caddyDir, XDG_DATA_HOME: caddyDir } }));
   for (let i = 0; i < 100; i++) { if (await fetch(`${base}/__sim/healthz`).then((r) => r.ok, () => false)) break; await sleep(100); }
-  log(`new worlds on the new engine: ${base}/ (New world, template ${genesis.name})`);
+  log(`new worlds on the new engine: ${base}/ (New world, template ${genesis.name}, signed in as ${maker})`);
   return { page: `${base}/`, slug: null, base, world, made, stop };
 }
 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
-  const run = await startOldPage({ template: opt('template'), dir: opt('dir', join(REPO_ROOT, '.local/old-page', stamp)), marsWeb: opt('mars-web', MARS_WEB), create: argv.includes('--create'), bodies: opt('bodies', null), log: (s) => console.error(`old-page: ${s}`) })
+  const run = await startOldPage({ template: opt('template'), dir: opt('dir', join(REPO_ROOT, '.local/old-page', stamp)), marsWeb: opt('mars-web', MARS_WEB), create: argv.includes('--create'), maker: opt('maker', null), bodies: opt('bodies', null), log: (s) => console.error(`old-page: ${s}`) })
     .catch((e) => { console.error(`old-page: ${e.message}`); process.exit(1); });
   const quit = async () => { await run.stop(); process.exit(0); };
   process.on('SIGINT', quit); process.on('SIGTERM', quit);

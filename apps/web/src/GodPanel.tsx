@@ -6,7 +6,8 @@
 // Explore) are gone; flags, previews and the Constitution are switched off (god-ui/features.ts) but their code stays.
 // Everyone else has no God Mode (U3: the God button is the god's only): the claim card of a godless world and the offer
 // links keep their small floating card. The approval link (#approve/<id>) is a modal on top for everyone (lane HF).
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FloatRetry, lazyPart } from './optional-part.tsx';
 import { apiPath, worldKey } from './world-path.ts';
 import * as G from './god-ui/god-api.ts';
 import { flyTo } from './god-ui/camera.ts';
@@ -36,11 +37,11 @@ const shotMode = query.get('shot') === '1';
 const landingPreviewKey = typeof location === 'undefined' ? null : takePreviewKey({ location, history });
 const PAIRED_KEY = `sim.godPaired:${worldKey}`;
 // 0.133 item 6: loaded when the creator opens Build, not with the panel
-const BuildBar = lazy(() => import('./god-ui/BuildBar.tsx').then((m) => ({ default: m.BuildBar })));
+const BuildBar = lazyPart('Build', () => import('./god-ui/BuildBar.tsx').then((m) => m.BuildBar), FloatRetry);
 // #5006 row 14: loaded when the creator opens God Mode on a world the new engine runs
-const EditLog = lazy(() => import('./god-ui/EditLog.tsx').then((m) => ({ default: m.EditLog })));
+const EditLog = lazyPart('Edits', () => import('./god-ui/EditLog.tsx').then((m) => m.EditLog));
 // #5006: Forsake on a new-engine world is loaded when the creator opens it, not with the panel
-const V2ForsakeWorld = lazy(() => import('./god-ui/V2ForsakeWorld.tsx').then((m) => ({ default: m.V2ForsakeWorld })));
+const V2ForsakeWorld = lazyPart('Forsake', () => import('./god-ui/V2ForsakeWorld.tsx').then((m) => m.V2ForsakeWorld));
 const PHONE = () => typeof matchMedia === 'function' && matchMedia(SMALL_SCREEN).matches;  // P6: landscape phones (coarse pointer) too
 // Phones keep their own remembered choice and start compact: the open panel covers most of a small screen.
 const openKey = () => 'sim.godPanel.open' + (PHONE() ? '.phone' : '');
