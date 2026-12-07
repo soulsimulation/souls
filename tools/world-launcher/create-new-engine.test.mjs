@@ -19,7 +19,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** A launcher with a binding and a stand-in directory. `dir` options: `starting` world-starting answers per key before
  *  it is placed, `expireMs` how long a token is accepted after its first use, `route` false: placed without its route
- *  (the test writes it), `fail` a queue of failures for the next asks ('drop' no answer, 'store' store-unreachable),
+ *  (the test writes it), `fail` a queue of failures for the next asks ('drop' no answer, 'store' store-unreachable,
+ *  'full' the machine's room, #5491),
  *  `gateway` the gatewayd its route names. */
 async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
   const dir = mkdtempSync(new URL('w1-create-', scratch)), data = join(dir, 'data'), file = join(dir, 'binding.json'), routes = join(dir, 'routes.json');
@@ -66,6 +67,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     const failure = stub.fail.shift();
     if (failure === 'drop') return req.socket.destroy();
     if (failure === 'store') return answer(503, { refused: 'store-unreachable', detail: '' });
+    if (failure === 'full') return answer(429, { refused: 'world-limit-machine', limit: 'This machine is full. Try again later.', retry_after: null });
     if (!token) return answer(401, { refused: 'token-missing' });
     // a token is good for `expireMs` from its first use, as a Clerk session token is for about a minute
     if (!stub.firstSeen.has(token)) stub.firstSeen.set(token, Date.now());
@@ -203,6 +205,15 @@ test('W1: a refusal gives its per-address slot back', async t => {
   const { create } = await fixture(t, { dir: { starting: 5 }, launcher: { createLimit: 1 } });
   assert.equal((await create({ name: 'Nowhere', template: 'nowhere' }, 'Bearer dev:ada')).status, 409);
   assert.equal((await create({ name: 'Somewhere', template: 'hello-hamlet' }, 'Bearer dev:ada')).status, 202, 'the refused create did not use the slot');
+});
+
+test('#5491: a full machine is told to the maker in its one line', async t => {
+  const { stub, create } = await fixture(t, { dir: { fail: ['full'] } });
+  const out = await create({ name: 'Crowded', template: 'hello-hamlet' }, 'Bearer dev:ada');
+  assert.equal(out.status, 429);
+  assert.equal(out.body.code, 'world-limit-machine');
+  assert.equal(out.body.message, 'This machine is full. Try again later.');
+  assert.equal(stub.asks.length, 1, 'asked once: a full machine is not asked again');
 });
 
 test('W1: a resume with an address this launcher did not give is refused before the directory is asked', async t => {

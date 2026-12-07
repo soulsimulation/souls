@@ -39,8 +39,11 @@
 //!     the row itself was removed and a second probe still finds no placement. The probe reads this machine's placement
 //!     folder: rule 10 assumes the one directory, on the machine that places (today's production). A directory on
 //!     another machine over a shared store ends other machines' unplaced creates.
+//! 11. **The machine's room** (#5491). A new create the machine cannot hold is refused `world-limit-machine`, for
+//!     every account, site owners too: the directory reads its own slice's live numbers at that moment ([`fit`]).
 
 pub mod archive;
+pub mod fit;
 pub mod handoff;
 pub mod http;
 mod placement;
@@ -263,6 +266,9 @@ pub struct Worlds<S: Store> {
     /// Rule 9: the folder of this machine's world folders, and the counts read from it: when (seconds) and by folder.
     pub souls_root: Option<PathBuf>,
     souls_read: Mutex<(u64, BTreeMap<String, Option<u64>>)>,
+    /// Rule 11: what one more world is counted at, and the slice whose numbers are read (`None`: not checked).
+    pub fit: fit::Fit,
+    pub slice: Option<PathBuf>,
 }
 
 /// A world's folder name from its row: `<lineage hex>-<zone scope hex>-<zone counter>` (`worldd serve`'s).
@@ -305,6 +311,8 @@ impl<S: Store> Worlds<S> {
             starter,
             souls_root: None,
             souls_read: Mutex::new((0, BTreeMap::new())),
+            fit: fit::Fit::default(),
+            slice: None,
         }
     }
 
@@ -633,6 +641,19 @@ impl<S: Store> Worlds<S> {
                     .filter_map(|r| r.get("made").and_then(Json::as_u64))
                     .collect();
                 if limited && let Err(o) = self.limits.check(account_made, &made, now) {
+                    return Err(Refusal {
+                        name: o.name,
+                        detail: json!({"limit": o.limit, "retry_after": o.retry_after}).to_string(),
+                    });
+                }
+                // Rule 11: every account's creates still being placed count, and the machine is read now.
+                let pending = rows
+                    .iter()
+                    .filter(|r| r.get("ready") == Some(&Json::Bool(false)))
+                    .count();
+                if let Some(m) = self.slice.as_deref().and_then(fit::read)
+                    && let Err(o) = self.fit.check(&m, pending)
+                {
                     return Err(Refusal {
                         name: o.name,
                         detail: json!({"limit": o.limit, "retry_after": o.retry_after}).to_string(),
@@ -1015,6 +1036,13 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
             placement::starter(var("DIRECTORYD_PLACEMENT", "placement")),
         );
         worlds.souls_root = std::env::var_os(SOULS_ROOT_ENV).map(PathBuf::from);
+        worlds.fit = fit::Fit::from_env();
+        let slice = var(fit::SLICE_ENV, fit::SLICE_DEFAULT);
+        eprintln!(
+            "directoryd: worlds: {}",
+            fit::describe(fit::read(&slice).as_ref())
+        );
+        worlds.slice = Some(slice);
         // Rule 10 at the start: a create left unplaced by an earlier run ends now, not at the next create.
         match worlds.end_stale_creates(crate::accounts::serve::now()) {
             Ok(0) => {}
