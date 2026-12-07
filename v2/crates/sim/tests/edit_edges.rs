@@ -51,31 +51,37 @@ const ACROSS: [i64; 4] = [-25_000, -19_000, -2_000, 24_000];
 /// The kinds of line: a minus coordinate, a whole millimetre inside a square, a square's line (mm).
 const LINES: [(&str, i64); 3] = [("minus", -9_437), ("in square", 7_321), ("square line", 16_000)];
 
+/// One creator's part: each change its own effect, written by its node, in turn.
 fn part(t: &Town, changes: Vec<Change>) -> Part {
-    let e = Effect {
-        envelope: Envelope {
-            sequence: t.doors.next,
-            at: 0,
-            cause: Cause::Intent(common::id(9_000)),
-            actor: Actor::Creator(common::id(9_001)),
-            audience: Audience::Everyone,
-            node: t.ground,
-        },
-        body: EffectBody::Changes(
-            changes
-                .into_iter()
-                .map(|change| ChangeRec {
+    let effects = changes
+        .into_iter()
+        .enumerate()
+        .map(|(k, change)| {
+            let (Change::Set { node, .. } | Change::Reparent { node, .. }) = change else {
+                unreachable!("a set or a move")
+            };
+            Effect {
+                envelope: Envelope {
+                    sequence: t.doors.next + k as u64,
+                    at: 0,
+                    cause: Cause::Intent(common::id(9_000)),
+                    actor: Actor::Creator(common::id(9_001)),
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: EffectBody::Changes(vec![ChangeRec {
                     change,
                     rest: Rest::new(),
-                })
-                .collect(),
-        ),
-        events: None,
-        rest: Rest::new(),
-    };
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+            .to_value()
+        })
+        .collect();
     let bytes = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(t.doors.header.hash().to_bytes())),
-        (2, Value::Array(vec![e.to_value()])),
+        (2, Value::Array(effects)),
     ])))
     .unwrap();
     Part::read(&bytes).unwrap()
