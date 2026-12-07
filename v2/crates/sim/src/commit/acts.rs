@@ -7,7 +7,8 @@
 //!   a restart, so a repeat after a restart gets the same answer.
 //! - **A receipt is not a table** ([`Receipts`]): it is the entries whose cause is the intent, found by an index on
 //!   the cause, built as entries commit and again from the log on a restart. An intent's entries are read when it is
-//!   answered; once it has ended they are dropped after [`KEEP_ENDED`] of world time, so the index stays bounded.
+//!   answered; once it has ended they are dropped after [`KEEP_ENDED`] of world time, and a sweep as often drops the
+//!   entries of every intent neither open nor ending (a long order's late effects), so the index stays bounded.
 //! - **Every open act has a deadline on the due list** (K9's [`DueList`], [`Deadlines`]); at it the act ends
 //!   `act.timed-out`.
 //! - **Expiry** is world time, compared at arrival and again at commit ([`expired`]).
@@ -17,7 +18,7 @@ use replica::effects::{Cause, Effect};
 use replica::encode::Name;
 use replica::ids::Id;
 use replica::time::Micros;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Answers kept per actor, to answer a repeat with.
 pub const KEPT: usize = 16;
@@ -101,6 +102,8 @@ pub struct Receipts {
     ended: Vec<Id>,
     /// Ended intents with the world time they were first trimmed at, oldest first.
     ending: VecDeque<(Micros, Id)>,
+    /// The world time of the last sweep, or of the first trim since the start.
+    swept: Option<Micros>,
 }
 
 impl Receipts {
@@ -127,8 +130,11 @@ impl Receipts {
     }
 
     /// Gives the intents ended since the last trim the world time `now`, then drops the entries of every intent
-    /// that ended at least [`KEEP_ENDED`] before it.
-    pub fn trim(&mut self, now: Micros) {
+    /// that ended at least [`KEEP_ENDED`] before it. At most once per [`KEEP_ENDED`] it then sweeps: an intent that is
+    /// not `open` and not waiting out its keep loses its entries. A long order or a join, answered at its start, goes on
+    /// causing effects after its entries were dropped; each makes a new entry no end would drop (#5755). The first trim
+    /// after a start only notes the time.
+    pub fn trim(&mut self, now: Micros, open: impl Fn(Id) -> bool) {
         self.ending.extend(self.ended.drain(..).map(|id| (now, id)));
         while let Some(&(at, id)) = self.ending.front() {
             if now.saturating_sub(at) < KEEP_ENDED {
@@ -136,6 +142,16 @@ impl Receipts {
             }
             self.ending.pop_front();
             self.by_intent.remove(&id);
+        }
+        match self.swept {
+            Some(at) if now.saturating_sub(at) < KEEP_ENDED => {}
+            Some(_) => {
+                self.swept = Some(now);
+                let ending: BTreeSet<Id> = self.ending.iter().map(|&(_, id)| id).collect();
+                self.by_intent
+                    .retain(|&id, _| open(id) || ending.contains(&id));
+            }
+            None => self.swept = Some(now),
         }
     }
 
@@ -261,14 +277,15 @@ mod tests {
         let mut r = Receipts::default();
         r.index(&[effect(1, done), effect(2, open), effect(3, done)]);
         r.ended(done);
-        r.trim(1_000);
-        r.trim(1_000 + KEEP_ENDED - 1);
+        let is_open = |i| i == open;
+        r.trim(1_000, is_open);
+        r.trim(1_000 + KEEP_ENDED - 1, is_open);
         assert_eq!(
             r.entries(done),
             &[1, 3],
             "kept for ten minutes after it ends"
         );
-        r.trim(1_000 + KEEP_ENDED);
+        r.trim(1_000 + KEEP_ENDED, is_open);
         assert_eq!(r.entries(done), &[] as &[u64], "dropped after ten minutes");
         assert_eq!(r.entries(open), &[2], "an open intent's entries stay");
         assert_eq!(r.len(), 1);
@@ -282,12 +299,58 @@ mod tests {
         let mut r = Receipts::default();
         r.index(&[effect(1, order)]);
         r.ended(order);
-        r.trim(0);
-        r.trim(KEEP_ENDED);
+        r.trim(0, |_| false);
+        r.trim(KEEP_ENDED, |_| false);
         assert_eq!(r.len(), 0, "its entries dropped ten minutes after it ended");
         r.index(&[effect(2, order)]);
-        assert_eq!(r.entries(order), &[2], "a late effect is indexed by its cause");
-        r.trim(3 * KEEP_ENDED);
-        assert_eq!(r.len(), 0, "the late entry is swept: the intent is neither open nor ending");
+        assert_eq!(
+            r.entries(order),
+            &[2],
+            "a late effect is indexed by its cause"
+        );
+        r.trim(3 * KEEP_ENDED, |_| false);
+        assert_eq!(
+            r.len(),
+            0,
+            "the late entry is swept: the intent is neither open nor ending"
+        );
+    }
+
+    #[test]
+    fn a_sweep_keeps_open_intents_and_the_ten_minute_keep() {
+        let (open, late) = (id(1), id(2));
+        let is_open = |i| i == open;
+        let mut r = Receipts::default();
+        r.index(&[effect(1, open)]);
+        r.trim(0, is_open);
+        // `late` is answered nine minutes before the first sweep.
+        let nine = KEEP_ENDED / 10 * 9;
+        r.index(&[effect(2, late)]);
+        r.ended(late);
+        r.trim(KEEP_ENDED - nine, is_open);
+        for sweep in 1..=3 {
+            r.trim(sweep * KEEP_ENDED, is_open);
+            assert_eq!(
+                r.entries(open),
+                &[1],
+                "an open intent's entries survive sweep {sweep}"
+            );
+            if sweep == 1 {
+                assert_eq!(
+                    r.entries(late),
+                    &[2],
+                    "kept: it ended nine minutes before the sweep"
+                );
+                r.trim(KEEP_ENDED - nine + KEEP_ENDED - 1, is_open);
+                assert_eq!(
+                    r.entries(late),
+                    &[2],
+                    "kept until its own ten minutes are up"
+                );
+                r.trim(KEEP_ENDED - nine + KEEP_ENDED, is_open);
+                assert_eq!(r.entries(late), &[] as &[u64], "dropped at its ten minutes");
+            }
+        }
+        assert_eq!(r.len(), 1);
     }
 }
