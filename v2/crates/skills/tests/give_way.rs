@@ -1,10 +1,10 @@
-//! #6775: two walkers held head-on in a passage narrower than two bodies' room. Neither can go round the other, so the
+//! #6775: two walkers held head-on in a passage too narrow to go round a body. Neither can go round the other, so the
 //! higher id gives way: it stands and names the lower on its own body (`F_GIVES_WAY`), and the lower passes it one
-//! radius and slack off. Both arrive, and the mark is taken off once the lower is past.
+//! radius and slack off. Both arrive, and the mark is taken off once the lower is past. One that never passes holds
+//! the giver a bounded time, once.
 //!
-//! The host is a fake: a strip of ground 218 mm wide for a body's centre (a 0.9 m passage), whose mover refuses any
-//! step that would leave it and slides none, so no step closes on a body but one the walk's own guard let through.
-//! The two walk in to where #6775's pair stood on the stair's landing: 292 mm apart, each against its own side.
+//! The host is a fake: a strip of ground whose mover refuses any step that would leave it and slides none, so no step
+//! closes on a body but one the walk's own guard let through.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +20,9 @@ const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
 /// Half the strip's width for a body's centre, µm.
 const HALF: i64 = 109_000;
+/// Half the width of a passage one body passes another in at one radius and slack, yet too narrow to go round it
+/// with the walk's whole room, µm.
+const PASS: i64 = 200_000;
 /// The ticks a body is carried in toward the other at the start, and a tick's step at walking speed, µm.
 const IN: i64 = 5;
 const STEP: i64 = SPEED * TICK / 1_000_000;
@@ -41,6 +44,8 @@ struct Strip<'a> {
     body: Id,
     now: Micros,
     was: &'a BTreeMap<Id, Was>,
+    /// Half the strip's width for a body's centre, µm.
+    half: i64,
     input: Option<ControllerInput>,
     set: Vec<(u64, Value)>,
 }
@@ -68,7 +73,7 @@ impl Host for Strip<'_> {
             Ask::Toward { to, .. } => Some(Answer::Point(Vec3::new(
                 to.x,
                 to.y,
-                to.z.clamp(-HALF, HALF),
+                to.z.clamp(-self.half, self.half),
             ))),
             Ask::Near { radius } => {
                 let me = self.was[&self.body].at;
@@ -120,17 +125,14 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
 #[test]
 fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_passes() {
     let (a, b) = (id(1), id(2));
-    // Each walks in against its own side of the strip, carried the first `IN` ticks to where #6775's pair stood: 292 mm
-    // apart and so inside the other's room (two radii and slack), where the guard lets neither nearer. Each walks to
-    // a point 8 m on along its side, past the other by more than the walk's `CROWDED`, so neither ends as near as the
-    // crowd allows.
-    let start = [
-        (a, Vec3::new(-IN * STEP, 0, HALF)),
-        (b, Vec3::new(195_000 + IN * STEP, 0, -HALF)),
-    ];
+    // The two walk toward each other along the middle of a passage 0.4 m wide for a body's centre: too narrow to go
+    // round a body with the walk's whole room (two radii and slack), wide enough to pass one at one radius and slack.
+    // Each walks to a point 7 m past the other, more than the walk's `CROWDED`, so neither ends as near as the crowd
+    // allows.
+    let start = [(a, Vec3::ZERO), (b, Vec3::new(1_000_000, 0, 0))];
     let goal = BTreeMap::from([
-        (a, Vec3::new(8_000_000, 0, HALF)),
-        (b, Vec3::new(-7_805_000, 0, -HALF)),
+        (a, Vec3::new(8_000_000, 0, 0)),
+        (b, Vec3::new(-7_000_000, 0, 0)),
     ]);
     let mut was: BTreeMap<Id, Was> = start
         .iter()
@@ -163,6 +165,7 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
                 body: who,
                 now,
                 was: &was,
+                half: PASS,
                 input: None,
                 set: Vec::new(),
             };
@@ -172,19 +175,13 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
                 me.fields.insert(f, to);
             }
             let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
-            // Walking in: the first ticks' steps are the test's, straight along its side.
-            let v = if tick < IN {
-                Vec3::new(if who == a { SPEED } else { -SPEED }, 0, 0)
-            } else {
-                v
-            };
             let to = Vec3::new(
                 me.at.x + v.x * TICK / 1_000_000,
                 0,
                 me.at.z + v.z * TICK / 1_000_000,
             );
             // The mover: a step that would leave the strip is not taken, and nothing is slid.
-            if to.z.abs() <= HALF && to != me.at {
+            if to.z.abs() <= PASS && to != me.at {
                 (me.at, me.velocity) = (to, v);
             } else {
                 me.velocity = Vec3::ZERO;
@@ -266,6 +263,7 @@ fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
             body: b,
             now,
             was: &was,
+            half: HALF,
             input: None,
             set: Vec::new(),
         };
