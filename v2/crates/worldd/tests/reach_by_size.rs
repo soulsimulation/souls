@@ -429,9 +429,18 @@ fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
         .zip(&souls)
         .map(|(a, &body)| {
             let [x, z] = a.start;
-            let to = BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
-            act(&mut s, lineage, body, 1, "eden:walk", Some(things["ground"]), to)
-                .map_err(|e| format!("never at its start: {e}"))
+            let to =
+                BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
+            act(
+                &mut s,
+                lineage,
+                body,
+                1,
+                "eden:walk",
+                Some(things["ground"]),
+                to,
+            )
+            .map_err(|e| format!("never at its start: {e}"))
         })
         .collect();
     // Then each puts on its body, once every body stands still; a body still settling from its walk is asked again.
@@ -456,7 +465,10 @@ fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
                     None,
                     BTreeMap::from([(1, Value::Map(words.clone()))]),
                 );
-                if !worn.as_ref().is_err_and(|e| e.starts_with("body-change-stale")) {
+                if !worn
+                    .as_ref()
+                    .is_err_and(|e| e.starts_with("body-change-stale"))
+                {
                     break;
                 }
                 std::thread::sleep(Duration::from_secs(1));
