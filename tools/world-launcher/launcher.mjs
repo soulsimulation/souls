@@ -1833,8 +1833,11 @@ export async function openLauncher(cfg = {}) {
       // 26 Nov: and before it, a created world's owner lists or unlists it, in the directory (routeOnlyUnlisted)
       if (cutoverWorld?.routeOnly && path === `/__sim/worlds/${cutoverWorld.slug}/unlisted`) { await routeOnlyUnlisted(req, res, cutoverWorld); return; }
       // 26 Nov: and before it, a world with no old twin answers its agents as the front door routes a moved world's: the
-      // bootstrap they pair from, and its gateway's paths at its own gatewayd (cutover.mjs `agent`)
-      const agent = cutoverWorld?.routeOnly ? cutover.agent(cutoverWorld.slug, agentsRest) : null;
+      // bootstrap they pair from, and its gateway's paths at its own gatewayd (cutover.mjs `agent`). #6553: a bound
+      // world's too, by its name in the new engine, so a write reaches its gateway before the fence refuses it.
+      const agentish = /^\/(?:v2\/|v1\/bootstrap$|views\/world\.json$)/.test(agentsRest);   // only these can be (cutover.agent decides): a moved world's other requests skip the routes read
+      const v2Slug = !cutoverWorld || !agentish ? null : cutoverWorld.routeOnly ? cutoverWorld.slug : cutover.v2World(cutoverWorld);
+      const agent = v2Slug ? cutover.agent(v2Slug, agentsRest) : null;
       if (agent?.bootstrap) { if (req.method === 'GET' || req.method === 'HEAD') json(res, 200, agent.bootstrap, { 'x-content-type-options': 'nosniff' }); else json(res, 405, { refused: 'read-only' }); return; }
       if (agent) { if (agent.port) proxyHttp(req, res, agent.port, { path: agentsRest + url.search, noindex: true }); else json(res, 503, { refused: 'world-routing-unconfigured' }); return; }
       if (cutoverWorld && cutover.handle(req, res, cutoverWorld, url, { cold: oldCold(cutoverWorld), config: () => movedConfig(cutoverWorld) })) return;
@@ -2178,10 +2181,13 @@ export async function openLauncher(cfg = {}) {
     const u = req.url ?? '', rel = !B ? u : u.startsWith(`${B}/`) ? u.slice(B.length) : '';
     const slug = rel.match(/^\/w\/([a-z][a-z0-9-]{0,31})(?:[/?]|$)/)?.[1];
     const w = slug && !closing.has(slug) && registry.get(slug);
-    // 26 Nov: a world with no old twin: its agents' socket goes to its own gatewayd (cutover.mjs `agent`), at /v2/ws
-    const only = !w && /^\/w\/([a-z0-9][a-z0-9-]{0,62})\/v2\/ws(\?free=1)?$/.exec(rel);
-    const agent = only && routeOnlyWorld(only[1]) ? cutover?.agent(only[1], '/v2/ws') : null;
-    if (agent?.port) { req.url = `/v2/ws${only[2] ?? ''}`; pipeUpgrade(req, socket, head, agent.port); return; }
+    // 26 Nov: a world with no old twin: its agents' socket goes to its own gatewayd (cutover.mjs `agent`), at /v2/ws;
+    // #6553: a bound world's too, by its name in the new engine, before its old socket path
+    const ws = /^\/w\/([a-z0-9][a-z0-9-]{0,62})\/v2\/ws(\?free=1)?$/.exec(rel);
+    const v2Slug = !ws ? null : w ? cutover?.v2World(w) : routeOnlyWorld(ws[1]) ? ws[1] : null;
+    const agent = v2Slug ? cutover?.agent(v2Slug, '/v2/ws') : null;
+    if (agent?.port) { req.url = `/v2/ws${ws[2] ?? ''}`; pipeUpgrade(req, socket, head, agent.port); return; }
+    if (agent && w) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
     if (!w) { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
     // lane L1: WebSockets count toward the address's concurrent ceiling
     const slot = ceilings.socket(slug, behindProxy ? addressKey(req.headers['x-forwarded-for']) : null);   // #2543
