@@ -201,7 +201,7 @@ impl Walk {
         {
             planned = Some(Planned {
                 due: now.saturating_add(walk_span(metrics.length_mm, metrics.links, self.speed)),
-                expected: now.saturating_add(travel_time(metrics.length_mm, self.speed)),
+                expected: now.saturating_add(travel_time(metrics.walked_mm, self.speed)),
             });
             self.planned = true;
         }
