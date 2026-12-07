@@ -67,7 +67,9 @@
     "till": "till",
     "serve": "serve",
     "apples": "apples",
-    "open_times": "open times"
+    "open_times": "open times",
+    "checkout": "checkout",
+    "fruit": "fruit"
   },
-  "card": { "text": "card", "category": "shop", "synonyms": ["till", "serve"] }
+  "card": { "text": "card", "category": "shop", "synonyms": ["till", "checkout", "serve"], "parts": [{ "name": "apples", "aka": ["fruit"], "at": "fruit" }] }
 }

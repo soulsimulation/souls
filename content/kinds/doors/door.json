@@ -102,9 +102,14 @@
     "doorway": "doorway",
     "entrance": "entrance",
     "howto_lock": "Close the door, then lock it with the key.",
-    "howto_come_in": "Knock, and wait for someone to open it."
+    "howto_come_in": "Knock, and wait for someone to open it.",
+    "handle": "handle",
+    "door_handle": "door handle",
+    "doorknob": "doorknob",
+    "keyhole": "keyhole",
+    "lock": "lock"
   },
-  "card": { "text": "card", "category": "door", "synonyms": ["front_door", "doorway", "entrance"] },
+  "card": { "text": "card", "category": "door", "synonyms": ["front_door", "doorway", "entrance"], "parts": [{ "name": "handle", "aka": ["door_handle", "doorknob"], "at": "handle" }, { "name": "keyhole", "aka": ["lock"], "at": "keyhole" }] },
   "howtos": {
     "lock_up": { "text": "howto_lock", "steps": [{ "form": "close" }, { "form": "lock" }] },
     "come_in": { "text": "howto_come_in", "steps": [{ "form": "knock" }] }

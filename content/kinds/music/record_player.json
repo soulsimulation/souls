@@ -307,7 +307,10 @@
     "low_tide": "Low Tide",
     "night_train": "Night Train",
     "paper_lanterns": "Paper Lanterns",
-    "open_window": "Open Window"
+    "open_window": "Open Window",
+    "tonearm": "tonearm",
+    "needle": "needle",
+    "knob": "knob"
   },
   "card": {
     "text": "card",
@@ -315,6 +318,19 @@
     "synonyms": [
       "turntable",
       "gramophone"
+    ],
+    "parts": [
+      {
+        "name": "tonearm",
+        "aka": [
+          "needle"
+        ],
+        "at": "tonearm"
+      },
+      {
+        "name": "knob",
+        "at": "knob"
+      }
     ]
   },
   "howtos": {

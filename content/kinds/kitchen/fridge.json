@@ -225,7 +225,9 @@
     "refrigerator": "refrigerator",
     "icebox": "icebox",
     "cooler": "cooler",
-    "kitchen": "kitchen"
+    "kitchen": "kitchen",
+    "handle": "handle",
+    "fridge_door": "fridge door"
   },
   "card": {
     "text": "card",
@@ -234,6 +236,15 @@
       "refrigerator",
       "icebox",
       "cooler"
+    ],
+    "parts": [
+      {
+        "name": "handle",
+        "aka": [
+          "fridge_door"
+        ],
+        "at": "handle"
+      }
     ]
   }
 }

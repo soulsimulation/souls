@@ -34,5 +34,5 @@
     "barbell": "barbell",
     "workout": "workout"
   },
-  "card": { "text": "card", "category": "gym", "synonyms": ["bench_press", "barbell", "workout"] }
+  "card": { "text": "card", "category": "gym", "synonyms": ["bench_press", "workout"], "parts": [{ "name": "barbell", "at": "barbell" }] }
 }

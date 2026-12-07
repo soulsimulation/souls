@@ -163,10 +163,48 @@
   "ever": true
  },
  "text": {
-  "card": "A rack bay: two frames 2.9 m apart, four beams between, each seated by a crew.",
-  "howto_build": "Six build it: two carry each frame from its stand into upright_a or upright_b and keep holding it there, since a frame alone does not stand; two more carry each beam into a beam slot, from the side its slot is on. Beams wait on both frames. With a beam on the left and one on the right the frames stand by themselves and their holders can let go. Six slots filled is a built bay."
+   "card": "A rack bay: two frames 2.9 m apart, four beams between, each seated by a crew.",
+   "howto_build": "Six build it: two carry each frame from its stand into upright_a or upright_b and keep holding it there, since a frame alone does not stand; two more carry each beam into a beam slot, from the side its slot is on. Beams wait on both frames. With a beam on the left and one on the right the frames stand by themselves and their holders can let go. Six slots filled is a built bay.",
+   "pallet_rack": "pallet rack",
+   "rack": "rack",
+   "first_frame": "first frame",
+   "second_frame": "second frame",
+   "high_left_beam": "high left beam",
+   "high_right_beam": "high right beam",
+   "low_left_beam": "low left beam",
+   "low_right_beam": "low right beam"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "pallet_rack",
+     "rack"
+   ],
+   "parts": [
+     {
+       "name": "first_frame",
+       "at": "upright_a"
+     },
+     {
+       "name": "second_frame",
+       "at": "upright_b"
+     },
+     {
+       "name": "high_left_beam",
+       "at": "beam_high_l"
+     },
+     {
+       "name": "high_right_beam",
+       "at": "beam_high_r"
+     },
+     {
+       "name": "low_left_beam",
+       "at": "beam_low_l"
+     },
+     {
+       "name": "low_right_beam",
+       "at": "beam_low_r"
+     }
+   ]
  }
 }

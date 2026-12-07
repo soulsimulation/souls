@@ -310,9 +310,15 @@
   "ever": true
  },
  "text": {
-  "card": "A ten-tread stair flight, 1.98 m rise: two to four carry it to the deck."
+   "card": "A ten-tread stair flight, 1.98 m rise: two to four carry it to the deck.",
+   "stairs": "stairs",
+   "steps": "steps"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "stairs",
+     "steps"
+   ]
  }
 }

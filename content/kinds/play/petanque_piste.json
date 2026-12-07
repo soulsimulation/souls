@@ -74,9 +74,10 @@
     "petanque": "petanque",
     "boules": "boules",
     "play": "play",
-    "howto_round": "Join at the circle, throw the jack, throw your boules, then gather them."
+    "howto_round": "Join at the circle, throw the jack, throw your boules, then gather them.",
+    "throwing_circle": "throwing circle"
   },
-  "card": { "text": "card", "category": "sport", "synonyms": ["petanque", "boules", "play"] },
+  "card": { "text": "card", "category": "sport", "synonyms": ["petanque", "boules", "play"], "parts": [{ "name": "throwing_circle", "at": "circle" }] },
   "howtos": {
     "round": {
       "text": "howto_round",

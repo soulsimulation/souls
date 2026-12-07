@@ -137,7 +137,9 @@
   "text": {
     "card": "A swivel office chair on castors whose padded seat spins; one Soul rolls it.",
     "furniture": "furniture",
-    "seat": "seat"
+    "seat": "seat",
+    "swivel_chair": "swivel chair",
+    "desk_chair": "desk chair"
   },
-  "card": { "text": "card", "category": "furniture", "synonyms": ["seat"] }
+  "card": { "text": "card", "category": "furniture", "synonyms": ["swivel_chair", "desk_chair", "seat"] }
 }

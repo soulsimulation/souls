@@ -54,8 +54,9 @@
     "card": "A pupil's desk with its chair: sit at it, write a page; holds three things.",
     "furniture": "furniture",
     "desk": "desk",
-    "write": "write",
-    "pages": "pages"
+    "pages": "pages",
+    "pupils_desk": "pupil's desk",
+    "page": "page"
   },
-  "card": { "text": "card", "category": "furniture", "synonyms": ["desk", "write"] }
+  "card": { "text": "card", "category": "furniture", "synonyms": ["desk", "pupils_desk"], "parts": [{ "name": "page", "at": "page" }] }
 }

@@ -402,9 +402,75 @@
   "ever": true
  },
  "text": {
-  "card": "A deck bay: two 12 ft frames, four beams, five joists, two sheets, a stair."
+   "card": "A deck bay: two 12 ft frames, four beams, five joists, two sheets, a stair.",
+   "deck": "deck",
+   "first_frame": "first frame",
+   "second_frame": "second frame",
+   "low_left_beam": "low left beam",
+   "low_right_beam": "low right beam",
+   "high_left_beam": "high left beam",
+   "high_right_beam": "high right beam",
+   "joist_1": "joist 1",
+   "joist_2": "joist 2",
+   "joist_3": "joist 3",
+   "joist_4": "joist 4",
+   "joist_5": "joist 5",
+   "first_sheet": "first sheet"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "deck"
+   ],
+   "parts": [
+     {
+       "name": "first_frame",
+       "at": "upright_a"
+     },
+     {
+       "name": "second_frame",
+       "at": "upright_b"
+     },
+     {
+       "name": "low_left_beam",
+       "at": "beam_low_l"
+     },
+     {
+       "name": "low_right_beam",
+       "at": "beam_low_r"
+     },
+     {
+       "name": "high_left_beam",
+       "at": "beam_high_l"
+     },
+     {
+       "name": "high_right_beam",
+       "at": "beam_high_r"
+     },
+     {
+       "name": "joist_1",
+       "at": "j1"
+     },
+     {
+       "name": "joist_2",
+       "at": "j2"
+     },
+     {
+       "name": "joist_3",
+       "at": "j3"
+     },
+     {
+       "name": "joist_4",
+       "at": "j4"
+     },
+     {
+       "name": "joist_5",
+       "at": "j5"
+     },
+     {
+       "name": "first_sheet",
+       "at": "s1"
+     }
+   ]
  }
 }

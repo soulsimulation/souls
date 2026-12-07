@@ -17,7 +17,9 @@
   "text": {
     "card": "A watering can: hold it to water a planter.",
     "garden": "garden",
-    "water": "water"
+    "water": "water",
+    "rose": "rose",
+    "spout": "spout"
   },
-  "card": { "text": "card", "category": "garden", "synonyms": ["water"] }
+  "card": { "text": "card", "category": "garden", "synonyms": ["water"], "parts": [{ "name": "rose", "aka": ["spout"], "at": "rose" }] }
 }

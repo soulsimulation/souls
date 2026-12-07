@@ -103,9 +103,8 @@
     "card": "A microphone on a stand: sing into it; a linked speaker carries it.",
     "instrument": "instrument",
     "mic": "mic",
-    "singing": "singing",
     "howto_play": "Sing (sing, sing_happy or sing_sad), then stop singing."
   },
-  "card": {"text":"card","category":"instrument","synonyms":["mic","singing"]},
+  "card": { "text": "card", "category": "instrument", "synonyms": ["mic"] },
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"sing"},{"form":"stop_singing"}]}}
 }
