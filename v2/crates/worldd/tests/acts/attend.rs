@@ -908,8 +908,7 @@ fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> 
 }
 
 /// A listener seated on the hall's bench when the world restarts, then rising, leaves the lecture's audience: the
-/// world reads the seat's links back from the restarted world, so the lecture's `lapse` (which needs no listener)
-/// can still happen.
+/// world reads the seat's links back from the restarted world, so the lecture's audience is empty afterwards.
 #[test]
 fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     let (world, store, initial, _) = hall("restart", true);
@@ -948,7 +947,7 @@ fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     assert_eq!(
         listeners(&r, hall_lecture()),
         0,
-        "no listener: the lecture's lapse needs none"
+        "no listener left in the lecture's audience"
     );
     world.stop();
 }
