@@ -12,7 +12,7 @@
 // Every seat is a policy seat. To find: `look` (a `to_join` line naming the place is taken as it is: join-once.mjs
 // `lineFor`, `commandFrom`), `whatson`, and `find <words>` when look does not list it. To join: the line's command, or
 // `join <id> [<role>]`; a refusal with a `try` gets that command once; an act-shaped thing (`act <form>:<id>`) after its
-// join is refused. Taking part: PART_S seconds of `wait`, each `next` command an event names run once. To leave: the
+// join is refused. Taking part: PART_S seconds of `wait`, each `next` command an answer or event names run once. To leave: the
 // join's own `to_go`, or the kind's leave act. Every command, its answer and the bytes it printed go to
 // `<run>/commands.jsonl`; the counts per scenario to `<run>/run.json` and `<run>/table.md`; the reads that confirm
 // the issue's four facts (`probe` rows) are not counted as an agent's. With shots (default) one browser holds a fixed
@@ -216,15 +216,17 @@ async function takePart(sc, members, until) {
   await Promise.all(members.map(async ({ seat, p, id }) => {
     seat.phase = 'part';
     const ran = new Set();
-    if (p.then) { const w = p.then.map((x) => String(x).replaceAll('{id}', id)); ran.add(w.join(' ')); await seat.cli(...w); }
-    while (Date.now() < until) {
-      const w = await seat.cli('wait');
-      for (const e of w.events ?? []) for (const cmd of commandsIn(e.next)) {
-        if (/^(wait|leave|together leave|carry leave)\b/.test(cmd) || ran.has(cmd) || Date.now() >= until) continue;
+    // each `next` command an answer or an event names, once
+    const follow = async (nexts) => {
+      for (const cmd of nexts.flatMap(commandsIn)) {
+        if (/^(wait|look|leave|together leave|carry leave)\b/.test(cmd) || ran.has(cmd) || Date.now() >= until) continue;
         ran.add(cmd);
-        await seat.cli(...wordsOf(cmd));
+        const a = await seat.cli(...wordsOf(cmd));
+        await follow([a.next]);
       }
-    }
+    };
+    if (p.then) { const w = p.then.map((x) => String(x).replaceAll('{id}', id)); ran.add(w.join(' ')); await follow([(await seat.cli(...w)).next]); }
+    while (Date.now() < until) await follow(((await seat.cli('wait')).events ?? []).map((e) => e.next));
   }));
 }
 
