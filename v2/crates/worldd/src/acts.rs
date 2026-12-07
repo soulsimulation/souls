@@ -1754,6 +1754,9 @@ pub struct Acts {
     timed: bool,
     /// The world's stocked containers (#4837, [`crate::stock`]): given again to forms read back at a restart.
     stocks: Arc<sim::forms::Stocks>,
+    /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
+    /// thing at its tick; given again to forms read back at a restart.
+    timed_defaults: Arc<sim::timed::Defaults>,
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -2564,6 +2567,8 @@ impl Acts {
         let mut forms = Forms::new();
         forms.kinds(&loaded(&kinds));
         forms.zone(header.clone());
+        let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
+        forms.timed(Arc::clone(&timed_defaults));
         Acts {
             forms,
             kinds,
@@ -2593,6 +2598,7 @@ impl Acts {
             tied: false,
             timed: false,
             stocks: Arc::default(),
+            timed_defaults,
         }
     }
 
@@ -2772,6 +2778,7 @@ impl Acts {
         forms.kinds(&loaded(&self.kinds));
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
+        forms.timed(Arc::clone(&self.timed_defaults));
         self.forms = forms;
     }
 

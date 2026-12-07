@@ -358,6 +358,8 @@ pub(crate) struct Cx<'a> {
     pub now: Micros,
     /// The world's stocked containers (#4837): a make of a stock's kind at one carries its pile's top row.
     pub stocks: &'a super::Stocks,
+    /// Every kind's timed fields' defaults (#6371): a made thing has each set at the make.
+    pub timed: &'a crate::timed::Defaults,
 }
 
 fn set(node: Id, field: u64, to: i64, by: Option<i64>) -> Entry {
@@ -648,7 +650,9 @@ impl Cx<'_> {
                     .map(|(name, to)| self.init(kind, name, to))
                     .collect::<R<Vec<_>>>()?;
                 let node = mint(m)?;
-                let mut fields = made_fields(self.view.tree, kind);
+                // Its kind's timed fields, set now (#6371): any field the make writes below wins.
+                let mut fields = self.timed.made(kind.as_str(), self.now);
+                fields.extend(made_fields(self.view.tree, kind));
                 // A stock's take (#4837): the made thing carries the row at the top of the container's pile.
                 if let Some(s) = self
                     .stocks

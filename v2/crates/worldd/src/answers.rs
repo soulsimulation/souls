@@ -1418,6 +1418,9 @@ struct Clock {
     /// The world's joined-part rule, read from its kinds at start (B18, B20 #3356): every act, form and creator's edit
     /// is checked on it before it applies.
     structure: Arc<sim::structure::Structure>,
+    /// Every kind's timed fields' defaults, read from its kinds at start (#6371): a creator's place sets each on the
+    /// placed thing at the commit's tick.
+    timed: Arc<sim::timed::Defaults>,
     publisher: Arc<Publisher>,
     acts: Sender<Act>,
     answers: Sender<Tick>,
@@ -3557,6 +3560,7 @@ impl Clock {
                         now,
                         &self.structure,
                         current_classes.as_ref().unwrap_or(&classes),
+                        &self.timed,
                     )
                 };
                 let done = match (&mut self.bodies, maps) {
@@ -7669,6 +7673,7 @@ pub fn start<S: Storage + 'static>(
     )?;
     let publisher = Arc::new(Publisher::new(&world));
     let structure = Arc::new(sim::structure::Structure::from_entries(&rules.kinds));
+    let timed = Arc::new(sim::timed::defaults_of(&rules.kinds));
     let (header, engine_header) = (world.header().clone(), world.header().clone());
     // The world holds its kind library once (M13, #5512): a form's `create` pinned here as the header pins it, as the
     // forms make things (#3703; no other reader of the entries reads it), and every holder keeps the one parsed copy.
@@ -7855,6 +7860,7 @@ pub fn start<S: Storage + 'static>(
     let build = move || Clock {
         replica: world,
         structure,
+        timed,
         publisher,
         acts,
         answers,

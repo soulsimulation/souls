@@ -30,7 +30,7 @@ use replica::ids::{Id, Minter};
 use replica::rules::json::Value as J;
 use replica::time::Micros;
 use replica::timed::{Bounds, Level, Timed};
-use replica::world_model::show;
+use replica::world_model::{plain, show};
 use skills::form_runner::{Limits, bind, bind_effects};
 
 use crate::forms::{Asked, Forms, Intent, World};
@@ -93,6 +93,87 @@ pub fn field_of(entry: &J, name: &str) -> Result<Field, Refusal> {
         },
         levels,
     })
+}
+
+/// Every kind's timed fields as its entry gives them (#6371): by the kind's name as the entries key it, each timed
+/// field's number and its default's three numbers. A thing made after the world's start has each written at the make,
+/// its value and rate the default's and its time the make's ([`Defaults::made`]), so every reader reads a stored
+/// field and none counts from world time zero.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Defaults {
+    by_kind: BTreeMap<String, BTreeMap<u64, Timed>>,
+}
+
+/// The timed defaults of the world's `entries` (`{kind: entry}`): each `"type": "timed"` field with a whole `n` and a
+/// `default` of three whole numbers (`value`, `per_s`, `set_us`). A field without one is left out, as is a kind with
+/// no such field.
+pub fn defaults_of(entries: &J) -> Defaults {
+    let by_kind = entries
+        .obj()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|(kind, entry)| {
+            let fields: BTreeMap<u64, Timed> = entry
+                .get("state")
+                .and_then(J::obj)
+                .unwrap_or(&[])
+                .iter()
+                .filter(|(_, f)| f.get("type").and_then(J::str) == Some("timed"))
+                .filter_map(|(_, f)| {
+                    let n = whole(f.get("n")).and_then(|n| u64::try_from(n).ok())?;
+                    let d = f.get("default")?;
+                    let three = Timed {
+                        value: whole(d.get("value"))?,
+                        per_s: whole(d.get("per_s"))?,
+                        set_us: whole(d.get("set_us"))?,
+                    };
+                    Some((n, three))
+                })
+                .collect();
+            (!fields.is_empty()).then(|| (kind.clone(), fields))
+        })
+        .collect();
+    Defaults { by_kind }
+}
+
+impl Defaults {
+    /// Kinds with a timed field.
+    pub fn len(&self) -> usize {
+        self.by_kind.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_kind.is_empty()
+    }
+
+    /// `kind`'s timed fields: by its name as keyed, or, for a name written with or without a hash, the one entry of
+    /// its `namespace:name` (as a form's made kind is found, `forms::amounts`).
+    pub fn of(&self, kind: &str) -> Option<&BTreeMap<u64, Timed>> {
+        self.by_kind.get(kind).or_else(|| {
+            let mut same = self.by_kind.iter().filter(|(n, _)| plain(n) == plain(kind));
+            match (same.next(), same.next()) {
+                (Some((_, x)), None) => Some(x),
+                _ => None,
+            }
+        })
+    }
+
+    /// The fields a thing of `kind` made at `at` starts with: each timed field of its entry at the default's value
+    /// and rate, set at `at`, as [`Timed::to_value`] stores it. Empty for a kind with none.
+    pub fn made(&self, kind: &str, at: Micros) -> BTreeMap<u64, replica::encode::Value> {
+        self.of(kind)
+            .into_iter()
+            .flatten()
+            .map(|(n, d)| {
+                let three = Timed {
+                    value: d.value,
+                    per_s: d.per_s,
+                    set_us: at,
+                };
+                (*n, three.to_value())
+            })
+            .collect()
+    }
 }
 
 /// A level a value reached: the thing, the field, the level and its form, the time, and the due entry that fired.
