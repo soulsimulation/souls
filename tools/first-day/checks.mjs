@@ -64,3 +64,22 @@ export function arrivalChecks(state, soul) {
 export function finding({ step, title, expected, seen, screenshot, severity, repro }) {
   return { step, title, expected, seen, screenshot, severity, repro };
 }
+
+/** The Soul clocks from a trail of page states (each with `at`, ms), from `t0` (the paste): when the owner's Soul was
+ *  first in the page's state, when it was first 1.5 m from there (as `moved`, up and down too), when it first did an
+ *  activity other than idle, walk or posture (as `activity`). `soul` picks it out (`{id}`/`{name}`), or `fresh(state)`
+ *  finds it. → {tVisible, tMoving, tActing, soul} in seconds, null when not seen */
+export function soulClocks(trail, t0, { soul = null, fresh = null } = {}) {
+  let who = soul, start = null;
+  const out = { tVisible: null, tMoving: null, tActing: null, soul: null };
+  for (const st of trail) {
+    if (!who) { const f = fresh?.(st); if (f) who = { id: f.id, name: f.name }; }
+    const m = who ? mine(st, who) : null;
+    if (!m?.p) continue;
+    const sec = Math.round((st.at - t0) / 100) / 10;
+    if (out.tVisible == null) { out.tVisible = sec; start = m.p; out.soul = { id: m.id, name: m.name }; }
+    if (out.tMoving == null && Math.hypot(m.p[0] - start[0], m.p[1] - start[1], m.p[2] - start[2]) > 1.5) out.tMoving = sec;
+    if (out.tActing == null && m.activity && !['idle', 'walk', 'posture'].includes(m.activity)) out.tActing = sec;
+  }
+  return out;
+}

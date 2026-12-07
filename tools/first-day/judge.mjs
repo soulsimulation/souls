@@ -3,6 +3,9 @@
 // state, the agent's words or the checks, so what it reports is what is on the screen.
 import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { personEnv } from './agent.mjs';
 
 export function judgePrompt({ title, ask, expect, images }) {
@@ -35,12 +38,17 @@ export function judge({ cwd, model = null, maxSec = 240, ...step }) {
   const args = ['-p', judgePrompt(step), '--setting-sources', 'project', '--strict-mcp-config', '--allowedTools', 'Read', '--output-format', 'json', ...(model ? ['--model', model] : [])];
   const t0 = Date.now();
   return new Promise((ok) => {
-    const p = spawn('claude', args, { cwd, env: personEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    // signed in the way the naive agent is: an empty home of its own and the app's own setting (CLAUDE_CONFIG_DIR) for
+    // the sign-in. 7 Dec: with the tester's HOME the judge found an expired login while the agent's answered, and every
+    // verdict was "unclear"
+    const home = mkdtempSync(join(tmpdir(), 'first-day-judge-'));
+    const p = spawn('claude', args, { cwd, env: personEnv(process.env, { home }), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     const timer = setTimeout(() => p.kill('SIGTERM'), maxSec * 1000);
     p.stdout.on('data', (d) => { out += d; });
     p.on('close', () => {
       clearTimeout(timer);
+      rmSync(home, { recursive: true, force: true });
       let text = out; try { text = JSON.parse(out).result ?? out; } catch { /* raw */ }
       ok({ ...parseVerdict(text), ms: Date.now() - t0 });
     });

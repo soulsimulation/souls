@@ -322,7 +322,11 @@ async function withCreate({ world, genesis, dir, marsWeb, pkg, launcher, frontPo
   const routes = JSON.parse(readFileSync(routesFile, 'utf8'));
   execFileSync(process.execPath, [SWITCH, '--binding', binding, '--slug', WORLD, '--stream', routes.worlds[WORLD].stream, '--routes', routesFile, '--client', client,
     '--static', join(dir, 'static'), '--no-unit'], { cwd: REPO_ROOT, stdio: 'ignore' });
-  procs.push(await start('launcher', process.execPath, [LAUNCHER, '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth',
+  // the New world dialog offers the directory's published templates (production's folder by default, absent here): the
+  // one template localCreate makes, so the dialog has it to send (7 Dec, #6411: an empty list sent `empty`, refused)
+  const offered = join(dir, 'new-engine-templates');
+  mkdirSync(join(offered, genesis.name), { recursive: true }); writeFileSync(join(offered, genesis.name, 'template'), '');
+  procs.push(await start('launcher', process.execPath, [LAUNCHER, '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth', '--new-engine-templates', offered,
     '--range', `${launcher + 100}-${launcher + 120}`, '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])], /\[launcher\] http/,
     { dir, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: made.url } }));
   const base = `http://127.0.0.1:${frontPort}`;
