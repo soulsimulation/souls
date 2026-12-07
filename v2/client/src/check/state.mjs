@@ -8,7 +8,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { allFields, decode, entryKind, idText, plainKind } from '../brief/copy.mjs';
+import { allFields, childrenOf, decode, entryKind, idText, plainKind } from '../brief/copy.mjs';
 
 /**
  * The `souls-entry/1` entries in `dir`, by kind name; none if the folder is missing. Unreadable files are skipped.
@@ -43,8 +43,8 @@ export function definedIn(copy) {
   for (const h of Object.values(JSON.parse(copy.roots()))) {
     const root = copy.record(h);
     if (!root) continue;
-    for (const c of decode(root).get(10) ?? []) {
-      const bytes = copy.record(Buffer.from(c).toString('hex'));
+    for (const c of childrenOf(copy, decode(root))) {
+      const bytes = copy.record(c);
       if (!bytes) continue;
       const m = decode(bytes);
       if (plainKind(m.get(2)) !== 'souls:kind') continue;
@@ -72,6 +72,9 @@ const plain = (v) => (typeof v === 'bigint' ? Number(v) : v instanceof Uint8Arra
  *  null once cleared (`{}`) or never written, so a need on `is: null` tells them apart. */
 export const textValue = (v) => (v instanceof Map && v.has(21) ? idText(v.get(21)) : null);
 
+/** A record that is a node's, not a chunk's (souls#6675): what a walk's memo already read. */
+const NODE = new Map([[1, null]]);
+
 /**
  * The copy (R5's `Copy`) as `{actor, nodes}` for `me`, walked from its roots. `memo` (an object the caller keeps) holds
  * each record's reading by its hash between calls (G-late): the copy is addressed by hash, so a record already read
@@ -81,14 +84,17 @@ export function stateOf(copy, kinds, me, memo = null) {
   const nodes = { [me]: {} }, parents = new Map();
   if (memo && memo.kinds !== kinds) Object.assign(memo, { kinds, byHash: new Map() });
   const seen = memo ? new Map() : null;
+  // A record decoded once per walk: a node's first child is read to tell its chunks (souls#6675), then walked; one
+  // the memo holds was a node's.
+  const decoded = new Map(), readM = (h) => { if (!decoded.has(h)) { const b = copy.record(h); decoded.set(h, b ? decode(b) : null); } return decoded.get(h); };
   const todo = Object.values(JSON.parse(copy.roots()));
   while (todo.length) {
     const h = todo.pop();
     let r = memo?.byHash.get(h);
     if (!r) {
-      const bytes = copy.record(h);
-      if (!bytes) continue;
-      const m = decode(bytes), kind = entryKind(m);
+      const m = readM(h);
+      if (!m) continue;
+      const kind = entryKind(m);
       // A creator's kind by its full name first (#3697): its own revision's state numbering.
       const state = (kinds[String(m.get(2))] ?? kinds[kind])?.state ?? {};
       const byN = Object.fromEntries(Object.entries(state).map(([name, def]) => [def.n, name]));
@@ -97,7 +103,7 @@ export function stateOf(copy, kinds, me, memo = null) {
       const valueOf = (def, v) => (def?.type === 'enum' && typeof v === 'string' && def.values?.includes(v.replace(/^[^:]*:/, '')) ? v.replace(/^[^:]*:/, '') : v);
       if (m.get(6) instanceof Map) for (const [n, v] of m.get(6)) if (byN[n]) fields[byN[n]] = state[byN[n]].type === 'text' ? textValue(v) : valueOf(state[byN[n]], plain(v));
       r = { id: idText(m.get(1)), kind, fields: Object.keys(fields).length ? fields : null, parent: m.has(3) ? idText(m.get(3)) : null,
-        children: (m.get(10) ?? []).map((c) => Buffer.from(c).toString('hex')) };
+        children: childrenOf(copy, m, (c) => (memo?.byHash.has(c) ? NODE : readM(c))) };
     }
     seen?.set(h, r);
     nodes[r.id] = { ...nodes[r.id], kind: r.kind, ...(r.fields ? { fields: r.fields } : {}) };
