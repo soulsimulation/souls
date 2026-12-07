@@ -135,6 +135,8 @@ small_node() {
 step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
 step front-paths node --test tools/ops/proxy/front-paths.test.mjs
+# front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
+step front-check node --test tools/ops/front-check.test.mjs
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
