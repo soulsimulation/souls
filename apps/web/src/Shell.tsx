@@ -51,11 +51,13 @@ import {publishSession,type SessionMode} from './auth-session.ts';
 import {getStatus as godStatus} from './god-ui/god-api.ts';
 import {worldTitle} from './world-title.ts';
 import { GodButton } from './god-ui/GodButton.tsx';
+import { lazyPart } from './optional-part.tsx';
 import {SoulChip} from './SoulChip.tsx';
 import {doingText} from './place-names.ts';
 // P1 phones: the advanced surface's panels are lazy chunks, fetched the first time the advanced surface shows them
 // (never on a world's arrival)
-const lazyNamed=<M,K extends keyof M>(load:()=>Promise<M>,name:K)=>lazy(()=>load().then(m=>({default:m[name] as ComponentType<any>})));
+// #6356: each in its own boundary (optional-part.tsx), its import retried once
+const lazyNamed=<M,K extends keyof M>(load:()=>Promise<M>,name:K)=>lazyPart(String(name).replace(/Panel$/,'').replace(/(?<=[a-z])(?=[A-Z])/g,' '),()=>load().then(m=>m[name] as ComponentType<any>));
 const grammar=()=>import('./Grammar.tsx'),brainPanels=()=>import('./BrainPanels.tsx');
 const BrainPanel=lazyNamed(brainPanels,'BrainPanel'),BroadcastPanel=lazyNamed(brainPanels,'BroadcastPanel'),NarrativePanel=lazyNamed(brainPanels,'NarrativePanel');
 const AdminPanel=lazyNamed(()=>import('./AdminPanel.tsx'),'AdminPanel'),SoulHome=lazyNamed(()=>import('./SoulHome.tsx'),'SoulHome');

@@ -17,6 +17,7 @@ import { liftHorizon } from './broadcast-horizon.ts';
 import { Tracker, tracked } from './broadcast-tracking.ts';
 import { newBroadcast } from './camera/stream-tap.ts';
 import type { BroadcastStage } from './camera/broadcast-page.ts';
+import { retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 
@@ -111,7 +112,7 @@ export class WorldBroadcast {
     if (newBroadcast()) {
       const seed = Date.now();
       this.picker = new WorldDirector(seed, { cast: true });
-      void import('./camera/broadcast-page.ts').then(m => { this.stage = new m.BroadcastStage(seed); }).catch(() => {});
+      void retryImport('Broadcast camera',()=>import('./camera/broadcast-page.ts')).then(m => { this.stage = new m.BroadcastStage(seed); }).catch(() => {});
     }
   }
   /** C21: Broadcast's planner, under the flag once its chunk has loaded; and the Soul it films this frame. */
