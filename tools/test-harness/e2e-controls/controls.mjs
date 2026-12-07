@@ -70,10 +70,24 @@ export async function settleMisses(held, reads, { nowDay = Infinity, eventful })
   return out;
 }
 
-/** The site-level probes Sign in depends on: [{name, method, path, want}]. */
+/** #6555: what a served asset manifest must not hold: a key named sourcePath or localPath, or a string value that
+ *  starts with `/` or `~` (a folder path). Names what was found, never the value. */
+export function manifestPathFindings(value) {
+  const out = new Set();
+  const visit = (v) => {
+    if (typeof v === 'string') { if (/^[/~]/.test(v)) out.add('a string value that is a folder path'); }
+    else if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (k === 'sourcePath' || k === 'localPath') out.add(`key ${k}`); visit(x); }
+  };
+  visit(value);
+  return [...out];
+}
+
+/** The site-level probes Sign in depends on: [{name, method, path, want, body?}]. `body(json)` → findings; any fails. */
 export const siteProbes = (slugs) => [
   { name: 'view-token without a token', method: 'POST', path: '/v1/account/view-token', want: 401 },
-  { name: 'static asset manifest', method: 'GET', path: '/mars-assets/static-manifest.json', want: 200 },
+  { name: 'static asset manifest', method: 'GET', path: '/mars-assets/static-manifest.json', want: 200, body: manifestPathFindings },
+  { name: 'campus asset manifest', method: 'GET', path: '/mars-assets/campus-manifest.json', want: 200, body: manifestPathFindings },
   ...slugs.map((s) => ({ name: `${s} /v1/me unauthenticated`, method: 'GET', path: `/w/${s}/v1/me`, want: 401 })),
 ];
 
@@ -157,12 +171,14 @@ async function movedSlugs(origin) {
   return out;
 }
 
-async function probeSite(origin, slugs) {
+export async function probeSite(origin, slugs) {
   const res = [];
   for (const p of siteProbes(slugs)) {
-    const status = await fetch(origin + p.path, { method: p.method, headers: p.method === 'POST' ? { 'content-type': 'application/json' } : {}, body: p.method === 'POST' ? '{}' : undefined })
-      .then((r) => r.status).catch(() => 0);
-    res.push({ ...p, status, ok: status === p.want });
+    const { status, findings } = await fetch(origin + p.path, { method: p.method, headers: p.method === 'POST' ? { 'content-type': 'application/json' } : {}, body: p.method === 'POST' ? '{}' : undefined })
+      .then(async (r) => ({ status: r.status, findings: p.body && r.status === p.want ? await r.json().then(p.body, () => ['not JSON']) : [] }))
+      .catch(() => ({ status: 0, findings: [] }));
+    const { body: _, ...row } = p;
+    res.push({ ...row, status, ...(findings.length ? { findings } : {}), ok: status === p.want && !findings.length });
   }
   return res;
 }
@@ -424,7 +440,7 @@ export async function main(argv = process.argv.slice(2)) {
   mkdirSync(out, { recursive: true });
   console.log(`controls: ${origin}, ${slugs.length} world(s): ${slugs.join(' ')}; out ${out}`);
   const site = await probeSite(origin, slugs);
-  for (const p of site) console.log(`[site] ${p.ok ? 'ok  ' : 'FAIL'} ${p.method} ${p.path} -> ${p.status} (want ${p.want})`);
+  for (const p of site) console.log(`[site] ${p.ok ? 'ok  ' : 'FAIL'} ${p.method} ${p.path} -> ${p.status} (want ${p.want})${p.findings ? `: ${p.findings.join(', ')}` : ''}`);
   const browser = await chromium().launch(process.env.SHIP_GPU ? launchOptions([]) : { headless: true });
   const worlds = [], queue = [...slugs];
   await Promise.all(Array.from({ length: Math.min(concurrency, slugs.length) }, async () => {
