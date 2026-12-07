@@ -835,3 +835,72 @@ fn a_box_moved_far_off_the_open_ground_is_off_it() {
     println!("{why}");
     assert_eq!(off(&w, 30 * M), None, "10 m east stays on it");
 }
+
+/// #6708: the after side's exact lookup and the mover agree on the open ground, on and beside every square's line,
+/// the world's outer lines included (a square left out is skipped, not the point lost).
+#[test]
+fn the_exact_lookup_holds_where_the_mover_holds() {
+    let w = world();
+    let t = w.town();
+    let s = &t.surfaces[&w.ground];
+    let side = crate::ground::SQUARE * MM;
+    let (mut held, mut lines) = (0, 0);
+    for i in -8..=8 {
+        for j in -8..=8 {
+            for (dx, dz) in [
+                (0, 0),
+                (1, 0),
+                (-1, 0),
+                (0, -1),
+                (-1, -1),
+                (side / 2, side / 3),
+            ] {
+                let (x, z) = (i * side + dx, j * side + dz);
+                let mover = s.holds([x, z]);
+                let exact = t.map.spot_exact(w.ground, Vec3::new(x, 0, z)).is_some();
+                assert_eq!(exact, mover, "({x}, {z}) µm");
+                held += usize::from(mover);
+                lines += usize::from(mover && (dx == 0 || dz == 0));
+            }
+        }
+    }
+    assert!(
+        held > 0 && lines > 0,
+        "the sample reaches the ground and its lines"
+    );
+}
+
+/// #6708: a Soul only within `AT_EDGE` of the ground before an edit (1.5 mm inside a wall's cut) is judged within
+/// `AT_EDGE` after it too: an edit far away buries nobody. One the edit's own cut takes is buried.
+#[test]
+fn a_soul_near_the_ground_but_off_it_is_judged_near_after_an_edit_far_away() {
+    let mut w = world();
+    // A wall whose cut ends on a whole millimetre line, x = -5 m + 250 mm + the body's radius and margin.
+    let (_, wall) = w.new_box(
+        on(w.ground, Vec3::new(-5 * M, 0, -10 * M), surface(w.ground)),
+        &[solid(0, 0, 250, 2_000, 1_500)],
+    );
+    w.setup(vec![wall]);
+    let edge = -5 * M + (250 + HUMAN_RADIUS + crate::ground::CUT_ROOM) * MM;
+    let near = standing(1, w.ground, Vec3::new(edge - 1_500, 0, -10 * M));
+    let t = w.town();
+    assert!(t.map.spot_near(w.ground, near.pose.position, 20).is_some());
+    assert!(t.map.spot_exact(w.ground, near.pose.position).is_none());
+    let (_, far) = w.new_box(
+        on(w.ground, Vec3::new(5 * M, 0, -14 * M), surface(w.ground)),
+        &[solid(0, 0, 500, 500, 1_500)],
+    );
+    assert_eq!(w.check(creator(), vec![far], &[near]).1, vec![]);
+    // A Soul exactly on the ground 1.5 mm outside the cut, and a crate set down on it: buried.
+    let on_ground = standing(2, w.ground, Vec3::new(edge + 1_500, 0, -10 * M));
+    let (_, close) = w.new_box(
+        on(
+            w.ground,
+            Vec3::new(edge + 1_500, 0, -10 * M),
+            surface(w.ground),
+        ),
+        &[solid(0, 0, 500, 500, 1_500)],
+    );
+    let (_, v) = w.check(creator(), vec![close], &[on_ground]);
+    assert_eq!(v.iter().map(|u| u.name).collect::<Vec<_>>(), vec![BURIES]);
+}

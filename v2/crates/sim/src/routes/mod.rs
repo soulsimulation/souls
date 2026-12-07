@@ -1742,18 +1742,19 @@ impl Map {
 
     /// As [`Map::spot`], by the mover's rule (#6708): the dry piece of the patch of `node` holding `at` (µm, the node's
     /// frame) itself, not `at` rounded to the millimetre, its corners × 1000 and its edges included, on the floor's
-    /// patch or the open ground's squares that hold the exact point, at any height, as `crate::mover::Surface::place`
-    /// finds a body. Of several, the nearest `at.y` in height, then the square first in [`squares_at`]' order, then the
-    /// piece's number. The spot is `at` rounded to the millimetre, at the piece's height.
+    /// patch or the open ground's squares that hold the exact point (a square left out skipped), at any height: whether
+    /// `crate::mover::Surface::place` holds a body there. Of several, the nearest `at.y` in height, then the square
+    /// first in [`squares_at`]' order, then the piece's number (the mover may take another of them). The spot is `at`
+    /// rounded to the millimetre, at the piece's height: for which piece, not a point to route from.
     pub fn spot_exact(&self, node: Id, at: Vec3) -> Option<Spot> {
         let u = [at.x, at.z];
         let pu = [i128::from(u[0]), i128::from(u[1])];
-        let lists: Vec<&Vec<u32>> = match self.by_patch.get(&(node, None)) {
-            Some(l) => vec![l],
+        let lists: Vec<(usize, &Vec<u32>)> = match self.by_patch.get(&(node, None)) {
+            Some(l) => vec![(0, l)],
             None => squares_by(u, SQUARE * 1000)
-                .map(|sq| self.by_patch.get(&(node, Some(sq))))
-                .collect::<Option<Vec<_>>>()
-                .unwrap_or_default(),
+                .enumerate()
+                .filter_map(|(k, sq)| Some((k, self.by_patch.get(&(node, Some(sq)))?)))
+                .collect(),
         };
         let holds = |q: u32| {
             let rec = &self.pieces[q as usize];
@@ -1778,7 +1779,6 @@ impl Map {
         let y = mm(at.y);
         lists
             .into_iter()
-            .enumerate()
             .flat_map(|(k, l)| l.iter().map(move |&q| (k, q)))
             .filter(|&(_, q)| self.dry(q) && holds(q))
             .filter_map(|(k, q)| {
