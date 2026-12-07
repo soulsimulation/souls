@@ -331,6 +331,9 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(client, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
   writeFileSync(join(client, 'soul-client.json'), JSON.stringify(listing(described, files)));
+  // #6398: the pin's copy the release lays beside the set (v2/client/pin.mjs `served`)
+  writeFileSync(join(client, 'release.json'), JSON.stringify({ version: '3.0.0', sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.2', protocol: 2 }, minVersion: '2.9.0',
+    supported: [{ version: '2.9.0', sha256: 'b'.repeat(64), bytes: 1 }], world: { release: '0.159', protocol: 2, kit: '2.2' } }));
   writeFileSync(join(bodies, 'bodies.json'), '{"format":"souls/bodies/1","bodies":[]}');
   writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title><link rel="canonical" href="https://example.test/"></head><body><div id="root"></div></body></html>');
   writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
@@ -369,8 +372,12 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.ok(sent && Math.abs(Date.parse(`${sent}Z`) - Date.parse(`${newEngineClock()}Z`)) < 60_000, `the page's world clock: ${sent}`);
   assert.deepEqual([c.worldKey, c.worldPath, c.worldId, c.worldName, c.worldEngine, c.authProvider, c.devAuth], ['fresh', '/w/fresh', 'v2:fresh', 'Fresh Fields', true, 'dev', true]);
   assert.deepEqual([c.v2Stream, c.v2History, c.v2Bodies, c.v2Gateway, c.v2Directory], ['/s/fresh/', '/s/h-fresh/', '/w/fresh/v2/bodies/', '/w/fresh/v2/ws', '/']);
-  const { soulClient, ...routed } = await (await get('/w/fresh/v1/config', { accept: 'application/json' })).json();
+  const { soulClient, world, ...routed } = await (await get('/w/fresh/v1/config', { accept: 'application/json' })).json();
   assert.equal(soulClient?.version, '3.0.0'); assert.deepEqual(routed, c, 'its /v1/config is the page\'s config, beside its client');
+  // #6398 A1: the world's window over the client's own soul-client.json (which names none), and the world itself
+  assert.deepEqual([soulClient.minVersion, soulClient.supported], ['2.9.0', ['2.9.0']]);
+  assert.deepEqual(world, { release: '0.159', protocol: 2, kit: '2.2' });
+  assert.equal((await get('/w/fresh/release.json')).status === 200, false, 'the pin\'s copy is not a served file');
   assert.equal((await get('/w/fresh/eden.mjs')).status, 200, 'its client is the binding\'s');
   assert.equal(await (await get('/w/fresh/v2/bodies/bodies.json')).text(), '{"format":"souls/bodies/1","bodies":[]}', 'its bodies are the binding\'s');
   const act = await fetch(`${base}/w/fresh/v1/edge/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
