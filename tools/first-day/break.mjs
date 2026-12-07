@@ -342,7 +342,7 @@ export const ROWS_TWO = [
         const n = b.person.clicks() - clicks;
         return { saw: r1.text, checks: [
           ck('one-approval', n <= 1, `${n} click(s) on the page for two casts${b.owner ? ' (a loopback world: the local world\'s own pairing, its test person named with --owner)' : ''}`),
-          ck('all-named-connected', r1.code === 0 && first.every((s) => one(s) && connected(s)), `exit ${r1.code}; ${allOf(first, names)}`),
+          ck('all-named-connected', r1.code === 0 && first.every((s) => one(s) && connected(s)), `exit ${r1.code}; ${allOf(first, names)}${r1.code ? `; cast up said of each: ${(jsonOf(r1)?.souls ?? []).map((x) => `${x.name} ${x.paired ?? ''} ${x.code ?? ''} ${x.detail ?? ''}`.replace(/\s+/g, ' ').trim()).join('; ').slice(0, 300)}` : ''}`),
           ck('second-run-changes-nothing', r2.code === 0 && again.every((s) => one(s)), `exit ${r2.code}; ${again.every(one) ? 'still one each' : allOf(again, names)}`),
           ck('stopped-then-again', r4.code === 0 && after.every((s) => one(s) && connected(s)), `stopped ${half} (exit ${r3.code}); again: exit ${r4.code}; ${allOf(after, hnames)}`)] };
       } finally { approving.stop(); }
