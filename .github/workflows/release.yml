@@ -339,15 +339,21 @@ jobs:
         timeout-minutes: 20
         run: |
           # release.sh's MARS_WEB_SRC: the viewer's static site, built from this commit, plus what the public origin serves
-          # that git does not hold (the static and campus manifests, the Draco decoders, the campus model). /modular is
-          # linked from this commit by release.sh itself.
+          # that git does not hold (the Draco decoders, the campus model), checked against the static and campus
+          # manifests committed in tools/assets/mars-web/ (#6555: never fetched). /modular is linked from this commit by
+          # release.sh itself.
           pnpm build:viewer
-          node tools/playtest/arena/assets-overlay.mjs "$RUNNER_TEMP/mars-static" --only manifests,draco,browser --origin "$SIM_ORIGIN"
+          mkdir -p "$RUNNER_TEMP/mars-static" && cp tools/assets/mars-web/*.json "$RUNNER_TEMP/mars-static/"
+          node tools/playtest/arena/assets-overlay.mjs "$RUNNER_TEMP/mars-static" --only draco,browser --origin "$SIM_ORIGIN"
           web="$RUNNER_TEMP/mars-web"; mkdir -p "$web"
           for e in mars/viewer/dist/client/*; do ln -sfn "$PWD/$e" "$web/${e##*/}"; done
           for e in static-manifest.json campus-manifest.json draco browser; do ln -sfn "$RUNNER_TEMP/mars-static/$e" "$web/$e"; done
           echo "MARS_WEB_SRC=$web" >> "$GITHUB_ENV"
           if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "::error::the build changed tracked files; ship.sh ships exactly HEAD"; git status --short; exit 1; fi
+      - name: Mars web overlay serves no device path
+        # #6555: every JSON file the overlay serves, checked with tools/proof/publication.mjs's rules and for the keys
+        # sourcePath and localPath
+        run: MARS_WEB_OVERLAY="$RUNNER_TEMP/mars-static" node --test tools/assets/mars-web.paths.test.mjs
       - name: Receipts
         if: ${{ !inputs.dry_run && inputs.gate != 'report' }}
         env:

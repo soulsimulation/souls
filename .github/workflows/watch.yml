@@ -18,6 +18,14 @@
 #   gh workflow run watch.yml --ref main -f mode=restarts -f since=2026-12-01T00:00:00Z   unplanned restarts since then
 # `facts` and `restarts` send nothing and change nothing; a world is named by its slug only when the public world list
 # has it, any other is `unlisted-<n>`.
+#
+# The canary (#6532), a second job of the scheduled run: the marked test Soul of the unlisted world `release-probe`
+# signs in through the released client and waves (v2/tools/ops/watch/canary.mjs); two failed runs in a row send one
+# message through the same channel, the first good run after them one more. Secret: CANARY_SOUL (the Soul's home,
+# made by `canary.mjs --pack`; v2/docs/runbook/alerts.md, "The canary"); with it or WATCH_DISCORD_WEBHOOK missing the
+# job prints `canary: not configured` and ends green. WATCH_TOKEN, when set, lets it say the world was asleep. Its
+# lines (`canary.jsonl`, eight days, nothing secret) carry between runs in the Actions cache (`canary-state-*`); the
+# job summary has the day's numbers. The Souls folder is never cached or uploaded.
 name: watch
 on:
   schedule:
@@ -121,3 +129,71 @@ jobs:
           WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
           SINCE: ${{ inputs.since }}
         run: node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --report-since "$SINCE" --world-list "$WORLD_LIST" >> "$GITHUB_STEP_SUMMARY"
+  canary:
+    if: (inputs.mode || 'watch') == 'watch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      WORLD: https://soul.game/w/release-probe
+      INSTANCES: v2/tools/ops/watch/instances.production.json
+      NODE_OPTIONS: --dns-result-order=ipv4first
+    steps:
+      - name: Configured
+        id: cfg
+        env:
+          CANARY_SOUL: ${{ secrets.CANARY_SOUL }}
+          WATCH_DISCORD_WEBHOOK: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+        run: |
+          if [ -z "$CANARY_SOUL" ] || [ -z "$WATCH_DISCORD_WEBHOOK" ]; then
+            echo "canary: not configured"
+            echo "canary: not configured (CANARY_SOUL and WATCH_DISCORD_WEBHOOK are repository secrets)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.cfg.outputs.ok == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            v2/tools/ops
+            tools/lib
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.cfg.outputs.ok == 'true'
+        with:
+          node-version: 22
+      - name: Restore the lines
+        if: steps.cfg.outputs.ok == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/canary
+          key: canary-state-${{ github.run_id }}
+          restore-keys: canary-state-
+      - name: Canary
+        id: canary
+        if: steps.cfg.outputs.ok == 'true'
+        env:
+          CANARY_SOUL: ${{ secrets.CANARY_SOUL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/canary"
+          node v2/tools/ops/watch/canary.mjs --client "$HOME/souls/soul.mjs" --world "$WORLD" --look "$INSTANCES" \
+            --state "$RUNNER_TEMP/canary/state.json" --out "$RUNNER_TEMP/canary/canary.jsonl" --sink discord-webhook
+          node v2/tools/ops/watch/canary.mjs --day "$(date -u +%F)" --out "$RUNNER_TEMP/canary/canary.jsonl" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the lines
+        if: steps.canary.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/canary
+          key: canary-state-${{ github.run_id }}
+      - name: Delete the older lines
+        if: steps.canary.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: canary-state-${{ github.run_id }}
+        run: |
+          gh cache list --key canary-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
+            [ "$key" = "$KEEP" ] || gh cache delete "$key"
+          done

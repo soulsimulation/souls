@@ -25,7 +25,18 @@
 // it). A loop is RESTARTS starts or more in 15 minutes, at least RESTARTS - 1 of them unplanned; its restarts wait for
 // the `restarting` message, and are said one by one if it never comes. The first run only learns them.
 //
+// The machine itself (#6378), judged here from the look's `services`, `disk`, `tasks` and `memory`:
+// `service down` (a state) when a unit that should be up is not active on all three looks; `service restarting` (an
+// event, said once like `killed`) when a unit's restart counter rose by RESTARTS or more since the last run (a fall,
+// a unit stopped and started by hand, is learned, not told; the first run only learns the counters); `disk` (a state)
+// when free bytes are under DISK_PCT (10 %, `--disk-pct`) of the total; `full` (a state) when the machine has no room
+// for one more world by the directory's own rule (#5491, v2/crates/directoryd/src/worlds/list/fit.rs): the slice's
+// anon × 5/4 + a new world (NEW_WORLD_GB, `--new-world-gb`) × 5/4 + RESERVE_GB (`--reserve-gb`) over its memory cap,
+// or its tasks + TASKS_PER_WORLD over its task cap. The two share no code (one is Rust, one runs off the machine), so
+// both tests use the same table and each names the other.
+//
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
+//     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2]
 //   node watch.mjs --test --sink <sink>               the one test line through the sink; 1 when not delivered
 //   node watch.mjs --instances <file> --facts [--world-list <url>]                      the look's numbers, markdown
 //   node watch.mjs --instances <file> --report-since <ISO time> [--world-list <url>]    unplanned restarts, markdown
@@ -48,6 +59,10 @@ export const GAP_MS = 10_000;
 export const TIMEOUT_MS = 8_000;   // a look pauses 2.5 s between its two reads
 export const MEMORY_PCT = 85;
 export const RESTARTS = 3;
+export const DISK_PCT = 10;
+export const NEW_WORLD_GB = 1;      // the directory's DIRECTORYD_FIT_NEW_BYTES default (#5491)
+export const RESERVE_GB = 2;        // its DIRECTORYD_FIT_RESERVE_BYTES default
+export const TASKS_PER_WORLD = 45;  // a world's ~30 threads and its gateway's
 
 const stamp = (ms) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 
@@ -56,6 +71,7 @@ const who = (w) => (w.name ? `${w.name} (world ${w.world})` : `world ${w.world}`
 
 /** One look at one instance: `{[check]: reason | null}`, and the look itself as `body` when it answered. */
 export async function lookAt(inst, opts = {}) {
+  // opts: fetchImpl, env (the request); memoryPct, diskPct, newWorldGb, reserveGb (the judging)
   const r = await answer(inst, opts);
   return r.body ? { checks: checksOf(inst, r.body, opts), body: r.body } : { checks: r.checks, body: null };
 }
@@ -75,7 +91,19 @@ async function answer(inst, { fetchImpl = fetch, env = process.env } = {}) {
   return { body };
 }
 
-function checksOf(inst, body, { memoryPct = MEMORY_PCT } = {}) {
+/** How many more worlds fit by the directory's rule (#5491): the fewer of what the memory and the tasks allow, never
+ *  below 0; null when the slice has neither cap (a laptop, or no slice). Whole numbers, as the directory computes. */
+export function room(body, { newWorldGb = NEW_WORLD_GB, reserveGb = RESERVE_GB } = {}) {
+  const m = body.memory, k = body.tasks, ways = [];
+  if (m?.cap_bytes && Number.isFinite(m.anon_bytes)) {
+    const per = Math.round(newWorldGb * 2 ** 30) * 5 / 4, left = m.cap_bytes - Math.round(reserveGb * 2 ** 30) - m.anon_bytes * 5 / 4;
+    ways.push(Math.floor(left / per));
+  }
+  if (Number.isFinite(k?.max) && Number.isFinite(k?.current)) ways.push(Math.floor((k.max - k.current) / TASKS_PER_WORLD));
+  return ways.length ? Math.max(0, Math.min(...ways)) : null;
+}
+
+function checksOf(inst, body, { memoryPct = MEMORY_PCT, diskPct = DISK_PCT, newWorldGb = NEW_WORLD_GB, reserveGb = RESERVE_GB } = {}) {
   const out = { [`instance ${inst.name}`]: null };
   for (const w of body.worlds) {
     out[`world ${w.world} on ${inst.name}`] = w.trouble ? `${w.trouble}: ${w.detail}` : null;
@@ -88,6 +116,16 @@ function checksOf(inst, body, { memoryPct = MEMORY_PCT } = {}) {
     const pct = (100 * m.anon_bytes) / m.cap_bytes;
     out[`memory on ${inst.name}`] = pct >= memoryPct ? `memory: ${Math.round(pct)} % of the cap (${gb(m.anon_bytes)} of ${gb(m.cap_bytes)} GB), alert at ${memoryPct} %` : null;
   }
+  for (const s of Array.isArray(body.services) ? body.services : []) {
+    out[`service ${s.unit} on ${inst.name}`] = s.active ? null : `service down: ${s.state}`;
+  }
+  const d = body.disk;
+  if (d?.total_bytes > 0) {
+    const pct = (100 * d.free_bytes) / d.total_bytes;
+    out[`disk on ${inst.name}`] = pct < diskPct ? `disk: ${Math.round(pct)} % free (${gb(d.free_bytes)} of ${gb(d.total_bytes)} GB), alert under ${diskPct} %` : null;
+  }
+  const n = room(body, { newWorldGb, reserveGb });
+  if (n != null) out[`full on ${inst.name}`] = n < 1 ? 'full: no room for one more world (new worlds are refused)' : null;
   return out;
 }
 
@@ -110,6 +148,16 @@ export function kills(instName, prev, body) {
   const d = now.slice != null && prev.slice != null ? now.slice - prev.slice : 0;
   if (d > 0) lines.push(`- killed: ${d} kill${d === 1 ? '' : 's'} on ${instName} since the last run (slice counter ${prev.slice} -> ${now.slice})${named.size ? '' : ', world not known'}`);
   return lines;
+}
+
+/** `service restarting`: the lines for units whose restart counter rose by RESTARTS or more since `prev` (one
+ *  instance's state at the last run), or none. A unit not counted before, or a counter that fell, is only learned. */
+export function serviceRestarts(instName, prev, body) {
+  if (!prev?.services || !Array.isArray(body?.services)) return [];
+  return body.services.flatMap((s) => {
+    const was = prev.services[s.unit];
+    return was != null && s.restarts - was >= RESTARTS ? [`- service restarting: ${s.unit} on ${instName} restarted ${s.restarts - was} times since the last run (${was} -> ${s.restarts})`] : [];
+  });
 }
 
 /** `unplanned restart` (#5640): its lines since `prev` (one instance's state at the last run), and `told`
@@ -136,11 +184,11 @@ export function unplannedRestarts(instName, prev, body, checks) {
 
 /** Three looks: `seen` `{[check]: [reason | null | undefined, ...]}` (undefined: not seen on that look), and each
  *  instance's last answered look. */
-export async function looks(instances, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), fetchImpl, env, memoryPct } = {}) {
+export async function looks(instances, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...opts } = {}) {
   const seen = {}, bodies = {};
   for (let i = 0; i < LOOKS; i++) {
     if (i) await sleep(GAP_MS);
-    const results = await Promise.all(instances.map((inst) => lookAt(inst, { fetchImpl, env, memoryPct })));
+    const results = await Promise.all(instances.map((inst) => lookAt(inst, opts)));
     results.forEach((r, k) => {
       if (r.body) bodies[instances[k].name] = r.body;
       for (const [c, v] of Object.entries(r.checks)) (seen[c] ??= Array(LOOKS).fill(undefined))[i] = v;
@@ -162,9 +210,10 @@ export function transitions(prev, seen, instances, now) {
       delete checks[name];
     }
   }
-  // A world or memory check that was down and is on no look of a reachable instance (moved, removed) is no longer watched.
+  // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
+  // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of )?world .+|memory) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of )?world .+|memory|service .+|disk|full) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push(`- ${name} (no longer on the machine)`);
       delete checks[name];
@@ -178,16 +227,19 @@ export async function run(instances, state, send, { now = Date.now, ...io } = {}
   const { seen, bodies } = await looks(instances, io);
   const t = now();
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
-  const killed = [], unplanned = [], counted = { ...(state.kills ?? {}) };
+  const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
   for (const [name, body] of Object.entries(bodies)) {
     const prev = state.kills?.[name], r = unplannedRestarts(name, prev, body, checks);
     killed.push(...kills(name, prev, body));
     unplanned.push(...r.lines);
-    counted[name] = { ...counters(body), told: r.told, at: t };
+    restarting.push(...serviceRestarts(name, prev, body));
+    const units = Array.isArray(body.services) ? Object.fromEntries(body.services.map((s) => [s.unit, s.restarts])) : prev?.services;
+    counted[name] = { ...counters(body), told: r.told, at: t, ...(units ? { services: units } : {}) };
   }
   const msgs = [];
   if (killed.length) msgs.push(`Souls alert: the kernel ended a world for memory\n${killed.join('\n')}`);
   if (unplanned.length) msgs.push(`Souls alert: a world restarted and nobody planned it\n${unplanned.join('\n')}`);
+  if (restarting.length) msgs.push(`Souls alert: a service is restarting\n${restarting.join('\n')}`);
   if (down.length) msgs.push(`Souls alert: a world or machine is in trouble\n${down.join('\n')}`);
   if (up.length) msgs.push(`Souls recovered:\n${up.join('\n')}`);
   let delivered = true;
@@ -266,11 +318,19 @@ export function reportSince(body, sinceMs, names) {
   return rows.sort((a, b) => (a.world < b.world ? -1 : 1));
 }
 
-/** The look's numbers: the slice's memory against its cap, and one row per world. */
-export function facts(body, names) {
+/** A unit's public name: a gateway's world by its public name, never its id. */
+const publicUnit = (unit, names) => unit.replace(/@(.+)$/, (_, w) => `@${names.get(w) ?? 'world'}`);
+
+/** The look's numbers: the slice's memory against its cap, the services, the disk, the tasks, how many more worlds
+ *  fit, and one row per world. */
+export function facts(body, names, opts = {}) {
   const m = body.memory ?? {};
   return {
     memory: { anon_bytes: m.anon_bytes ?? null, cap_bytes: m.cap_bytes ?? null, oom_kill: m.oom_kill ?? null },
+    services: Array.isArray(body.services) ? body.services.map((s) => ({ ...s, unit: publicUnit(s.unit, names) })) : null,
+    disk: body.disk ?? null,
+    tasks: body.tasks ?? null,
+    room: room(body, opts),
     worlds: body.worlds.map((w) => ({ world: names.get(w.world), state: w.state, trouble: w.trouble ?? null, detail: w.detail ?? null,
       starts_15m: w.starts_15m ?? null, unplanned: Array.isArray(w.unplanned) ? w.unplanned.length : null, oom_kill: w.oom_kill ?? null }))
       .sort((a, b) => (a.world < b.world ? -1 : 1)),
@@ -284,6 +344,10 @@ export function factsMarkdown(inst, f) {
   const { anon_bytes: anon, cap_bytes: cap, oom_kill } = f.memory;
   return [`## ${inst}: the look's numbers`, '',
     table(['slice memory', 'cap', 'of the cap', 'kills'], [[anon == null ? null : `${gb(anon)} GB`, cap == null ? 'none' : `${gb(cap)} GB`, anon != null && cap ? `${Math.round((100 * anon) / cap)} %` : null, oom_kill]]), '',
+    f.services ? table(['service', 'active', 'state', 'restarts'], f.services.map((s) => [s.unit, s.active ? 'yes' : 'no', s.state, s.restarts])) : 'services: not read (no systemctl)', '',
+    table(['disk free', 'of', 'free', 'tasks', 'task cap'], [[f.disk && `${gb(f.disk.free_bytes)} GB`, f.disk && `${gb(f.disk.total_bytes)} GB`,
+      f.disk?.total_bytes ? `${Math.round((100 * f.disk.free_bytes) / f.disk.total_bytes)} %` : null, f.tasks?.current, f.tasks ? (f.tasks.max ?? 'none') : null]]), '',
+    f.room == null ? 'room: not known (no cap)' : `room for ${f.room} more world${f.room === 1 ? '' : 's'}`, '',
     table(['world', 'state', 'trouble', 'starts in 15 min', 'unplanned in record', 'kills'], f.worlds.map((w) => [w.world, w.state, w.trouble && `${w.trouble}: ${w.detail}`, w.starts_15m, w.unplanned, w.oom_kill])), ''].join('\n');
 }
 
@@ -312,7 +376,7 @@ async function dispatched(instances, mode, since, listUrl, io = {}) {
     const r = await lookAt(inst, io);
     if (!r.body) { out.push(`## ${inst.name}: no answer (${Object.values(r.checks)[0]})`, ''); code = 2; continue; }
     const names = publicNames(r.body, slugs);
-    out.push(mode === 'facts' ? factsMarkdown(inst.name, facts(r.body, names)) : sinceMarkdown(inst.name, since, reportSince(r.body, since, names)));
+    out.push(mode === 'facts' ? factsMarkdown(inst.name, facts(r.body, names, io)) : sinceMarkdown(inst.name, since, reportSince(r.body, since, names)));
   }
   return { text: out.join('\n'), code };
 }
@@ -322,6 +386,8 @@ const read = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
   const instances = read(opt('instances')).instances ?? [];
+  const judge = { memoryPct: Number(opt('memory-pct', MEMORY_PCT)), diskPct: Number(opt('disk-pct', DISK_PCT)),
+    newWorldGb: Number(opt('new-world-gb', NEW_WORLD_GB)), reserveGb: Number(opt('reserve-gb', RESERVE_GB)) };
   if (argv.includes('--test')) {
     const sent = await sink(opt('sink'))(TEST_LINE);
     console.log(JSON.stringify({ sent: sent ? 1 : 0 }));
@@ -331,15 +397,14 @@ if (isMain(import.meta.url)) {
     const since = argv.includes('--report-since') ? Date.parse(opt('report-since')) : null;
     if (since !== null && !Number.isFinite(since)) { console.error('--report-since: not a time (give one like 2026-11-30T12:00:00Z)'); process.exit(2); }
     if (!instances.length) { console.error('no instances'); process.exit(2); }
-    const r = await dispatched(instances, since === null ? 'facts' : 'since', since, opt('world-list'));
+    const r = await dispatched(instances, since === null ? 'facts' : 'since', since, opt('world-list'), judge);
     console.log(r.text);
     process.exit(r.code);
   }
   const statePath = opt('state'), send = sink(opt('sink')), every = Number(opt('every', 0)) * 1000;
-  const memoryPct = Number(opt('memory-pct', MEMORY_PCT));
   for (;;) {
     const started = Date.now();
-    const state = await run(instances, read(statePath), send, { memoryPct });
+    const state = await run(instances, read(statePath), send, judge);
     writeFileSync(`${statePath}.tmp`, JSON.stringify(state));
     renameSync(`${statePath}.tmp`, statePath);
     // Counts only: the log may be public (#6582).

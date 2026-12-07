@@ -2,13 +2,16 @@
 //! metadata and allowed, then served by its hash; a file that is not one refused by its check's name; a Soul's token
 //! refused; and, with every upload held for review, a held upload answered `held` and never served. A model's walkable
 //! tops (#5916) are answered as `geometry.floors` rows, or the rule's refusal by name; measured in the check's child
-//! after the upload is written, so one cut off by the child's bounds leaves the upload kept and served.
+//! after the upload is written, so one cut off by the child's bounds leaves the upload kept and served. The world's
+//! limits are counted from the folder (#6583): they hold across a restart, a file sent twice counts once, a crash's
+//! `.part` file is removed at start, and the two arguments set the limits.
 
 use std::sync::Arc;
 
+use assets::store::WorldLimits;
 use gatewayd::receipts::Receipts;
 use gatewayd::token::{Grant, Token, Tokens};
-use gatewayd::uploads::{PATH, Uploads};
+use gatewayd::uploads::{PATH, Uploads, limits};
 use gatewayd::{Gateway, Log, socket};
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use replica::effects::Actor;
@@ -59,6 +62,11 @@ fn chunk(out: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
 
 /// An 8 by 8 RGBA PNG whose tEXt chunk carries `text`.
 fn png(text: &str) -> Vec<u8> {
+    png_of(text, 0)
+}
+
+/// [`png`] with every channel of every pixel `fill`: a different file once the metadata is stripped.
+fn png_of(text: &str, fill: u8) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = Vec::new();
     ihdr.extend_from_slice(&8u32.to_be_bytes());
@@ -66,7 +74,10 @@ fn png(text: &str) -> Vec<u8> {
     ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
     chunk(&mut out, b"tEXt", text.as_bytes());
-    chunk(&mut out, b"IDAT", &compress_to_vec_zlib(&[0u8; 8 * 33], 9));
+    let rows: Vec<u8> = (0..8 * 33)
+        .map(|i| if i % 33 == 0 { 0 } else { fill })
+        .collect();
+    chunk(&mut out, b"IDAT", &compress_to_vec_zlib(&rows, 9));
     chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -125,6 +136,16 @@ async fn gateway_with(
 ) -> (String, Token, Token, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("gatewayd-uploads-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let (base, ct, st) = gateway_in(&dir, hold, with).await;
+    (base, ct, st, dir)
+}
+
+/// A gateway taking uploads into `dir` as it finds it (a restart's), with a creator's and a Soul's tokens.
+async fn gateway_in(
+    dir: &std::path::Path,
+    hold: bool,
+    with: impl FnOnce(Uploads) -> Uploads,
+) -> (String, Token, Token) {
     let creator = Grant::Actor(Actor::Creator(Id::new(Scope([0xc0; 16]), 1).unwrap()));
     let soul = Grant::Actor(Actor::Soul(Id::new(Scope([0x50; 16]), 1).unwrap()));
     let (ct, st) = (Token::issue(creator).unwrap(), Token::issue(soul).unwrap());
@@ -142,11 +163,28 @@ async fn gateway_with(
     );
     let _ = gw
         .uploads
-        .set(with(Uploads::open(&dir, checker(), hold).unwrap()));
+        .set(with(Uploads::open(dir, checker(), hold).unwrap()));
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = tcp.local_addr().unwrap().to_string();
     tokio::spawn(axum::serve(tcp, socket::router(gw)).into_future());
-    (base, ct, st, dir)
+    (base, ct, st)
+}
+
+/// The world's limits as these gateway arguments give them.
+fn limits_of(args: &[&str]) -> WorldLimits {
+    let arg = |name: &str| {
+        args.iter()
+            .position(|a| *a == name)
+            .and_then(|k| args.get(k + 1))
+            .map(|v| (*v).to_owned())
+    };
+    limits(arg).unwrap()
+}
+
+/// One upload by the creator: the status and the answer.
+async fn send(base: &str, creator: &Token, file: &[u8]) -> (u16, String) {
+    let (status, _, body) = http(base, "POST", PATH, Some(creator.reveal()), file).await;
+    (status, String::from_utf8(body).unwrap())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -385,4 +423,103 @@ async fn a_measurement_cut_off_by_the_child_s_bounds_leaves_the_upload_kept_and_
     );
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&silent);
+}
+
+#[test]
+fn the_world_s_limits_are_500_mb_and_2000_files_unless_an_argument_says() {
+    assert_eq!(
+        limits_of(&[]),
+        WorldLimits {
+            count: 2_000,
+            bytes: 500_000_000
+        }
+    );
+    assert_eq!(
+        limits_of(&["--uploads-count", "7"]),
+        WorldLimits {
+            count: 7,
+            bytes: 500_000_000
+        }
+    );
+    assert_eq!(
+        limits_of(&["--uploads-bytes", "9000"]),
+        WorldLimits {
+            count: 2_000,
+            bytes: 9_000
+        }
+    );
+    assert!(limits(|n| (n == "--uploads-bytes").then(|| "a lot".to_owned())).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_world_s_byte_limit_holds_across_a_restart() {
+    let first = png("the first picture");
+    // Measured on a throwaway world: the stripped picture's size is the whole limit.
+    let (base, creator, _, scratch) = gateway("measure", false).await;
+    let (status, answer) = send(&base, &creator, &first).await;
+    assert_eq!(status, 200, "{answer}");
+    let size = answer.split("\"bytes\":").nth(1).unwrap();
+    let size: String = size.chars().take_while(char::is_ascii_digit).collect();
+    let _ = std::fs::remove_dir_all(&scratch);
+
+    let small = limits_of(&["--uploads-bytes", &size]);
+    let (base, creator, _, dir) = gateway_with("restart", false, |u| u.with_limits(small)).await;
+    let (status, answer) = send(&base, &creator, &first).await;
+    assert_eq!(status, 200, "{answer}");
+
+    // Started again on the same folder: the count is what the folder holds, and the limit holds.
+    let (base, creator, _) = gateway_in(&dir, false, |u| {
+        assert_eq!(u.used().count, 1, "counted from the folder");
+        u.with_limits(small)
+    })
+    .await;
+    let (status, answer) = send(&base, &creator, &png_of("a second picture", 7)).await;
+    println!("after a restart: {status} {answer}");
+    assert_eq!(status, 422, "{answer}");
+    assert_eq!(field(&answer, "refused"), Some("upload.world-bytes"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_file_sent_twice_counts_once() {
+    let one = limits_of(&["--uploads-count", "1"]);
+    let (base, creator, _, dir) = gateway_with("twice", false, |u| u.with_limits(one)).await;
+    let file = png("one picture");
+    for n in 1..=2 {
+        let (status, answer) = send(&base, &creator, &file).await;
+        assert_eq!(status, 200, "send {n}: {answer}");
+    }
+    // The world's one file is counted: a second one is over.
+    let (status, answer) = send(&base, &creator, &png_of("another picture", 9)).await;
+    assert_eq!(status, 422, "{answer}");
+    assert_eq!(field(&answer, "refused"), Some("upload.world-count"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_s_part_file_is_removed_at_start_and_nothing_else_is_touched() {
+    let dir = std::env::temp_dir().join(format!("gatewayd-uploads-part-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("held")).unwrap();
+    let hash = format!("1220{}", "ab".repeat(32));
+    std::fs::write(dir.join(format!("{hash}.part")), b"half a file").unwrap();
+    std::fs::write(dir.join("held").join(format!("{hash}.part")), b"half").unwrap();
+    std::fs::write(dir.join("held").join(&hash), b"a held file").unwrap();
+    std::fs::write(dir.join("notes.txt"), b"not an upload").unwrap();
+    let up = Uploads::open(&dir, checker(), false).unwrap();
+    assert!(!dir.join(format!("{hash}.part")).exists(), "removed");
+    assert!(
+        !dir.join("held").join(format!("{hash}.part")).exists(),
+        "removed"
+    );
+    assert!(dir.join("notes.txt").is_file(), "not an upload: left alone");
+    assert_eq!(
+        up.used(),
+        WorldLimits {
+            count: 1,
+            bytes: 11
+        },
+        "only the hash-named file counts"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

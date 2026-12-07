@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { kindBounds } from './vite.config.ts';
+import { checkPhaseOne, kindBounds, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
 
 test('physical entries with roles retain their shape, state and declared slot posture; activities stay object-free', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>();
@@ -19,4 +19,22 @@ test('physical entries with roles retain their shape, state and declared slot po
   assert.ok(looks['eden:hall_lecture'].looks.shape.shapes.length);
   assert.equal(looks['eden:lecture'], undefined);
   assert.equal(JSON.parse(emitted.get('kind-state.json')!)['eden:hall_lecture'].phase[0], 28);
+});
+
+test('#6514: the first phase is the early entry and its static imports; past the ceiling the build fails naming the largest modules', () => {
+  const chunk = (fileName: string, bytes: number, imports: string[], modules: Record<string, number>) =>
+    ({ fileName, name: fileName.replace(/-.*/, ''), code: 'x'.repeat(bytes), imports, modules: Object.fromEntries(Object.entries(modules).map(([id, n]) => [id, { renderedLength: n }])) });
+  const chunks = [
+    chunk('early-a.js', 100, ['vendor-b.js', 'layer-c.js'], { '/src/early-entry.ts': 120 }),
+    chunk('vendor-b.js', 5_000, [], { '/node_modules/three/build/three.core.js': 4_000, '/node_modules/zod/index.js': 2_000 }),
+    chunk('layer-c.js', 900, ['vendor-b.js'], { '/src/WorldEntityLayer.ts': 1_500 }),
+    chunk('main-d.js', 70_000, ['vendor-b.js'], { '/src/Shell.tsx': 90_000 }),   // phase two: not counted
+  ];
+  const p = phaseOne(chunks, 'early-a.js');
+  assert.deepEqual(p.files.map((f) => f.file), ['early-a.js', 'vendor-b.js', 'layer-c.js']);
+  assert.equal(p.total, 6_000, 'the total is the sum of the first phase files raw bytes');
+  assert.deepEqual(p.modules.map((m) => m.id.split('/').pop()), ['three.core.js', 'index.js', 'WorldEntityLayer.ts', 'early-entry.ts']);
+  assert.doesNotThrow(() => checkPhaseOne(p, 6_000));
+  assert.throws(() => checkPhaseOne(p, 5_999), (e: Error) => /6000 raw bytes, over the ceiling of 5999/.test(e.message) && /three\/build\/three\.core\.js 4000 \(vendor-b\.js\); node_modules\/zod\/index\.js 2000/.test(e.message));
+  assert.ok(PHASE_ONE_CEILING % 51_200 === 0, 'the ceiling is a whole number of 50 KB');
 });

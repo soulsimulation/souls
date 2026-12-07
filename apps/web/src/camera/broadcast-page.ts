@@ -10,9 +10,10 @@
 import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
-import { NewFollow, groupsIn, type PlanFrame } from './follow-page.ts';
+import { NewFollow, groupsIn, type Entity, type PlanFrame } from './follow-page.ts';
 import { inView, Programme, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import { Moves, type MoveKind } from './broadcast-moves.ts';
+import { stories, type Story } from './broadcast-interest.ts';
 
 export type StageShot = { pose: Pose; beat: Beat; lead: string; move: MoveKind | null };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
@@ -41,6 +42,15 @@ export class BroadcastStage {
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
 
   constructor(seed: number) { this.programme = new Programme(seed); }
+
+  /** #6506: the last call's stories (null before the first). */
+  private told: Story[] | null = null;
+  /** #6506: what Souls are doing together now (broadcast-interest.ts), from the published activities `groupsIn` reads
+   *  and the drawn bodies; called at the director's rate, filming or not. No planning, no rays. */
+  stories(entities: Record<string, Entity | undefined>, tick: number, dt: number, speaking: ReadonlyMap<string, { at: number }>, now: number): Story[] {
+    const g = groupsIn(this.follow.world, entities, [], tick, dt, null);
+    return this.told = stories({ activities: g.activities ?? [], bodies: g.bodies, speaking, now, before: this.told });
+  }
 
   /** Broadcast shows something else: the planner lets go, and the next choice starts with no beat to finish. */
   leave(): void {

@@ -142,6 +142,8 @@ pub struct Gateway {
     pub view_key: std::sync::OnceLock<token::ViewKey>,
     /// The directory's mailbox (`--mailbox`), set once at start; off if unset.
     pub mailbox: std::sync::OnceLock<mailbox::Mailbox>,
+    /// The sockets' calls to that mailbox in flight, at most [`mailbox::GATEWAY_CALLS`], and the frames refused (#6585).
+    pub mailbox_calls: mailbox::Calls,
     /// The world's creator and the directory that checks sessions (`--creator`), set once at start; off if unset.
     pub exchange: std::sync::OnceLock<creator::Exchange>,
     /// The world's kind entries for its clients (`--entries`, #3760); unset, `GET /v2/entries` answers 404.
@@ -205,6 +207,8 @@ pub const RESUME_WINDOW: u64 = 600_000_000;
 pub const TIDY: std::time::Duration = std::time::Duration::from_secs(30);
 /// Every how many [`TIDY`]s the hub's gauge is logged (5 min).
 pub const GAUGE_EVERY: u64 = 10;
+/// Every how many [`TIDY`]s the mailbox's refused frames are logged, when there were any (1 min, #6585).
+pub const MAILBOX_GAUGE_EVERY: u64 = 2;
 
 #[derive(Default)]
 struct Hub {
@@ -400,6 +404,7 @@ impl Gateway {
             receipts,
             view_key: std::sync::OnceLock::new(),
             mailbox: std::sync::OnceLock::new(),
+            mailbox_calls: mailbox::Calls::default(),
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
@@ -1013,6 +1018,12 @@ pub async fn tidy(gw: Arc<Gateway>) {
     for n in 1u64.. {
         tokio::time::sleep(TIDY).await;
         gw.let_go_idle(times::stamp());
+        // #6585: once a minute, how many mailbox frames were refused over a socket's or the gateway's bounds.
+        if n % MAILBOX_GAUGE_EVERY == 0
+            && let Some(line) = gw.mailbox_calls.minute_line()
+        {
+            (gw.log)(&line);
+        }
         if n % GAUGE_EVERY == 0 {
             let let_go = gw.hub.lock().unwrap_or_else(|e| e.into_inner()).let_go;
             if let_go > given_back {

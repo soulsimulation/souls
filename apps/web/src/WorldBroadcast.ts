@@ -15,7 +15,7 @@ import { speakingNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { Tracker, tracked } from './broadcast-tracking.ts';
-import { newBroadcast } from './camera/stream-tap.ts';
+import { newBroadcast, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage } from './camera/broadcast-page.ts';
 import { retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
@@ -108,12 +108,14 @@ export function subjectFraction(pose: CameraPose, aspect: number, p: readonly nu
  *  `cut`: the record began with a cut. `souls`: the page's ids of the bodies the shot is of, its subject first (empty for
  *  a town view). `scale` is measured once, SCALE_AFTER s after the record opens (or when it closes, if sooner): `A` a
  *  town view or a camera AERIAL_ABOVE m or more over the subject, else by the subject's share of the frame height, `W`
- *  under 25%, `M` 25 to 60%, `C` above. `tier` (#6506) and `mine` (#6508) are left for the tasks that fill them. */
+ *  under 25%, `M` 25 to 60%, `C` above. `tier` and `why` (#6506) come from the choice when it has them (1: Souls
+ *  together). `mine` (#6508): the choice filmed has a Soul of the viewer's among its members (for the tests and the reel
+ *  only; nothing about the viewer leaves the page). */
 export type RundownScale = 'A' | 'W' | 'M' | 'C';
 export type RundownRecord = { t0: number; t1: number; cut: boolean; key: string; tier: number | null; why: string; souls: string[]; things: string[];
   scale: RundownScale | null; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
 /** The framing on screen: which path filmed it (a change of path is a cut), its identity, and what the record keeps. */
-export type Framing = { path: 'planner' | 'view' | 'ride' | 'track' | 'old'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string };
+export type Framing = { path: 'planner' | 'view' | 'ride' | 'track' | 'old'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string; tier?: number | null; mine?: boolean };
 export const RUNDOWN_KEEP = 400, SCALE_AFTER = 2, AERIAL_ABOVE = 25;
 /** A shot's scale from its pose and its first subject (`subject` null: a town view, or a subject not in the frame data). */
 export function shotScale(pose: CameraPose, aspect: number, subject: { p: readonly number[]; height: number } | null): RundownScale {
@@ -139,7 +141,7 @@ export class Rundown {
     }
     if (r && o) { r.t1 = now; if (r.scale === null) r.scale = scale(o.pose, r.souls[0] ?? null); }
     const cut = !o || f.cut || o.path !== f.path || f.path === 'ride' || f.path === 'old';
-    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: null, why: f.why, souls: [...f.souls], things: [], scale: null, move: f.move,
+    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: f.tier ?? null, why: f.why, souls: [...f.souls], things: [], scale: null, move: f.move, ...(f.mine ? { mine: true } : {}),
       eye0: at2(pose.position), look0: at2(pose.target), eye1: at2(pose.position), look1: at2(pose.target) });
     if (this.list.length > RUNDOWN_KEEP) this.list.shift();
     this.open = { path: f.path, id: f.id, pose, framing: f };
@@ -159,7 +161,7 @@ export class WorldBroadcast {
     // C21: under the flag the planner films Souls and scenes (its own lazy chunk); until it loads, the old path does
     if (newBroadcast()) {
       const seed = Date.now();
-      this.picker = new WorldDirector(seed, { cast: true });
+      this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
       void retryImport('Broadcast camera',()=>import('./camera/broadcast-page.ts')).then(m => { this.stage = new m.BroadcastStage(seed); }).catch(() => {});
     }
   }
@@ -170,8 +172,12 @@ export class WorldBroadcast {
   private rundown: Rundown;
   private framing: Framing | null = null;
   private readonly costKeep = costKeep();
+  /** #6506: `?director=stories` (off by default): the director's stories and its tier-1 floor. */
+  private readonly storiesFirst = storiesFirst();
   /** #5765: the bodies speaking at the last pick (the stage pushes in on a Soul who starts). */
   private speaking: ReadonlySet<string> = new Set();
+  /** #6508: the bodies of the viewer's own Souls drawn at the last pick (empty: the plain programme). */
+  private mine: ReadonlySet<string> = new Set();
   private rendered=new WorldRenderedVisibility();
   // Rendered occluders also bound indoor framing: clearance around the camera
   // and the reach of a blocked sightline (see feasibleShots' enclosed pass).
@@ -217,7 +223,9 @@ export class WorldBroadcast {
     /** V1: where the world's ride carriers are this frame (basket floor centre and yaw): Eden's balloon, a god's balloons. */
     carriers?: readonly CarrierPose[];
     /** C21: the page's chunks, for the planner's forecast of where bodies are going. */
-    chunks?: readonly ChunkLike[] };
+    chunks?: readonly ChunkLike[];
+    /** #6508: the bodies of the viewer's own Souls in this world (none: the plain programme). */
+    mine?: () => readonly string[] };
   private godViews: { key: string; tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null = null;
   /** The establishing views of this world: Eden's town, a god world's own landmarks, or none. */
   private viewsOf(hints: ReturnType<NonNullable<WorldBroadcast['hints']>> | undefined): { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null {
@@ -252,6 +260,9 @@ export class WorldBroadcast {
     const started = performance.now();
     this.staged = null; this.framing = null;
     const shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots);
+    // (`direct` sets the framing; read it back through its declared type, not the null it was cleared to above)
+    const framing = this.framing as Framing | null;
+    if (framing && this.mine.size && this.choice?.kind === 'subjects' && this.choice.members.some(id => this.mine.has(id))) this.framing = { ...framing, mine: true };
     if (!shot || !('planned' in shot)) this.stage?.leave();
     if (this.stage && shot?.pose) {
       // C21 fix round: one cut clock for every path
@@ -289,7 +300,10 @@ export class WorldBroadcast {
       const before = this.choice?.key;
       const carriers = hints?.carriers ?? [];
       if (this.stage) this.speaking = new Set(speaking.keys());
-      this.choice = this.picker.choose({ bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null });
+      // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
+      const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds) ?? [] : [];
+      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
+      this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories });
       if (this.choice?.key !== before) { this.cutAt = wallSeconds; const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); this.emptySince = null; if (this.choice?.kind === 'landmark' || before?.startsWith('landmark:')) this.director.reset('live-world'); }
     }
     const choice = this.choice;
@@ -307,7 +321,7 @@ export class WorldBroadcast {
     // (C21 fix round: while the planner films, a Soul getting on a ride is a switch to the old path, a cut: it waits
     // MIN_CUT after the last cut on screen, and the planner films the rider meanwhile)
     if (ridden && !(this.stage?.filming && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.signature = '';
-      this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', souls: [focus], move: 'drift' };
+      this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
       return { pose: this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots), shot: `${choice.label}:ride-side` }; }
     this.ride = null;
     if (this.stage) {
@@ -326,7 +340,7 @@ export class WorldBroadcast {
         }
         this.lastBeat = b;
         const q = out.pose;
-        this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}`, cut: !!q.cut, key: choice.key, why: b.why,
+        this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null,
           souls: b.kind === 'scene' || b.wide ? [out.lead, ...members.filter(id => id !== out.lead)] : [out.lead],
           move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
         return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
@@ -344,7 +358,7 @@ export class WorldBroadcast {
       // While the first move is planned (a few frames), the shot that was on screen holds; then the move cuts in.
       if (moving === 'pending' && this.shown) { this.lastTick = tick; this.signature = ''; this.framing = this.rundownHeld(); return { pose: this.shown, shot: `${choice.label}:track-planning` }; }
       if (moving && moving !== 'pending') { this.lastTick = tick; this.signature = '';
-        this.framing = { path: 'track', id: choice.key, cut: moving.cut, key: choice.key, why: choice.label, souls: [focus, ...members.filter(id => id !== focus)], move: moving.type };
+        this.framing = { path: 'track', id: choice.key, cut: moving.cut, key: choice.key, why: choice.why ?? choice.label, tier: choice.tier ?? null, souls: [focus, ...members.filter(id => id !== focus)], move: moving.type };
         return { pose: moving.pose, shot: `${choice.label}:track-${moving.type}` }; }
     } else this.tracker.reset();
     // Conversations prefer the two-shot; everything else uses the readable "clear" program.
@@ -399,7 +413,7 @@ export class WorldBroadcast {
       if (!small) this.emptySince = null;
       else if (leaveSpeck(wallSeconds - (this.emptySince ??= wallSeconds), wallSeconds - this.cutAt)) { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.emptySince = null; }
     }
-    this.framing = { path: 'old', id: choice.key, cut: false, key: choice.key, why: choice.label, souls: [focus, ...members.filter(id => id !== focus)], move: 'still' };
+    this.framing = { path: 'old', id: choice.key, cut: false, key: choice.key, why: choice.why ?? choice.label, tier: choice.tier ?? null, souls: [focus, ...members.filter(id => id !== focus)], move: 'still' };
     return result ? { ...result, shot: `${choice.label}:${result.shot ?? ''}` } : result;
   }
   /** #6505: the shot held while a tracking move is planned is the framing already open (no record of its own). */
