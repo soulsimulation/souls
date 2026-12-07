@@ -1,8 +1,8 @@
 <!doctype html>
 <!-- X2 (0.134): copied from v2/web/src/pairing/card.html, built by the old page's build (vite.config.ts `pairing`). -->
 <!-- The approval card (Engine v2 W2, #2705). Opening it changes nothing: it shows a pairing request only to the
-     signed-in owner, through a POST, and approves only through another signed-in POST after the owner confirms the
-     code matches the one on their own screen (RFC 8628 §5.4). Sign-in uses the existing provider session, or an explicit local test person on HTTP loopback only. -->
+     signed-in owner, through a POST, and approves only through another signed-in POST: the owner compares the code with
+     the one on their own screen (RFC 8628 §5.4) and approves with one click (#6304: no box to tick). Sign-in uses the existing provider session, or an explicit local test person on HTTP loopback only. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -28,8 +28,6 @@
   @media (max-width: 700px), (pointer: coarse) {
     input[type=text], button { min-height: 44px; box-sizing: border-box; }
     input[type=text] { width: 100%; max-width: 16rem; }
-    label.match { display: flex; align-items: center; gap: .6rem; min-height: 44px; }
-    label.match input { width: 20px; height: 20px; margin: 0; }
   }
 </style>
 </head>
@@ -48,13 +46,12 @@
     <dl>
       <dt>Code</dt><dd id="code"></dd>
       <dt>Device</dt><dd id="device"></dd>
-      <dt>Agent</dt><dd id="label"></dd>
+      <dt id="label-row-label">Agent</dt><dd id="label"></dd>
       <dt id="name-row-label" hidden>Name</dt><dd id="name" hidden></dd>
       <dt id="soul-label">Soul</dt><dd id="soul"></dd>
-      <dt>Asked</dt><dd id="age"></dd>
+      <dt id="age-label">Asked</dt><dd id="age"></dd>
       <dt id="connected-label">Now on</dt><dd id="connected"></dd>
     </dl>
-    <label class="match"><input type="checkbox" id="match"> The code matches the one on my screen</label><br>
     <button id="approve" disabled>Approve this device</button>
     <button id="decline" type="button" hidden>Decline</button>
     <button id="cancel" type="button" hidden>Refuse this request</button>

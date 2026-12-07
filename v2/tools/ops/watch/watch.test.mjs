@@ -1,14 +1,15 @@
 // The watcher (Engine v2 O15, #2808): node --test v2/tools/ops/watch/watch.test.mjs
 // Real look servers on temporary worlds roots, real requests, the waits between looks skipped.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { KEPT_LINES, look, report, serve } from './look.mjs';
-import { run, sink } from './watch.mjs';
+import { TEST_LINE, facts, factsMarkdown, publicNames, reportSince, run, sinceMarkdown, sink } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
@@ -433,4 +434,83 @@ test('the Discord webhook sink posts to the URL in its file and never says it; t
   const printed = [];
   assert.equal(await sink('dry', { log: (t) => printed.push(t) })('Souls alert: test'), true);
   assert.deepEqual(printed, ['dry run, would send:\nSouls alert: test']);
+});
+
+// ── #6582: the watcher as a scheduled workflow, and its read-only modes whose text is public.
+
+const WATCH = join(import.meta.dirname, 'watch.mjs');
+const cliAsync = (args, env) => promisify(execFile)(process.execPath, [WATCH, ...args], { env: { ...process.env, ...env } }).then((r) => ({ ...r, code: 0 }), (e) => ({ stdout: e.stdout, stderr: e.stderr, code: e.code }));
+
+test('#6582 a world is named by its slug only when the public list has it; an unlisted world\'s id and slug are in no text', async () => {
+  const m = machine(), t = Date.now(), hidden = W(2), listed = W(1);
+  m.set(listed, { state: 'running' }); m.set(hidden, { state: 'running' }); m.set(W(3), { state: 'stopped', frozen: true, ageMs: 600_000 });
+  m.slice({ anon: 6 * GiB, max: 24 * GiB, kills: 4 });
+  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { stream: `/s/w/${hidden}/views/x/` } } }));
+  write(m, hidden, t - 30 * MIN, ['start', 'ready', 'exit tick-stalled (exited 86)', 'start', 'ready']);
+  const body = await look(m.root, { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, now: () => t, pause: async () => m.beat() });
+  const names = publicNames(body, new Set(['eden']));
+  assert.deepEqual([...names.entries()], [[listed, 'eden'], [hidden, 'unlisted-1'], [W(3), 'unlisted-2']]);
+  assert.deepEqual([...publicNames(body, null).values()], ['world-1', 'world-2', 'world-3'], 'no list: no slug at all');
+  const f = facts(body, names);
+  assert.deepEqual(f.memory, { anon_bytes: 6 * GiB, cap_bytes: 24 * GiB, oom_kill: 4 });
+  assert.deepEqual(f.worlds.map((w) => [w.world, w.state, w.unplanned]), [['eden', 'running', null], ['unlisted-1', 'running', 1], ['unlisted-2', 'stopped', null]]);
+  const texts = [factsMarkdown('m1', f), sinceMarkdown('m1', t - 60 * MIN, reportSince(body, t - 60 * MIN, names)), JSON.stringify(f)];
+  assert.match(texts[0], /\| 6\.0 GB \| 24\.0 GB \| 25 % \| 4 \|/);
+  assert.match(texts[1], /\| unlisted-1 \| 1 \| tick-stalled \(exited 86\) x1 \| yes \|/);
+  for (const text of texts) for (const secret of [hidden, 'quiet-garden', W(3)]) assert.ok(!text.includes(secret), `${secret} in ${text}`);
+});
+
+test('#6582 restarts since a time: a planned stop is none, a crash and a kill are counted by reason; a full record is "at least"', async () => {
+  const m = machine(), t = Date.now(), since = t - 30 * MIN;
+  for (const n of [1, 2, 3, 4]) m.set(W(n), { state: 'running' });
+  write(m, W(1), since - 10 * MIN, ['start', 'ready', 'exit exit-code (exited 101)', 'start', 'ready']);           // before the time
+  write(m, W(1), since + MIN, ['stop', 'start', 'ready', 'exit exit-code (exited 101)', 'start', 'exit oom-kill (killed KILL)', 'start', 'ready']);
+  write(m, W(2), since + MIN, ['start', 'ready', 'stop', 'start', 'ready']);                                         // a planned stop
+  write(m, W(3), since + MIN, Array.from({ length: KEPT_LINES }, (_, k) => (k % 2 ? 'start' : 'exit oom-kill (killed KILL)')));
+  const body = await look(m.root, { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, now: () => t, pause: async () => m.beat() });
+  const names = publicNames(body, new Set()), rows = reportSince(body, since, names);
+  assert.deepEqual(rows.map((r) => [r.world, r.unplanned, r.reasons, r.complete]), [
+    ['unlisted-1', 2, { 'exit-code (exited 101)': 1, 'oom-kill (killed KILL)': 1 }, true],
+    ['unlisted-2', 0, {}, true],
+    ['unlisted-3', KEPT_LINES / 2, { 'oom-kill (killed KILL)': KEPT_LINES / 2 }, false],
+    ['unlisted-4', null, {}, false],
+  ]);
+  const old = structuredClone(body);
+  for (const w of old.worlds) { delete w.record_lines; delete w.record_from_ms; }
+  assert.deepEqual(reportSince(old, since, names).map((r) => r.complete), [false, false, false, false], 'a look from before #6582 cannot say');
+  assert.match(sinceMarkdown('m1', since, rows), /at least \d+ in all/);
+});
+
+test('#6582 --facts and --report-since look once and print markdown; no answer exits 2; --test sends the one line', async (t) => {
+  const m = machine(), dir = mkdtempSync(join(tmpdir(), 'o15-cli-'));
+  m.set(W(1), { state: 'running' });
+  m.slice({ anon: 2 * GiB, max: 24 * GiB });
+  const A = await instance('m1', m);
+  t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+  const inst = join(dir, 'instances.json');
+  writeFileSync(inst, JSON.stringify({ instances: [A.inst] }));
+  const f = await cliAsync(['--instances', inst, '--facts'], env);
+  assert.equal(f.code, 0, f.stderr);
+  assert.match(f.stdout, /## m1: the look's numbers[\s\S]*\| 2\.0 GB \| 24\.0 GB \| 8 % \|[\s\S]*\| world-1 \| running \|/);
+  const r = await cliAsync(['--instances', inst, '--report-since', '2026-11-30T12:00:00Z'], env);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /unplanned restarts since 2026-11-30T12:00:00\.000Z/);
+  assert.equal((await cliAsync(['--instances', inst, '--report-since', 'yesterday'], env)).code, 2);
+  assert.equal((await cliAsync(['--instances', inst, '--facts'], {})).code, 2, 'refused without the token: the look did not answer');
+  const out = join(dir, 'sent.jsonl'), sent = await cliAsync(['--test', '--sink', `file:${out}`], {});
+  assert.deepEqual([sent.code, sent.stdout.trim()], [0, '{"sent":1}']);
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).text, TEST_LINE);
+  assert.equal((await cliAsync(['--test', '--sink', 'discord-webhook'], { DISCORD_WEBHOOK_URL: '', DISCORD_WEBHOOK_FILE: '' })).code, 1, 'not delivered: red');
+});
+
+test('#6582 two runs in a row with the same check down, the state saved between them, send one message', async () => {
+  const m = machine(), dir = mkdtempSync(join(tmpdir(), 'o15-state-')), file = join(dir, 'state.json');
+  m.set(W(1), { state: 'running', frozen: true, ageMs: 30_000 });
+  const A = await instance('m1', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
+  writeFileSync(file, JSON.stringify(await run([A.inst], {}, send, io)));
+  assert.equal(sent.length, 1);
+  const second = await run([A.inst], JSON.parse(readFileSync(file, 'utf8')), send, io);   // restored, as the cache does
+  assert.deepEqual([sent.length, second.last.sent.length, Object.keys(second.checks).length], [1, 0, 1]);
+  assert.ok(!readFileSync(file, 'utf8').includes('look-token'), 'nothing secret in the state');
+  A.server.close();
 });

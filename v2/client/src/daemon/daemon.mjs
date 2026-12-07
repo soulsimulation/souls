@@ -1074,7 +1074,8 @@ function connect() {
       ws = null; signedIn = false;
       laggingAt = null;
       cutAt ??= performance.now();
-      cutWhy = behind ? 'behind' : 'not-connected';
+      // #6304: a refused token (the seat moved to another device, or was retired or revoked) says so in `status`
+      cutWhy = behind ? 'behind' : refusals > 0 ? 'token-refused' : 'not-connected';
       if (syncing) { clearTimeout(syncing.timer); for (const w of syncing.waiters) w(false); syncing = null; }
       for (const w of carried.splice(0)) w(false);
     }

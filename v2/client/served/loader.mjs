@@ -117,7 +117,14 @@ else if (args[0] === 'upgrade') {
   // The world's address is the word after `pair` that is a url: `pair --wait` (N13) names none and installs nothing.
   const site = rest[0] === 'pair' ? rest.slice(1).find((w) => /^https?:\/\//.test(w)) : undefined;
   if (site) {
-    try { await (await served()).firstInstall({ home, url: site }); } catch (e) { await refused(e); ready = false; }
+    let got = null;
+    try { got = await (await served()).firstInstall({ home, url: site }); } catch (e) { await refused(e); ready = false; }
+    // #6304: a first install of another version than this copy removes this copy's unpacked files: the home's new
+    // client, the world's, runs the command instead.
+    if (got && got.client !== VERSION && existsSync(installed)) {
+      const r = spawnSync(process.execPath, [installed, ...args], { stdio: 'inherit', env: process.env });
+      process.exit(r.status ?? 1);
+    }
   }
   if (ready) {
     // The daemon's library for this version: kept, else fetched by hash from the home's site.

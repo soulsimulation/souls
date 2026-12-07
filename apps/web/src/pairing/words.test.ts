@@ -4,13 +4,12 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { alreadyLine, answeredLine, pairWords } from './words.ts';
 
-test('a creator request asks to build the world, never to act as a Soul', () => {
-  const w = pairWords('creator');
-  assert.match(w.heading, /build your world as its creator/);
-  assert.match(w.approved, /build your world as its creator/);
-  assert.match(w.warn, /change your world/);
-  assert.ok(w.what);
-  for (const said of [w.heading, w.warn, w.term, w.what, w.approved]) assert.doesNotMatch(said, /Soul/, said);
+test('#6304 G1: a creator request says exactly Gene\'s words: godmode in the world, no warning, no extra rows', () => {
+  const w = pairWords('creator', 'Mars College 2026');
+  assert.equal(w.heading, 'An agent is asking for godmode in Mars College 2026');
+  assert.equal(w.approved, 'Approved. The agent now has godmode in your world.');
+  assert.deepEqual([w.warn, w.term, w.what], ['', '', null]);
+  assert.equal(pairWords('creator').heading, 'An agent is asking for godmode in your world');
 });
 
 test('a Soul request keeps the Soul words the page starts with', () => {

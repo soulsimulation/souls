@@ -2,7 +2,8 @@
 //!
 //! - `POST /v1/pair/request` `{secret_hash, device, label, soul | new: true, world, scope: "soul", force?, name?}`, or
 //!   a creator's `{secret_hash, device, label, creator | soul, world, scope: "creator", force?}` (G7) →
-//!   `{code, link, interval}`. No sign-in: the daemon asks. A Soul of today's client (R18) is asked for as
+//!   `{code, link, interval, replaced}`. No sign-in: the daemon asks. With `replaces: <old secret>` (#6304 A3), that
+//!   same home's earlier request, if still pending, is refused `superseded` and its code is `replaced` (else null). A Soul of today's client (R18) is asked for as
 //!   `{…, former: "s_…", world, scope: "soul"}` in place of `soul` or `new`: the owner's approval pairs the Soul X11
 //!   brought over for that former id at that world (`imported_souls_v1`), only for the account that owns it, and
 //!   refuses any other `unknown-soul`.
@@ -13,7 +14,8 @@
 //!   the world page the owner has open shows the card (first day, 25 Nov). A creator's request is listed, its grant as
 //!   `soul`, only to the account holding that grant (#5006).
 //! - `GET /pair` → the approval card. It shows and changes nothing until the signed-in owner acts in it.
-//! - `POST /v1/pair/show` and `POST /v1/pair/approve` `{code, confirm: true}`, signed in: W1's session token as
+//! - `POST /v1/pair/show` (the card: its device, label, soul, scope, world, name, …) and `POST /v1/pair/approve`
+//!   `{code, confirm: true}`, signed in: W1's session token as
 //!   `Authorization: Bearer`, or on a test world W1's test person as `test_person`. An approval records the Soul, and
 //!   its own body for the page to follow, under the approving account (V13c), for the session exchange. A code answered
 //!   in the last day (#5914) shows 410 `{refused: "already-approved" | "already-declined" | "already-refused",
@@ -184,13 +186,17 @@ pub fn route(
                     // Refused by its own name: an unplaced world is the caller's (400), the store's is ours (500).
                     Err(e) => refuse(if e == "store" { 500 } else { 400 }, e),
                     Ok(()) => {
+                        // #6304 A3: the request this home waited on before for this world (proved by its secret) is
+                        // superseded: its card says "Replaced", never a silent overwrite
+                        let replaced = text(&b, "replaces")
+                            .and_then(|old| p.supersede(&old, now()).ok().flatten());
                         if let Some(ip) = from {
                             p.ask_from(&a.code, ip, now());
                         }
                         json(
                             200,
                             json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
-                               "interval": a.interval}),
+                               "interval": a.interval, "replaced": replaced}),
                             "asked",
                         )
                     }
@@ -274,7 +280,7 @@ pub fn route(
                         200,
                         json!({"device": c.device, "label": c.label, "soul": c.soul, "code": c.code,
                                "age": c.age, "scope": c.scope, "force": c.force, "connected": c.connected,
-                               "former": c.former, "name": c.name}),
+                               "former": c.former, "name": c.name, "world": c.world}),
                         note,
                     ),
                     // #5914: an answered code's tombstone, for a day: how it was answered, never `unknown-code`

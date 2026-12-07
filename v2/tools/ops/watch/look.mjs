@@ -106,8 +106,8 @@ export function unplanned(events) {
   });
 }
 
-/** From the restart record: starts within STARTS_WINDOW_MS of `now`, the last `exit oom-kill`'s time, and every
- *  unplanned start it holds (null with no record). */
+/** From the restart record: starts within STARTS_WINDOW_MS of `now`, the last `exit oom-kill`'s time, every
+ *  unplanned start it holds (null with no record), and the record's first line's time and its line count. */
 export function restarts(root, world, now) {
   const events = record(root, world);
   const oom = events?.findLast((e) => e.what === 'exit' && e.how.split(' ')[0] === 'oom-kill');
@@ -115,6 +115,8 @@ export function restarts(root, world, now) {
     starts_15m: (events ?? []).filter((e) => e.what === 'start' && now - e.at < STARTS_WINDOW_MS).length,
     last_oom_ms: oom?.at ?? null,
     unplanned: events && unplanned(events),
+    record_from_ms: events?.[0]?.at ?? null,   // the record's first line and its length: a full record that begins
+    record_lines: events?.length ?? null,      // after a time asked about may have dropped lines from after it (#6582)
   };
 }
 

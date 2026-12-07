@@ -27,13 +27,35 @@ fix.**
   WATCH_TOKEN=... node v2/tools/ops/watch/look.mjs --root /var/lib/souls/worlds --port 8091
   ```
 
-- **The watcher, off the machine:** `v2/tools/ops/watch/watch.mjs`, run each minute by any scheduler on another
-  machine (a timer, cron, a hosted function), or kept running with `--every 60`. A watcher on the machine would die
-  with it. GitHub's scheduled workflows run every 5 minutes at best, late under load: not a home for it.
+- **The watcher, off the machine:** `v2/tools/ops/watch/watch.mjs`, run every five minutes by this repository's
+  scheduled workflow, [`.github/workflows/watch.yml`](../../../.github/workflows/watch.yml), on a GitHub-hosted
+  runner. A watcher on the machine would die with it, and this one needs no machine at all. It asks the one instance,
+  `m1` (`v2/tools/ops/watch/instances.production.json`), and keeps its state between runs in the Actions cache
+  (`watch-state-<run id>`: world ids, check names and counters, nothing secret). With no state (the first run, or an
+  evicted cache) it does what a first run does: it tells what is in trouble now and only learns the counters.
+
+  **How late a message can be:** GitHub starts scheduled runs late when it is busy, often by 5 to 15 minutes, so
+  trouble that lasts is told within about 20 minutes, not two. A late message beats none. A small machine of our own
+  can take the job over later with the same command (`--every 60` keeps it running).
 
   ```text
-  node v2/tools/ops/watch/watch.mjs --instances instances.json --state watch-state.json --sink discord-dm
+  node v2/tools/ops/watch/watch.mjs --instances v2/tools/ops/watch/instances.production.json --state state.json --sink discord-webhook
   ```
+
+  It needs two repository secrets, set once by the owner: `WATCH_TOKEN` (the look's token) and
+  `WATCH_DISCORD_WEBHOOK` (the channel's webhook). With either missing a run prints `watcher: not configured` and
+  ends green. Its log and summary are public: a scheduled run prints counts only (`{"at":…,"looks":3,"down":0,"sent":0}`:
+  looks answered, checks down, messages sent), never a message, the token or the webhook.
+
+  - See its runs: `gh run list --workflow watch.yml`; one run's log: `gh run view <id> --log`.
+  - Send the test message: `gh workflow run watch.yml --ref main -f mode=test` (the channel gets `Souls watcher:
+    test message from the scheduled workflow`; the run is red when it is not delivered).
+  - Read production without a shell there: `-f mode=facts` (the slice's memory and cap, one row per world) or
+    `-f mode=restarts -f since=2026-12-01T00:00:00Z` (each world's unplanned restarts since then, by reason), then
+    `gh run view <id>`; the table is in the job summary. Both send nothing and change nothing. A world is named by its
+    slug only when the public world list has it; any other is `unlisted-<n>`.
+  - If the front door answers the runner 403 or a challenge page, the first message is `instance m1: HTTP 403`: the
+    owner allows automated readers on `/ops/watch`; nothing in the workflow works around it.
 
   `instances.json` is `{"instances": [{"name": "<short name>", "url": "https://<machine>/ops/watch", "token_env":
   "<VAR>"}]}`; the token lives in that environment variable, never in the file.
@@ -130,7 +152,7 @@ test world's look server for two minutes and see the message arrive, then its re
 
 Run as the release owner, from the operator's machine, once the release carrying #5490 is on the production host
 (`/srv/sim-worlds/production` holds `v2/tools/ops/watch/`). `PROD` and `WATCHER` are the ssh targets of the production
-host and of the watcher's machine (Saturn: always on, not the production host); set them in your shell first. Nothing
+host and of a watcher's machine, when one is used instead of the workflow; set them in your shell first. Nothing
 here restarts a world.
 
 1. The look on production: a token, its files in `/usr/local/lib/souls/watch` (`install.sh watch`: the souls user
@@ -146,17 +168,17 @@ here restarts a world.
    bash $P/install.sh watch /usr/local/lib/souls/watch
    install -m 644 $P/units/souls-watch-look.service /etc/systemd/system/souls-watch-look.service
    systemctl daemon-reload; systemctl enable --now souls-watch-look; sleep 2; . /etc/souls/watch.env
-   curl -s -o /dev/null -w "look %{http_code}" -H "Authorization: Bearer $WATCH_TOKEN" http://127.0.0.1:8091/ops/watch; echo'
+   ss -ltn "sport = :8091" | grep -q LISTEN && echo "look listening on 8091"'
    ```
 
-2. The route, `/ops/watch` to that look, added to the live front door before its last `handle {` (the same lines as
-   `v2/tools/ops/proxy/soul-game-moved.caddy`): once only, the file kept as `/etc/caddy/soul-game.caddy.before-watch`,
+2. The route, `/ops/watch` to that look, added to the live front door before its last `handle {` (the lines are
+   taken from `v2/tools/ops/proxy/soul-game-moved.caddy`): once only, the file kept as `/etc/caddy/soul-game.caddy.before-watch`,
    and put back if Caddy refuses it.
 
    ```bash
    ssh "$PROD" 'F=/etc/caddy/sites/soul-game.caddy; set -e
    grep -q "handle /ops/watch" "$F" || { cp -a "$F" /etc/caddy/soul-game.caddy.before-watch
-     node -e '\''const fs=require("fs"),f=process.argv[1],s=fs.readFileSync(f,"utf8"),a="\n  handle {\n";if(s.split(a).length!==2)throw Error("expected one catch-all handle");fs.writeFileSync(f,s.replace(a,"\n  handle /ops/watch {\n    header X-Robots-Tag \"noindex, nofollow\"\n    reverse_proxy localhost:8091\n  }"+a))'\'' "$F"; }
+     node -e '\''const fs=require("fs"),[f,src]=process.argv.slice(1),s=fs.readFileSync(f,"utf8"),a="\n  handle {\n",b=fs.readFileSync(src,"utf8").match(/\n  handle \/ops\/watch \{\n[^}]*\}/);if(!b||s.split(a).length!==2)throw Error("expected one catch-all handle, and the watch block in "+src);fs.writeFileSync(f,s.replace(a,b[0]+a))'\'' "$F" /srv/sim-worlds/production/v2/tools/ops/proxy/soul-game-moved.caddy; }
    if caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then systemctl reload caddy; else cp -a /etc/caddy/soul-game.caddy.before-watch "$F"; echo "refused: file put back"; exit 1; fi
    . /etc/souls/watch.env; curl -s -o /dev/null -w "soul.game/ops/watch %{http_code}" -H "Authorization: Bearer $WATCH_TOKEN" https://soul.game/ops/watch; echo
    curl -s -o /dev/null -w "without the token %{http_code}" https://soul.game/ops/watch; echo'
@@ -164,7 +186,8 @@ here restarts a world.
 
    Expected: `200`, then `401`.
 
-3. The watcher on `$WATCHER`, each minute: a checkout of this repository, the look's token copied across without
+3. The watcher. Its home is the scheduled workflow (above): add the two repository secrets, then send the test
+   message. Only when a machine of our own takes the job over, on `$WATCHER`, each minute: a checkout of this repository, the look's token copied across without
    being printed, and the Discord channel's webhook in `~/.config/notify/webhooks/souls.url` (one line, mode 600,
    put there by the owner). The watcher asks over IPv4 first: the watcher's machine had no working IPv6 route on 29 Nov,
    and a look tried over it timed out (a false `unreachable`). Node 20 or later.
@@ -180,7 +203,7 @@ here restarts a world.
    ssh "$WATCHER" '(crontab -l 2>/dev/null | grep -v souls-watch; echo "17 * * * * cd \$HOME/.souls-watch && git pull -q --ff-only"; echo "* * * * * cd \$HOME/.souls-watch && set -a; . \$HOME/.config/souls-watch/env; set +a; DISCORD_WEBHOOK_FILE=\$HOME/.config/notify/webhooks/souls.url node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances \$HOME/.config/souls-watch/instances.json --state \$HOME/.config/souls-watch/state.json --sink discord-webhook >> \$HOME/.config/souls-watch/watch.log 2>&1") | crontab -'
    ```
 
-   The dry run prints one line (`{"at":...,"down":[],"sent":0}` on a healthy machine) and no message.
+   The dry run prints one line (`{"at":...,"looks":3,"down":0,"sent":0}` on a healthy machine) and no message.
 
 4. One real message: a run with the memory threshold lowered below what the machine holds now, on its own state
    file, so it says `memory` and then, put back at 85 %, its recovery; both arrive in the channel.

@@ -26,7 +26,9 @@ not accept the source guard's fixture bypass marker. Besides the source guard's 
   directories such as `/tmp/<agent>-<uid>/`, other users' `~name/` and workspace folders under `~/` or `$HOME/`.
 
 Generic dotfiles (`~/.cache/…`, `$HOME/.config/…`), bare `~/` and documented placeholders (`~/<project>`,
-`ssh user@host`, `deploy@<host>`) stay allowed. Machine names, nicknames and usernames that no pattern can know go
+`ssh user@host`, `deploy@<host>`) stay allowed. So does `~/souls/` (lower case, exactly), the product's own Souls folder: it is the same documented
+folder on every machine, so it names no device and the licensed command `node ~/souls/soul.mjs <command>` can be
+written as the exact text a person approves. Machine names, nicknames and usernames that no pattern can know go
 in an optional private denylist, one term per line (`#` comments): `$PUBLICATION_DENYLIST` or the ignored
 `.local/publication-denylist.txt`. Never commit it.
 

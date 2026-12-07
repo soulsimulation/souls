@@ -8,9 +8,12 @@
 //!   A creator's request (G7, #2796) has `scope` `creator` and names a world's creator grant,
 //!   `creator-<scope hex>-<counter>`, which the account must hold (registered with the world); a creator is never
 //!   made by a pairing. Approval, the connected device and the token are as for a Soul.
-//! - A Soul connected to a device is refused, naming the device, unless the request is forced; a forced pairing
-//!   replaces the old device's token. An unconnected Soul moves freely. No browser click takes a Soul: the owner
-//!   only approves what an agent asked for, and only for a Soul the owner holds.
+//! - #6304 G2: the owner's approval moves a Soul (or a creator's seat) to the device that asked, whether another
+//!   device holds it or not: the old device's token is replaced, and its next intent is refused. A request's `force`
+//!   is kept but no longer matters. No browser click takes a Soul: the owner only approves what an agent asked for,
+//!   and only for a Soul the owner holds; another account's approval is refused `not-yours`.
+//! - #6304 A3: a new request may name the secret of the request its home waited on before (`replaces`); that one,
+//!   if still pending, is refused `superseded`.
 //! - Requests never expire (#2258); the card shows a request's age instead. The owner may decline one instead of
 //!   approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at its next poll.
 //! - An answered request's code is a tombstone for [`TOMBSTONE`] seconds after its answer (#5914): the card shows it
@@ -154,6 +157,8 @@ pub struct Card {
     pub former: Option<String>,
     /// The name a new Soul's request asks for (`souls.mjs pair --name`), if it asked for one.
     pub name: Option<String>,
+    /// The world the request was asked for (its key), if it named one (#6304 G1: the card names the world).
+    pub world: Option<String>,
 }
 
 type OwnerReader = std::sync::Arc<
@@ -556,6 +561,40 @@ impl Pairing {
         }
     }
 
+    /// #6304 A3: a newer request from the same home supersedes the one it was waiting on. The daemon proves it is the
+    /// same home by the old request's secret (`replaces`); that request, if still pending, is refused `superseded`, its
+    /// card says so, and the world page's list drops it. Never a silent overwrite: a code nobody replaced stands.
+    pub fn supersede(&self, old_secret: &str, now: u64) -> Result<Option<String>, &'static str> {
+        if old_secret.len() != 64 || from_hex(old_secret).is_err() {
+            return Ok(None);
+        }
+        let hash = to_hex(&sha256(old_secret.as_bytes()));
+        let code: Option<String> = {
+            let db = self.db.lock().expect("the store");
+            let code: Option<String> = db
+                .query_row(
+                    "SELECT code FROM pair_requests_v1 WHERE secret_hash = ?1 AND state = 'pending'",
+                    params![hash],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|_| "store")?;
+            if let Some(c) = &code {
+                db.execute(
+                    "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded' WHERE code = ?1 AND state = 'pending'",
+                    params![c],
+                )
+                .and_then(|n| if n > 0 { Self::note_answered(&db, c, now) } else { Ok(n) })
+                .map_err(|_| "store")?;
+            }
+            code
+        };
+        if let Some(c) = &code {
+            self.askers.lock().expect("askers").remove(c);
+        }
+        Ok(code)
+    }
+
     fn soul_of(&self, grant: &str) -> Result<Option<(String, Option<String>)>, &'static str> {
         self.db
             .lock()
@@ -579,6 +618,7 @@ impl Pairing {
         };
         let former = self.former_of(&code)?.map(|(_, f)| f);
         let name = self.name_of(&code)?;
+        let world = Self::request_world(&self.db.lock().expect("the store"), &code)?;
         Ok(Card {
             device,
             label,
@@ -590,11 +630,12 @@ impl Pairing {
             connected,
             former,
             name,
+            world,
         })
     }
 
     /// The signed-in `account` approves the request with `code`. A refusal is final for the request, and its daemon
-    /// learns it at its next poll: `soul-connected` names the device.
+    /// learns it at its next poll.
     pub fn approve(
         &self,
         account: &str,
@@ -641,8 +682,7 @@ impl Pairing {
         {
             return Err((a.already(), None));
         }
-        let (code, _, soul, _, force, _, _) =
-            self.guess(account, code, now).map_err(|e| (e, None))?;
+        let (code, _, soul, _, _, _, _) = self.guess(account, code, now).map_err(|e| (e, None))?;
         if let Some(g) = soul.as_deref().filter(|g| is_creator_grant(g) && holds(g)) {
             self.register(g, account).map_err(|_| ("store", None))?;
         }
@@ -705,7 +745,8 @@ impl Pairing {
                     return refuse("soul-retired", None);
                 }
                 Some((owner, _)) if owner != account => return refuse("not-yours", None),
-                Some((_, Some(device))) if !force => return refuse("soul-connected", Some(device)),
+                // #6304 G2: the owner's approval is the consent to move it: a seat another device holds moves to
+                // this one at the token's delivery, and the old device's token ends (forced or not)
                 Some(_) => g,
             },
             None => {
@@ -779,7 +820,8 @@ impl Pairing {
             )
             .optional()
             .unwrap_or(None);
-        let Some((state, device, grant, refusal, refusal_device, force)) = row else {
+        // `force` is kept with the request but no longer matters at delivery (#6304 G2)
+        let Some((state, device, grant, refusal, refusal_device, _force)) = row else {
             return refused("unknown-request");
         };
         {
@@ -824,23 +866,11 @@ impl Pairing {
                 }
                 let token = format!("{grant}.{}", to_hex(&random::<32>()));
                 let token_hash = to_hex(&sha256(token.as_bytes()));
-                let stored = (|| -> Result<Result<(), String>, rusqlite::Error> {
+                let stored = (|| -> Result<(), rusqlite::Error> {
                     let tx = db.transaction()?;
-                    // An approval made while the Soul was free does not take it from a device that connected since,
-                    // unless the request was forced.
-                    let now_on: Option<String> = match &authority {
-                        Some(authority) => tx.query_row("SELECT device FROM paired_world_tokens_v1 WHERE grant_text=?1 AND world=?2", params![grant, authority.world], |r| r.get(0)).optional()?,
-                        None => tx.query_row("SELECT device FROM paired_souls_v1 WHERE grant_text=?1 AND token_hash IS NOT NULL", params![grant], |r| r.get(0)).optional()?.flatten(),
-                    };
-                    if let Some(other) = now_on.filter(|d| !force && *d != device) {
-                        tx.execute(
-                            "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'soul-connected',
-                               refusal_device = ?2 WHERE secret_hash = ?1 AND state = 'approved'",
-                            params![to_hex(&hash), other],
-                        )?;
-                        tx.commit()?;
-                        return Ok(Err(other));
-                    }
+                    // #6304 G2: the owner approved this device, so its token replaces whichever device held the seat
+                    // (connected since the approval or before): the old token's hash leaves the store and the
+                    // gateway's tokens file, and the old device's next intent is refused.
                     tx.execute(
                         "UPDATE paired_souls_v1 SET device = ?2, token_hash = ?3 WHERE grant_text = ?1",
                         params![grant, device, token_hash],
@@ -874,8 +904,17 @@ impl Pairing {
                     {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
+                    // #6304 G2: an approval of the same grant given before this one and not yet collected is
+                    // superseded, so a device that comes back days later never takes the seat from a newer one.
+                    tx.execute(
+                        "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded'
+                          WHERE grant_text = ?1 AND state = 'approved' AND code <> ?2
+                            AND COALESCE((SELECT at FROM pair_answered_v1 a WHERE a.code = pair_requests_v1.code), 0)
+                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
+                        params![grant, code, now as i64],
+                    )?;
                     tx.commit()?;
-                    Ok(Ok(()))
+                    Ok(())
                 })();
                 if let Some(authority) = authority.as_ref().filter(|a| !a.fresh) {
                     self.owe(Some(&authority.world));
@@ -889,8 +928,7 @@ impl Pairing {
                     }
                     Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
                     Err(_) => return refused("store"),
-                    Ok(Err(other)) => return Poll::Refused("soul-connected".into(), Some(other)),
-                    Ok(Ok(())) => {}
+                    Ok(()) => {}
                 }
                 Poll::Token { token, grant }
             }

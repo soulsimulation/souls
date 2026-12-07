@@ -9,7 +9,7 @@ additive `eden-edge/1.1` boot surfaces (`apps/server/src/edge/`).
 
 Binding (Gene; first-run tracker [#6387](https://github.com/soulsimulation/souls/issues/6387), task #6415). A person has one Souls folder on a machine. It holds the
 one client and the one home, and every command has one shape:
-`node ~/souls/soul.mjs <command>`. <!-- scrub-guard: allow (the decided folder, not a device path) -->
+`node ~/souls/soul.mjs <command>`.
 A hidden `~/.souls` and a folder per Soul are rejected. This page describes the earlier client line (`eden.mjs`):
 where "The Souls home" below speaks of `~/.souls/` and `--global`, that is the earlier line only. The design is in
 [Soul context](../design/soul-context.md).

@@ -4971,11 +4971,56 @@ impl Clock {
 
     /// E14b: the links [`acts::Acts::untie`] ends, one world entry at each link's node, in this tick.
     fn untie(&mut self, now: Micros) {
-        let ends = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
+        let acts::Untied {
+            links: ends,
+            leaves,
+        } = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
         if ends.is_empty() {
             return;
         }
         let tree = self.replica.tree();
+        // #6608: a thing whose last holder has gone is left as its own leave leaves it (a played thing falls silent):
+        // its fields set in the same tick, once none of the tie's links is left at it after these.
+        let gone: BTreeSet<Id> = ends.iter().map(|(_, l)| *l).collect();
+        let left: Vec<Effect> = leaves
+            .into_iter()
+            .filter(|q| {
+                !tree.links_at(q.node).iter().any(|e| {
+                    !gone.contains(&e.link) && q.links.iter().any(|t| t == tree.ty(e).as_str())
+                })
+            })
+            .filter_map(|q| {
+                // In the thing's own audience, as its own leave writes it (a set in another is refused).
+                let audience = tree.handle(q.node).and_then(|h| tree.node(h))?.audience();
+                Some((q, audience))
+            })
+            .map(|(q, audience)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node: q.node,
+                },
+                body: Body::Changes(
+                    q.sets
+                        .into_iter()
+                        .map(|(field, to)| ChangeRec {
+                            change: Change::Set {
+                                node: q.node,
+                                field,
+                                to,
+                                by: None,
+                            },
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect();
         let effects = ends
             .into_iter()
             .filter_map(|(node, link)| {
@@ -4999,6 +5044,10 @@ impl Clock {
             })
             .collect();
         self.write_own(effects, "links left with their place");
+        // Their own part, after the unlinks: a set refused never keeps a link alive.
+        if !left.is_empty() {
+            self.write_own(left, "things left as their own leave leaves them");
+        }
     }
 
     /// After step 4 (F10b, #3476): each thing the tick's acts made loose gets its end, each made kept loses it.
@@ -8406,7 +8455,10 @@ fn edit_checker(
                                 let souls = buildsafe::souls(&copy, &kinds);
                                 let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
                                 let t = town.on(&copy, ground, false);
-                                crate::setdown::check(&a, &copy, t, rules, mint, &bodies, souls)
+                                let classes = &snapshot.classes;
+                                crate::setdown::check(
+                                    &a, &copy, t, rules, mint, &bodies, classes, souls,
+                                )
                             }
                             None => Err(Refusal {
                                 name: "setdown-off",
@@ -9673,14 +9725,75 @@ mod tests {
         let _ = std::fs::remove_file(&roots);
     }
 
+    /// World time the hand clock starts at ([`by_hand`]).
+    const HAND0: Micros = 1_800_000_000_000_000;
+
+    /// A clock the test moves (#6602): world time stands where the test last set it, so a deadline is reached when
+    /// the test says, however slowly the runner goes. The world runs free on it, as on the machine's clock.
+    fn by_hand() -> (Arc<Mutex<Micros>>, Box<dyn Pace + Send>) {
+        let clock = Arc::new(Mutex::new(HAND0));
+        (Arc::clone(&clock), Box::new(Stepped(Arc::clone(&clock))))
+    }
+
+    /// Sets the hand clock to `t` and returns once the world has run every tick due by it. A free-running loop runs at
+    /// most one tick, then takes one event, so two reports in a row that name the same tick mean none was left due.
+    /// An intent sent before a call that leaves the clock where it stood is in hand by its return, and is taken at
+    /// the next tick the clock reaches; one sent just before the clock moves may be taken a tick later.
+    fn run_until(w: &World, clock: &Mutex<Micros>, t: Micros) {
+        *clock.lock().unwrap() = t;
+        let report = || {
+            let (done, ran) = channel();
+            w.events.send(Event::RunTo { tick: 0, done }).unwrap();
+            ran.recv_timeout(Duration::from_secs(30))
+                .expect("a report")
+                .tick
+        };
+        let mut last = report();
+        loop {
+            let tick = report();
+            if tick == last {
+                return;
+            }
+            last = tick;
+        }
+    }
+
+    /// Whether `rx` is still without an answer. Only ever a pass on a slow runner, never a false failure: the clock
+    /// stands short of the deadline, so an answer here is the world's own.
+    fn still_open(rx: &Receiver<Vec<u8>>) -> bool {
+        rx.recv_timeout(Duration::from_millis(100)).is_err()
+    }
+
+    /// An act no checker answers ends `act.timed-out` at its deadline, by world time (#6602: on a clock the test
+    /// moves, so a loaded runner's late ticks neither hurry nor miss it).
     #[test]
     fn an_act_no_checker_answers_ends_timed_out_at_its_deadline() {
-        let (w, pairs) = world(Held::new(Vec::new()), 0, 100_000);
-        let started = Instant::now();
-        let rx = send(&w, &toggle(pairs[3].0, pairs[3].1, 1, now() + 60_000_000));
-        assert_eq!(reason(&answer(&rx)), "act.timed-out");
-        assert!(started.elapsed() >= Duration::from_millis(100));
-        w.stop();
+        const DEADLINE: Micros = 100_000;
+        let (clock, pace) = by_hand();
+        let w = toggles::World::build(1, 4, 0);
+        let pairs = w.pairs.clone();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.tick = Duration::from_millis(10);
+        cfg.checkers = 0;
+        cfg.deadline = DEADLINE;
+        cfg.clock = Some(pace);
+        let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
+        // The start's tick runs first, then the act is taken at the next: after HAND0, by HAND0 + 10 ms.
+        run_until(&world, &clock, HAND0);
+        let rx = send(
+            &world,
+            &toggle(pairs[3].0, pairs[3].1, 1, HAND0 + 60_000_000),
+        );
+        // The clock unmoved: the act is in hand before the next tick can run.
+        run_until(&world, &clock, HAND0);
+        run_until(&world, &clock, HAND0 + 10_000);
+        // Its deadline is after HAND0 + 100 ms: still open there.
+        run_until(&world, &clock, HAND0 + DEADLINE);
+        assert!(still_open(&rx), "open until its deadline");
+        // And by HAND0 + 110 ms: ended at that tick.
+        run_until(&world, &clock, HAND0 + DEADLINE + 10_000);
+        assert_eq!(reason(&answer(&rx)), TIMED_OUT);
+        world.stop();
     }
 
     /// The creators whose worlds' edit checkers hold each job before checking it (#6285): an edit whose check cannot
@@ -9698,27 +9811,13 @@ mod tests {
     /// back): a creator's edit is answered `act.timed-out` by 8 s of world time, 2 s inside the 10 s its client waits
     /// (`EDIT_WITHIN`), so the refusal reaches it. At the act's own 10 s the client had stopped listening and the edit
     /// was lost with no reason. An ordinary act (no checker answers it) and a bulk edit (over `INTENT_MOST`, waited
-    /// 120 s) stay open past 8 s, to their 10 s. The world's clock runs 20 times real time.
+    /// 120 s) stay open past 8 s, to their 10 s. The world runs on a clock the test moves (#6602), so a loaded runner's
+    /// late ticks never carry the edit past 10 s.
     #[test]
     fn an_edit_whose_check_is_late_is_answered_while_its_creator_still_waits() {
         use replica::edit::wire::{VERB, parameters};
         use replica::edit::{Op, Ref, Spot};
-        const FAST: i64 = 20;
-        const W0: Micros = 1_800_000_000_000_000;
-        struct Fast(Instant);
-        impl Pace for Fast {
-            fn now(&mut self) -> Micros {
-                W0 + self.0.elapsed().as_micros() as Micros * FAST
-            }
-            fn sleep_until(&mut self, t: Micros) {
-                let wait = (t - self.now()) / FAST;
-                if wait > 0 {
-                    std::thread::sleep(Duration::from_micros(wait as u64));
-                }
-            }
-        }
-        let t0 = Instant::now();
-        let world_now = || W0 + t0.elapsed().as_micros() as Micros * FAST;
+        let (clock, pace) = by_hand();
         let w = toggles::World::build(1, 4, 0);
         let (body, thing) = w.pairs[0];
         let tree = w.replica.tree();
@@ -9750,9 +9849,8 @@ mod tests {
         assert_eq!(cfg.deadline, 10_000_000, "the served act deadline");
         cfg.checkers = 0;
         cfg.measures = false;
-        cfg.clock = Some(Box::new(Fast(t0)));
+        cfg.clock = Some(pace);
         cfg.edits = Some(edit::World { creator, kinds });
-        let tick = cfg.tick.as_micros() as Micros;
         let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
         let edit = |sequence: u64, words: usize| {
             let mut fields = BTreeMap::new();
@@ -9795,32 +9893,34 @@ mod tests {
         let (small, bulk) = (edit(1, 0), edit(2, 6_000));
         assert!(encode(&small.to_value()).unwrap().len() as u64 <= INTENT_MOST);
         assert!(encode(&bulk.to_value()).unwrap().len() as u64 > INTENT_MOST);
-        // A deadline counts from the start of the tick that admits the intent; a tick running late stamps that start
-        // before this test read `sent`, so the lower bounds allow one tick.
-        let sent = world_now();
+        // The start's tick runs first, then all three are taken at the next: after HAND0, by HAND0 + its tick.
+        let tick = Config::new(LINEAGE, 1).tick.as_micros() as Micros;
+        run_until(&world, &clock, HAND0);
         let small = send(&world, &small);
         let bulk = send(&world, &bulk);
         let act = send(&world, &toggle(body, thing, 1, i64::MAX));
-        // The edit: `act.timed-out` from 8 s (its deadline) and before 10 s, while the other two are still open.
-        let a = answer(&small);
-        let at = world_now() - sent;
-        assert_eq!(reason(&a), TIMED_OUT, "the late edit is refused by name");
-        assert!(
-            at + tick >= EDIT_ANSWERED_WITHIN,
-            "not before its 8 s: {at} µs"
+        // The clock unmoved: all three are in hand before the next tick can run.
+        run_until(&world, &clock, HAND0);
+        run_until(&world, &clock, HAND0 + tick);
+        // The edit: open to 8 s (its deadline), `act.timed-out` from then and before 10 s, while the other two are
+        // still open.
+        run_until(&world, &clock, HAND0 + EDIT_ANSWERED_WITHIN);
+        assert!(still_open(&small), "the edit is open to its 8 s");
+        run_until(&world, &clock, HAND0 + EDIT_ANSWERED_WITHIN + tick);
+        assert_eq!(
+            reason(&answer(&small)),
+            TIMED_OUT,
+            "the late edit is refused by name, inside the client's 10 s wait"
         );
-        assert!(at < 10_000_000, "inside the client's 10 s wait: {at} µs");
-        assert!(bulk.try_recv().is_err(), "the bulk edit is still open");
-        assert!(act.try_recv().is_err(), "the act is still open");
+        assert!(still_open(&bulk), "the bulk edit is still open");
+        assert!(still_open(&act), "the act is still open");
         // The bulk edit and the act: at their 10 s.
+        run_until(&world, &clock, HAND0 + 10_000_000);
+        assert!(still_open(&bulk), "the bulk edit stays open to its 10 s");
+        assert!(still_open(&act), "the act stays open to its 10 s");
+        run_until(&world, &clock, HAND0 + 10_000_000 + tick);
         for (what, rx) in [("bulk edit", &bulk), ("act", &act)] {
-            let a = answer(rx);
-            let at = world_now() - sent;
-            assert_eq!(reason(&a), TIMED_OUT, "{what}");
-            assert!(
-                at + tick >= 10_000_000,
-                "the {what} stays open to its 10 s: {at} µs"
-            );
+            assert_eq!(reason(&answer(rx)), TIMED_OUT, "{what}");
         }
         drop(release);
         world.stop();

@@ -11,6 +11,7 @@ import { session as pageSession, useSession } from '../auth-session.ts';
 import { v2Stream } from './use-v2-souls.ts';
 import { BASE } from '../base-path.ts';
 import { worldKeyFrom } from '../snapshot-prefetch.ts';
+import { local as localStore } from '../browser-storage.ts';
 
 /** One message, as the v2 page's box keeps it (v2/web/src/owner/box.ts `Message`). */
 export type BoxMessage = {
@@ -451,13 +452,13 @@ function readKept(world: string, store: Pick<Storage, 'getItem'> | undefined): K
   } catch { return null; }
 }
 const ID_SHAPE = /^[A-Za-z0-9_-]{1,100}$/;
-export function keptAccountSouls(world: string | null, s: Who, store: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): readonly V2AccountSoul[] {
+export function keptAccountSouls(world: string | null, s: Who, store: Pick<Storage, 'getItem'> | undefined = localStore() ?? undefined): readonly V2AccountSoul[] {
   const kept = world ? readKept(world, store) : null;
   if (!kept) return [];
   if (!s.ready) return kept.souls;
   return s.authed && identityOf(s) === kept.identity ? kept.souls : [];
 }
-export function keepAccountSouls(world: string, s: Who, souls: readonly V2AccountSoul[], store: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage) {
+export function keepAccountSouls(world: string, s: Who, souls: readonly V2AccountSoul[], store: Pick<Storage, 'setItem'> | undefined = localStore() ?? undefined) {
   const identity = identityOf(s);
   if (!s.authed || !identity) return;
   try { store?.setItem(keptKey(world), JSON.stringify({ identity, souls: souls.map(({ id, name }) => ({ id, name })) })); } catch { /* memory only */ }

@@ -49,6 +49,7 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | `.client-check.json` | the last time the home's site was asked for a newer client, and its answer | `upgrade/served.mjs` | client | yes | none |
 | `.feed-check` | empty; left by a client before #6072, whose background news check it timed. Nothing writes or reads it now. | no module now (formerly `cli/souls.mjs`) | client | no | empty |
 | `pairing.json` | mode 0600, the pairing request waiting for the owner; its secret fetches the token once; removed when answered | `pair/here.mjs` | client | no | none |
+| `pairing-god-<world>.json` | mode 0600, a creator's pairing request for one world, waiting for the owner; one per world; removed when answered | `pair/here.mjs` | client | no | none |
 | `pairing.log` | one JSON line per poll of that request | `pair/here.mjs` | client | no | none |
 | `.move.lock` | held while a Soul moves to or from this home | `home/commands.mjs` | client | no | none |
 | `builds.json` | a world creator's build sessions: brief, steps, edits sent | `creator/session.mjs` | owner | no | none |

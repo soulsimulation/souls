@@ -13,7 +13,8 @@ each rule does is in the header of [`soul-game.caddy`](soul-game.caddy).
 | `standin.mjs` | not installed | the local stand-in that proves all of this (below) |
 | `soul-game-moved.caddy` | `/etc/caddy/sites/soul-game.caddy` | `soul.game` while only some worlds have moved: the live file plus each moved world's paths to its own gatewayd (below) |
 | `moved-install.sh` | not installed | installs `soul-game-moved.caddy` over the live file, or undoes it |
-| `moved-standin.mjs` | not installed | proves `soul-game-moved.caddy` and `moved-install.sh` on this machine |
+| `frontdoor-0157.sh` | not installed | release 0.157's reinstall, once, as root: checks the connector, the CDN's trust and the lines, then `moved-install.sh install` and the connector and `/v2/kinds` through the front door |
+| `moved-standin.mjs` | not installed | proves `soul-game-moved.caddy`, `moved-install.sh` and `frontdoor-0157.sh` on this machine |
 
 Since 0.132 Core (F4) the front door keeps the old home: today's launcher serves `/`, sign-in and account, the site's
 own pages and every world's page and client files, a switched world's included (the launcher writes the v2 stream into
@@ -86,7 +87,10 @@ its own gatewayd, and a stand-in for today's launcher; the install's front-door 
 canonical, through `pair.mjs`, its bootstrap staying on the launcher), its socket opening (101), and
 `act life:join` answered with its receipt, recorded by that world's gatewayd and not the other's; an old world's page,
 pairing, bootstrap and v2 paths, and Eden's page and `/v1/config`, still on the launcher; `undo` putting the live
-file back; and a file that fails `caddy validate` never installed.
+file back; and a file that fails `caddy validate` never installed. Last, `frontdoor-0157.sh` on the live-shaped file
+through each of its endings: not root, the connector down, no `trusted_proxies` in Caddy's global options, a line that
+differs from worlds.json, a file without `/v2/kinds` (installed, then undone), and OK, after which `/w/eden/v2/kinds`
+is gatewayd's and no longer the launcher's `world.new-engine`.
 
 ## Switch (the release owner, on the production host, as root)
 
