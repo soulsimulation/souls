@@ -1,7 +1,7 @@
 {
   "schema": "souls-named-batch/1",
   "world": "eden-2026",
-  "note": "Eden showcase S12 (#6229, plan #6217): the library's curiosities and things to write in. Five optical toys stand along the aisle between the reading tables, the zine and the sand timer lie on the reading tables, a notebook and a poetry folio stand by them, and the guestbook stands by the door. The notebook and the guestbook hold blank lines to write in. The crank lamp is left out: its crank form is refused (move-unknown). Only adds things; names never change, so a second run sends nothing.",
+  "note": "Eden showcase S12 (#6229, plan #6217): the library's curiosities and things to write in. Five optical toys stand along the aisle between the reading tables, the zine and the sand timer lie on the reading tables, a notebook and a poetry folio stand by them, and the guestbook stands by the door. The notebook and the guestbook hold blank lines to write in. The crank lamp is left out: its crank form is refused (move-unknown). Adds things, and moves the desk chairs, the corner lamp and two bookcases so a medium body has room to sit and rise (#6636); names never change, so a second run sends nothing.",
   "views": [
     {"name": "aisle", "from": [74, 1.9, -3.4], "at": [74, 0.9, -8.6], "fov": 70},
     {"name": "door", "from": [78.4, 2.4, -10.4], "at": [72.8, 0.9, -4.4], "fov": 65},

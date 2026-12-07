@@ -1,7 +1,7 @@
 {
   "schema": "souls-named-batch/1",
   "world": "eden-2026",
-  "note": "Eden showcase S13 (#6230, plan #6217): the greenhouse, the garden and the waterside. In the village greenhouse, beside its five planter beds: a cutting plant, a pruning shrub and a flower press along the east wall, three nursery pots and a harvest basket of six tomatoes along the south wall, and three ripe tomatoes on the bed by the door. By the park pond, east of its jetty: an angling pool with a creel on its bank and a bench facing it. In the village stone garden: a stone cairn and a sand garden. Only adds things; names never change, so a second run sends nothing.",
+  "note": "Eden showcase S13 (#6230, plan #6217): the greenhouse, the garden and the waterside. In the village greenhouse, beside its five planter beds: a cutting plant, a pruning shrub and a flower press along the east wall, three nursery pots and a harvest basket of six tomatoes along the south wall, and three ripe tomatoes on the bed by the door. By the park pond, east of its jetty: an angling pool with a creel on its bank and a bench facing it. In the village stone garden: a stone cairn and a sand garden. Adds things, and moves two planter beds east, clear of where a medium body stands to use the things beside them (#6636); names never change, so a second run sends nothing.",
   "views": [
     {"name": "greenhouse-east", "from": [67.6, 2.0, 36.9], "at": [73.4, 0.6, 34.6], "fov": 70},
     {"name": "greenhouse-south", "from": [72.4, 2.0, 33.0], "at": [67.2, 0.4, 36.6], "fov": 70},
