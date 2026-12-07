@@ -4,8 +4,9 @@
 # that call it in Node and in a headless browser (K1, #2638). Later tasks add their steps to a leg here, not new jobs.
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
-# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-edit, worldd-nightly,
-# wasm or client (ci-scope.mjs JOBS, the v2-* names; worldd-nightly only in the daily full run). No argument (or `all`)
+# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-edit,
+# worldd-nightly, worldd-slots, wasm or client (ci-scope.mjs JOBS, the v2-* names; worldd-nightly and worldd-slots only
+# in the daily and manual full runs). No argument (or `all`)
 # runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -13,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-edit | worldd-nightly | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -81,18 +82,32 @@ step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
-# `cargo test --workspace`, in four parts that run on four runners: sim's tests, worldd's tests in two parts, and
+# `cargo test --workspace`, in five parts that run on five runners: sim's tests, worldd's tests in three parts, and
 # every other package's. worldd's tests/edit_served.rs runs on its own leg (worldd-edit): on 29 Nov it took about
-# 23 of worldd's 38 minutes, and the rest about 15, so in one job they came within minutes of the 45-minute limit.
-# Together the two worldd parts run every target `cargo test -p worldd` runs: the library, the binary, every file in
-# tests/ (found by name, so a new one runs in the worldd leg with no edit here) and the doc tests.
+# 23 of worldd's 38 minutes. The files in WORLDD_LONG, about 16 minutes of tests on 7 Dec, run on worldd-long: with them
+# the worldd leg's tests took 30 minutes on 7 Dec (three new files since 6 Dec, about 2.5 minutes) and, with the slot
+# exits after them, the job passed its 45-minute limit (#6793). Together the three parts run every target
+# `cargo test -p worldd` runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the
+# worldd leg with no edit here) and the doc tests.
+WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
 tests_rest() { step tests cargo test --workspace --exclude sim --exclude worldd --locked; }
 tests_sim() { step tests-sim cargo test -p sim --locked; }
 tests_worldd() {
   local f args=()
-  for f in crates/worldd/tests/*.rs; do f=${f##*/}; f=${f%.rs}; [[ $f == edit_served ]] || args+=(--test "$f"); done
+  for f in crates/worldd/tests/*.rs; do
+    f=${f##*/}; f=${f%.rs}
+    [[ $f == edit_served || " ${WORLDD_LONG[*]} " == *" $f "* ]] || args+=(--test "$f")
+  done
   step tests-worldd cargo test -p worldd --locked --lib --bins "${args[@]}"
   step tests-worldd-doc cargo test -p worldd --locked --doc
+}
+tests_worldd_long() {
+  local f args=()
+  for f in "${WORLDD_LONG[@]}"; do
+    [[ -f crates/worldd/tests/$f.rs ]] || { echo "v2: WORLDD_LONG names tests/$f.rs, which is gone" >&2; return 1; }
+    args+=(--test "$f")
+  done
+  step tests-worldd-long cargo test -p worldd --locked "${args[@]}"
 }
 tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
@@ -108,7 +123,8 @@ tests_worldd_nightly() {
   step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
-# Daily full run only, on the worldd leg (about 23 minutes on 2 Dec), not the nightly leg, which nears its 45 minutes.
+# Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
+# they passed the job's 45-minute limit on 7 Dec (#6793); the nightly leg nears its own.
 tests_worldd_slots() {
   step tests-worldd-slots cargo test -p worldd --locked --test slot_exits -- --ignored --test-threads=1
 }
@@ -422,12 +438,11 @@ if on rust; then
   [[ -z $full ]] || rules_drift
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
-if on worldd; then
-  tests_worldd
-  [[ -z $full ]] || tests_worldd_slots
-fi
+if on worldd; then tests_worldd; fi
+if on worldd-long; then tests_worldd_long; fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
+if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
