@@ -102,7 +102,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    a body (B7, `[x, y, z]` in its floor's frame). **Crowds (0.133 A2-4).** A wide link is taken in turns too while
    its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
    (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
-   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Giving way (#6775).**
+   Two walkers that hold each other where neither has a way round (a passage narrower than two bodies' room): the
+   higher id stands and sets field 51 on its own body, the id of the one it gives way to (`[]` when it stops); the one
+   named passes it one radius and 15 mm off, and the one standing walks on once that one is past, or has stood 20
+   ticks without passing. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it; the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
    off a point it may stand on and reach clear of every doorway and stair while another body has taken the point
