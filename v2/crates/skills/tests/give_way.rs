@@ -186,6 +186,12 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
                 runs.remove(&who);
             }
         }
+        // Each is seen walking in for the first ticks (the walk's first step only reads its route).
+        if tick < 3 {
+            for (i, w) in next.iter_mut() {
+                w.velocity = Vec3::new(if *i == a { SPEED } else { -SPEED }, 0, 0);
+            }
+        }
         was = next;
         now += TICK;
         nearest = nearest.min(apart(was[&a].at, was[&b].at));
