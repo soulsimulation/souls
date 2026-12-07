@@ -48,7 +48,7 @@ use archive::{R, refuse};
 use directoryd::directory::store::{Object, Store, When};
 use replica::encode::{Name, to_hex};
 use sim::log::{At, FileStore, Log};
-use supervisor::bucket::{Bucket, Generation};
+use supervisor::bucket::{Bucket, Generation, Under};
 use worldd::shipping::{self, Piece};
 
 use crate::world::err;
@@ -380,7 +380,7 @@ fn checked_checkpoint(
 }
 
 /// How far the world's archive in the store reaches: the part its last closed object ends at (0 with none). Read as
-/// `worldd serve`'s archiver opens it, through the read-only store.
+/// `worldd serve`'s archiver opens it (its keys under the world's history folder), through the read-only store.
 fn archived<S: Store>(
     store: &S,
     instance: &str,
@@ -390,10 +390,12 @@ fn archived<S: Store>(
 ) -> R<u64> {
     let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
     let header = replica::effects::Header::read(header)?;
-    Ok(
-        archive::Archiver::open(Borrowed(store), &prefix, &header, world.zone, kind)?
-            .durable_cursor(),
-    )
+    let history = Under {
+        store: Borrowed(store),
+        prefix,
+    };
+    let archiver = archive::Archiver::open(history, "", &header, world.zone, kind)?;
+    Ok(archiver.durable_cursor())
 }
 
 /// The log a restart keeps, from record 0 through `end` as `piece(at)` gives the pieces (each starting at `at`): its
@@ -631,7 +633,11 @@ mod tests {
 
     /// Records 0 to 9, 3 and 7 inputs, each piece three records long; and each record's place as the log's writer
     /// leaves it.
-    type World = (Vec<Vec<u8>>, Vec<At>, Box<dyn FnMut(u64) -> R<Option<Piece>>>);
+    type World = (
+        Vec<Vec<u8>>,
+        Vec<At>,
+        Box<dyn FnMut(u64) -> R<Option<Piece>>>,
+    );
 
     fn world() -> World {
         let records: Vec<Vec<u8>> = (0..10u8)
