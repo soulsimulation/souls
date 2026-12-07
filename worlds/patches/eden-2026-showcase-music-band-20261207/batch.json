@@ -1,0 +1,10 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "note": "Eden showcase, a band in the music room (#6484): a set list stand (eden:band) in the middle of the hall (int-music-room), its leader's place on the benches' side facing the back wall, and a drum kit between the flute and the piano, so the piano, the drum kit and the guitar can play together under one leader. Positions are metres in the hall's frame (x along the hall, z towards the front door). Applied after the music plan (eden-2026-showcase-music-20261205), whose things it plays with; apply with souls-god.mjs apply-batch.",
+ "ops": [
+  {"op": "place", "name": "showcase-band-drum-kit", "kind": "eden:drum_kit", "in": "int-music-room/Hall", "at": [1.45, 0, -0.85], "title": "Drum kit"},
+  {"op": "place", "name": "showcase-band-stand", "kind": "eden:band", "in": "int-music-room/Hall", "at": [-0.3, 0, 0.1], "yaw": 3.1416, "title": "Band stand"}
+ ],
+ "views": [{"name": "band", "from": [99.0, 2.4, 59.0], "at": [101.5, 0.8, 59.0], "fov": 72}]
+}
