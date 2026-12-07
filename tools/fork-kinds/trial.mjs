@@ -45,7 +45,7 @@ function start(label, path, args, ready) {
     p.on('exit', (code) => ok({ p, up: false, code, out }));
   }).then((s) => { say(`${label} ${args.join(' ')}`, s.up ? `started: ${s.m[0].trim()}` : `exit ${s.code}: ${s.out.trim().split('\n').slice(-3).join('\n')}`); return s; });
 }
-const stop = (s) => new Promise((ok) => { if (!s?.up || s.p.exitCode !== null) return ok(); s.p.on('exit', ok); s.p.kill('SIGTERM'); });
+const stop = (s) => new Promise((ok) => { if (!s?.up || s.p.exitCode !== null || s.p.signalCode !== null) return ok(); s.p.on('exit', ok); s.p.kill('SIGTERM'); });
 let home;
 function god(args) {
   const r = spawnSync(process.execPath, [GOD, ...args], { env: { PATH: process.env.PATH, SOULS_HOME: home, SOULS_REPLICA_PKG: PKG }, encoding: 'utf8' });
