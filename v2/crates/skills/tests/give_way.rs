@@ -1,0 +1,222 @@
+//! #6775: two walkers held head-on in a passage narrower than two bodies' room. Neither can go round the other, so the
+//! higher id gives way: it stands and names the lower on its own body (`F_GIVES_WAY`), and the lower passes it one
+//! radius and slack off. Both arrive, and the mark is taken off once the lower is past.
+//!
+//! The host is a fake: a strip of ground 218 mm wide for a body's centre (a 0.9 m passage), whose mover refuses any
+//! step that would leave it and slides none, so no step closes on a body but one the walk's own guard let through.
+
+use std::collections::BTreeMap;
+
+use replica::effects::{Change, Event, Refusal, read_id};
+use replica::encode::{Name, Value};
+use replica::host::{Answer, Ask, F_GIVES_WAY, Host, Near, Progress, Seen, Skill};
+use replica::ids::{Id, Scope};
+use replica::pose::{ControllerInput, Vec3};
+use replica::time::Micros;
+use skills::route::{Leg, ROOM, Route, SLACK};
+
+const TICK: Micros = 50_000;
+const SPEED: i64 = 1_400_000;
+/// Half the strip's width for a body's centre, µm.
+const HALF: i64 = 109_000;
+
+fn id(n: u64) -> Id {
+    Id::new(Scope([7; 16]), n).expect("an id")
+}
+
+/// A body as the others see it: as of the last tick.
+#[derive(Clone)]
+struct Was {
+    at: Vec3,
+    velocity: Vec3,
+    fields: BTreeMap<u64, Value>,
+}
+
+/// One body's view of the strip for one tick: itself now, the others as they were.
+struct Strip<'a> {
+    body: Id,
+    now: Micros,
+    was: &'a BTreeMap<Id, Was>,
+    input: Option<ControllerInput>,
+    set: Vec<(u64, Value)>,
+}
+
+impl Host for Strip<'_> {
+    fn now(&self) -> Micros {
+        self.now
+    }
+    fn body(&self) -> Id {
+        self.body
+    }
+    fn read(&self, node: Id) -> Option<Seen> {
+        let w = self.was.get(&node)?;
+        Some(Seen {
+            id: node,
+            kind: Name::new("souls:body").expect("a name"),
+            parent: None,
+            position: w.at,
+            fields: w.fields.clone(),
+        })
+    }
+    fn ask(&self, q: &Ask) -> Option<Answer> {
+        match q {
+            // A point on the strip is walked to straight; one off it, by the nearest point on it.
+            Ask::Toward { to, .. } => Some(Answer::Point(Vec3::new(
+                to.x,
+                to.y,
+                to.z.clamp(-HALF, HALF),
+            ))),
+            Ask::Near { radius } => {
+                let me = self.was[&self.body].at;
+                Some(Answer::Near(
+                    self.was
+                        .iter()
+                        .filter(|(i, w)| {
+                            **i != self.body
+                                && (w.at.x - me.x).abs() <= *radius
+                                && (w.at.z - me.z).abs() <= *radius
+                        })
+                        .map(|(i, w)| Near {
+                            id: *i,
+                            position: w.at,
+                            velocity: w.velocity,
+                        })
+                        .collect(),
+                ))
+            }
+            Ask::Distance { .. } => None,
+        }
+    }
+    fn set_timer(&mut self, _after: Micros, _name: Name) -> Id {
+        self.body
+    }
+    fn clear_timer(&mut self, _timer: Id) {}
+    fn draw(&mut self) -> u64 {
+        4
+    }
+    fn control(&mut self, input: ControllerInput) {
+        self.input = Some(input);
+    }
+    fn cross(&mut self, _link: Id, _speed: i64) {}
+    fn emit(&mut self, changes: Vec<Change>, _meaning: Option<Event>) -> Result<(), Refusal> {
+        for c in changes {
+            if let Change::Set { field, to, .. } = c {
+                self.set.push((field, to));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn apart(a: Vec3, b: Vec3) -> i64 {
+    let (x, z) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+    (x * x + z * z).isqrt() as i64
+}
+
+#[test]
+fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_passes() {
+    let (a, b) = (id(1), id(2));
+    // Each against its own side of the strip, 1.2 m apart, each walking to a point 3 m on along its side.
+    let start = [
+        (a, Vec3::new(0, 0, HALF)),
+        (b, Vec3::new(1_200_000, 0, -HALF)),
+    ];
+    let goal = BTreeMap::from([
+        (a, Vec3::new(3_000_000, 0, HALF)),
+        (b, Vec3::new(-1_800_000, 0, -HALF)),
+    ]);
+    let mut was: BTreeMap<Id, Was> = start
+        .iter()
+        .map(|&(i, at)| {
+            (
+                i,
+                Was {
+                    at,
+                    velocity: Vec3::ZERO,
+                    fields: BTreeMap::new(),
+                },
+            )
+        })
+        .collect();
+    let mut runs: BTreeMap<Id, Route> = goal
+        .iter()
+        .map(|(&i, &to)| (i, Route::new(vec![Leg { to, link: None }], SPEED, TICK)))
+        .collect();
+    let mut done: BTreeMap<Id, i64> = BTreeMap::new();
+    let (mut nearest, mut named, mut passed_at) = (i64::MAX, Vec::new(), None);
+    let mut now = 0;
+    for tick in 0..1_200i64 {
+        if runs.is_empty() {
+            break;
+        }
+        let mut next = was.clone();
+        let ids: Vec<Id> = runs.keys().copied().collect();
+        for who in ids {
+            let mut host = Strip {
+                body: who,
+                now,
+                was: &was,
+                input: None,
+                set: Vec::new(),
+            };
+            let end = runs.get_mut(&who).expect("a run").step(&mut host);
+            let me = next.get_mut(&who).expect("a body");
+            for (f, to) in host.set {
+                me.fields.insert(f, to);
+            }
+            let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
+            let to = Vec3::new(
+                me.at.x + v.x * TICK / 1_000_000,
+                0,
+                me.at.z + v.z * TICK / 1_000_000,
+            );
+            // The mover: a step that would leave the strip is not taken, and nothing is slid.
+            if to.z.abs() <= HALF && to != me.at {
+                (me.at, me.velocity) = (to, v);
+            } else {
+                me.velocity = Vec3::ZERO;
+            }
+            if end != Progress::Going {
+                assert_eq!(end, Progress::Done, "{} ended", who.counter());
+                done.insert(who.counter() as i64, tick);
+                runs.remove(&who);
+            }
+        }
+        was = next;
+        now += TICK;
+        nearest = nearest.min(apart(was[&a].at, was[&b].at));
+        for (who, other) in [(a, b), (b, a)] {
+            let names = was[&who]
+                .fields
+                .get(&F_GIVES_WAY)
+                .and_then(|v| read_id(v).ok());
+            if names == Some(other) && !named.contains(&(who.counter(), tick)) && named.len() < 4 {
+                named.push((who.counter(), tick));
+            }
+        }
+        if passed_at.is_none() && was[&a].at.x > was[&b].at.x {
+            passed_at = Some(tick);
+        }
+    }
+    let mark = was[&b].fields.get(&F_GIVES_WAY).cloned();
+    println!(
+        "#6775 strip: gave way (who, tick) {named:?}; the lower passed at tick {passed_at:?}; arrived (who, tick) \
+         {done:?}; nearest {} mm; the mark at the end {mark:?}",
+        nearest / 1000
+    );
+    assert_eq!(done.len(), 2, "both arrive: {done:?}");
+    assert!(
+        named.first().is_some_and(|n| n.0 == 2) && named.iter().all(|n| n.0 == 2),
+        "the higher id gives way, never the lower: {named:?}"
+    );
+    assert!(passed_at.is_some(), "the lower passes it");
+    assert!(
+        nearest >= ROOM + SLACK - 5_000,
+        "never nearer than one radius and slack: {nearest} um"
+    );
+    assert_eq!(
+        mark,
+        Some(Value::Array(Vec::new())),
+        "the mark is taken off once the lower is past"
+    );
+}

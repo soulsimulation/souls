@@ -38,8 +38,8 @@
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
 //!   counted only once it leaves the edge's line (held there, it is at the edge still, #6185), the part of a step
 //!   pressing into that edge that slides along it keeps within the guard's bounds too (#4215, A2-2).
-//! - **Giving way** (#6775). Held head-on by a body standing ahead with no way round and no step back (a passage
-//!   narrower than two bodies' room), the higher id gives way: it stands and names the other on its own body
+//! - **Giving way** (#6775). Held by a body standing ahead with no way round it (a passage narrower than two
+//!   bodies' room), the higher id gives way: it stands and names the other on its own body
 //!   ([`F_GIVES_WAY`]). The one named passes it one radius and slack off, as it passes a still body the world named.
 //!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk);
 //!   it does not give way to that body again while it stands there.
@@ -1023,19 +1023,20 @@ impl Skill for Route {
                     self.blocked += 1;
                     if self.blocked >= DETOUR_AFTER {
                         self.blocked = 0;
-                        if let Some((s, back)) =
-                            self.way_round(host, (p, aim), b.position, &near, wait)
-                        {
+                        let way = self.way_round(host, (p, aim), b.position, &near, wait);
+                        // No way round it from here: the higher id gives way, the lower steps back if it can
+                        // (#6775). Two that both stepped back would meet again where they stood.
+                        let gives = !matches!(way, Some((_, false)))
+                            && b.id < body
+                            && self.giving.is_none()
+                            && !self.vain.contains(&(b.id, b.position));
+                        if gives {
+                            self.giving = Some((b.id, 0));
+                        } else if let Some((s, back)) = way {
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(b.position);
-                        } else if b.id < body
-                            && self.giving.is_none()
-                            && !self.vain.contains(&(b.id, b.position))
-                        {
-                            // No way round and no step back: the higher id gives way (#6775).
-                            self.giving = Some((b.id, 0));
                         }
                     }
                 }
