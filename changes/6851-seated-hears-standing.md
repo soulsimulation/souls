@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul standing in a room, a guitarist holding its guitar say, and a Soul seated on a bench or at a piano in the same room hear each other again.
+In a room, a Soul that stands (a guitarist holding its guitar, for one) and a Soul seated on a bench or at a piano hear each other.
