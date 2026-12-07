@@ -5703,17 +5703,18 @@ impl Clock {
         };
         let tree = self.replica.tree();
         let due = parts.due(tree, b.runner.controller.ids());
+        // A beat of the world's line fell in this tick: derived from the tick's own span, so a restart agrees.
         let beat = |t: Micros| line.beat_of(t).ok();
-        let crossed = kept.last.is_none_or(|t| beat(t) != beat(now));
-        kept.last = Some(now);
+        let crossed = beat(now.saturating_sub(self.tick_us)) != beat(now);
         // Ended by the Soul's own act, or done: forgotten. No longer due while still running: stopped.
+        let held: BTreeSet<(Id, Id)> = due.iter().map(|d| (d.body, d.link)).collect();
         let forms = &self.forms.forms;
         let mut stop = Vec::new();
         kept.started.retain(|body, (intent, link)| {
             if !forms.known(*intent) {
                 return false;
             }
-            if due.iter().any(|d| d.body == *body && d.link == *link) {
+            if held.contains(&(*body, *link)) {
                 return true;
             }
             stop.push((*body, *intent));
@@ -5721,7 +5722,7 @@ impl Clock {
         });
         kept.refused
             .retain(|_, at| now.saturating_sub(*at) < crate::parts::AGAIN);
-        let busy: BTreeSet<Id> = self.open.values().map(|o| o.body).collect();
+        let open = &self.open;
         let starts: Vec<_> = due
             .into_iter()
             .filter(|d| {
@@ -5729,9 +5730,9 @@ impl Clock {
                     && (crossed || !d.on_beat)
                     && !kept.started.contains_key(&d.body)
                     && !kept.refused.contains_key(&d.body)
-                    && !busy.contains(&d.body)
                     && !forms.running(d.body)
                     && b.orders.open(d.body).is_none()
+                    && !open.values().any(|o| o.body == d.body)
             })
             .collect();
         for (body, intent) in stop {

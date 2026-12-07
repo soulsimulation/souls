@@ -171,9 +171,12 @@ impl Parts {
         }
         let bodies: BTreeSet<Id> = bodies.collect();
         for body in bodies {
-            let soul = soul_of(tree, body);
-            let ends = std::iter::once(body).chain((self.souls && soul != body).then_some(soul));
-            for end in ends {
+            // The body's own links, then, when a role is held by a Soul, its Soul's.
+            let soul = self
+                .souls
+                .then(|| soul_of(tree, body))
+                .filter(|s| *s != body);
+            for end in std::iter::once(body).chain(soul) {
                 for e in tree.links_at(end) {
                     let Some(roles) = self.by_link.get(tree.ty(e).as_str()) else {
                         continue;
@@ -190,7 +193,7 @@ impl Parts {
                     }
                     out.push(Due {
                         body,
-                        soul,
+                        soul: soul.unwrap_or_else(|| soul_of(tree, body)),
                         thing: e.other,
                         link: e.link,
                         act: role.act.clone(),
@@ -298,8 +301,6 @@ pub struct Kept {
     pub started: BTreeMap<Id, (Id, Id)>,
     /// When a part's start was last refused on each body.
     pub refused: BTreeMap<Id, Micros>,
-    /// The world time of the last tick parts were taken at: a beat crossed since is a beat to start on.
-    pub last: Option<Micros>,
 }
 
 #[cfg(test)]

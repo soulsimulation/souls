@@ -95,24 +95,24 @@ fn at_tick(store: &Mem, tick: i64) -> Micros {
     base.expect("a record with entries") + tick * 50_000
 }
 
-/// The world time of the last entry with an event named `…<suffix>`.
-fn event_at(store: &Mem, suffix: &str) -> Micros {
+/// The world time of the last entry that set the dance floor's `playing` to `on`.
+fn music_at(store: &Mem, on: bool) -> Micros {
     let mut at = None;
     for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
         }
         for e in Part::read(&rec).unwrap().effects {
-            if e.events
-                .iter()
-                .flatten()
-                .any(|ev| ev.name.as_str().ends_with(suffix))
-            {
+            let Body::Changes(cs) = &e.body else { continue };
+            if cs.iter().any(|c| {
+                matches!(&c.change, Change::Set { node, field: 28, to: Value::Uint(v), .. }
+                    if *node == dance_floor() && (*v != 0) == on)
+            }) {
                 at = Some(e.envelope.at);
             }
         }
     }
-    at.unwrap_or_else(|| panic!("no {suffix} in the log"))
+    at.unwrap_or_else(|| panic!("the music never set {on}"))
 }
 
 /// The DJ (the second walker) plays the deck: the music is on.
@@ -174,7 +174,7 @@ fn a_dancer_dances_until_the_music_stops_it_acts_or_it_leaves_and_again_after_a_
     let (done, t, _) = run_to(&world, t + 2 * SECOND, Some((t + 1, stop)));
     assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
     let (runs, _) = part_runs(&store, &[link]);
-    let off_at = event_at(&store, "music_off");
+    let off_at = music_at(&store, false);
     let stilled = runs.last().and_then(|r| r.ended.clone());
     println!("#6482 A2: music off at {off_at}; the dance ended {stilled:?}");
     let (stilled, how) = stilled.expect("the dance ended");
@@ -206,7 +206,7 @@ fn a_dancer_dances_until_the_music_stops_it_acts_or_it_leaves_and_again_after_a_
         "the DJ stops playing: {done:?}"
     );
     let t = music_on(&world, 4, t);
-    let on_at = event_at(&store, "music_on");
+    let on_at = music_at(&store, true);
     let (runs, _) = part_runs(&store, &[link]);
     let again = runs.last().expect("a run");
     println!("#6482 A2: music on at {on_at}; dancing again {again:?}");
