@@ -822,49 +822,64 @@ fn h3_seated_listeners_hear_both_lines_from_the_lectern() {
     );
 }
 
-/// #6851: a floor holds a room, a frame with no support of its own, offset in the floor (as Eden's import builds a hall:
-/// `placed.rs` `spot`); a bench stands on the room, and a body rests in its slot. A body standing on the floor 1 m
-/// from it, holding a thing in its hand, and the seated body hear each other: the seated one is carried up through
-/// its bench and the room to the floor the standing one stands on, not left on the room's node, where no standing
-/// body is.
-#[test]
-fn a_standing_holder_and_a_body_seated_in_a_room_hear_each_other() {
-    let (floor, room, bench, held) = (id(1), id(2), id(3), id(4));
-    let (seated_body, holder) = (id(10), id(11));
-    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
-    let line = |w: &str, by: Id| {
-        store
-            .write(w.as_bytes(), Audience::Everyone, by)
-            .expect("kept")
-    };
-    let (from_holder, from_seat) = (
-        line("two bars, then the chorus", holder),
-        line("ready", seated_body),
-    );
-    let mut w = w();
-    let room_in_floor = Pose {
+/// A node placed in `frame` at (x, y, z) µm with no support of its own: a floor in its building, a room in its floor (as
+/// Eden's import builds a hall: `placed.rs` `spot`), a ride's deck on its ride.
+fn inside(frame: Id, x: i64, y: i64, z: i64) -> Pose {
+    Pose {
         frame: Frame {
-            node: floor,
+            node: frame,
             slot: None,
         },
-        position: Vec3::new(3_000_000, 0, 900_000),
+        position: Vec3::new(x, y, z),
         orientation: Quat::IDENTITY,
         support: Support::None,
-    };
+    }
+}
+
+/// The world's surface kinds, as a log names them: the open ground and a floor (`sim::ground::scene`).
+const GROUND: &str = "eden:ground";
+const FLOOR: &str = "eden:floor";
+
+/// Words kept in `store` as said by `by`.
+fn kept(store: &sim::text::Store, words: &str, by: Id) -> Id {
+    store
+        .write(words.as_bytes(), Audience::Everyone, by)
+        .expect("kept")
+}
+
+/// #6851: a building on the open ground holds a floor, the floor a room, a frame with no support of its own, offset in
+/// the floor; a bench stands on the room, and a body rests in its slot. A body standing on the floor 1 m from it,
+/// holding a thing in its hand, and the seated body hear each other: the seated one is carried up through its bench
+/// and the room to the floor, the first of the world's surface nodes above it, not left on the room's node, where no
+/// standing body is. A body on the open ground at the same point, outside the walls, hears neither.
+#[test]
+fn a_standing_holder_and_a_body_seated_in_a_room_hear_each_other() {
+    let (ground, house, floor, room, bench, held) = (id(1), id(5), id(6), id(2), id(3), id(4));
+    let (seated_body, holder, outside) = (id(10), id(11), id(12));
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let (from_holder, from_seat) = (
+        kept(&store, "two bars, then the chorus", holder),
+        kept(&store, "ready", seated_body),
+    );
+    let mut w = w();
     let built = vec![
-        w.create(room, "hall:room", room_in_floor),
+        w.create(ground, GROUND, inside(id(99), 0, 0, 0)),
+        w.create(house, "town:house", stand(ground, 0, 0, 0)),
+        w.create(floor, FLOOR, inside(house, 0, 0, 0)),
+        w.create(room, "hall:room", inside(floor, 3_000_000, 0, 900_000)),
         w.create(bench, "hall:bench", stand(room, 0, 0, 0)),
         w.create(seated_body, BODY, seated(bench, 0)),
         // 1 m from the bench over the floor: the room's offset plus the bench's place, and a step.
         w.create(holder, BODY, stand(floor, 4_000_000, 900_000, 0)),
         w.create(held, "hall:guitar", seated(holder, 1)),
+        w.create(outside, BODY, stand(ground, 4_000_000, 900_000, 0)),
     ];
     let first = w.part(built);
     let (a, b) = (w.say(holder, from_holder), w.say(seated_body, from_seat));
     let spoken = w.part(vec![a, b]);
     let mut hub = Hub::with_words(store.clone());
     hub.tick(&first).expect("a tick");
-    let subs = follow_all(&mut hub, &[seated_body, holder]);
+    let subs = follow_all(&mut hub, &[seated_body, holder, outside]);
     hub.tick(&spoken).expect("a tick");
     let got = heard_by(&mut hub, &subs);
     assert!(
@@ -877,6 +892,194 @@ fn a_standing_holder_and_a_body_seated_in_a_room_hear_each_other() {
         got[&holder].iter().any(|l| l == "ready"),
         "the standing holder hears the seated body 1 m away: {got:?}"
     );
+    assert!(
+        got[&outside].is_empty(),
+        "a body outside the walls hears neither: {got:?}"
+    );
+}
+
+/// #6851: a body standing on the open ground speaks, and nobody stands on any floor. Within a say's reach of it, over
+/// the ground's coordinates: a body seated in a room on the upper floor of the building beside it, one seated in a
+/// room of the next building, and one seated on a ride's enclosed deck. Each is measured on its own floor, the first
+/// surface node above its seat, never carried on up to the ground its building or ride stands on: none hears. A body
+/// on a bench that stands on the ground itself, as near, hears.
+#[test]
+fn bodies_seated_behind_walls_and_floors_do_not_hear_the_ground() {
+    let ground = id(1);
+    let (house, lower, upper, upstairs, seat_up) = (id(2), id(3), id(4), id(5), id(6));
+    let (next, next_floor, next_room, seat_next) = (id(7), id(8), id(9), id(20));
+    let (ride, deck, seat_ride, park_bench) = (id(21), id(22), id(23), id(24));
+    let (speaker, up, beside, rider, in_park) = (id(10), id(11), id(12), id(13), id(14));
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let words = kept(&store, "anyone in there?", speaker);
+    let mut w = w();
+    let built = vec![
+        w.create(ground, GROUND, inside(id(99), 0, 0, 0)),
+        // The building beside the speaker: a lower and an upper floor, a room upstairs, a bench in it.
+        w.create(house, "town:house", stand(ground, 0, 0, 0)),
+        w.create(lower, FLOOR, inside(house, 0, 0, 0)),
+        w.create(upper, FLOOR, inside(house, 0, 3_000_000, 0)),
+        w.create(upstairs, "hall:room", inside(upper, 1_000_000, 0, 0)),
+        w.create(seat_up, "hall:bench", stand(upstairs, 0, 0, 0)),
+        w.create(up, BODY, seated(seat_up, 0)),
+        // The next building: one floor, a room, a bench in it.
+        w.create(next, "town:house", stand(ground, -3_000_000, 0, 0)),
+        w.create(next_floor, FLOOR, inside(next, 0, 0, 0)),
+        w.create(next_room, "hall:room", inside(next_floor, 0, 0, 0)),
+        w.create(seat_next, "hall:bench", stand(next_room, 0, 0, 0)),
+        w.create(beside, BODY, seated(seat_next, 0)),
+        // A ride on the ground with an enclosed deck, a seat on the deck.
+        w.create(ride, "fair:ride", stand(ground, -1_000_000, 0, 3_000_000)),
+        w.create(deck, FLOOR, inside(ride, 0, 0, 0)),
+        w.create(seat_ride, "fair:seat", stand(deck, 0, 0, 0)),
+        w.create(rider, BODY, seated(seat_ride, 0)),
+        // A bench on the open ground, 2 m away.
+        w.create(
+            park_bench,
+            "hall:bench",
+            stand(ground, -1_000_000, 0, -2_000_000),
+        ),
+        w.create(in_park, BODY, seated(park_bench, 0)),
+        // The speaker on the ground outside the walls, within a say's reach of every seat above.
+        w.create(speaker, BODY, stand(ground, -1_000_000, 0, 0)),
+    ];
+    let first = w.part(built);
+    let said = w.say(speaker, words);
+    let spoken = w.part(vec![said]);
+    let mut hub = Hub::with_words(store.clone());
+    hub.tick(&first).expect("a tick");
+    let subs = follow_all(&mut hub, &[up, beside, rider, in_park]);
+    hub.tick(&spoken).expect("a tick");
+    let got = heard_by(&mut hub, &subs);
+    for (b, what) in [
+        (up, "seated on the upper floor"),
+        (beside, "seated in the next building's room"),
+        (rider, "seated on the ride's enclosed deck"),
+    ] {
+        assert!(got[&b].is_empty(), "a body {what} hears nothing: {got:?}");
+    }
+    assert_eq!(
+        got[&in_park],
+        vec!["anyone in there?"],
+        "a body on a bench on the ground 2 m away hears"
+    );
+}
+
+/// #6851: a tier started after the Souls sat down reads the world's floors from the tree it is seeded with, not from
+/// what it has seen. Two bodies sit in a room upstairs and nobody stands on that floor; a body speaks on the ground
+/// outside. The seated two hear each other and not the ground; a body that then comes up and stands beside them is
+/// heard.
+#[test]
+fn a_tier_started_after_the_souls_sat_down_hears_by_the_worlds_floors() {
+    let (ground, house, upper, room, bench) = (id(1), id(2), id(3), id(4), id(5));
+    let (one, two, outside, comer) = (id(10), id(11), id(12), id(13));
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let mut w = w();
+    let built = vec![
+        w.create(house, "town:house", stand(ground, 0, 0, 0)),
+        w.create(upper, FLOOR, inside(house, 0, 3_000_000, 0)),
+        w.create(room, "hall:room", inside(upper, 1_000_000, 0, 0)),
+        w.create(bench, "hall:bench", stand(room, 0, 0, 0)),
+        w.create(one, BODY, seated(bench, 0)),
+        w.create(two, BODY, seated(bench, 1)),
+        w.create(outside, BODY, stand(ground, -1_000_000, 0, 0)),
+    ];
+    let tree = tree_of(ground, &built);
+    let mut hub = Hub::with_words(store.clone());
+    hub.seed(&tree);
+    let subs = follow_all(&mut hub, &[one, two, outside]);
+    let (a, b) = (
+        w.say(outside, kept(&store, "hello up there", outside)),
+        w.say(two, kept(&store, "budge up", two)),
+    );
+    hub.tick(&w.part(vec![a, b])).expect("a tick");
+    let got = heard_by(&mut hub, &subs);
+    assert_eq!(
+        got[&one],
+        vec!["budge up"],
+        "the seated two hear each other, not the ground: {got:?}"
+    );
+    assert_eq!(
+        got[&outside],
+        vec!["hello up there"],
+        "the ground hears only itself: {got:?}"
+    );
+    let came = w.create(comer, BODY, stand(upper, 2_000_000, 0, 0));
+    let c = w.say(comer, kept(&store, "room for one more?", comer));
+    hub.tick(&w.part(vec![came, c])).expect("a tick");
+    let got = heard_by(&mut hub, &subs);
+    assert_eq!(
+        got[&one],
+        vec!["room for one more?"],
+        "a body standing beside them is heard: {got:?}"
+    );
+    assert!(got[&outside].is_empty(), "and not outside: {got:?}");
+}
+
+/// The world as a tier finds it when it starts: `effects` applied to a tree rooted at the open ground `ground`.
+fn tree_of(ground: Id, effects: &[Effect]) -> replica::tree::Tree {
+    let full = |k: &str| {
+        Name::new(&format!(
+            "{k}@{}",
+            &BODY[BODY.find('@').expect("pinned") + 1..]
+        ))
+        .expect("a name")
+    };
+    let mut kinds: Vec<String> = effects
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .filter_map(|c| match &c.change {
+                    Change::Create { kind, .. } => Some(kind.as_str().to_string()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    kinds.push(full(GROUND).as_str().to_string());
+    kinds.sort();
+    kinds.dedup();
+    let header = replica::effects::Header::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"6851").to_bytes()),
+            ),
+            (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+            (3, Value::Bytes(ground.scope().0.to_vec())),
+            (4, ground.to_value()),
+            (5, Value::Uint(0)),
+            (
+                6,
+                Value::Array(kinds.into_iter().map(Value::Text).collect()),
+            ),
+            (7, Value::Array(vec![])),
+        ])))
+        .expect("bytes"),
+    )
+    .expect("a header");
+    let mut tree = replica::tree::Tree::start(ground, full(GROUND));
+    let renumbered: Vec<Value> = effects
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let mut e = e.clone();
+            e.envelope.sequence = i as u64;
+            e.to_value()
+        })
+        .collect();
+    let part = Part::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(renumbered)),
+        ])))
+        .expect("bytes"),
+    )
+    .expect("a part");
+    tree.apply(&header, &part).expect("applied");
+    tree
 }
 
 /// #5788: a body seated on a ride that moves hears by where the ride is now: 10 m away it hears nothing, once the ride
