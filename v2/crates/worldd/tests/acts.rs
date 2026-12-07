@@ -1452,6 +1452,161 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
     assert!(r.tree().timers().is_empty());
 }
 
+/// #6369 A4: a stall's take lowers its count by one, the make first, and arms its restock; a second take 100 s later
+/// lowers it again and moves the restock's time; 600 s after the first take the count is unchanged, 600 s after the
+/// last it is full again. The entry is the market stall's shape on a test kind: its stock, a take with no steps (so no
+/// walk) and a world form the timer starts.
+#[test]
+fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take() {
+    use worldd::acts::{Acts, Args, intent, library};
+    let stall = parse(
+        &r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
+      "state": { "apples": { "n": 28, "type": "int", "unit": "count", "default": 24, "min": 0, "max": 24,
+        "audience": { "rule": "everyone" } } },
+      "stock": { "apples": { "kind": "PLANK", "count": "apples", "take": "take_apple" } },
+      "forms": {
+        "take_apple": { "who": "anyone", "starts": "act",
+          "needs": [{ "need": "state", "field": "apples", "at_least": 1 }, { "need": "hand", "free": true }],
+          "steps": [],
+          "effects": [{ "change": "create", "kind": "PLANK", "into": "actor_hand", "event": "apple_taken" },
+            { "change": "timer", "form": "restock", "after_us": 600000000, "event": "restock_due" }] },
+        "restock": { "who": "world", "starts": "timer", "needs": [], "steps": [],
+          "effects": [{ "change": "set", "field": "apples", "to": 24, "event": "restocked" }] } } }"#
+            .replace("PLANK", &fullname(PLANK)),
+    )
+    .unwrap();
+    let mut r = world();
+    let mut b = bodies().expect("the bodies");
+    let mut acts = Acts::new(
+        Json::Obj(vec![(VESSEL.into(), stall)]),
+        library().expect("the moves"),
+        header(ground()),
+        Scope([0x63; 16]),
+    );
+    let apples = |r: &Replica| {
+        let t = r.tree();
+        t.handle(vessel())
+            .and_then(|h| t.node(h))
+            .and_then(|n| n.fields().get(&28).cloned())
+    };
+    let (mut now, mut tick) = (1_000_000_i64, 0u64);
+    b.begin(now);
+    // Runs the world to `until` µs, 50 ms a tick (the bodies' period); the runs ended on the way.
+    let run_to = |r: &mut Replica,
+                  acts: &mut Acts,
+                  b: &mut Bodies,
+                  now: &mut i64,
+                  tick: &mut u64,
+                  until: i64| {
+        let mut ended = Vec::new();
+        while *now < until {
+            *now += 50_000;
+            *tick += 1;
+            let _ = b.step(*now);
+            acts.tick(r.tree(), Some(&mut *b), *tick, *now);
+            let mut out = acts.out();
+            for (k, e) in out.iter_mut().enumerate() {
+                e.envelope.sequence = r.version() + k as u64;
+            }
+            if !out.is_empty() {
+                let part = sim::commit::write(r, &out).expect("the forms' entries commit");
+                for e in &part.effects {
+                    acts.forms.logged(e);
+                }
+            }
+            ended.extend(acts.ended());
+            acts.fired.clear();
+        }
+        ended
+    };
+    let take = |acts: &mut Acts, r: &Replica, b: &mut Bodies, n: u64, now: i64, tick: u64| {
+        let ask = intent(
+            id(9100 + n),
+            now + 60_000_000,
+            Actor::Soul(w1()),
+            b"take_apple",
+        );
+        acts.start(
+            r.tree(),
+            Some(&mut *b),
+            w1(),
+            &[(vessel(), "take_apple".to_owned())],
+            &Args::default(),
+            ask,
+            tick,
+            now,
+        )
+    };
+    let first = take(&mut acts, &r, &mut b, 1, now, tick);
+    assert!(
+        matches!(first, Ok(sim::forms::Asked::Started(_))),
+        "{first:?}"
+    );
+    let t1 = now;
+    let ended = run_to(
+        &mut r,
+        &mut acts,
+        &mut b,
+        &mut now,
+        &mut tick,
+        t1 + 2_000_000,
+    );
+    assert!(ended.iter().any(|(_, how, _)| how == "done"), "{ended:?}");
+    assert_eq!(apples(&r), Some(Value::Uint(23)), "after a take, 23");
+    assert_eq!(r.tree().timers().len(), 1, "the restock is armed");
+    run_to(
+        &mut r,
+        &mut acts,
+        &mut b,
+        &mut now,
+        &mut tick,
+        t1 + 100_000_000,
+    );
+    let second = take(&mut acts, &r, &mut b, 2, now, tick);
+    assert!(
+        matches!(second, Ok(sim::forms::Asked::Started(_))),
+        "{second:?}"
+    );
+    let t2 = now;
+    run_to(
+        &mut r,
+        &mut acts,
+        &mut b,
+        &mut now,
+        &mut tick,
+        t2 + 2_000_000,
+    );
+    assert_eq!(apples(&r), Some(Value::Uint(22)), "after a second take, 22");
+    assert_eq!(r.tree().timers().len(), 1, "one restock, its time moved");
+    run_to(
+        &mut r,
+        &mut acts,
+        &mut b,
+        &mut now,
+        &mut tick,
+        t1 + 610_000_000,
+    );
+    assert_eq!(
+        apples(&r),
+        Some(Value::Uint(22)),
+        "600 s after the first take, nothing yet"
+    );
+    run_to(
+        &mut r,
+        &mut acts,
+        &mut b,
+        &mut now,
+        &mut tick,
+        t2 + 610_000_000,
+    );
+    assert_eq!(
+        apples(&r),
+        Some(Value::Uint(24)),
+        "600 s after the last take, full again"
+    );
+    assert!(r.tree().timers().is_empty());
+}
+
 /// #3991: the timers a world fires are kept one tick only, so a timer that sets itself again, fired every 50 ms for
 /// ten minutes of world time, never grows [`worldd::acts::Acts::fired`] past one tick's timers.
 #[test]

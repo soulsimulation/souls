@@ -1889,7 +1889,12 @@ fn loaded(kinds: &Json) -> replica::kinds::Kinds {
             // left out, so the entry's amounts load (#3715).
             if let Some((_, Json::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
                 state.retain(|(_, f)| f.get("type").and_then(Json::str) != Some("timed"));
+                // Nor a schedule (a stall's open times), which no form reads as an amount (#6369).
+                state.retain(|(_, f)| f.get("type").and_then(Json::str) != Some("schedule"));
             }
+            // Nor a stock or a closed section, which the kind format does not read: without them a stocked or closed
+            // container's amounts load, so its take's fall of the count is bound against them (#6369).
+            o.retain(|(k, _)| k != "stock" && k != "closed");
         }
         if let Ok(text) = replica::kinds::entry::entry_to_kind(&e.to_json()) {
             loaded.load(&[("entry", text.as_str())]);

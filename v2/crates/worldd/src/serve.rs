@@ -1053,7 +1053,8 @@ fn build_from(
             for e in &mut im.effects {
                 if let replica::effects::Body::Changes(cs) = &mut e.body {
                     for c in cs {
-                        if let replica::effects::Change::Create { node, fields, .. } = &mut c.change {
+                        if let replica::effects::Change::Create { node, fields, .. } = &mut c.change
+                        {
                             if let Some(f) = w.placed.get(node) {
                                 fields.extend(f.clone());
                             }

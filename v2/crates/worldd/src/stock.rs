@@ -400,7 +400,8 @@ impl World {
                 }
             }));
         }
-        let (mut stocks, mut placed, mut counts) = (Stocks::new(), BTreeMap::new(), BTreeMap::new());
+        let (mut stocks, mut placed, mut counts) =
+            (Stocks::new(), BTreeMap::new(), BTreeMap::new());
         let mut numbered = vec![0u64; made.len()];
         for c in copies(facts) {
             let Some(node) = nodes.get(c.id).copied() else {
@@ -665,8 +666,14 @@ mod tests {
             stock,
             libraries: BTreeMap::new(),
         };
-        let w = World::of(&data, &json::parse(TINY).unwrap(), &im.nodes, &im.tree, &entries)
-            .expect("the stock");
+        let w = World::of(
+            &data,
+            &json::parse(TINY).unwrap(),
+            &im.nodes,
+            &im.tree,
+            &entries,
+        )
+        .expect("the stock");
         let node = |id: &str| im.nodes[id];
         assert!(w.stocks.is_empty(), "no library: no pile, as before");
         assert_eq!(

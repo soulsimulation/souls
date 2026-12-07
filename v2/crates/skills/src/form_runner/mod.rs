@@ -1333,9 +1333,11 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
 }
 
 /// The count field of the stock of `entry` whose `take` is form `form` and which yields `kind` (#6369), if one does.
+/// Kinds are compared by their plain names: a served world pins the create's kind (`<kind>@<hash>`) before binding.
 fn stock_count<'a>(entry: &'a Value, form: &str, kind: &str) -> Option<&'a str> {
+    let plain = replica::world_model::plain;
     entry.get("stock")?.obj()?.iter().find_map(|(_, s)| {
-        (s.get("take")?.str()? == form && s.get("kind")?.str()? == kind)
+        (s.get("take")?.str()? == form && plain(s.get("kind")?.str()?) == plain(kind))
             .then(|| s.get("count").and_then(Value::str))
             .flatten()
     })
