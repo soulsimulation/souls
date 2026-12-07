@@ -415,8 +415,8 @@ export class WorldDirector {
   }
   /** #6506: the tier-1 floor. While a story is live: under FLOOR_LOW of the last FLOOR_WINDOW seconds on tier-1 shots,
    *  only tier-1 candidates are in the draw ('only'); over FLOOR_HIGH, once a story has been live FLOOR_AFTER seconds,
-   *  only candidates of another tier worth LANDMARK_SCORE (any, in a world with no views), or a view, when there is
-   *  one ('away'). The share is of the air time while a story was live. Both are decided
+   *  the tier-1 shot on screen gives way to a candidate of another tier worth LANDMARK_SCORE (any, in a world with no
+   *  views), or a view, when there is one ('away'). The share is of the air time while a story was live. Both are decided
    *  early enough to keep the share inside: a change of tier is a cut, held at least MIN_CUT, and over it the share can
    *  move twice as fast as it is filled (the window's other end drops out), so a tier-1 shot is left only with room for
    *  that (FLOOR_LOW + LEAVE) and returned to only with room for it (FLOOR_HIGH − LEAVE); the shot on screen changes
@@ -436,7 +436,9 @@ export class WorldDirector {
       if (!all.some(c => c.tier === 1)) return null;
       keep(c => c.tier === 1); return 'only';
     }
-    if (share > FLOOR_HIGH - (on ? STEP : LEAVE) && now - this.liveSince >= FLOOR_AFTER) {
+    // (it cuts away from a tier-1 shot; the shot cut to then has the usual rules, as any other, so a story takes the
+    // camera back after one cut, as the director's other turns away do)
+    if (on && share > FLOOR_HIGH - STEP && now - this.liveSince >= FLOOR_AFTER) {
       // (in a world with no town views any subject is worth a shot, as everywhere in the director)
       const other = (c: SubjectChoice) => c.tier !== 1 && (!input.landmarks.length || this.effective(c, now) >= LANDMARK_SCORE);
       if (!all.some(other) && !input.landmarks.length) return null;
@@ -592,7 +594,9 @@ export class WorldDirector {
     if (!best) return null;
     return { kind: 'subjects', key: 'cast:' + best.id, label: 'walking', score: activityScore('walk').score, focus: best.id, members: [best.id], phase: 'walking', twoShot: false };
   }
-  private keep(c: SubjectChoice) { const cur = this.current as SubjectChoice; return { ...c, focus: c.twoShot && cur.focus && c.members.includes(cur.focus) ? cur.focus : c.focus }; }
+  /** A held two-shot, and (#6506) a held story, keep their focus: the planner's beats run on one lead, with its own
+   *  cuts (where its pans and pull-outs begin), not a new lead each time a member speaks. */
+  private keep(c: SubjectChoice) { const cur = this.current as SubjectChoice; return { ...c, focus: (c.twoShot || c.story) && cur.focus && c.members.includes(cur.focus) ? cur.focus : c.focus }; }
   private landmark(input: DirectorInput, now: number, opening: boolean): DirectorChoice | null {
     const cur = this.current;
     if (cur?.kind === 'landmark' && (opening || now - this.since < LANDMARK_HOLD)) return cur;

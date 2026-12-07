@@ -99,7 +99,9 @@ export function stories(input: StoriesIn): Story[] {
     }
     if (was) used.add(was.key);
     const s = follow(was, { key: was?.key ?? 'crowd:' + members.join(','), kind: 'crowd', members, base: CROWD_BASE }, input, byId);
-    s.rose = !was ? (before === null ? -Infinity : now) : members.length > was.members.length ? now : was.rose;
+    // (Souls who were all in one story a moment ago, an activity that has just ended, are no crowd forming)
+    const ended = !was && (before ?? []).some((b) => b.kind === 'activity' && members.every((id) => b.members.includes(id)));
+    s.rose = !was ? (before === null || ended ? -Infinity : now) : members.length > was.members.length ? now : was.rose;
     out.push(s);
   }
   return out;

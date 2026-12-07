@@ -33,6 +33,15 @@ test('#6506 A1: a started activity of three walkers beats a lone dancer and a to
   assert.equal(before.choose({...scene(0).input})?.key,'landmark:commons','without its story: the opening view');
 });
 
+test('#6506 a held story keeps its focus while its members speak in turn (the planner keeps one lead)', () => {
+  const scene:Scene=t=>({input:{bodies:[body('a',0,0,'sit'),body('b',1,0,'sit'),body('c',0,1,'sit')],speaking:new Map([[['a','b','c'][Math.floor(t/3)%3],{thread:'x',at:Math.floor(t/3)*3}]]),now:t,landmarks:[]},
+    activities:[{id:'table',started:true,members:[{body:'a'},{body:'b'},{body:'c'}]}]});
+  const shot=film(new WorldDirector(2,{cast:true}),scene,0,20),run=shot.slice(0,shot.findIndex(x=>x.c?.key!=='activity:table'));
+  assert.ok(run.length>=24,'the story is held at least its 6 s ('+keys(shot).join()+')');
+  const focus=new Set(run.map(x=>x.c?.kind==='subjects'?x.c.focus:''));
+  assert.equal(focus.size,1,'one lead while a, b and c speak in turn: '+[...focus].join());
+});
+
 test('#6506 A2: a started activity of two sitters beats a walker; a member joining makes it fresh once, for 6 s', () => {
   // two talking at the far side score 12 (the conversation stays as it is); the story of two sitters 9.6, of three 9.9
   const speaking=(t:number)=>new Map([['x',{thread:'t1',at:Math.floor(t/5)*5}],['y',{thread:'t1',at:Math.floor(t/5)*5-2}]]);

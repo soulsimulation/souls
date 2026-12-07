@@ -67,3 +67,10 @@ test('#6506 an activity\'s story is its members within the group finder\'s reach
   const apart = stories({ activities: [{ id: 'far', started: true, members: [{ body: 'a' }, { body: 'c' }] }], bodies: [at('a', 0, 0), at('c', 40, 0)], speaking: quiet, now: 0, before: null });
   assert.deepEqual(apart, [], 'two members 40 m apart are no story');
 });
+
+test('#6506 the Souls of an activity that has just ended are no crowd forming', () => {
+  const bodies = [at('a', 0, 0), at('b', 1, 0), at('c', 2, 0)];
+  const s0 = stories({ activities: [{ id: 'circle', started: true, members: bodies.map(b => ({ body: b.id })) }], bodies, speaking: quiet, now: 0, before: null });
+  const s1 = stories({ activities: [], bodies, speaking: quiet, now: 1, before: s0 });
+  assert.equal(s1.length, 1); assert.equal(s1[0].kind, 'crowd'); assert.ok(!live(s1[0], 1), 'they were together already');
+});
