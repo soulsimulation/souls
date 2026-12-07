@@ -192,8 +192,8 @@ fn the_first_soul_born_on_the_empty_template_walks() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// Fails at its point (78, 3), for all three Souls alike (6 of 9 walks): #5592, a walk granted a place across a
-/// bench from its point. Not a first-arrival fault.
+/// 9 of 9 walks end done since #5595's truer walks (#5609): at its point (78, 3), beside a bench, each Soul is given
+/// the nearest clear ground, 0.1 m off. Before, 6 of 9: the walk was granted a place across the bench.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (EDEN_FACTS; tests/eden.rs)"]
 fn the_first_soul_born_in_eden_walks() {
