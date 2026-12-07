@@ -2,7 +2,7 @@
   "schema": "souls-named-batch/1",
   "world": "eden-2026",
   "issue": 6227,
-  "note": "Eden showcase S10 (#6227, plan #6217): places for the group activities of #5269, in places Eden already has. A party (host at the cake, 12 guests on 12 chairs along its table) under the pergola court; a shared meal (cook at the pot, 12 diners on 12 chairs along it) at the east end of the outdoor dining table; on the west side of the commons fire circle a camp evening: a marshmallow fire with four skewers and four camp chairs, a camp grill with a fish on it and a soup pot with a bowl on its shelf; in the classroom a lecture with slides at the front right, clear of the plain lecture at the front left, a poll board with three options and a sign-up sheet with four lines on the west wall. Chairs stand 1.6 m from a table's middle, so the aisle between table and chairs is wide enough to walk to each seat. Each activity is a thing any Soul may start or join on its own (host, join, take the pot, sit down to eat, light, toast, take the lectern, attend, vote, sign); nothing is scripted. Only adds things; removes nothing.",
+  "note": "The six chairs of Eden's own dining table by the shared meal stand 0.2 m further back from it, so a medium body stands at each seat and rises from it (#5848). Eden showcase S10 (#6227, plan #6217): places for the group activities of #5269, in places Eden already has. A party (host at the cake, 12 guests on 12 chairs along its table) under the pergola court; a shared meal (cook at the pot, 12 diners on 12 chairs along it) at the east end of the outdoor dining table; on the west side of the commons fire circle a camp evening: a marshmallow fire with four skewers and four camp chairs, a camp grill with a fish on it and a soup pot with a bowl on its shelf; in the classroom a lecture with slides at the front right, clear of the plain lecture at the front left, a poll board with three options and a sign-up sheet with four lines on the west wall. Chairs stand 1.6 m from a table's middle, so the aisle between table and chairs is wide enough to walk to each seat. Each activity is a thing any Soul may start or join on its own (host, join, take the pot, sit down to eat, light, toast, take the lectern, attend, vote, sign); nothing is scripted. Only adds things; removes nothing.",
   "counts": {
     "place": 49
   },
@@ -14,6 +14,12 @@
     {"name": "poll-and-signup", "from": [39.5, 5, -7.5], "at": [34.6, 2.2, -7.5], "fov": 55}
   ],
   "ops": [
+    {"op": "move", "node": "social-eden-dining-chair-0-0", "from": [21.9, 0, 4.6], "from_r": 0, "at": [21.9, 0, 4.4], "r": 0},
+    {"op": "move", "node": "social-eden-dining-chair-0-1", "from": [21.9, 0, 7.4], "from_r": 3.1416, "at": [21.9, 0, 7.6], "r": 3.1416},
+    {"op": "move", "node": "social-eden-dining-chair-1-0", "from": [23.0, 0, 4.6], "from_r": 0, "at": [23.0, 0, 4.4], "r": 0},
+    {"op": "move", "node": "social-eden-dining-chair-1-1", "from": [23.0, 0, 7.4], "from_r": 3.1416, "at": [23.0, 0, 7.6], "r": 3.1416},
+    {"op": "move", "node": "social-eden-dining-chair-2-0", "from": [24.1, 0, 4.6], "from_r": 0, "at": [24.1, 0, 4.4], "r": 0},
+    {"op": "move", "node": "social-eden-dining-chair-2-1", "from": [24.1, 0, 7.4], "from_r": 3.1416, "at": [24.1, 0, 7.6], "r": 3.1416},
     {"op": "place", "name": "showcase-gatherings-party", "kind": "eden:party", "in": "eden-pergola-court/Pavilion", "at": [0, 0, 0], "yaw": 0, "title": "Party table"},
     {"op": "place", "name": "showcase-gatherings-party-chair-w1", "kind": "eden:chair", "in": "eden-pergola-court/Pavilion", "at": [-1.6, 0, -1.25], "yaw": 1.5708},
     {"op": "place", "name": "showcase-gatherings-party-chair-w2", "kind": "eden:chair", "in": "eden-pergola-court/Pavilion", "at": [-1.6, 0, -0.75], "yaw": 1.5708},
