@@ -7,26 +7,36 @@
 // expected to see), with the page's own state as a second signal (checks.mjs). The report (report.mjs) is a pass/fail
 // table, what was confusing in the agent's transcript, and findings written as ready-to-file task text.
 //
+// Three paths in one report (#6411): Watch (signed out: the home page, a click on Eden), Soul (New Soul to a Soul that
+// moves and acts on its own) and World (`+ New world` to the first thing the creator's agent placed; no Soul in it).
+// Each path counts prompts (the approval dialogs the agent's app showed, answered by the person's hand, hand.mjs),
+// clicks (every owner action: a click on the page, a click on a dialog, a typed reply), seconds (the clocks in
+// script.mjs) and bytes read before the first act. Step 7's asks and the explore phase run after the clocks stop.
+//
 //   node tools/first-day/first-day.mjs --local [--repo <checkout>] [--template worlds/templates/eden-2026.json]
 //   node tools/first-day/first-day.mjs --local --attach <world page url> --directory <directory url>
 //   node tools/first-day/first-day.mjs --site https://soul.game --profile <signed-in browser profile folder>
-//     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore E1,E3 | --no-explore] [--out <dir>]
+//     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore all | E1,E3] [--auto] [--no-world] [--out <dir>]
+//
+// --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). The explore phase runs only when
+// asked (`--explore`): a clean run is the three paths, step 7 and step 8, within 15 minutes.
 //
 // --local starts the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs, from --repo's checkout, which must
 // be built) and approves as the local test person (the page's dev sign-in name). --site approves through an owner's
 // already signed-in browser profile; it never types a credential, and stops when that profile is not signed in.
 // Everything goes to .local/first-day/<UTC stamp>/ (report.md, report.json, shots/, video/, agent/).
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync, appendFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { naiveFolder, say, liveSession, PERSON_RULE, contamination, pairingIn, turnSummary, personReply, stopAgentProcesses } from './agent.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot } from './page.mjs';
-import { checkStep, arrivalChecks, mine } from './checks.mjs';
+import { naiveFolder, walkHome, personEnv, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
+import { pairToApproval } from './pairing.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCard, approveCard, thingIds, godConnected } from './page.mjs';
+import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
-import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON } from './script.mjs';
+import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, targetsOf } from './script.mjs';
 import { seenWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
@@ -52,34 +62,136 @@ export function startStack({ repo, template, dir, log }) {
   });
 }
 
+/** The World path: `+ New world` on the home page to the world drawn (tDrawn), God mode's line pasted into a fresh
+ *  naive agent to God mode connected (tConnected), to the first new thing in the page's state (tPlaced). The world is
+ *  archived at the end with every world the run made (a site run), or goes with the local stack. */
+async function worldPath({ context, home, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp, contaminated }) {
+  const wp = await context.newPage(), clicks = [], click = (what) => clicks.push({ what, at: Date.now() });
+  const path = rep.paths.world = { prompts: null, clicks: null, typed: null, tDrawn: null, tConnected: null, tPlaced: null };
+  const skip = (from, why) => { for (const id of ['W1', 'W2', 'W3'].slice(['W1', 'W2', 'W3'].indexOf(from))) steps.push({ ...def(id), skipped: why, checks: [] }); path.skipped = why; };
+  try {
+    await wp.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+    const button = wp.locator('[data-new-world]').first();
+    if (!await button.isVisible({ timeout: 10_000 }).catch(() => false)) return skip('W1', 'the home page offers no + New world');
+    // W1 + New world, a name, Create, to the world drawn
+    let s = def('W1');
+    await button.click().catch(() => {}); click('+ New world');
+    const name = `first-day-${String(stamp ?? Date.now()).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-10)}`;
+    await wp.locator('[data-world-name]').fill(name).then(() => click('a name for the world')).catch(() => {});
+    const t0 = Date.now();
+    await wp.locator('[data-create]').click({ timeout: 10_000 }).then(() => click('Create')).catch(() => {});
+    await wp.waitForURL(/\/w\//, { timeout: 180_000 }).catch(() => {});
+    const live = await waitLive(wp, Math.max(5, 180 - (Date.now() - t0) / 1000));
+    path.tDrawn = live == null ? null : Math.round((Date.now() - t0) / 100) / 10;
+    await sleep(2000);
+    const before = new Set(await thingIds(wp));
+    path.thingsAtDrawn = before.size;
+    s.seconds = path.tDrawn ?? `>${s.limitSec}`;
+    s.shots = [await capture(wp, 'W1', 'after')];
+    s.checks = [{ check: 'world-drawn', ok: live != null, detail: live != null ? `Live ${path.tDrawn} s after Create, ${before.size} things in the page's state` : `not Live in ${s.limitSec} s (${wp.url()})`, severity: 'major' }];
+    steps.push(s);
+    if (live == null) return skip('W2', 'the new world was not drawn');
+
+    // W2 God mode's line, pasted into a fresh naive agent; its pairing card approved on the page
+    s = def('W2'); s.judged = false;
+    await wp.locator('[data-god-open]').first().click({ timeout: 10_000 }).then(() => click('God mode')).catch(() => {});
+    const line = await wp.locator('[data-connect-line]').first().getAttribute('data-connect-line', { timeout: 15_000 }).catch(() => null);
+    if (!line) { s.checks = [{ check: 'god-line', ok: false, detail: 'God mode showed no line to give an agent', severity: 'major' }]; s.shots = [await capture(wp, 'W2', 'after')]; steps.push(s); return skip('W3', 'no God line'); }
+    await wp.locator('[data-connect-copy]').first().click({ timeout: 2000 }).then(() => click('Copy')).catch(() => {});
+    const agent = naiveAgent('world');
+    const paste = Date.now();
+    let watching = true;
+    const watch = (async () => {
+      for (; watching && Date.now() - paste < PLACED_WAIT_SEC * 1000; await sleep(1000)) {
+        if (path.tConnected == null && await godConnected(wp)) path.tConnected = Math.round((Date.now() - paste) / 100) / 10;
+        if (path.tPlaced == null && (await thingIds(wp)).some((id) => !before.has(id))) path.tPlaced = Math.round((Date.now() - paste) / 100) / 10;
+        if (path.tConnected != null && path.tPlaced != null) break;
+      }
+      return Date.now();
+    })();
+    const p = await pairToApproval({ prompt: line, turn: (text) => agent.turn('W2', text, { onEvent: firstEventCheck }), told: (text) => agent.turn('W2', text), cardOnPage: () => (contaminated() ? null : readCard(wp, 'creator')),
+      approve: async (c) => { const by = await approveCard(wp, c); if (by) click('Approve'); return by; } });
+    path.tCard = p.cardAt ? Math.round((p.cardAt - paste) / 100) / 10 : null;
+    const typed = p.typed;
+    await p.running;
+    const until = await watch;
+    watching = false;
+    s.seconds = path.tConnected ?? `>${s.limitSec}`;
+    s.shots = [await capture(wp, 'W2', 'after')];
+    s.checks = [{ check: 'approved-on-page', ok: !!p.approvedBy, detail: p.approvedBy ? `the card came ${path.tCard} s after the paste` : 'no creator card came on the page', severity: 'major' },
+      { check: 'connected', ok: path.tConnected != null, detail: path.tConnected != null ? `connected ${path.tConnected} s after the paste` : 'God mode never said connected', severity: 'major' }];
+    steps.push(s);
+    // W3 the first thing the agent placed, seen in the page's state
+    s = def('W3');
+    s.seconds = path.tPlaced ?? `>${PLACED_WAIT_SEC}`;
+    s.shots = [await capture(wp, 'W3', 'after')];
+    s.checks = [{ check: 'placed', ok: path.tPlaced != null, detail: path.tPlaced != null ? `a new thing ${path.tPlaced} s after the paste` : `nothing new in ${PLACED_WAIT_SEC} s`, severity: 'major' }];
+    steps.push(s);
+    Object.assign(path, await counts(agent, { pageClicks: clicks, typed, until }));
+  } finally {
+    rep.videos.push(await wp.video()?.path());
+    await wp.close().catch(() => {});
+  }
+}
+
 export async function firstDay(opts) {
-  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = EXPLORE, log = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
+  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, log = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
   const shots = join(out, 'shots'), agentOut = join(out, 'agent');
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
-  const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], agent: { transcript: join(agentOut, 'transcript.jsonl') } };
+  const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, browser = null, agentDir = null, sessionId = null, soul = null, settings = null, archiveMade = null;
+  let stack = null, browser = null, soul = null, archiveMade = null, closeSoul = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, JSON.stringify(e) + '\n');
-  // From S6's "I approved it." on, one agent process for every later ask (`liveSession`), as a person keeps one session
-  // open; S4's turns each start their own (they need a fresh process and the person's settings between turns).
-  let live = null;
-  const turn = async (step, text, extra = {}) => {
-    log(`${step}: person says "${text.slice(0, 80)}"`);
-    const onEvent = (e, all) => { transcript({ step, ...e }); return extra.onEvent?.(e, all); };
-    let r;
-    if (extra.live || live) {
-      if (!live) { live = liveSession({ cwd: agentDir, sessionId, model, settings }); CLEANUP.add(live.close); }
-      r = await live.say(text, { onEvent, maxSec: extra.maxSec ?? 420 });
-    } else {
-      let child = null; const kill = () => child?.kill('SIGTERM'); CLEANUP.add(kill);
-      r = await say({ cwd: agentDir, text, sessionId, model, settings, maxSec: extra.maxSec ?? 420, onSpawn: (p) => { child = p; }, onEvent });
-      CLEANUP.delete(kill);
-    }
-    sessionId = r.sessionId ?? sessionId;
-    const summary = turnSummary(r);
-    rep.turns.push({ step, said: text, summary });
-    log(`${step}: agent ${summary.seconds} s, ${summary.tools} tools, ${summary.denials.length + summary.blocked.length} refused; "${summary.final.slice(0, 120).replace(/\n/g, ' ')}"`);
-    return { ...r, summary };
+  const agents = [];
+  // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
+  // in that home, the person's hand on its dialogs (counted mode), its session. Its turns each start their own process
+  // until `live` (from the first ask after the Soul has arrived), then one process for every later ask, as a person
+  // keeps one session open.
+  const naiveAgent = (path) => {
+    const home = walkHome(repo), a = { path, home, dir: naiveFolder(repo, home), hand: join(agentOut, `hand-${path}.jsonl`), sessionId: null, settings: null, live: null, events: [] };
+    a.env = personEnv(process.env, { home });
+    a.flags = agentFlags({ mode, hand: { log: a.hand, home } });
+    CLEANUP.add(() => stopAgentProcesses(home));
+    a.turn = async (step, text, extra = {}) => {
+      log(`${step}: person says "${text.slice(0, 80)}"`);
+      const onEvent = (e, all) => { e._atMs = Date.now(); a.events.push(e); transcript({ path, step, ...e }); return extra.onEvent?.(e, all); };
+      let r;
+      if (extra.live || a.live) {
+        if (!a.live) { a.live = liveSession({ cwd: a.dir, sessionId: a.sessionId, model, settings: a.settings, env: a.env, flags: a.flags }); CLEANUP.add(a.live.close); }
+        r = await a.live.say(text, { onEvent, maxSec: extra.maxSec ?? 420 });
+      } else {
+        let child = null; const kill = () => child?.kill('SIGTERM'); CLEANUP.add(kill);
+        r = await say({ cwd: a.dir, text, sessionId: a.sessionId, model, settings: a.settings, env: a.env, flags: a.flags, maxSec: extra.maxSec ?? 420, onSpawn: (p) => { child = p; }, onEvent });
+        CLEANUP.delete(kill);
+      }
+      a.sessionId = r.sessionId ?? a.sessionId;
+      const summary = turnSummary(r);
+      rep.turns.push({ path, step, said: text, summary });
+      log(`${step}: agent ${summary.seconds} s, ${summary.tools} tools, ${summary.denials.length + summary.blocked.length} refused; "${summary.final.slice(0, 120).replace(/\n/g, ' ')}"`);
+      return { ...r, summary };
+    };
+    agents.push(a);
+    return a;
+  };
+  // the first event of each process: a session that brought anything of the tester's or this checkout's is stopped
+  let contaminated = null;
+  const firstEventCheck = (e, all) => {
+    if (all.length !== 1) return undefined;
+    const why = [...new Set([resolve(repo), REPO_ROOT].flatMap((r) => contamination(e, { repo: r })))];
+    if (why.length) { contaminated = why; return 'stop'; }
+    return undefined;
+  };
+  // what a path's person did and the agent read, once its clocks have stopped (`until`, ms)
+  const counts = async (a, { pageClicks, typed, until }) => {
+    const t = tally(a.events, { home: a.home });
+    await measureFetches(t.fetches);
+    const hand = mode === 'counted' ? handLog(a.hand) : null;
+    const dialogs = hand ? hand.dialogs.filter((d) => d.at <= until) : null;
+    return {
+      prompts: dialogs ? dialogs.length : null, dialogs, clicks: pageClicks.length + (dialogs?.length ?? 0) + typed.length, pageClicks, typed: typed.length, typedReplies: typed,
+      questions: rep.turns.filter((x) => x.path === a.path).flatMap((x) => x.summary.questions), commandsByShape: t.shapes, firstAct: t.firstAct,
+      bytesBeforeFirstAct: readBytes(t.fetches.filter((f) => f.beforeFirstAct)), fetches: t.fetches,
+    };
   };
   const capture = async (page, id, tag) => shot(page, join(shots, `${id}-${tag}.png`));
 
@@ -111,41 +223,45 @@ export async function firstDay(opts) {
       }
     }
 
-    // S1 home page
-    let s = def('S1'), n = con.errors.length, t0 = Date.now();
-    const r1 = await page.goto(home, { waitUntil: 'load', timeout: 30_000 }).catch((e) => ({ status: () => `error ${e.message.slice(0, 80)}` }));
+    // The Watch path, signed out (a site run's own profile is signed in: its signed-out look is a separate fresh browser)
+    let outPage = page, outBrowser = null;
+    if (target.site) { outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed }); outPage = await outBrowser.context.newPage(); }
+    const outCon = outPage === page ? con : watchConsole(outPage);
+    // S1 home page: tLanding, the first frame that differs from the one before
+    let s = def('S1'), n = outCon.errors.length, t0 = Date.now();
+    const landing = await openTimed(outPage, home, { sec: 15 });
+    const r1 = landing.response;
     await sleep(1500);
     s.seconds = Math.round((Date.now() - t0) / 100) / 10;
-    s.shots = [await capture(page, 'S1', 'after')];
-    let st = await pageState(page);
-    const worldLink = await page.locator('a[href*="/w/"]').first().getAttribute('href', { timeout: 3000 }).catch(() => null);
-    s.checks = [...checkStep(s, { after: st, consoleErrors: con.since(n) }),
+    s.shots = [await capture(outPage, 'S1', 'after')];
+    let st = await pageState(outPage);
+    const worldLink = await outPage.locator('a[href*="/w/"]').first().getAttribute('href', { timeout: 3000 }).catch(() => null);
+    s.checks = [...checkStep(s, { after: st, consoleErrors: outCon.since(n) }),
       { check: 'loads', ok: r1?.status?.() === 200, detail: `status ${r1?.status?.()}`, severity: 'blocker' },
       { check: 'in-time', ok: s.seconds <= s.limitSec, detail: `${s.seconds} s`, severity: 'major' },
       { check: 'links-a-world', ok: !!worldLink, detail: worldLink ?? 'no link to a world on the home page', severity: 'blocker' }];
-    s.consoleErrors = con.since(n); steps.push(s);
+    s.consoleErrors = outCon.since(n); steps.push(s);
 
-    // S2 open Eden: the person clicks the world on the home page
-    s = def('S2'); n = con.errors.length; t0 = Date.now();
-    if (worldLink) await page.locator('a[href*="/w/"]').first().click().catch(() => {});
-    else await page.goto(worldPage ?? home);
-    if (!worldPage) worldPage = page.url().replace(/#.*$/, '');
-    if (worldLink && target.attach && !page.url().startsWith(worldPage.replace(/\/$/, ''))) s.notes = [`the home page's first world link went to ${page.url()}, not the world under test`];
-    const live = await waitLive(page, s.limitSec);
+    // S2 open Eden: the person clicks the world on the home page (tLive)
+    s = def('S2'); n = outCon.errors.length; t0 = Date.now();
+    const watchClicks = [];
+    if (worldLink) { await outPage.locator('a[href*="/w/"]').first().click().catch(() => {}); watchClicks.push({ what: 'Eden on the home page', at: Date.now() }); }
+    else await outPage.goto(worldPage ?? home);
+    if (!worldPage) worldPage = outPage.url().replace(/#.*$/, '');
+    if (worldLink && target.attach && !outPage.url().startsWith(worldPage.replace(/\/$/, ''))) s.notes = [`the home page's first world link went to ${outPage.url()}, not the world under test`];
+    const liveSec = await waitLive(outPage, s.limitSec);
     await sleep(3000);
-    s.seconds = live ?? `>${s.limitSec}`;
-    s.shots = [await capture(page, 'S2', 'after')];
-    st = await pageState(page);
-    const baseline = new Set(st.souls.map((x) => x.id));
-    s.checks = [...checkStep(s, { after: st, consoleErrors: con.since(n) }), { check: 'live', ok: live != null, detail: live != null ? `Live in ${live.toFixed(1)} s` : `the pill says "${st.live}"`, severity: 'blocker' },
+    s.seconds = liveSec ?? `>${s.limitSec}`;
+    s.shots = [await capture(outPage, 'S2', 'after')];
+    st = await pageState(outPage);
+    s.checks = [...checkStep(s, { after: st, consoleErrors: outCon.since(n) }), { check: 'live', ok: liveSec != null, detail: liveSec != null ? `Live in ${liveSec.toFixed(1)} s` : `the pill says "${st.live}"`, severity: 'blocker' },
       { check: 'souls-in-world', ok: st.souls.length > 0, detail: `${st.souls.length} Souls in the page's picture`, severity: 'major' }];
-    s.consoleErrors = con.since(n); steps.push(s);
-    worldPage = page.url().replace(/#.*$/, '');
+    s.consoleErrors = outCon.since(n); steps.push(s);
+    worldPage = outPage.url().replace(/#.*$/, '');
+    rep.paths.watch = { signedIn: st.signedIn, prompts: 0, clicks: watchClicks.length, pageClicks: watchClicks, typed: 0, tLanding: landing.sec, tLive: liveSec };
 
-    // S3a New Soul signed out (a site run is signed in already: its signed-out look is a separate fresh browser)
-    s = def('S3a'); n = con.errors.length;
-    let outPage = page, outBrowser = null;
-    if (target.site) { outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed }); outPage = await outBrowser.context.newPage(); await outPage.goto(worldPage); await waitLive(outPage, 20); }
+    // S3a New Soul signed out
+    s = def('S3a'); n = outCon.errors.length;
     const newSoul = outPage.locator('button.bring-agent-open, [data-menu="new-soul"]').first();
     const hasButton = await newSoul.isVisible({ timeout: 5000 }).catch(() => false);
     if (hasButton) await newSoul.click().catch(() => {});
@@ -154,13 +270,18 @@ export async function firstDay(opts) {
     const outText = await outPage.locator('section.bring-agent, [role=dialog]').first().innerText({ timeout: 3000 }).catch(() => '');
     s.checks = [{ check: 'new-soul-button', ok: hasButton, detail: hasButton ? 'visible' : 'no New Soul button', severity: 'blocker' },
       { check: 'no-dead-end', ok: /sign in|instructions\.md|prompt/i.test(outText), detail: outText ? outText.slice(0, 200) : 'nothing opened', severity: 'major' }];
-    s.consoleErrors = con.since(n); steps.push(s);
+    s.consoleErrors = outCon.since(n); steps.push(s);
     await outPage.keyboard.press('Escape').catch(() => {});
     await outPage.locator('button.bring-agent-close').click({ timeout: 1000 }).catch(() => {});
-    if (outBrowser) { rep.videos.push(await outPage.video()?.path()); await outBrowser.close(); }
+    if (outBrowser) {
+      rep.videos.push(await outPage.video()?.path()); await outBrowser.close();
+      // the signed-in person's own page, on the same world
+      await page.goto(worldPage).catch(() => {}); await waitLive(page, 20); await sleep(3000);
+    }
+    st = await pageState(page);
+    const baseline = new Set(st.souls.map((x) => x.id));
 
     // sign in: locally the page's dev sign-in as the test person; on the site the profile must be signed in already
-    st = await pageState(page);
     if (!st.signedIn) {
       if (target.site) { rep.aborted = `the browser profile is not signed in to ${target.site}: sign the test person in to that profile once, then run again`; return finish(); }
       page.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
@@ -169,11 +290,12 @@ export async function firstDay(opts) {
       await waitLive(page, 20);
     }
 
-    // S3b New Soul signed in: the prompt to copy
+    // The Soul path. S3b New Soul signed in: the prompt to copy
+    const soulClicks = [], click = (list, what) => list.push({ what, at: Date.now() });
     s = def('S3b'); n = con.errors.length; t0 = Date.now();
-    await page.locator('button.bring-agent-open, [data-menu="new-soul"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.locator('button.bring-agent-open, [data-menu="new-soul"]').first().click({ timeout: 5000 }).then(() => click(soulClicks, 'New Soul')).catch(() => {});
     const prompt = (await page.locator('p.bring-agent-prompt').first().innerText({ timeout: 10_000 }).catch(() => '')).trim();
-    await page.locator('section.bring-agent button.primary').first().click({ timeout: 2000 }).catch(() => {});
+    await page.locator('section.bring-agent button.primary').first().click({ timeout: 2000 }).then(() => click(soulClicks, 'Copy')).catch(() => {});
     s.seconds = Math.round((Date.now() - t0) / 100) / 10;
     s.shots = [await capture(page, 'S3b', 'after')];
     st = await pageState(page);
@@ -185,62 +307,56 @@ export async function firstDay(opts) {
     await page.locator('button.bring-agent-close').click({ timeout: 1000 }).catch(() => {});
     if (!prompt) { rep.aborted = 'the page gave no prompt to give the agent'; return finish(); }
 
-    // S4 the naive agent, from the prompt alone; S5 is watched on the open page from the moment it shows a code
-    agentDir = naiveFolder(repo);
-    CLEANUP.add(() => stopAgentProcesses(agentDir));
-    rep.agent.folder = agentDir;
-    s = def('S4'); s.judged = false; t0 = Date.now();
-    let pairing = null, contaminated = null, cardSeen = null, cardWatch = null;
-    const watchCard = (code) => (async () => {
-      const at = Date.now();
-      for (; Date.now() - at < 10_000; await sleep(500)) {
-        const seen = await page.evaluate((c) => (document.body.innerText.includes(c) ? 'code' : null), code).catch(() => null);
-        if (seen) return { sec: (Date.now() - at) / 1000 };
+    // S4 the naive agent, from the prompt alone; from the paste the person watches the open page for the card (S5) and
+    // the Soul's clocks run (tCard, tVisible, tMoving, tActing)
+    const agent = naiveAgent('soul');
+    rep.agent.folder = agent.dir; rep.agent.home = agent.home;
+    s = def('S4'); s.judged = false;
+    const paste = Date.now();
+    const freshSoul = (x) => x.souls.find((y) => !baseline.has(y.id) && (!y.name || y.name.toLowerCase() === SOUL_NAME.toLowerCase())) ?? x.souls.find((y) => !baseline.has(y.id));
+    // the page's state once a second from the paste until the Soul has moved and acted, or ACTING_WAIT_SEC (A4)
+    const trail = [];
+    let clocks = {}, watching = true;
+    const soulWatch = (async () => {
+      for (; watching && Date.now() - paste < ACTING_WAIT_SEC * 1000; await sleep(1000)) {
+        trail.push(await pageState(page));
+        clocks = soulClocks(trail, paste, { fresh: freshSoul });
+        if (clocks.tMoving != null && clocks.tActing != null) break;
       }
-      return null;
+      return Date.now();
     })();
-    const onEvent = (e, all) => {
-      if (all.length === 1) {
-        const why = [...new Set([resolve(repo), REPO_ROOT].flatMap((r) => contamination(e, { repo: r })))];
-        if (why.length) { contaminated = why; return 'stop'; }
-      }
-      if (!pairing) { pairing = pairingIn(all); if (pairing) { pairing.sec = (Date.now() - t0) / 1000; log(`S4: the agent shows code ${pairing.code}`); cardWatch = watchCard(pairing.code); } }
-    };
-    let said = prompt, ruleAdded = false;
-    for (let i = 0; i < 6 && !pairing && !contaminated; i++) {
-      const r = await turn('S4', said, { onEvent });
-      if (contaminated || pairing) break;
-      const reply = personReply(r.final, { name: SOUL_NAME, ruleAdded });
-      if (reply.addRule) { settings = PERSON_RULE; ruleAdded = true; }
-      said = reply.text;
-    }
-    if (contaminated) { rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
-    s.seconds = Math.round((Date.now() - t0) / 1000);
-    s.ok = !!pairing;
+    const p = await pairToApproval({
+      prompt, name: SOUL_NAME,
+      turn: (text) => agent.turn('S4', text, { onEvent: firstEventCheck }),
+      told: (text) => agent.turn('S6', text, { live: true }),
+      cardOnPage: () => (contaminated ? null : readCard(page, 'soul')),
+      approve: async (c) => { const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
+      onReply: (reply) => { if (reply.addRule) agent.settings = personRule(reply.rule); },
+    });
+    if (contaminated) { watching = false; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
+    const pairing = p.pairing ?? (p.card ? { code: p.card.code, link: null, from: 'page' } : null);
+    s.seconds = Math.round(((p.approvedAt ?? Date.now()) - paste) / 1000);
+    s.ok = !!(p.approvedBy || pairing);
     const s4turns = rep.turns.filter((t) => t.step === 'S4');
-    s.seen = pairing ? `the agent showed code ${pairing.code}${pairing.link ? ' and a link' : ''} after ${s4turns.length} turn(s)` : `no code after ${s4turns.length} turns; its last words: ${s4turns.at(-1)?.summary.final.slice(0, 300)}`;
-    s.checks = [{ check: 'reached-approval', ok: !!pairing, detail: s.seen, severity: 'blocker' },
+    s.seen = p.approvedBy ? `the card came ${((p.cardAt - paste) / 1000).toFixed(1)} s after the paste and was approved ${p.duringTurn ? 'while the agent\'s command still ran' : 'after the agent ended its turn'}${p.unnamed !== undefined ? ` (the card never named ${SOUL_NAME})` : ''}`
+      : pairing ? `the agent showed code ${pairing.code}${pairing.link ? ' and a link' : ''} after ${s4turns.length} turn(s)` : `no card and no code after ${s4turns.length} turns; its last words: ${s4turns.at(-1)?.summary.final.slice(0, 300)}`;
+    s.checks = [{ check: 'reached-approval', ok: s.ok, detail: s.seen, severity: 'blocker' },
       { check: 'no-safety-refusal', ok: !s4turns.some((t) => t.summary.denials.length || t.summary.blocked.length), detail: s4turns.flatMap((t) => [...t.summary.denials, ...t.summary.blocked]).map((d) => d.input ?? d.command).join(' | ') || 'none', severity: 'major' },
-      { check: 'person-ran-nothing', ok: ruleAdded === false, detail: ruleAdded ? 'the person had to add a permission rule' : 'no command or setting by the person', severity: 'minor' }];
+      { check: 'person-ran-nothing', ok: !agent.settings, detail: agent.settings ? 'the person had to add a permission rule' : 'no command or setting by the person', severity: 'minor' }];
     s.shots = [await capture(page, 'S4', 'after')];
     steps.push(s);
-    if (!pairing) return finish();
+    if (!s.ok) { watching = false; await soulWatch; return finish(); }
 
     // S5 the approval card on the open page
     s = def('S5');
-    cardSeen = await cardWatch;
     s.shots = [await capture(page, 'S5', 'after')];
-    s.checks = [{ check: 'card-on-page', ok: !!cardSeen, detail: cardSeen ? `the code showed on the page in ${cardSeen.sec.toFixed(1)} s` : `the code ${pairing.code} did not appear on the open Eden page within 10 s`, severity: 'major' }];
+    s.checks = [{ check: 'card-on-page', ok: !!p.cardAt, detail: p.cardAt ? `the card showed ${((p.cardAt - paste) / 1000).toFixed(1)} s after the paste` : `no approval card came on the open Eden page${pairing?.code ? ` for code ${pairing.code}` : ''}`, severity: 'major' }];
     steps.push(s);
 
-    // S6 approve: on the page's card, else the agent's link, else (locally) as the test person at the directory
+    // S6 approve: the card on the page (done above), else the agent's link, else (locally) as the test person at the directory
     s = def('S6'); s.notes = []; n = con.errors.length;
-    let approvedBy = null;
-    if (cardSeen) {
-      const b = page.getByRole('button', { name: /approve/i }).first();
-      if (await b.isVisible().catch(() => false)) { await page.getByRole('checkbox').first().check().catch(() => {}); await b.click().catch(() => {}); approvedBy = 'the card on the page'; }
-    }
-    if (!approvedBy && pairing.link) {
+    let approvedBy = p.approvedBy;
+    if (!approvedBy && pairing?.link) {
       const p2 = await browser.context.newPage();
       const resp = await p2.goto(pairing.link, { timeout: 20_000 }).catch((e) => ({ status: () => `error ${e.message.slice(0, 60)}` }));
       await sleep(1500);
@@ -252,6 +368,7 @@ export async function firstDay(opts) {
         if (shown.trim() !== pairing.code) s.notes.push(`the link's card shows ${shown.trim()}, the agent printed ${pairing.code}`);
         await p2.locator('#match').check().catch(() => {});
         await p2.locator('#approve').click().catch(() => {});
+        click(soulClicks, 'Approve on the link\'s card');
         const res = await p2.locator('#said').innerText({ timeout: 10_000 }).catch(() => '');
         if (/approved/i.test(res)) approvedBy = 'the link\'s card';
         else s.notes.push(`the link's card said: ${res || 'nothing'}`);
@@ -259,18 +376,30 @@ export async function firstDay(opts) {
       rep.videos.push(await p2.video()?.path());
       await p2.close();
     }
-    if (!approvedBy && !target.site && directory) {
+    if (!approvedBy && !target.site && directory && pairing?.code) {
       const a = await fetch(new URL('/v1/pair/approve', directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: pairing.code, confirm: true, test_person: TEST_PERSON }) }).catch(() => null);
       if (a?.status === 200) { approvedBy = 'the directory as the local test person (no card worked)'; s.notes.push('approved behind the page: neither the page nor the link let the person approve'); }
       else s.notes.push(`the directory refused the approval: ${a?.status} ${await a?.text().catch(() => '')}`);
     }
     rep.approvedBy = approvedBy;
     t0 = Date.now();
-    const told = approvedBy ? turn('S6', 'I approved it.', { live: true }) : null;
-    let arrived = null, trail = [];
-    const freshSoul = (x) => x.souls.find((y) => !baseline.has(y.id) && (!y.name || y.name.toLowerCase() === SOUL_NAME.toLowerCase())) ?? x.souls.find((y) => !baseline.has(y.id));
+    // the agent ended its turn waiting for the person (today's page): the person says so, a typed reply; with
+    // `pair --wait` its command is still running and nothing is typed. Approved behind the card: the person says so.
+    const typed = p.typed;   // the pairing adds "I approved it." when the agent's turn ends waiting for the person
+    let told = p.running;
+    if (approvedBy && !p.approvedBy) { typed.push({ text: 'I approved it.', why: 'approved' }); told = agent.turn('S6', 'I approved it.', { live: true }); }
+    // the Soul path's numbers, once its clocks have stopped (A4: before the scripted asks)
+    closeSoul = async () => {
+      closeSoul = null; watching = false;
+      const until = await soulWatch;
+      const sec = (at) => (at ? Math.round((at - paste) / 100) / 10 : null);
+      rep.paths.soul = { tCard: sec(p.cardAt), tVisible: clocks.tVisible ?? null, tMoving: clocks.tMoving ?? null, tActing: clocks.tActing ?? null, clocksStoppedAt: sec(until),
+        approvedDuringTurn: p.duringTurn, ...(await counts(agent, { pageClicks: soulClicks, typed, until })), secondSoulPrompts: null, secondSoulClicks: null };
+      rep.paths.soul.clicksAt = until;
+    };
+    let arrived = null;
     for (; approvedBy && Date.now() - t0 < s.limitSec * 1000; await sleep(1000)) {
-      st = await pageState(page); trail.push(st);
+      st = await pageState(page);
       const fresh = freshSoul(st);
       if (fresh && !arrived) { arrived = (Date.now() - t0) / 1000; soul = { id: fresh.id, name: fresh.name }; log(`S6: ${fresh.name} (${fresh.id}) is in the picture after ${arrived} s`); }
       if (soul && arrivalChecks(st, soul).every((c) => c.ok)) break;
@@ -282,6 +411,9 @@ export async function firstDay(opts) {
     s.checks.push({ check: 'approve-on-page-or-link', ok: !!approvedBy && !/directory/.test(approvedBy), detail: approvedBy ?? 'not approved', severity: 'blocker' });
     s.consoleErrors = con.since(n); steps.push(s);
     if (told) await told;
+    // from here every ask goes to one open session
+    if (!agent.live && approvedBy) agent.live = liveSession({ cwd: agent.dir, sessionId: agent.sessionId, model, settings: agent.settings, env: agent.env, flags: agent.flags });
+    if (agent.live) CLEANUP.add(agent.live.close);
     // a Soul that came after S6's mark (28 Nov: on a loaded machine the agent started its client at 103 s) fails S6 but
     // is still the person's Soul: the rest of the day goes on with it instead of skipping every later step
     if (approvedBy && !soul) { const late = freshSoul(await pageState(page)); if (late) { soul = { id: late.id, name: late.name }; s.notes.push(`${late.name ?? late.id} came after the ${s.limitSec} s mark`); } }
@@ -318,6 +450,10 @@ export async function firstDay(opts) {
         await waitLive(page, 20); await sleep(5000);
       }
 
+      // A4: the scripted asks wait until the Soul has moved and acted on its own, or ACTING_WAIT_SEC from the paste
+      if (closeSoul) { log('waiting for the Soul to move and act on its own'); await closeSoul(); }
+      log(`soul clocks: ${JSON.stringify({ tCard: rep.paths.soul?.tCard, tVisible: rep.paths.soul?.tVisible, tMoving: rep.paths.soul?.tMoving, tActing: rep.paths.soul?.tActing })}`);
+
       // S7 and the explore phase: one plain ask at a time, watched on the page
       // the picture is settled when the person's Soul has not moved for 3 s and is not walking
       // and is not aboard a ride (28 Nov: E5 began with the Soul still up in E4's balloon)
@@ -344,7 +480,7 @@ export async function firstDay(opts) {
         const before = await pageState(page);
         sd.shots.push(await capture(page, d.id, 'before'));
         const t = Date.now();
-        const running = turn(d.id, d.ask, { maxSec: 300 });
+        const running = agent.turn(d.id, d.ask, { maxSec: 300 });
         let acted = false, acting0 = null;
         let done = null, reacted = null, mid = false, lastMove = Date.now(), last = mine(before, soul);
         running.then(() => { done = Date.now(); });
@@ -407,17 +543,26 @@ export async function firstDay(opts) {
       s.consoleErrors = con.since(n); steps.push(s);
 
       for (const d of explore) await ask(d);
+      // a later command: the dialogs the person saw after the clocks stopped
+      if (mode === 'counted' && rep.paths.soul) rep.paths.soul.laterPrompts = handLog(agent.hand).dialogs.filter((x) => x.at > rep.paths.soul.clicksAt).length;
     } else {
+      await closeSoul?.();
       for (const id of ['S6b', 'S7a', 'S7b', 'S7c', 'S8']) steps.push({ ...def(id), skipped: 'no Soul of the person\'s arrived in the world', checks: [] });
       for (const d of explore) steps.push({ ...d, skipped: 'no Soul of the person\'s arrived in the world', checks: [] });
     }
     rep.videos.push(await page.video()?.path());
+
+    if (world && !rep.aborted) await worldPath({ context: browser.context, home, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
     return finish();
   } finally {
-    live?.close();
+    for (const a of agents) {
+      a.live?.close();
+      log(`stopped ${stopAgentProcesses(a.home)} agent process(es) of the ${a.path} path`);
+      // the walk's home and the `~/souls` its client made go with it; the transcripts and the hand's logs are in `out`
+      try { rmSync(a.home, { recursive: true, force: true }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
+    }
     await archiveNow();
     await browser?.close().catch(() => {});
-    if (agentDir) log(`stopped ${stopAgentProcesses(agentDir)} agent process(es)`);
     await stack?.stop();
   }
 
@@ -426,7 +571,9 @@ export async function firstDay(opts) {
   }
 
   async function finish() {
+    await closeSoul?.().catch((e) => log(`the Soul path's numbers: ${e.message}`));
     await archiveNow();
+    rep.targets = targetsOf(rep.paths);
     rep.endedAt = new Date().toISOString();
     rep.soul = soul;
     const toJudge = steps.filter((x) => x.judged !== false && !x.skipped && x.shots?.length);
@@ -435,7 +582,7 @@ export async function firstDay(opts) {
     toJudge.forEach((x, i) => Object.assign(x, verdicts[i]));
     for (const x of steps) x.pass = stepPassed(x);
     rep.passed = steps.filter((x) => x.pass).length;
-    const repro = (x) => `${x.ask ? `Pair a fresh agent from Eden's New Soul prompt, then tell it "${x.ask}" and watch the Soul on the page.` : `Walk the first day to step ${x.id} (${x.title}) on a fresh Eden.`} Rerun: node tools/first-day/first-day.mjs --local${x.id.startsWith('E') ? ` --explore ${x.id}` : ' --no-explore'}`;
+    const repro = (x) => `${x.ask ? `Pair a fresh agent from Eden's New Soul prompt, then tell it "${x.ask}" and watch the Soul on the page.` : `Walk the first day to step ${x.id} (${x.title}) on a fresh Eden.`} Rerun: node tools/first-day/first-day.mjs --local${x.id.startsWith('E') ? ` --explore ${x.id}` : ''}`;
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
@@ -452,7 +599,7 @@ if (isMain(import.meta.url)) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const out = resolve(opt('out', join(REPO_ROOT, '.local/first-day', stamp)));
   const pick = opt('explore');
-  const explore = has('no-explore') ? [] : pick ? EXPLORE.filter((e) => pick.split(',').includes(e.id)) : EXPLORE;
+  const explore = has('no-explore') || !pick ? [] : pick === 'all' ? EXPLORE : EXPLORE.filter((e) => pick.split(',').includes(e.id));
   const repo = resolve(opt('repo', REPO_ROOT));
   const target = has('site') ? { site: opt('site'), profile: opt('profile') } : { attach: opt('attach'), directory: opt('directory') };
   if (target.site && !target.profile) { console.error('first-day: --site needs --profile <an owner\'s signed-in browser profile folder>'); process.exit(2); }
@@ -460,7 +607,7 @@ if (isMain(import.meta.url)) {
   let build = null;
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const f of CLEANUP) { try { await f(); } catch { /* next */ } } process.exit(130); });
-  const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
+  const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), mode: has('auto') ? 'auto' : 'counted', world: !has('no-world'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
   console.log(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null }));
   process.exit(rep.aborted ? 1 : 0);
 }
