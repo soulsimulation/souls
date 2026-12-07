@@ -455,20 +455,36 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
             .insert(base.to_owned());
     }
     let prefix = import_eden::header(w.root, &rules).unwrap();
-    let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
-        .unwrap()
-        .records;
-    let first = records
-        .iter()
-        .find(|record| !sim::recorder::is_input(record))
-        .expect("the served log has a part");
-    let first = replica::effects::Part::read(first).expect("a non-input log record is a part");
-    let path = PathBuf::from(replica::stream::header_path(&prefix))
-        .with_file_name(replica::encode::to_hex(&first.header));
-    let header = replica::effects::Header::read(
-        &std::fs::read(w.dir.join("views").join(&path)).expect("the actual served header"),
-    )
-    .expect("a canonical served header");
+    // The served world writes its log first and its views (the header file) a moment later, on its own thread, so
+    // under load a copy asked for right after an answer can find a log with no view yet. Wait for what the copy
+    // needs to exist, the log's first part and the header file it names, rather than for a time.
+    let end = Instant::now() + Duration::from_secs(300);
+    let (records, first, path, header) = loop {
+        let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+            .unwrap()
+            .records;
+        let found = records
+            .iter()
+            .find(|record| !sim::recorder::is_input(record))
+            .map(|first| {
+                replica::effects::Part::read(first).expect("a non-input log record is a part")
+            })
+            .and_then(|first| {
+                let path = PathBuf::from(replica::stream::header_path(&prefix))
+                    .with_file_name(replica::encode::to_hex(&first.header));
+                let bytes = std::fs::read(w.dir.join("views").join(&path)).ok()?;
+                let header = replica::effects::Header::read(&bytes).ok()?;
+                Some((first, path, header))
+            });
+        if let Some((first, path, header)) = found {
+            break (records, first, path, header);
+        }
+        assert!(
+            Instant::now() < end,
+            "the served log has a part, and its served header arrives"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert_eq!(
         header.hash().to_bytes(),
         first.header,
@@ -7928,7 +7944,6 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
-    const H: i64 = 1_200_000;
     let d = scratch("a3bay");
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 6, (36, -20), Some(&d.join("entries")));
@@ -8040,8 +8055,18 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             (3, Value::Array(vec![int(at.x), int(at.y), int(at.z)])),
         ])
     };
-    // Crew `c` of Souls `ab` takes `p` (a frame across x, a beam along z), carries it to `to` and puts it there.
-    let frame_across = |at: Vec3| (v3(at.x + H, 0, at.z), v3(at.x - H, 0, at.z));
+    // A frame's second crew of two, while its first two stand beside its edges ([`frame_ends`]): off the frame's face
+    // outside the bay (`out`, toward -z or +z), in line with its edges, so each is within reach of the grip at its
+    // edge and a body's room from the holder there. Sent beside the holders (1.2 m from the middle, 0.24 m from a
+    // holder), each stood crowded 0.33 m off a holder, in the beams' crew's way: its back, kept a walker's room from
+    // it, was held up (`souls:crew-held-up`); main now answers that walk `goal-unreachable`.
+    let frame_off = |at: Vec3, out: i64| {
+        let edge = FRAME_FROM - sim::activity::carry::grips::HOLD_STAND;
+        (
+            v3(at.x + edge, 0, at.z + out * FRAME_OFF),
+            v3(at.x - edge, 0, at.z + out * FRAME_OFF),
+        )
+    };
     // A frame's carriers stand beside its edges and a beam's at its ends, at a bay's slot at its mouth ([`frame_ends`],
     // [`beam_ends`]): each within reach of its hold (#5067).
     let beam_along = beam_ends;
@@ -8077,9 +8102,9 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
         holds.push(c);
     }
     let [crew_a, crew_b] = [holds[0], holds[1]];
-    // The change of crew on frame A, held in its slot: a new crew of two (Souls 5, 6) on the frame, beside its edges,
-    // before the old two leave (four holding it, then two).
-    let (f0, f1) = frame_across(ua);
+    // The change of crew on frame A, held in its slot: a new crew of two (Souls 5, 6) on the frame, off its face by its
+    // edges ([`FRAME_OFF`]), before the old two leave (four holding it, then two).
+    let (f0, f1) = frame_off(ua, if ua.z < ub.z { -1 } else { 1 });
     both(
         &w,
         &mut souls,
@@ -8678,6 +8703,10 @@ const BEAM_END: i64 = 760_000;
 /// the bay (its mouth), µm: no carrier can stand on that line within reach of an end grip (the frames' columns stand on
 /// it), so the beam is set in from here on the world's straight track, each end carrier 0.57 m from its grip then.
 const BEAM_MOUTH: i64 = 450_000;
+/// How far off a held frame's face a second crew stands to join its holders, µm: within a grip's reach (0.7 m,
+/// `carry::GRIP_REACH`) of the grip at its edge, and about 0.68 m from the holder 0.35 m beyond that edge, more than
+/// two bodies' radii (0.56 m) from it.
+const FRAME_OFF: i64 = 600_000;
 /// A rack bay's beam slots' lines either side of its middle, x µm (`rack_bay.json`).
 const BEAM_LINE: i64 = 572_000;
 
@@ -9604,13 +9633,18 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
         "team 1 seats frame A in the west bay and holds it",
     )
     .await;
+    // Frame B from the west yard's second stand is first carried 3 m east of it ([`frame_legs`]: out of the stand's
+    // line, along it, and back in): led straight at the bay from where its crew steps out (#6022's routes take the
+    // straight line), the back, still beside the stand, was pressed onto the stand's corner and the crew held up
+    // (`souls:crew-held-up`, 0.5 m off its place).
+    let past_w2 = v3(home(3).x + 3_000_000, 0, home(3).z);
     let crew_wb = carry_in(
         &s,
         s3,
         s6,
         wb,
         frame_ends,
-        &[v3(w_b.x - 3_000_000, 0, w_b.z), w_b],
+        &[past_w2, v3(w_b.x - 3_000_000, 0, w_b.z), w_b],
         into_slot(bw, ub),
         "Souls 3 and 6 seat frame B in the west bay and hold it",
     )
