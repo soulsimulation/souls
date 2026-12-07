@@ -505,6 +505,8 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
           "b":{"steps":[{"step":"wait","us":1}]},
           "no_link":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"link","link":"friend","from":"actor"}]},
           "no_form":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"timer","form":"zz","after_us":5}]},
+          "kept":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"timer","form":"b","after_us":5,"keep_pending":true}]},
+          "bad_keep":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"timer","form":"b","after_us":5,"keep_pending":1}]},
           "over":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"level","to":101,"rate":0}]},
           "too_many":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"count","to":10}]},
           "down":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"reparent","what":"this","into":"here"}]},
@@ -542,7 +544,8 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
             },
             Effect::Timer {
                 form: name("t:b"),
-                after: 5
+                after: 5,
+                keep: false
             },
             Effect::Timed {
                 field: 1,
@@ -568,6 +571,16 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
     assert_eq!(refused("a"), "arg-missing");
     assert_eq!(refused("no_link"), "link-unknown");
     assert_eq!(refused("no_form"), "form-unknown");
+    assert_eq!(refused("bad_keep"), "effect-malformed");
+    assert_eq!(
+        bind_effects(&entry, "kept").expect("binds"),
+        vec![Effect::Timer {
+            form: name("t:b"),
+            after: 5,
+            keep: true
+        }],
+        "#6372: keep_pending keeps a pending timer"
+    );
     assert_eq!(refused("over"), "out-of-range");
     assert_eq!(refused("too_many"), "out-of-range");
     assert_eq!(refused("down"), "no-slot-here");

@@ -81,6 +81,8 @@ fn lecture() -> ActivityKind {
             on: "test:lectern".into(),
             most: Some(most),
         }),
+        least: 1,
+        turns: true,
     };
     ActivityKind {
         name: name(&full(LECTURE)),

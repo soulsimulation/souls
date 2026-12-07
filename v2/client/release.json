@@ -1,11 +1,11 @@
 {
-  "version": "0.3.0",
-  "sha256": "ba82f2488541040ed6a2deafd03b7887d0b04137f26cd7e17f0741778473eecf",
-  "bytes": 9666560,
+  "version": "0.4.2",
+  "sha256": "7f4ee4b86e428a1b51a2f97836472498385e330d38da52faaed02d4c3b72046b",
+  "bytes": 10250240,
   "kit": {
-    "version": "2.1",
+    "version": "2.2",
     "protocol": 2
   },
-  "minVersion": "0.0.0",
+  "minVersion": "0.4.0",
   "supported": []
 }

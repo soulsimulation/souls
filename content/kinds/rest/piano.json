@@ -89,8 +89,10 @@
     "card": "An upright piano: sit at its bench and play a tune by mood.",
     "instrument": "instrument",
     "keys": "keys",
-    "howto_play": "Play it (a tune by mood: play, play_happy or play_sad), then stop."
+    "howto_play": "Play it (a tune by mood: play, play_happy or play_sad), then stop.",
+    "upright_piano": "upright piano",
+    "keyboard": "keyboard"
   },
-  "card": {"text":"card","category":"instrument","synonyms":["keys"]},
+  "card": { "text": "card", "category": "instrument", "synonyms": ["upright_piano"], "parts": [{ "name": "keys", "aka": ["keyboard"], "at": "keys" }] },
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"play_sad"},{"form":"stop"}]}}
 }

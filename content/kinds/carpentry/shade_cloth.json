@@ -95,9 +95,15 @@
   "ever": true
  },
  "text": {
-  "card": "A shade-cloth roof panel on two battens: four to six carry it onto both rails."
+   "card": "A shade-cloth roof panel on two battens: four to six carry it onto both rails.",
+   "shade": "shade",
+   "shade_sail": "shade sail"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "shade",
+     "shade_sail"
+   ]
  }
 }

@@ -46,7 +46,9 @@
     "light": "light",
     "ceiling_light": "ceiling light",
     "lamp": "lamp",
-    "hanging_lamp": "hanging lamp"
+    "hanging_lamp": "hanging lamp",
+    "pull_cord": "pull cord",
+    "cord": "cord"
   },
-  "card": { "text": "card", "category": "light", "synonyms": ["ceiling_light", "lamp", "hanging_lamp"] }
+  "card": { "text": "card", "category": "light", "synonyms": ["ceiling_light", "lamp", "hanging_lamp"], "parts": [{ "name": "pull_cord", "aka": ["cord"], "at": "pull_cord" }] }
 }

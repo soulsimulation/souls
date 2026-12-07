@@ -83,9 +83,37 @@
   "ever": true
  },
  "text": {
-  "card": "A timber shade site: two bents 3 m apart, a rail on each side, a cloth on top."
+   "card": "A timber shade site: two bents 3 m apart, a rail on each side, a cloth on top.",
+   "shade": "shade",
+   "shelter": "shelter",
+   "first_frame": "first frame",
+   "second_frame": "second frame",
+   "left_rail": "left rail",
+   "right_rail": "right rail"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "shade",
+     "shelter"
+   ],
+   "parts": [
+     {
+       "name": "first_frame",
+       "at": "bent_a"
+     },
+     {
+       "name": "second_frame",
+       "at": "bent_b"
+     },
+     {
+       "name": "left_rail",
+       "at": "rail_l"
+     },
+     {
+       "name": "right_rail",
+       "at": "rail_r"
+     }
+   ]
  }
 }

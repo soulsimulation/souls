@@ -51,7 +51,8 @@
     "card": "A picnic table with two benches: four sit, food goes on top.",
     "table": "table",
     "picnic": "picnic",
-    "wipe": "wipe"
+    "wipe": "wipe",
+    "picnic_bench": "picnic bench"
   },
-  "card": { "text": "card", "category": "table", "synonyms": ["picnic"] }
+  "card": { "text": "card", "category": "table", "synonyms": ["picnic_bench", "picnic"] }
 }

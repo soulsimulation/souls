@@ -69,9 +69,11 @@
     "lamp": "lamp",
     "standard_lamp": "standard lamp",
     "reading_lamp": "reading lamp",
-    "howto_dim": "Switch it on, then dim it: each press lowers it a step, down to the lowest."
+    "howto_dim": "Switch it on, then dim it: each press lowers it a step, down to the lowest.",
+    "switch": "switch",
+    "light_switch": "light switch"
   },
-  "card": { "text": "card", "category": "light", "synonyms": ["lamp", "standard_lamp", "reading_lamp"] },
+  "card": { "text": "card", "category": "light", "synonyms": ["lamp", "standard_lamp", "reading_lamp"], "parts": [{ "name": "switch", "aka": ["light_switch"], "at": "switch" }] },
   "howtos": {
     "dim": { "text": "howto_dim", "steps": [{ "form": "switch_on" }, { "form": "dim" }] }
   }

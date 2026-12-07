@@ -1123,6 +1123,16 @@ fn held(copy: &Copy, wanted: &BTreeSet<(Id, u64)>) -> Result<BTreeMap<Id, Held>,
         let Value::Map(m) = decode(bytes).map_err(|e| e.to_string())?.value else {
             return Err("a record is a map".into());
         };
+        // A chunk's record (no id, `tree::CHUNK`) continues its node's children: its hashes are walked as theirs.
+        if !m.contains_key(&1) {
+            if let Some(Value::Array(cs)) = m.get(&10) {
+                todo.extend(cs.iter().filter_map(|c| match c {
+                    Value::Bytes(b) => Some(b.clone()),
+                    _ => None,
+                }));
+            }
+            continue;
+        }
         let id = read_id(m.get(&1).ok_or("a record's id")?).map_err(|e| e.to_string())?;
         let kind = match m.get(&2) {
             Some(Value::Text(k)) => k.as_str().to_owned(),

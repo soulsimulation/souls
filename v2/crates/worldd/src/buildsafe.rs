@@ -46,7 +46,9 @@ use replica::tree::Rules;
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
-use sim::ground::scene::{F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
+use sim::ground::scene::{
+    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND,
+};
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -93,6 +95,11 @@ pub fn open_ground(copy: &Replica) -> Option<Id> {
 /// its bounds box as `sim::ground::scene::solids_for_entry` reads it (#6022): the ground judges it where it rests, walked
 /// over on the floor, a wall seated in a bay at a body's height. Bounds it cannot read refuse the whole edit
 /// `part.geometry`, naming the place.
+///
+/// A path or area thing (one placed along a line or over an outline, carrying it in fields 16 and 11) gets no
+/// box from its bounds (#6732): its shape is that line or outline in the world's frame, as the scene reads it, and its
+/// node stands at the frame's origin. A bounds box there stood at the world's origin and buried whoever stood there,
+/// however far away the path ran.
 pub fn stand_as_kinds(
     edit: &mut replica::edit::Edit,
     entries: &Json,
@@ -144,9 +151,11 @@ pub fn stand_as_kinds(
         if let Some(w) = &ways {
             solids = solids.and_then(|s| off_floors(&s, &w.floors));
         }
+        let shaped = fields.contains_key(&F_LINE) || fields.contains_key(&F_OUTLINE);
         if let Some(s) = solids
             && !holds_parts(entry, structure)
             && !walked
+            && !shaped
         {
             fields.entry(F_SOLIDS).or_insert(s);
         }
@@ -480,6 +489,9 @@ pub fn with_buildings(
 /// for a node the batch did not place, before the batch) and still after it: a later set of field 12 never switches
 /// the judgement off for a place whose floors and ways were added from its fields. A place's own kind's bounds are always judged, as
 /// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
+///
+/// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
@@ -592,6 +604,34 @@ pub fn bounds_clear(
         {
             continue;
         }
+        // A path or area thing on the open ground (#6732) is judged by its line or outline, in the world's frame, as
+        // the scene reads it: its node stands at the frame's origin, so bounds about that origin would refuse it for a
+        // Soul standing there, however far away it runs. A Soul whose feet are over its shape, from the open ground
+        // up to its kind's height, is refused: standing, seated or lying (a hedge drawn through a bench a Soul sits
+        // on), not one on a floor above it.
+        let shape = tree
+            .node(th)
+            .filter(|n| n.parent() == ground)
+            .and_then(|n| Shape::of(n.fields()));
+        if let Some(shape) = shape {
+            for (who, at) in &feet {
+                if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
+                    let u = Unsafe {
+                        name: replica::edit::BURIES,
+                        soul: who.soul,
+                        node: who.pose.frame.node,
+                        at: who.pose.position,
+                        thing: None,
+                    };
+                    return Err(replica::edit::Refused {
+                        op: Some(i),
+                        name: replica::edit::BURIES,
+                        detail: u.text(),
+                    });
+                }
+            }
+            continue;
+        }
         let Ok(x) = xform_to(tree, th, gh) else {
             continue;
         };
@@ -626,6 +666,54 @@ pub fn bounds_clear(
         }
     }
     Ok(())
+}
+
+/// The shape of a path or area thing (#6732): its outline (field 11) or its line (field 16) as wide as field 17 says,
+/// in the world's frame, µm.
+struct Shape {
+    outline: Vec<[i64; 2]>,
+    line: Vec<[i64; 2]>,
+    half_width: i64,
+}
+
+impl Shape {
+    /// The shape `fields` carry, if they carry a line or an outline.
+    fn of(fields: &BTreeMap<u64, replica::encode::Value>) -> Option<Shape> {
+        use replica::encode::Value;
+        let um = |v: &Value| match v {
+            Value::Uint(u) => i64::try_from(*u).ok()?.checked_mul(1000),
+            Value::Nint(n) => (-1 - i64::try_from(*n).ok()?).checked_mul(1000),
+            _ => None,
+        };
+        let ring = |f: u64| -> Option<Vec<[i64; 2]>> {
+            let Some(Value::Array(pts)) = fields.get(&f) else {
+                return Some(Vec::new());
+            };
+            pts.iter()
+                .map(|p| match p {
+                    Value::Array(xz) if xz.len() >= 2 => Some([um(&xz[0])?, um(&xz[1])?]),
+                    _ => None,
+                })
+                .collect()
+        };
+        let s = Shape {
+            outline: ring(F_OUTLINE)?,
+            line: ring(F_LINE)?,
+            half_width: fields.get(&F_LINE_WIDTH).and_then(um).unwrap_or(0) / 2,
+        };
+        (!s.outline.is_empty() || !s.line.is_empty()).then_some(s)
+    }
+
+    /// Whether the point `p` (µm) lies on the shape: inside its outline, or within half its width of its line.
+    fn holds(&self, p: [i64; 2]) -> bool {
+        use sim::ground::scene::within;
+        (self.outline.len() >= 3 && within(&self.outline, p, 0))
+            || self
+                .line
+                .windows(2)
+                .any(|ab| within(ab, p, self.half_width))
+            || (self.line.len() == 1 && within(&self.line, p, self.half_width))
+    }
 }
 
 /// The most new ids each building kind's place can mint with its parts, by entry name

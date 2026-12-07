@@ -450,19 +450,36 @@
   }
  },
  "text": {
-  "card": "A valve radio on a console shelf: switch it on, then tune a station.",
-  "radio": "radio",
-  "music": "music",
-  "howto_listen": "Switch it on, tune a station, then switch it off.",
-  "instrument": "instrument"
+   "card": "A valve radio on a console shelf: switch it on, then tune a station.",
+   "radio": "radio",
+   "music": "music",
+   "howto_listen": "Switch it on, tune a station, then switch it off.",
+   "instrument": "instrument",
+   "wireless": "wireless",
+   "power_button": "power button",
+   "tuning_dial": "tuning dial",
+   "dial": "dial"
  },
  "card": {
-  "text": "card",
-  "category": "instrument",
-  "synonyms": [
-   "radio",
-   "music"
-  ]
+   "text": "card",
+   "category": "instrument",
+   "synonyms": [
+     "wireless",
+     "music"
+   ],
+   "parts": [
+     {
+       "name": "power_button",
+       "at": "power"
+     },
+     {
+       "name": "tuning_dial",
+       "aka": [
+         "dial"
+       ],
+       "at": "tuner"
+     }
+   ]
  },
  "howtos": {
   "listen": {

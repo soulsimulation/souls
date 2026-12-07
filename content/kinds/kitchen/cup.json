@@ -57,9 +57,10 @@
     "kitchen": "kitchen",
     "drink": "drink",
     "mug": "mug",
-    "howto_tea": "Take a cup, have a boiled kettle poured into it, then sip it, five sips to a cupful."
+    "howto_tea": "Take a cup, have a boiled kettle poured into it, then sip it, five sips to a cupful.",
+    "teacup": "teacup"
   },
-  "card": { "text": "card", "category": "kitchen", "synonyms": ["drink", "mug"] },
+  "card": { "text": "card", "category": "kitchen", "synonyms": ["mug", "teacup", "drink"] },
   "howtos": {
     "tea": { "text": "howto_tea", "steps": [{ "form": "take" }, { "form": "sip" }] }
   }

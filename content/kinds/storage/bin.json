@@ -169,15 +169,24 @@
   "text": {
     "card": "A litter bin: put rubbish in it by hand; its lid opens and closes.",
     "storage": "storage",
-    "rubbish": "rubbish",
-    "dustbin": "dustbin"
+    "dustbin": "dustbin",
+    "rubbish_bin": "rubbish bin",
+    "litter_bin": "litter bin",
+    "lid": "lid"
   },
   "card": {
     "text": "card",
     "category": "storage",
     "synonyms": [
-      "rubbish",
-      "dustbin"
+      "dustbin",
+      "rubbish_bin",
+      "litter_bin"
+    ],
+    "parts": [
+      {
+        "name": "lid",
+        "at": "lid"
+      }
     ]
   }
 }

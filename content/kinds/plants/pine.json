@@ -63,7 +63,8 @@
     "conifer": "conifer",
     "evergreen": "evergreen",
     "shade": "shade",
-    "howto_rest": "Go to the shade, then sit or lie down under the branches."
+    "howto_rest": "Go to the shade, then sit or lie down under the branches.",
+    "pine_tree": "pine tree"
   },
   "card": {
     "text": "card",
@@ -71,7 +72,7 @@
     "synonyms": [
       "conifer",
       "evergreen",
-      "shade"
+      "pine_tree"
     ]
   },
   "howtos": {

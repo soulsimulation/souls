@@ -4,18 +4,27 @@ import {gameContact,type RecordedGame} from './recorded-games.ts';
 import {rowingStroke} from './rowing-motion.ts';
 import {seesawAngle, swingAngle} from './play-motion.ts';
 import {storytellingPose} from './storytelling-pose.ts';
+import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 // Body activities (ACTIVITIES-v1, Core `mars:pose_v1`) as a cosmetic, random-access renderer layer: hand goals
 // relative to each shoulder, whole-body layouts (sitting on the ground, lying on the back), procedural cycles for
 // exercise/dance ids, and small hand props. Pure function of (activity, base, prop, seconds, id): canonical
 // roots, contacts, seats and hands stay the engine's; engine hand points / grips always win over this layer.
 
+/** #6486: the drawings made of keys (`content/draws/<move>.json` with `keys`), by their activity id (`keys:<move>`, an id
+ *  space of its own, so a keyed move never hides an activity drawn below or in humans.ts). */
+const KEYED: ReadonlyMap<string, KeyedDrawing & { whole_body: boolean }> = new Map(Object.values(DRAWS).flatMap((d) => d.keys && d.us && d.activity ? [[d.activity, { keys: d.keys, us: d.us, loop: d.loop, whole_body: d.whole_body }]] : []));
+const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_body === wholeBody).map(([id]) => id);
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). */
-export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set(['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch']);
+const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch'];
+export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false)]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
 export const FACE_DOWN: ReadonlySet<string> = new Set(['pushups']);
 /** Standing procedural cycles (Core may publish these ids; unknown ids simply stand). */
-export const CYCLES: ReadonlySet<string> = new Set(['dance', 'jumping-jacks', 'jump', 'stretch', 'yoga', 'pull-ups', 'dips', 'lift-weights', 'play-volleyball', 'play-frisbee', 'play-petanque']);
+const CYCLE_POSES: readonly string[] = ['dance', 'jumping-jacks', 'jump', 'stretch', 'yoga', 'pull-ups', 'dips', 'lift-weights', 'play-volleyball', 'play-frisbee', 'play-petanque'];
+export const CYCLES: ReadonlySet<string> = new Set([...CYCLE_POSES, ...keyedIds(true)]);
+/** #6486: the poses written as code below, the ids a drawing file's `pose` may name. */
+export const POSE_IDS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...LYING, ...FACE_DOWN, ...CYCLE_POSES]);
 /** Seat height used for sitting on the ground (pelvis on the grass). */
 export const GROUND_SEAT = 0.04;
 export const PROPS = ['book', 'tome', 'basket', 'brush', 'pen', 'letter', 'cup', 'plate', 'tool', 'cards', 'flower', 'food', 'frisbee', 'boule', 'dumbbell', 'rod', 'bread', 'spoon', 'guitar', 'bass', 'violin', 'viola', 'cello', 'flute', 'drumsticks'] as const;
@@ -57,7 +66,18 @@ export function pressWeight(p: FormPress, seconds: number): number {
 export type FrameOpts = { groundSeat?: boolean; since?: number; gap?: number;instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
-  accompanist?: Accompanist | null; released?: number; priorAge?:number };
+  accompanist?: Accompanist | null; released?: number; priorAge?:number;
+  /** #6486: a drawing made of keys, played in place of a pose (a drawing file's `keys`, or the activity's own). */
+  keys?: KeyedDrawing };
+/** #6486: one key of a drawing file (`content/draws`): at a thousandth of the move's own length, each hand's goal from
+ *  its shoulder in millimetres (as HandGoal; null leaves that arm, or both, to the base posture), the torso lean and
+ *  the head pitch in milliradians, the hop in millimetres. */
+export type DrawKey = { at_permille: number; hands: readonly [readonly [number, number, number] | null, readonly [number, number, number] | null] | null; lean_mrad?: number; look_mrad?: number; hop_mm?: number };
+/** A drawing made of keys over the move's own length (`us`, its phases); `loop` repeats it for as long as its record runs. */
+export type KeyedDrawing = { keys: readonly DrawKey[]; us: number; loop: boolean };
+/** A drawing file as the page reads it (`draws.generated.ts`): a pose of the code below by id, or keys; or a hand hold.
+ *  `activity` is the activity id the take plays: the pose's id, or `keys:<move>` for keys; none for a hold. */
+export type Drawing = { activity?: string; pose?: string; keys?: readonly DrawKey[]; us?: number; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean };
 const GAP: Record<string, number> = { hug: 0.52, handshake: 0.85, 'high-five': 0.75, give: 0.9, take: 0.9 };
 /** #1977: a rider's hand on a basket's front rim, from the body root: [forward, outward, height above the floor]. */
 export const RIDE_RIM_HAND: HandGoal = [0.3, 0.16, 1.04];
@@ -151,6 +171,22 @@ function singFrame(f: ActivityFrame, seconds: number, opts: FrameOpts): Activity
 
 export function gameArmBlend(g:RecordedGame,tick:number,dt:number):number{const unit=(v:number)=>S(Math.max(0,Math.min(1,v)));return g.releaseTick===undefined?unit((tick-(g.joinedAt??g.since??tick))*dt/1.2):(g.releaseFrom??1)*(1-unit((tick-g.releaseTick)*dt/1.2));}
 
+/** #6486: a drawing's keys at `since` seconds into its move: each value eased from one key to the next; before the first
+ *  key it holds the first, after the last the last, unless it loops (the last eases back into the first). */
+function keyed(f: ActivityFrame, d: KeyedDrawing, since: number): ActivityFrame {
+  const ks = d.keys, len = d.us / 1e6, x = len > 0 ? since / len : 1, at = 1000 * (d.loop ? x - Math.floor(x) : Math.max(0, Math.min(1, x)));
+  let a = ks[ks.length - 1], b = a, k = 0;
+  const i = ks.findIndex((key) => key.at_permille > at);
+  if (i === 0 && !d.loop) a = b = ks[0];
+  else if (i > 0) { a = ks[i - 1]; b = ks[i]; k = S((at - a.at_permille) / (b.at_permille - a.at_permille)); }
+  else if (d.loop && ks.length > 1) { b = ks[0]; const span = b.at_permille + 1000 - a.at_permille, from = at >= a.at_permille ? at - a.at_permille : at + 1000 - a.at_permille; k = span > 0 ? S(from / span) : 0; }
+  const mix = (p = 0, q = 0) => p + (q - p) * k;
+  const hand = (h: 0 | 1): HandGoal | null => { const p = a.hands?.[h], q = b.hands?.[h]; return p && q ? [mix(p[0], q[0]) / 1000, mix(p[1], q[1]) / 1000, mix(p[2], q[2]) / 1000] : null; };
+  f.hands = a.hands && b.hands ? [hand(0), hand(1)] : null;
+  f.lean = mix(a.lean_mrad, b.lean_mrad) / 1000; f.look = mix(a.look_mrad, b.look_mrad) / 1000; f.hop = mix(a.hop_mm, b.hop_mm) / 1000;
+  return f;
+}
+
 export function activityFrame(activity: string, base: string, seconds: number, id: string, opts: FrameOpts = {}): ActivityFrame | null {
   const ph = idPhase(id), t = seconds + ph * 7, seated = base === 'sit' || base === 'sit-ground';
   const gap = Math.max(0.3, Math.min(1.6, opts.gap ?? GAP[activity] ?? 0.9)), mid = gap / 2;
@@ -163,6 +199,8 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     out.lean *= w; out.look *= w; out.side *= w; out.handW = [w, w];
     return out;
   }
+  const keys = opts.keys ?? KEYED.get(activity);
+  if (keys) return keyed(f, keys, since);
   const down = seated ? -0.36 : -0.34;
   if(opts.game&&['play-frisbee','play-petanque','play-volleyball'].includes(activity)){
     const g=opts.game,shownTick=opts.gameTick??0,tick=g.releaseFrameTick??shownTick,dt=opts.gameDt??.05;

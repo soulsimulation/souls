@@ -53,6 +53,16 @@ test('A2: a float, a duration in ticks, a field without a number or an audience,
   refused(v, 'state.water.default', 'link');
 });
 
+test('#6372: a timer effect may keep a pending timer with keep_pending: true, and nothing else', () => {
+  const planter = load('content/kinds/garden/planter.json');
+  assert.deepEqual(F.validateEntry(planter), []);
+  const i = planter.forms.water.effects.findIndex(e => e.change === 'timer');
+  for (const bad of [false, 1, 'yes']) {
+    const e = copy(planter); e.forms.water.effects[i].keep_pending = bad;
+    refused(e, `forms.water.effects.${i}.keep_pending`, 'true');
+  }
+});
+
 test('A3: reordering a file\'s keys does not change the hash; changing a form does', () => {
   const kettle = load(ENTRIES[0]);
   const reverse = v => Array.isArray(v) ? v.map(reverse) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reverse(x)])) : v;
@@ -216,4 +226,22 @@ test('#6592: a role may say `open` and `part`; a wrong shape of either is refuse
   refused(offBeat, 'roles.dancer.part.on_beat', 'true, or left out');
   const unknown = copy(chess); unknown.roles.white.opens = true;
   refused(unknown, 'roles.white.opens', 'unknown key');
+});
+
+test('#6373: a role may say `least` (zero or more) and `turns: false`; the carry\'s roles do not turn', () => {
+  const carry = load('content/kinds/construction/carry.json');
+  for (const r of ['front', 'back', 'side']) assert.equal(carry.roles[r].turns, false, r);
+  assert.deepEqual(F.validateEntry(carry), []);
+  const two = copy(carry); two.roles.side.least = 2;
+  assert.deepEqual(F.validateEntry(two), []);
+  const none = copy(carry); none.roles.front.least = 0; none.roles.front.turns = undefined;
+  assert.deepEqual(F.validateEntry(none), []);
+  const half = copy(carry); half.roles.side.least = 1.5;
+  refused(half, 'roles.side.least', 'a whole number');
+  const below = copy(carry); below.roles.side.least = -1;
+  refused(below, 'roles.side.least', 'a whole number');
+  const over = copy(carry); over.roles.front.least = 2;
+  refused(over, 'roles.front.least', 'at most the role\'s places');
+  const yes = copy(carry); yes.roles.side.turns = true;
+  refused(yes, 'roles.side.turns', 'false, or left out');
 });

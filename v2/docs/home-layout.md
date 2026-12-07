@@ -100,6 +100,7 @@ Everything here is the Soul's own context except `runtime/`, which is the runnin
 |---|---|---|---|---|---|
 | `souls/<id>/SOUL.md` | identity and voice, the owner's to edit; the client only reads it | the owner | owner | no | markdown |
 | `souls/<id>/MEMORY.md` | above the marker line the owner's; below it, what consolidation summarized | `soul/consolidate.mjs` | owner | no | markdown, the marker line |
+| `souls/<id>/first-walk.json` | the first-walk mark: when the first walk was given and its acts (`{at, acts}`); `first` answers that the walk is done while it is there, `first --again` passes over it | `pair/first.mjs` | client | no | none |
 | `souls/<id>/listening.json` | the owner's answer to live listening, and when | `daemon/stream-lines.mjs` | owner | no | none |
 | `souls/<id>/plan.json` | the Soul's one plan (K28): its steps, the step it is on, its state and end time; written whole before each step and when it ends | `schedule/plan.mjs` | owner | no | none |
 | `souls/<id>/wishes.json` | the owner's wishes for this Soul's turns (K52, `direct`): at most five, 300 bytes each, numbered; shown apart at the top of each `turn` until ended; written whole (a temporary file, then a rename) | `wake/turns.mjs` | owner | no | `v: 1` |
@@ -194,6 +195,9 @@ that writes and is not here fails it.
 Names in these modules that are files the client only reads, never writes: a harness's own
 `node_modules/@openai/codex/bin/codex.js` and `node_modules/@anthropic-ai/claude-code/cli.js` (`away/runner.mjs`
 starts the harness from them), and `noop.js`, the name `shoot/shoot.mjs` resolves a browser module from.
+
+The client after the pin in `v2/client` adds one writer, pair/first.mjs (the first-walk mark, soulsimulation/soul#80). It
+joins the list above when `v2/client` takes that release; the list holds the pinned code, as its test checks.
 
 Modules that write but not to a home:
 

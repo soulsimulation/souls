@@ -678,7 +678,10 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   nothing moved ([#4086](https://github.com/soulsimulation/souls/issues/4086)).
 - **A timer is named by the form it starts.** Starting a timer replaces the thing's pending timer for the same form
   (Engine v2 T6 rule 15: the engine clears it, a clear being "fired or cancelled"; T5: it is due at a world time in
-  microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. The
+  microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. A
+  timer effect with `"keep_pending": true` instead keeps a pending timer of its form and sets none; with none pending
+  it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
+  ([#6372](https://github.com/soulsimulation/souls/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
@@ -736,6 +739,14 @@ not prove visible contact.
 - A **role** is one of the kind's link types; membership is that link to the body, and the link's `most` is how many
   the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
   may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below.
+- **least** (a whole number, zero or more, #6373) is how many members the role needs before the activity starts. Left
+  out, it is 0 for an `optional` role and 1 otherwise.
+- **turns** (`false`, or left out, #6373) says that the role's members are never turned to face the others, as when
+  their hands are on a load. Left out, they are turned as the activity starts and as others join.
+- **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the world's
+  served activities name that role as the offerer's; any other kind is proposed. An offer may be made in another role
+  of an offered kind. An accept, or a join that names no role, takes the role with a free place and the fewest
+  members, then the first in the entry's order.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
 - **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat"}`. `act` is a form of
@@ -832,6 +843,34 @@ pose helper, not the page's rig. The native move loader accepts `hand` and `held
 and `aim` as a non-contact target ([Move::from_entry](../../v2/crates/replica/src/moves.rs)). That declaration and a
 sheet do not supply the page with actual hand targets: generic press/touch and take/put contact, including crew
 hand feeds, still need their stream-to-page integration and final-draw validation.
+
+### How a move is drawn
+
+The page draws a move from its drawing file, `content/draws/<move>.json` ([#6486](https://github.com/soulsimulation/souls/issues/6486)):
+page data beside the catalog, read by no engine, so it changes without a new move hash or a world upgrade. It is one of
+
+- `{"pose": "<id>", "whole_body": bool, "loop": bool, "seated_ok": bool, "pair": bool}`: a pose the page already has,
+  by its id (`POSE_IDS` in `mars/viewer/app/engine-view/activity-poses.ts`);
+- `{"keys": [{"at_permille": n, "hands": [[x, y, z], [x, y, z]] | null, "lean_mrad": n, "look_mrad": n, "hop_mm": n}], "loop": bool, "whole_body": bool}`:
+  a new pose as data. Each key is at a thousandth of the move's own length (its phases, a held last one left out);
+  each hand's goal is from its shoulder (forward, outward, up) in whole millimetres, or `null` to leave that arm to the
+  base posture, in every key or in none (so a hand with goals starts and ends at its first and last key, seated or
+  not); values are eased from key to key. Its activity id is `keys:<move>`, so it never hides a pose. A drawing with a
+  goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
+  point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
+  move is drawn by a pose that goes there;
+- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`).
+
+`whole_body` lays out the whole body (it never overlays a seat; `seated_ok` defaults to its opposite); `loop` repeats
+keys for as long as the record runs, and for any drawing draws one record on until the next cycle's begins (a dance on
+the beat), where a one-shot pose is not repeated by it; `pair` marks a move that touches another body. Where the world's record
+names a target and a contact, the hand goes there: a drawing never overrides a published contact. A move with no
+drawing file draws nothing.
+
+**The cost of a new move** is two files and a page build, no page code: `content/moves/<name>.json` (and its line in
+worldd's list, `v2/crates/worldd/src/moves.rs`, which a test holds to the folder), and `content/draws/<name>.json`
+naming a pose the page has, or keys for a new one. `node tools/entry/draws.mjs` (run by the web build) validates the
+drawings and writes the page's table, `apps/web/src/v2-engine/draws.generated.ts`; `--check` says whether it is current.
 
 ## The looks table
 

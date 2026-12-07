@@ -1769,10 +1769,14 @@ mod borrowed;
 mod crank_lamp;
 #[path = "acts/crowd_5605.rs"]
 mod crowd_5605;
+#[path = "acts/crowd_gate.rs"]
+mod crowd_gate;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
+#[path = "acts/kept_timers.rs"]
+mod kept_timers;
 #[path = "acts/mid_turn_copy.rs"]
 mod mid_turn_copy;
 #[path = "acts/named_args.rs"]

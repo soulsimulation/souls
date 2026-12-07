@@ -880,8 +880,13 @@ pub enum Effect {
     /// every one when `all`.
     Unlink { ty: Name, soul: bool, all: bool },
     /// Form `form` (`namespace:form`) of the node, started by the world `after` µs from the effect's instant (C24); it
-    /// replaces that form's timer pending on the node.
-    Timer { form: Name, after: Micros },
+    /// replaces that form's timer pending on the node, or, when `keep` (the entry's `keep_pending`, #6372), keeps a
+    /// pending one and sets none.
+    Timer {
+        form: Name,
+        after: Micros,
+        keep: bool,
+    },
     /// A timed field (F5's three numbers) settled to the effect's instant and given rate `per_s`, from value `to`
     /// when given (C24).
     Timed {
@@ -1305,9 +1310,20 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 if entry.get("forms").and_then(|fs| fs.get(form)).is_none() {
                     return refuse("form-unknown", form);
                 }
+                let keep = match e.get("keep_pending") {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => {
+                        return refuse(
+                            "effect-malformed",
+                            "timer.keep_pending: true, or left out",
+                        );
+                    }
+                };
                 Effect::Timer {
                     form: a_name(&format!("{}:{form}", namespace(entry)))?,
                     after,
+                    keep,
                 }
             }
             ("reparent", _) => reparent_alone(entry, e, args)?,
@@ -2209,12 +2225,14 @@ impl Runner {
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
                 // the nearest place within reach (C15), else to the point itself, on the ground the body stands on.
+                // Each counted from the body's edge: a larger body reaches further by its class (#6521).
                 let reach = match self.steps.get(self.at + 1) {
                     Some(Step::Sit { .. }) => SIT_REACH,
                     Some(Step::Hand) if approach => HAND_REACH,
                     _ if approach => APPROACH_REACH,
                     _ => REACH,
-                };
+                }
+                .saturating_add(host.reach_more().max(0));
                 let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });

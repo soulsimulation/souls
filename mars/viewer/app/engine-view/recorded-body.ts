@@ -4,16 +4,17 @@ export type RenderBody={family:'humanoid'|'floater';type?:'humanoid'|'ceramic'|'
  poseLift?:number};
 /** #5775: the new engine holds a hovering body's pose at its hover height, while this page's renderers, labels and ring
  *  start from the ground point and lift a floater themselves. The body's catalogue record names that height
- *  (`poseLift`); the ground point is the pose less it. 0 for any other record, and while seated: a seat holds the body
- *  at its slot point, not at its hover. */
-export function poseLift(body:RenderBody|null,activity?:string):number{
- const lift=body?.poseLift;
- return typeof lift==='number'&&lift>0&&lift<=3&&activity!=='sit'?lift:0;
+ *  (`poseLift`); the ground point is the pose less it. 0 for any other record, and while the body is in a seat: a seat
+ *  holds the body at its slot point, not at its hover. #5979: the take's `inSeat` says when (the world's newest sample
+ *  has the body in a seat); a record without it (an older take) goes by the activity's name, `sit`. */
+export function poseLift(body:RenderBody|null,activity?:string,state?:Readonly<Record<string,unknown>>):number{
+ const lift=body?.poseLift,inSeat=typeof state?.inSeat==='boolean'?state.inSeat:activity==='sit';
+ return typeof lift==='number'&&lift>0&&lift<=3&&!inSeat?lift:0;
 }
 /** #5775: `entities` with each one's pose put on its ground point (poseLift); untouched entries are kept as they are. */
 export function groundPoses<E extends {p:readonly number[];activity?:string;state?:Readonly<Record<string,unknown>>}>(entities:Record<string,E>,records:Readonly<Record<string,{body?:unknown}|undefined>>):Record<string,E>{
  for(const [id,e] of Object.entries(entities)){
-  const lift=poseLift(recordedBody(records[id]?.body,e.state??{}),e.activity);
+  const lift=poseLift(recordedBody(records[id]?.body,e.state??{}),e.activity,e.state);
   if(lift)entities[id]={...e,p:[e.p[0],e.p[1]-lift,e.p[2]]};
  }
  return entities;

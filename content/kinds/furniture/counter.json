@@ -28,7 +28,8 @@
     "card": "A counter with cupboards and a worktop to prepare food on; wipe it clean.",
     "kitchen": "kitchen",
     "worktop": "worktop",
-    "wipe": "wipe"
+    "wipe": "wipe",
+    "kitchen_counter": "kitchen counter"
   },
-  "card": { "text": "card", "category": "kitchen", "synonyms": ["worktop"] }
+  "card": { "text": "card", "category": "kitchen", "synonyms": ["worktop", "kitchen_counter"] }
 }

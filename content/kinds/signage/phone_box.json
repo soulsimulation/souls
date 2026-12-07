@@ -562,7 +562,9 @@
     "phone_booth": "phone booth",
     "call_box": "call box",
     "kiosk": "kiosk",
-    "howto_in": "Open the door, step in, and close it behind you."
+    "howto_in": "Open the door, step in, and close it behind you.",
+    "handle": "handle",
+    "door_handle": "door handle"
   },
   "card": {
     "text": "card",
@@ -571,6 +573,15 @@
       "phone_booth",
       "call_box",
       "kiosk"
+    ],
+    "parts": [
+      {
+        "name": "handle",
+        "aka": [
+          "door_handle"
+        ],
+        "at": "handle"
+      }
     ]
   },
   "howtos": {

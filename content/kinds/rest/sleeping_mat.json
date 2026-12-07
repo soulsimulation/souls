@@ -99,6 +99,6 @@
       { "part": "lid", "field": "rolled", "do": "show", "at": { "true": 0, "false": 1 } }
     ]
   },
-  "text": { "card": "A sleeping mat and pillow to lie and sleep on; it rolls up to carry.", "bed": "bed", "mat": "mat" },
-  "card": { "text": "card", "category": "bed", "synonyms": ["mat"] }
+  "text": { "card": "A sleeping mat and pillow to lie and sleep on; it rolls up to carry.", "bed": "bed", "mat": "mat", "bedroll": "bedroll", "camping_mat": "camping mat" },
+  "card": { "text": "card", "category": "bed", "synonyms": ["bedroll", "mat", "camping_mat"] }
 }

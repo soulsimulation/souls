@@ -81,6 +81,19 @@ after a failure or a kill (a detached watcher removes a killed audit's copy); `-
 The fixtures are part of the `test` media set (`pnpm assets:pull --set test`). A baseline change, better or worse, is
 its own reviewed commit before the final gate.
 
+## Crowd gate
+
+`v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden 2026 in lockstep in one process, with standard, medium and
+large bodies (5 : 5 : 1), and runs three scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`) over three
+seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
+close at rest and walking, walked length, sunk or off-ground bodies, the same digest twice) and one line,
+`crowd-gate: PASS` or `crowd-gate: FAIL`, and writes `.local/crowd-gate/crowd-gate.json`. It needs Eden's facts
+(`node v2/tools/import-eden/export/export.ts`), so it is a local and nightly command, not part of a pull request's `ci`.
+The bars live in `v2/crates/worldd/tests/acts/crowd_gate.rs`; one changes only with one line saying why.
+
+- A walking or crowd pull request quotes the gate's table before and after the change.
+- A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
+
 ## Bundle gate
 
 `tools/test-harness/bundle-budget/` measures the web build's code chunks (keyed by name without the content hash, raw

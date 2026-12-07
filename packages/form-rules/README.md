@@ -125,7 +125,9 @@ layers of Engine v2's contract T6:
 - `timers`: a `timer` effect is not a change to state; it is returned here with the index of its event. A timer is
   named by the form it starts: if the node already has pending timers of that form (`timers` on the node in the state,
   `{id, form, due_us}`, Engine v2 T6 rule 15), the new one carries `replaces`, their ids, which the engine clears, so
-  a crank lamp put out early and lit again goes dark at its new time and not at the earlier one.
+  a crank lamp put out early and lit again goes dark at its new time and not at the earlier one. A timer effect with
+  `keep_pending: true` keeps a pending timer of its form: it returns no timer then (its event is still written), and
+  sets one as above when none is pending. Any other value of `keep_pending` is `bad_input` (`malformed_timer`).
 
 Every value in a result is one that Engine v2's encoding profile holds (T0, `v2/docs/encoding.md`): whole numbers and
 names, never a float, a boolean or `null`. A flag is 0 or 1 (an entry may still write `true` or `false`, and the

@@ -65,8 +65,11 @@
     "boat": "boat",
     "dinghy": "dinghy",
     "row_boat": "row boat",
-    "howto_row": "Sit at the oars, then row toward where you are going."
+    "howto_row": "Sit at the oars, then row toward where you are going.",
+    "rowing_seat": "rowing seat",
+    "oars": "oars",
+    "oar": "oar"
   },
-  "card": {"text":"card","category":"getting_around","synonyms":["boat","dinghy","row_boat"]},
+  "card": { "text": "card", "category": "getting_around", "synonyms": ["boat", "dinghy", "row_boat"], "parts": [{ "name": "rowing_seat", "at": "oars" }, { "name": "oars", "aka": ["oar"], "at": "oar_grips" }] },
   "howtos": {"row":{"text":"howto_row","steps":[{"form":"ride"},{"form":"steer"}]}}
 }

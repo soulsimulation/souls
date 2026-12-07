@@ -62,14 +62,15 @@
     "plant": "plant",
     "silver_birch": "silver birch",
     "shade": "shade",
-    "howto_rest": "Go to the shade, then sit or lie down under the branches."
+    "howto_rest": "Go to the shade, then sit or lie down under the branches.",
+    "birch_tree": "birch tree"
   },
   "card": {
     "text": "card",
     "category": "plant",
     "synonyms": [
       "silver_birch",
-      "shade"
+      "birch_tree"
     ]
   },
   "howtos": {

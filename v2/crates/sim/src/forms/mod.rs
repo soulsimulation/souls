@@ -181,6 +181,8 @@ struct SeatReach<'b, R> {
     /// The floor the body stands on (its seat's while it is in one).
     on: Option<Id>,
     place: Option<(Id, Vec3, Id)>,
+    /// How much further than a standard body this body reaches, µm (#6521): the stand point is reached from its edge.
+    more: i64,
 }
 
 impl<R: Reach> Reach for SeatReach<'_, R> {
@@ -202,7 +204,9 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
             return self.inner.distance(body, effector, limb, target, point);
         }
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-        i64::try_from((d(self.from.x, to.x) + d(self.from.z, to.z)).isqrt()).ok()
+        i64::try_from((d(self.from.x, to.x) + d(self.from.z, to.z)).isqrt())
+            .ok()
+            .map(|d| d.saturating_sub(self.more).max(0))
     }
 
     fn tip(&self, body: Id, limb: &Name) -> Option<Name> {
@@ -254,6 +258,9 @@ fn seat_reach<'b, R: Reach>(
         from,
         on,
         place: place.and_then(|p| Some((p.thing, at(p)?, p.floor))),
+        more: c
+            .build(body)
+            .map_or(0, |b| b.size.reach_more_mm().saturating_mul(1000)),
     }
 }
 
