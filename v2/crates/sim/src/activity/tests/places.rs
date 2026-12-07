@@ -277,3 +277,47 @@ fn a3_a_start_needs_each_roles_least_and_an_optional_role_none() {
     assert!(w.acts.started(act));
     println!("a3: optional left empty starts; least 2 waits for the second holder");
 }
+
+/// #6373: a join at `souls:any` takes the role with a free place and the fewest members, then the kind's order: on a kind
+/// of one role of four places, one of many and one of one (a panel's counts), the joins go first, second, third, then
+/// first and second in turn; and the third's one place is never taken twice.
+#[test]
+fn any_takes_the_free_role_with_the_fewest_members() {
+    let mut w = world(8, 0x65);
+    {
+        let k = w.acts.kinds.get_mut(&n(PAIR)).expect("the pair");
+        let mut third = k.roles[1].clone();
+        third.name = n("test:third");
+        k.roles.push(third);
+        for (r, most) in k.roles.iter_mut().zip([4, 120, 1]) {
+            r.link = Some(RoleLink {
+                ty: r.name.clone(),
+                soul: false,
+                on: "test:book".into(),
+                most: Some(most),
+            });
+        }
+        k.most = 125;
+    }
+    let act = w.propose(0, 1_000);
+    let took: Vec<String> = (0..7)
+        .map(|who| {
+            w.join_at(who, act, "souls:any", 1_000 + who as Micros)
+                .expect("joined")
+                .as_str()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        took,
+        [
+            "test:first",
+            "test:second",
+            "test:third",
+            "test:first",
+            "test:second",
+            "test:first",
+            "test:second"
+        ]
+    );
+}

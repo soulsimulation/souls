@@ -230,6 +230,8 @@ test('#6373: a role may say `least` (zero or more) and `turns: false`; the carry
   refused(half, 'roles.side.least', 'a whole number');
   const below = copy(carry); below.roles.side.least = -1;
   refused(below, 'roles.side.least', 'a whole number');
+  const over = copy(carry); over.roles.front.least = 2;
+  refused(over, 'roles.front.least', 'at most the role\'s places');
   const yes = copy(carry); yes.roles.side.turns = true;
   refused(yes, 'roles.side.turns', 'false, or left out');
 });

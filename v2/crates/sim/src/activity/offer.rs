@@ -20,7 +20,7 @@
 //! - **A kind that takes more than two** (`most`, 0.134 T3: a dance offered to several): the first accept makes the
 //!   pair as above, and each later one joins that same activity, taking its role's claims at once if it has started.
 //!   Each accept takes the role [`ActivityKind::next_role`] gives: a free place, the fewest members, then the kind's
-//!   order (#6373: a carry's back, then its sides).
+//!   order (#6373). An offer may be made in any role of a kind that is offered; the accepts fill the others.
 //! - **Declining is an intent** ([`Activities::decline`]) and **a lapse is a timer** ([`Activities::lapse`]). Each
 //!   reaches the asker as a named outcome, `souls:offer-declined` or `souls:offer-lapsed`. An offer that every body
 //!   asked declined, or that nobody accepted in time, ends: its node goes. A pair that waited past its own expiry lapses
@@ -180,14 +180,15 @@ impl Activities {
             return refuse("activity-kind-unknown", kind.as_str());
         };
         if k.offerer().is_none() {
-            let first = &k.roles[0];
+            let first = k.roles.first().map_or_else(
+                || "none".to_owned(),
+                |r| format!("{}, takes {} places", r.name.as_str(), k.places(r)),
+            );
             return refuse(
                 "offer-kind-proposed-only",
                 format!(
-                    "{}: its first role, {}, takes {} places; propose it instead",
-                    kind.as_str(),
-                    first.name.as_str(),
-                    k.places(first)
+                    "{}: its first role, {first}; propose it instead",
+                    kind.as_str()
                 ),
             );
         }
@@ -521,9 +522,9 @@ impl Activities {
     }
 
     /// A later accept of an offer whose kind takes more than two (0.134 T3: a dance, offered to several): `body`
-    /// joins the offer's own activity in the other role, its role's claims taken now if it has started (else at its
-    /// start, with every member's). Returns the activity. `activity-full`, `already-member`, `body-in-activity`, T9's
-    /// refusals by name.
+    /// joins the offer's own activity in the role [`ActivityKind::next_role`] gives, its role's claims taken now if it
+    /// has started (else at its start, with every member's). Returns the activity. `activity-full`, `already-member`,
+    /// `body-in-activity`, T9's refusals by name.
     #[allow(clippy::too_many_arguments)]
     fn join_offer(
         &mut self,
@@ -550,7 +551,7 @@ impl Activities {
             return refuse("already-member", show(body));
         }
         let link = minted(mint)?;
-        // #6373: each later accept takes the role one more member would (a crew's carry: its sides).
+        // #6373: each later accept takes the role one more member would.
         let held = |r: &Name| l.node.members.iter().filter(|m| m.role == *r).count();
         let Some(role) = k.next_role(held).map(|r| r.name.clone()) else {
             return refuse(

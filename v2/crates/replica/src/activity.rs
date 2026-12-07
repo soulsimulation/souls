@@ -334,7 +334,8 @@ impl ActivityKind {
     }
 
     /// The role an offer's asker takes (#6373): the kind's first, when it takes one place. None: the kind is not
-    /// offered (its first role takes several, as a panel's speakers), only proposed.
+    /// offered (its first role takes several places), only proposed. An offer in another of its roles is taken too: the
+    /// accepts fill the rest by [`ActivityKind::next_role`].
     pub fn offerer(&self) -> Option<&Role> {
         self.roles.first().filter(|r| self.places(r) == 1)
     }

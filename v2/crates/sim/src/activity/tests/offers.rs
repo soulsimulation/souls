@@ -812,3 +812,47 @@ fn a_role_that_does_not_turn_keeps_its_members_facing_as_they_were() {
     let (turned, b) = started_turns(k, 0x7c);
     assert_eq!(turned, vec![vec![b[0]]], "only the role that turns");
 }
+
+/// #6373: an offer may be made in any role of a kind that is offered (as a pair's second role is on main); the accepts
+/// fill the others by their counts. A crew offered from its side: the first accept takes the first role, the pair waits
+/// for the second (needed to start), and the next accept takes it and starts the crew.
+#[test]
+fn an_offer_in_a_later_role_is_filled_by_the_accepts() {
+    let mut w = with_kind(super::crew(6), 4, 0xa4);
+    let ask = w.ask(0, 1_000);
+    let body = w.bodies[0];
+    let asked = w.bodies[1..].iter().copied().collect();
+    let offer = w
+        .acts
+        .offer(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.due,
+            ask,
+            body,
+            &n(PAIR),
+            &n("test:side"),
+            w.root,
+            asked,
+            None,
+        )
+        .expect("offered from its side");
+    assert_eq!(
+        w.acts
+            .offered_roles(offer)
+            .map(|r| r.map(|n| n.as_str().to_owned())),
+        Some(["test:side".to_owned(), "test:first".to_owned()])
+    );
+    w.accept(1, offer, 2_000).expect("accepted");
+    assert!(!w.acts.started(offer), "its second role is needed");
+    w.accept(2, offer, 2_100).expect("accepted");
+    assert!(w.acts.started(offer), "started once the second came");
+    let roles: Vec<&str> = w
+        .acts
+        .members(offer)
+        .expect("members")
+        .iter()
+        .map(|m| m.role.as_str())
+        .collect();
+    assert_eq!(roles, ["test:side", "test:first", "test:second"]);
+}

@@ -510,7 +510,8 @@ fn b10_a_refused_join_of_a_started_game_claims_nothing() {
     let r = w
         .accept(2, offer, 2_500)
         .expect_err("the second side is held");
-    assert_eq!(r.name, "role-taken");
+    // #6373: an accept takes a free place by the roles' counts; with each role's one place held there is none.
+    assert_eq!(r.name, "activity-full");
     assert!(w.free(b2), "nothing was claimed on the refused body");
     assert!(!w.held(b2));
 }

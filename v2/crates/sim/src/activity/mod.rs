@@ -267,8 +267,6 @@ struct Live {
     under: Id,
 }
 
-/// What `role` of `kind` claims on its member's body: its claims, or nothing when its activity is bound to its thing
-/// (B10): it is played through the thing's own forms, whose runs take what they use, so its members' hands stay theirs.
 /// The members of `l` (of `kind`) who are turned to face the others (#423): those whose role turns (#6373).
 fn turners(kind: &ActivityKind, l: &Live) -> Vec<Id> {
     l.node
@@ -279,6 +277,8 @@ fn turners(kind: &ActivityKind, l: &Live) -> Vec<Id> {
         .collect()
 }
 
+/// What `role` of `kind` claims on its member's body: its claims, or nothing when its activity is bound to its thing
+/// (B10): it is played through the thing's own forms, whose runs take what they use, so its members' hands stay theirs.
 fn shape_of(kind: &ActivityKind, role: &replica::activity::Role, bound: bool) -> SkillShape {
     let mut shape = kind.shape(role);
     if bound {
