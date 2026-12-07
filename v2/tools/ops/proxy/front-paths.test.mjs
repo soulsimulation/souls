@@ -71,14 +71,19 @@ test('the directory\'s paths: the agent\'s the same in both files, the accounts 
 });
 
 test('the origin\'s paths and the launcher\'s stamp: both files', () => {
+  assert.deepEqual(sorted(PATHS.origin.paths), sorted(['/s/*', '/w/<slug>/v1/bootstrap']), 'front-paths.json: the origin\'s families changed; update this test and every file together');
+  const bootstrap = {
+    'soul-game-moved.caddy': /@bootstrap-\{args\[0\]\} path \/w\/\{args\[0\]\}\/v1\/bootstrap\n\s*handle @bootstrap-\{args\[0\]\} \{\n(\s*header [^\n]*\n)*\s*reverse_proxy localhost:7320 /,
+    'soul-game.caddy': /@bootstrap path_regexp bootstrap \^\/w\/\(\[a-z0-9\]\[a-z0-9-\]\{0,62\}\)\/v1\/bootstrap\$\n\s*handle @bootstrap \{[\s\S]*?handle @active \{\n(\s*header [^\n]*\n)*\s*reverse_proxy localhost:7320 /,
+  };
   for (const [name, text] of Object.entries(FILES)) {
-    assert.match(text, /^\s*handle_path \/s\/\* \{$/m, `${name}: /s/* is not the origin's`);
-    assert.match(text, /\/v1\/bootstrap(\$)?$/m, `${name}: no world bootstrap rule`);
+    assert.match(text, /^\s*handle_path \/s\/\* \{\n\s*header X-Souls-System v2\n\s*reverse_proxy localhost:7320\b/m, `${name}: /s/* is not the origin's`);
+    assert.match(text, bootstrap[name], `${name}: a world's /v1/bootstrap is not the origin's`);
     // the last handle, today's launcher, says which system answered
     const tail = text.slice(text.lastIndexOf('\thandle {') >= 0 ? text.lastIndexOf('\thandle {') : text.lastIndexOf('  handle {'));
     assert.match(tail, /^\s*handle \{\n\s*header X-Souls-System today\n/, `${name}: the launcher's answers are not stamped X-Souls-System today`);
   }
-  assert.ok(PATHS.origin.paths.includes('/s/*') && PATHS.origin.paths.includes('/w/<slug>/v1/bootstrap'));
+  assert.match(read('v2/tools/origin/world-routes.mjs'), /\['\/v1\/bootstrap', /, 'world-routes.mjs no longer serves /v1/bootstrap');
 });
 
 test('production\'s file names no world: one @@WORLD_LINES@@ line, filled at install', () => {

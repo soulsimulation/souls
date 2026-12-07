@@ -9,14 +9,16 @@
 #   sudo bash moved-install.sh undo      # the file the last install replaced back, validated, reloaded
 #
 # install, step by step; it stops with nothing changed at the first failed check:
-#   1. reads today's launcher port and trusted_proxies from the original file (the live one at the first install);
+#   1. reads today's launcher port and trusted_proxies from the first original file (/etc/caddy/soul-game.caddy.before-moved,
+#      kept at the first install; the live file before that);
 #   2. checks on loopback: the directory's pairing card; for each `import moved-world|moved-gateway <slug> <host:port>`
 #      line, that worlds.json names the gateway http://<host:port> for that world, that the line's kind matches the
 #      world's `canonical` (moved-world for a canonical world, moved-gateway for any other), that the gatewayd there
 #      opens /v2/ws (101), and for a moved-world line that the viewers' origin gives the bootstrap; and the pairing card
 #      file; when the file routes the chat-app connector (#6198), that it answers its card on loopback;
 #      and it loads each moved world's page config through the front door as it is now (window.__simConfig);
-#   3. keeps the file it replaces as /etc/caddy/soul-game.caddy.before-last-install, and the first original as
+#   3. keeps the file it replaces (for this run; it becomes /etc/caddy/soul-game.caddy.before-last-install, the undo
+#      point, only when the install succeeds), and the first original as
 #      /etc/caddy/soul-game.caddy.before-moved (both outside sites/, so Caddy never imports them; the first original is
 #      only read, for the launcher's port and trusted_proxies, and never put back);
 #   4. writes the new file, runs `caddy validate`; on a failure puts the replaced file back and does not reload;
@@ -36,6 +38,7 @@ ETC="${ETC:-/etc/caddy}"
 LIVE="$ETC/sites/soul-game.caddy"
 SAVED="${SAVED:-$ETC/soul-game.caddy.before-moved}"
 PREVIOUS="${PREVIOUS:-$ETC/soul-game.caddy.before-last-install}"
+KEEP="$PREVIOUS.this-run"   # the live file while one install or undo runs; it becomes PREVIOUS only when an install succeeds
 CADDY="${CADDY:-caddy}"
 RELOAD="${RELOAD:-systemctl reload caddy}"
 SITE="${SITE:-https://soul.game}"
@@ -82,6 +85,12 @@ page() { # the page config world <slug>'s page carries (what the browser opens i
     });' "$1"
 }
 restore() { cp -a "$1" "$LIVE" && say "$1 is back at $LIVE"; }
+putback() { # after the write: KEEP back at LIVE, validated and reloaded; the last line says which, and exits 1
+  if ! restore "$KEEP"; then say "FAILED: $1, and the file before could not be put back: Caddy may serve the new file on its next reload: sudo cp -a $KEEP $LIVE"; exit 1; fi
+  if ! validate; then say "FAILED: $1; the file before is back but fails caddy validate: Caddy NOT reloaded; check $LIVE"; exit 1; fi
+  if ! $RELOAD; then say "FAILED: $1; the file before is back at $LIVE, but its reload failed: Caddy still serves the new file"; exit 1; fi
+  rm -f "$KEEP"; say "$1: the replaced file is back and reloaded"; exit 1
+}
 host_values() { # PORT and PROXIES, today's launcher's loopback port and trusted_proxies, from the original file (the live one before the first install)
   local from="$LIVE"; [ -f "$SAVED" ] && from="$SAVED"
   [ -f "$from" ] || { say "no live $LIVE: nothing changed"; return 1; }
@@ -129,11 +138,12 @@ install)
     say "$w: gatewayd at $p opens /v2/ws (101); bootstrap $([ "$kind" = world ] && echo 'moves (canonical)' || echo 'stays on the launcher (not canonical)'); page config now: $pg"
   done <<< "$LINES"
   [ -f "$WEB/pair.html" ] || { say "no pairing card at $WEB/pair.html: nothing changed"; exit 1; }
-  cp -a "$LIVE" "$PREVIOUS" || { say "could not save $LIVE: nothing changed"; exit 1; }
-  if [ -f "$SAVED" ]; then say "the replaced file is $PREVIOUS; the original stays $SAVED"; else cp -a "$LIVE" "$SAVED" || { say "could not save $LIVE: nothing changed"; exit 1; }; say "saved $LIVE as $SAVED"; fi
-  render > "$LIVE.new" && mv "$LIVE.new" "$LIVE" || { restore "$PREVIOUS"; say "could not write $LIVE: Caddy NOT reloaded"; exit 1; }
-  if ! validate; then restore "$PREVIOUS"; say "caddy validate failed: the replaced file is back, Caddy NOT reloaded"; exit 1; fi
-  $RELOAD || { restore "$PREVIOUS"; $RELOAD; say "the reload failed: the replaced file is back"; exit 1; }
+  cp -a "$LIVE" "$KEEP" || { say "could not save $LIVE: nothing changed"; exit 1; }
+  if [ ! -f "$SAVED" ]; then cp -a "$LIVE" "$SAVED" || { rm -f "$KEEP"; say "could not save $LIVE: nothing changed"; exit 1; }; say "saved $LIVE as $SAVED (read for the launcher's port and trusted_proxies only)"; fi
+  render > "$LIVE.new" && mv "$LIVE.new" "$LIVE" || { restore "$KEEP"; rm -f "$KEEP" "$LIVE.new"; say "could not write $LIVE: nothing changed, Caddy NOT reloaded"; exit 1; }
+  if ! validate; then restore "$KEEP"; rm -f "$KEEP"; say "caddy validate failed: the replaced file is back, nothing changed, Caddy NOT reloaded"; exit 1; fi
+  # a failed reload leaves Caddy on the old configuration: putting the file back is all that is needed
+  $RELOAD || { restore "$KEEP"; rm -f "$KEEP"; say "the reload failed: the replaced file is back, nothing changed"; exit 1; }
   sleep 1
   bad=0
   while read -r kind w p; do
@@ -151,7 +161,8 @@ install)
     w="$(head -1 <<< "$LINES" | cut -d' ' -f2)"
     r="$(front -X POST "/w/$w/mcp")"; say "front door POST /w/$w/mcp (no token): $r"; [ "$r" = "401 v2" ] || bad=1
   fi
-  if [ "$bad" = 1 ]; then restore "$PREVIOUS"; $RELOAD; say "the front door did not answer as it should: the replaced file is back and reloaded"; exit 1; fi
+  [ "$bad" = 1 ] && putback "the front door did not answer as it should"
+  mv -f "$KEEP" "$PREVIOUS" || say "could not keep the replaced file as $PREVIOUS (it is $KEEP)"
   say "installed; the file it replaced is $PREVIOUS (undo: sudo bash $here/frontdoor-install.sh undo)"
   ;;
 render)
@@ -160,15 +171,22 @@ render)
   render
   ;;
 undo)
-  [ -f "$PREVIOUS" ] || { say "no $PREVIOUS (no install has replaced a file): nothing to undo"; exit 1; }
-  restore "$PREVIOUS" || exit 1
-  validate || { say "caddy validate failed on the saved file: Caddy NOT reloaded"; exit 1; }
-  $RELOAD && say "undone; Caddy reloaded"
+  [ -f "$PREVIOUS" ] || { say "no $PREVIOUS (no install has replaced a file): nothing to undo, nothing changed"; exit 1; }
+  [ -f "$LIVE" ] || { say "no live $LIVE: nothing changed"; exit 1; }
+  cmp -s "$PREVIOUS" "$LIVE" && { say "$LIVE is already $PREVIOUS: nothing to undo, nothing changed"; exit 1; }
+  cp -a "$LIVE" "$KEEP" || { say "could not save $LIVE: nothing changed"; exit 1; }
+  cp -a "$PREVIOUS" "$LIVE" || { restore "$KEEP"; rm -f "$KEEP"; say "could not write $LIVE: nothing changed"; exit 1; }
+  if ! validate; then restore "$KEEP"; rm -f "$KEEP"; say "caddy validate failed on $PREVIOUS: the live file is back as it was, nothing changed, Caddy NOT reloaded"; exit 1; fi
+  if ! $RELOAD; then restore "$KEEP"; rm -f "$KEEP"; say "the reload failed: the live file is back as it was, nothing changed"; exit 1; fi
+  rm -f "$KEEP"; say "undone: $PREVIOUS is back at $LIVE; Caddy reloaded"
   ;;
 lines)
   node -e 'for (const [w, e] of Object.entries(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).worlds ?? {})) {
     if (e.archived) continue;
-    const host = new URL(e.gateway).host, c = e.canonical === true;
+    let u = null; try { u = new URL(e.gateway); } catch {}
+    // the same shapes install reads back: a slug, and http://<host>:<port> with nothing else
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(w) || !u || u.protocol !== "http:" || !u.port || e.gateway !== u.origin) { console.error(`moved-install: ${w}: no line: its gateway ${JSON.stringify(e.gateway)} is not http://<host>:<port>, or its name is not a slug`); process.exit(1); }
+    const host = u.host, c = e.canonical === true;
     console.log(`  # ${w}: bootstrap ${c ? "moves (canonical)" : "stays on the launcher (not canonical)"}\n  import moved-${c ? "world" : "gateway"} ${w} ${host}`);
   }' "$ROUTES"
   ;;

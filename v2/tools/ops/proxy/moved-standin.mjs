@@ -406,7 +406,9 @@ writeFileSync(join(etc, 'Caddyfile'), caddyfile.replace(/^\{\n/, '{\n\timport cd
 await reloaded();
 check(template.includes('|entries|kinds|'), 'the repository\'s file routes /v2/kinds');
 writeFileSync(join(dir, 'stale.caddy'), template.replace('|entries|kinds|', '|entries|'));
+const undoPoint = join(etc, 'soul-game.caddy.before-last-install'), pointBefore = readFileSync(undoPoint, 'utf8');
 const stale = await fd('a file without /v2/kinds', { SRC: join(dir, 'stale.caddy') });
+check(readFileSync(undoPoint, 'utf8') === pointBefore && !existsSync(`${undoPoint}.this-run`), 'after a failed install the undo point is the one before it');
 check(stale.code !== 0 && stale.out.includes('moved-install: installed;') && stale.out.includes('front door GET /w/eden/v2/kinds: 404 today world.new-engine')
   && stale.last.includes('it was undone') && asLive(), 'a file whose check fails after the write (no /v2/kinds): installed, its kinds check fails, and the file before is put back and reloaded');
 await kinds('after that undo', 'eden', true);
@@ -449,6 +451,16 @@ const undone6 = await fd('undo', {}, ['undo']);
 check(undone6.code === 0 && undone6.last.startsWith('frontdoor-install: undone') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
   'frontdoor-install.sh undo: the file the last install replaced (two worlds) is back, validated, reloaded');
 await kinds('village, after undo', 'village', true);
+const twice = await fd('undo again', {}, ['undo']);
+check(twice.code !== 0 && twice.out.includes('nothing to undo, nothing changed') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
+  'a second undo: nothing to undo, nothing changed');
+// an undo point that fails caddy validate is never left in sites/
+const goodPoint = readFileSync(undoPoint, 'utf8');
+writeFileSync(undoPoint, goodPoint.replace('handle @card {', 'handle @card {\n    no_such_directive\n'));
+const badUndo = await fd('undo to a file that fails validate', {}, ['undo']);
+check(badUndo.code !== 0 && badUndo.out.includes('caddy validate failed') && badUndo.out.includes('nothing changed') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
+  'undo to a file that fails `caddy validate`: the live file is back as it was, nothing changed, no reload');
+writeFileSync(undoPoint, goodPoint);
 
 console.log(failures.length ? `standin: ${failures.length} failed` : 'standin: all passed');
 stopAll();

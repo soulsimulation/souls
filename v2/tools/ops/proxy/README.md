@@ -33,17 +33,18 @@ sudo bash frontdoor-install.sh undo          # put back the file the last instal
 bash frontdoor-install.sh render <out>       # the file an install would write, at <out>; changes nothing
 ```
 
-It stops with nothing changed unless it runs as root, the file renders (the routes table gives its lines; the live
-file gives today's launcher's port and `trusted_proxies`, which never enter the repository), the chat-app connector
+It stops with nothing changed unless it runs as root, the file renders (the routes table gives its lines; the first
+original file, below, gives today's launcher's port and `trusted_proxies`, which never enter the repository), the chat-app connector
 answers its card on loopback, and Caddy's global options trust the CDN (it prints the missing line if not). When the
 rendered file is byte for byte the live one it says `unchanged` and does not reload. Otherwise `moved-install.sh
 install` checks the directory's pairing card and, for each line, that the table names that gateway and the line's kind
-matches the world's `canonical` and its gatewayd opens `/v2/ws`; keeps the live file as
-`/etc/caddy/soul-game.caddy.before-last-install`; writes, validates and reloads. Then, through the front door: for every
+matches the world's `canonical` and its gatewayd opens `/v2/ws`; keeps the live file; writes, validates and reloads. Then, through the front door: for every
 world in the table `/w/<world>/v2/ws` opens and `/w/<world>/v2/kinds` is the new system's; the connector's card is
 200 and a tokenless `POST /w/<world>/mcp` 401; `/v1/agent/feedback` and `/v1/agent/reports` are the directory's;
 `/` and a world's page are the launcher's (`X-Souls-System: today`) and refuse framing. On any failure after the write
-the file before is put back and Caddy reloaded.
+the file before is put back and Caddy reloaded. Only an install that passes every check makes the file it replaced the
+undo point, `/etc/caddy/soul-game.caddy.before-last-install`; `undo` validates it before reloading, puts the live file
+back if that fails, and refuses when there is nothing to undo.
 
 A canonical world's line is `import moved-world <slug> <host:port>` (its bootstrap and agent paths move); any other's
 `import moved-gateway <slug> <host:port>` (only its agent paths move). `bash moved-install.sh lines` prints them. A

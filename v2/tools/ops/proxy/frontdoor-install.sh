@@ -10,7 +10,8 @@
 #
 # install stops with nothing changed at the first of these that fails:
 #   1. it runs as root;
-#   2. the file renders: the routes table gives its lines, and the live file the launcher's port and trusted_proxies.
+#   2. the file renders: the routes table gives its lines, and the first original file (moved-install.sh) the
+#      launcher's port and trusted_proxies.
 #      When the rendered file is byte for byte the live one, it says `unchanged` and stops: no write, no reload;
 #   3. the chat-app connector answers its card on loopback (GET <MCP>/.well-known/mcp/server.json);
 #   4. Caddy's global options trust the CDN (`servers { trusted_proxies static … }` from cdn-trust.snippet, read from
@@ -22,8 +23,9 @@
 # the table, /w/<world>/v2/ws opens (101) and /w/<world>/v2/kinds is the new system's (X-Souls-System v2), never
 # today's launcher's `world.new-engine`; once, the connector's card is 200, POST /w/<WORLD>/mcp with no token is 401,
 # /v1/agent/feedback and /v1/agent/reports are the directory's (v2), and / and /w/<WORLD>/ are the launcher's
-# (X-Souls-System today) and refuse framing (X-Frame-Options). If one of these fails, the file the install replaced is
-# put back and Caddy reloaded. The last line is OK, unchanged, or what failed and whether anything changed.
+# (X-Souls-System today) and refuse framing (X-Frame-Options SAMEORIGIN or DENY). If one of these fails, the file the
+# install replaced is put back and Caddy reloaded, and the undo point stays the one before this run. The last line is
+# OK, unchanged, or what failed and whether anything changed.
 #
 # Every path and address has the production default (the same names as moved-install.sh); moved-standin.mjs overrides
 # them to run this script against a scratch Caddy on its own machine, with fake minds and scratch folders. ROOT_UID
@@ -67,8 +69,8 @@ upgrade() { # the status a WebSocket upgrade of <path> through the front door ge
   if [ -n "$FRONT" ]; then curl -s ${CA[@]+"${CA[@]}"} "${args[@]}" "$FRONT$1" || true
   else curl -s ${CA[@]+"${CA[@]}"} "${args[@]}" --resolve "${SITE#https://}:443:127.0.0.1" "$SITE$1" || true; fi
 }
-worlds() { # the routes table's worlds that are not archived, one slug per line
-  node -e 'for (const [w, e] of Object.entries(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).worlds ?? {})) if (!e.archived) console.log(w)' "$ROUTES"
+worlds() { # the worlds the rendered file has a line for, one slug per line (the table as it was read once)
+  sed -nE 's/^[[:space:]]*import moved-(world|gateway) ([a-z0-9][a-z0-9-]*) [^[:space:]]+[[:space:]]*$/\2/p' "$work/lines"
 }
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 rendered() { # the file an install would write, at $work/rendered; its filled source at $work/filled
@@ -91,7 +93,7 @@ undo)
   [ "$(id -u)" = "$ROOT_UID" ] || unchanged "run it as root: sudo bash $0 undo"
   out="$(bash "$here/moved-install.sh" undo 2>&1)"; rc=$?
   printf '%s\n' "$out"
-  [ "$rc" = 0 ] || { say "FAILED: $(tail -1 <<< "$out")"; exit 1; }
+  [ "$rc" = 0 ] || { last="$(tail -1 <<< "$out")"; say "FAILED: ${last#moved-install: }"; exit 1; }
   say "undone: the file the last install replaced is back at $LIVE, and Caddy reloaded"
   exit 0
   ;;
@@ -139,13 +141,15 @@ say "Caddy's global options trust the CDN (trusted_proxies static on every serve
 
 # 5. the install, then the front door
 before="$(cksum < "$LIVE")"
+# the undo point before this run: an install that succeeds and then fails the checks below must not lose it
+[ -f "$PREVIOUS" ] && cp -a "$PREVIOUS" "$work/previous"
 say "moved-install.sh install (about a minute) …"
 out="$(SRC="$work/filled" bash "$here/moved-install.sh" install 2>&1)"; rc=$?
 printf '%s\n' "$out"
 if [ "$rc" != 0 ]; then
   last="$(tail -1 <<< "$out")"
   if [ "$(cksum < "$LIVE")" != "$before" ]; then say "FAILED: moved-install.sh install: $last; $LIVE is NOT what it was before this run: check it"; exit 1; fi
-  case "$out" in *"nothing changed"*) unchanged "moved-install.sh install: $last" ;; esac
+  case "$last" in *"FAILED"*) say "FAILED: moved-install.sh install: ${last#moved-install: }"; exit 1 ;; *"nothing changed"*) unchanged "moved-install.sh install: $last" ;; esac
   say "FAILED: moved-install.sh install: $last; it undid itself: the front door is the file it was before this run"; exit 1
 fi
 bad=""
@@ -166,13 +170,19 @@ for p in /v1/agent/feedback /v1/agent/reports; do
 done
 for p in / "/w/$WORLD/"; do
   r="$(answer -H 'Accept: text/html' "$p")"; say "front door GET $p: $r"
-  case "$r" in *" today "*" SAMEORIGIN") ;; *) bad="$bad, $p is not the launcher's with X-Frame-Options ($r)" ;; esac
+  case "$r" in *" today "*" SAMEORIGIN" | *" today "*" DENY") ;; *) bad="$bad, $p is not the launcher's with X-Frame-Options ($r)" ;; esac
 done
 if [ -n "$bad" ]; then
-  if cp -a "$PREVIOUS" "$LIVE" && "$CADDY" validate --config "$ETC/Caddyfile" --adapter caddyfile >/dev/null 2>&1 && $RELOAD; then
-    say "FAILED: ${bad#, }; it was undone: $PREVIOUS is back at $LIVE and Caddy reloaded"
+  if ! cp -a "$PREVIOUS" "$LIVE"; then
+    say "FAILED: ${bad#, }; the file before could not be put back: sudo cp -a $PREVIOUS $LIVE && sudo caddy validate --config $ETC/Caddyfile && sudo $RELOAD"
+  elif ! "$CADDY" validate --config "$ETC/Caddyfile" --adapter caddyfile >/dev/null 2>&1; then
+    say "FAILED: ${bad#, }; the file before is back at $LIVE but fails caddy validate: Caddy NOT reloaded, it still serves the new file"
+  elif ! $RELOAD; then
+    say "FAILED: ${bad#, }; the file before is back at $LIVE but its reload failed: Caddy still serves the new file"
   else
-    say "FAILED: ${bad#, }; the undo failed too: sudo cp -a $PREVIOUS $LIVE && sudo caddy validate --config $ETC/Caddyfile && sudo $RELOAD"
+    # the undo point is again the one before this run
+    if [ -f "$work/previous" ]; then cp -a "$work/previous" "$PREVIOUS"; else rm -f "$PREVIOUS"; fi
+    say "FAILED: ${bad#, }; it was undone: the file before this run is back at $LIVE and Caddy reloaded"
   fi
   exit 1
 fi
