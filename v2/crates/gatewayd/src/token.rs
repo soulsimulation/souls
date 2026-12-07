@@ -312,15 +312,13 @@ fn read_file(path: &Path) -> Result<Tokens, String> {
 /// were.
 pub struct Source {
     path: PathBuf,
-    seen: Mutex<Seen>,
+    /// The stamp [`Source::refresh`] last read the tokens at.
+    seen: Mutex<Option<Stamp>>,
+    /// The creator's marker with the stamp it was read at (#6379), so a god's frame reads the file only when it
+    /// changed. Its own lock, never held across a read, so a frame never waits on [`Source::refresh`]'s read; taken
+    /// after `seen` when both are held.
+    held: Mutex<(Option<Stamp>, Option<CreatorMark>)>,
     reads: AtomicU64,
-}
-
-/// What [`Source`] last read: the stamp [`Source::refresh`] last read the tokens at, and the creator's mark with the
-/// stamp it was read at (#6379), so a god's frame reads the file only when it changed.
-struct Seen {
-    tokens: Option<Stamp>,
-    creator: Option<(Option<Stamp>, Option<CreatorMark>)>,
 }
 
 /// How many times [`Source::creator`] reads the file when its stamp moves: a read that lands in the middle of a
@@ -334,10 +332,8 @@ impl Source {
         let tokens = read_file(path)?;
         let source = Source {
             path: path.to_owned(),
-            seen: Mutex::new(Seen {
-                tokens: seen,
-                creator: Some((seen, tokens.creator)),
-            }),
+            seen: Mutex::new(seen),
+            held: Mutex::new((seen, tokens.creator)),
             reads: AtomicU64::new(0),
         };
         Ok((source, tokens))
@@ -348,14 +344,15 @@ impl Source {
         self.reads.load(Ordering::Relaxed)
     }
 
-    fn read_text(&self) -> std::io::Result<String> {
+    fn read_bytes(&self) -> std::io::Result<Vec<u8>> {
         self.reads.fetch_add(1, Ordering::Relaxed);
-        std::fs::read_to_string(&self.path)
+        std::fs::read(&self.path)
     }
 
     fn read(&self) -> Result<Tokens, String> {
-        self.read_text()
+        self.read_bytes()
             .map_err(|e| e.to_string())
+            .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))
             .and_then(|t| Tokens::read(&t))
     }
 
@@ -381,26 +378,23 @@ impl Source {
                 owner: Some(fallback),
             }))
         };
-        let held = self.seen.lock().unwrap_or_else(|e| e.into_inner()).creator;
+        let (at, last) = *self.held.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..STEADY_READS {
             let now = stamp(&self.path);
-            if let Some((at, marker)) = held
-                && now.is_some()
-                && now == at
-            {
-                return answer(marker);
+            if now.is_some() && now == at {
+                return answer(last);
             }
-            let Ok(text) = self.read_text() else {
-                return match held {
-                    Some((_, marker)) => answer(marker),
-                    None => Err("creator-authority-unavailable".into()),
-                };
+            let Ok(bytes) = self.read_bytes() else {
+                return answer(last);
             };
             if now.is_none() || now != stamp(&self.path) {
                 continue;
             }
             // A whole, steady file that does not parse is damaged, not mid-replace: it refuses, as before.
-            let read = Tokens::read(&text).map_err(|_| "creator-authority-unavailable")?;
+            let read = String::from_utf8(bytes)
+                .ok()
+                .and_then(|t| Tokens::read(&t).ok())
+                .ok_or("creator-authority-unavailable")?;
             let marker = read.creator;
             if marker.is_none() && required {
                 return Err("creator-authority-required".into());
@@ -412,23 +406,20 @@ impl Source {
                 if current.creator != marker {
                     // Generation changes revoke old in-memory browser tokens as well as persisted agents.
                     *current = read;
-                    seen.tokens = now;
+                    *seen = now;
                 }
             }
-            seen.creator = Some((now, marker));
+            *self.held.lock().unwrap_or_else(|e| e.into_inner()) = (now, marker);
             return answer(marker);
         }
-        match held {
-            Some((_, marker)) => answer(marker),
-            None => Err("creator-authority-changing".into()),
-        }
+        answer(last)
     }
 
     /// Reads the file again into `tokens` if it changed since it was last read; true when it did.
     pub fn refresh(&self, tokens: &RwLock<Tokens>) -> bool {
         let now = stamp(&self.path);
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        if now.is_none() || seen.tokens == now {
+        if now.is_none() || *seen == now {
             return false;
         }
         let Ok(mut read) = self.read() else {
@@ -442,7 +433,7 @@ impl Source {
             read.browser = std::mem::take(&mut current.browser);
         }
         *current = read;
-        seen.tokens = now;
+        *seen = now;
         true
     }
 }
@@ -633,11 +624,11 @@ mod tests {
                     write_creator_file(&dir, 4, god(1), n);
                 }
             });
-            for _ in 0..10_000 {
-                let got = source.creator(&tokens, god(7), true);
-                assert_eq!(got, Ok(mark), "a replace in progress never refuses");
-            }
+            let bad = (0..10_000)
+                .map(|_| source.creator(&tokens, god(7), true))
+                .find(|got| *got != Ok(mark));
             stop.store(true, Ordering::Relaxed);
+            assert_eq!(bad, None, "a replace in progress never refuses");
         });
         assert!(source.reads() > 0, "the replaces were seen");
         let _ = std::fs::remove_dir_all(&dir);
