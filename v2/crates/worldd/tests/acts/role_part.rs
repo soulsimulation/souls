@@ -326,3 +326,154 @@ fn a_dancer_holding_a_thing_is_not_danced_and_hears_no_refusal() {
     assert_eq!(other, 0);
     world.stop();
 }
+
+/// A7: the tick's time with 24 members of a role whose part runs, beside the same 24 members while its `while` is
+/// false. A circle of the test world takes 24 `member`s, its part the walkers' own `dance` while its `on` is true; the
+/// 24 walkers stand round it and each joins (a link, no walk). Lockstep, 50 ms a tick: the wall time of 400 ticks with
+/// the part off, then of 400 ticks with it on (each walker started on the next beat, then dancing), printed. The
+/// ticks' work is the same but for the parts (their derivation, each tick) and the dances they run.
+#[test]
+// A measure of the machine's own time, never the world's.
+#[allow(clippy::disallowed_methods)]
+fn twenty_four_members_dancing_cost_the_tick_this_much() {
+    const N: usize = 24;
+    let member = |k: usize| id(600 + k as u64);
+    let around = |k: usize| {
+        let a = (k as f64) * std::f64::consts::TAU / N as f64;
+        let c = circle_at();
+        Vec3::new(
+            c.x + (4_000_000.0 * a.cos()) as i64,
+            0,
+            c.z + (4_000_000.0 * a.sin()) as i64,
+        )
+    };
+    let circle_part = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+      "state": { "on": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
+      "links": { "member": { "n": 1, "from": "body", "most": 24, "audience": { "rule": "everyone" } } },
+      "geometry": { "bounds_mm": [3000, 100, 3000] },
+      "roles": { "member": { "need": "optional", "part": { "act": "dance", "while": { "field": "on", "is": true }, "on_beat": true } } },
+      "forms": {
+        "join": { "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "member", "end": "actor" }],
+          "steps": [], "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] },
+        "switch_on": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "set", "field": "on", "to": true, "event": "on" }] } } }"#,
+    )
+    .unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, entry) in &mut rules {
+        if kind == CIRCLE {
+            *entry = circle_part.clone();
+        }
+    }
+    let g = ground();
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(circle(), CIRCLE, g, circle_at()),
+    ];
+    for k in 0..N {
+        built.push(create(member(k), WALKER, g, around(k)));
+    }
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let mut placed = Vec::new();
+        for k in 0..N {
+            placed.push(town.surfaces[&ground].place(
+                member(k),
+                frame,
+                around(k),
+                Quat::IDENTITY,
+            )?);
+        }
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let world = answers::start(
+        world_of(zone_place(), built),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    let (tx, rx) = std::sync::mpsc::channel();
+    for k in 0..N {
+        let join = intent_bytes(member(k), 1, "test:join", Some(circle()), BTreeMap::new());
+        world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 1,
+                bytes: join,
+                reply: tx.clone(),
+            })
+            .unwrap();
+    }
+    let _ = ran(&world, 40);
+    let joined = rx
+        .try_iter()
+        .filter(|f| answers::progress_of(f).is_none())
+        .count();
+    assert_eq!(joined, N, "every member joined");
+    let timed = |from: i64| {
+        let t0 = std::time::Instant::now();
+        let _ = ran(&world, from + 400);
+        t0.elapsed()
+    };
+    let off = timed(40);
+    let on = intent_bytes(
+        member(0),
+        2,
+        "test:switch_on",
+        Some(circle()),
+        BTreeMap::new(),
+    );
+    world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 441,
+            bytes: on,
+            reply: tx,
+        })
+        .unwrap();
+    let _ = ran(&world, 480);
+    let with = timed(480);
+    let mut started = BTreeSet::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:form-started"
+                    && let Some(b) = ev.fields.get(&2)
+                {
+                    started.insert(replica::effects::read_id(b).unwrap());
+                }
+            }
+        }
+    }
+    let per = |d: std::time::Duration| d.as_micros() / 400;
+    println!(
+        "#6482 A7: {N} members, 400 ticks each: part off {} µs a tick, part on ({} dancing) {} µs a tick",
+        per(off),
+        started.len(),
+        per(with)
+    );
+    assert_eq!(started.len(), N, "every member dances");
+    world.stop();
+}

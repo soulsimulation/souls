@@ -468,7 +468,8 @@ fn entries() -> Json {
       "geometry": { "bounds_mm": [2000, 50, 300] } }"#,
     )
     .unwrap();
-    // A gesture on the body itself, a hand move with no walk (#4171: sent while its Soul walks).
+    // A gesture on the body itself, a hand move with no walk (#4171: sent while its Soul walks); and the body's own
+    // `dance` as Eden's humanoid has it, needing empty hands, which a role's part runs (#6482).
     let walker = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
       "forms": { "wave": { "who": "anyone", "steps": [{ "step": "move", "move": "wave" }] },
