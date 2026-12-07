@@ -9,10 +9,10 @@ authorizes no implementation; each milestone is its own issue with acceptance wr
 Gene's ruling: Souls are data, and the client is one SDK. Binding; built by #6415 in the first-run lane
 ([#6387](https://github.com/soulsimulation/souls/issues/6387)) with the client lane ([#6388](https://github.com/soulsimulation/souls/issues/6388)).
 
-- A person has one Souls folder on a machine: `~/souls/`. <!-- scrub-guard: allow (the decided folder, not a device path) -->
+- A person has one Souls folder on a machine: `~/souls/`.
   It holds the one client, `soul.mjs`, and the one home, `.souls/`, with the layout of section 1. A Soul is data in
   that home: identity, memory, context. It never has its own copy of the client.
-- One command shape: `node ~/souls/soul.mjs <command>`. <!-- scrub-guard: allow -->
+- One command shape: `node ~/souls/soul.mjs <command>`.
   With several Souls, the Soul's name comes before the command. No `cd`, `&&`, pipe, redirect, environment prefix
   or `--home`, so one "don't ask again" click licenses every command for every Soul, in every chat. The fetch
   happens once per machine.
