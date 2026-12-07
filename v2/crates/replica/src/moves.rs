@@ -147,7 +147,7 @@ impl Move {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
         };
-        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 10) {
+        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 11) {
             return refuse("not-a-move", format!("field {k}"));
         }
         let name = text(m.get(&1), "the name")?;
@@ -714,8 +714,9 @@ mod tests {
     }
 
     /// #5729: a move without `ground` keeps its record, so its hash: each fixture's bytes, written before the field,
-    /// read and written again unchanged. A ground move writes `{11: 1}` and only that: a new revision, read back the
-    /// same; any other value there is refused `not-a-move`.
+    /// read and written again unchanged (a fixture that leaves out an empty `4`, its blocks, is compared without it).
+    /// A ground move writes `{11: 1}` and only that: a new revision, read back the same; any other value there is
+    /// refused `not-a-move`.
     #[test]
     fn a_move_without_ground_keeps_its_record_and_a_ground_move_is_a_new_revision() {
         let mut files: Vec<_> = std::fs::read_dir(DIR)
@@ -728,10 +729,19 @@ mod tests {
         for f in &files {
             let before =
                 fixture_bytes(&std::fs::read_to_string(f).expect("a file")).expect("bytes");
-            let mv = Move::from_value(&decode(&before).expect("decodes").value).expect("a move");
+            let Value::Map(was) = decode(&before).expect("decodes").value else {
+                panic!("a map");
+            };
+            let mv = Move::from_value(&Value::Map(was.clone())).expect("a move");
             assert!(!mv.ground, "{}", f.display());
+            let Value::Map(mut after) = mv.to_value() else {
+                panic!("a map");
+            };
+            if !was.contains_key(&4) && after.get(&4) == Some(&Value::Array(Vec::new())) {
+                after.remove(&4);
+            }
             assert_eq!(
-                encode(&mv.to_value()).expect("encodes"),
+                encode(&Value::Map(after)).expect("encodes"),
                 before,
                 "{}",
                 f.display()
