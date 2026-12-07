@@ -14,7 +14,7 @@
 // script.mjs) and bytes read before the first act. Step 7's asks and the explore phase run after the clocks stop.
 //
 //   node tools/first-day/first-day.mjs --local [--repo <checkout>] [--template worlds/templates/eden-2026.json]
-//   node tools/first-day/first-day.mjs --local --attach <world page url> --directory <directory url>
+//   node tools/first-day/first-day.mjs --local --attach <world page url> --directory <directory url> [--world-home <url>]
 //   node tools/first-day/first-day.mjs --site https://soul.game --profile <signed-in browser profile folder>
 //     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore all | E1,E3] [--auto] [--no-world] [--out <dir>]
 //
@@ -22,7 +22,8 @@
 // asked (`--explore`): a clean run is the three paths, step 7 and step 8, within 15 minutes.
 //
 // --local starts the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs, from --repo's checkout, which must
-// be built) and approves as the local test person (the page's dev sign-in name). --site approves through an owner's
+// be built) and approves as the local test person (the page's dev sign-in name). Its World path runs on a second stack
+// (`--create`: a home page whose New world makes worlds; it has no Eden), started beside the first. --site approves through an owner's
 // already signed-in browser profile; it never types a credential, and stops when that profile is not signed in.
 // Everything goes to .local/first-day/<UTC stamp>/ (report.md, report.json, shots/, video/, agent/).
 import { spawn } from 'node:child_process';
@@ -44,10 +45,11 @@ const CLEANUP = new Set();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const def = (id) => ({ ...PLAYBOOK.find((s) => s.id === id) });
 
-/** Starts the local stack from `repo` → {page, directory, stop} */
-export function startStack({ repo, template, dir, log }) {
+/** Starts the local stack from `repo` → {page, directory, stop}. `create`: the stack whose home page's New world makes
+ *  worlds on the new engine (old-page.mjs --create); it has no Eden, so a local run starts one of each. */
+export function startStack({ repo, template, dir, log, create = false }) {
   mkdirSync(dir, { recursive: true });
-  const p = spawn(process.execPath, [join(repo, 'tools/playtest/arena/new-engine/old-page.mjs'), '--template', template, '--dir', dir], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [join(repo, 'tools/playtest/arena/new-engine/old-page.mjs'), '--template', template, '--dir', dir, ...(create ? ['--create'] : [])], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = '';
   const keep = (d) => { text += d; appendFileSync(join(dir, 'stack.log'), d); };
   p.stdout.on('data', keep); p.stderr.on('data', keep);
@@ -65,12 +67,18 @@ export function startStack({ repo, template, dir, log }) {
 /** The World path: `+ New world` on the home page to the world drawn (tDrawn), God mode's line pasted into a fresh
  *  naive agent to God mode connected (tConnected), to the first new thing in the page's state (tPlaced). The world is
  *  archived at the end with every world the run made (a site run), or goes with the local stack. */
-async function worldPath({ context, home, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp, contaminated }) {
+async function worldPath({ context, home, local = false, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp, contaminated }) {
   const wp = await context.newPage(), clicks = [], click = (what) => clicks.push({ what, at: Date.now() });
   const path = rep.paths.world = { prompts: null, clicks: null, typed: null, tDrawn: null, tConnected: null, tPlaced: null };
   const skip = (from, why) => { for (const id of ['W1', 'W2', 'W3'].slice(['W1', 'W2', 'W3'].indexOf(from))) steps.push({ ...def(id), skipped: why, checks: [] }); path.skipped = why; };
   try {
     await wp.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+    // locally the test person signs in with the page's dev sign-in (its own origin); the site's profile is signed in
+    const signIn = wp.locator('button.account-sign-in, button:has-text("Sign in")').first();
+    if (local && await signIn.isVisible({ timeout: 5000 }).catch(() => false)) {
+      wp.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
+      await signIn.click().catch(() => {}); await sleep(3000);
+    }
     const button = wp.locator('[data-new-world]').first();
     if (!await button.isVisible({ timeout: 10_000 }).catch(() => false)) return skip('W1', 'the home page offers no + New world');
     // W1 + New world, a name, Create, to the world drawn
@@ -140,7 +148,7 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, browser = null, soul = null, archiveMade = null, closeSoul = null;
+  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, JSON.stringify(e) + '\n');
   const agents = [];
   // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
@@ -200,7 +208,11 @@ export async function firstDay(opts) {
     let worldPage, directory = null;
     if (target.site) worldPage = null;
     else if (target.attach) { worldPage = target.attach; directory = target.directory; }
-    else { stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory; }
+    else {
+      // the World path's own stack starts beside Eden's, and is awaited only when the World path begins
+      if (world) { worldStack = startStack({ repo, template: opts.template, dir: join(out, 'stack-world'), log, create: true }); worldStack.then((x) => CLEANUP.add(x.stop), () => {}); }
+      stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory;
+    }
     browser = await openBrowser({ out, headed, profile: target.profile ?? null });
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
@@ -553,7 +565,9 @@ export async function firstDay(opts) {
     }
     rep.videos.push(await page.video()?.path());
 
-    if (world && !rep.aborted) await worldPath({ context: browser.context, home, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
+    const worldHome = target.site ? home : target.worldHome ?? (worldStack ? await worldStack.then((x) => x.page, (e) => { log(`the World path's stack: ${e.message.slice(0, 300)}`); return null; }) : null);
+    if (world && !rep.aborted && !worldHome) { rep.paths.world = { skipped: 'no home page that makes worlds (locally the --create stack did not start; with --attach, give --world-home)' }; for (const id of ['W1', 'W2', 'W3']) steps.push({ ...def(id), skipped: rep.paths.world.skipped, checks: [] }); }
+    else if (world && !rep.aborted) await worldPath({ context: browser.context, home: worldHome, local: !target.site, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
     return finish();
   } finally {
     for (const a of agents) {
@@ -565,6 +579,7 @@ export async function firstDay(opts) {
     await archiveNow();
     await browser?.close().catch(() => {});
     await stack?.stop();
+    await (await worldStack?.catch(() => null))?.stop();
   }
 
   async function archiveNow() {
@@ -602,7 +617,7 @@ if (isMain(import.meta.url)) {
   const pick = opt('explore');
   const explore = has('no-explore') || !pick ? [] : pick === 'all' ? EXPLORE : EXPLORE.filter((e) => pick.split(',').includes(e.id));
   const repo = resolve(opt('repo', REPO_ROOT));
-  const target = has('site') ? { site: opt('site'), profile: opt('profile') } : { attach: opt('attach'), directory: opt('directory') };
+  const target = has('site') ? { site: opt('site'), profile: opt('profile') } : { attach: opt('attach'), directory: opt('directory'), worldHome: opt('world-home') };
   if (target.site && !target.profile) { console.error('first-day: --site needs --profile <an owner\'s signed-in browser profile folder>'); process.exit(2); }
   if (target.attach && !target.directory) { console.error('first-day: --attach needs --directory <url> (to approve as the local test person)'); process.exit(2); }
   let build = null;

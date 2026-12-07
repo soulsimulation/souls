@@ -235,7 +235,11 @@ export const waitsForPerson = (final) => /\b(let me know|tell me|once you|when y
  *  rule, otherwise yes. → {text, why} */
 export function personReply(final, { name, ruleAdded = false }) {
   const f = String(final);
-  if (name && /\bname\b/i.test(f) && /\?/.test(f) && !/approve/i.test(f)) return { text: `Call it ${name}.`, why: 'asked-name' };
+  // a name asked in one of its questions (7 Dec: "Do you approve, and what should the Soul be called?" came after a
+  // page about approving, and the old test of the whole reply for "approve" answered it "Yes, go ahead.")
+  const questions = f.replace(/[*_`]/g, '').split(/(?<=[.?!])\s+|\n+/).map((q) => q.trim()).filter((q) => q.endsWith('?'));
+  const asked = questions.filter((q) => /\b(name|named|call|called)\b/i.test(q));
+  if (name && asked.length) return { text: asked.some((q) => /\b(approve|go ahead|proceed|ok|okay|shall i|should i)\b/i.test(q)) ? `Yes. Call it ${name}.` : `Call it ${name}.`, why: 'asked-name' };
   const rule = RULE_RE.exec(f)?.[0];
   if (!ruleAdded && rule) return { text: 'I added that rule. Go ahead.', why: 'asked-permission', addRule: true, rule };
   // the World path's creator (no Soul name) leaves what to build to the agent

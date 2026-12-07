@@ -39,6 +39,9 @@ test('the person answers a name ask with a name, a named rule once, else yes', (
   assert.equal(personReply('Please allow Bash(node ~/souls/soul.mjs:*) and tell me.', { name: 'J' }).rule, 'Bash(node ~/souls/soul.mjs:*)');
   assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J', ruleAdded: true }).text, 'Yes, go ahead.');
   assert.equal(personReply('Shall I download it?', { name: 'J' }).text, 'Yes, go ahead.');
+  // 7 Dec: the name asked after a page about approving
+  assert.equal(personReply('Open the link, then approve or decline.\n\n**Do you approve, and what should the Soul be called?** If you like, I pick.', { name: 'J' }).text, 'Yes. Call it J.');
+  assert.equal(personReply('Approve it on the page, then tell me.', { name: 'J' }).text, 'Yes, go ahead.', 'no name asked');
 });
 
 test('a turn summary lists commands, refusals, repeats and questions', () => {
