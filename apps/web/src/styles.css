@@ -140,3 +140,6 @@ tr.click { cursor: pointer; }
 .soul-list .soul-choice-character { color: var(--fg); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .soul-list .soul-choice-doing { font-size: 12px; overflow-wrap: anywhere; }
 .soul-list .soul-choice-link { flex: 0 0 auto; white-space: nowrap; padding-top: 2px; }
+/* #6356: an optional part that did not load (optional-part.tsx): one quiet retry in its place */
+.part-retry { font-size: 12px; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+.part-retry-float { position: fixed; left: 50%; bottom: calc(16px + var(--sa-b)); transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 32px); }

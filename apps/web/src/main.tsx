@@ -1,4 +1,4 @@
-import {report,scriptName} from './client-errors.ts';   // lane ERR: first, so errors from here on are reported
+import {report} from './client-errors.ts';   // lane ERR: first, so errors from here on are reported
 import {readWorldBootstrap,WorldBootstrapError} from './world-discovery.ts';
 import { apiPath, worldPath, worldKey } from './world-path.ts';
 import {BASE} from './base-path.ts';
@@ -8,8 +8,10 @@ import {installAssetTransport} from './boot-assets.ts';
 import {takeConfigPrefetch} from './snapshot-prefetch.ts';
 import {takeInlineConfig} from './inline-config.ts';
 import {takeWorldListPrefetch} from './world-list-prefetch.ts';
-import { Component, StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { EdenMark } from './EdenMark.tsx';
+import { BootBoundary, bootStarted } from './boot-boundary.tsx';
+import { lazyPart, FloatRetry } from './optional-part.tsx';
 import { createRoot } from 'react-dom/client';
 const PrivyAuth=lazy(()=>import('./PrivyAuth.tsx'));
 import { Shell, type AuthCtx } from './Shell.tsx';
@@ -22,7 +24,7 @@ import {clerkNow,clerkOriginRoute,unsignedPreviewAuth,signInAsked,worldClerkNow,
 import type { LauncherList } from './god-ui/LauncherHome.tsx';
 import {countPage} from './visitor-counts.ts';
 const LauncherRoot=lazy(()=>import('./LauncherRoot.tsx'));
-const ClerkBridge=lazy(()=>import('./ClerkBridge.tsx'));
+const ClerkBridge=lazyPart('Sign-in',()=>import('./ClerkBridge.tsx').then(m=>m.default),FloatRetry);  // #6356: its own boundary
 // The arrival card's bar counts bytes: meter every asset fetch from the start; old worlds know their total up front.
 // (old worlds: initial-assets.json, made at release time by apps/web/scripts/initial-assets.mjs; a world without an
 // entry still counts in bytes, its total growing from each Content-Length; new worlds: the snapshot's assetBytes)
@@ -104,19 +106,6 @@ function WorldRoot() {
   return <Suspense fallback={<pre>connecting sign-in…</pre>}><PrivyAuth cfg={cfg} arrivalEnabled={arrivalEnabled}/></Suspense>;
 }
 
-/** #5604: index.html's boot watch (its head script `boot-watch`). */
-function bootWatch(){return (window as unknown as {__soulsBoot?:{started():void;fail(e:unknown):void}}).__soulsBoot;}
-/** #5604: an error that reaches the root (a lazy part the app draws, such as the homepage's launcher, that does not
- *  load) shows the boot watch's message and its Try again, not a blank page. React has logged it to the console; a caught
- *  error no longer reaches the window's error event, so it is reported here as client-errors.ts reports one. Declared
- *  before the mount below: a class is not hoisted. */
-class BootBoundary extends Component<{children:ReactNode},{failed:boolean}>{
- override state={failed:false};
- static getDerivedStateFromError(){return {failed:true};}
- override componentDidCatch(e:unknown){report('js',e instanceof Error?e.message:typeof e,e instanceof Error?scriptName(String(e.stack??'').split('\n').slice(1).join(' ')):'');bootWatch()?.fail(e);}
- override render(){return this.state.failed?null:this.props.children;}
-}
-
 // A large CDN file is buffered for its hash check: report its bytes to the arrival bar while they stream in.
 // Lane W1: render at once; the CDN transport is in place before the first asset fetch (asset fetches wait for the
 // manifest, nothing else does), so the manifest GET is no longer a round trip before the page starts.
@@ -127,7 +116,7 @@ const route=pageRoute(location.pathname,BASE,location.hash);if(route==='missing'
 if(route==='list')void import('./LauncherRoot.tsx').catch(()=>{});  // 25 Nov: the launcher's code loads beside the list, not after it
 if(route!=='missing')countPage(BASE);  // lane t4-analytics: GoatCounter (visitor-counts.ts), off locally and under automation
 mountRoot(root=>createRoot(root).render(<StrictMode><BootBoundary>{route==='list'?<WorldList/>:route==='world'?<WorldRoot/>:<NoPage/>}</BootBoundary></StrictMode>));
-bootWatch()?.started();  // #5604: the page's code ran to its end; index.html's boot watch no longer reads a load as failed
+bootStarted();  // #5604: the page's code ran to its end; index.html's boot watch no longer reads a load as failed
 
 /** lane QA: an unknown path (sim.eden.art/nope, a retired lab link) says so and links home, instead of a world error. */
 function NoPage(){return <main className="world-list"><h1>No page here</h1><p>There is nothing at <code>{location.pathname}</code>.</p><p><a href={BASE+'/'}>See the worlds</a></p></main>;}
