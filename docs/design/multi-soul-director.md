@@ -118,6 +118,8 @@ copy, its sync, its saved copy) and a Soul part (token, gateway socket, intents,
 lock) held n times in one process. Proposed as its own task (about 12 agent-hours, T3); until then five Souls in Eden
 are about 1.4 GB, and ten are 2.9 GB and slow to start together.
 
+**The size this holds to (#6437).** Alpha's fleet is ten Souls of one home in one world on one machine, one process each, started at most three at a time and tried again up to three times; on 7 December (Eden, a busy laptop) ten started together all answered in about 4 s, 20 of 20, with about 2.1 GB in all. One process per world and home (#6444) becomes necessary past twenty Souls of one home in one world (over 4 GB at about 210 MB each in Eden), or as soon as ten staggered cannot all answer within 60 s.
+
 ## 4. The loop
 
 ```
