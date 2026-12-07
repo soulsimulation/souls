@@ -398,8 +398,9 @@ jobs:
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
               # by hash (gh, with GH_TOKEN), its kit's protocol the world's; then the compatibility tests against
               # released clients, the pinned one among them. Picked by the pin and these files alone (ci-scope.mjs).
+              # The pinned client's walk against a served world needs the engine's programs: the v2-client leg runs it (#6399).
               node v2/client/pin.mjs check
-              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/*.test.mjs
+              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/pinned.test.mjs
               ;;
             server)
               # The server shard, then (on the shard with `godSkill`, ci-scope.mjs) the god-skill unit tests, replay

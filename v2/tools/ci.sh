@@ -308,6 +308,11 @@ step client-served bash -c 'npm install --no-save --no-package-lock --no-audit -
 # Assertions that wait on an open fix are marked PENDING #<issue> in the file and printed, never skipped silently.
 step served-world-e2e bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
   node --test client/served/e2e/world.test.mjs'
+# The pinned client walks this checkout's world (#6399): the `soul` release v2/client/release.json pins (and each one it
+# lists as supported), fetched by hash from its served set into an empty folder, pairs, looks, finds, acts and answers
+# its owner, in the shape its served skill.md gives. Never this tree's client source.
+step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
+  node --test client/test/compat/pinned/walk.test.mjs'
 # The reflex table (R9, #2728): the matcher, expiry, cool-down, count, standing consent, and 1,000 events at p99.
 step client-reflex node --test client/src/reflex/*.test.mjs
 # Wake rules and the owner's messages (R13, #2753): the budget, merging with no reader, the mailbox through the gateway.
