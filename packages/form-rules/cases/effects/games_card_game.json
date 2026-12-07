@@ -1,0 +1,84 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:card_game, each form done once: a dealer takes the deck, a player sits in on the chair beside the game and leaves, the dealer stops dealing and is back in the room.",
+  "cases": [
+    {
+      "name": "card_game_deal_play_leave_stop",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": { "loose": ["b1", "b2", "g1", "c1"] },
+          "g1": { "kind": "eden:card_game" },
+          "c1": { "kind": "eden:chair" },
+          "b1": { "hands": { "left": null, "right": null } },
+          "b2": { "hands": { "left": null, "right": null } }
+        }
+      },
+      "do": [
+        {
+          "act": { "this": "g1", "form": "take_the_deck", "args": { "place": "at_the_deck" } },
+          "receipt": "cg1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "link", "node": "g1", "link": "dealer", "n": 1, "end": "b1" },
+              { "change": "reparent", "node": "b1", "to": { "node": "g1", "slot": "at_the_deck" } }
+            ],
+            "events": [
+              { "event": "eden:took_the_deck", "node": "g1", "changes": [0] },
+              { "event": "eden:stood_at_the_deck", "node": "g1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": { "this": "g1", "form": "sit_in_to_play", "args": { "seat": { "node": "c1", "slot": "seat" } } },
+          "receipt": "cg2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "link", "node": "g1", "link": "player", "n": 2, "end": "b2" },
+              { "change": "reparent", "node": "b2", "to": { "node": "c1", "slot": "seat" } }
+            ],
+            "events": [
+              { "event": "eden:sat_in_to_play", "node": "g1", "changes": [0] },
+              { "event": "eden:sat_down", "node": "g1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": { "this": "g1", "form": "leave_the_game" },
+          "receipt": "cg3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "unlink", "node": "g1", "link": "player", "n": 2, "end": "b2" },
+              { "change": "reparent", "node": "b2", "to": { "node": "room" } }
+            ],
+            "events": [
+              { "event": "eden:left_the_game", "node": "g1", "changes": [0] },
+              { "event": "eden:stood_up", "node": "g1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "act": { "this": "g1", "form": "stop_dealing" },
+          "receipt": "cg4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "unlink", "node": "g1", "link": "dealer", "n": 1, "end": "b1" },
+              { "change": "reparent", "node": "b1", "to": { "node": "room" } }
+            ],
+            "events": [
+              { "event": "eden:stopped_dealing", "node": "g1", "changes": [0] },
+              { "event": "eden:left_the_deck", "node": "g1", "changes": [1] }
+            ]
+          }
+        }
+      ],
+      "after": { "g1": { "kind": "eden:card_game", "links": { "dealer": [], "player": [] }, "slots": { "at_the_deck": [] } } }
+    }
+  ]
+}
