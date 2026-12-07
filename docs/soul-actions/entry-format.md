@@ -740,9 +740,10 @@ not prove visible contact.
   out, it is 0 for an `optional` role and 1 otherwise.
 - **turns** (`false`, or left out, #6373) says that the role's members are never turned to face the others, as when
   their hands are on a load. Left out, they are turned as the activity starts and as others join.
-- **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the offerer
-  takes that role; any other kind is proposed. An accept, or a join that names no role, takes the role with a free
-  place and the fewest members, then the first in the entry's order.
+- **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the world's
+  served activities name that role as the offerer's; any other kind is proposed. An offer may be made in another role
+  of an offered kind. An accept, or a join that names no role, takes the role with a free place and the fewest
+  members, then the first in the entry's order.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
 - **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat"}`. `act` is a form of
