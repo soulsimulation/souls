@@ -7,6 +7,8 @@
 mod common;
 
 use common::{arrived, dist, humanoid, id, stand, walk};
+use replica::effects::read_id;
+use replica::host::F_GIVES_WAY;
 use replica::ids::Id;
 use replica::pose::{Frame, Quat, Support, Vec3};
 use replica::world_model::show;
@@ -92,7 +94,8 @@ struct Run {
     stayer: Option<(Id, Vec3)>,
     nearest_stayer: i64,
     /// With the ladder: still bodies it stepped aside (#6178), and the most any stood inside the walk's room of another
-    /// body on its level while it stepped, beyond how far inside it stood as it began, µm (0: never further).
+    /// body on its level while it stepped, beyond how far inside it stood as it began, µm (0: never further). A body
+    /// that gives way to it is left out (#6775).
     stepped: usize,
     intrudes: i64,
 }
@@ -242,6 +245,11 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
                             o.id != b.id
                                 && sim::walk::node_of(o) == sim::walk::node_of(b)
                                 && (o.pose.position.y - p.y).abs() < LEVEL
+                                // One that gives way to it has offered its room: it is passed one radius and
+                                // slack off (#6775).
+                                && r.c.fields.get(&o.id).is_none_or(|f| {
+                                    f.get(&F_GIVES_WAY).and_then(|v| read_id(v).ok()) != Some(b.id)
+                                })
                         })
                         .map(|o| APART - dist(o.pose.position, p))
                         .max()
