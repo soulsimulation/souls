@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 
 use replica::effects::{Actor, Refusal};
-use replica::encode::Name;
+use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
 use replica::rules::json::Value as J;
 use replica::time::Micros;
@@ -160,7 +160,7 @@ impl Defaults {
 
     /// The fields a thing of `kind` made at `at` starts with: each timed field of its entry at the default's value
     /// and rate, set at `at`, as [`Timed::to_value`] stores it. Empty for a kind with none.
-    pub fn made(&self, kind: &str, at: Micros) -> BTreeMap<u64, replica::encode::Value> {
+    pub fn made(&self, kind: &str, at: Micros) -> BTreeMap<u64, Value> {
         self.of(kind)
             .into_iter()
             .flatten()
@@ -173,6 +173,19 @@ impl Defaults {
                 (*n, three.to_value())
             })
             .collect()
+    }
+
+    /// Adds to `fields`, a thing of `kind` made at `at`, each timed field of its entry it does not already set
+    /// ([`Defaults::made`]): the make's own value wins. Its entry is the one it borrows when `fields` names one (field
+    /// [`F_ENTRY`](crate::forms::amounts::F_ENTRY), a Mars thing's map row), as every reader finds it; else its kind's.
+    pub fn fill(&self, kind: &str, fields: &mut BTreeMap<u64, Value>, at: Micros) {
+        let entry = match fields.get(&crate::forms::amounts::F_ENTRY) {
+            Some(Value::Text(e)) => e.as_str().to_owned(),
+            _ => kind.to_owned(),
+        };
+        for (n, v) in self.made(&entry, at) {
+            fields.entry(n).or_insert(v);
+        }
     }
 }
 

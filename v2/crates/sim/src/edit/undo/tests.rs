@@ -973,13 +973,21 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
         place(0, &room_k, Ref::Node(w.root), spot(0, None)),
         place(1, &crate_k, Ref::New(0), spot(2, None)),
         place(2, &crate_k, Ref::New(0), spot(4, None)),
+        place(3, &kind(&h, "souls:key"), Ref::New(0), spot(6, None)),
     ];
     if let Op::Place { fields, .. } = &mut ops[2] {
         fields.insert(30, own.to_value());
     }
+    // A thing that borrows the crate's entry (field 27, as a Mars thing names its map row) gets that entry's fields.
+    if let Op::Place { fields, .. } = &mut ops[3] {
+        fields.insert(
+            crate::forms::amounts::F_ENTRY,
+            Value::Text(Name::new("souls:crate").expect("a name")),
+        );
+    }
     let c = commit_at(&mut w, ops);
     parts.push(c.part.stored().to_vec());
-    let (room, plain, set) = (c.names[&0], c.names[&1], c.names[&2]);
+    let (room, plain, set, borrows) = (c.names[&0], c.names[&1], c.names[&2], c.names[&3]);
     let fields = |w: &W, n: Id| {
         w.live
             .tree()
@@ -1017,6 +1025,11 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
     );
     assert_eq!(three(&w, set, 30), own, "the place's own value wins");
     assert_eq!(three(&w, set, 28).set_us, day30);
+    assert_eq!(
+        three(&w, borrows, 28),
+        three(&w, plain, 28),
+        "by its borrowed entry"
+    );
     assert!(
         !fields(&w, room).contains_key(&28),
         "a kind with no timed field"

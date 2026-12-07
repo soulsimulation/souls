@@ -650,9 +650,7 @@ impl Cx<'_> {
                     .map(|(name, to)| self.init(kind, name, to))
                     .collect::<R<Vec<_>>>()?;
                 let node = mint(m)?;
-                // Its kind's timed fields, set now (#6371): any field the make writes below wins.
-                let mut fields = self.timed.made(kind.as_str(), self.now);
-                fields.extend(made_fields(self.view.tree, kind));
+                let mut fields = made_fields(self.view.tree, kind);
                 // A stock's take (#4837): the made thing carries the row at the top of the container's pile.
                 if let Some(s) = self
                     .stocks
@@ -662,6 +660,8 @@ impl Cx<'_> {
                     fields.extend(s.carried(self.view.amount(self.node, s.count)));
                 }
                 fields.extend(inits);
+                // Its kind's timed fields, set now (#6371), where the make writes none itself.
+                self.timed.fill(kind.as_str(), &mut fields, self.now);
                 Ok(vec![(
                     frame.node,
                     Audience::Everyone,

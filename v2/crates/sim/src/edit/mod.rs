@@ -337,7 +337,8 @@ fn names(checked: &Checked, minter: &mut Minter) -> Result<BTreeMap<u64, Id>, Re
 }
 
 /// Commits a planned edit on the live replica at world time `at` (see the module's notes), or refuses it whole: a
-/// refusal changes nothing. `bodies` are the zone's Souls' bodies as they stand on this tick.
+/// refusal changes nothing. `bodies` are the zone's Souls' bodies as they stand on this tick. A preview's or a test's:
+/// a placed thing gets no timed field (#6371), so a world's own commit is [`commit_guarded_classes`] with its table.
 pub fn commit(
     live: &mut Replica,
     minter: &mut Minter,
@@ -348,7 +349,7 @@ pub fn commit(
     commit_guarded(live, minter, planned, bodies, at, &Structure::default())
 }
 
-/// [`commit`], with the world's structure rule checked on the write (B18, `crate::structure`).
+/// [`commit`], with the world's structure rule checked on the write (B18, `crate::structure`); no timed fields.
 pub fn commit_guarded(
     live: &mut Replica,
     minter: &mut Minter,
@@ -369,6 +370,7 @@ pub fn commit_guarded(
     )
 }
 
+/// [`commit`], each body judged by its own size class's guard; no timed fields (a preview's).
 pub fn commit_classes(
     live: &mut Replica,
     minter: &mut Minter,
@@ -668,8 +670,8 @@ fn effects(
             } => {
                 let p = id(*parent);
                 frames.insert(names[name], (p, spot.slot));
-                let mut made = timed.made(kind.as_str(), at);
-                made.extend(fields.clone());
+                let mut made = fields.clone();
+                timed.fill(kind.as_str(), &mut made, at);
                 let change = Change::Create {
                     node: names[name],
                     kind: kind.clone(),
