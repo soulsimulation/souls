@@ -230,7 +230,7 @@ async function within(b, sec, fn) {
   for (;;) { if (await fn()) return Math.round((Date.now() - t0) / 1000 / (b.timeScale ?? 1)); if (Date.now() - t0 >= S(b, sec) * 1000) return null; await pause(b.settleMs ?? 3000); }
 }
 /** A three-Soul cast file (souls-cast/1) of names no other row uses. */
-const castFile = (dir, names) => { const f = join(dir, 'cast.json'); writeFileSync(f, JSON.stringify({ story: 'The break battery\'s cast.', souls: names.map((name, i) => ({ name, character: `${name} is one of the break battery's cast.`, body: ['pip', 'kweku', 'ada'][i % 3] })) })); return f; };
+const castFile = (dir, names) => { const f = join(dir, 'cast.json'); writeFileSync(f, JSON.stringify({ story: 'The break battery\'s cast.', souls: names.map((name, i) => ({ name, character: `${name} is one of the break battery's cast.`, look: ['casual', 'punk', 'woman'][i % 3] })) })); return f; };
 
 export const ROWS_TWO = [
   { id: 'U1', quality: 'Self-updating', title: 'A home made by the previous released client, then the line in a new chat', expect: 'After the chat\'s first step the home runs the served client; the Soul\'s files are byte-identical; the old command still works.',
