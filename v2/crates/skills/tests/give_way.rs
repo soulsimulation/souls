@@ -116,14 +116,15 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
 #[test]
 fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_passes() {
     let (a, b) = (id(1), id(2));
-    // Each against its own side of the strip, 1.2 m apart, each walking to a point 3 m on along its side.
+    // Each against its own side of the strip, 1.2 m apart, each walking to a point 8 m on along its side: past the
+    // other by more than the walk's `CROWDED`, so neither ends as near as the crowd allows.
     let start = [
         (a, Vec3::new(0, 0, HALF)),
         (b, Vec3::new(1_200_000, 0, -HALF)),
     ];
     let goal = BTreeMap::from([
-        (a, Vec3::new(3_000_000, 0, HALF)),
-        (b, Vec3::new(-1_800_000, 0, -HALF)),
+        (a, Vec3::new(8_000_000, 0, HALF)),
+        (b, Vec3::new(-6_800_000, 0, -HALF)),
     ]);
     let mut was: BTreeMap<Id, Was> = start
         .iter()
