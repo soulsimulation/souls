@@ -2,21 +2,22 @@
 //! that takes intents and never answers. A message over the limit is closed by name; a flood past the agent's kept
 //! budget is refused by name and never kept, and another agent is not held by it; so is a flood of sync requests past
 //! the agent's sync budget, never sent to the world. The bench table is
-//! `v2/tools/bench/hostile`.
+//! `v2/tools/bench/hostile`. A flood of mailbox frames, an agent's or a page's, makes a bounded number of calls to the
+//! directory and is answered busy for the rest (#6585).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use gatewayd::token::{Grant, Token, Tokens};
-use gatewayd::{Gateway, Log, socket, world_link};
+use gatewayd::token::{Grant, Token, Tokens, ViewKey};
+use gatewayd::{Gateway, Log, mailbox, socket, world_link};
 use replica::effects::Actor;
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Hello, Intent, PROTOCOL};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixListener};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -324,4 +325,207 @@ async fn o8_a_sync_the_world_never_answers_never_holds_the_agents_next() {
     );
     assert_eq!(gw.link.syncs_waiting(), 0);
     drop(first);
+}
+
+/// What the stand-in directory saw: by `souls-soul` header (empty for a put), the calls open now and the most open at
+/// once; and each call's path, header and when it came.
+#[derive(Default)]
+struct Seen {
+    open: BTreeMap<String, usize>,
+    most: BTreeMap<String, usize>,
+    calls: Vec<(String, String, tokio::time::Instant)>,
+}
+
+impl Seen {
+    fn most(&self, soul: &str) -> usize {
+        self.most.get(soul).copied().unwrap_or(0)
+    }
+}
+
+/// A directory that takes each call, waits `slow` and answers 200: a put with an id, anything else a prayer's reply.
+async fn slow_directory(slow: Duration) -> (String, Arc<Mutex<Seen>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let all = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let seen = all.clone();
+            tokio::spawn(async move {
+                let mut got = Vec::new();
+                let mut buf = vec![0u8; 1 << 16];
+                let head = loop {
+                    let Ok(n) = s.read(&mut buf).await else {
+                        break None;
+                    };
+                    if n == 0 {
+                        break None;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    if let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break Some(String::from_utf8_lossy(&got[..end]).into_owned());
+                    }
+                };
+                if let Some(head) = head {
+                    let path = head.split(' ').nth(1).unwrap_or("").to_owned();
+                    let soul = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("souls-soul: "))
+                        .unwrap_or("")
+                        .to_owned();
+                    {
+                        let mut seen = seen.lock().unwrap();
+                        let open = *seen
+                            .open
+                            .entry(soul.clone())
+                            .and_modify(|n| *n += 1)
+                            .or_insert(1);
+                        let most = seen.most.entry(soul.clone()).or_default();
+                        *most = (*most).max(open);
+                        seen.calls
+                            .push((path.clone(), soul.clone(), tokio::time::Instant::now()));
+                    }
+                    tokio::time::sleep(slow).await;
+                    let body = if path.ends_with("/put") {
+                        r#"{"id":"m_1"}"#
+                    } else {
+                        r#"{"reply":{"n":1,"ok":true}}"#
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = s.write_all(answer.as_bytes()).await;
+                    *seen.lock().unwrap().open.entry(soul).or_default() -= 1;
+                }
+            });
+        }
+    });
+    (addr, seen)
+}
+
+fn set_mailbox(gw: &Gateway, addr: String) {
+    let _ = gw.mailbox.set(mailbox::Mailbox {
+        addr,
+        key: "k".into(),
+    });
+}
+
+/// The text frames a socket is given within `wait`, each one counted by `count`.
+async fn texts(ws: &mut Ws, wait: Duration, count: &mut impl FnMut(&str)) {
+    while let Ok(Some(Ok(m))) = tokio::time::timeout(wait, ws.next()).await {
+        if let Message::Text(t) = m {
+            count(t.as_str());
+        }
+    }
+}
+
+/// #6585 A1 and A2: one socket's 1,000 mailbox frames, sent over a couple of seconds to a directory that answers each
+/// call after 50 ms, make at most 30 calls and never more than 2 at once; every other frame is answered
+/// `mailbox.busy` at once and starts nothing. Another Soul's close reaches the directory while the first floods.
+#[tokio::test]
+async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
+    let mut tokens = Tokens::default();
+    let (flood, honest) = (issue(&mut tokens, soul(1)), issue(&mut tokens, soul(2)));
+    let (gw, url) = start("mailbox-flood", tokens).await;
+    let (addr, seen) = slow_directory(Duration::from_millis(50)).await;
+    set_mailbox(&gw, addr);
+    let mut f = connect(&url, flood.reveal()).await;
+    let mut h = connect(&url, honest.reveal()).await;
+    let (mut busy, mut replied) = (0, 0);
+    let mut count = |t: &str| match t {
+        mailbox::BUSY => busy += 1,
+        t if t.starts_with(r#"{"reply""#) => replied += 1,
+        t => panic!("an unexpected frame: {t}"),
+    };
+    let sent = 1000;
+    for n in 0..sent {
+        f.send(Message::Text(
+            format!(r#"{{"now":{{"n":{n},"text":"x"}}}}"#).into(),
+        ))
+        .await
+        .unwrap();
+        if n == sent / 2 {
+            h.send(Message::Text(
+                r#"{"close":{"id":"m_7","state":"done","outcome":"ok"}}"#.into(),
+            ))
+            .await
+            .unwrap();
+        }
+        texts(&mut f, Duration::from_millis(2), &mut count).await;
+    }
+    let flood_ended = tokio::time::Instant::now();
+    texts(&mut f, Duration::from_secs(1), &mut count).await;
+    let seen = seen.lock().unwrap();
+    let theirs = |soul: Grant| {
+        seen.calls
+            .iter()
+            .filter(|(_, s, _)| *s == soul.to_text())
+            .collect::<Vec<_>>()
+    };
+    let calls = theirs(soul(1)).len();
+    assert_eq!(
+        calls,
+        mailbox::SOCKET_PER_MINUTE,
+        "at most 30 calls in the minute"
+    );
+    let most = seen.most(&soul(1).to_text());
+    assert!(most <= mailbox::SOCKET_CALLS, "{most} at once");
+    assert_eq!(replied, calls, "each call's answer goes back to the socket");
+    assert_eq!(busy, sent - calls, "the rest answered busy");
+    assert_eq!(gw.mailbox_calls.refused(), (sent - calls) as u64);
+    let line = gw.mailbox_calls.minute_line().unwrap();
+    assert!(
+        line.contains(&format!("{} frames refused", sent - calls)),
+        "{line}"
+    );
+    assert_eq!(gw.mailbox_calls.minute_line(), None, "said once");
+    let close = theirs(soul(2));
+    assert!(
+        close.len() == 1 && close[0].0 == "/v1/mailbox/close" && close[0].2 < flood_ended,
+        "the other Soul's close is taken while the first floods"
+    );
+    println!(
+        "#6585 A1: {sent} frames, {calls} calls, at most {most} at once, {busy} answered busy"
+    );
+}
+
+/// #6585 A3: a page's 100 `put` frames within a second, to a directory that answers each after 300 ms, make at most
+/// 2 calls at once; the others are answered `{"sent":{"refused":"busy"}}`.
+#[tokio::test]
+async fn a6585_a_pages_put_flood_makes_at_most_two_calls_at_once() {
+    const KEY: [u8; 32] = [0x5a; 32];
+    let (gw, url) = start("mailbox-puts", Tokens::default()).await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let (addr, seen) = slow_directory(Duration::from_millis(300)).await;
+    set_mailbox(&gw, addr);
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
+    let token = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
+    let mut page = connect(&url, &token).await;
+    let (mut busy, mut taken) = (0, 0);
+    let mut count = |t: &str| match t {
+        mailbox::PUT_BUSY => busy += 1,
+        t if t.starts_with(r#"{"sent":{"id""#) => taken += 1,
+        t if t.starts_with(r#"{"sent""#) => panic!("an unexpected answer: {t}"),
+        _ => {}
+    };
+    let sent = 100;
+    for _ in 0..sent {
+        page.send(Message::Text(
+            format!("put {}\nhello", soul(1).to_text()).into(),
+        ))
+        .await
+        .unwrap();
+        texts(&mut page, Duration::from_millis(10), &mut count).await;
+    }
+    texts(&mut page, Duration::from_secs(1), &mut count).await;
+    let seen = seen.lock().unwrap();
+    let most = seen.most("");
+    assert!(most <= mailbox::SOCKET_CALLS, "{most} at once");
+    assert_eq!(taken, seen.calls.len(), "each call answered");
+    assert!(
+        busy > 0 && busy + taken == sent,
+        "{busy} busy, {taken} taken"
+    );
+    println!("#6585 A3: {sent} puts, {taken} calls, at most {most} at once, {busy} answered busy");
 }
