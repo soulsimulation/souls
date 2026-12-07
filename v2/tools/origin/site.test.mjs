@@ -75,6 +75,27 @@ test('served client: world GET/HEAD routes serve the installed bytes and matchin
   } finally { missing.close(); }
 });
 
+test('#6341: the origin serves what the set lists: safety.md, and a newly listed file with no code change', async () => {
+  const set = join(dir, 'listed');
+  build({ out: set, version: '0.0.1', pkg: join(dir, 'pkg') });
+  const c = JSON.parse(readFileSync(join(set, 'soul-client.json'), 'utf8'));
+  writeFileSync(join(set, 'later.md'), 'a page a later release adds');
+  writeFileSync(join(set, 'soul-client.json'), JSON.stringify({ ...c, files: [...c.files, { name: 'later.md' }] }));
+  const s = createOrigin(join(dir, 'views'), { client: set }).server;
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+  try {
+    const at = (name) => fetch(`http://127.0.0.1:${s.address().port}/w/eden/${name}`);
+    for (const name of ['safety.md', 'later.md', 'eden.mjs.sha256', 'soul.mjs', 'soul.mjs.sha256']) {
+      const r = await at(name);
+      assert.equal(r.status, 200, name);
+      if (name.startsWith('soul.mjs')) continue; // K37: answered as eden.mjs's bytes (and check line) by serve.mjs
+      assert.deepEqual(Buffer.from(await r.arrayBuffer()), readFileSync(join(set, name)), name);
+    }
+    assert.match((await at('later.md')).headers.get('content-type'), /markdown/);
+    assert.equal((await at('nowhere.md')).status, 404, 'a name the set does not list is not served');
+  } finally { s.close(); }
+});
+
 test('served client: the install bundle carries a self-contained origin adapter', async t => {
   const bins = join(dir, 'bins'), bundle = join(dir, 'bundle');
   mkdirSync(bins);
