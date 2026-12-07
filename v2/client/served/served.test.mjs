@@ -148,3 +148,19 @@ test('pair prints its approval as plain lines: the link alone, the site to sign 
     'Approve this Soul: open this link while signed in to soul.game, and check it shows the code KQ7-4XM:\n' +
     `${link}\nThe card also appears on the world page if it is open.\n`);
 });
+
+test('#6341: every name the set\'s soul-client.json lists is served, a newly listed one too, and nothing else', async () => {
+  const { build } = await import('./build.mjs');
+  const { servedNames } = await import('./serve.mjs');
+  const out = join(dir, 'listed');
+  const c = build({ out, version: '2.5.4' });
+  assert.deepEqual([...servedNames(out)].sort(), c.files.map((f) => f.name).filter((n) => !n.includes('/')).sort());
+  for (const name of servedNames(out)) assert.deepEqual(answer(out, `/w/eden/${name}`)?.body, readFileSync(join(out, name)), name);
+  assert.ok(servedNames(out).has('safety.md'), 'the safety page is listed, so served');
+  // one more file in the list is served with no code change, its type by its ending
+  writeFileSync(join(out, 'later.md'), 'a page a later release adds');
+  writeFileSync(join(out, 'soul-client.json'), JSON.stringify({ ...c, files: [...c.files, { name: 'later.md' }, { name: '../soul-client.json' }, { name: 'x/../soul-client.json' }] }));
+  const later = answer(out, '/w/eden/later.md');
+  assert.deepEqual([later.status, later.type, later.body.toString()], [200, 'text/markdown; charset=utf-8', 'a page a later release adds']);
+  for (const path of ['/w/eden/nowhere.md', '/w/eden/soul-client.json', '/w/eden/x/../soul-client.json', '/w/eden/..']) assert.equal(answer(out, path), null, path);
+});

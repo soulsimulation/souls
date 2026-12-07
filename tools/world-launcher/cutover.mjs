@@ -4,11 +4,13 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { worldIdOf } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
-import { SERVED_WORLD_FILES as files } from './served-files.mjs';
 
-const types = { 'eden.mjs': 'text/javascript; charset=utf-8', 'replica.js': 'text/javascript; charset=utf-8', 'replica_bg.wasm': 'application/wasm',
-  'skill.md': 'text/markdown; charset=utf-8', 'creator.md': 'text/markdown; charset=utf-8', 'instructions.md': 'text/markdown; charset=utf-8',
-  'eden.mjs.sha256': 'text/plain; charset=utf-8' };
+// #6341: the client files a world serves are the ones its release's soul-client.json lists (`files[].name`), beside two
+// fixed addresses, /v1/config and /llms.txt (the instructions). No list of names is kept here; a file's type comes from
+// its ending.
+const TYPE_BY_ENDING = { mjs: 'text/javascript; charset=utf-8', js: 'text/javascript; charset=utf-8', md: 'text/markdown; charset=utf-8',
+  wasm: 'application/wasm', sha256: 'text/plain; charset=utf-8' };
+const typeOf = (name) => TYPE_BY_ENDING[/\.([a-z0-9]+)$/.exec(name)?.[1]] ?? 'application/octet-stream';
 // Installed artifacts and operator activation are data. The old runtime never imports or evaluates v2 code.
 function readBounded(file, maximum) {
   const fd = openSync(file, 'r');
@@ -25,15 +27,31 @@ function readBounded(file, maximum) {
     return bytes;
   } finally { closeSync(fd); }
 }
+// A served name is one plain file name: no slash, no dot segment.
+const PLAIN_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+let listed = { dir: null, key: null, names: new Set() };
+/** The names `dir`'s soul-client.json lists, read again only when that file changes (its size or time); none when unreadable. */
+function servedNames(dir) {
+  try {
+    const file = join(dir, 'soul-client.json'), s = statSync(file), key = `${s.size}:${s.mtimeMs}`;
+    if (listed.dir !== dir || listed.key !== key) {
+      const c = JSON.parse(readBounded(file, 64 * 1024));
+      const names = (Array.isArray(c?.files) ? c.files : []).map((f) => f?.name).filter((n) => typeof n === 'string' && PLAIN_NAME.test(n));
+      listed = { dir, key, names: new Set(names) };
+    }
+    return listed.names;
+  } catch { return new Set(); }
+}
+const servedPath = (dir, path) => path === '/v1/config' || path === '/llms.txt' || (path.startsWith('/') && servedNames(dir).has(path.slice(1)));
 function answer(dir, path) {
-  if (!files.has(path)) return null;
+  if (!servedPath(dir, path)) return null;
   try {
     if (path === '/v1/config') {
       const soulClient = JSON.parse(readBounded(join(dir, 'soul-client.json'), 64 * 1024));
       return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient })) };
     }
     const name = path === '/llms.txt' ? 'instructions.md' : path.slice(1);
-    return { status: 200, type: types[name], body: readBounded(join(dir, name), 32 * 1024 * 1024) };
+    return { status: 200, type: typeOf(name), body: readBounded(join(dir, name), 32 * 1024 * 1024) };
   } catch { return null; }
 }
 // The same public stream path the v2 origin's routes accept (v2/tools/origin/world-routes.mjs): `/s/…/`, no dot segments.
@@ -475,7 +493,7 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
       const bodyAsset = bodiesDir && read && !url.search ? /^\/v1\/edge\/body\/assets\/body_([a-f0-9]{64})\.glb$/.exec(path)?.[1] ?? null : null;
       const capture = mutating ? null : /^\/v1\/scenes\/([a-f0-9]{64})$/.exec(path)?.[1] ?? null;
       const versioned = mutating ? null : /^\/v2\/replica\/([0-9a-f]{16})\/(replica\.js|replica_bg\.wasm)$/.exec(path);
-      if (!mutating && !files.has(path) && !SERVED.has(path) && body === null && bodyAsset === null && capture === null && !versioned && !appearance) return false;
+      if (!mutating && !servedPath(clientDir, path) && !SERVED.has(path) && body === null && bodyAsset === null && capture === null && !versioned && !appearance) return false;
       let on;
       try { on = active(); } catch {
         res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -523,7 +541,7 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
         try { r = replicaNow(); } catch { r = null; }
         if (!r) { res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, code: 'cutover.client-unavailable', message: 'The new engine client is unavailable. Ask the operator to restore the served bundle.' })); return true; }
         const bytes = versioned[2] === 'replica.js' ? r.js : r.wasm, current = versioned[1] === r.version && !url.search;
-        res.writeHead(200, { 'content-type': types[versioned[2]], 'content-length': bytes.length, 'cache-control': current ? 'public, max-age=31536000, immutable' : 'no-store' }).end(req.method === 'HEAD' ? undefined : bytes);
+        res.writeHead(200, { 'content-type': typeOf(versioned[2]), 'content-length': bytes.length, 'cache-control': current ? 'public, max-age=31536000, immutable' : 'no-store' }).end(req.method === 'HEAD' ? undefined : bytes);
         return true;
       }
       if (capture !== null) {
