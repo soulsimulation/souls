@@ -369,7 +369,7 @@ impl Life {
         let body = Id::new(self.minter.scope(), next)?;
         // Held: a body nearer the spot than its own radius and the newborn's together (`Size::apart_mm`, #6376), as
         // the index has it (bodies born this tick included). The index is asked out to the widest class's pair.
-        let reach = build.size.apart_mm(Size::Giant) * 1000;
+        let reach = build.size.apart_mm(Size::ALL[Size::ALL.len() - 1]) * 1000;
         let mut held = false;
         for i in 0..standing.tries() + standing.beyond() {
             let Some((node, at)) = standing.spot(b.entry, i) else {

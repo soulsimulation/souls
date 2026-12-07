@@ -136,7 +136,7 @@ fn across(at: Vec3, line: (Vec3, Vec3)) -> (i64, i64, i64, i64) {
 /// is that far or more from every spot it tries, so leaving it out gives the same answer. A step is under four
 /// [`CLEAR`]s across, after a first leg of at most [`LEG_MAX`], but its direction's length is rounded down (a short
 /// line's is a few µm), so a spot can be up to `1 + 1/n` times as far; one µm more for the rounding of `len`, and a
-/// millimetre to spare.
+/// millimetre to spare. 0 for a line `aside` steps nothing off.
 pub fn away(at: Vec3, line: (Vec3, Vec3), apart: i64) -> i64 {
     let (_, _, _, n) = across(at, line);
     if n == 0 {
@@ -1489,6 +1489,7 @@ impl Ladder {
                         // 1,000 bodies on a node, a crowd's step asides each read every one, and a tick ran over its
                         // budget.
                         let size = size_of(runner, s);
+                        let far = away(sp, line, 0);
                         let taken = placed
                             .get(&sn)
                             .into_iter()
@@ -1518,7 +1519,7 @@ impl Ladder {
                                     .map(|(&id, &at)| (at, size_of(runner, id))),
                             )
                             .filter(|&(at, z)| {
-                                len(at, sp) <= away(sp, line, size.apart_mm(z) * 1000)
+                                far > 0 && len(at, sp) <= far + size.apart_mm(z) * 1000
                             })
                             .collect::<Vec<_>>();
                         // Each leg straight on its own walkable surface too, by the controller's own rule, as a step

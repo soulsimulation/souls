@@ -1200,9 +1200,10 @@ impl Bodies {
     }
 
     /// `moved`, a body a restart places on `floor` (not yet added), moved to the nearest point of that floor at least
-    /// its least distance from the widest body standing there (`Size::apart_mm`, each body by its own class, #6376;
-    /// `sim::slots::clear_spot`, within 5 m), so two bodies placed at one nearest point never stand in each other; left
-    /// where it is when it is already that far from each body there by the pair's own sum, or no such point is near.
+    /// its least distance from the widest body standing near enough to matter (`Size::apart_mm`, each body by its own
+    /// class, #6376; `sim::slots::clear_spot`, within [`RESTART_SEARCH`]), so two bodies placed at one nearest point
+    /// never stand in each other; left where it is when it is already that far from each body there by the pair's own
+    /// sum, or no such point is near.
     fn free_near(&self, floor: &sim::mover::Surface, moved: Moved, build: Build) -> Moved {
         let p = moved.pose;
         let c = &self.runner.controller;
@@ -1224,9 +1225,19 @@ impl Bodies {
         if there.iter().all(clear) {
             return moved;
         }
+        // The widest only among bodies a point of the search could come within their pair's distance of: one far off
+        // on the same floor never widens the room a crowd here must find.
         let apart = there
             .iter()
-            .map(|&(_, other)| build.size.apart_mm(other) * 1000)
+            .map(|&(q, other)| (q, build.size.apart_mm(other) * 1000))
+            .filter(|&(q, apart)| {
+                let (dx, dz) = (
+                    i128::from(q[0] - p.position.x),
+                    i128::from(q[1] - p.position.z),
+                );
+                dx * dx + dz * dz <= i128::from(RESTART_SEARCH + apart).pow(2)
+            })
+            .map(|(_, apart)| apart)
             .max()
             .unwrap_or(0);
         let taken: Vec<[i64; 2]> = there.into_iter().map(|(q, _)| q).collect();
@@ -1241,7 +1252,7 @@ impl Bodies {
             &taken,
             apart,
             100_000,
-            5_000_000,
+            RESTART_SEARCH,
             &open,
         )
         .and_then(|q| {
@@ -2886,6 +2897,8 @@ struct WindGround<'a> {
 /// How near another body a spot may be, µm: room to stand, and room to lie down.
 const ROOM: i64 = 800_000;
 const ROOM_LYING: i64 = 1_500_000;
+/// How far from where the log had it a restart looks for a clear point, µm.
+const RESTART_SEARCH: i64 = 5_000_000;
 
 impl Ground for WindGround<'_> {
     fn at(&self, body: Id) -> Option<[i64; 2]> {

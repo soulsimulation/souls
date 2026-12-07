@@ -11,7 +11,7 @@ use common::{arrived, dist, id, stand, walk};
 use replica::host::Progress;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
-use replica::pose::{Quat, Vec3};
+use replica::pose::{Frame, Quat, Vec3};
 use sim::ground::exits;
 use sim::ground::{
     HUMAN_RADIUS, Patch, Scene as GroundScene, Solid, Turn as GroundTurn, cut_floor,
@@ -736,6 +736,51 @@ fn s5711_a_step_back_never_crosses_a_wall() {
         }
         None => assert_eq!(at, from, "it stays where it stands"),
     }
+}
+
+/// #6376: the ladder's step back reads each body's class from the controller. A medium walker refused 325 mm short
+/// of a medium body, its goal beyond it, steps straight back to both medium radii from it (780 mm; two standard bodies'
+/// 560 mm left it inside), and stands there.
+#[test]
+fn s6376_a_medium_walker_steps_back_both_medium_radii_from_a_medium_body() {
+    use replica::kinds::sizes::Build;
+    let (mut s, n) = Scene::new("a medium walker steps back");
+    let g = n["ground"];
+    s.t.prepare_classes([Size::Medium])
+        .expect("the medium class");
+    let medium = Build {
+        size: Size::Medium,
+        ..Build::STANDARD
+    };
+    let (w, other) = (id(800), id(801));
+    let (from, at_other) = (v(0, 1_325_000), v(0, 1_000_000));
+    for (who, at) in [(w, from), (other, at_other)] {
+        let b = s.t.surfaces_for(Size::Medium).expect("prepared")[&g]
+            .place_built(
+                who,
+                Frame {
+                    node: g,
+                    slot: None,
+                },
+                at,
+                Quat::IDENTITY,
+                medium,
+            )
+            .expect("a medium body stands");
+        s.c.controller
+            .add_built(common::humanoid(), b, medium)
+            .expect("a body at rest");
+    }
+    let to =
+        s.l.step_back(&mut s.c, &s.t, w, id(10_800), SPEED, v(0, 0), None);
+    let at = landed(&mut s, &[w])[0];
+    println!("s6376: stepped back to {to:?}, stands at {at:?}");
+    assert_eq!(
+        to,
+        Some(v(0, 1_825_000)),
+        "straight back, the least step to 780 mm"
+    );
+    assert!(dist(at, at_other) >= 780_000, "both medium radii: {at:?}");
 }
 
 /// #5711 (the review's second finding): two walkers refused one tick apart in one crowd land at least both radii

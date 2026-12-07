@@ -664,11 +664,13 @@ fn a_birth_beside_a_large_body_keeps_both_radii_from_it() {
     let bodies: Vec<_> = at.values().copied().collect();
     for (i, &(a, sa)) in bodies.iter().enumerate() {
         for &(b, sb) in &bodies[i + 1..] {
+            // Both radii, a small body counted as standard: 780 mm large with standard, 890 large with medium,
+            // 670 standard with medium.
+            let both = sa.radius_mm().max(280) + sb.radius_mm().max(280);
             let d = apart(a, b);
             assert!(
-                d >= sa.apart_mm(sb) * 1000,
-                "a {sa:?} and a {sb:?} body {d} µm apart (both radii: {} mm)",
-                sa.apart_mm(sb)
+                d >= both * 1000,
+                "a {sa:?} and a {sb:?} body {d} µm apart (both radii: {both} mm)"
             );
         }
     }

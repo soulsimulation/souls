@@ -295,17 +295,19 @@ fn c6376_a_step_aside_keeps_both_bodies_radii_by_class() {
         |_| true,
     );
     assert_eq!(standard_to, Some(mm(2_000, 660)), "two standard bodies");
-    for (mine, theirs) in [(Size::Medium, Size::Medium), (Size::Large, Size::Medium)] {
+    for (mine, theirs, both) in [
+        (Size::Medium, Size::Medium, 780),
+        (Size::Large, Size::Medium, 890),
+    ] {
         let taken = [(other, theirs)];
         let to = aside(&Open, node, (at, mine), line, &taken, |_| true).expect("a way aside");
         let way = way_aside(&Open, node, (at, mine), line, &taken, |_, _| true).expect("a way");
         println!("#6376 A3: a {mine:?} body beside a {theirs:?} one steps to {to:?}");
         assert_eq!(way, vec![to], "one straight step");
         assert!(
-            len(to, other) >= mine.apart_mm(theirs) * 1000,
-            "a {mine:?} body {} mm from a {theirs:?} one (both radii: {} mm)",
-            len(to, other) / 1000,
-            mine.apart_mm(theirs)
+            len(to, other) >= both * 1000,
+            "a {mine:?} body {} mm from a {theirs:?} one (both radii: {both} mm)",
+            len(to, other) / 1000
         );
     }
 }
@@ -326,6 +328,6 @@ fn c6376_a_step_back_keeps_both_bodies_radii_by_class() {
             mm(0, 1_000 + want),
             "{size:?}: straight back, the least step"
         );
-        assert!(len(to, other) >= size.apart_mm(size) * 1000);
+        assert!(len(to, other) >= 1_000 * if size == Size::Medium { 780 } else { 560 });
     }
 }
