@@ -1437,10 +1437,18 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
+        self.gives_way_no_more(body);
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
+    }
+
+    /// A body whose run is over gives way to nobody: its mark goes (`F_GIVES_WAY`, #6775).
+    fn gives_way_no_more(&mut self, body: Id) {
+        if let Some(f) = self.fields.get_mut(&body) {
+            f.remove(&F_GIVES_WAY);
+        }
     }
 
     /// `body` stays where it is by its own order: its run, if any, ends unrecorded.
@@ -1449,6 +1457,7 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
+        self.gives_way_no_more(body);
         self.route_metrics.remove(&body);
         self.staying.insert(body);
     }
@@ -1793,6 +1802,7 @@ impl Runner {
                 let _ = self.controller.release(*who, d);
             }
             self.route_metrics.remove(who);
+            self.gives_way_no_more(*who);
             // A walk that ended short of its granted spot, as near as the crowd allows, never stood on it: the spot is
             // released (its ask goes), and the body is not settled (A2-4). One that arrived on an overflow point round
             // a crowded target keeps it, and ends as near as the crowd allows too (A2-5).

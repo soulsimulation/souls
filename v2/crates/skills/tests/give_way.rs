@@ -14,7 +14,7 @@ use replica::host::{Answer, Ask, F_GIVES_WAY, Host, Near, Progress, Seen, Skill}
 use replica::ids::{Id, Scope};
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
-use skills::route::{Leg, ROOM, Route, SLACK};
+use skills::route::{GIVE_MOST, Leg, ROOM, Route, SLACK};
 
 const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
@@ -222,4 +222,80 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
         Some(Value::Array(Vec::new())),
         "the mark is taken off once the lower is past"
     );
+}
+
+/// Nobody is frozen: a body that keeps moving ahead of the one giving way, and never passes, holds it `GIVE_MOST`
+/// ticks at most, and is not given way to again while it stays near.
+#[test]
+fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
+    let (a, b) = (id(1), id(2));
+    // The lower id has no walk and stands in the strip's middle: no way round it. Once named, it shuffles 5 mm to
+    // and fro every tick, so it never stands and never passes.
+    let mut was: BTreeMap<Id, Was> = [(a, Vec3::new(600_000, 0, 0)), (b, Vec3::ZERO)]
+        .into_iter()
+        .map(|(i, at)| {
+            (
+                i,
+                Was {
+                    at,
+                    velocity: Vec3::ZERO,
+                    fields: BTreeMap::new(),
+                },
+            )
+        })
+        .collect();
+    let to = Vec3::new(8_000_000, 0, 0);
+    let mut run = Route::new(vec![Leg { to, link: None }], SPEED, TICK);
+    let names = |w: &BTreeMap<Id, Was>| {
+        w[&b].fields.get(&F_GIVES_WAY).and_then(|v| read_id(v).ok()) == Some(a)
+    };
+    let (mut first, mut last, mut now) = (None, None, 0);
+    for tick in 0..600i64 {
+        let mut next = was.clone();
+        let mut host = Strip {
+            body: b,
+            now,
+            was: &was,
+            input: None,
+            set: Vec::new(),
+        };
+        let end = run.step(&mut host);
+        let me = next.get_mut(&b).expect("a body");
+        for (f, to) in host.set {
+            me.fields.insert(f, to);
+        }
+        let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
+        let at = Vec3::new(
+            me.at.x + v.x * TICK / 1_000_000,
+            0,
+            me.at.z + v.z * TICK / 1_000_000,
+        );
+        if at.z.abs() <= HALF && at != me.at {
+            (me.at, me.velocity) = (at, v);
+        } else {
+            me.velocity = Vec3::ZERO;
+        }
+        if first.is_some() {
+            let other = next.get_mut(&a).expect("a body");
+            let dx = if tick % 2 == 0 { 5_000 } else { -5_000 };
+            other.at.x += dx;
+            other.velocity = Vec3::new(dx * 1_000_000 / TICK, 0, 0);
+        }
+        was = next;
+        now += TICK;
+        if names(&was) {
+            first.get_or_insert(tick);
+            last = Some(tick);
+        }
+        if end != Progress::Going {
+            break;
+        }
+    }
+    println!("#6775 strip, one that never passes: named from tick {first:?} to tick {last:?}");
+    let (first, last) = (first.expect("it gives way"), last.expect("it gives way"));
+    assert!(
+        last - first <= i64::from(GIVE_MOST) + 1,
+        "it gives way {GIVE_MOST} ticks at most, and once: from {first} to {last}"
+    );
+    assert!(!names(&was), "the mark is off at the end");
 }
