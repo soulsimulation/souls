@@ -31,7 +31,7 @@
 // The map proposes; the drawn scene confirms (§4.3): `probe`, when given, casts a ray in the real scene. The running
 // shot is probed at every decision and a successor before it is taken; a place the scene contradicts is not trusted
 // for a while.
-import { MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
+import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { SAMPLES, STEP, SubjectModel, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import { INTERIOR, lensFor, type Interior } from '../interior.ts';
 import { arriving, BAND, BEAT, candidates, DEG, eyeOf, judge, kindOf, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
@@ -357,10 +357,8 @@ export class FollowPlanner {
    *  own measure of a cut worth making: its bearing round the subject differs by MOTION.cutAngle or more, or its
    *  distance by a factor of MOTION.cutSize or more. */
   private clearly(s: Subject, shot: Shot, eye: Vec3): boolean {
-    const c = s.centre, e = eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]);
-    const turn = Math.abs(wrap(Math.atan2(e[2] - c[2], e[0] - c[0]) - Math.atan2(eye[2] - c[2], eye[0] - c[0])));
-    const a = Math.hypot(e[0] - c[0], e[1] - c[1], e[2] - c[2]), b = Math.hypot(eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]);
-    return turn >= MOTION.cutAngle || Math.max(a, b) >= MOTION.cutSize * Math.max(1e-3, Math.min(a, b));
+    const c = s.centre;
+    return clearlyUnlike(c, eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]), eye);
   }
 
   /** C21 fix round: a cut Broadcast made at `t` (this planner's clock) on another path, or one the rig did not record
