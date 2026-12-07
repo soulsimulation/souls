@@ -105,7 +105,7 @@ test('the soul-tools job runs on its own paths, full scope included, and on noth
 });
 
 test('the kinds job (case files) runs only when a kind, the form rules or the entry tools change; full scope never adds it (F1)', () => {
-  for (const f of ['content/kinds/chair.json', 'packages/form-rules/cases/kettle.json', 'packages/form-rules/src/rules.ts', 'tools/entry/check.mjs']) assert.ok(names([f]).includes('kinds'), f);
+  for (const f of ['content/kinds/chair.json', 'packages/form-rules/cases/kettle.json', 'packages/form-rules/src/rules.ts', 'tools/entry/check.mjs', 'content/activities/party.json']) assert.ok(names([f]).includes('kinds'), f);
   for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'apps/server/src/world.ts', 'content/worlds/eden/map.json', 'content/asks/a.json', 'tools/world-launcher/soul/eden.mjs']) assert.ok(!names([f]).includes('kinds'), f);
   assert.ok(names(['pnpm-lock.yaml', 'content/kinds/chair.json']).includes('kinds'), 'full scope with a kind in it still runs the kinds');
   assert.ok(names(null).includes('kinds'), 'the daily and manual full runs run them');
