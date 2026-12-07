@@ -99,8 +99,14 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     await wp.waitForURL(/\/w\//, { timeout: 180_000 }).catch(() => {});
     const live = await waitLive(wp, Math.max(5, 180 - (Date.now() - t0) / 1000));
     path.tDrawn = live == null ? null : Math.round((Date.now() - t0) / 100) / 10;
-    await sleep(2000);
-    const before = new Set(await thingIds(wp));
+    // the things the world had before its creator's agent came: read once the page has stopped adding the world's own
+    // (a template's thousands of things arrive over some seconds; one still arriving is no placed thing)
+    let before = new Set(await thingIds(wp));
+    for (let steady = 0, end = Date.now() + 30_000; steady < 2 && Date.now() < end;) {
+      await sleep(1000);
+      const now = new Set(await thingIds(wp));
+      steady = now.size === before.size ? steady + 1 : 0; before = now;
+    }
     path.thingsAtDrawn = before.size;
     s.seconds = path.tDrawn ?? `>${s.limitSec}`;
     s.shots = [await capture(wp, 'W1', 'after')];
@@ -121,7 +127,8 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
       for (; watching && Date.now() - paste < PLACED_WAIT_SEC * 1000; await sleep(1000)) {
         if (path.tConnected == null && await godConnected(wp)) path.tConnected = Math.round((Date.now() - paste) / 100) / 10;
         if (path.tPlaced == null && (await thingIds(wp)).some((id) => !before.has(id))) path.tPlaced = Math.round((Date.now() - paste) / 100) / 10;
-        if (path.tConnected != null && path.tPlaced != null) break;
+        // connected, W3 asks for the first build at once (#6679: waiting out the 300 s here asked it 5 min late)
+        if (path.tConnected != null) break;
       }
       return Date.now();
     })();
@@ -143,6 +150,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     s = def('W3');
     let built = until;
     if (path.tPlaced == null && path.tConnected != null) {
+      for (const id of await thingIds(wp)) before.add(id);   // what came during W2 was asked for by no one
       const asked = Date.now();
       path.tAsked = Math.round((asked - paste) / 100) / 10;
       typed.push({ text: WORLD_FIRST_BUILD, why: 'the first build' });
