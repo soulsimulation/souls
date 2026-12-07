@@ -280,12 +280,30 @@ impl Drop for Served {
 /// A seeded and served world of [`facts`] with one Soul per act, each of whose bodies may put on `class`: the server,
 /// its socket's path, the Souls' bodies, the world's lineage and its things by id.
 fn world(class: &str, height: i64) -> (Served, PathBuf, Vec<Id>, Scope, BTreeMap<String, Id>) {
-    let d = scratch(&format!("r6521{}", &class[..2]));
     let text = facts();
-    let path = d.join("facts.json");
-    std::fs::write(&path, &text).unwrap();
     let im = import_eden::load(&text).expect("the world loads");
-    let lineage = im.nodes["world"].scope();
+    let d = scratch(&format!("r6521{}", &class[..2]));
+    let (served, socket, souls) = serve(&d, &text, ACTS.len() as u64, "0,0", class, height);
+    let mut things: BTreeMap<String, Id> = THINGS
+        .iter()
+        .map(|t| (t.id.to_owned(), im.nodes[t.id]))
+        .collect();
+    things.insert("ground".to_owned(), im.nodes["ground"]);
+    (served, socket, souls, im.nodes["world"].scope(), things)
+}
+
+/// `worldd seed` from the facts `text` with the kind library as entries, `souls` Souls born at `at` (`x,z` m), and a
+/// catalogue of one preset of `class`, then `worldd serve`: the server, its socket's path and the Souls' bodies.
+fn serve(
+    d: &Path,
+    text: &str,
+    souls: u64,
+    at: &str,
+    class: &str,
+    height: i64,
+) -> (Served, PathBuf, Vec<Id>) {
+    let path = d.join("facts.json");
+    std::fs::write(&path, text).unwrap();
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let dir = d.join("w");
     let out = Command::new(env!("CARGO_BIN_EXE_worldd"))
@@ -294,7 +312,7 @@ fn world(class: &str, height: i64) -> (Served, PathBuf, Vec<Id>, Scope, BTreeMap
         .arg("--dir")
         .arg(&dir)
         .args(["--entries", &format!("{root}/content/kinds")])
-        .args(["--souls", &ACTS.len().to_string(), "--at", "0,0"])
+        .args(["--souls", &souls.to_string(), "--at", at])
         .output()
         .expect("seed runs");
     assert!(
@@ -316,7 +334,7 @@ fn world(class: &str, height: i64) -> (Served, PathBuf, Vec<Id>, Scope, BTreeMap
         .unwrap()
         .try_into()
         .unwrap();
-    let souls = (1..=ACTS.len() as u64)
+    let souls = (1..=souls)
         .map(|c| Id::new(Scope(scope), c).unwrap())
         .collect();
     let socket = d.join("s");
@@ -340,12 +358,7 @@ fn world(class: &str, height: i64) -> (Served, PathBuf, Vec<Id>, Scope, BTreeMap
         line.clear();
     }
     std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
-    let mut things: BTreeMap<String, Id> = THINGS
-        .iter()
-        .map(|t| (t.id.to_owned(), im.nodes[t.id]))
-        .collect();
-    things.insert("ground".to_owned(), im.nodes["ground"]);
-    (served, socket, souls, lineage, things)
+    (served, socket, souls)
 }
 
 /// A connection to the world's socket, as one Soul's gateway.
@@ -535,4 +548,53 @@ fn ten_acts_by_four_body_classes() {
         "acts a standard body does and a larger one does not:\n{}",
         wrong.join("\n")
     );
+}
+
+/// A4: on a seeded Eden (`EDEN_FACTS`, else `.local/import-eden/eden-2026.facts.json`), a Soul born by the exercise
+/// yard puts on a giant body and lifts the yard's weights (the dumbbell rack named `gym-dumbbells`): done. Before
+/// #6521 it was refused `souls:no-way`. `cargo test -p worldd --test reach_by_size -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file"]
+fn a_giant_lifts_the_exercise_yards_weights_on_eden() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = std::env::var("EDEN_FACTS")
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"));
+    let text = std::fs::read_to_string(&facts).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let named = |name: &str| {
+        let f = json::parse(&text).unwrap();
+        let id = f
+            .get("things")
+            .and_then(Json::arr)
+            .unwrap_or(&[])
+            .iter()
+            .find(|t| t.get("name").and_then(Json::str) == Some(name))
+            .and_then(|t| t.get("id").and_then(Json::str))
+            .unwrap_or_else(|| panic!("no {name} on Eden"))
+            .to_owned();
+        im.nodes[&id]
+    };
+    let weights = named("gym-dumbbells");
+    let d = scratch("r6521eden");
+    let (served, socket, souls) = serve(&d, &text, 1, "3.0,80.0", "giant", 5_000);
+    let things = BTreeMap::from([
+        ("ground".to_owned(), im.nodes["ground"]),
+        ("weights".to_owned(), weights),
+    ]);
+    let lift = Act {
+        ask: "take a weight from the ground",
+        acts: &[("eden:lift_weights", "weights")],
+        start: [3 * M, 80 * M],
+    };
+    let ended = one(
+        &socket,
+        im.nodes["world"].scope(),
+        souls[0],
+        "giant",
+        &lift,
+        &things,
+    );
+    println!("REACH giant | lift the exercise yard's weights on Eden | {ended:?}");
+    drop(served);
+    ended.expect("a giant lifts the yard's weights");
 }
