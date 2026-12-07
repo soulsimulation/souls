@@ -3968,7 +3968,12 @@ mod class_reach_tests {
 
     /// #6607: a body of class `size` at rest on N2's open ground at `from`, sent to the open point `to`: how its walk
     /// ended, how far from `to` it stands (mm), and what it said if it stopped short.
-    fn walk_open(size: Size, from: Vec3, to: Vec3) -> (Result<(), String>, i64, Option<(u64, bool)>) {
+    fn walk_open(
+        size: Size,
+        worn: bool,
+        from: Vec3,
+        to: Vec3,
+    ) -> (Result<(), String>, i64, Option<(u64, bool)>) {
         let (mut town, ground) = crate::testbodies::town().expect("the test world");
         town.prepare_classes([size]).expect("its class's ground");
         let build = Build {
@@ -3976,20 +3981,30 @@ mod class_reach_tests {
             ..Build::STANDARD
         };
         let body = id(1);
-        let placed = town.surfaces_for(size).expect("its ground")[&ground]
-            .place_built(
-                body,
-                Frame {
-                    node: ground,
-                    slot: None,
-                },
-                from,
-                Quat::IDENTITY,
-                build,
-            )
-            .expect("placed");
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed = |town: &Town, build: Build| {
+            town.surfaces_for(build.size).expect("its ground")[&ground]
+                .place_built(body, frame, from, Quat::IDENTITY, build)
+                .expect("placed")
+        };
         let mut b = Bodies::new(town, 50_000).expect("the bodies");
-        b.add_body_built(humanoid(), placed, build).expect("added");
+        if worn {
+            let first = placed(&b.town, Build::STANDARD);
+            b.add_body_built(humanoid(), first, Build::STANDARD).expect("added");
+            for _ in 0..4 {
+                let now = b.runner.now + b.runner.tick;
+                b.step(now);
+            }
+            let basis = b.wear_basis(body).expect("its basis");
+            let moved = placed(&b.town, build);
+            b.commit_wear(&basis, build, moved, || Ok(())).expect("worn");
+        } else {
+            let first = placed(&b.town, build);
+            b.add_body_built(humanoid(), first, build).expect("added");
+        }
         let act = id(90);
         let ask = Asked {
             body,
@@ -4028,14 +4043,20 @@ mod class_reach_tests {
     #[test]
     fn a6607_probe() {
         let from = Vec3::new(-40 * M, 0, 30 * M);
-        for size in Size::ALL {
+        for (size, worn) in Size::ALL.into_iter().flat_map(|s| [(s, false), (s, true)]) {
             for to in [
                 Vec3::new(-40 * M, 0, 24 * M),
                 Vec3::new(-46 * M, 0, 30 * M),
                 Vec3::new(-40 * M, 0, 36 * M),
             ] {
-                let got = walk_open(size, from, to);
-                println!("6607 {} to ({}, {}): {:?}", size.name(), to.x / M, to.z / M, got);
+                let got = walk_open(size, worn, from, to);
+                println!(
+                    "6607 {} worn {worn} to ({}, {}): {:?}",
+                    size.name(),
+                    to.x / M,
+                    to.z / M,
+                    got
+                );
             }
         }
     }
