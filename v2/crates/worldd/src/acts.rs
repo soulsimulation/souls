@@ -1838,7 +1838,7 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
             .find_map(|e| arg(e.get("into")))
     });
     let (on, slot) = match (seat_key, own_seat) {
-        (_, Some(seat)) => seat,
+        (_, Some(at)) => at,
         (Some(seat_key), None) => match all.get(seat_key)? {
             &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
             // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
