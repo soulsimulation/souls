@@ -22,7 +22,7 @@ export type LauncherAuth = { provider: 'clerk' | 'dev'; clerkSatellite?: ClerkSa
 export type LauncherList = { contract: 'local-worlds/1'; launcher: string; worlds: LauncherWorldCard[]; templates: LauncherTemplate[]; auth?: LauncherAuth };
 
 const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); if (s < 90) return 'just now'; if (s < 3600) return `${Math.round(s / 60)} minutes ago`; if (s < 86400 * 2) { const h = Math.round(s / 3600); return `${h} hour${h === 1 ? '' : 's'} ago`; } return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
-const STATUS: Record<string, string> = { running: 'Live', starting: 'Waking up…', restarting: 'Waking up…', stopped: 'Asleep', asleep: 'Asleep', failed: 'Could not start' };
+const STATUS: Record<string, string> = { running: 'Live', starting: 'Waking up…', restarting: 'Waking up…', stopped: 'Asleep', asleep: 'Asleep', failed: 'Could not start', 'not-answering': 'Not answering' };
 
 /** Top right: who is signed in, behind one round button (their picture, as on a world page); the menu holds the address and Sign out. */
 function AccountMenu({ label, avatarUrl, onSignOut }: { label: string | null; avatarUrl?: string | null; onSignOut: () => void }) {
