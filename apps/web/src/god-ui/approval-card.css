@@ -20,7 +20,8 @@
 /* #6304 G1: the creator card's heading is one sentence, shown whole */
 .ap-name.ap-name-whole { white-space: normal; overflow: visible; }
 .ap-actions { display: flex; gap: 8px; margin-top: 14px; }
-.ap-btn { flex: 1; min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent); background: color-mix(in srgb, var(--bg) 45%, transparent); color: var(--fg); font: 600 14px/1 system-ui, sans-serif; cursor: pointer; }
+/* #6666: centred whether a button or a link (Go to your Soul) */
+.ap-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; text-decoration: none; min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent); background: color-mix(in srgb, var(--bg) 45%, transparent); color: var(--fg); font: 600 14px/1 system-ui, sans-serif; cursor: pointer; }
 .ap-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .ap-btn.ap-primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
 .ap-btn.ap-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 86%, transparent); }

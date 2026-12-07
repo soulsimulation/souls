@@ -168,7 +168,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   const releaseFollowHold=useCallback(()=>setFollowHold(null),[]);
   useEffect(()=>onBroadcastChosen(releaseFollowHold),[releaseFollowHold]);
   useFollowHold(followHold,viewerHandle,viewerState,releaseFollowHold);
-  useEffect(()=>onFollowSoulRequest((soulId,approved)=>{if(approved&&!meRef.current?.souls.includes(soulId))refreshMe(sim);if(approved)setFollowHold(soulId);setCardFollow(null);if(!handleRef.current?.flyToSoul?.(soulId))setCardFollow({soulId,scope:'card'});}),[]);
+  useEffect(()=>onFollowSoulRequest((soulId,approved)=>{if(approved&&!meRef.current?.souls.includes(soulId))refreshMe(sim);if(approved)setFollowHold(soulId);setCardFollow(null);if(!handleRef.current?.flyToSoul?.(soulId,{cut:approved}))setCardFollow({soulId,scope:'card'});}),[]);
   // #2466: the homepage's My Souls opens <world>?follow=1#soul/<id>: the camera follows that Soul, not only selects it
   // First day (25 Nov): any page opened on #soul/<id> puts the camera on that Soul (it opened the card, the camera stayed elsewhere)
   useEffect(()=>{const soul=hashTab().soul;if(soul)requestFollowSoul(soul);},[]);
