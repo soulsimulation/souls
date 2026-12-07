@@ -139,6 +139,11 @@ export async function startEden({ dir, n = 8, log }) {
   let god = null;
   const stop = async () => { await Promise.allSettled(seats.map((s) => s.cli('stop'))); await god?.quit(); await world.stop(); };
   try {
+    // the old page serves a build of this checkout's client tree (0.0.0), and a client follows the version its world
+    // serves: the world serves the pinned release instead, as production does
+    await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', join(dir, 'world', 'client')], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
+    const config = await fetch(new URL('v1/config', world.page)).then((r) => r.json());
+    if (config.soulClient?.version !== release.version) throw Error(`the world serves client ${config.soulClient?.version}, not the pinned ${release.version}`);
     god = await pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir });
     for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
     for (const p of plansIn()) {
@@ -229,7 +234,7 @@ async function runScenario(sc, { seats, page, browser, shotsDir, probes, log }) 
   // offers and the carry start on the open ground, where each Soul stands 2 m apart
   if (sc.offer || sc.carry) for (const [k, { seat }] of people.entries()) { seat.phase = 'setup'; await seat.cli('walk', `${OPEN[0] - 3 + 2 * k},${OPEN[1]}`, '--wait'); seat.phase = 'find'; }
   const members = [];
-  const join = async ({ seat, p }, k) => {
+  const joinOne = async ({ seat, p }, k) => {
     const m = { seat, p, name: seat.name, id: null, line: null, look: false, here: false, whatson: false, joinedBy: null, leave: null };
     const look = await seat.cli('look'), on = await seat.cli('whatson');
     if (sc.carry) {
@@ -300,8 +305,8 @@ async function runScenario(sc, { seats, page, browser, shotsDir, probes, log }) 
     return m;
   };
   // the lead first (its role, the crew, the offer), then the others together
-  members.push(await join(people[0], 0));
-  members.push(...await Promise.all(people.slice(1).map((x, k) => join(x, k + 1))));
+  members.push(await joinOne(people[0], 0));
+  members.push(...await Promise.all(people.slice(1).map((x, k) => joinOne(x, k + 1))));
   if (sc.onJoined) await sc.onJoined(members[0].id);
   const start = Date.now(), until = start + PART_S * 1000;
   log(`${sc.name}: joined (${members.map((m) => `${m.name} ${m.joinCode ?? m.joinRefused ?? 'ok'}`).join(', ')}); taking part ${PART_S} s`);
@@ -315,7 +320,13 @@ async function runScenario(sc, { seats, page, browser, shotsDir, probes, log }) 
     }
     probes.push({ fact: 1, scenario: sc.name, seat: m.name, after: m.p.probe, doing: rows });
   });
-  const stills = tab ? STILLS_AT_S.map(async (s, i) => { await sleep(Math.max(0, start + s * 1000 - Date.now())); return tab.still(join(shotsDir, `${sc.kind}-${sc.name}-${i + 1}.png`)); }) : [];
+  // at each still, what the world says each member is doing and where (the line under the picture is checked by these)
+  const stills = STILLS_AT_S.map(async (s, i) => {
+    await sleep(Math.max(0, start + s * 1000 - Date.now()));
+    const [shot, said] = await Promise.all([tab?.still(join(shotsDir, `${sc.kind}-${sc.name}-${i + 1}.png`)) ?? null,
+      Promise.all(members.map(async (m) => { const l = await m.seat.probe('look'); return { seat: m.name, doing: l.doing ?? l.code ?? null, place: l.place?.name ?? null, seat_: l.seat?.id ?? null, line: m.id ? lineFor(l, m.id) : null }; }))]);
+    return { at_s: s, ...(shot ?? {}), world: said };
+  });
   await takePart(sc, members.map((m) => ({ ...m, p: m.p })), until);
   await Promise.all(probing);
   row.stills = await Promise.all(stills);
@@ -374,6 +385,8 @@ async function main() {
   try {
     const [a] = eden.seats;
     a.scenario = 'reading'; a.phase = 'probe';  // its reads here are the facts', not a scenario's
+    // (the reading and fact 4 once per full run: --kind keeps one scenario under five minutes)
+    if (!only) {
     // what an agent reads before any activity: the skill it is given, `help together`
     run.reading = { skill: Buffer.byteLength(readFileSync(join(eden.served, 'skill.md'))), helpTogether: null };
     await a.cli('help', 'together'); run.reading.helpTogether = JSON.parse(readFileSync(join(dir, 'commands.jsonl'), 'utf8').trim().split('\n').at(-1)).bytes;
@@ -385,6 +398,7 @@ async function main() {
       run.facts.notJoinable.push({ words, kind: f?.kind ?? null, name: f?.name ?? null, join: j ? (codeOf(j) ?? 'joined') : 'not found' });
       if (j && !codeOf(j)) await a.cli(...(j.to_go ? wordsOf(j.to_go) : ['leave', f.id]));
     }
+    }
     a.scenario = null; a.phase = null; save();
     for (const sc of scenarios) {
       // fact 3: a Soul far off reads the lecture neither in `look` nor in `whatson` once its speaker holds the lectern
@@ -393,6 +407,10 @@ async function main() {
         far.scenario = 'lecture';
         const [look, on] = [await far.probe('look'), await far.probe('whatson')];
         run.facts.lectureFar = { seat: far.name, lookLine: lineFor(look, lecture), here: (look.here ?? []).some((h) => String(h).includes(lecture)), whatsonLists: JSON.stringify(on.on ?? []).includes(lecture), on: on.on ?? [] };
+        // and near it (within 40 m: the camera's foot is about 13 m off): look lists it, whatson still does not
+        await far.probe('walk', `${sc.camera.from[0]},${sc.camera.from[2]}`, '--wait');
+        const [near, onNear] = [await far.probe('look'), await far.probe('whatson')];
+        run.facts.lectureNear = { seat: far.name, lookLine: lineFor(near, lecture), whatsonLists: JSON.stringify(onNear.on ?? []).includes(lecture) };
         far.scenario = null;
       };
       try { run.rows.push(await runScenario(sc, { seats: eden.seats, page: eden.world.page, browser, shotsDir: join(dir, 'shots'), probes: run.probes, log })); }
