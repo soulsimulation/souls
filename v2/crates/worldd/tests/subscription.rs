@@ -1053,7 +1053,12 @@ fn tree_of(ground: Id, effects: &[Effect]) -> replica::tree::Tree {
             (5, Value::Uint(0)),
             (
                 6,
-                Value::Array(kinds.into_iter().map(Value::Text).collect()),
+                Value::Array(
+                    kinds
+                        .iter()
+                        .map(|k| Value::Text(Name::new(k).expect("a name")))
+                        .collect(),
+                ),
             ),
             (7, Value::Array(vec![])),
         ])))
