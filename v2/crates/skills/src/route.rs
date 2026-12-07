@@ -1008,6 +1008,10 @@ impl Skill for Route {
                         let gives = !matches!(way, Some((_, false)))
                             && b.id < body
                             && near.iter().all(|n| n.id == b.id || dist(n) > 2 * room)
+                            // One waiting its turn at a link is the queue, not one coming through; nor does
+                            // one in the queue give way.
+                            && !wait
+                            && mark_of(host, b.id).is_none()
                             && self.giving.is_none()
                             && !self.vain.contains(&b.id);
                         if gives {
