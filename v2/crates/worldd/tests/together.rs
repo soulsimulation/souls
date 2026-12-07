@@ -268,6 +268,8 @@ fn touch(plain: &str, lasts: Micros, mv: &str) -> ActivityKind {
         stands: Vec::new(),
         within: None,
         link: None,
+        least: 1,
+        turns: true,
     };
     ActivityKind {
         name: name(&full(plain)),
@@ -321,6 +323,8 @@ fn greeting(plain: &str, text: &str) -> ActivityKind {
                 stands: vec![(Vec3::new(mm(a.first()), mm(a.get(1)), mm(a.get(2))), yaw)],
                 within: Some(mm(places.get("within_mm"))),
                 link: None,
+                least: 1,
+                turns: true,
             }
         })
         .collect();

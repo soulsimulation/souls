@@ -4,7 +4,8 @@
 //! - **An offer is one effect, however many it asks.** It writes the activity's node, proposed, with the asker already
 //!   in its role, and the event `souls:offer` listing the bodies asked (`replica::activity::OFFER`), resolved when it
 //!   is written (T8): one Soul, several, or everyone in a room at that instant ([`present`]); one who comes in later
-//!   was not asked. The view tier addresses it to each body asked (R4). The kind has two roles; the offer expires after
+//!   was not asked. The view tier addresses it to each body asked (R4). The kind's first role takes one place
+//!   ([`ActivityKind::offerer`], #6373); one whose first role takes several is only proposed. The offer expires after
 //!   the kind's `proposal_lasts`.
 //! - **An accept keeps a group's offer open** (the Mars Lab crew of six, 26 Nov): for a kind that takes more than two,
 //!   while some body asked has not answered, each accept renews the offer's lapse to the kind's `proposal_lasts` from
@@ -18,7 +19,8 @@
 //!   the pair before it is left.
 //! - **A kind that takes more than two** (`most`, 0.134 T3: a dance offered to several): the first accept makes the
 //!   pair as above, and each later one joins that same activity, taking its role's claims at once if it has started.
-//!   A kind of three roles that takes more than three (0.135 C5, a crew's carry) has a role several take ([`several`]).
+//!   Each accept takes the role [`ActivityKind::next_role`] gives: a free place, the fewest members, then the kind's
+//!   order (#6373: a carry's back, then its sides).
 //! - **Declining is an intent** ([`Activities::decline`]) and **a lapse is a timer** ([`Activities::lapse`]). Each
 //!   reaches the asker as a named outcome, `souls:offer-declined` or `souls:offer-lapsed`. An offer that every body
 //!   asked declined, or that nobody accepted in time, ends: its node goes. A pair that waited past its own expiry lapses
@@ -58,13 +60,6 @@ use super::{Activities, Ask, Bound, Live, R, create, minted, name, refuse};
 use crate::controller::Controller;
 use crate::slots::hands::{free_hands, hands, occupies, transfer};
 use crate::timers::{DueList, Timer};
-
-/// The role several take in a kind of three roles that takes more members than that (0.135 C5: a crew's carry, its
-/// sides): its third. It is offered in one of the other two; each accept after the first takes it, and the activity
-/// starts without it.
-pub(super) fn several(k: &ActivityKind) -> Option<&Name> {
-    (k.roles.len() == 3 && k.most > 3).then(|| &k.roles[2].name)
-}
 
 /// The event of a give accepted: `{1: offer, 2: the thing, 3: the giver's body, 4: the taker's body}`.
 pub const GIVEN: &str = "souls:given";
@@ -157,7 +152,8 @@ impl Activities {
     /// `ask.soul` offers an activity of `kind` with `body` in `role`, under `place`, to the bodies `asked` (resolved by
     /// the caller as they are now: one, several, or [`present`] in a room). One effect: the node with the asker in its
     /// role, its membership link and `souls:offer`; its lapse is set for the kind's `proposal_lasts`.
-    /// `activity-kind-unknown`, `offer-kind-not-a-pair`, `role-unknown`, `offer-to-nobody`, `place-missing`.
+    /// `activity-kind-unknown`, `offer-kind-proposed-only` (its first role takes several places), `role-unknown`,
+    /// `offer-to-nobody`, `place-missing`.
     #[allow(clippy::too_many_arguments)]
     pub fn offer(
         &mut self,
@@ -183,18 +179,28 @@ impl Activities {
         let Some(k) = self.kinds.get(kind) else {
             return refuse("activity-kind-unknown", kind.as_str());
         };
-        if (k.roles.len() != 2 && several(k).is_none()) || several(k) == Some(role) {
-            return refuse("offer-kind-not-a-pair", kind.as_str());
+        if k.offerer().is_none() {
+            let first = &k.roles[0];
+            return refuse(
+                "offer-kind-proposed-only",
+                format!(
+                    "{}: its first role, {}, takes {} places; propose it instead",
+                    kind.as_str(),
+                    first.name.as_str(),
+                    k.places(first)
+                ),
+            );
         }
         if k.role(role).is_none() {
             return refuse("role-unknown", role.as_str());
         }
-        let other = k
-            .roles
-            .iter()
-            .find(|r| r.name != *role && Some(&r.name) != several(k))
+        // #6373: the first accept takes the role one more member would, with the asker in its own.
+        let Some(other) = k
+            .next_role(|r| usize::from(r == role))
             .map(|r| r.name.clone())
-            .unwrap_or_else(|| unreachable!("two roles"));
+        else {
+            return refuse("activity-full", kind.as_str());
+        };
         asked.remove(&body);
         if asked.is_empty() {
             return refuse("offer-to-nobody", show(body));
@@ -544,8 +550,14 @@ impl Activities {
             return refuse("already-member", show(body));
         }
         let link = minted(mint)?;
-        // C5: the third and later joiners of a crew take its several role; others the offer's other role.
-        let role = several(k).unwrap_or(&o.other).clone();
+        // #6373: each later accept takes the role one more member would (a crew's carry: its sides).
+        let held = |r: &Name| l.node.members.iter().filter(|m| m.role == *r).count();
+        let Some(role) = k.next_role(held).map(|r| r.name.clone()) else {
+            return refuse(
+                "activity-full",
+                format!("{}: {} members", show(offer), l.node.members.len()),
+            );
+        };
         let me = Member {
             role,
             body,
@@ -630,6 +642,15 @@ impl Activities {
                 })?;
                 p.expires = to;
             }
+        }
+        // #6373: a role a later accept takes may be one the start needs (a game of three, each one): its pair, still
+        // waiting, starts now if it can.
+        if self
+            .live
+            .get(&offer)
+            .is_some_and(|l| l.node.state == State::Proposed)
+        {
+            self.advance(tree, c, due, body, ask.at);
         }
         Ok(offer)
     }

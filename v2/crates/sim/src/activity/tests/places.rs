@@ -241,3 +241,39 @@ fn t8_2_a_restart_keeps_open_activities_and_their_members() {
         "t8.2: two activities and four members kept over a restart; two later arrivals joined after it"
     );
 }
+
+/// #6373 A3: a role's `least` (its entry's `need`: none for an optional role) is what a start reads. The group with its
+/// second role optional starts with the first alone; with `least: 2` the start waits until two hold the second.
+#[test]
+fn a3_a_start_needs_each_roles_least_and_an_optional_role_none() {
+    let start = |w: &mut World, act: Id, at: Micros| {
+        let ask = w.ask(0, at);
+        w.acts
+            .start(&mut w.tree, &mut w.c, ask, act)
+            .map_err(|r| (r.name.to_owned(), r.detail))
+    };
+    let mut w = world(4, 0x63);
+    group(&mut w);
+    w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles[1].least = 0;
+    let act = w.propose(0, 1_000);
+    w.join_at(0, act, "test:first", 1_000).expect("the opener");
+    start(&mut w, act, 1_500).expect("its optional role left empty");
+    assert!(w.acts.started(act));
+
+    let mut w = world(4, 0x64);
+    group(&mut w);
+    w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles[1].least = 2;
+    let act = w.propose(0, 1_000);
+    w.join_at(0, act, "test:first", 1_000).expect("the opener");
+    w.join_at(1, act, "test:second", 1_100).expect("one second");
+    let (name, detail) = start(&mut w, act, 1_200).expect_err("one of two");
+    assert_eq!(
+        (name.as_str(), detail.as_str()),
+        ("roles-unfilled", "test:second")
+    );
+    w.join_at(2, act, "test:second", 1_300)
+        .expect("two seconds");
+    start(&mut w, act, 1_400).expect("two hold the second");
+    assert!(w.acts.started(act));
+    println!("a3: optional left empty starts; least 2 waits for the second holder");
+}
