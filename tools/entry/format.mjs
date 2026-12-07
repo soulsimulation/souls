@@ -748,7 +748,10 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'places', 'move', 'on_beat', 'follows'], p, err);
+    only(r, ['need', 'places', 'move', 'on_beat', 'follows', 'open', 'part'], p, err);
+    // #6592: a plain join may take this role (left out: only when the role is optional).
+    if (r.open !== undefined && typeof r.open !== 'boolean') err(`${p}.open`, 'true or false, or left out');
+    rolePart(entry, r.part, `${p}.part`, err);
     // 0.135 G2: the role whose member follows the other's.
     if (r.follows !== undefined && r.follows !== true) err(`${p}.follows`, 'true, or left out');
     // 0.134 T3: the move begins on the world's beat, and again on the next after it ends, until the member leaves.
@@ -770,6 +773,25 @@ function roles(entry, err) {
     }
     if (pl.posture !== undefined && !POSTURES.includes(pl.posture)) err(`${pp}.posture`, `one of ${POSTURES.join(', ')}`);
   }
+}
+
+/** #6592: a role's part, what a member does while it holds the role: an act of the body's own kind (check.mjs looks it
+ *  up), while a state field of this entry has a value, on the world's beat. */
+function rolePart(entry, part, p, err) {
+  if (part === undefined) return;
+  if (!isObj(part)) { err(p, 'an object: {"act", "while", "on_beat"}'); return; }
+  only(part, ['act', 'while', 'on_beat'], p, err);
+  if (!(typeof part.act === 'string' && /^[a-z][a-z0-9_]*$/.test(part.act))) err(`${p}.act`, 'a form of the body\'s own kind, by name');
+  if (part.on_beat !== undefined && part.on_beat !== true) err(`${p}.on_beat`, 'true, or left out');
+  const w = part.while;
+  if (w === undefined) return;
+  if (!isObj(w)) { err(`${p}.while`, 'an object: {"field", "is"}'); return; }
+  only(w, ['field', 'is'], `${p}.while`, err);
+  const fd = isObj(entry.state) ? entry.state[w.field] : undefined;
+  if (!(typeof w.field === 'string' && isObj(fd))) { err(`${p}.while.field`, 'names a state field of this kind'); return; }
+  const v = w.is;
+  const ok = fd.type === 'bool' ? typeof v === 'boolean' : fd.type === 'enum' ? fd.values?.includes(v) : fd.type === 'int' ? isInt(v) : false;
+  if (!ok) err(`${p}.while.is`, `a value of field "${w.field}" (${fd.type}; a bool, enum or int field)`);
 }
 
 /** An activity's "now" line (SA-G1b, #2873), `roles.now`: a member of the activity's own section (17), so `now` is never a

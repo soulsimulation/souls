@@ -257,6 +257,26 @@ export function madeFields(entry, loaded) {
   return out;
 }
 
+/** The body's own kind: a role's part is one of its forms (#6592). */
+export const BODY_KIND = 'eden:humanoid';
+
+/** A role's part (#6592): its act is a form of the body's kind that takes nothing, or only counts, so nobody has to
+ *  choose a thing or a place for a Soul. */
+export function roleParts(entry, loaded) {
+  const out = [], body = loaded.get(BODY_KIND);
+  for (const [name, r] of Object.entries(entry.roles ?? {})) {
+    if (name === 'now' || !r?.part) continue;
+    const path = `roles.${name}.part.act`, act = r.part.act;
+    const add = reason => out.push({rule: 'refs', form: null, field: name, path, reason, fix: `name a form of ${BODY_KIND} that takes no argument or only counts (dance, clap, cheer, wave, ...)`});
+    if (!body) { add(`refers to ${BODY_KIND}, which is not loaded`); continue; }
+    const form = body.forms?.[act];
+    if (!form) { add(`"${act}" is not a form of ${BODY_KIND}`); continue; }
+    const other = Object.entries(form.takes ?? {}).filter(([, t]) => t?.type !== 'count').map(([a, t]) => `${a} (${t?.type})`);
+    if (other.length) add(`"${act}" of ${BODY_KIND} takes ${other.join(', ')}: a part takes no thing or place`);
+  }
+  return out;
+}
+
 /** Check files. Kinds an entry refers to are looked for among `all`, so one family can refer to another. */
 export function checkFiles(files, all = files) {
   const rows = files.map(file => ({file, ...checkText(readFileSync(file, 'utf8'))}));
@@ -269,6 +289,7 @@ export function checkFiles(files, all = files) {
     if (!r.entry || r.findings.length) continue;
     for (const k of F.kindRefs(r.entry)) if (!loaded.has(k)) r.findings.push({rule: 'refs', form: null, field: 'kind', path: 'forms', reason: `refers to ${k}, which is not loaded`, fix: `add ${k} under content/kinds, or name a kind that exists`});
     r.findings.push(...madeFields(r.entry, loaded));
+    r.findings.push(...roleParts(r.entry, loaded));
   }
   try { F.hashKinds([...loaded.values()].filter(e => F.kindRefs(e).every(k => loaded.has(k)))); } catch (e) {
     const names = new Set(e.message.match(/[a-z][a-z0-9-]*:[a-z][a-z0-9_]*/g) ?? []);
