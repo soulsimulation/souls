@@ -45,7 +45,8 @@ timing, wording, tests) merges to main and waits for the next real release, abou
 Prove a fix on the real address or a production-like setup before releasing it.
 
 A release costs about two hours: about 50 minutes of build and deploy, about 20 minutes of checks on soul.game, and a
-45-minute first-day walk that uses real usage. So never release just because a lane finished, and release at most once
+first-day walk of at most 15 minutes that uses real usage (three paths, step 7 and step 8; the explore phase only when
+asked). So never release just because a lane finished, and release at most once
 a night unless a core path is broken, saying why in the morning report. The reasons:
 [release cadence](process/development-coordinator.md#release-cadence).
 

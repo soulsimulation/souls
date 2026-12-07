@@ -333,8 +333,19 @@ export async function firstDay(opts) {
       approve: async (c) => { const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
       onReply: (reply) => { if (reply.addRule) agent.settings = personRule(reply.rule); },
     });
-    if (contaminated) { watching = false; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
+    if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
     const pairing = p.pairing ?? (p.card ? { code: p.card.code, link: null, from: 'page' } : null);
+    const typed = p.typed;   // the pairing adds "I approved it." when the agent's turn ends waiting for the person
+    // the Soul path's numbers, once its clocks have stopped (A4: before the scripted asks)
+    closeSoul = async () => {
+      closeSoul = null;
+      if (!soul) watching = false;   // no Soul: nothing more to watch for
+      const until = await soulWatch;
+      const sec = (at) => (at ? Math.round((at - paste) / 100) / 10 : null);
+      rep.paths.soul = { tCard: sec(p.cardAt), tVisible: clocks.tVisible ?? null, tMoving: clocks.tMoving ?? null, tActing: clocks.tActing ?? null, clocksStoppedAt: sec(until),
+        approvedDuringTurn: p.duringTurn, ...(await counts(agent, { pageClicks: soulClicks, typed, until })), secondSoulPrompts: null, secondSoulClicks: null };
+      rep.paths.soul.clicksAt = until;
+    };
     s.seconds = Math.round(((p.approvedAt ?? Date.now()) - paste) / 1000);
     s.ok = !!(p.approvedBy || pairing);
     const s4turns = rep.turns.filter((t) => t.step === 'S4');
@@ -345,7 +356,7 @@ export async function firstDay(opts) {
       { check: 'person-ran-nothing', ok: !agent.settings, detail: agent.settings ? 'the person had to add a permission rule' : 'no command or setting by the person', severity: 'minor' }];
     s.shots = [await capture(page, 'S4', 'after')];
     steps.push(s);
-    if (!s.ok) { watching = false; await soulWatch; return finish(); }
+    if (!s.ok) return finish();
 
     // S5 the approval card on the open page
     s = def('S5');
@@ -385,18 +396,8 @@ export async function firstDay(opts) {
     t0 = Date.now();
     // the agent ended its turn waiting for the person (today's page): the person says so, a typed reply; with
     // `pair --wait` its command is still running and nothing is typed. Approved behind the card: the person says so.
-    const typed = p.typed;   // the pairing adds "I approved it." when the agent's turn ends waiting for the person
     let told = p.running;
     if (approvedBy && !p.approvedBy) { typed.push({ text: 'I approved it.', why: 'approved' }); told = agent.turn('S6', 'I approved it.', { live: true }); }
-    // the Soul path's numbers, once its clocks have stopped (A4: before the scripted asks)
-    closeSoul = async () => {
-      closeSoul = null; watching = false;
-      const until = await soulWatch;
-      const sec = (at) => (at ? Math.round((at - paste) / 100) / 10 : null);
-      rep.paths.soul = { tCard: sec(p.cardAt), tVisible: clocks.tVisible ?? null, tMoving: clocks.tMoving ?? null, tActing: clocks.tActing ?? null, clocksStoppedAt: sec(until),
-        approvedDuringTurn: p.duringTurn, ...(await counts(agent, { pageClicks: soulClicks, typed, until })), secondSoulPrompts: null, secondSoulClicks: null };
-      rep.paths.soul.clicksAt = until;
-    };
     let arrived = null;
     for (; approvedBy && Date.now() - t0 < s.limitSec * 1000; await sleep(1000)) {
       st = await pageState(page);
