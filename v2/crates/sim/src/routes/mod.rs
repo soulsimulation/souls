@@ -457,11 +457,13 @@ fn mm(um: i64) -> i64 {
 /// the square beyond it, but the square before it reaches that line too (its pieces include their edges): so on the
 /// line, the square before it, and at a corner the other two round it, follow (#5594). Elsewhere only its own.
 fn squares_at(p: [i64; 2]) -> impl Iterator<Item = (i32, i32)> {
-    let sq = (
-        p[0].div_euclid(SQUARE) as i32,
-        p[1].div_euclid(SQUARE) as i32,
-    );
-    let (on_x, on_z) = (p[0].rem_euclid(SQUARE) == 0, p[1].rem_euclid(SQUARE) == 0);
+    squares_by(p, SQUARE)
+}
+
+/// [`squares_at`] for a point in units of which a square's side is `side`: `SQUARE * 1000` for a point in µm.
+fn squares_by(p: [i64; 2], side: i64) -> impl Iterator<Item = (i32, i32)> {
+    let sq = (p[0].div_euclid(side) as i32, p[1].div_euclid(side) as i32);
+    let (on_x, on_z) = (p[0].rem_euclid(side) == 0, p[1].rem_euclid(side) == 0);
     [
         (0, 0, true),
         (-1, 0, on_x),
@@ -1735,6 +1737,62 @@ impl Map {
             .map(|(_, _, q, near)| Spot {
                 piece: q,
                 at: [near[0], y, near[1]],
+            })
+    }
+
+    /// As [`Map::spot`], by the mover's rule (#6708): the dry piece of the patch of `node` holding `at` (µm, the node's
+    /// frame) itself, not `at` rounded to the millimetre, its corners × 1000 and its edges included, on the floor's
+    /// patch or the open ground's squares that hold the exact point, at any height, as `crate::mover::Surface::place`
+    /// finds a body. Of several, the nearest `at.y` in height, then the square first in [`squares_at`]' order, then the
+    /// piece's number. The spot is `at` rounded to the millimetre, at the piece's height.
+    pub fn spot_exact(&self, node: Id, at: Vec3) -> Option<Spot> {
+        let u = [at.x, at.z];
+        let pu = [i128::from(u[0]), i128::from(u[1])];
+        let lists: Vec<&Vec<u32>> = match self.by_patch.get(&(node, None)) {
+            Some(l) => vec![l],
+            None => squares_by(u, SQUARE * 1000)
+                .map(|sq| self.by_patch.get(&(node, Some(sq))))
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default(),
+        };
+        let holds = |q: u32| {
+            let rec = &self.pieces[q as usize];
+            (0..rec.piece.triangles.len() as u32).any(|t| {
+                if let Some(bx) = rec.bounds.get(t as usize)
+                    && (u[0] < bx[0] * 1000
+                        || u[1] < bx[1] * 1000
+                        || u[0] > bx[2] * 1000
+                        || u[1] > bx[3] * 1000)
+                {
+                    return false;
+                }
+                let c = self
+                    .tri(q, t)
+                    .map(|v| [i128::from(v[0]) * 1000, i128::from(v[1]) * 1000]);
+                (0..3).all(|k| {
+                    let (a, b) = (c[k], c[(k + 1) % 3]);
+                    (b[0] - a[0]) * (pu[1] - a[1]) - (b[1] - a[1]) * (pu[0] - a[0]) >= 0
+                })
+            })
+        };
+        let y = mm(at.y);
+        lists
+            .into_iter()
+            .enumerate()
+            .flat_map(|(k, l)| l.iter().map(move |&q| (k, q)))
+            .filter(|&(_, q)| self.dry(q) && holds(q))
+            .filter_map(|(k, q)| {
+                let h = self.pieces[q as usize]
+                    .piece
+                    .vertices
+                    .first()
+                    .map(|v| i64::from(v[1]))?;
+                Some(((h - y).abs(), k, q, h))
+            })
+            .min()
+            .map(|(.., q, h)| Spot {
+                piece: q,
+                at: [mm(at.x), h, mm(at.z)],
             })
     }
 
