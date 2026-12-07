@@ -13,7 +13,8 @@
 //! entry stops it at start. Without the flag it says so on stderr and clients get no kinds. With `--uploads <dir>` a
 //! creator uploads a model or a picture through the check and hold point, and allowed ones are served by hash
 //! (#3697, `uploads.rs`; the checker is `assets-check` beside this program unless `--assets-check <path>`;
-//! `--uploads-hold` holds every upload for review). With `--wake <alarm daemon's socket> --world-name <world>` (O2,
+//! `--uploads-hold` holds every upload for review; `--uploads-count <n>` and `--uploads-bytes <n>` set the world's
+//! limits, 2,000 files and 500 MB by default, counted from the folder at start, #6583). With `--wake <alarm daemon's socket> --world-name <world>` (O2,
 //! #2731), an intent for the world while it sleeps is held and the alarm daemon asked to wake it.
 //!
 //! On SIGTERM or SIGINT it stops accepting, closes every signed-in socket with 1012 and exits within [`DRAIN`]
@@ -160,12 +161,22 @@ async fn main() {
             },
             PathBuf::from,
         );
+        let limits = gatewayd::uploads::limits(arg).unwrap_or_else(|why| {
+            eprintln!("gatewayd: {why}");
+            std::process::exit(2);
+        });
         match gatewayd::uploads::Uploads::open(
             std::path::Path::new(&dir),
             program,
             args.iter().any(|a| a == "--uploads-hold"),
         ) {
             Ok(u) => {
+                let u = u.with_limits(limits);
+                let used = u.used();
+                (gw.log)(&format!(
+                    "uploads: {} files, {} bytes held, of {} and {}",
+                    used.count, used.bytes, limits.count, limits.bytes
+                ));
                 (gw.log)(&format!("uploads: taken at {}", gatewayd::uploads::PATH));
                 let _ = gw.uploads.set(u);
             }
