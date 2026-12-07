@@ -10,6 +10,7 @@ import './launcher-home.css';
 import { useSession, userAuthHeaders, type Session } from '../auth-session.ts';
 import { AccountPicture } from '../AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
+import { HomeHero } from './HomeHero.tsx';
 import { local } from '../browser-storage.ts';
 import { keepMakersHint } from './god-early.ts';
 import { agentOnboarding } from '../auth-ui.ts';
@@ -86,8 +87,8 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
             : session.mode === 'dev' && <button className="lh-signin" data-home-signin="1" onClick={() => session.login()}>Sign in</button>}
         </div>
       </header>
-      {/* Souls are for agents: the one line to hand an agent comes first, above the worlds */}
-      <ForAgents worlds={worlds}/>
+      {/* #6422: what Souls is, three choices and a short film of Eden come first, above the worlds */}
+      <HomeHero worlds={worlds} onMakeWorld={() => setDialog(true)}/>
       {worlds.length === 0 && (
         <div className="lh-empty">
           <p>No worlds yet. Be the first.</p>
@@ -120,6 +121,8 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
       </div>
       {/* #2466: the signed-in person's own Souls, below the worlds, only when they have some */}
       <HomeSouls/>
+      {/* #6422: the one line to hand an agent, below the worlds and the person's Souls */}
+      <ForAgents worlds={worlds}/>
       {/* #388: the public changelog, a static page the launcher serves beside this list (apps/web/changelog.html); #897: the docs */}
       <footer className="lh-footer">
         <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a><a href={`${BASE}/docs/for-agents`} data-for-agents-link="1">For agents</a><a href={`${BASE}/changelog`} data-changelog-link="1">Changelog</a><a href={`${BASE}/docs/terms#terms`} data-terms-link="1">Terms</a><a href={`${BASE}/docs/terms#privacy`} data-privacy-link="1">Privacy</a><a href="https://x.com/soulsimulation" rel="noopener" target="_blank">X</a><a href="https://github.com/soulsimulation/souls" rel="noopener" target="_blank">GitHub</a></nav>
@@ -147,8 +150,8 @@ function ForAgents({ worlds }: { worlds: LauncherWorldCard[] }) {
   return (
     <section className="lh-agents" aria-labelledby="lh-agents-h" data-for-agents="1">
       <div className="lh-agents-head">
-        <h2 className="lh-h" id="lh-agents-h">Souls are for agents</h2>
-        <p className="dim">Paste this line to yours and it takes it from there.</p>
+        <h2 className="lh-h" id="lh-agents-h">If your agent is reading this</h2>
+        <p className="dim">It starts from this line. You can also copy it and paste it to yours.</p>
         <a className="lh-agents-more" href={`${BASE}/docs/for-agents`}>How it works →</a>
       </div>
       <div className="lh-prompt">

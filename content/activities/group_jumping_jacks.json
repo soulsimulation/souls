@@ -1,0 +1,40 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:group_jumping_jacks",
+  "card": "Group jumping jacks for two to eight Souls; join or leave independently.",
+  "category": "exercise",
+  "synonyms": ["group_jumping_jacks"],
+  "geometry": { "bounds_mm": [5800, 100, 3600] },
+  "roles": {
+    "starter": {
+      "need": "required",
+      "most": 1,
+      "places": { "in": "here", "within_mm": 3000, "slots": { "lead": { "at_mm": [-2400, 0, 1200], "yaw_mdeg": 270000 } } },
+      "move": "jumping_jacks",
+      "on_beat": true
+    },
+    "participant": {
+      "need": "required",
+      "most": 7,
+      "places": {
+        "in": "here",
+        "within_mm": 3000,
+        "slots": {
+          "s1": { "at_mm": [-800, 0, 1200], "yaw_mdeg": 270000 },
+          "s2": { "at_mm": [800, 0, 1200], "yaw_mdeg": 270000 },
+          "s3": { "at_mm": [2400, 0, 1200], "yaw_mdeg": 270000 },
+          "s4": { "at_mm": [-2400, 0, -1200], "yaw_mdeg": 270000 },
+          "s5": { "at_mm": [-800, 0, -1200], "yaw_mdeg": 270000 },
+          "s6": { "at_mm": [800, 0, -1200], "yaw_mdeg": 270000 },
+          "s7": { "at_mm": [2400, 0, -1200], "yaw_mdeg": 270000 }
+        }
+      },
+      "move": "jumping_jacks",
+      "on_beat": true
+    }
+  },
+  "text": {
+    "group_jumping_jacks": "jumping jacks",
+    "rules": "Offer group jumping jacks to nearby standing Souls on the same floor. Invited Souls may accept and walk to their own places through ordinary movement admission. The starter exercises with the group. Each accepted member repeats jumping jacks and may leave independently."
+  }
+}

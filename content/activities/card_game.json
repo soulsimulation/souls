@@ -1,0 +1,73 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:card_game",
+  "card": "A card game: one Soul deals at the deck, others sit on seats near the table.",
+  "category": "game",
+  "synonyms": ["cards", "card_game"],
+  "geometry": { "bounds_mm": [900, 1000, 3400] },
+  "roles": {
+    "dealer": {
+      "need": "required",
+      "most": 1,
+      "places": { "in": "this", "slots": { "at_the_deck": { "at_mm": [0, 0, -1600], "stand": "by_the_deck" } } },
+      "join": { "events": { "link": "took_the_deck", "place": "stood_at_the_deck" } },
+      "leave": { "events": { "link": "stopped_dealing", "place": "left_the_deck" } },
+      "howto": { "deal": "Take the deck and stay as long as you deal; stop dealing to go." }
+    },
+    "player": {
+      "need": "optional",
+      "most": 8,
+      "places": { "in": "here", "posture": "sit", "within_mm": 6000 },
+      "join": { "events": { "link": "sat_in_to_play" } },
+      "leave": { "events": { "link": "left_the_game" } },
+      "howto": { "play": "Sit in to play on a seat near the table; leave the game to go." }
+    }
+  },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [0, 735, 0], "size": [900, 40, 2400], "round": 8, "tint": "wood" },
+        { "kind": "box", "at": [0, 757, 0], "size": [820, 6, 2320], "tint": "felt" },
+        { "kind": "box", "at": [-390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [-390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [0, 357, 0], "size": [120, 715, 2160], "tint": "wood" },
+        { "kind": "box", "at": [0, 775, -950], "size": [90, 30, 130], "round": 3, "tint": "back" },
+        { "kind": "box", "at": [0, 770, -1080], "size": [420, 20, 90], "tint": "tray" },
+        { "kind": "cyl", "at": [-140, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_a" },
+        { "kind": "cyl", "at": [-70, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_b" },
+        { "kind": "cyl", "at": [0, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_c" },
+        { "kind": "cyl", "at": [70, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_a" },
+        { "kind": "cyl", "at": [140, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_b" },
+        { "kind": "box", "at": [-50, 763, -250], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [50, 763, -250], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [0, 760, 150], "r": 26, "h": 50, "segments": 10, "tint": "chip_c" },
+        { "kind": "box", "at": [-300, 763, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [-220, 765, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [-260, 760, -260], "r": 22, "h": 36, "segments": 10, "tint": "chip_a" },
+        { "kind": "box", "at": [300, 763, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [220, 765, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [260, 760, -260], "r": 22, "h": 36, "segments": 10, "tint": "chip_b" },
+        { "kind": "box", "at": [-300, 763, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [-220, 765, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [-260, 760, 540], "r": 22, "h": 36, "segments": 10, "tint": "chip_c" },
+        { "kind": "box", "at": [300, 763, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [220, 765, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [260, 760, 540], "r": 22, "h": 36, "segments": 10, "tint": "chip_a" }
+      ],
+      "palette": {
+        "wood": "#5b3a22",
+        "felt": "#2e6b4e",
+        "back": "#8c2f39",
+        "face": "#f6f2e8",
+        "tray": "#3a2a1c",
+        "chip_a": "#d9534f",
+        "chip_b": "#f2f2f2",
+        "chip_c": "#3e6fd0"
+      },
+      "tags": ["game", "cards", "table"]
+    }
+  }
+}

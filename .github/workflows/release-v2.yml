@@ -252,6 +252,12 @@ jobs:
         run: |
           bash v2/tools/ops/release/release.sh remote mailbox plan 2>&1 | tee "$RUNNER_TEMP/mailbox.txt"
           { echo "Mailbox settings ($([ "$DRY_RUN" != false ] && echo 'dry run: not applied' || echo 'applied by the move'))"; echo '```'; cat "$RUNNER_TEMP/mailbox.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # #6535: which gateways lack --inbox-dir (words kept for an away Soul), read only; the move adds it.
+      - name: The kept inbox (plan)
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+        run: bash v2/tools/ops/release/release.sh remote inbox plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       # #6199: what the move would do to the Eden alias in the world-authority map, read only; a held one is a warning.
       - name: The Eden alias (plan)
         if: ${{ inputs.part != 'stage' }}

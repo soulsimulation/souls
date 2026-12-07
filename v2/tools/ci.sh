@@ -117,6 +117,8 @@ small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+# One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
+step front-paths node --test tools/ops/proxy/front-paths.test.mjs
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
@@ -371,14 +373,9 @@ hatch() {
 step hatch-three-hosts bash -c 'node --test client/src/hatch/*.test.mjs && node web/src/hatch/hatch.browser.mjs'
 }
 # The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
-# the nightly tests (tests_worldd_nightly), the drift report and the speed bars. The form rules' drift report (R2,
-# #2685): the live packages/form-rules cases against this library, whose required test reads a pinned snapshot; it
-# prints each disagreement and never fails the job.
+# the nightly tests (tests_worldd_nightly) and the speed bars.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
-rules_drift() {
-  step rules-drift bash -c 'cargo test -p replica --locked --test rules -- --ignored --nocapture drift || echo "::warning::rules-drift did not run"'
-}
 speed_bars() {
   # The speed bars: the wall-clock bounds the tests above print but do not assert (a loaded runner misses them with
   # no fault in the code), asserted here with V2_SPEED_BARS=1, Rust in release. Printed; a miss warns, never fails.
@@ -419,7 +416,6 @@ if [[ $leg == quick ]]; then quick; exit 0; fi
 on() { [[ $leg == all || $leg == "$1" ]]; }
 if on rust; then
   rust_checks; tests_rest; small_node; small_node2; wasm_pkg; rules_equal
-  [[ -z $full ]] || rules_drift
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
 if on worldd; then

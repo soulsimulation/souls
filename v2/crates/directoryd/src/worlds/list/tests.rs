@@ -1380,3 +1380,249 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     assert_eq!(set(Some("test:Ada"), "my-mars-lab-2", false).0, 200);
     assert_eq!(public(), ["my-mars-lab-2"]);
 }
+
+const GIB: u64 = 1 << 30;
+
+/// A slice's folder (#5491) under the temporary folder, holding the four files the guard reads; `None` leaves a file
+/// out.
+fn slice(
+    tag: &str,
+    anon: Option<u64>,
+    cap: &str,
+    tasks: u64,
+    tasks_max: &str,
+) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("directoryd-fit-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stat = match anon {
+        Some(a) => format!("file 9000000000\nanon {a}\nkernel 1000\n"),
+        None => "file 9000000000\nkernel 1000\n".into(),
+    };
+    std::fs::write(dir.join("memory.stat"), stat).unwrap();
+    std::fs::write(dir.join("memory.max"), format!("{cap}\n")).unwrap();
+    std::fs::write(dir.join("pids.current"), format!("{tasks}\n")).unwrap();
+    std::fs::write(dir.join("pids.max"), format!("{tasks_max}\n")).unwrap();
+    dir
+}
+
+/// `n` worlds of 1.9 GiB `anon` each.
+fn worlds_of(n: u64) -> Option<u64> {
+    Some(n * 19 * GIB / 10)
+}
+
+fn machine_full(e: &Refusal) {
+    assert_eq!(e.name, "world-limit-machine", "{}", e.detail);
+    let d: Json = serde_json::from_str(&e.detail).expect("json");
+    assert_eq!(
+        d,
+        json!({"limit": "This machine is full. Try again later.", "retry_after": null})
+    );
+}
+
+/// #5491 A1, A3 and A5: a cap of 18 GiB holds six worlds of 1.9 GiB and one more, not seven; 4,000 of 4,096 tasks
+/// hold one more world, 4,060 do not; a site owner is held to the same table.
+#[test]
+fn fit_a_new_world_is_refused_when_the_machine_cannot_hold_it() {
+    let cap = (18 * GIB).to_string();
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let mut w = worlds(&store, &gets, forks.clone());
+    w.site_owners = site_owners("acct_site");
+    let t = 10 * DAY;
+    // A1: six worlds, a create is made; seven, it is refused.
+    w.slice = Some(slice("a1-six", worlds_of(6), &cap, 100, "4096"));
+    w.create(&ask("six", "six", "Ann"), person(1), 0, t)
+        .expect("six worlds hold one more");
+    w.slice = Some(slice("a1-seven", worlds_of(7), &cap, 100, "4096"));
+    machine_full(
+        &w.create(&ask("seven", "seven", "Bo"), person(2), 0, t)
+            .expect_err("seven worlds are full"),
+    );
+    // A5: a site owner, past every account limit's reach, is refused by the same table.
+    machine_full(
+        &w.create_for(&ask("site", "site", "Cy"), person(3), "acct_site", 0, t)
+            .expect_err("a full machine spares nobody"),
+    );
+    // A3: tasks.
+    w.slice = Some(slice("a3-full", Some(0), &cap, 4060, "4096"));
+    machine_full(
+        &w.create(&ask("tasks", "tasks", "Di"), person(4), 0, t)
+            .expect_err("4,060 of 4,096 tasks"),
+    );
+    w.slice = Some(slice("a3-room", Some(0), &cap, 4000, "4096"));
+    w.create(&ask("tasks2", "tasks", "Di"), person(4), 0, t)
+        .expect("4,000 of 4,096 tasks hold one more");
+    assert_eq!(
+        forks.load(Ordering::SeqCst),
+        2,
+        "a refused create starts nothing"
+    );
+    let names: Vec<_> = w.list().unwrap()["worlds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        [json!("six"), json!("tasks")],
+        "a refused create leaves no row"
+    );
+    for tag in ["a1-six", "a1-seven", "a3-full", "a3-room"] {
+        let _ = std::fs::remove_dir_all(slice(tag, None, "max", 0, "max"));
+    }
+}
+
+/// #5491 A2: a create still being placed counts, whoever asked it; its own click, asked again, is not checked again.
+#[test]
+fn fit_a_create_in_flight_counts() {
+    let (store, gets, starts) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let place = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut w = placing(&store, &gets, starts.clone(), place, Some("world-starting"));
+    let dir = slice("a2", worlds_of(6), &(18 * GIB).to_string(), 100, "4096");
+    w.slice = Some(dir.clone());
+    let t = 10 * DAY;
+    let first = ask("pending", "pending", "Ann");
+    assert_eq!(
+        w.create(&first, person(1), 0, t).unwrap_err().name,
+        "world-starting",
+        "six worlds and none pending: made, still being placed"
+    );
+    machine_full(
+        &w.create(&ask("next", "next", "Bo"), person(2), 0, t + 1)
+            .expect_err("six worlds and one pending"),
+    );
+    assert_eq!(
+        w.create(&first, person(1), 0, t + 2).unwrap_err().name,
+        "world-starting",
+        "the create in flight does not refuse itself"
+    );
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #5491 A4: the guard never blocks on its own failure.
+#[test]
+fn fit_an_unreadable_machine_is_not_checked() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let mut w = worlds(&store, &gets, forks.clone());
+    let t = 10 * DAY;
+    let gone = std::env::temp_dir().join(format!("directoryd-fit-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&gone);
+    w.slice = Some(gone);
+    w.create(&ask("a", "missing", "Ann"), person(1), 0, t)
+        .expect("no folder: not checked");
+    let no_anon = slice("a4-anon", None, "1", 4096, "4096");
+    w.slice = Some(no_anon.clone());
+    assert_eq!(fit::read(&no_anon), None);
+    w.create(&ask("b", "no-anon", "Bo"), person(2), 0, t)
+        .expect("memory.stat without anon: not checked");
+    std::fs::remove_file(no_anon.join("memory.stat")).unwrap();
+    std::fs::create_dir(no_anon.join("memory.stat")).unwrap();
+    w.create(&ask("c", "unreadable", "Cy"), person(3), 0, t)
+        .expect("memory.stat unreadable: not checked");
+    let no_cap = slice("a4-max", worlds_of(100), "max", 10, "max");
+    assert_eq!(
+        fit::read(&no_cap),
+        Some(fit::Machine {
+            anon: 190 * GIB,
+            cap: None,
+            tasks: 10,
+            tasks_max: None
+        })
+    );
+    w.slice = Some(no_cap.clone());
+    w.create(&ask("d", "no-cap", "Di"), person(4), 0, t)
+        .expect("a cap of max: not checked");
+    assert_eq!(forks.load(Ordering::SeqCst), 4);
+    for d in [no_anon, no_cap] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// #5491 A1 over HTTP: the refusal is a 429 that carries its one line.
+#[test]
+fn fit_a_full_machine_answers_429_with_its_line() {
+    use crate::accounts::serve::{App, run};
+    let store: &'static (dyn Store + Send + Sync) = Box::leak(Box::new(Memory::default()));
+    let mut templates = BTreeMap::new();
+    templates.insert(
+        "mars-camp".to_owned(),
+        Template {
+            dir: "mars-camp".into(),
+            lineage: [0xe0; 16],
+            zone: Id::new(Scope([0xe0; 16]), 1).expect("an id"),
+        },
+    );
+    let dir = slice("http", worlds_of(7), &(18 * GIB).to_string(), 100, "4096");
+    let mut worlds = Worlds::new(
+        Directory::new(store, Name::new("m1").expect("a name")),
+        templates,
+        Box::new(|_| Ok(())),
+    );
+    worlds.slice = Some(dir.clone());
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: None,
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(worlds),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let ask =
+        json!({"key": "click-1", "name": "seventh", "template": "mars-camp", "label": "Seventh"});
+    assert_eq!(
+        call(&addr, "POST", "/v1/worlds", Some("test:Ada"), &ask),
+        (
+            429,
+            json!({"refused": "world-limit-machine", "limit": "This machine is full. Try again later.", "retry_after": null})
+        )
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #5491: the rule's arithmetic at its edges, and the start's line.
+#[test]
+fn fit_the_sum_at_its_edges() {
+    let f = fit::Fit::default();
+    // 2 GiB reserve + 1.25 GiB for the new world: exactly at the cap is room, a byte under is not.
+    let at = |anon: u64, cap: u64| fit::Machine {
+        anon,
+        cap: Some(cap),
+        tasks: 0,
+        tasks_max: None,
+    };
+    let need = GIB / 4 * 5 + 2 * GIB;
+    assert!(f.check(&at(0, need), 0).is_ok());
+    assert!(f.check(&at(0, need - 1), 0).is_err());
+    assert!(
+        f.check(&at(u64::MAX, u64::MAX - 1), usize::MAX).is_err(),
+        "saturates"
+    );
+    assert_eq!(
+        fit::describe(Some(&at(5, 7))),
+        "fit: anon 5 of 7 bytes, 0 of max tasks"
+    );
+    assert_eq!(
+        fit::describe(None),
+        "fit: not readable, creates are not checked"
+    );
+}

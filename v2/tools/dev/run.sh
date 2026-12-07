@@ -167,7 +167,7 @@ WORLDD=$((${#PIDS[@]} - 1))
 until_ready worldd test -S w.sock -a -f world/views/world.json
 start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "1220$(printf '%064d' 0)" \
   --entries world/entries --view-key view.key --creator "$CREATOR" --directory "$DIRECTORY" --mailbox "$DIRECTORY" --mailbox-key mailbox.key \
-  --uploads world/uploads
+  --uploads world/uploads --inbox-dir world/inbox
 until_ready gatewayd grep -Fqx -e "listening $GATEWAY" -e "gatewayd: listening $GATEWAY" logs/gatewayd.log
 
 # The origin serves the world's stream and history as a placed world's (place-world.sh's links), and routes the
