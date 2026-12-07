@@ -40,7 +40,8 @@ const ON_WITHIN: f64 = 8_000.0;
 /// would find, the most the costed-pieces design could buy by the same rule).
 const REACHES: [f64; 2] = [ON_WITHIN, f64::INFINITY];
 const CUT: f64 = 1_000.0;
-const BOUNDS: [f64; 3] = [1.15, 1.25, 1.3];
+/// The bounds on W over S; the last, none, is the most the graph gives with Eden's walkways as they are.
+const BOUNDS: [f64; 4] = [1.15, 1.25, 1.3, f64::INFINITY];
 
 fn facts_path() -> String {
     std::env::var("EDEN_FACTS").unwrap_or_else(|_| {
@@ -367,6 +368,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
     let mut asks: Vec<Ask> = Vec::new();
     let (mut no_entry, mut off_ground, mut stretch_linked) = (0, 0, 0);
     let mut starts: Vec<f64> = Vec::new();
+    let mut checks: Vec<f64> = Vec::new();
     while asks.len() < ASKS && tries < 50 * ASKS {
         tries += 1;
         let (a, b) = (
@@ -380,6 +382,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             linked += 1;
             continue;
         };
+        checks.push(OVER_WALKED.with(|o| *o.borrow().last().expect("a walk")));
         let (s, s_on) = on_ways(&today, &ways);
         // The way by the graph.
         let near =
@@ -484,17 +487,13 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             v[v.len() / 2] / 1000.0
         }
     );
-    OVER_WALKED.with(|o| {
-        let mut v = o.borrow().clone();
-        v.sort_by(f64::total_cmp);
-        eprintln!(
-            "check: a line drawn here over Map::walked, over {} stretches: p1 {:.3}, median {:.3}, p99 {:.3}",
-            v.len(),
-            v[v.len() / 100],
-            v[v.len() / 2],
-            v[v.len() * 99 / 100]
-        );
-    });
+    checks.sort_by(f64::total_cmp);
+    eprintln!(
+        "check: today's line drawn here over Map::walked: p1 {:.3}, median {:.3}, p99 {:.3}",
+        checks[checks.len() / 100],
+        checks[checks.len() / 2],
+        checks[checks.len() * 99 / 100]
+    );
     eprintln!(
         "graph: no point within {} m of the start {no_entry}; a via point off the open ground {off_ground}; a stretch across a link {stretch_linked}",
         ON_WITHIN / 1000.0
