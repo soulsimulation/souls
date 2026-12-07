@@ -6,18 +6,26 @@ page and the plan win; fix the older page.
 
 ## The plan
 
-The plan and its lane trackers are the agenda. Nothing in this repository lists the tasks: read the issues.
+The plan and its trackers are the agenda. Nothing in this repository lists the tasks: read the issues.
 
-- **The plan** is [#6385](https://github.com/soulsimulation/souls/issues/6385). It names the lanes, the order
-  across them, the rules for files that several lanes change, the hour ladder and what is parked.
-- **Each lane has a tracker.** A tracker holds the lane's goal, its binding design decisions, who may change which
+**Terms (Gene's).** A **goal** is an outcome Gene wants for its own sake, said so that he would recognise it. A
+**tranche** is the set of tasks that serves one goal; it is done when its checks pass, and it is the heart of a
+release. A **lane** is one agent working: it takes the tranches' tasks one at a time, and two lanes may share a
+tranche. An **area** owns a set of files and contracts and keeps a tracker. In the plan's issues, footers and
+trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
+
+- **The plan** is [#6385](https://github.com/soulsimulation/souls/issues/6385). It names the areas, the order
+  across them, the rules for files that several areas change, the hour ladder and what is parked.
+- **The tranches** are on the board (below): thirteen, each with its goal, its checks, its tasks, the release it
+  rides and its ETA. A task belongs to one tranche. A task filed later joins the tranche whose goal it serves.
+- **Each area has a tracker.** A tracker holds the lane's goal, its binding design decisions, who may change which
   files, a recommendation for each open pull request, what it needs from Gene, and a checklist of its tasks in the
   order to take them.
 - **Each task is one issue**, written so that its implementer chooses little: the problem, what is decided
   (binding), how, acceptance and what it touches. Its tier, horizon, leverage and ceiling are on the issue or on
   its line of the tracker.
 
-| Lane | Tracker | Tier |
+| Area | Tracker | Tier |
 |---|---|---|
 | First run | [#6387](https://github.com/soulsimulation/souls/issues/6387) | 1 |
 | Client package | [#6388](https://github.com/soulsimulation/souls/issues/6388) | 1 |
@@ -143,31 +151,46 @@ in one line, and what the next release will hold.
 
 ## The board
 
-Keep using the board (the master view). Keep all of it current after every wave: the Summary tab (the horizons,
-the milestones, every lane and the contracts), the Lanes and Parts tabs (every task, by lane and by part), and not
-only the Messages tab, which reads the `inbox`. Use the Messages tab too: it is how you and Gene talk. The plan and
+Keep using the board (the master view). Gene watches it to follow the work, so keep all of it current, not only
+the Messages tab, which reads the `inbox`: the Summary tab (each tranche, the horizons, the milestones, the lanes
+now, every area and the contracts), the Tranches tab (each goal, its checks, what is done, in flight and in trouble),
+and the Areas and Parts tabs (every task, by area and by part). Use the Messages tab too: it is how you and Gene talk. The plan and
 the trackers stay the record of what the tasks are; the board is the record of where each one stands.
 
-The board was rebuilt from the plan's trackers on 6 Dec 2026, with one document per task, lane, part, contract and
-milestone. Write them with the artifact data tool; never republish the page to change them. After every wave, update
-each task's `status` and `pr`, each lane's `status`, `latest`, `worker`, `spent` and `next`, and each milestone's
-`status`. When the lanes start, set `startedAt` in `meta/plan`: the Summary tab then shows each milestone's clock
-time and what is late. A task added later gets its document in the same wave as its issue.
+The board was rebuilt from the plan's trackers on 6 Dec 2026, with one document per task, area, part, contract,
+milestone and tranche. Write them with the artifact data tool; never republish the page to change them.
+
+- **As each task moves**, set its `status`; when a lane takes it, its `agent` (the lane's name, such as `lane 3`);
+  when it merges, its `pr` and `spent` (agent-hours). One small write each. The page works out each tranche's
+  progress, what is in flight, what ran over its ceiling and which checks passed from these.
+- **Every two hours, and at every compaction or hand-over**, update each tranche that moved: `done` (one or two
+  lines on what was accomplished), `inFlight`, `trouble` (what is frustrating, over its ceiling or blocked, and
+  why), `etaNow` (the current estimate, and what moved it), `bus` if the release it rides changed, a check's `done`
+  if it passed without its issue closing, and `updatedAt`. Then each area's `status`, `latest`, `spent` and `next`,
+  and each milestone's `status`.
+- When the lanes start, set `startedAt` in `meta/plan`: the Summary tab then shows each milestone's and each
+  tranche's clock time and what is late. A task added later gets its document in the same wave as its issue, and
+  its issue number goes into its tranche's `issues`.
+
+Gene asks the same things each time: how each tranche is doing, what has been accomplished, what is in flight, what
+is frustrating or over its ceiling, a percentage, the ETA and the release it rides. The Summary and Tranches tabs
+answer them, so keep them true rather than writing the answers out.
 
 | Collection | One document is | Fields |
 |---|---|---|
 | `inbox` | a message | `from` (coordinator or gene), `kind` (decision, action, update, handoff, note), `title`, `body`, `options`, `status` (open, answered, done), `answer`, `reply`, `part`, `lane`, `links`, `createdAt` |
-| `tasks` (id `t<issue>`) | a task | `plan`, `title`, `issue`, `lane`, `part`, `release` (`r1` for Horizon 1, `r2` for Horizon 2), `place`, `leverage`, `ceiling`, `usual`, `after` (issue numbers), `contracts` (the ids it changes), `crossLane` (those another lane owns), `status` (todo, doing, review, done, blocked, held), `pr`, `note`, `order`, `updatedAt` |
-| `lanes` (id the lane's key) | a lane | `plan`, `name`, `tracker`, `tier`, `release`, `status`, `summary`, `latest`, `next`, `worker`, `ceiling`, `spent`, `h1` and `h2` (`tasks`, `ceiling`, `usual`), `owns` (contract ids), `order`, `updatedAt` |
+| `tranches` (id a short key) | a goal and the tasks that serve it | `plan`, `name`, `goal`, `issues`, `areas`, `checks` (`text`, `issue`, `done`; a check also passes when its issue is done), `bus` (`first`, `all`), `eta` (`hour`, `range`), `etaNow`, `status`, `done`, `inFlight`, `trouble`, `note`, `order`, `updatedAt` |
+| `tasks` (id `t<issue>`) | a task | `plan`, `title`, `issue`, `lane` (its area), `agent` (the lane on it), `spent`, `part`, `release` (`r1` for Horizon 1, `r2` for Horizon 2), `place`, `leverage`, `ceiling`, `usual`, `after` (issue numbers), `contracts` (the ids it changes), `crossLane` (those another lane owns), `status` (todo, doing, review, done, blocked, held), `pr`, `note`, `order`, `updatedAt` |
+| `lanes` (id the area's key) | an area | `plan`, `name`, `tracker`, `tier`, `release`, `status`, `summary`, `latest`, `next`, `worker`, `ceiling`, `spent`, `h1` and `h2` (`tasks`, `ceiling`, `usual`), `owns` (contract ids), `order`, `updatedAt` |
 | `parts` | a part of the system | `name`, `group`, `direction`, `summary`, `gaps`, `order` |
 | `contracts` (id `C1` to `C16`) | a contract between lanes | `plan`, `name`, `what`, `owner`, `users`, `where`, `test`, `grow`, `h1` and `h2` (issues that change it), `crossLanes`, `status` (held, gap), `note`, `order` |
 | `milestones` (id `m1`…) | a date of the plan | `plan`, `name`, `hour`, `range`, `status` (todo, done, late), `at`, `note`, `order` |
 | `releases` | a horizon | `version`, `summary` |
 | `meta` | `plan` and `status` | `plan`: `startedAt`, `aim`, `issue`; `status`: `line`, `updatedAt` |
 
-Every task, lane, contract and milestone the plan wrote carries `plan: 6385`, and the board's views show only tasks
-and lanes that carry it, so give a task or lane added later the same field. Documents from before the plan lack it;
-they stay out of every view except the Lanes tab's "Earlier" filter, which shows the old lanes and their tasks.
+Every task, area, contract, milestone and tranche the plan wrote carries `plan: 6385`, and the board's views show
+only those that carry it, so give one added later the same field. Documents from before the plan lack it;
+they stay out of every view except the Areas tab's "Earlier" filter, which shows the old lanes and their tasks.
 
 ## Release cadence
 
