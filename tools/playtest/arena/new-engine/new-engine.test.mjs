@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { addresses, runArgs, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
-import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed } from './old-page.mjs';
+import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate } from './old-page.mjs';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -126,4 +126,14 @@ test('canonical appearance binds only the ordinary boot world without changing o
  assert.equal(canonicalAppearanceNamed(JSON.stringify({v2Appearance:descriptor}),appearance),true);assert.equal(canonicalAppearanceNamed(JSON.stringify({v2Appearance:{...descriptor,stream:'/s/stale/'}}),appearance),false);
  bindCanonicalAppearance(file,'meal',appearance);const bound=JSON.parse(readFileSync(file,'utf8'));assert.deepEqual(bound.worlds[0].appearance,appearance);assert.deepEqual(bound.worlds[1],original.worlds[1]);
  assert.throws(()=>bindCanonicalAppearance(file,'other',appearance),/appearance-binding/);assert.throws(()=>bindCanonicalAppearance(file,'absent',appearance),/appearance-binding/);
+});
+
+test("#6652: the local create stack makes worlds for its one world's creator, and refuses anyone else by name", async () => {
+  const made = await localCreate({ directory: 'http://127.0.0.1:9', routesFile: '/nonexistent', slugs: '/nonexistent', template: 'hello-hamlet', maker: 'newcomer' });
+  const create = (who) => fetch(`${made.url}/v1/worlds`, { method: 'POST', headers: { authorization: `Bearer test:${who}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ key: `k-${who}`, name: `w-${who}`, label: 'W', template: 'hello-hamlet' }) }).then(async (r) => [r.status, (await r.json()).refused]);
+  try {
+    assert.deepEqual(await create('other'), [403, 'not-the-creator']);
+    assert.deepEqual(await create('newcomer'), [503, 'world-starting'], 'the maker is answered as the directory\'s create is');
+  } finally { made.close(); }
 });
