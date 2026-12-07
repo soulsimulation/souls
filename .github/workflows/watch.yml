@@ -1,0 +1,123 @@
+# The watcher off the machine (#6582): every five minutes one run of v2/tools/ops/watch/watch.mjs asks production's
+# look (GET /ops/watch) three times, 10 s apart, and posts one message per change of state to the owner's Discord
+# channel. GitHub starts scheduled runs late when it is busy, often by 5 to 15 minutes: trouble that lasts is told
+# within about 20 minutes. v2/docs/runbook/alerts.md says what is trouble and how to read the runs.
+#
+# Secrets (repository): WATCH_TOKEN (the look's token) and WATCH_DISCORD_WEBHOOK (the channel's webhook). With either
+# missing the run prints `watcher: not configured` and ends green. No `production` environment: a reviewer would hold
+# every run.
+#
+# The log and the summary are public. A scheduled run prints counts only (looks answered, checks down, messages sent),
+# never a message, the token or the webhook. The state carries between runs in the Actions cache (`watch-state-*`):
+# world ids, check names and counters, nothing secret.
+#
+# Dispatch from main:
+#   gh workflow run watch.yml --ref main                                    a run as the schedule makes it
+#   gh workflow run watch.yml --ref main -f mode=test                       one test message through the channel
+#   gh workflow run watch.yml --ref main -f mode=facts                      the look's numbers, in the job summary
+#   gh workflow run watch.yml --ref main -f mode=restarts -f since=2026-12-01T00:00:00Z   unplanned restarts since then
+# `facts` and `restarts` send nothing and change nothing; a world is named by its slug only when the public world list
+# has it, any other is `unlisted-<n>`.
+name: watch
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: watch (as scheduled), test (one test message), facts (the look's numbers), restarts (since a time)
+        type: choice
+        options: [watch, test, facts, restarts]
+        default: watch
+      since:
+        description: For restarts, an ISO time (2026-12-01T00:00:00Z)
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      MODE: ${{ inputs.mode || 'watch' }}
+      INSTANCES: v2/tools/ops/watch/instances.production.json
+      WORLD_LIST: https://soul.game/__sim/worlds.json
+      NODE_OPTIONS: --dns-result-order=ipv4first
+    steps:
+      - name: Configured
+        id: cfg
+        env:
+          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
+          WATCH_DISCORD_WEBHOOK: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+        run: |
+          if [ -z "$WATCH_TOKEN" ] || [ -z "$WATCH_DISCORD_WEBHOOK" ]; then
+            echo "watcher: not configured"
+            echo "watcher: not configured (WATCH_TOKEN and WATCH_DISCORD_WEBHOOK are repository secrets)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.cfg.outputs.ok == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            v2/tools/ops
+            tools/lib
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.cfg.outputs.ok == 'true'
+        with:
+          node-version: 22
+      - name: Restore the state
+        if: steps.cfg.outputs.ok == 'true' && env.MODE == 'watch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/state.json
+          key: watch-state-${{ github.run_id }}
+          restore-keys: watch-state-
+      - name: Watch
+        id: watch
+        if: steps.cfg.outputs.ok == 'true' && env.MODE == 'watch'
+        env:
+          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+        run: |
+          if [ -s "$RUNNER_TEMP/state.json" ]; then echo "state: restored"; else echo "state: none (a first run: it tells what is in trouble now and learns the counters)"; fi
+          node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --state "$RUNNER_TEMP/state.json" --sink discord-webhook
+      - name: Save the state
+        if: steps.watch.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/state.json
+          key: watch-state-${{ github.run_id }}
+      - name: Delete the older states
+        if: steps.watch.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: watch-state-${{ github.run_id }}
+        run: |
+          gh cache list --key watch-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
+            [ "$key" = "$KEEP" ] || gh cache delete "$key"
+          done
+      - name: Test message
+        if: steps.cfg.outputs.ok == 'true' && env.MODE == 'test'
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+        run: node v2/tools/ops/watch/watch.mjs --test --sink discord-webhook
+      - name: Facts
+        if: steps.cfg.outputs.ok == 'true' && env.MODE == 'facts'
+        env:
+          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
+        run: node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --facts --world-list "$WORLD_LIST" >> "$GITHUB_STEP_SUMMARY"
+      - name: Restarts
+        if: steps.cfg.outputs.ok == 'true' && env.MODE == 'restarts'
+        env:
+          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
+          SINCE: ${{ inputs.since }}
+        run: node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --report-since "$SINCE" --world-list "$WORLD_LIST" >> "$GITHUB_STEP_SUMMARY"

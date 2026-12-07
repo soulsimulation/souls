@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The watcher off the machine (Engine v2 O15, #2808): tells the owner when a world is in trouble or a machine is gone.
-// Run it each minute on another machine (any scheduler that runs each minute: a timer, cron, a hosted function), or
-// keep it running with `--every 60`. A watcher on the machine dies with it.
+// It runs every five minutes from this repository's scheduled workflow (.github/workflows/watch.yml, #6582), off every
+// machine; a machine of our own can run the same command each minute, or keep it running with `--every 60`. A watcher
+// on the machine dies with it.
 //
 // One run is three looks 10 s apart (LOOKS, GAP_MS) at each instance's GET /ops/watch (look.mjs, files only, so no
 // look wakes a world). A check is the instance itself (reachable, answering) and each awake world on it (look.mjs's
@@ -25,6 +26,12 @@
 // the `restarting` message, and are said one by one if it never comes. The first run only learns them.
 //
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
+//   node watch.mjs --test --sink <sink>               the one test line through the sink; 1 when not delivered
+//   node watch.mjs --instances <file> --facts [--world-list <url>]                      the look's numbers, markdown
+//   node watch.mjs --instances <file> --report-since <ISO time> [--world-list <url>]    unplanned restarts, markdown
+// `--facts` and `--report-since` look once, send nothing and exit 2 when a look did not answer. Their text may be
+// public: a world is its slug only when the public world list (`--world-list`) has it, else `unlisted-<n>`, and
+// `world-<n>` when the list cannot be read. A run prints counts only: `{"at", "looks", "down", "sent"}`.
 // instances.json: {"instances": [{"name": "<short name>", "url": "https://<host>/ops/watch", "token_env": "<VAR>"}]}
 //   (the token, when the look asks one, is read from that environment variable, never from the file).
 // Sinks: `discord-webhook` (the delivery: a post to a Discord channel's webhook, its URL read from the file
@@ -34,7 +41,7 @@
 // DISCORD_USER_ID from the environment).
 import { isMain } from '../../../../tools/lib/is-main.mjs';
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { STARTS_WINDOW_MS } from './look.mjs';
+import { KEPT_LINES, STARTS_WINDOW_MS } from './look.mjs';
 
 export const LOOKS = 3;
 export const GAP_MS = 10_000;
@@ -227,11 +234,107 @@ export function sink(spec, { env = process.env, fetchImpl = fetch, now = Date.no
   throw new Error(`unknown sink ${spec}`);
 }
 
+// ── The dispatched modes (#6582): their text goes to a public job summary, so a world is named by its slug only when
+// the public world list has it, and never by its id.
+
+export const TEST_LINE = 'Souls watcher: test message from the scheduled workflow';
+
+/** World id -> its public name: the slug when `slugs` (the public world list's) has the row's `name`, else
+ *  `unlisted-<n>`; with no list (`slugs` null), `world-<n>`. n counts from 1 in sorted world id order. */
+export function publicNames(body, slugs) {
+  const out = new Map();
+  let unlisted = 0;
+  [...body.worlds].sort((a, b) => (a.world < b.world ? -1 : a.world > b.world ? 1 : 0)).forEach((w, i) => {
+    if (!slugs) out.set(w.world, `world-${i + 1}`);
+    else out.set(w.world, w.name && slugs.has(w.name) ? w.name : `unlisted-${++unlisted}`);
+  });
+  return out;
+}
+
+/** Each world's unplanned starts since `sinceMs`, counted by how the world ended. `complete` is false when the
+ *  record may have dropped lines from after `sinceMs` (full, and begun after it: the count is then "at least"), when
+ *  the look does not say how much record it read (a look from before #6582), or when there is no record. */
+export function reportSince(body, sinceMs, names) {
+  const rows = body.worlds.map((w) => {
+    const name = names.get(w.world);
+    if (!Array.isArray(w.unplanned)) return { world: name, unplanned: null, reasons: {}, complete: false };
+    const found = w.unplanned.filter((u) => u.started_ms >= sinceMs), reasons = {};
+    for (const u of found) reasons[u.how] = (reasons[u.how] ?? 0) + 1;
+    const read = Number.isFinite(w.record_lines) && Number.isFinite(w.record_from_ms);
+    return { world: name, unplanned: found.length, reasons, complete: read && (w.record_lines < KEPT_LINES || w.record_from_ms < sinceMs) };
+  });
+  return rows.sort((a, b) => (a.world < b.world ? -1 : 1));
+}
+
+/** The look's numbers: the slice's memory against its cap, and one row per world. */
+export function facts(body, names) {
+  const m = body.memory ?? {};
+  return {
+    memory: { anon_bytes: m.anon_bytes ?? null, cap_bytes: m.cap_bytes ?? null, oom_kill: m.oom_kill ?? null },
+    worlds: body.worlds.map((w) => ({ world: names.get(w.world), state: w.state, trouble: w.trouble ?? null, detail: w.detail ?? null,
+      starts_15m: w.starts_15m ?? null, unplanned: Array.isArray(w.unplanned) ? w.unplanned.length : null, oom_kill: w.oom_kill ?? null }))
+      .sort((a, b) => (a.world < b.world ? -1 : 1)),
+  };
+}
+
+const cell = (v) => (v == null ? '-' : String(v).replaceAll('|', '/'));
+const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n');
+
+export function factsMarkdown(inst, f) {
+  const { anon_bytes: anon, cap_bytes: cap, oom_kill } = f.memory;
+  return [`## ${inst}: the look's numbers`, '',
+    table(['slice memory', 'cap', 'of the cap', 'kills'], [[anon == null ? null : `${gb(anon)} GB`, cap == null ? 'none' : `${gb(cap)} GB`, anon != null && cap ? `${Math.round((100 * anon) / cap)} %` : null, oom_kill]]), '',
+    table(['world', 'state', 'trouble', 'starts in 15 min', 'unplanned in record', 'kills'], f.worlds.map((w) => [w.world, w.state, w.trouble && `${w.trouble}: ${w.detail}`, w.starts_15m, w.unplanned, w.oom_kill])), ''].join('\n');
+}
+
+export function sinceMarkdown(inst, since, rows) {
+  const total = rows.reduce((n, r) => n + (r.unplanned ?? 0), 0), all = rows.every((r) => r.complete);
+  return [`## ${inst}: unplanned restarts since ${new Date(since).toISOString()}`, '',
+    `${all ? '' : 'at least '}${total} in all`, '',
+    table(['world', 'unplanned', 'reasons', 'complete'], rows.map((r) => [r.world, r.unplanned, Object.entries(r.reasons).map(([how, n]) => `${how} x${n}`).join(', ') || null, r.complete ? 'yes' : 'at least'])), ''].join('\n');
+}
+
+/** The slugs of the public world list (`/__sim/worlds.json`), or null when it cannot be read. */
+export async function worldList(url, { fetchImpl = fetch } = {}) {
+  if (!url) return null;
+  try {
+    const r = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const list = r.ok ? (await r.json())?.worlds : null;
+    return Array.isArray(list) ? new Set(list.filter((w) => w && !w.unlisted && typeof w.slug === 'string').map((w) => w.slug)) : null;
+  } catch { return null; }
+}
+
+/** `--facts` or `--report-since`: one look at each instance, markdown out; 2 when a look did not answer. */
+async function dispatched(instances, mode, since, listUrl, io = {}) {
+  const slugs = await worldList(listUrl, io), out = [];
+  let code = 0;
+  for (const inst of instances) {
+    const r = await lookAt(inst, io);
+    if (!r.body) { out.push(`## ${inst.name}: no answer (${Object.values(r.checks)[0]})`, ''); code = 2; continue; }
+    const names = publicNames(r.body, slugs);
+    out.push(mode === 'facts' ? factsMarkdown(inst.name, facts(r.body, names)) : sinceMarkdown(inst.name, since, reportSince(r.body, since, names)));
+  }
+  return { text: out.join('\n'), code };
+}
+
 const read = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; } };
 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
   const instances = read(opt('instances')).instances ?? [];
+  if (argv.includes('--test')) {
+    const sent = await sink(opt('sink'))(TEST_LINE);
+    console.log(JSON.stringify({ sent: sent ? 1 : 0 }));
+    process.exit(sent ? 0 : 1);
+  }
+  if (argv.includes('--facts') || argv.includes('--report-since')) {
+    const since = argv.includes('--report-since') ? Date.parse(opt('report-since')) : null;
+    if (since !== null && !Number.isFinite(since)) { console.error('--report-since: not a time (give one like 2026-11-30T12:00:00Z)'); process.exit(2); }
+    if (!instances.length) { console.error('no instances'); process.exit(2); }
+    const r = await dispatched(instances, since === null ? 'facts' : 'since', since, opt('world-list'));
+    console.log(r.text);
+    process.exit(r.code);
+  }
   const statePath = opt('state'), send = sink(opt('sink')), every = Number(opt('every', 0)) * 1000;
   const memoryPct = Number(opt('memory-pct', MEMORY_PCT));
   for (;;) {
@@ -239,7 +342,9 @@ if (isMain(import.meta.url)) {
     const state = await run(instances, read(statePath), send, { memoryPct });
     writeFileSync(`${statePath}.tmp`, JSON.stringify(state));
     renameSync(`${statePath}.tmp`, statePath);
-    console.log(JSON.stringify({ at: state.last.at, down: Object.keys(state.checks), sent: state.last.sent.length }));
+    // Counts only: the log may be public (#6582).
+    const looks = instances.reduce((n, i) => n + (state.last.seen[`instance ${i.name}`] ?? []).filter((v) => v === null).length, 0);
+    console.log(JSON.stringify({ at: state.last.at, looks, down: Object.keys(state.checks).length, sent: state.last.sent.length }));
     if (!every) break;
     await new Promise((r) => setTimeout(r, Math.max(0, every - (Date.now() - started))));
   }
