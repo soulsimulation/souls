@@ -75,12 +75,13 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     await wp.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
     // locally the test person signs in with the page's dev sign-in (its own origin); the site's profile is signed in
     const signIn = wp.locator('button.account-sign-in, button:has-text("Sign in")').first();
-    if (local && await signIn.isVisible({ timeout: 5000 }).catch(() => false)) {
+    // (isVisible does not wait: waitFor does)
+    if (local && await signIn.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
       wp.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
       await signIn.click().catch(() => {}); await sleep(3000);
     }
     const button = wp.locator('[data-new-world]').first();
-    if (!await button.isVisible({ timeout: 10_000 }).catch(() => false)) return skip('W1', 'the home page offers no + New world');
+    if (!await button.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)) return skip('W1', 'the home page offers no + New world');
     // W1 + New world, a name, Create, to the world drawn
     let s = def('W1');
     await button.click().catch(() => {}); click('+ New world');
