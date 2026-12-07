@@ -164,10 +164,17 @@ fn a6859_a_creators_kind_with_floors_gets_its_floor_and_one_without_none() {
     let floor = tree
         .node(tree.handle(floors[0]).expect("the floor"))
         .expect("the floor");
-    assert_eq!(
-        floor.place().expect("its place").position.y,
-        300_000,
-        "at the record's top, 0.3 m"
+    // Its surface rows are `[y, ring]` in the thing's frame, millimetres: one at the record's top, 0.3 m.
+    let surfaces = floor
+        .fields()
+        .get(&sim::ground::scene::F_SURFACES)
+        .expect("the floor's surfaces");
+    let replica::encode::Value::Array(rows) = surfaces else {
+        panic!("surfaces are rows: {surfaces:?}")
+    };
+    assert!(
+        matches!(rows.as_slice(), [replica::encode::Value::Array(r)] if matches!(r.first(), Some(replica::encode::Value::Uint(300)))),
+        "one surface at the record's top, 300 mm: {rows:?}"
     );
     // A place to stand: the floor's scene reads it, as a boot kind's declared floor.
     sim::ground::scene::Scene::of(tree, floors[0]).expect("the floor's scene");
