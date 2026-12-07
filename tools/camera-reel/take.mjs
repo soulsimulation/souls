@@ -9,7 +9,8 @@
 //
 // Written to <dir>: <name>.frames/<n>.jpg, <name>.take.json ({url, viewport, gl, startedAt, faults, frames: [{f, at,
 // y}]}, `at` epoch ms, `y` the frame's mean luma), <name>.camera-log.json (the drains joined, the last drain's tables, `origin_ms` the epoch ms of the log's
-// t = 0), <name>.ticks.json ([{at, tick}]).
+// t = 0), <name>.ticks.json ([{at, tick}]), and for a Broadcast take <name>.rundown.json ({rundown, cost}: the page's
+// `__soulsRundown` and `__soulsBroadcastCost`, #6505).
 //
 // Faults (#5836): the take also keeps the page's errors (`pageerror`) and each lost and restored graphics context
 // (`webglcontextlost`/`restored` on every canvas that gets a WebGL context), and measures each captured frame's mean
@@ -135,6 +136,9 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     await cdp?.send('Page.stopScreencast').catch(() => {});
     await drain();
     const ticks = await page.evaluate(() => window.__reelTicks).catch(() => []);
+    // #6505: a Broadcast take's rundown (one record per framing) and the camera's cost per frame (ms), for score.mjs
+    const rundown = await page.evaluate(() => window.__soulsRundown ? { rundown: window.__soulsRundown, cost: window.__soulsBroadcastCost ?? [] } : null).catch(() => null);
+    if (rundown) writeFileSync(f('.rundown.json'), JSON.stringify(rundown));
     await Promise.all(writes);
     await browser.close().catch(() => {});
     const got = drains.filter(Boolean);
