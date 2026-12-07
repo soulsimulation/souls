@@ -1719,6 +1719,8 @@ fn uses_by_class() {
     // Each class's failed uses, `thing kind:use` -> reason, and how many uses it has.
     let mut failed: BTreeMap<Size, BTreeMap<(Id, String), &'static str>> = BTreeMap::new();
     let mut totals: BTreeMap<Size, (usize, usize)> = BTreeMap::new();
+    // #6636: what keeps a medium body off a point, as `measure` names it.
+    let mut blockers: BTreeMap<(Id, String), String> = BTreeMap::new();
     for size in classes {
         let reached = Reached::of(&tree, ground, size);
         let m = measure(
@@ -1741,6 +1743,11 @@ fn uses_by_class() {
                     let thing = i.split(" by ").next().unwrap();
                     let id = things.iter().copied().find(|t| show(*t) == thing).unwrap();
                     rows.entry((id, point.clone())).or_insert(why);
+                    if let Some((_, by)) = i.split_once(" by ")
+                        && size == Size::Medium
+                    {
+                        blockers.insert((id, point.clone()), by.to_owned());
+                    }
                 }
             }
         }
@@ -1821,7 +1828,10 @@ fn uses_by_class() {
                     up = node(p).and_then(|n| n.parent());
                 }
                 let within = up.map_or(String::new(), |p| format!(" in {}", names[&p].1));
-                medium_showcase.push(format!("{why} {what} {fid} {name} {area}{within}{at}"));
+                let by = blockers
+                    .get(&(id, what.clone()))
+                    .map_or(String::new(), |b| format!(" (by {b})"));
+                medium_showcase.push(format!("{why} {what} {fid} {name} {area}{within}{at}{by}"));
             }
         }
         for ((why, kind), n) in &by_kind {

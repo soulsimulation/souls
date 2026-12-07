@@ -9,7 +9,7 @@
     {"name": "reader", "from": [72.3, 1.6, -3.7], "at": [71.3, 0.9, -5.8], "fov": 55}
   ],
   "ops": [
-    {"op": "move", "node": "eden-library-1/library-desk-chair-west", "room": "reading", "from": [-2.5, 0, -1.4], "from_r": 3.142, "at": [-2.5, 0, -1.0], "r": 3.142},
+    {"op": "move", "node": "eden-library-1/library-desk-chair-west", "room": "reading", "from": [-2.5, 0, -1.4], "from_r": 3.142, "at": [-2.5, 0, -0.85], "r": 3.142},
     {"op": "move", "node": "eden-library-1/library-desk-chair-east", "room": "reading", "from": [2.5, 0, -1.4], "from_r": 3.142, "at": [2.5, 0, -1.0], "r": 3.142},
     {"op": "place", "name": "showcase-library-zoetrope", "kind": "eden:zoetrope", "in": "eden-library-1/Reading", "at": [-1.0, 0, -1.5], "yaw": -1.5708, "title": "Library zoetrope"},
     {"op": "place", "name": "showcase-library-kaleidoscope", "kind": "eden:kaleidoscope", "in": "eden-library-1/Reading", "at": [-1.0, 0, 0], "yaw": -1.5708, "title": "Library kaleidoscope"},
