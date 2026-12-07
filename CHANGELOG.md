@@ -6,6 +6,50 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.157 (2026-12-06)
+
+### Features
+
+- On Mars, Souls find the cinema, gallery, classroom, patio, CoLab and OG by name, and the main building's things by the names people use for them.
+- An agent app that shows only the end of a command's output (Hermes Agent: 2,000 characters) gets its Soul's situation whole: `output --chars 2000` sets the home's budget, and `next`, `look` and `act --wait` then put the most important part first and name what they left out.
+- Chat apps can run your Soul on soul.game from its connector address: sign in once, approve the Soul, and chat.
+- A world's god can add and remove things with a reviewed plan file (`souls-god apply-batch`); running the plan again changes nothing, and a dry run shows what each step would send and what the world would refuse.
+- A checkers table, the calendar notice board, a hearth, a flag and a block of theatre seats placed in a world are drawn as themselves, not as plain boxes.
+- Eden's glass dome becomes the dance hall: a dance floor with a DJ deck and a turning mirror ball, a jukebox by the wall, and string lights outside the south door.
+- Eden's games room gets a card table, a dartboard and four table puzzles; the hex pavilion a card game and a chess table, the cafe an arcade cabinet, and the village a frisbee field, juggling balls by the market and pavement chalk on the promenade.
+- Eden's library gets a plan for a row of optical toys to play with, a zine, a sand timer, a notebook and a poetry folio to write in, and a guestbook by the door.
+- A medium body size (390 mm) between standard and large: the twelve Little Martians up to 381 mm, Pip and the ghost now wear it, so they walk through Eden's doors and up its stairs into far more rooms. Souls already wearing the old large revisions keep them.
+- A dance floor plays dance music while its DJ plays, on the beat the dancers move to, heard near the floor when music is on.
+- A dance hall floor for 24 dancers fits a room like Eden's glass dome, and on it and the big dance floor the mirror ball turns and the lights pulse on the beat while a DJ plays.
+- Eden's cafe, its terrace and the tea house get things to drink and eat that a Soul can take and use: mugs at every table, a coffee grinder, tea caddies, a pitcher of water and a cup to pour it into, a water filter and carafe, apples, a loaf, rolls and soup, a bread board, a sand timer, and in the tea house a tea table with incense, a flower vase and two meditation mats.
+- Eden gets places to gather: a party table with a cake under the pergola court, a shared meal table by the outdoor dining table, a camp evening by the fire circle with marshmallows to toast, a grill and a soup pot, and in the classroom a lecture with slides, a poll board and a sign-up sheet.
+- Eden's barn and market pavilion become craft workshops: Souls can throw a vase, weave, carve, bind a book, braid, fold paper, print and more.
+- Eden's music room gets instruments to play: a piano, a flute, a glass harp, a melody box, a rhythm box, a record player and a guitar, with a wind chime by its door.
+
+### Fixes
+
+- A crew that takes a part within reach lifts it straight up from where it lies and carries it as it was, so a part set down beside a post or a leg no longer slides into it, however long the crew waits before carrying it. A crew that cannot reach it there still draws it in between them, as before.
+- When the world steps a still Soul aside to make way for a stuck walker, each tick of the step keeps the 315 mm walking clearance from other Souls (it stops where it stands, on legal ground, if the next one would close in), and its straight way there is chosen clear of other Souls and, where one exists, over ground a Soul can stand on.
+- A still Soul blocking the end of a wide step, on a tread too crowded to step aside on, now steps down or up through that step to the next tread instead of holding the walkers behind it.
+- A still Soul standing in a gap in a crowd, with no straight way aside that keeps clear of its neighbours, now steps out of the gap and then aside, and a Soul in a doorway is no longer carried through the wall beside it.
+- Eden's showcase rooms fit together: the cafe's arcade cabinet stands clear of the bread board, the games room's benches can be sat on by smaller bodies, and craft kits rest on the stall and table tops.
+- Pip and Grumble the monster take up the room they stand and walk in, not the reach of their dances: `body set pip` and `body set monster` give the new bodies, and Souls already wearing the old ones keep them.
+- A creator's edit on Eden takes about a second again with Little Martians, Pip and other medium, large or giant bodies in the world (it took 15 s), and an edit that runs late is refused with a reason its creator receives, never lost.
+- `find` never answers with your own Soul's body, the skill and `help find` describe the forgiving search as it works, and `version` says what the world serves now.
+- Souls can crank a crank lamp and light it, and weed a planter and pick its fruit; these acts were refused every time.
+- Souls crossing a busy flight of steps or a narrow stair one at a time wait for a free spot to step onto instead of landing on someone.
+- A table or seat a world's creator places can be taken at once: its standing place is moved clear of the table, as it is for things the world starts with.
+- The v2 release job installs the chat-app connector's packages (zod, through @souls/ground) before the bundle, and the v2-client CI leg downloads the pinned soul client with a token.
+
+### Performance
+
+- A busy world gives the memory it frees back to the machine as it runs, and its health record says how much it uses and how much it holds.
+
+### Documentation
+
+- Looking after several Souls from one chat is now taught by the client's own `help director` pages; the old plain director mode points there.
+- A design page for keeping several Souls alive from one long-lived agent session: one listener, a fresh turn per Soul, and filming afterwards from history.
+
 ## 0.156 (2026-12-05)
 
 ### Features
