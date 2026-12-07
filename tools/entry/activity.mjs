@@ -10,7 +10,8 @@
 //
 // For each role the short file writes the link (`most`), the places and their stands, and two forms: `join_<role>`
 // (take a free own slot, or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
-// into the place). A role's `join` and `leave` add needs, steps and effects after the written ones and name their
+// into the place). A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
+// stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
 // entry (state, geometry, extra points, extra forms, looks, text) is carried as written.
 //
@@ -66,11 +67,9 @@ export function shortErrors(s) {
     only(r, ROLE, p, err);
     if (!(isInt(r.most) && r.most > 0)) err(`${p}.most`, 'how many the role takes (its link\'s most), a whole number above zero');
     const pl = r.places;
-    if (!isObj(pl)) err(`${p}.places`, 'an object: {"in": "this", "slots"} or {"in": "here", "posture": "sit", "within_mm"}');
-    else if (pl.in === 'this') {
-      only(pl, ['in', 'slots'], `${p}.places`, err);
-      if (!(isObj(pl.slots) && Object.keys(pl.slots).length)) err(`${p}.places.slots`, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}');
-      else for (const [slot, d] of Object.entries(pl.slots)) {
+    const ownSlots = () => {
+      if (!(isObj(pl.slots) && Object.keys(pl.slots).length)) { err(`${p}.places.slots`, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}'); return; }
+      for (const [slot, d] of Object.entries(pl.slots)) {
         const sp = `${p}.places.slots.${slot}`;
         if (!NAME.test(slot)) err(sp, 'a slot\'s name is lower-case letters, digits and "_"');
         if (!isObj(d)) { err(sp, 'an object: {"at_mm", "stand", "yaw_mdeg"}'); continue; }
@@ -78,10 +77,21 @@ export function shortErrors(s) {
         if (!(Array.isArray(d.at_mm) && d.at_mm.length === 3 && d.at_mm.every(isInt))) err(`${sp}.at_mm`, 'where the slot is, [x, y, z] whole millimetres');
         if (d.stand !== undefined && !(typeof d.stand === 'string' && NAME.test(d.stand))) err(`${sp}.stand`, 'the stand point\'s name, or left out for "by_<slot>"');
       }
+    };
+    if (!isObj(pl)) err(`${p}.places`, 'an object: {"in": "this", "slots"}, {"in": "here", "within_mm", "slots"} or {"in": "here", "posture": "sit", "within_mm"}');
+    else if (pl.in === 'this') {
+      only(pl, ['in', 'slots'], `${p}.places`, err);
+      ownSlots();
+    } else if (pl.in === 'here' && pl.slots !== undefined) {
+      // Standing places on open ground: joined through the activity's offer and accept, so no join or leave form.
+      only(pl, ['in', 'within_mm', 'slots'], `${p}.places`, err);
+      if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member stands, whole millimetres above zero');
+      ownSlots();
+      for (const k of ['join', 'leave', 'howto']) if (r[k] !== undefined) err(`${p}.${k}`, 'a standing place is joined through the activity\'s offer and accept: no join or leave form is written');
     } else if (pl.in === 'here') {
-      only(pl, ['in', 'posture', 'within_mm'], `${p}.places`, err);
-      if (pl.posture !== 'sit') err(`${p}.places.posture`, '"sit": a join is written for a seat near the activity; standing near it is not generated yet');
-    } else err(`${p}.places.in`, '"this" (the activity\'s own slots) or "here" (seats near it)');
+      only(pl, ['in', 'posture', 'within_mm', 'slots'], `${p}.places`, err);
+      if (pl.posture !== 'sit') err(`${p}.places.posture`, '"sit" for a seat near the activity, or give "slots" for standing places near it');
+    } else err(`${p}.places.in`, '"this" (the activity\'s own slots) or "here" (standing places or seats near it)');
     for (const side of ['join', 'leave']) {
       const x = r[side];
       if (x === undefined) continue;
@@ -118,7 +128,8 @@ export function expand(s, {from} = {}) {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
     const role = {};
     for (const k of CARRIED) if (r[k] !== undefined) role[k] = r[k];
-    const seated = r.places.in === 'here';
+    const standing = r.places.in === 'here' && r.places.slots !== undefined;
+    const seated = r.places.in === 'here' && !standing;
     if (seated) role.places = {in: 'here', posture: 'sit', within_mm: r.places.within_mm};
     else {
       for (const [slot, d] of Object.entries(r.places.slots)) {
@@ -126,9 +137,10 @@ export function expand(s, {from} = {}) {
         points[stand] = {role: 'stand', at_mm: d.at_mm, ...(d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg})};
         slots[slot] = {admits: 'body', most: 1, at_mm: d.at_mm, stand};
       }
-      role.places = {in: 'this', slots: Object.keys(r.places.slots)};
+      role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots)};
     }
     entryRoles[name] = role;
+    if (standing) return; // joined through the activity's offer and accept: no join or leave form
     const join = r.join ?? {}, leave = r.leave ?? {};
     const arg = seated ? 'seat' : 'place';
     forms[`join_${name}`] = {
@@ -211,6 +223,7 @@ export function casesOf(entry) {
   const rules = [], effects = [];
   const base = (seated) => ({room: {loose: ['b1', 't1', ...(seated ? ['c1'] : [])]}, t1: {kind: entry.kind}, ...(seated && {c1: {kind: 'eden:chair'}}), b1: body()});
   for (const [name, role] of roles) {
+    if (!entry.forms[`join_${name}`]) continue; // a standing place: no form, so no case
     const seated = role.places.in === 'here', join = `join_${name}`, leave = `leave_${name}`;
     const slot = seated ? 'seat' : role.places.slots[0];
     const holder = seated ? 'c1' : 't1';
@@ -278,7 +291,8 @@ export function write(file, {out, cases = CASES_DIR, activities = ACTIVITIES_DIR
     if (was.from !== entry.from) return {ok: false, errors: [{path: relative(ROOT, at), reason: `an entry not written from ${entry.from} is there; existing entries keep their bytes`}]};
   }
   const {rules, effects} = casesOf(entry);
-  const files = {[at]: entryText(entry), [join(cases, `${local}.json`)]: `${JSON.stringify(rules)}\n`, [join(cases, 'effects', `${local}.json`)]: `${JSON.stringify(effects)}\n`};
+  // An activity of standing places only has no form, so no case file.
+  const files = {[at]: entryText(entry), ...(rules.cases.length && {[join(cases, `${local}.json`)]: `${JSON.stringify(rules)}\n`}), ...(effects.cases.length && {[join(cases, 'effects', `${local}.json`)]: `${JSON.stringify(effects)}\n`})};
   for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(f), {recursive: true}); writeFileSync(f, text); }
   return {ok: true, kind: entry.kind, files: Object.keys(files).map((f) => relative(ROOT, f) || f)};
 }

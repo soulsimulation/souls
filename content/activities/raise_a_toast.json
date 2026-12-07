@@ -1,0 +1,37 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:raise_a_toast",
+  "card": "A toast for two to six Souls: one proposes, all raise their glasses together.",
+  "category": "celebration",
+  "synonyms": ["raise_a_toast", "toast", "cheers"],
+  "geometry": { "bounds_mm": [3000, 100, 3000] },
+  "roles": {
+    "proposer": {
+      "need": "required",
+      "most": 1,
+      "places": { "in": "here", "within_mm": 3000, "slots": { "head": { "at_mm": [0, 0, -1200], "yaw_mdeg": 270000 } } },
+      "move": "raise_glass",
+      "on_beat": true
+    },
+    "guest": {
+      "need": "required",
+      "most": 5,
+      "places": {
+        "in": "here",
+        "within_mm": 3000,
+        "slots": {
+          "g1": { "at_mm": [1039, 0, -600], "yaw_mdeg": 210000 },
+          "g2": { "at_mm": [1039, 0, 600], "yaw_mdeg": 150000 },
+          "g3": { "at_mm": [0, 0, 1200], "yaw_mdeg": 90000 },
+          "g4": { "at_mm": [-1039, 0, 600], "yaw_mdeg": 30000 },
+          "g5": { "at_mm": [-1039, 0, -600], "yaw_mdeg": 330000 }
+        }
+      },
+      "move": "raise_glass",
+      "on_beat": true
+    }
+  },
+  "text": {
+    "rules": "Offer a toast to nearby standing Souls. Invited Souls may accept and walk to their places in the circle through ordinary movement admission. The proposer and each guest raise their glasses on the same beat. Anyone may leave at any time."
+  }
+}
