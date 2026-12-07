@@ -175,7 +175,8 @@ async fn main() {
             }
         }
     }
-    // Opt-in while the inbox acceptance proof is in progress. Data stays private beside this world's gateway.
+    // Words kept for an away Soul: on for every placed world (place-world.sh, `release.sh inbox apply`, #6535).
+    // Data stays private beside this world's gateway (0600 files in a 0700 folder) and never reaches a log.
     if let Some(path) = arg("--inbox-dir") {
         let token_path = PathBuf::from(&tokens_file);
         let profiles = token_path.with_file_name(format!(

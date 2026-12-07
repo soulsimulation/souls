@@ -1021,7 +1021,7 @@ export async function openLauncher(cfg = {}) {
     if (r.status === 503 && d.refused === 'world-starting') return starting;
     if (r.status !== 200 || d.world?.name !== slug) {
       const status = r.status === 401 ? 401 : r.status === 429 ? 429 : r.status === 409 ? 409 : r.status === 503 ? 503 : 400;
-      return [status, { ok: false, code: d.refused ?? `directory.${r.status}`, message: `the new engine did not make the world: ${d.refused ?? r.status}${d.detail ? ` (${d.detail})` : ''}`, ...(d.retry_after ? { retry_after: d.retry_after } : {}) }];
+      return [status, { ok: false, code: d.refused ?? `directory.${r.status}`, message: d.refused === 'world-limit-machine' && typeof d.limit === 'string' ? d.limit : `the new engine did not make the world: ${d.refused ?? r.status}${d.detail ? ` (${d.detail})` : ''}`, ...(d.retry_after ? { retry_after: d.retry_after } : {}) }];
     }
     // placement registers the route; the world is served and listed from the moment the routes file names it
     while (!cutover.routeOnly().includes(slug)) {

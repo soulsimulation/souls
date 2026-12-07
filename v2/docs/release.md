@@ -74,7 +74,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `gateway-upgrade` (never in the same step as a world's deploy: the step lock), after `mailbox apply` gave the
    owner's messages their settings where missing (the mailbox key, made once; `--mailbox-key` in `directory.args`;
    `--mailbox <directory> --mailbox-key` in each `gateway-<world>.env`; a rerun restarts a gateway or the directory
-   that had already moved when its file changed); then the page (`/usr/local/lib/souls/web`);
+   that had already moved when its file changed) and `inbox apply` gave each gateway without it `--inbox-dir <the
+   folder of its --tokens>/inbox` (words kept for an away Soul, #6535; `inbox plan` in the summary); then the page (`/usr/local/lib/souls/web`);
    then the served client (`/usr/local/lib/souls/client`, which a world's address answers from, `v2/client/served/serve.mjs`);
    last the directory (`souls-directory`), then the viewers' origin (`souls-origin`). For each, the release's program
    (`/usr/local/lib/souls/directoryd`, the folder `/usr/local/lib/souls/origin`) and unit file go in beside the old ones

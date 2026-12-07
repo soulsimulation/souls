@@ -219,6 +219,25 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
 
+## The machine is full
+
+Every placed world stays in memory, so the directory asks the machine before it makes a new one (#5491,
+`v2/crates/directoryd/src/worlds/list/fit.rs`). At each new create it reads its own slice's live numbers
+(`memory.stat` `anon`, `memory.max`, `pids.current`, `pids.max`) and refuses the create when
+`anon × 5/4 + (pending + 1) × new_bytes × 5/4 + reserve` is over `memory.max`, or `pids.current + (pending + 1) × 45`
+is over `pids.max`; `pending` is every account's creates still being placed. Site owners are held to it too. A file
+that cannot be read, or a cap of `max`, is not checked. The directory's start log names the numbers it read, or
+`fit: not readable, creates are not checked`.
+
+- **The maker** reads one line on the page: `This machine is full. Try again later.` (`world-limit-machine`, a 429).
+- **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal.
+- **What to do:** archive a world nobody uses, which frees its memory; more room comes from the scaling plan
+  ([scaling](../../../docs/architecture/scaling.md)), not from raising these numbers. The guard stops a crash; it is
+  not the plan for more worlds.
+- **Settings** (the directory's environment): `DIRECTORYD_FIT_NEW_BYTES` (a new world, default 1 GiB),
+  `DIRECTORYD_FIT_RESERVE_BYTES` (kept free, default 2 GiB), `DIRECTORYD_SLICE` (the slice's folder, default
+  `/sys/fs/cgroup/souls.slice`).
+
 ## Never held
 
 There is no start limit (`StartLimitIntervalSec=0`), no breaker and no resting state. Every failure is retried, the

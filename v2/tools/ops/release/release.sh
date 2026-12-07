@@ -62,6 +62,9 @@
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
 #                                  owner's message for a grant no Soul holds through each world's gateway and wants it
 #                                  accepted. move applies before the gateways restart and checks after the directory
+#   inbox plan|apply               words kept for an away Soul (#6535): plan prints each gateway-<world>.env without
+#                                  `--inbox-dir` (the folder of its --tokens, plus inbox), apply adds it at the end;
+#                                  move applies it after the mailbox, before the gateways restart
 #   eden-alias plan|apply          the Eden alias in the world-authority map (#6199): created, unchanged, or a stale one
 #                                  of Eden's replaced; one held by another world is refused. plan changes nothing;
 #                                  move applies it after the mailbox and goes on when it is refused
@@ -513,6 +516,45 @@ mailbox() {
   esac
 }
 
+# Words kept for an away Soul (#6535): a world's gateway keeps the words said to a Soul whose owner's agent is closed
+# (gatewayd --inbox-dir <dir>; 0600 files in a 0700 folder it makes) until that agent reads them. INBOX_CFG <etc>
+# plan|apply: `--inbox-dir <the folder of its --tokens>/inbox` added at the end of each gateway-<world>.env that has no
+# --inbox-dir (place-world.sh writes it last, so a placed world's file then reads as one it places); a file that has
+# one is left as it is. One line per change (`would …` in a plan), then `changed:` and the worlds whose file changed.
+INBOX_CFG='const fs = require("fs"), path = require("path");
+const [etc, mode] = process.argv.slice(1), apply = mode === "apply", changed = [];
+const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/).filter(Boolean), i = w.indexOf(f); return i < 0 ? null : (w[i + 1] ?? ""); };
+const add = (v, more) => { const q = /^(["\x27]).*\1$/.test(v) ? v[0] : ""; const inner = q ? v.slice(1, -1) : v; return q + (inner.trimEnd() + " " + more).trim() + q; };
+const files = fs.existsSync(etc) ? fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort() : [];
+for (const f of files) {
+  const file = path.join(etc, f), world = f.slice(8, -4), text = fs.readFileSync(file, "utf8");
+  const re = /^(\s*(?:export\s+)?GATEWAYD_ARGS=)(.*)$/m, m = text.match(re);
+  if (!m) { console.log(`inbox: ${file} has no GATEWAYD_ARGS line; left as it is`); continue; }
+  if (flag(m[2], "--inbox-dir") !== null) continue;
+  const tokens = flag(m[2], "--tokens");
+  if (!tokens) { console.log(`inbox: ${file} has no --tokens; left as it is`); continue; }
+  const more = `--inbox-dir ${path.join(path.dirname(tokens), "inbox")}`;
+  console.log(`inbox: ${apply ? "" : "would "}add ${more} to ${file}`);
+  if (apply) {
+    const st = fs.statSync(file), tmp = `${file}.inbox.new`;
+    fs.writeFileSync(tmp, text.replace(re, (_, k) => k + add(m[2], more)), { mode: st.mode & 0o777 });
+    if (process.getuid() === 0) fs.chownSync(tmp, st.uid, st.gid);
+    fs.renameSync(tmp, file);
+  }
+  changed.push(world);
+}
+if (!files.length) console.log("inbox: no gateway here");
+else if (!changed.length) console.log("inbox: every gateway already has --inbox-dir");
+console.log(`changed: ${changed.join(" ")}`);'
+
+# inbox plan|apply: INBOX_CFG's plan or change (apply prints `changed:` last).
+inbox() {
+  case ${1:-} in
+    plan | apply) node -e "$INBOX_CFG" "$ETC" "$1" ;;
+    *) die "inbox plan|apply" ;;
+  esac
+}
+
 bodies() {
   case ${1:-} in
     worlds) shift && [ $# -ge 1 ] || die "bodies worlds <page.tar> [<world>...]"; bodies_worlds "$@" ;;
@@ -630,12 +672,21 @@ move() {
   mb=$(mailbox apply) || refuse "release.mailbox-config: $(tail -1 <<< "$mb")"
   grep -v '^changed:' <<< "$mb" || true
   changed=$(sed -n 's/^changed: *//p' <<< "$mb")
+  # Words kept for an away Soul (#6535): --inbox-dir, when missing, read by the same restarts.
+  local ib inboxed
+  ib=$(inbox apply) || refuse "release.inbox-config: $(tail -1 <<< "$ib")"
+  grep -v '^changed:' <<< "$ib" || true
+  inboxed=$(sed -n 's/^changed: *//p' <<< "$ib")
   # The Eden alias (#6199): set or repaired on every move; one held by another world stays and the move goes on.
   eden_alias apply || echo "move: the Eden alias stays as it is (above)"
   if [ -f "$rel/moved/gateway" ]; then
     echo "move: the gateway already moved by this release"
     for w in $changed; do
       case $w in key | directory) ;; *) stopped "$w" || { echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true; } ;; esac
+    done
+    for w in $inboxed; do
+      case " $changed " in *" $w "*) continue ;; esac
+      stopped "$w" || { echo "move: souls-gateway@$w restarts for its kept inbox"; systemctl restart "souls-gateway@$w" || true; }
     done
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"
@@ -1198,11 +1249,11 @@ main() {
   local cmd=${1:-}
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | mailbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | move | bodies | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
     eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|inbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

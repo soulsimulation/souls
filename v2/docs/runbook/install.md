@@ -66,6 +66,21 @@ before the gateways and the directory restart on the release; after them it send
 world's gateway and stops with `release.mailbox-unreachable` unless each is accepted. `release.sh mailbox plan` (the
 release workflow's plan step) shows what it would change and changes nothing.
 
+**Kept words (#6535).** Each world's gateway keeps the words said to a Soul whose owner's agent is away (a whisper,
+speech by name, an invitation) until that agent reads them with `pending`: `--inbox-dir <world>/inbox`, last on the
+line `place-world.sh` writes, so in `/var/lib/souls/worlds/worlds/<world>/inbox/`, one file per Soul, 0600 in a 0700
+folder, the services' user's. Limits (`gatewayd/src/inbox_store.rs`): 64 words and 64 KiB per Soul, 128 MiB for one
+gateway, each word for 24 hours. No word is ever logged or counted in a metric. A world placed before 8 Dec 2026 has
+no `--inbox-dir`; nothing is done by hand: every release's move adds it (`release.sh inbox apply`) before the gateways
+restart, and `release.sh inbox plan` (the release workflow's plan step) names each gateway file that lacks it. To empty
+one world's kept words: stop its gateway, remove the folder's files, start it.
+
+```sh
+sudo systemctl stop "souls-gateway@$w"
+sudo find "/var/lib/souls/worlds/worlds/$w/inbox" -mindepth 1 -delete
+sudo systemctl start "souls-gateway@$w"
+```
+
 **Does it fit beside today's system?** Production: 8 cores, 30.6 GB of memory, about 173 GB of disk free. Today's
 worlds use 6.3 GB, and their unit may use at most 26 GB (O14, `v2/docs/machines.md`). With the new system's 3 GB
 slice that is at most 29 GB of 30.6 GB, 9.3 GB at today's use. Yes.
