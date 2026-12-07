@@ -305,7 +305,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(from, plain);
-        let other = entry_to_kind(r#"{"format": "souls-entry/1", "kind": "x:stand", "frm": 1}"#).unwrap_err();
+        let other = entry_to_kind(r#"{"format": "souls-entry/1", "kind": "x:stand", "frm": 1}"#)
+            .unwrap_err();
         assert_eq!(other, "entry-section-not-read: frm");
     }
 }

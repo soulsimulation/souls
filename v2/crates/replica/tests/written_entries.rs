@@ -57,5 +57,8 @@ fn every_written_entry_is_read_and_from_is_in_no_section() {
         assert!(kinds.refused().is_empty(), "{name}: {:?}", kinds.refused());
         println!("{name}: read, {} bytes of kind", text.len());
     }
-    assert!(written > 0, "no entry under content/kinds is written from a short file");
+    assert!(
+        written > 0,
+        "no entry under content/kinds is written from a short file"
+    );
 }
