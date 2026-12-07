@@ -790,6 +790,21 @@ mod tests {
     }
 
     #[test]
+    fn a_state_field_numbered_like_a_catalog_field_is_reserved() {
+        for n in [109, 110] {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:tag", "owner": "thing",
+                    "state": {{"hue": {{"n": {n}, "type": "int", "default": 0}}}}}}"#
+            );
+            assert_eq!(
+                read(text.as_bytes(), &|_| false).err().map(|e| e.0),
+                Some("kind.field-reserved"),
+                "{n}"
+            );
+        }
+    }
+
+    #[test]
     fn a_value_past_a_kilometre_is_too_large() {
         for row in [
             "[[1000001, 0, 1, 1, 0, 0, 1]]",
