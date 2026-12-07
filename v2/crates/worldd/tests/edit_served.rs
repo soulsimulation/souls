@@ -1616,6 +1616,95 @@ async fn a_placed_thing_reads_its_timed_fields_from_its_place_not_from_time_zero
     assert_eq!(zero.at(bounds, water.set_us), Ok(0), "main's reading");
 }
 
+/// #6780: the same rule for a kind the creator defines (a `souls:kind` node the world holds, in no entry). A creator
+/// defines a fountain whose `level` (field 28) holds 2,000,000 and runs down 10 a second, then places one: the served
+/// log holds its `level` as `[2000000, -10, t]` with `t` the commit's tick, so it reads full at once and 1,940,000 a
+/// hundred minutes later, not empty as if made at world time zero.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creators_kind_reads_its_timed_fields_from_its_place_not_from_time_zero() {
+    use replica::kinds::defined;
+    use replica::timed::{Bounds, Timed};
+    let f = testworld::generate(1, 0).unwrap().text;
+    let d = scratch("timed-defined");
+    let w = seed_entries(&d, &f, 1, (-40, 30), None);
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xc7);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let record = r#"{"format":"souls-entry/1","kind":"garden:fountain","owner":"thing","state":{"level":{"n":28,"type":"timed","unit":"mg","default":{"value":2000000,"per_s":-10,"set_us":0},"min":0,"max":2000000,"audience":{"rule":"everyone"}}},"geometry":{"bounds_mm":[800,900,800]},"text":{"name":"fountain"}}"#;
+    let full = defined::read(record.as_bytes(), &|_| false).unwrap().full;
+    let define = Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    };
+    let place = Op::Place {
+        name: 1,
+        kind: Name::new(&full).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(-30 * M, 0, 30 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, define)).await;
+    assert_eq!(got.kind, 1, "the fountain's definition commits: {got:?}");
+    let before = answers::now();
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, place)).await;
+    let after = answers::now();
+    assert_eq!(got.kind, 1, "the fountain's place commits: {got:?}");
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let placed = t.node(t.handle(got.names[&1]).unwrap()).unwrap();
+    assert_eq!(
+        placed.kind().as_str(),
+        full,
+        "a thing of the creator's kind"
+    );
+    let level = Timed::from_value(placed.fields().get(&28).expect("level is stored"))
+        .expect("three numbers");
+    println!("the placed fountain's level {level:?}");
+    assert_eq!((level.value, level.per_s), (2_000_000, -10));
+    assert!(
+        (before - 1_000_000..=after).contains(&level.set_us),
+        "set at the commit's tick, {} not in {before}..{after}",
+        level.set_us
+    );
+    let bounds = Bounds {
+        min: Some(0),
+        max: Some(2_000_000),
+    };
+    assert_eq!(
+        level.at(bounds, level.set_us),
+        Ok(2_000_000),
+        "full at once"
+    );
+    assert_eq!(
+        level.at(bounds, level.set_us + 6_000_000_000),
+        Ok(1_940_000),
+        "a hundred minutes later"
+    );
+}
+
 /// #6732: a thing placed along a line (`god place <kind> --path …`) sits at the open ground's origin with its line and
 /// outline in the world's frame, and is judged where that shape runs, not by its kind's bounds about the origin. With
 /// the only Soul at the origin, one placed 30 m away commits. One placed along a line through the Soul is refused

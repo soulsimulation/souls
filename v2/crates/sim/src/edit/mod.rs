@@ -37,6 +37,7 @@ use replica::edit::{Checked, Op, Ref, Refused, confirm};
 use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Part, Rest};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope};
+use replica::kinds::defined;
 use replica::kinds::sizes::Size;
 use replica::pose::Frame;
 use replica::time::Micros;
@@ -457,6 +458,24 @@ fn effects(
             _ => None,
         })
         .collect();
+    // A kind the world defines (#6780): its record as the tree holds it, or as this edit defines it (the check made its
+    // fields the canonical record and full name).
+    let held = |full: &str| {
+        defined::defined_named(tree, full).or_else(|| {
+            edit.ops.iter().find_map(|op| match op {
+                Op::Place { kind, fields, .. }
+                    if defined::is_definition(kind.as_str())
+                        && defined::named(fields) == Some(full) =>
+                {
+                    match fields.get(&defined::ENTRY) {
+                        Some(Value::Bytes(b)) => defined::stored(full, b),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+        })
+    };
     let id = |r: Ref| match r {
         Ref::Node(id) => id,
         Ref::New(n) => names[&n],
@@ -671,7 +690,7 @@ fn effects(
                 let p = id(*parent);
                 frames.insert(names[name], (p, spot.slot));
                 let mut made = fields.clone();
-                timed.fill(kind.as_str(), &mut made, at);
+                timed.fill(kind.as_str(), &mut made, at, &held);
                 let change = Change::Create {
                     node: names[name],
                     kind: kind.clone(),
