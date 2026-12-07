@@ -216,7 +216,8 @@ fn a_dancer_dances_until_the_music_stops_it_acts_or_it_leaves_and_again_after_a_
         "dancing again"
     );
     assert!(
-        again.started - on_at <= 1_100_000,
+        // A beat at 120 a minute, and the tick it falls in.
+        again.started - on_at <= 550_000,
         "within a beat: {} µs",
         again.started - on_at
     );
@@ -325,6 +326,22 @@ fn a_dancer_holding_a_thing_is_not_danced_and_hears_no_refusal() {
     assert!(answers[0].1.is_ok(), "joined: {answers:?}");
     assert!(runs.is_empty(), "not danced");
     assert_eq!(other, 0);
+    // Its hands empty (the vessel used up), the world's next try, at most 2 s after its last, starts the dance.
+    let discard = intent_bytes(w1(), 3, "test:discard", Some(vessel()), BTreeMap::new());
+    let at = ran.tick;
+    let (done, t, _) = run_to(&world, at + 60, Some((at + 1, discard)));
+    assert!(matches!(done, Some(Ok(_))), "the vessel is gone: {done:?}");
+    let (runs, _) = part_runs(&store, &[link]);
+    let emptied = at_tick(&store, at + 1);
+    println!("#6482 A6: hands empty from about {emptied}; by tick {t} part runs {runs:?}");
+    let first = runs
+        .first()
+        .expect("the dance starts once its hands are empty");
+    assert!(
+        first.started - emptied <= 2_600_000,
+        "within the 2 s back-off: {} µs",
+        first.started - emptied
+    );
     world.stop();
 }
 

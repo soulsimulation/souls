@@ -297,8 +297,8 @@ pub fn intent_id(link: Id, tick: u64) -> Option<Id> {
 /// What the clock keeps about the parts it started, in memory only: a restart loses it and derives the parts again.
 #[derive(Default)]
 pub struct Kept {
-    /// The act each body's part was started under: its intent and its role link.
-    pub started: BTreeMap<Id, (Id, Id)>,
+    /// The act each body's part was started under: its intent, its role link and when it started.
+    pub started: BTreeMap<Id, (Id, Id, Micros)>,
     /// When a part's start was last refused on each body.
     pub refused: BTreeMap<Id, Micros>,
 }

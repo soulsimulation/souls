@@ -5706,12 +5706,18 @@ impl Clock {
         // A beat of the world's line fell in this tick: derived from the tick's own span, so a restart agrees.
         let beat = |t: Micros| line.beat_of(t).ok();
         let crossed = beat(now.saturating_sub(self.tick_us)) != beat(now);
-        // Ended by the Soul's own act, or done: forgotten. No longer due while still running: stopped.
+        // A run that is no longer the one the part started (done, or ended by the Soul's own act) is forgotten; one
+        // that ended within [`crate::parts::AGAIN`] of its start (its move refused as it began, its entries refused)
+        // waits as a refused start does. One still running whose part is no longer due is stopped.
         let held: BTreeSet<(Id, Id)> = due.iter().map(|d| (d.body, d.link)).collect();
         let forms = &self.forms.forms;
         let mut stop = Vec::new();
-        kept.started.retain(|body, (intent, link)| {
-            if !forms.known(*intent) {
+        let mut short = Vec::new();
+        kept.started.retain(|body, (intent, link, at)| {
+            if forms.run_intent(*body) != Some(*intent) {
+                if now.saturating_sub(*at) < crate::parts::AGAIN {
+                    short.push(*body);
+                }
                 return false;
             }
             if held.contains(&(*body, *link)) {
@@ -5720,6 +5726,8 @@ impl Clock {
             stop.push((*body, *intent));
             false
         });
+        kept.refused
+            .extend(short.into_iter().map(|body| (body, now)));
         kept.refused
             .retain(|_, at| now.saturating_sub(*at) < crate::parts::AGAIN);
         let open = &self.open;
@@ -5779,7 +5787,7 @@ impl Clock {
             let kept = &mut self.role_parts.2;
             match started {
                 Ok(_) => {
-                    kept.started.insert(d.body, (id, d.link));
+                    kept.started.insert(d.body, (id, d.link, now));
                 }
                 Err(_) => {
                     kept.refused.insert(d.body, now);
