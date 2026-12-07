@@ -21,7 +21,8 @@
 //! Any other meaning section (forms, areas, ...) is refused by name, `entry-section-not-read`, rather than
 //! dropped: a kind named without it would be named by less than its meaning. Sections 20 and up (looks, text, card,
 //! howtos, and a building kind's rooms, 24, which a place of it is given in its own edit) sit beside the meaning and
-//! are left out.
+//! are left out, as is `from`, the short file a written entry was expanded from (`tools/entry/activity.mjs`): a comment,
+//! in no section and no hash.
 
 use crate::rules::json::{Value, parse};
 
@@ -34,7 +35,7 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
     let mut out: Vec<(u64, String)> = Vec::new();
     for (key, v) in e.obj().unwrap_or(&[]) {
         let section = match key.as_str() {
-            "format" | "looks" | "text" | "card" | "howtos" | "building" => continue,
+            "from" | "format" | "looks" | "text" | "card" | "howtos" | "building" => continue,
             "kind" => (1, quoted(v)?),
             "owner" => (2, quoted(v)?),
             "state" => (3, numbered_by_n(v, state_field)?),
@@ -292,5 +293,20 @@ mod tests {
         assert_ne!(open, none);
         let bad = kind(r#", "under": "never""#).unwrap_err();
         assert!(bad.starts_with("entry-value: geometry.under"), "{bad}");
+    }
+
+    /// #6760: `from`, the short file an entry was written from, is a comment: read past, and the kind is the same.
+    #[test]
+    fn from_is_a_comment_in_no_section() {
+        let plain = kind("").unwrap();
+        let from = entry_to_kind(
+            r#"{"from": "content/activities/x.json", "format": "souls-entry/1", "kind": "x:stand", "owner": "thing",
+                "geometry": {"bounds_mm": [600, 300, 600]}}"#,
+        )
+        .unwrap();
+        assert_eq!(from, plain);
+        let other = entry_to_kind(r#"{"format": "souls-entry/1", "kind": "x:stand", "frm": 1}"#)
+            .unwrap_err();
+        assert_eq!(other, "entry-section-not-read: frm");
     }
 }
