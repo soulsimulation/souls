@@ -5503,7 +5503,12 @@ impl Clock {
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
         // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
-        let mut floor = self.effects.iter().map(|e| e.envelope.at).max().unwrap_or(Micros::MIN);
+        let mut floor = self
+            .effects
+            .iter()
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(Micros::MIN);
         for e in &mut effects {
             e.envelope.at = e.envelope.at.max(floor);
             floor = e.envelope.at;
