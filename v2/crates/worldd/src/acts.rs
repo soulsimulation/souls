@@ -1244,8 +1244,7 @@ impl Sight<'_> {
     }
 
     /// How far a body standing at `from` on floor `floor` is from thing `target` (C22, #3485): across x and z from
-    /// the body's edge (a standard body's radius from its feet, [`sim::ground::HUMAN_RADIUS`]: a hand reaches from the
-    /// shoulder, not the feet) to the nearer of the thing's point `point` its entry names and its nearest surface, the
+    /// the body's edge (its class's radius from its feet: a hand reaches from the shoulder, not the feet) to the nearer of the thing's point `point` its entry names and its nearest surface, the
     /// box its entry's `geometry.bounds_mm` gives (centred on its place), each turned with the thing and carried onto
     /// that floor ([`View::on_floor`]) or another floor of its building; and in height, how far the point or the box
     /// lies outside the body's reach above and below its feet ([`off_height`]), so a thing on the floor above or
@@ -2108,19 +2107,21 @@ fn up_one(tree: &Tree, n: &replica::tree::NodeRef<'_>, p: Vec3) -> Option<(Id, V
     Some((n.parent()?, at))
 }
 
-/// Whether `body` stands within a form's reach of `node`: within its half size (its entry's bounds) and
-/// [`NEAR_MM`], across x and z, in the zone's frame (`body_at` when the body is not a node of the tree).
+/// Whether `body` stands within a form's reach of `node`: within its half size (its entry's bounds), [`NEAR_MM`] and
+/// `more` (µm, how much further than a standard body it reaches, #6521), across x and z, in the zone's frame
+/// (`body_at` when the body is not a node of the tree).
 pub(crate) fn within_reach(
     tree: &Tree,
     entry: &Json,
     body: Id,
     body_at: Option<Vec3>,
     node: Id,
+    more: i64,
 ) -> bool {
     let (Some(b), Some(n)) = (world_at(tree, body).or(body_at), world_at(tree, node)) else {
         return false;
     };
-    reach_between(entry, b, n, 0)
+    reach_between(entry, b, n, more)
 }
 
 /// Whether a body at `b` is within a form's reach of a thing of entry `entry` at `n` (both in the zone's frame): its
@@ -3205,6 +3206,11 @@ impl Acts {
                 .as_deref()
                 .and_then(|b| b.runner.controller.body(body))
                 .and_then(|b| carried(tree, Some(b.pose.frame.node), b.pose.position));
+            // How much further than a standard body it reaches (#6521), as the run's own hand contact counts it.
+            let more = bodies
+                .as_deref()
+                .and_then(|b| b.runner.controller.build(body))
+                .map_or(0, |b| b.size.reach_more_mm() * 1000);
             if let Some(f) = entry.get("forms").and_then(|f| f.get(form)) {
                 for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
                     if all.contains_key(key)
@@ -3235,7 +3241,7 @@ impl Acts {
                 let named: Result<(), Refusal> =
                     sim::forms::may(tree, &none, &|_| None, body, *node, entry, form).and_then(
                         |()| {
-                            if within_reach(tree, entry, body, body_at, *node) {
+                            if within_reach(tree, entry, body, body_at, *node, more) {
                                 Err(refusal(NONE_SELECTED, key.clone()))
                             } else {
                                 Err(refusal("out-of-reach", key.clone()))
@@ -3336,7 +3342,9 @@ impl Acts {
                         now,
                     )
                     .and_then(|()| {
-                        crate::needs::hand_reach(tree, &entry, form, &all, body, body_at, *node)
+                        crate::needs::hand_reach(
+                            tree, &entry, form, &all, body, body_at, *node, more,
+                        )
                     })
                 {
                     first.get_or_insert(e);

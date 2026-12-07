@@ -182,6 +182,14 @@ struct Reached<'a> {
     cache: &'a BTreeMap<ReachKey, [i64; 2]>,
     order: Option<Id>,
     slot: Option<u64>,
+    /// How much further than a standard body the body reaches, µm (#6521): a seat is reached from its edge.
+    more: i64,
+}
+
+/// How much further than a standard body `body` reaches, µm, by its admitted build's class (#6521).
+fn reach_more(c: &sim::controller::Controller, body: Id) -> i64 {
+    c.build(body)
+        .map_or(0, |b| b.size.reach_more_mm().saturating_mul(1000))
 }
 
 impl Reach for Reached<'_> {
@@ -194,9 +202,10 @@ impl Reach for Reached<'_> {
         point: &Name,
     ) -> Option<i64> {
         let [place, stand] = self.cache.get(&(body, target, self.slot?, self.order?))?;
+        let edge = |d: i64| d.saturating_sub(self.more).max(0);
         match point.as_str() {
-            "souls:slot" => Some(*place),
-            "souls:stand" => Some(*stand),
+            "souls:slot" => Some(edge(*place)),
+            "souls:stand" => Some(edge(*stand)),
             _ => None,
         }
     }
@@ -2274,6 +2283,7 @@ impl Bodies {
                 cache: &self.reached,
                 order: Some(w.id),
                 slot: self.slots.held_place(w.body).map(|p| p.place.slot),
+                more: reach_more(&self.runner.controller, w.body),
             };
             let r = self.slots.rise(
                 &mut self.runner.controller,
@@ -2306,6 +2316,7 @@ impl Bodies {
                 cache: &self.reached,
                 order: Some(id),
                 slot,
+                more: reach_more(&self.runner.controller, body),
             };
             let request = Request {
                 body,
@@ -2387,6 +2398,7 @@ impl Bodies {
                     cache: &self.reached,
                     order: self.live.get(&t.node).map(|(id, _)| *id),
                     slot: self.slots.held_place(t.node).map(|p| p.place.slot),
+                    more: reach_more(&self.runner.controller, t.node),
                 };
                 let fired = self.slots.fire(
                     &mut self.runner.controller,

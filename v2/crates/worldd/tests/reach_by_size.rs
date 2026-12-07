@@ -4,8 +4,10 @@
 //! per act on the world's socket, as the gateway speaks to it, walks to a start 4 to 5 m from its thing, puts on a body
 //! of the class (`life:wear`, a catalogue of one preset per class) and asks for the act.
 //!
-//! The table printed is `class | act | done` or the refusal's name and words. Every act a standard body does, a
-//! medium, a large and a giant body does too, or the refusal is the kind's own slot not admitting it.
+//! An eleventh act, a sit on a seat whose kind has no sit form (a guitar stool), is the world's own bare sit, asked
+//! from beside the seat: a seat is reached from the body's edge there too.
+//!
+//! The table printed is `class | act | done` or the refusal's name and words. Every act is done by every class.
 //!
 //! `cargo test -p worldd --test reach_by_size -- --nocapture` from `v2/` (four worlds at once, each Soul on its own
 //! connection, about a minute: the weights' lift waits 30 s of its entry's).
@@ -43,7 +45,7 @@ struct Thing {
 }
 
 /// The things, two rows across the square: z -14 m and z 14 m.
-const THINGS: [Thing; 13] = [
+const THINGS: [Thing; 14] = [
     Thing {
         id: "table",
         kind: "table",
@@ -129,6 +131,13 @@ const THINGS: [Thing; 13] = [
         more: r#""solids":[[0,-1030,735,20,0,240,960,0,0]]"#,
     },
     Thing {
+        id: "stool",
+        kind: "guitar_stool",
+        at: [26 * M, 0, 14 * M],
+        parent: None,
+        more: r#""solids":[[0,0,150,150,0,0,650,0,0]]"#,
+    },
+    Thing {
         id: "dance",
         kind: "dance_floor",
         at: [14 * M, 0, 17 * M],
@@ -143,58 +152,77 @@ struct Act {
     ask: &'static str,
     acts: &'static [(&'static str, &'static str)],
     start: [i64; 2],
+    /// Whether the start moves out (in z) by most of the class's extra reach: a bare sit is asked where the body
+    /// stands, so it stands as near its seat's stand point as its class's width lets it.
+    beside: bool,
 }
 
-const ACTS: [Act; 10] = [
+const ACTS: [Act; 11] = [
     Act {
         ask: "take a cup from a table",
         acts: &[("eden:take", "cup")],
         start: [-24 * M, -9 * M],
+        beside: false,
     },
     Act {
         ask: "take a weight from the ground",
         acts: &[("eden:lift_weights", "weights")],
         start: [-16 * M, -9 * M],
+        beside: false,
     },
     Act {
         ask: "sit on a bench",
         acts: &[("eden:sit", "bench")],
         start: [-8 * M, -9 * M],
+        beside: false,
     },
     Act {
         ask: "switch a lamp on",
         acts: &[("eden:switch_on", "lamp")],
         start: [0, -9 * M],
+        beside: false,
     },
     Act {
         ask: "open a door",
         acts: &[("eden:open", "door")],
         start: [8 * M, -9 * M],
+        beside: false,
     },
     Act {
         ask: "fill a kettle",
         acts: &[("eden:take", "kettle"), ("eden:fill", "kettle")],
         start: [17 * M, -9 * M],
+        beside: false,
     },
     Act {
         ask: "take a book from a shelf",
         acts: &[("eden:take", "shelf")],
         start: [26 * M, -9 * M],
+        beside: false,
     },
     Act {
         ask: "join a dance floor",
         acts: &[("eden:join_the_dance", "dance")],
         start: [14 * M, 5 * M],
+        beside: false,
     },
     Act {
         ask: "stand at a lectern",
         acts: &[("eden:take_the_lectern", "lectern")],
         start: [-20 * M, 9 * M],
+        beside: false,
     },
     Act {
         ask: "lie on a bed",
         acts: &[("eden:lie", "bed")],
         start: [-8 * M, 9 * M],
+        beside: false,
+    },
+    Act {
+        ask: "sit on a stool with no sit form of its own (the world's bare sit)",
+        acts: &[("eden:sit", "stool")],
+        start: [26 * M, 14_900],
+        beside: true,
     },
 ];
 
@@ -421,8 +449,9 @@ fn act(
         let Value::Map(mut f) = decode(&frame).unwrap().value else {
             panic!("a frame")
         };
+        // A frame that is not an act's answer is read past.
         let Some(Value::Map(a)) = f.remove(&2) else {
-            panic!("an answer")
+            continue;
         };
         match (a.get(&3), a.get(&4)) {
             (Some(Value::Uint(1)), _) => return Ok(()),
@@ -449,7 +478,11 @@ fn one(
     things: &BTreeMap<String, Id>,
 ) -> Result<(), String> {
     let mut s = connect(socket);
-    let [x, z] = a.start;
+    let [x, mut z] = a.start;
+    if a.beside {
+        let more = replica::kinds::sizes::Size::from_name(class).map_or(0, |c| c.reach_more_mm());
+        z += more * 9 / 10;
+    }
     let to = BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
     act(
         &mut s,
@@ -518,6 +551,7 @@ fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
             .collect::<Vec<_>>()
     });
     drop(served);
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
     out
 }
 
@@ -538,16 +572,14 @@ fn ten_acts_by_four_body_classes() {
                 Err(e) => e.clone(),
             };
             println!("REACH {class} | {} | {ending}", a.ask);
-            if rows[0][k].is_ok() && row[k].is_err() && !ending.starts_with("place.not-admitted") {
+            if row[k].is_err() {
                 wrong.push(format!("{class} | {} | {ending}", a.ask));
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "acts a standard body does and a larger one does not:\n{}",
-        wrong.join("\n")
-    );
+    // Every act is done by every class: the standard body's own row first (no slot here admits by size, so no
+    // refusal is "not admitted").
+    assert!(wrong.is_empty(), "acts not done:\n{}", wrong.join("\n"));
 }
 
 /// A4: on a seeded Eden (`EDEN_FACTS`, else `.local/import-eden/eden-2026.facts.json`), a Soul born by the exercise
@@ -585,6 +617,7 @@ fn a_giant_lifts_the_exercise_yards_weights_on_eden() {
         ask: "take a weight from the ground",
         acts: &[("eden:lift_weights", "weights")],
         start: [3 * M, 80 * M],
+        beside: false,
     };
     let ended = one(
         &socket,
@@ -596,5 +629,6 @@ fn a_giant_lifts_the_exercise_yards_weights_on_eden() {
     );
     println!("REACH giant | lift the exercise yard's weights on Eden | {ended:?}");
     drop(served);
+    let _ = std::fs::remove_dir_all(&d);
     ended.expect("a giant lifts the yard's weights");
 }
