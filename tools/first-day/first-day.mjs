@@ -49,7 +49,9 @@ const def = (id) => ({ ...PLAYBOOK.find((s) => s.id === id) });
  *  worlds on the new engine (old-page.mjs --create); it has no Eden, so a local run starts one of each. */
 export function startStack({ repo, template, dir, log, create = false }) {
   mkdirSync(dir, { recursive: true });
-  const p = spawn(process.execPath, [join(repo, 'tools/playtest/arena/new-engine/old-page.mjs'), '--template', template, '--dir', dir, ...(create ? ['--create'] : [])], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // the create stack's one world is made for the test person, as the page's dev sign-in names them (lower case), so
+  // the world they make is theirs to give God mode's line for (#6652)
+  const p = spawn(process.execPath, [join(repo, 'tools/playtest/arena/new-engine/old-page.mjs'), '--template', template, '--dir', dir, ...(create ? ['--create', '--maker', TEST_PERSON.toLowerCase()] : [])], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = '';
   const keep = (d) => { text += d; appendFileSync(join(dir, 'stack.log'), d); };
   p.stdout.on('data', keep); p.stderr.on('data', keep);
@@ -75,7 +77,8 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     await wp.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
     // locally the test person signs in with the page's dev sign-in (its own origin); the site's profile is signed in
     const signIn = wp.locator('button.account-sign-in, button:has-text("Sign in")').first();
-    if (local && await signIn.isVisible({ timeout: 5000 }).catch(() => false)) {
+    // (isVisible does not wait: the button is drawn after the page's first answer)
+    if (local && await signIn.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false)) {
       wp.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
       await signIn.click().catch(() => {}); await sleep(3000);
     }
