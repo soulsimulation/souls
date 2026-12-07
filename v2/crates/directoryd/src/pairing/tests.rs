@@ -2527,7 +2527,7 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
         (200, json!({"approved": true, "soul": grant}))
     );
     let Poll::Token { token, .. } = p.poll(&secret, now() + INTERVAL + 1) else {
-        panic!("the new device holds the creator's seat")
+        panic!("the new device holds the creator grant")
     };
     let moved = format!("{grant} {}", to_hex(&sha256(token.as_bytes())));
     assert!(
