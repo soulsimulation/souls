@@ -243,14 +243,15 @@ export const ROWS_TWO = [
       if (!m.ok) return ground(m);
       // the night: the previous client is stopped, so whatever changes in the Soul's files is the new chat's doing
       await old.client('quit', { cwd: old.folder('chat') }); await pause(b.settleMs ?? 2000);
-      const dir = join(souls(old.home), 'souls', idOf(m) ?? ''), before = byteSnapshot(dir);
+      // the Soul's own files (its memory, its records); `runtime/` is the running process's state, made anew by each one
+      const dir = join(souls(old.home), 'souls', idOf(m) ?? ''), before = Object.fromEntries(Object.entries(byteSnapshot(dir)).filter(([f]) => !f.startsWith('runtime/')));
       const a = b.agent({ home: old.home }), r = await a.give({ name, cwd: a.folder('next-day'), chat: 'new', onAsked: approves(b, name) });
       let v = null;
       const sec = await within(b, 60, async () => { v = await a.client('version', { cwd: a.folder('next-day') }); return jsonOf(v)?.local === b.client.version; });
       const k = keptSince(before, dir), oldCmd = await old.client('look', { cwd: old.folder('chat') }), still = await b.person.souls(name, { want: 2, sec: 5 });
       return { saw: r.text, checks: [
         ck('runs-served-client', sec !== null, sec !== null ? `the home runs ${b.client.version} ${sec} s after the first step (it ran ${jsonOf(oldV)?.version ?? '?'})` : `60 s after the first step the home runs ${jsonOf(v)?.local ?? jsonOf(v)?.version ?? 'unknown'}, the world serves ${b.client.version}`),
-        ck('soul-files-identical', !k.rewritten.length && !k.gone.length && k.files > 0, k.files ? `${k.files} files: ${k.rewritten.length} rewritten${k.rewritten.length ? ` (${k.rewritten.slice(0, 4).join(', ')})` : ''}, ${k.gone.length} gone, ${k.appended.length} only added to` : 'the Soul has no files to keep'),
+        ck('soul-files-identical', !k.rewritten.length && !k.gone.length && k.files > 0, k.files ? `${k.files} files: ${k.rewritten.length} rewritten${k.rewritten.length ? ` (${k.rewritten.slice(0, 4).join(', ')})` : ''}, ${k.gone.length} gone${k.gone.length ? ` (${k.gone.slice(0, 4).join(', ')})` : ''}, ${k.appended.length} only added to` : 'the Soul has no files to keep'),
         ck('old-command-works', oldCmd.code === 0, `\`${oldCmd.command.replace(old.home, '~')}\`: exit ${oldCmd.code}${oldCmd.code ? `, "${oldCmd.text.slice(0, 160)}"` : ''}`),
         ck('one-soul', one(still), `${still.length} Soul(s) named ${name} on the page`)] };
     } },
@@ -278,11 +279,13 @@ export const ROWS_TWO = [
         await pause(b.settleMs ?? 3000);
         const title = `Break battery news ${b.now()}`, posted = await b.news(title);
         const n1 = await a.client('look', { cwd }), n2 = await a.client('look', { cwd });
+        // (whether the client could see it when asked: a note, not the check)
+        const asked = await a.client('news --new', { cwd });
         await b.serve('newer');
         const sec = await l.waitFor(/"kind"\s*:\s*"update"/, S(b, 60));
         return { saw: n1.text, checks: [
           ck('news-posted', posted.ok, posted.detail),
-          ck('news-once', mentions(n1, title) >= 1 && mentions(n2, title) === 0, `the next answer mentions it ${mentions(n1, title)} time(s), the one after ${mentions(n2, title)}`),
+          ck('news-once', mentions(n1, title) >= 1 && mentions(n2, title) === 0, `the next answer mentions it ${mentions(n1, title)} time(s), the one after ${mentions(n2, title)}; \`news --new\` asked then ${mentions(asked, title) ? 'names it' : `does not name it (exit ${asked.code})`}`),
           ck('update-line', sec !== null, sec !== null ? `an update line ${Math.round(sec)} s after the newer client was served` : `no update line in 60 s; the listener printed ${l.text().split('\n').filter(Boolean).length} line(s)${l.alive() ? '' : ' and ended'}`)] };
       } finally { await b.serve('test'); await l.stop(); }
     } },
