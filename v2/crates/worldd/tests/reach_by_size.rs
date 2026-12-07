@@ -7,8 +7,8 @@
 //! The table printed is `class | act | done` or the refusal's name and words. Every act a standard body does, a
 //! medium, a large and a giant body does too, or the refusal is the kind's own slot not admitting it.
 //!
-//! `cargo test -p worldd --test reach_by_size -- --nocapture` from `v2/` (four worlds at once, about two minutes:
-//! the weights' lift waits 30 s of its entry's).
+//! `cargo test -p worldd --test reach_by_size -- --nocapture` from `v2/` (four worlds at once, each Soul on its own
+//! connection, about a minute: the weights' lift waits 30 s of its entry's).
 
 // A real process on the real clock: the waits are real time.
 #![allow(clippy::disallowed_methods)]
@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -278,8 +278,8 @@ impl Drop for Served {
 }
 
 /// A seeded and served world of [`facts`] with one Soul per act, each of whose bodies may put on `class`: the server,
-/// its socket, the Souls' bodies, the world's lineage and its things by id.
-fn world(class: &str, height: i64) -> (Served, UnixStream, Vec<Id>, Scope, BTreeMap<String, Id>) {
+/// its socket's path, the Souls' bodies, the world's lineage and its things by id.
+fn world(class: &str, height: i64) -> (Served, PathBuf, Vec<Id>, Scope, BTreeMap<String, Id>) {
     let d = scratch(&format!("r6521{}", &class[..2]));
     let text = facts();
     let path = d.join("facts.json");
@@ -340,21 +340,26 @@ fn world(class: &str, height: i64) -> (Served, UnixStream, Vec<Id>, Scope, BTree
         line.clear();
     }
     std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
+    let mut things: BTreeMap<String, Id> = THINGS
+        .iter()
+        .map(|t| (t.id.to_owned(), im.nodes[t.id]))
+        .collect();
+    things.insert("ground".to_owned(), im.nodes["ground"]);
+    (served, socket, souls, lineage, things)
+}
+
+/// A connection to the world's socket, as one Soul's gateway.
+fn connect(socket: &Path) -> UnixStream {
     let end = Instant::now() + Duration::from_secs(60);
     let s = loop {
-        match UnixStream::connect(&socket) {
+        match UnixStream::connect(socket) {
             Ok(s) => break s,
             Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => panic!("the socket: {e}"),
         }
     };
     s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
-    let mut things: BTreeMap<String, Id> = THINGS
-        .iter()
-        .map(|t| (t.id.to_owned(), im.nodes[t.id]))
-        .collect();
-    things.insert("ground".to_owned(), im.nodes["ground"]);
-    (served, s, souls, lineage, things)
+    s
 }
 
 fn int(v: i64) -> Value {
@@ -420,81 +425,85 @@ fn act(
     }
 }
 
-/// One class's row of the table: each act's ending, in [`ACTS`]' order.
-fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
-    let (served, mut s, souls, lineage, things) = world(class, height);
-    // Each Soul walks to its start, all first: no Soul stands until it acts (C3).
-    let mut out: Vec<Result<(), String>> = ACTS
-        .iter()
-        .zip(&souls)
-        .map(|(a, &body)| {
-            let [x, z] = a.start;
-            let to =
-                BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
-            act(
-                &mut s,
-                lineage,
-                body,
-                1,
-                "eden:walk",
-                Some(things["ground"]),
-                to,
-            )
-            .map_err(|e| format!("never at its start: {e}"))
-        })
-        .collect();
-    // Then each puts on its body, once every body stands still; a body still settling from its walk is asked again.
-    std::thread::sleep(Duration::from_secs(2));
+/// One Soul's act of `a`: it walks to its start, puts on a body of `class` (a body still settling from its walk is
+/// asked again), and asks for the act.
+fn one(
+    socket: &Path,
+    lineage: Scope,
+    body: Id,
+    class: &str,
+    a: &Act,
+    things: &BTreeMap<String, Id>,
+) -> Result<(), String> {
+    let mut s = connect(socket);
+    let [x, z] = a.start;
+    let to = BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
+    act(
+        &mut s,
+        lineage,
+        body,
+        1,
+        "eden:walk",
+        Some(things["ground"]),
+        to,
+    )
+    .map_err(|e| format!("never at its start: {e}"))?;
     if class != "standard" {
-        for (k, &body) in souls.iter().enumerate() {
-            if out[k].is_err() {
-                continue;
-            }
-            let words = BTreeMap::from([(
-                worldd::words::WORDS,
-                Value::Bytes(class.as_bytes().to_vec()),
-            )]);
-            let mut worn = Err(String::new());
-            for n in 0..5 {
-                worn = act(
-                    &mut s,
-                    lineage,
-                    body,
-                    2 + n,
-                    skills::wear::VERB,
-                    None,
-                    BTreeMap::from([(1, Value::Map(words.clone()))]),
-                );
-                if !worn
-                    .as_ref()
-                    .is_err_and(|e| e.starts_with("body-change-stale"))
-                {
-                    break;
-                }
-                std::thread::sleep(Duration::from_secs(1));
-            }
-            out[k] = worn.map_err(|e| format!("never in its body: {e}"));
-        }
-    }
-    for ((a, &body), ended) in ACTS.iter().zip(&souls).zip(out.iter_mut()) {
-        if ended.is_err() {
-            continue;
-        }
-        for (k, (verb, thing)) in a.acts.iter().enumerate() {
-            *ended = act(
+        let words = BTreeMap::from([(
+            worldd::words::WORDS,
+            Value::Bytes(class.as_bytes().to_vec()),
+        )]);
+        let mut worn = Err(String::new());
+        for n in 0..10 {
+            std::thread::sleep(Duration::from_secs(1));
+            worn = act(
                 &mut s,
                 lineage,
                 body,
-                10 + k as u64,
-                verb,
-                Some(things[*thing]),
-                BTreeMap::new(),
+                2 + n,
+                skills::wear::VERB,
+                None,
+                BTreeMap::from([(1, Value::Map(words.clone()))]),
             );
-            if ended.is_err() {
+            if !worn
+                .as_ref()
+                .is_err_and(|e| e.starts_with("body-change-stale"))
+            {
                 break;
             }
         }
+        worn.map_err(|e| format!("never in its body: {e}"))?;
     }
+    for (k, (verb, thing)) in a.acts.iter().enumerate() {
+        act(
+            &mut s,
+            lineage,
+            body,
+            20 + k as u64,
+            verb,
+            Some(things[*thing]),
+            BTreeMap::new(),
+        )?;
+    }
+    Ok(())
+}
+
+/// One class's row of the table: each act's ending, in [`ACTS`]' order, every Soul at once on its own connection.
+fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
+    let (served, socket, souls, lineage, things) = world(class, height);
+    let out = std::thread::scope(|sc| {
+        let runs: Vec<_> = ACTS
+            .iter()
+            .zip(&souls)
+            .map(|(a, &body)| {
+                let (socket, things) = (&socket, &things);
+                sc.spawn(move || one(socket, lineage, body, class, a, things))
+            })
+            .collect();
+        runs.into_iter()
+            .map(|r| r.join().unwrap())
+            .collect::<Vec<_>>()
+    });
     drop(served);
     out
 }
