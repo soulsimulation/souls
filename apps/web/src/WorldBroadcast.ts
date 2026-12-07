@@ -102,12 +102,60 @@ export function subjectFraction(pose: CameraPose, aspect: number, p: readonly nu
   return Math.abs(head.y - feet.y) / 2;
 }
 
+/** #6505: Broadcast's rundown, `window.__soulsRundown`: one record per framing, the last RUNDOWN_KEEP, always kept (a few
+ *  numbers a shot) for the camera reel's yardstick (tools/camera-reel/score.mjs `scoreRundown`). Times are wall seconds
+ *  (`Date.now() / 1000`); a record closes when the next opens, so records cover the time Broadcast films with no gap.
+ *  `cut`: the record began with a cut. `souls`: the page's ids of the bodies the shot is of, its subject first (empty for
+ *  a town view). `scale` is measured once, SCALE_AFTER s after the record opens (or when it closes, if sooner): `A` a
+ *  town view or a camera AERIAL_ABOVE m or more over the subject, else by the subject's share of the frame height, `W`
+ *  under 25%, `M` 25 to 60%, `C` above. `tier` (#6506) and `mine` (#6508) are left for the tasks that fill them. */
+export type RundownScale = 'A' | 'W' | 'M' | 'C';
+export type RundownRecord = { t0: number; t1: number; cut: boolean; key: string; tier: number | null; why: string; souls: string[]; things: string[];
+  scale: RundownScale | null; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
+/** The framing on screen: which path filmed it (a change of path is a cut), its identity, and what the record keeps. */
+export type Framing = { path: 'planner' | 'view' | 'ride' | 'track' | 'old'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string };
+export const RUNDOWN_KEEP = 400, SCALE_AFTER = 2, AERIAL_ABOVE = 25;
+/** A shot's scale from its pose and its first subject (`subject` null: a town view, or a subject not in the frame data). */
+export function shotScale(pose: CameraPose, aspect: number, subject: { p: readonly number[]; height: number } | null): RundownScale {
+  if (!subject || pose.position[1] - subject.p[1] >= AERIAL_ABOVE) return 'A';
+  const f = subjectFraction(pose, aspect, subject.p, subject.height);
+  return f < .25 ? 'W' : f <= .6 ? 'M' : 'C';
+}
+const at2 = (v: readonly number[]) => v.map(x => Math.round(x * 100) / 100);
+/** Keeps the rundown: a framing whose identity holds (and that the path does not cut) extends the open record; anything
+ *  else closes it and opens the next. Old-path and ride framings cut whenever they change; the planner, the tracker and
+ *  the town views say whether they cut. */
+export class Rundown {
+  constructor(readonly list: RundownRecord[]) {}
+  private open: { path: Framing['path']; id: string; pose: CameraPose; framing: Framing } | null = null;
+  /** The framing of the open record (a held shot extends it). */
+  get current(): Framing | null { return this.open ? { ...this.open.framing, cut: false } : null; }
+  note(f: Framing, pose: CameraPose, now: number, scale: (pose: CameraPose, soul: string | null) => RundownScale) {
+    const r = this.list.at(-1), o = this.open;
+    if (r && o && o.id === f.id && o.path === f.path && !f.cut) {
+      r.t1 = now; r.eye1 = at2(pose.position); r.look1 = at2(pose.target); o.pose = pose;
+      if (r.scale === null && now - r.t0 >= SCALE_AFTER) r.scale = scale(pose, r.souls[0] ?? null);
+      return;
+    }
+    if (r && o) { r.t1 = now; if (r.scale === null) r.scale = scale(o.pose, r.souls[0] ?? null); }
+    const cut = !o || f.cut || o.path !== f.path || f.path === 'ride' || f.path === 'old';
+    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: null, why: f.why, souls: [...f.souls], things: [], scale: null, move: f.move,
+      eye0: at2(pose.position), look0: at2(pose.target), eye1: at2(pose.position), look1: at2(pose.target) });
+    if (this.list.length > RUNDOWN_KEEP) this.list.shift();
+    this.open = { path: f.path, id: f.id, pose, framing: f };
+  }
+}
+const rundownList = () => ((globalThis as unknown as { __soulsRundown?: RundownRecord[] }).__soulsRundown ??= []);
+/** The camera's cost per frame is kept for this many frames; with `?camera-log=1` (the reel) a five-minute take whole. */
+const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-log') === '1' ? 20_000 : 600;
+
 /** A presentation-only camera over the same public take frame the viewer draws.
  * Recorded activities nominate shots; selection/private intention never does.
  * It uses the existing safety/readability director, rather than a second mover. */
 export class WorldBroadcast {
   constructor() {
     broadcastLog('mount', '');
+    this.rundown = new Rundown(rundownList());
     // C21: under the flag the planner films Souls and scenes (its own lazy chunk); until it loads, the old path does
     if (newBroadcast()) {
       const seed = Date.now();
@@ -118,6 +166,10 @@ export class WorldBroadcast {
   /** C21: Broadcast's planner, under the flag once its chunk has loaded; and the Soul it films this frame. */
   private stage: BroadcastStage | null = null;
   private staged: string | null = null;
+  /** #6505: the rundown, and the framing this frame's shot is (set where `direct` returns a shot). */
+  private rundown: Rundown;
+  private framing: Framing | null = null;
+  private readonly costKeep = costKeep();
   /** #5765: the bodies speaking at the last pick (the stage pushes in on a Soul who starts). */
   private speaking: ReadonlySet<string> = new Set();
   private rendered=new WorldRenderedVisibility();
@@ -198,7 +250,7 @@ export class WorldBroadcast {
   sample(frame: Record<string, SampledEntity>, records: Record<string, Entity>, scene: SpatialScene | null,
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
     const started = performance.now();
-    this.staged = null;
+    this.staged = null; this.framing = null;
     const shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots);
     if (!shot || !('planned' in shot)) this.stage?.leave();
     if (this.stage && shot?.pose) {
@@ -209,8 +261,13 @@ export class WorldBroadcast {
       this.wasPlanned = planned; this.shownKey = key;
     }
     this.shown = shot?.pose ?? null;
-    // #2202: the camera's own cost per frame (ms), last 600 frames, for the cost budget (docs/design/auto-camera.md §5).
-    const cost = ((globalThis as unknown as { __soulsBroadcastCost?: number[] }).__soulsBroadcastCost ??= []); cost.push(performance.now() - started); if (cost.length > 600) cost.shift();
+    if (shot?.pose && this.framing) this.rundown.note(this.framing, shot.pose, Date.now() / 1000, (pose, id) => {
+      const e = id ? frame[id] : null;
+      return shotScale(pose, aspect, e ? { p: e.p, height: e.activity === 'sit' ? 1.35 : 1.75 } : null);
+    });
+    // #2202: the camera's own cost per frame (ms), last 600 frames (#6505: 20,000 with ?camera-log=1), for the cost
+    // budget (docs/design/auto-camera.md §5).
+    const cost = ((globalThis as unknown as { __soulsBroadcastCost?: number[] }).__soulsBroadcastCost ??= []); cost.push(performance.now() - started); if (cost.length > this.costKeep) cost.shift();
     // (a planner pose is the planner's own composition: no lift)
     return shot?.pose && !('planned' in shot) ? { ...shot, pose: { ...shot.pose, target: liftHorizon(shot.pose.position, shot.pose.target) } } : shot;
   }
@@ -249,7 +306,9 @@ export class WorldBroadcast {
     const ridden = frame[focus] && records[focus]?.body?.family !== 'floater' ? ridingCarrier(frame[focus].p, this.hints?.().carriers ?? []) : null;
     // (C21 fix round: while the planner films, a Soul getting on a ride is a switch to the old path, a cut: it waits
     // MIN_CUT after the last cut on screen, and the planner films the rider meanwhile)
-    if (ridden && !(this.stage?.filming && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.signature = ''; return { pose: this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots), shot: `${choice.label}:ride-side` }; }
+    if (ridden && !(this.stage?.filming && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.signature = '';
+      this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', souls: [focus], move: 'drift' };
+      return { pose: this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots), shot: `${choice.label}:ride-side` }; }
     this.ride = null;
     if (this.stage) {
       // C21: the planner films the choice (camera/broadcast-page.ts); null falls through to the old path
@@ -267,6 +326,9 @@ export class WorldBroadcast {
         }
         this.lastBeat = b;
         const q = out.pose;
+        this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}`, cut: !!q.cut, key: choice.key, why: b.why,
+          souls: b.kind === 'scene' || b.wide ? [out.lead, ...members.filter(id => id !== out.lead)] : [out.lead],
+          move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
         return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
       }
     }
@@ -280,8 +342,10 @@ export class WorldBroadcast {
       const moving = this.rendered.evaluate(() => this.tracker.pose(choice.key, centre, spread, wallSeconds,
         { clear: p => this.rendered.clear(p, .8), reach: (a, b) => this.rendered.reach(a, b) }));
       // While the first move is planned (a few frames), the shot that was on screen holds; then the move cuts in.
-      if (moving === 'pending' && this.shown) { this.lastTick = tick; this.signature = ''; return { pose: this.shown, shot: `${choice.label}:track-planning` }; }
-      if (moving && moving !== 'pending') { this.lastTick = tick; this.signature = ''; return { pose: moving.pose, shot: `${choice.label}:track-${moving.type}` }; }
+      if (moving === 'pending' && this.shown) { this.lastTick = tick; this.signature = ''; this.framing = this.rundownHeld(); return { pose: this.shown, shot: `${choice.label}:track-planning` }; }
+      if (moving && moving !== 'pending') { this.lastTick = tick; this.signature = '';
+        this.framing = { path: 'track', id: choice.key, cut: moving.cut, key: choice.key, why: choice.label, souls: [focus, ...members.filter(id => id !== focus)], move: moving.type };
+        return { pose: moving.pose, shot: `${choice.label}:track-${moving.type}` }; }
     } else this.tracker.reset();
     // Conversations prefer the two-shot; everything else uses the readable "clear" program.
     this.director.policy = choice.twoShot ? 'restrained' : 'clear';
@@ -335,8 +399,11 @@ export class WorldBroadcast {
       if (!small) this.emptySince = null;
       else if (leaveSpeck(wallSeconds - (this.emptySince ??= wallSeconds), wallSeconds - this.cutAt)) { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.emptySince = null; }
     }
+    this.framing = { path: 'old', id: choice.key, cut: false, key: choice.key, why: choice.label, souls: [focus, ...members.filter(id => id !== focus)], move: 'still' };
     return result ? { ...result, shot: `${choice.label}:${result.shot ?? ''}` } : result;
   }
+  /** #6505: the shot held while a tracking move is planned is the framing already open (no record of its own). */
+  private rundownHeld(): Framing | null { return this.rundown.current; }
   /** The ride shot (see riderPose): a clear side is picked on entry and re-checked once a second against the drawn
    * scenery (hills, trees, buildings near a low basket); a blocked side cuts to the next clear one. */
   private riderShot(c: CarrierPose, rider: readonly number[], wallSeconds: number, step: number, renderRoots: readonly THREE.Object3D[]): CameraPose {
@@ -362,6 +429,7 @@ export class WorldBroadcast {
       clear: p => { ready(); return this.rendered.evaluate(() => this.rendered.clear(p, .8)); },
       sight: (a, b) => { ready(); const length = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); return this.rendered.evaluate(() => this.rendered.reach(a, b)) >= Math.min(length * .6, 25); },
       open: p => { ready(); return this.rendered.evaluate(() => this.rendered.reach(p, [p[0], p[1] + 40, p[2]])) >= 39; } });
+    this.framing = { path: 'view', id: pose.id, cut: pose.cut, key: 'view:' + pose.id.slice(pose.id.indexOf(':') + 1), why: 'view', souls: [], move: pose.id.slice(0, pose.id.indexOf(':')) };
     return { pose: { position: pose.position, target: pose.target, fov: pose.fov }, shot: 'tour:' + pose.id };
   }
 }
