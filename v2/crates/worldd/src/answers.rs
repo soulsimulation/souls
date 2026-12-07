@@ -1443,7 +1443,7 @@ struct Clock {
     /// Progress answers (C20), by act: to whom, its actor and sequence, and the µs it has left. Framed at the tick's
     /// end with the tick's last version and sent after the tick's sync and its answers, so no stream sees a version go
     /// back (W11, #4087); never kept or logged; one whose act ends in the same tick is dropped, as its answer says more.
-    progress: Vec<(Id, Vec<Reply>, Actor, u64, Micros)>,
+    progress: Vec<(Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>)>,
     rows: Vec<Value>,
     effects: Vec<Effect>,
     parts: Vec<Arc<Part>>,
@@ -2063,12 +2063,24 @@ pub const ACT_DEADLINE: &str = "souls:act-deadline";
 /// The answer's field of a progress answer that holds how long the act has left, µs ([`progress`]).
 pub const LEFT: u64 = 5;
 
-/// A progress answer (C20, #3469): `{1: version, 2: {1: actor, 2: sequence, 3: 3, 4: intent id, 5: µs left}}`, T10's
-/// accepted (`replica::intents::Answer::Accepted`) with how long the act has left until its deadline. It is not the
+/// The answer's field of a progress answer that holds how long the act is expected to take, µs, when the world can
+/// say (a walk: its route at its gait, with none of the deadline's margin; #6621). At most [`LEFT`].
+pub const EXPECTED: u64 = 6;
+
+/// A progress answer (C20, #3469): `{1: version, 2: {1: actor, 2: sequence, 3: 3, 4: intent id, 5: µs left, 6: µs
+/// expected}}`, T10's accepted (`replica::intents::Answer::Accepted`) with how long the act has left until its
+/// deadline and, for a walk, how long it is expected to take ([`EXPECTED`]). It is not the
 /// act's answer: that follows, by the deadline, and a repeat is never given this one. Sent, with no block, with the
 /// answers of the tick in which a form's run, a gateway walk's route or a gateway sit's, lie's or rise's move gets its
 /// deadline (W11, #4087).
-pub fn progress(version: &Value, actor: Actor, sequence: u64, intent: Id, left: Micros) -> Vec<u8> {
+pub fn progress(
+    version: &Value,
+    actor: Actor,
+    sequence: u64,
+    intent: Id,
+    left: Micros,
+    expected: Option<Micros>,
+) -> Vec<u8> {
     let mut answer = match (Answer::Accepted {
         actor,
         sequence,
@@ -2080,6 +2092,9 @@ pub fn progress(version: &Value, actor: Actor, sequence: u64, intent: Id, left: 
         _ => BTreeMap::new(),
     };
     answer.insert(LEFT, Value::Uint(u64::try_from(left).unwrap_or(0)));
+    if let Some(e) = expected {
+        answer.insert(EXPECTED, Value::Uint(u64::try_from(e).unwrap_or(0)));
+    }
     encode(&Value::Map(
         [(1, version.clone()), (2, Value::Map(answer))].into(),
     ))
@@ -5044,9 +5059,9 @@ impl Clock {
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
         for (id, walk) in &mut self.walks {
-            let (due, blocked) = walk.step(b, now);
-            if let Some(due) = due {
-                deadlines.push((*id, due));
+            let (planned, blocked) = walk.step(b, now);
+            if let Some(p) = planned {
+                deadlines.push((*id, p.due, Some(p.expected)));
             }
             // The only way is blocked (0.132 A2-3): the still bodies on it are stepped aside once, by the world, and
             // the walk goes on; a walk that stalls again, or that nothing could be stepped aside for, ends blocked.
@@ -5088,8 +5103,8 @@ impl Clock {
                 .collect();
             self.write_own(made, "a still body stepped aside");
         }
-        for (id, due) in deadlines {
-            self.run_started(id, due, now);
+        for (id, due, expected) in deadlines {
+            self.run_started(id, due, expected, now);
         }
         for (id, how) in ended {
             self.settle(id, how, now);
@@ -5549,14 +5564,15 @@ impl Clock {
         let Some(due) = self.forms.forms.due(run) else {
             return;
         };
-        self.run_started(id, due, now);
+        self.run_started(id, due, None, now);
     }
 
     /// C20's deadline entry and single progress answer also serve a planned gateway walk (C29). The progress answer
     /// goes now, with this tick's answers, so an act that starts a walk is answered accepted the tick after its commit
     /// (its place asked as it starts, #4974) rather than at its arrival deadline (W11, #4087), and the act is due at
-    /// its run's own deadline from here on. One whose act ends in this tick is dropped, as its answer says more.
-    fn run_started(&mut self, id: Id, due: Micros, now: Micros) {
+    /// its run's own deadline from here on. One whose act ends in this tick is dropped, as its answer says more. A walk
+    /// also says when it is expected to end (#6621: its route at its gait, [`EXPECTED`]), beside its deadline.
+    fn run_started(&mut self, id: Id, due: Micros, expected: Option<Micros>, now: Micros) {
         let Some(o) = self.open.get(&id) else {
             return;
         };
@@ -5568,6 +5584,7 @@ impl Clock {
             o.actor,
             o.sequence,
             due.saturating_sub(now),
+            expected.map(|e| e.min(due).saturating_sub(now)),
         );
         self.progress.retain(|p| p.0 != id);
         self.progress.push(answer);
@@ -6125,7 +6142,7 @@ impl Clock {
                     if self.bodies.as_ref().is_some_and(|b| b.placing(id)) {
                         let span =
                             sim::forms::span(&[skills::form_runner::Step::Rise], &acts::limits());
-                        self.run_started(id, now.saturating_add(span), now);
+                        self.run_started(id, now.saturating_add(span), None, now);
                     }
                 }
                 Err(r) => {
@@ -6518,8 +6535,8 @@ impl Clock {
         let version = self.version();
         let progress: Vec<_> = std::mem::take(&mut self.progress)
             .into_iter()
-            .map(|(id, to, actor, sequence, left)| {
-                (to, progress(&version, actor, sequence, id, left))
+            .map(|(id, to, actor, sequence, left, expected)| {
+                (to, progress(&version, actor, sequence, id, left, expected))
             })
             .collect();
         if written > 0 || !replies.is_empty() || !progress.is_empty() || !parts.is_empty() {
