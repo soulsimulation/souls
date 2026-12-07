@@ -859,6 +859,7 @@ fn r6370_one_activity_that_cannot_take_its_claims_again_ends_alone_and_the_rest_
         (second, n(PAIR))
     );
     assert!(w.free(b[2]), "the claim taken before the refusal is let go");
+    assert_eq!(w.acts.holder(b[2]), None, "nor is it held by the second");
     for (act, pair) in [(first, [b[0], b[1]]), (third, [b[4], b[5]])] {
         assert!(w.acts.started(act));
         for body in pair {
@@ -917,6 +918,73 @@ fn r6370_one_activity_that_cannot_take_its_claims_again_ends_alone_and_the_rest_
     println!(
         "r6370: 3 started, 1 not restored ({}), ended alone at the first tick; 2 go on",
         unrestored[0].2
+    );
+}
+
+/// #6370: a started activity that cannot take its claims again but has a node under it (a thing riding it) is named
+/// and holds nothing, and is not ended at the first tick: its end would take that node out of the tree with it.
+#[test]
+fn r6370_a_failed_activity_with_a_node_under_it_is_not_ended_with_that_node() {
+    let mut w = world(4, 0x65);
+    let b = w.bodies.clone();
+    let kept = w.pair(0, 1, 0);
+    let failed = w.pair(2, 3, 0);
+    // A book riding the failed pair.
+    for (k, kind) in w.acts.rules.kinds.iter_mut() {
+        if k == PAIR {
+            kind.children.insert("thing".into());
+        }
+    }
+    let book = w.mint.mint().expect("an id");
+    let header = w.acts.header.clone();
+    let create = Effect {
+        envelope: Envelope {
+            sequence: w.tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: failed,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: book,
+                kind: n(BOOK),
+                pose: Pose {
+                    frame: Frame {
+                        node: failed,
+                        slot: None,
+                    },
+                    position: Vec3::new(0, 1_000_000, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.root,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    w.tree
+        .commit(&header, &part(&header, &[create]), &w.acts.rules)
+        .expect("the book");
+
+    let back: Vec<Id> = b.iter().copied().filter(|x| *x != b[3]).collect();
+    let kinds = w.acts.kinds.values().cloned().collect();
+    let unrestored = restart(&mut w, &back, kinds);
+    assert_eq!(unrestored.len(), 1, "{unrestored:?}");
+    assert_eq!(unrestored[0].0, failed);
+    assert!(w.free(b[2]) && w.acts.holder(b[2]).is_none());
+    assert!(!w.acts.finishing(), "not ended at the first tick");
+    assert!(w.acts.started(kept) && !w.free(b[0]) && !w.free(b[1]));
+    assert!(w.tree.handle(book).is_some() && w.tree.handle(failed).is_some());
+    println!(
+        "r6370: a failed activity with a node under it is named, holds nothing, and keeps that node"
     );
 }
 

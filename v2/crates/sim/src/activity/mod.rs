@@ -2391,9 +2391,10 @@ impl Activities {
     /// The activities of `tree` after a restart, read from their nodes and membership links: each started one takes
     /// its members' role claims again through `c`, all or none for that activity. One whose claims cannot all be
     /// taken again holds none and ends alone at the first tick ([`Activities::finish`]), each member leaving by the
-    /// ordinary leave; the others are restored. A node that does not read as an activity, and an activity of a kind
-    /// with no entry, are left in the tree. Each of these is named in [`Activities::take_unrestored`]. A member whose
-    /// link is not in the tree is dropped. No move is restored, since none is stored.
+    /// ordinary leave, unless a node is under it (then it is only named); the others are restored. A node that does
+    /// not read as an activity, and an activity of a kind with no entry, are left in the tree. Each of these is named
+    /// in [`Activities::take_unrestored`]. A member whose link is not in the tree is dropped. No move is restored,
+    /// since none is stored.
     pub fn restore(
         header: Header,
         rules: Rules,
@@ -2455,12 +2456,6 @@ impl Activities {
                     match claimed {
                         Ok(d) => {
                             drivers.insert(m.body, d);
-                            // Fields apart (`kind` borrows the kinds): as [`Activities::hold`].
-                            if talk(&n.kind) {
-                                a.talking.insert(m.body, *id);
-                            } else {
-                                a.holding.insert(m.body, *id);
-                            }
                         }
                         Err(r) => {
                             failed = Some(r);
@@ -2468,15 +2463,31 @@ impl Activities {
                         }
                     }
                 }
-                // A member that cannot hold its role is not in the activity: it ends alone, holding nothing.
                 if let Some(r) = failed {
+                    // A member that cannot hold its role is not in the activity: it holds nothing and ends alone at
+                    // the first tick. Not one with a node under it (a thing riding it): its end would take that
+                    // node out with it, so it is only named and holds nothing, its members free to leave it.
                     for (b, d) in std::mem::take(&mut drivers) {
                         let _ = c.release(b, d);
                     }
-                    a.talking.retain(|_, x| x != id);
-                    a.holding.retain(|_, x| x != id);
-                    a.ending.insert(*id);
+                    let under_it = tree
+                        .handle(*id)
+                        .and_then(|h| tree.children(h))
+                        .is_some_and(|k| !k.is_empty());
+                    if under_it {
+                        a.ending.remove(id);
+                    } else {
+                        a.ending.insert(*id);
+                    }
                     a.unrestored.push((*id, n.kind.clone(), r));
+                } else {
+                    // Fields apart (`kind` borrows the kinds): as [`Activities::hold`].
+                    let held = if talk(&n.kind) {
+                        &mut a.talking
+                    } else {
+                        &mut a.holding
+                    };
+                    held.extend(drivers.keys().map(|b| (*b, *id)));
                 }
             }
             a.live.insert(
@@ -2496,7 +2507,8 @@ impl Activities {
     }
 
     /// What the restart did not bring back whole, read once: each activity node, its kind and why. A started
-    /// activity named here ends at the first tick; any other is left in the tree.
+    /// activity named here holds nothing, and ends at the first tick unless a node is under it; any other is left in
+    /// the tree.
     pub fn take_unrestored(&mut self) -> Vec<(Id, Name, Refusal)> {
         std::mem::take(&mut self.unrestored)
     }
