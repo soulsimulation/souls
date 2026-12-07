@@ -114,3 +114,25 @@ test('A4: --check fails when a written entry differs from its short file, or its
   mkdirSync(other);
   assert.match(check({activities: other, kinds})[0].differences[0], /is gone/);
 });
+
+test('#6760: standing places on open ground expand to their hand-written entries, with no form and no case', () => {
+  const rows = check().filter((r) => ['group_jumping_jacks', 'nod_to_each_other'].some((n) => r.file === `content/activities/${n}.json`));
+  assert.equal(rows.length, 2);
+  for (const r of rows) assert.deepEqual(r.differences, [], r.file);
+  const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'group_jumping_jacks.json'), 'utf8'));
+  const e = expand(s);
+  assert.deepEqual(e.forms, {});
+  assert.deepEqual(e.roles.participant.places, {in: 'here', slots: ['s1', 's2', 's3', 's4', 's5', 's6', 's7'], within_mm: 3000});
+  assert.deepEqual(e.slots.s4, {admits: 'body', most: 1, at_mm: [-2400, 0, -1200], stand: 'by_s4'});
+  assert.deepEqual(validateEntry(e), []);
+  const {rules, effects} = casesOf(e);
+  assert.equal(rules.cases.length + effects.cases.length, 0);
+  // A standing place takes no join, leave or how-to, and needs its distance.
+  s.roles.starter.join = {};
+  s.roles.starter.howto = {lead: 'Lead.'};
+  delete s.roles.participant.places.within_mm;
+  const errors = shortErrors(s);
+  assert.ok(errors.some((x) => x.path === 'roles.starter.join'), JSON.stringify(errors));
+  assert.ok(errors.some((x) => x.path === 'roles.starter.howto'));
+  assert.ok(errors.some((x) => x.path === 'roles.participant.places.within_mm'));
+});
