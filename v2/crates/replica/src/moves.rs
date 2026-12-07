@@ -97,6 +97,10 @@ pub struct Move {
     /// the slot, which neither its claims nor its blocks take (`sim::forms`): a seated stretch or slump. Written
     /// `{10: 1}`, and only when set, so a move without it keeps its hash.
     pub seated: bool,
+    /// Done on the ground (#5729: push-ups, yoga): a body a slot holds standing is refused it `move-needs-ground`
+    /// (`sim::forms`), since the slot keeps it on its feet. Written `{11: 1}`, and only when set, so a move without it
+    /// keeps its hash.
+    pub ground: bool,
 }
 
 fn class(v: &Value) -> R<Class> {
@@ -236,6 +240,11 @@ impl Move {
             Some(Value::Uint(1)) => true,
             Some(_) => return refuse("not-a-move", "a move made in a slot is {10: 1}"),
         };
+        let ground = match m.get(&11) {
+            None => false,
+            Some(Value::Uint(1)) => true,
+            Some(_) => return refuse("not-a-move", "a move done on the ground is {11: 1}"),
+        };
         Ok(Move {
             name,
             revision,
@@ -247,6 +256,7 @@ impl Move {
             reach,
             contact,
             seated,
+            ground,
         })
     }
 
@@ -305,6 +315,9 @@ impl Move {
         ]);
         if self.seated {
             m.insert(10, Value::Uint(1));
+        }
+        if self.ground {
+            m.insert(11, Value::Uint(1));
         }
         Value::Map(m)
     }
@@ -391,6 +404,7 @@ impl Move {
             reach: whole(e.get("reach_mm"), "reach_mm")?.saturating_mul(1000),
             contact: entry_name("souls:contact")?,
             seated: matches!(e.get("seated"), Some(J::Bool(true))),
+            ground: matches!(e.get("ground"), Some(J::Bool(true))),
         };
         Move::from_value(&mv.to_value())
     }
@@ -696,6 +710,50 @@ mod tests {
             });
             let bytes = encode(&r.to_value()).expect("encodes");
             assert_eq!(decode(&bytes).expect("decodes").value, r.to_value());
+        }
+    }
+
+    /// #5729: a move without `ground` keeps its record, so its hash: each fixture's bytes, written before the field,
+    /// read and written again unchanged. A ground move writes `{11: 1}` and only that: a new revision, read back the
+    /// same; any other value there is refused `not-a-move`.
+    #[test]
+    fn a_move_without_ground_keeps_its_record_and_a_ground_move_is_a_new_revision() {
+        let mut files: Vec<_> = std::fs::read_dir(DIR)
+            .expect("the fixtures")
+            .map(|e| e.expect("an entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "diag"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty());
+        for f in &files {
+            let before =
+                fixture_bytes(&std::fs::read_to_string(f).expect("a file")).expect("bytes");
+            let mv = Move::from_value(&decode(&before).expect("decodes").value).expect("a move");
+            assert!(!mv.ground, "{}", f.display());
+            assert_eq!(
+                encode(&mv.to_value()).expect("encodes"),
+                before,
+                "{}",
+                f.display()
+            );
+            let ground = Move {
+                ground: true,
+                ..mv.clone()
+            };
+            let Value::Map(mut m) = ground.to_value() else {
+                panic!("a map");
+            };
+            assert_eq!(m.remove(&11), Some(Value::Uint(1)));
+            assert_eq!(
+                Value::Map(m.clone()),
+                mv.to_value(),
+                "only {{11: 1}} is added"
+            );
+            assert_ne!(ground.hash(), mv.hash());
+            assert_eq!(Move::from_value(&ground.to_value()).as_ref(), Ok(&ground));
+            m.insert(11, Value::Uint(2));
+            let r = Move::from_value(&Value::Map(m)).expect_err("refused");
+            assert_eq!(r.name, "not-a-move");
         }
     }
 

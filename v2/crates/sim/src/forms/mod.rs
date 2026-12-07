@@ -2444,9 +2444,23 @@ impl Forms {
                     .controller
                     .body(body)
                     .is_some_and(|b| b.pose.support == replica::pose::Support::Slot);
-                if held.is_some_and(|stance| {
-                    found.seated || (in_slot && stance == Some(crate::controller::Stance::Stand))
-                }) {
+                // A move done on the ground (`Move::ground`: push-ups, yoga) is refused a body the slot holds standing
+                // (#5729): the slot keeps it on its feet, so it would lie down where it is held standing.
+                let standing = in_slot && held == Some(Some(crate::controller::Stance::Stand));
+                if found.ground && standing {
+                    let thing = w.places.as_ref().and_then(|p| p.slots.held_by(body));
+                    let r = Refusal {
+                        name: "move-needs-ground",
+                        detail: format!(
+                            "{} is done on the ground; {} is held standing in a slot of {}",
+                            found.name.as_str(),
+                            show(body),
+                            thing.map_or_else(|| "a thing".to_owned(), show),
+                        ),
+                    };
+                    return self.refused(w, run, r, now);
+                }
+                if standing || (found.seated && held.is_some()) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(

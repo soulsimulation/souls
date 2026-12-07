@@ -325,7 +325,10 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   (`seated` in `content/moves`: a stretch, a slump) by a body in a slot leaves the legs to the slot: it neither claims
   nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). A body the slot holds standing
   (handed in on its feet, `Stance::Stand`, once it is in the slot) makes any move so (a move changes no place and no support): its legs stay the slot's, so it
-  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A form
+  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A move
+  done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) is refused it
+  `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. On open ground
+  or a floor, not in a slot, it makes them as any move. A form
   whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
   is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
   slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot
