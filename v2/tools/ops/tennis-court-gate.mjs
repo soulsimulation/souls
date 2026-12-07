@@ -6,12 +6,16 @@
 // map): 12, the solids (two net posts and six fence runs), and 2 and 3, the def's ref and its hash, so the page draws
 // the gap. It touches only a court whose fields 2, 3 and 12 are exactly @1's (tennis-court-gate.fixture.json: the same
 // export of the template before #5689); a court that is neither @1 nor @2 is left alone and named. A second run finds
-// none at @1 and sends nothing. `god undo` takes it back.
+// none at @1 and sends nothing.
 //
-//   SOULS_HOME=<the creator's home> node v2/tools/ops/tennis-court-gate.mjs --client <soul.mjs> [--creator <c_id>] [--dry-run]
+// On a live world (Eden on soul.game), from the folder of the client paired as its creator, dry first:
 //
-// `--client` is the person's one client (`~/souls/soul.mjs`), paired in SOULS_HOME as the world's creator (`god pair
-// <world url> --creator <grant>`); `--creator` is passed on when the home holds more than one. Prints one JSON line:
+//   cd ~/souls && node <checkout>/v2/tools/ops/tennis-court-gate.mjs --client soul.mjs [--creator <c_id>] [--dry-run]
+//
+// `node soul.mjs god undo` takes it back; while a Soul stands inside a court the undo is refused `edit.would-cut-off`
+// (it would shut the Soul in): walk it out first. `--client` is the person's one client (`~/souls/soul.mjs`), paired
+// as the world's creator (`god pair <world url> --creator <grant>`) in its home (its folder, or SOULS_HOME);
+// `--creator` is passed on when the home holds more than one. Prints one JSON line:
 // {ok, dryRun, courts, other, missing, edits}: `courts` set (or, dry, to set), `other` courts at neither revision,
 // `missing` names the world has no thing for, `edits` the batches sent (one per court when one batch would pass 4,096
 // bytes). A `set` on a court a Soul is using is refused `edit.in-use`: the answer says so; nothing is forced. Exits 1 on
