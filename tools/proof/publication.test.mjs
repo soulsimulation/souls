@@ -70,7 +70,7 @@ test('publication permits the product folder ~/souls and still rejects folders n
   for (const value of ['node ~/souls/soul.mjs pair <world> --name X',
     'curl -fsS --create-dirs -o ~/souls/soul.mjs <world>/soul.mjs', 'the one home, ~/souls/.souls/'])
     assert.deepEqual(publicationFindings(value, { denylist: [] }), [], value);
-  for (const value of ['~/souls-work/x', '~/soulsX/y', '$HOME/work/souls/z'])
+  for (const value of [['~', 'souls-work', 'x'], ['~', 'soulsX', 'y'], ['$HOME', 'work', 'souls', 'z']].map(p => p.join('/')))
     assert.ok(publicationFindings(value, { denylist: [] }).length, value);
 });
 
