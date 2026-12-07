@@ -977,7 +977,7 @@ mod makes {
         ),
         (
             "loaf",
-            "{1: \"test:loaf-piece\", 2: \"thing\", 7: {1: [120, 140, 80]}}",
+            "{1: \"test:loaf_piece\", 2: \"thing\", 7: {1: [120, 140, 80]}}",
         ),
         (
             "stool",
