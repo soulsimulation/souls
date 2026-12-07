@@ -606,14 +606,16 @@ pub fn bounds_clear(
         }
         // A path or area thing on the open ground (#6732) is judged by its line or outline, in the world's frame, as
         // the scene reads it: its node stands at the frame's origin, so bounds about that origin would refuse it for a
-        // Soul standing there, however far away it runs. A Soul on the open ground over its shape is refused.
+        // Soul standing there, however far away it runs. A Soul whose feet are over its shape, from the open ground
+        // up to its kind's height, is refused: standing, seated or lying (a hedge drawn through a bench a Soul sits
+        // on), not one on a floor above it.
         let shape = tree
             .node(th)
             .filter(|n| n.parent() == ground)
             .and_then(|n| Shape::of(n.fields()));
         if let Some(shape) = shape {
             for (who, at) in &feet {
-                if Some(who.pose.frame.node) == ground && shape.holds([at.x, at.z]) {
+                if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
                     let u = Unsafe {
                         name: replica::edit::BURIES,
                         soul: who.soul,

@@ -1527,9 +1527,10 @@ async fn a_placed_bench_on_a_standing_soul_is_refused_and_beside_it_commits() {
 }
 
 /// #6732: a thing placed along a line (`god place <kind> --path …`) sits at the open ground's origin with its line and
-/// outline in the world's frame, and is judged where that shape runs, not by its kind's bounds about the origin. Placed
-/// 30 m from the only Soul, which stands at the origin, it commits; placed along a line through the Soul, it is
-/// refused `edit.would-bury`.
+/// outline in the world's frame, and is judged where that shape runs, not by its kind's bounds about the origin. With
+/// the only Soul at the origin, one placed 30 m away commits. One placed along a line through the Soul is refused
+/// `edit.would-bury`: a line alone, at its width, where the Soul stands 20 m from the origin; and a line and its
+/// outline through a bench the Soul sits on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thing_placed_along_a_line_is_judged_where_the_line_runs() {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
@@ -1567,9 +1568,6 @@ async fn a_thing_placed_along_a_line_is_judged_where_the_line_runs() {
     souls
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
-    walk(&mut souls, &w, w.souls[0], 1, 0, 0);
-    let got = socket_end(&mut souls);
-    assert_eq!(got.kind, 1, "the Soul walks to the origin: {got:?}");
     let (_, rules) = served_copy(&w);
     let kind = rules
         .kinds
@@ -1577,54 +1575,121 @@ async fn a_thing_placed_along_a_line_is_judged_where_the_line_runs() {
         .find(|k| replica::world_model::plain(k) == "eden:bench")
         .expect("the world pins the kind")
         .clone();
-    // Along z = `z` m from x = `x0` m to `x1` m, 1 m wide, as the creator client sends `--path … --width 1` (mm).
-    let along = |x0: i64, x1: i64, z: i64| {
-        let pts = |p: &[[i64; 2]]| {
-            Value::Array(
-                p.iter()
-                    .map(|q| Value::Array(q.iter().map(|&v| int(v)).collect()))
-                    .collect(),
-            )
-        };
-        let (x0, x1, z) = (x0 * 1000, x1 * 1000, z * 1000);
-        Op::Place {
-            name: 1,
-            kind: Name::new(&kind).unwrap(),
-            parent: Ref::Node(w.ground),
-            at: Spot {
-                slot: None,
-                position: Vec3::new(0, 0, 0),
-                orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: w.ground,
-                    height: 0,
-                },
+    let pts = |p: &[[i64; 2]]| {
+        Value::Array(
+            p.iter()
+                .map(|q| Value::Array(q.iter().map(|&v| int(v)).collect()))
+                .collect(),
+        )
+    };
+    let place = |at: Vec3, fields: BTreeMap<u64, Value>| Op::Place {
+        name: 1,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: at,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
             },
-            audience: Audience::Everyone,
-            fields: BTreeMap::from([
-                (import_eden::F_LINE, pts(&[[x0, z], [x1, z]])),
-                (import_eden::F_LINE_WIDTH, int(1_000)),
-                (
-                    import_eden::F_OUTLINE,
-                    pts(&[[x0, z - 500], [x1, z - 500], [x1, z + 500], [x0, z + 500]]),
-                ),
-            ]),
+        },
+        audience: Audience::Everyone,
+        fields,
+    };
+    // Along z = `z` m from x = `x0` m to `x1` m, 1 m wide, as the creator client sends `--path … --width 1` (mm): its
+    // line, and its outline when `outline`.
+    let along = |x0: i64, x1: i64, z: i64, outline: bool| {
+        let (x0, x1, z) = (x0 * 1000, x1 * 1000, z * 1000);
+        let mut fields = BTreeMap::from([
+            (import_eden::F_LINE, pts(&[[x0, z], [x1, z]])),
+            (import_eden::F_LINE_WIDTH, int(1_000)),
+        ]);
+        if outline {
+            fields.insert(
+                import_eden::F_OUTLINE,
+                pts(&[[x0, z - 500], [x1, z - 500], [x1, z + 500], [x0, z + 500]]),
+            );
         }
+        place(Vec3::new(0, 0, 0), fields)
+    };
+    let act = |s: &mut UnixStream, sequence: u64, verb: &str, target: Option<Id>| {
+        let i = Intent {
+            actor: Actor::Soul(w.souls[0]),
+            verb: Name::new(verb).unwrap(),
+            target: target.map(Target::Node),
+            parameters: BTreeMap::new(),
+            sequence,
+            basis: basis(w.root.scope(), 0),
+            expiry: answers::now() + 120_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let bytes = encode(&i.to_value()).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        socket_end(s)
     };
     let (url, tokens) = gateway(&socket, &[creator]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
-    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, along(-3, 3, 0))).await;
-    println!("placed along a line through the Soul: {got:?}");
-    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    // The Soul at the origin, where the shaped thing's node stands: a line 30 m away commits.
+    walk(&mut souls, &w, w.souls[0], 1, 0, 0);
+    let got = socket_end(&mut souls);
+    assert_eq!(got.kind, 1, "the Soul walks to the origin: {got:?}");
     let (got, _) = send(
         &mut ws,
-        edit_intent(&w, creator, 2, got.version, along(-25, -20, 30)),
+        edit_intent(&w, creator, 1, 0, along(-25, -20, 30, true)),
     )
     .await;
     assert_eq!(
         got.kind, 1,
         "placed along a line 30 m from the Soul: {got:?}"
     );
+    // The Soul at (20, 0) m: a line alone through it, at its width, is refused.
+    walk(&mut souls, &w, w.souls[0], 2, 20 * M, 0);
+    let got_walk = socket_end(&mut souls);
+    assert_eq!(got_walk.kind, 1, "the Soul walks to (20, 0): {got_walk:?}");
+    let (got, _) = send(
+        &mut ws,
+        edit_intent(&w, creator, 2, got.version, along(15, 25, 0, false)),
+    )
+    .await;
+    println!("placed along a line alone through the Soul: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    // The Soul seated on a bench at (20, 6) m: a line and its outline through the bench are refused.
+    let (got, _) = send(
+        &mut ws,
+        edit_intent(
+            &w,
+            creator,
+            3,
+            got.version,
+            place(Vec3::new(20 * M, 0, 6 * M), BTreeMap::new()),
+        ),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "a bench beside the Soul commits: {got:?}");
+    let bench = got.names[&1];
+    walk(&mut souls, &w, w.souls[0], 3, 20 * M, 7_500_000);
+    let got_walk = socket_end(&mut souls);
+    assert_eq!(
+        got_walk.kind, 1,
+        "the Soul walks to the bench: {got_walk:?}"
+    );
+    let sat = act(&mut souls, 4, "eden:sit", Some(bench));
+    assert_eq!(sat.kind, 1, "the Soul sits on the bench: {sat:?}");
+    let (got, _) = send(
+        &mut ws,
+        edit_intent(&w, creator, 4, got.version, along(15, 25, 6, true)),
+    )
+    .await;
+    println!("placed along a line through the seated Soul's bench: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
 }
 
 /// A thing on the open ground at the origin whose solids are `boxes`, each `[cx, cz, hx, hz]` mm (its middle and half
