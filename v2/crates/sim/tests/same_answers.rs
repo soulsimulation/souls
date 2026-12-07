@@ -27,8 +27,11 @@ use std::fmt::Write;
 /// the old tie-break the hash is 6a62e0d1... again. Re-pinned by #6145: a route aims at each square's edge where the
 /// measured line meets it, not at its middle, except where the walker's straight stretch would run into something.
 /// Of 1,237 answers, 35 of the 47 routes differ, each only in its first line and waypoints (none with those left out);
-/// no walk, spot, passage or place to stand changed. Before: d70a15d3...
-const BEFORE: &str = "a0d8b317d03b2ea915eede46aeb64fd6b310635b771b9e573a95b8ee4c546d1c";
+/// no walk, spot, passage or place to stand changed. Before: d70a15d3... Re-pinned by #6183: where the straight
+/// stretch from the first aim to the second would leave its piece, only the second aim moves, and an aim beside a
+/// portal's end where something stands keeps 1 m off it rather than going to the middle. Of 1,237 answers, 6 routes
+/// differ, each only in its first line and waypoints (none with those left out). Before: a0d8b317...
+const BEFORE: &str = "ac8927c2aa607aa75812810d808838de273a2684a4ee163b0d285332115162b3";
 
 #[test]
 fn s7_the_planner_answers_the_same_questions_the_same_way() {
