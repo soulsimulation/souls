@@ -316,9 +316,9 @@ fn c6775_one_that_stands_still_holds_the_giver_give_ticks_and_once() {
     assert!(!named, "the mark is off at the end");
 }
 
-/// Two walkers head-on along the strip's middle, where neither passes the other at all: the walk itself sets the mark.
-/// The higher id names the lower, the lower never names the higher, and the higher stands for it `GIVE` ticks, once;
-/// the two are never nearer than the walk's whole room.
+/// Two walkers head-on along the strip's middle, where neither passes the other at all, and a body at rest behind the
+/// lower id shuts its step back: the walk itself sets the mark. The higher id names the lower, the lower never names
+/// the higher, and the higher stands for it `GIVE` ticks, once; the two are never nearer than the walk's whole room.
 #[test]
 fn c6775_two_walkers_head_on_the_higher_id_names_the_lower_once() {
     let (a, b) = (id(1), id(2));
@@ -326,19 +326,24 @@ fn c6775_two_walkers_head_on_the_higher_id_names_the_lower_once() {
         (a, Vec3::new(8_000_000, 0, 0)),
         (b, Vec3::new(-7_000_000, 0, 0)),
     ]);
-    let mut was: BTreeMap<Id, Was> = [(a, Vec3::ZERO), (b, Vec3::new(1_000_000, 0, 0))]
-        .into_iter()
-        .map(|(i, at)| {
-            (
-                i,
-                Was {
-                    at,
-                    velocity: Vec3::ZERO,
-                    fields: BTreeMap::new(),
-                },
-            )
-        })
-        .collect();
+    // The body at rest stands outside the reach the higher id looks in for a third body.
+    let mut was: BTreeMap<Id, Was> = [
+        (a, Vec3::new(200_000, 0, 0)),
+        (b, Vec3::new(900_000, 0, 0)),
+        (id(3), Vec3::new(-150_000, 0, 0)),
+    ]
+    .into_iter()
+    .map(|(i, at)| {
+        (
+            i,
+            Was {
+                at,
+                velocity: Vec3::ZERO,
+                fields: BTreeMap::new(),
+            },
+        )
+    })
+    .collect();
     let mut runs: BTreeMap<Id, Route> = goal
         .iter()
         .map(|(&i, &to)| (i, Route::new(vec![Leg { to, link: None }], SPEED, TICK)))
