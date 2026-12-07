@@ -148,20 +148,33 @@ fn is_hash(name: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Counts the hash-named regular files of `folder` into `store`, and removes the `<hash>.part` files a crash left.
+/// Counts the hash-named regular files of `folder` into `store`, and removes the `<hash>.part` files a crash left. An
+/// unreadable folder stops the start; one entry that cannot be read or removed is said on stderr and passed over, so
+/// one bad file never keeps the world's gateway down.
 fn count_folder(folder: &Path, store: &mut Store) -> Result<(), String> {
-    let at = |e: std::io::Error| format!("{}: {e}", folder.display());
-    for entry in std::fs::read_dir(folder).map_err(at)? {
-        let entry = entry.map_err(at)?;
-        let Ok(name) = entry.file_name().into_string() else {
+    let entries = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    for entry in entries {
+        let read = entry.and_then(|e| Ok((e.file_name(), e.path(), e.metadata()?)));
+        let (name, path, meta) = match read {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!(
+                    "gatewayd: an upload in {} not counted: {e}",
+                    folder.display()
+                );
+                continue;
+            }
+        };
+        let Ok(name) = name.into_string() else {
             continue;
         };
-        let meta = entry.metadata().map_err(at)?;
         if !meta.is_file() {
             continue;
         }
         if name.strip_suffix(".part").is_some_and(is_hash) {
-            std::fs::remove_file(entry.path()).map_err(at)?;
+            if let Err(e) = std::fs::remove_file(&path) {
+                eprintln!("gatewayd: {name} not removed: {e}");
+            }
         } else if is_hash(&name) {
             store.counting(name, meta.len());
         }

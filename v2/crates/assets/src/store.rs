@@ -198,7 +198,8 @@ impl Store {
                 state: state.clone(),
             },
         );
-        // A classifier past its time may still hold the check; then the bytes are copied, once.
+        // The classifier's thread may still hold the check (past its time, or not yet ended); then the bytes are
+        // copied once, and the copy goes when the caller lets it go.
         let bytes = Arc::try_unwrap(checked).map_or_else(|c| c.bytes.clone(), |c| c.bytes);
         Ok((
             Receipt {
