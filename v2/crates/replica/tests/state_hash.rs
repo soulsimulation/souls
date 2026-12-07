@@ -673,7 +673,10 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
         },
     )
     .unwrap();
-    for (round, body) in [bodies[0], bodies[SIBLINGS / 2], bodies[SIBLINGS - 1]].into_iter().enumerate() {
+    for (round, body) in [bodies[0], bodies[SIBLINGS / 2], bodies[SIBLINGS - 1]]
+        .into_iter()
+        .enumerate()
+    {
         let (parent, slot, _) = g.at(body);
         let pose = g.pose(parent, slot);
         let step = HandOff {
@@ -707,7 +710,10 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
         let t = g.replica.tree_for_seal();
         assert_eq!(t.state_hashes().unwrap(), t.state_hashes_whole().unwrap());
         assert_eq!(
-            t.state_hashes().unwrap().into_iter().collect::<BTreeMap<_, _>>(),
+            t.state_hashes()
+                .unwrap()
+                .into_iter()
+                .collect::<BTreeMap<_, _>>(),
             sealed.hashes()
         );
     }
@@ -720,7 +726,11 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
     for (_, h, b) in &whole.audiences {
         all.insert(h.to_bytes(), b.clone());
     }
-    let audiences: Vec<_> = whole.audiences.iter().map(|(a, h, _)| (*a, h.to_bytes())).collect();
+    let audiences: Vec<_> = whole
+        .audiences
+        .iter()
+        .map(|(a, h, _)| (*a, h.to_bytes()))
+        .collect();
     let back = Tree::unseal(&audiences, &mut |h| {
         all.get(h).cloned().ok_or(Refusal {
             name: "checkpoint-missing",
@@ -728,6 +738,12 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
         })
     })
     .unwrap();
-    assert_eq!(back.state_hashes_whole().unwrap(), g.replica.tree().state_hashes_whole().unwrap());
-    assert_eq!(back.children(back.handle(ground).unwrap()).unwrap().len(), SIBLINGS);
+    assert_eq!(
+        back.state_hashes_whole().unwrap(),
+        g.replica.tree().state_hashes_whole().unwrap()
+    );
+    assert_eq!(
+        back.children(back.handle(ground).unwrap()).unwrap().len(),
+        SIBLINGS
+    );
 }

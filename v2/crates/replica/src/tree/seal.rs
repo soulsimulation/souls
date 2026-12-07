@@ -81,14 +81,22 @@ pub const CHUNK_KEY: u64 = 1 << 63;
 fn chunk_record(a: Audience, hashes: &[Hash]) -> R<(Hash, Vec<u8>)> {
     let bytes = bytes_of(&Value::Map(BTreeMap::from([
         (5, audience_value(a)),
-        (10, Value::Array(hashes.iter().map(|h| h.to_value()).collect())),
+        (
+            10,
+            Value::Array(hashes.iter().map(|h| h.to_value()).collect()),
+        ),
     ])))?;
     Ok((Hash::of(purpose(a), &bytes), bytes))
 }
 
 /// What a node of `id` and audience `a` lists in its field 10 for its children's `hashes` ([`CHUNK`]): the hashes
 /// themselves when they are at most [`CHUNK`], else its chunks' (and their chunks'), each chunk's record given to `out`.
-fn chunked(id: Id, a: Audience, mut hashes: Vec<Hash>, mut out: Option<Giving<'_>>) -> R<Vec<Hash>> {
+fn chunked(
+    id: Id,
+    a: Audience,
+    mut hashes: Vec<Hash>,
+    mut out: Option<Giving<'_>>,
+) -> R<Vec<Hash>> {
     let mut level = 0u64;
     while hashes.len() > CHUNK {
         let mut up = Vec::with_capacity(hashes.len().div_ceil(CHUNK));
@@ -1192,7 +1200,11 @@ fn chunk_in(v: &Value, a: Audience) -> R<Option<Vec<Vec<u8>>>> {
     let Some(Value::Array(hs)) = m.get(&10) else {
         return refuse("checkpoint-record", "a chunk is {5: audience, 10: hashes}");
     };
-    hs.iter().cloned().map(hash_bytes).collect::<R<_>>().map(Some)
+    hs.iter()
+        .cloned()
+        .map(hash_bytes)
+        .collect::<R<_>>()
+        .map(Some)
 }
 
 fn node_in(v: Value, links: &mut BTreeMap<Id, LinkIn>) -> R<NodeIn> {

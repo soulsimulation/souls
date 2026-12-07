@@ -478,7 +478,11 @@ fn rewritten(
             kept.push(k.clone());
             continue;
         };
-        let purpose = if public { Purpose::StatePublic } else { Purpose::StatePrivate };
+        let purpose = if public {
+            Purpose::StatePublic
+        } else {
+            Purpose::StatePrivate
+        };
         let hb = Hash::of(purpose, &bytes).to_bytes();
         out.records.insert(hb.clone(), bytes);
         out.replaced.insert(b.clone());
