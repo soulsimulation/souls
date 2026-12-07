@@ -62,8 +62,8 @@ use replica::bodies::Family;
 use replica::effects::{Change, Event, Refusal, read_id};
 use replica::encode::{Name, Value};
 use replica::host::{
-    Answer, Ask, F_CROSSING, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER, F_WAITING, Host,
-    Near, Progress, Seen, Skill, WalkPlan,
+    Answer, Ask, F_CROSSING, F_GIVES_WAY, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER,
+    F_WAITING, Host, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
 use replica::pose::{ControllerInput, Vec3};
@@ -1241,6 +1241,7 @@ impl Runner {
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_ROUTE);
             f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
             f.remove(&F_SHOULDER);
             f.remove(&F_SHORT);
         }
@@ -1420,6 +1421,7 @@ impl Runner {
         let _ = self.controller.release(body, r.driver);
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
             f.remove(&F_SHOULDER);
         }
         self.asks.remove(&body);
