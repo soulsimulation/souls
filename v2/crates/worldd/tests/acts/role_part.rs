@@ -48,10 +48,11 @@ fn part_runs(store: &Mem, links: &[Id]) -> (Vec<PartRun>, usize) {
                         ended: None,
                     }),
                     "souls:form-ended" => {
-                        let how = ev.fields.values().find_map(|v| match v {
-                            Value::Text(n) => Some(n.as_str().to_owned()),
+                        // Field 3: how it ended, its name's bytes.
+                        let how = match ev.fields.get(&3) {
+                            Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
                             _ => None,
-                        });
+                        };
                         if let Some(r) = runs.iter_mut().find(|r| r.intent == intent) {
                             r.ended = Some((e.envelope.at, how.unwrap_or_default()));
                         }
