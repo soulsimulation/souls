@@ -14,13 +14,15 @@
 //! socket is told anything.
 //! Nothing here makes an agent act.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use replica::encode::{Value, decode, to_hex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::Gateway;
 use crate::token::Grant;
@@ -39,6 +41,105 @@ const PASSED: [(&str, &str); 5] = [
     ("{\"answer\"", "answer"),
     ("{\"now\"", "now"),
 ];
+
+/// How many of one socket's calls to the directory may be in flight at once (#6585).
+pub const SOCKET_CALLS: usize = 2;
+/// How many frames one socket may pass on to the directory in any [`MINUTE`]: an honest client sends one `close` per
+/// message and a `now` line now and then (the directory takes at most 30 `now` lines a minute from a Soul).
+pub const SOCKET_PER_MINUTE: usize = 30;
+pub const MINUTE: Duration = Duration::from_secs(60);
+/// How many calls to the directory one gateway may have in flight at once, across its sockets: a backstop for many
+/// sockets at once, not the first line.
+pub const GATEWAY_CALLS: usize = 64;
+/// What an agent's socket is answered, at once, for a frame over its bounds; the frame starts nothing.
+pub const BUSY: &str = r#"{"mailbox":{"refused":"mailbox.busy"}}"#;
+/// What a page's `put` over its socket's bounds is answered, the shape of its other refusals.
+pub const PUT_BUSY: &str = r#"{"sent":{"refused":"busy"}}"#;
+
+/// One socket's calls to the directory (#6585): at most [`SOCKET_CALLS`] in flight and [`SOCKET_PER_MINUTE`] passed on
+/// in any minute. Made where the socket is served and dropped with it. These bound one socket's messages to the
+/// directory; they never limit Souls, sockets, intents or worlds.
+pub struct Slots {
+    calls: Arc<Semaphore>,
+    /// When each of the frames passed on in the last minute was, oldest first.
+    passed: VecDeque<tokio::time::Instant>,
+}
+
+impl Default for Slots {
+    fn default() -> Slots {
+        Slots {
+            calls: Arc::new(Semaphore::new(SOCKET_CALLS)),
+            passed: VecDeque::with_capacity(SOCKET_PER_MINUTE),
+        }
+    }
+}
+
+/// The permits one call holds, the socket's and the gateway's, until its task ends on any path.
+type Held = (OwnedSemaphorePermit, OwnedSemaphorePermit);
+
+impl Slots {
+    /// Both permits for one call, taken without waiting, and the frame counted in the socket's minute; None (and the
+    /// gateway's count of refused frames raised) when either bound is reached.
+    fn take(&mut self, gw: &Gateway) -> Option<Held> {
+        let now = tokio::time::Instant::now();
+        while self
+            .passed
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= MINUTE)
+        {
+            self.passed.pop_front();
+        }
+        let held = (self.passed.len() < SOCKET_PER_MINUTE)
+            .then(|| self.calls.clone().try_acquire_owned().ok())
+            .flatten()
+            .and_then(|mine| Some((mine, gw.mailbox_calls.open.clone().try_acquire_owned().ok()?)));
+        match held {
+            Some(_) => self.passed.push_back(now),
+            None => {
+                gw.mailbox_calls.refused.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        held
+    }
+}
+
+/// The gateway's calls to the directory for its sockets' frames: at most [`GATEWAY_CALLS`] in flight, and its gauge,
+/// how many frames were refused over a bound.
+pub struct Calls {
+    open: Arc<Semaphore>,
+    refused: AtomicU64,
+    /// The count at the last [`Calls::minute_line`].
+    told: AtomicU64,
+}
+
+impl Default for Calls {
+    fn default() -> Calls {
+        Calls {
+            open: Arc::new(Semaphore::new(GATEWAY_CALLS)),
+            refused: AtomicU64::new(0),
+            told: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Calls {
+    /// Frames refused over a bound since the gateway started.
+    pub fn refused(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
+    }
+
+    /// The gauge's line, when frames were refused since the last one; asked once a minute. Never a frame's text.
+    pub fn minute_line(&self) -> Option<String> {
+        let all = self.refused();
+        let since = all - self.told.swap(all, Ordering::Relaxed).min(all);
+        (since > 0).then(|| {
+            format!(
+                "mailbox: {since} frames refused as busy in the last minute ({all} since start; {} calls in flight)",
+                GATEWAY_CALLS - self.open.available_permits()
+            )
+        })
+    }
+}
 
 /// The directory's address (`host:port`) and the key its mailbox requests take.
 pub struct Mailbox {
@@ -77,7 +178,10 @@ async fn http(
         mb.key,
         body.len()
     );
-    s.write_all(req.as_bytes()).await.ok()?;
+    tokio::time::timeout(Duration::from_secs(5), s.write_all(req.as_bytes()))
+        .await
+        .ok()?
+        .ok()?;
     let mut out = Vec::new();
     tokio::time::timeout(
         Duration::from_secs(5),
@@ -118,27 +222,44 @@ pub async fn run(gw: Arc<Gateway>) {
 /// A text frame from `grant`'s socket signed in as `session`: a close, passed to the directory for that grant alone
 /// (the directory reads it, and ignores anything else). Once the directory closed the message, the close goes to the
 /// view sockets that watch that grant (W10) as the agent sent it; any other reply goes back to that socket alone.
-pub fn on_text(gw: &Arc<Gateway>, grant: Grant, session: u64, text: &str) {
+/// A frame passed on takes one of the socket's [`Slots`]; over them it starts nothing, and the frame to answer the
+/// socket with at once, [`BUSY`], is returned. `note`, `listening` and `read` frames make no call and are not counted.
+pub fn on_text(
+    gw: &Arc<Gateway>,
+    slots: &mut Slots,
+    grant: Grant,
+    session: u64,
+    text: &str,
+) -> Option<&'static str> {
     if text.len() > CLOSE_MOST {
-        return;
+        return None;
     }
     if text.starts_with("{\"note\"") {
-        return note(gw, &grant, text);
+        note(gw, &grant, text);
+        return None;
     }
     // first-day 27 Nov: whether the agent reads what its client is given, and which message it read
     match text {
-        r#"{"listening":true}"# => return gw.set_listening(grant, session, true),
-        r#"{"listening":false}"# => return gw.set_listening(grant, session, false),
+        r#"{"listening":true}"# => {
+            gw.set_listening(grant, session, true);
+            return None;
+        }
+        r#"{"listening":false}"# => {
+            gw.set_listening(grant, session, false);
+            return None;
+        }
         _ => {}
     }
     if let Some((id, _)) = text
         .strip_prefix("{\"read\":{\"id\":\"")
         .and_then(|t| t.split_once('"'))
     {
-        return gw.read_mail(grant, id);
+        gw.read_mail(grant, id);
+        return None;
     }
-    let Some((_, path)) = PASSED.iter().find(|(p, _)| text.starts_with(p)) else {
-        return;
+    let (_, path) = PASSED.iter().find(|(p, _)| text.starts_with(p))?;
+    let Some(held) = slots.take(gw) else {
+        return Some(BUSY);
     };
     // #5006 row 15: a prayer goes to this world's creator, whom the gateway names (a Soul's grant is not its world's)
     let creator = match *path {
@@ -150,6 +271,8 @@ pub fn on_text(gw: &Arc<Gateway>, grant: Grant, session: u64, text: &str) {
     };
     let (gw, soul, body) = (gw.clone(), grant.to_text(), text.to_owned());
     tokio::spawn(async move {
+        // held until the task ends, on every path out of it
+        let _held = held;
         let Some(mb) = gw.mailbox.get() else {
             return;
         };
@@ -178,6 +301,7 @@ pub fn on_text(gw: &Arc<Gateway>, grant: Grant, session: u64, text: &str) {
             None => (gw.log)("a mailbox frame was not taken by the directory"),
         }
     });
+    None
 }
 
 /// The message id a close frame names first, `{"close":{"id":"<id>",…`, when it is one ([`id_like`]).
@@ -218,27 +342,36 @@ pub const PUT_MOST: usize = 2000;
 /// A text frame from a page's view socket whose token holds `grants` (W10, #2802): `put <grant>\n<words>`, a message
 /// for one of those grants, put in the directory's mailbox. The page is answered `{"sent": {"id"}}`, or `{"sent":
 /// {"refused": name}}`: `not-yours` for a grant its token does not hold, `mail-form` for empty or long words,
-/// `no-mailbox` with none set, `not-taken` when the directory did not take it. Its words are never logged.
-pub fn on_view_text(gw: &Arc<Gateway>, grants: &[Grant], text: &str, reply: mpsc::Sender<String>) {
+/// `no-mailbox` with none set, `busy` over the socket's [`Slots`] (#6585), `not-taken` when the directory did not take
+/// it. A refusal decided at once is returned, for the socket to send; the directory's answer comes on `reply`. Its
+/// words are never logged.
+pub fn on_view_text(
+    gw: &Arc<Gateway>,
+    slots: &mut Slots,
+    grants: &[Grant],
+    text: &str,
+    reply: mpsc::Sender<String>,
+) -> Option<String> {
     let refused = |name: &str| format!(r#"{{"sent":{{"refused":"{name}"}}}}"#);
-    let Some((to, words)) = text.strip_prefix("put ").and_then(|t| t.split_once('\n')) else {
-        return;
-    };
+    let (to, words) = text.strip_prefix("put ").and_then(|t| t.split_once('\n'))?;
     let answer = match Grant::parse(to) {
         Some(g) if grants.contains(&g) => None,
         _ => Some(refused("not-yours")),
     }
     .or_else(|| (words.trim().is_empty() || words.len() > PUT_MOST).then(|| refused("mail-form")))
     .or_else(|| gw.mailbox.get().is_none().then(|| refused("no-mailbox")));
-    if let Some(a) = answer {
-        let _ = reply.try_send(a);
-        return;
+    if answer.is_some() {
+        return answer;
     }
+    let Some(held) = slots.take(gw) else {
+        return Some(PUT_BUSY.to_owned());
+    };
     let (gw, body) = (
         gw.clone(),
         format!(r#"{{"soul":"{to}","text":{}}}"#, json_string(words)),
     );
     tokio::spawn(async move {
+        let _held = held;
         let Some(mb) = gw.mailbox.get() else { return };
         let answer = match http(mb, "POST", "/v1/mailbox/put", "", "", &body).await {
             Some(b) if b.starts_with("{\"id\":\"") => format!(r#"{{"sent":{b}}}"#),
@@ -246,6 +379,7 @@ pub fn on_view_text(gw: &Arc<Gateway>, grants: &[Grant], text: &str, reply: mpsc
         };
         let _ = reply.try_send(answer);
     });
+    None
 }
 
 /// The owner's box's presence frame: whether a socket is signed in for `grant` (its agent's client is connected) and

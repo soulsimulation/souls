@@ -48,6 +48,7 @@ use super::{correlate, principal_text};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -85,6 +86,9 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// The most connections answered at once (#6585), each on a thread of its own with up to 10 s to send its request.
+pub const SERVING_MOST: usize = 256;
+
 /// Serves until the listener fails.
 pub fn run(listener: TcpListener, app: Arc<App>) {
     if configure_current_authority(&app).is_err() {
@@ -92,11 +96,70 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
         return;
     }
     let weak = Arc::downgrade(&app);
-    std::thread::spawn(move || sweeper(weak));
-    for stream in listener.incoming().flatten() {
-        let app = app.clone();
-        std::thread::spawn(move || handle(stream, &app));
+    if let Err(e) = std::thread::Builder::new().spawn(move || sweeper(weak)) {
+        eprintln!("directoryd: degraded: feedback sweep not started: {e}");
     }
+    serve(listener, &app, SERVING_MOST);
+}
+
+/// One connection answered now; the count goes down when its thread ends, on any path (a panic too).
+struct Serving(Arc<AtomicUsize>);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Answers each connection on a thread of its own, at most `most` at once (#6585). One over that, or one whose thread
+/// cannot be started, is answered `503 {"refused":"busy"}` from here, nothing of it read, and the listener goes on.
+/// The gauge: how many were refused, logged at most once a minute.
+fn serve(listener: TcpListener, app: &Arc<App>, most: usize) {
+    let serving = Arc::new(AtomicUsize::new(0));
+    let (mut refused, mut said) = (0u64, 0u64);
+    for stream in listener.incoming().flatten() {
+        let stream = if serving.load(Ordering::Acquire) < most {
+            serving.fetch_add(1, Ordering::AcqRel);
+            let held = Serving(serving.clone());
+            // The stream is handed over once the thread has started, so a failed start leaves it here to answer.
+            let (give, take) = std::sync::mpsc::sync_channel::<TcpStream>(1);
+            let app = app.clone();
+            let started = std::thread::Builder::new().spawn(move || {
+                let _held = held;
+                if let Ok(stream) = take.recv() {
+                    handle(stream, &app);
+                }
+            });
+            match started {
+                Ok(_) => {
+                    let _ = give.send(stream);
+                    continue;
+                }
+                Err(_) => stream,
+            }
+        } else {
+            stream
+        };
+        busy(stream, app);
+        refused += 1;
+        if now() >= said + 60 {
+            said = now();
+            let line = format!("directoryd: busy: {refused} connections refused, at most {most} at once\n");
+            let _ = app.log.lock().unwrap_or_else(|e| e.into_inner()).write_all(line.as_bytes());
+        }
+    }
+}
+
+/// The answer to a connection over the limit, written at once and closed; nothing of it is read.
+fn busy(mut stream: TcpStream, app: &App) {
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    let _ = respond(
+        &mut stream,
+        503,
+        &json!({"refused": "busy"}),
+        "no-store",
+        app.origin.as_deref(),
+    );
 }
 
 /// How often the feedback sweep is tried; it runs at most once a day (`Store::sweep_expired`, #5949).
@@ -854,6 +917,7 @@ fn respond_as(
         409 => "Conflict",
         413 => "Content Too Large",
         429 => "Too Many Requests",
+        503 => "Service Unavailable",
         404 => "Not Found",
         _ => "Error",
     };
@@ -1400,5 +1464,66 @@ mod w16_current_account_tests {
             200,
             "the creator still holds the world"
         );
+    }
+}
+
+#[cfg(test)]
+mod serving_tests {
+    use super::*;
+
+    fn app() -> App {
+        App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        }
+    }
+
+    fn answer(mut c: TcpStream) -> String {
+        let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut out = String::new();
+        let _ = c.read_to_string(&mut out);
+        out
+    }
+
+    fn ask(c: &mut TcpStream) {
+        write!(c, "GET /v1/nothing HTTP/1.1\r\ncontent-length: 0\r\n\r\n").unwrap();
+    }
+
+    /// #6585 A4: with the limit lowered to one, a connection while one is being answered gets `503 busy` from the
+    /// accept loop, at once and with nothing read, and the listener serves the next one after that handler ends.
+    #[test]
+    fn a4_6585_over_the_limit_a_connection_is_answered_busy_and_the_listener_goes_on() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let at = listener.local_addr().unwrap();
+        let app = Arc::new(app());
+        std::thread::spawn(move || serve(listener, &app, 1));
+        // The first is taken and its handler waits for its request.
+        let mut first = TcpStream::connect(at).unwrap();
+        let over = answer(TcpStream::connect(at).unwrap());
+        assert!(over.starts_with("HTTP/1.1 503"), "{over}");
+        assert!(over.contains(r#"{"refused":"busy"}"#), "{over}");
+        ask(&mut first);
+        let served = answer(first);
+        assert!(served.starts_with("HTTP/1.1 404"), "{served}");
+        // Its handler's count goes down as its thread ends, a moment after its answer is read.
+        let mut next = String::new();
+        for _ in 0..100 {
+            let mut c = TcpStream::connect(at).unwrap();
+            ask(&mut c);
+            // A busy answer may be reset away, the request unread; either way, it is asked again.
+            next = answer(c);
+            if next.starts_with("HTTP/1.1 404") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(next.starts_with("HTTP/1.1 404"), "{next}");
     }
 }
