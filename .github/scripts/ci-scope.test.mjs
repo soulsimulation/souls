@@ -109,10 +109,12 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
   assert.match(workflow, /^      unscoped: \$\{\{ steps\.scope\.outputs\.unscoped \}\}$/m);
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
   assert.match(ok, /UNSCOPED: \$\{\{ needs\.scope\.outputs\.unscoped \}\}/);
-  const script = ok.slice(ok.indexOf('        run: |\n', ok.indexOf('SCOPE:')) + 15).split('\n').filter(l => l.startsWith('          ')).map(l => l.slice(10)).join('\n');
+  // ci-ok's #6362 block on its own: the rest of the script has its own tests above
+  const lines = ok.slice(ok.indexOf('        run: |\n', ok.indexOf('SCOPE:')) + 15).split('\n').filter(l => l.startsWith('          ')).map(l => l.slice(10));
+  const from = lines.indexOf('if [ -n "$UNSCOPED" ]; then'), script = lines.slice(from, lines.indexOf('fi', from) + 1).join('\n');
+  assert.ok(from > 0 && script.endsWith('\nfi'), script);
   const verdict = o => {
-    const env = { PATH: process.env.PATH, EVENT: 'pull_request', SCOPE: 'success', REPO: o.repo ?? 'success', ANY: o.any, QUALIFY: o.any === 'true' ? 'success' : 'skipped',
-      SMOKE_SELECTED: o.smoke, SMOKE: o.smoke === 'true' ? 'success' : 'skipped', GREEN: o.green, UNSCOPED: o.unscoped };
+    const env = { PATH: process.env.PATH, ANY: o.any, SMOKE_SELECTED: o.smoke, GREEN: o.green, UNSCOPED: o.unscoped };
     try { return { verdict: 'pass', log: execFileSync('bash', ['-e', '-c', script], { env, encoding: 'utf8' }) }; }
     catch (e) { return { verdict: 'fail', log: e.stdout }; }
   };
@@ -127,8 +129,7 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
   const mixed = outputsFor(['tools/coordinator/state.mjs', 'tools/world-launcher/launcher.mjs']);
   assert.deepEqual([mixed.unscoped, verdict(mixed).verdict], ['tools/coordinator/state.mjs', 'pass']);
   assert.match(verdict(mixed).log, /checked by nothing/);
-  // a head already green runs nothing and is not failed for it
-  assert.equal(verdict({ ...code, green: 'true', repo: 'skipped' }).verdict, 'pass');
+  assert.equal(verdict({ ...code, green: 'true' }).verdict, 'pass', 'a head already green runs nothing and is not failed for it');
   // the old body's three cases (a launcher file, the sign-in glue, the release post-check) are each checked now
   assert.deepEqual(unscopedFiles(['tools/world-launcher/launcher.mjs', 'tools/world-launcher/clerk-session.mjs', 'tools/release/post-check.mjs'], 'pull_request'), []);
   // a heavy leg left to the daily run checks nothing on the pull request; the repo job's tests check their sources
