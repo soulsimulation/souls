@@ -492,7 +492,7 @@ fn eden_changes_cut_only_their_squares() {
 /// The tree copy each rebuild starts from is K8's in the world (made off the clock); here it is made between ticks and
 /// its time is kept apart. Writes `.local/g3b-health.json`.
 #[test]
-#[ignore = "needs the exported Eden facts file"]
+#[ignore = "fails: #6815, a wall-clock tick bound missed under load"]
 fn eden_no_tick_stalls_while_the_ground_changes() {
     use replica::effects::Header;
     use replica::tree::Tree;

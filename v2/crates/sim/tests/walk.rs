@@ -904,7 +904,7 @@ fn steps_eden_a_walker_steps_up_onto_a_porch_into_a_shop_and_back() {
 /// the other, crossing every step of the deck; where an end has no ground to step down to, it walks to the deck's far
 /// end and back. Every tick stands on a patch or on a link's line, and no tick is longer than its speed allows.
 #[test]
-#[ignore = "needs the exported Eden facts file"]
+#[ignore = "fails: #6817, a walker leaves a bridge link's line by 3.9 mm"]
 fn bridges_eden_a_walker_walks_over_each_bridge_end_to_end() {
     let (mut t, _) = town_of(eden());
     let ground = t.ground;
