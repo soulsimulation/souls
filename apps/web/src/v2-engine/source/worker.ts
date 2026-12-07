@@ -519,7 +519,8 @@ async function run(stream: URL) {
       if (String((e as Error)?.message ?? e).startsWith('stream-format')) throw e;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
       fails++;
-      await new Promise((resolve) => setTimeout(resolve, Math.max(POLL_MS, backoffMs(fails))));
+      // unref: under Node (the reader's tests) a worker still trying never holds the process open; a browser has none
+      await new Promise((resolve) => (setTimeout(resolve, Math.max(POLL_MS, backoffMs(fails))) as unknown as { unref?: () => void }).unref?.());
       const b = await get(new URL('pointer', stream), READ_MS).catch(() => null);
       if (b) ptr = readPtr(b) as StreamPointer;
     }
