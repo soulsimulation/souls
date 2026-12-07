@@ -6,6 +6,6 @@
     "version": "2.1",
     "protocol": 2
   },
-  "minVersion": "0.0.0",
+  "minVersion": "0.4.0",
   "supported": []
 }
