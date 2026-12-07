@@ -1,0 +1,13 @@
+{
+  "source": "existing published campus derivative; read-only source",
+  "bytes": 70772556,
+  "sha256": "675f4bebed89d73fb579493e708476f0dfd4c44c0106958a1aad1a92c932a8c4",
+  "campusSceneJsonSHA256": "92b8f7d6b39a2bb92300042aac7d7ba917dca1754070127d44aa8f01f41a2a1c",
+  "renderAt": [
+    40,
+    0.16,
+    -30
+  ],
+  "publishedQueryVersion": "20260922b",
+  "status": "bytes pinned; render proof pending"
+}

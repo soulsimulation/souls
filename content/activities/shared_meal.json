@@ -1,0 +1,82 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:shared_meal",
+  "card": "A shared meal: one Soul cooks at the pot, others sit on seats near the table.",
+  "category": "gathering",
+  "synonyms": ["meal", "dinner"],
+  "geometry": { "bounds_mm": [900, 1000, 3000] },
+  "roles": {
+    "cook": {
+      "need": "required",
+      "most": 1,
+      "places": { "in": "this", "slots": { "at_the_pot": { "at_mm": [0, 0, -1550], "stand": "by_the_pot" } } },
+      "join": { "events": { "link": "took_the_pot", "place": "stood_at_the_pot" } },
+      "leave": { "events": { "link": "stepped_away_from_the_pot", "place": "left_the_pot" } },
+      "howto": { "cook": "Take the pot and stay as long as you cook; step away from the pot to go." }
+    },
+    "diner": {
+      "need": "optional",
+      "most": 12,
+      "places": { "in": "here", "posture": "sit", "within_mm": 6000 },
+      "join": { "events": { "link": "sat_down_to_eat" } },
+      "leave": { "events": { "link": "left_the_table" } },
+      "howto": { "eat": "Sit down to eat on a seat near the table; leave the table to go." }
+    }
+  },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [0, 735, 0], "size": [900, 40, 2400], "round": 8, "tint": "wood" },
+        { "kind": "box", "at": [-390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [-390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [0, 357, 0], "size": [120, 715, 2160], "tint": "wood" },
+        {
+          "kind": "lathe",
+          "at": [0, 755, -950],
+          "profile": [[0, 0], [150, 0], [175, 200], [155, 200], [135, 25], [0, 25]],
+          "segments": 12,
+          "tint": "iron"
+        },
+        { "kind": "cyl", "at": [0, 930, -950], "r": 150, "h": 16, "segments": 12, "tint": "soup" },
+        {
+          "kind": "lathe",
+          "at": [-270, 755, -400],
+          "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]],
+          "segments": 10,
+          "tint": "shell"
+        },
+        { "kind": "cyl", "at": [-270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        {
+          "kind": "lathe",
+          "at": [270, 755, -400],
+          "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]],
+          "segments": 10,
+          "tint": "shell"
+        },
+        { "kind": "cyl", "at": [270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        {
+          "kind": "lathe",
+          "at": [-270, 755, 400],
+          "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]],
+          "segments": 10,
+          "tint": "shell"
+        },
+        { "kind": "cyl", "at": [-270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        {
+          "kind": "lathe",
+          "at": [270, 755, 400],
+          "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]],
+          "segments": 10,
+          "tint": "shell"
+        },
+        { "kind": "cyl", "at": [270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        { "kind": "box", "at": [0, 800, 0], "size": [140, 90, 260], "round": 40, "tint": "bread" }
+      ],
+      "palette": { "wood": "#8a6440", "iron": "#454b50", "soup": "#d88b3b", "shell": "#e7ddbd", "bread": "#c8934f" },
+      "tags": ["food", "table", "meal"]
+    }
+  }
+}

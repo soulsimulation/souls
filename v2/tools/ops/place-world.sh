@@ -19,7 +19,9 @@
 #                                                 the world's uploads folder (--uploads <folder>/uploads, #1960), where
 #                                                 its creator's checked models and pictures are kept and served by hash,
 #                                                 and the directory's mailbox (--mailbox <directory> --mailbox-key
-#                                                 /etc/souls/mailbox.key, R13), the owner's messages to its Souls
+#                                                 /etc/souls/mailbox.key, R13), the owner's messages to its Souls,
+#                                                 and last its kept inbox (--inbox-dir <folder>/inbox, #6535): words
+#                                                 said to a Soul whose owner's agent is away, kept for it to read later
 #   /etc/systemd/system/worldd@<name>.service.d/place.conf   WORLDD_SOCKET, the socket worldd serve binds
 #   /etc/systemd/system/multi-user.target.wants/{worldd,souls-gateway}@<name>.service   the instances, enabled
 #   /var/lib/souls/views/w/<name>/{views,history}  links the origin serves, so the page's ?world=<name> finds them
@@ -121,7 +123,9 @@ if [ "$DATA_ONLY" = 0 ]; then
   VIEW_KEY=/etc/souls/view.key
   # --mailbox (R13): the owner's messages from the page reach the Soul's client through the installed directory, with
   # the install's mailbox key (install.sh writes it once, beside the view key; made here too when absent). Without it
-  # the page's every send is refused `no-mailbox`. Last, as existing worlds' files gain it by hand (install.md).
+  # the page's every send is refused `no-mailbox`. After the uploads, as existing worlds' files gained it (install.md).
+  # --inbox-dir (#6535): words said to a Soul whose owner's agent is away are kept in the world's folder (the gateway
+  # makes it, 0700) for that agent to read later. Last, as existing worlds' files gain it from `release.sh inbox apply`.
   MAILBOX_KEY=/etc/souls/mailbox.key
   for k in "$VIEW_KEY" "$MAILBOX_KEY"; do
     [ ! -e "$R$k" ] || continue
@@ -129,7 +133,7 @@ if [ "$DATA_ONLY" = 0 ]; then
     if [ -z "$R" ] && getent group souls > /dev/null 2>&1; then chown root:souls "$k"; fi
     chmod 640 "$R$k"
   done
-  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s --view-key %s --uploads %s --mailbox %s --mailbox-key %s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE" "$VIEW_KEY" "$WORLD/uploads" "${DIRECTORY:-127.0.0.1:7310}" "$MAILBOX_KEY")
+  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s --view-key %s --uploads %s --mailbox %s --mailbox-key %s --inbox-dir %s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE" "$VIEW_KEY" "$WORLD/uploads" "${DIRECTORY:-127.0.0.1:7310}" "$MAILBOX_KEY" "$WORLD/inbox")
   DROP_TEXT=$(printf '# Written by place-world.sh (C1, #3365).\n[Service]\nEnvironment=WORLDD_SOCKET=%s%s' "$SOCKET" "$STORE")
   if [ -e "$R$ENV" ]; then [ "$(cat "$R$ENV")" = "$ENV_TEXT" ] || die "gateway configuration differs"; else printf '%s\n' "$ENV_TEXT" > "$R$ENV"; fi
   if [ -e "$R$DROPIN" ]; then [ "$(cat "$R$DROPIN")" = "$DROP_TEXT" ] || die "world configuration differs"; else printf '%s\n' "$DROP_TEXT" > "$R$DROPIN"; fi

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkStates, collect, format, parseSince, queueDepth, workflowOf } from './status.mjs';
+import { checkStates, collect, format, parseSince, planItem, queueDepth, workflowOf } from './status.mjs';
 
 const NOW = Date.parse('2026-11-05T06:00:00Z');
 
@@ -82,4 +82,11 @@ test('collect + format: merges by merged_at, train order by number with tier and
     '  #777 behind',
     'actions: queued 1 (ci 1); running 0',
   ].join('\n'));
+});
+
+test('planItem: number, title (a title may hold " · "), checklist ceiling, after-dependencies, the tick', () => {
+  assert.deepEqual(planItem('- [ ] #6088 Client K37 · Rename the client file · 0.5 h · leverage 5'), { number: 6088, done: false, title: 'Client K37 · Rename the client file', ceiling: 0.5, depends: 'none' });
+  assert.deepEqual(planItem('- [x] #6341 Front door · 1.5 h · leverage 5 · after #6088, #6338 · second read'), { number: 6341, done: true, title: 'Front door', ceiling: 1.5, depends: '#6088, #6338' });
+  assert.equal(planItem('- [ ] after release 2 · #12 · 3 h'), null, 'a checklist line that is not a task');
+  assert.equal(planItem('| #6386 | lane |'), null);
 });

@@ -9,6 +9,7 @@ import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa
 import { changelogHtml } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
 import { createHash } from 'node:crypto';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative, resolve as resolvePath } from 'node:path';
@@ -153,6 +154,29 @@ function docsSite(): Plugin {
   };
 }
 
+// #6514: the first phase's raw bytes (the early entry and every file it imports statically, code only) may not pass this
+// ceiling: 2,051,548 bytes measured on 7 Dec 2026, rounded up to the next 50 KB (41 x 51,200). Lazy code may grow; this
+// may not. Raise it only with the module table (PHASE_ONE_TABLE=1 pnpm --filter @souls/web build) and a line saying why.
+export const PHASE_ONE_CEILING = 2_099_200; // 7 Dec 2026
+type PhaseChunk = { fileName: string; name: string; code: string; imports: readonly string[]; modules: Record<string, { renderedLength: number }> };
+export type PhaseModule = { id: string; bytes: number; file: string };
+/** The first phase: `early` and the files it imports statically, each file's raw bytes, and the modules in them by
+ *  rendered size, largest first. `total` is the files' raw bytes (a module's rendered size is before minification). */
+export function phaseOne(chunks: readonly PhaseChunk[], early: string) {
+  const byFile = new Map(chunks.map((c) => [c.fileName, c])), seen = new Set<string>([early]), order = [early];
+  for (let i = 0; i < order.length; i++) for (const f of byFile.get(order[i])?.imports ?? []) if (!seen.has(f)) { seen.add(f); order.push(f); }
+  const files = order.flatMap((f) => { const c = byFile.get(f); return c ? [{ file: f, name: c.name, bytes: Buffer.byteLength(c.code), code: c.code }] : []; });
+  const modules: PhaseModule[] = files.flatMap(({ file }) => Object.entries(byFile.get(file)!.modules).map(([id, m]) => ({ id, bytes: m.renderedLength, file })));
+  modules.sort((a, b) => b.bytes - a.bytes);
+  return { files, modules, total: files.reduce((n, f) => n + f.bytes, 0) };
+}
+/** Throws when the first phase's raw total passes `ceiling`, naming the ten largest modules. */
+export function checkPhaseOne(p: { total: number; modules: readonly PhaseModule[] }, ceiling = PHASE_ONE_CEILING) {
+  if (p.total <= ceiling) return;
+  const top = p.modules.slice(0, 10).map((m) => `${m.id.replace(/^.*?\/(apps|packages|mars|node_modules)\//, '$1/')} ${m.bytes} (${m.file})`);
+  throw Error(`first phase: ${p.total} raw bytes, over the ceiling of ${ceiling} (PHASE_ONE_CEILING, apps/web/vite.config.ts). Largest modules: ${top.join('; ')}`);
+}
+
 // Lane VENDOR: the chunk graph vendorGroups promises, checked on every build. Phase one (early's static imports) loads no
 // phase-two chunk, and no stable chunk (vendor*, app-shared) imports main, whose hash changes with every app change.
 function checkChunks(): Plugin {
@@ -168,6 +192,24 @@ function checkChunks(): Plugin {
       walk(early.fileName);
       const late = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? ''));
       if (late.length) throw Error(`vendor chunks: phase one would load ${late.join(', ')}`);
+      const p = phaseOne(chunks, early.fileName);
+      if (process.env.PHASE_ONE_TABLE === '1') {
+        // the table: each file raw and compressed; each module over 20 KB with its share of its file's raw bytes (rendered
+        // sizes are before minification, so a module's raw share is its rendered size scaled by its file's) and the
+        // shortest static import chain from the early entry that brings it in
+        const short = (id: string) => id.replace(/^.*?\/(apps\/web\/src|packages|mars\/viewer|node_modules)\//, '').replace(/^\.pnpm\/[^/]+\/node_modules\//, '');
+        const gz = (s: string) => gzipSync(s, { level: 9 }).length, br = (s: string) => brotliCompressSync(s).length;
+        const via = new Map<string, string>([[early.facadeModuleId!, '']]), queue = [early.facadeModuleId!];
+        for (let i = 0; i < queue.length; i++) for (const n of this.getModuleInfo(queue[i])?.importedIds ?? []) if (!via.has(n)) { via.set(n, queue[i]); queue.push(n); }
+        const chain = (id: string) => { const out: string[] = []; for (let m = via.get(id); m; m = via.get(m)) out.unshift(short(m).replace(/^.*\//, '')); return out.join(' > '); };
+        const scale = new Map(p.files.map((f) => [f.file, f.bytes / p.modules.filter((m) => m.file === f.file).reduce((n, m) => n + m.bytes, 0)]));
+        const rows = p.files.map((f) => `| ${f.name} | ${f.bytes} | ${gz(f.code)} | ${br(f.code)} |`);
+        const mods = p.modules.filter((m) => m.bytes * scale.get(m.file)! > 20_000).map((m) => `| ${short(m.id)} | ${Math.round(m.bytes * scale.get(m.file)!)} | ${m.bytes} | ${byFile.get(m.file)!.name} | ${chain(m.id)} |`);
+        this.info(['', `first phase: ${p.files.length} files, ${p.total} raw, ${p.files.reduce((n, f) => n + gz(f.code), 0)} gzip, ${p.files.reduce((n, f) => n + br(f.code), 0)} brotli; ceiling ${PHASE_ONE_CEILING}`,
+          '| file | raw | gzip | brotli |', '|---|---|---|---|', ...rows, '', 'modules over 20 KB raw:',
+          '| module | raw (share of its file) | rendered | file | first imported by (from the early entry) |', '|---|---|---|---|---|', ...mods].join('\n'));
+      }
+      checkPhaseOne(p);
       const inMain = new Set(Object.keys(main.modules));
       for (const c of chunks) if (['vendor', 'app-shared'].includes(c.name) && c.imports.includes(main.fileName)) {
         const edges = Object.keys(c.modules).flatMap((m) => (this.getModuleInfo(m)?.importedIds ?? []).filter((i) => inMain.has(i)).map((i) => `${m} -> ${i}`));

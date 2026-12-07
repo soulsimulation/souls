@@ -16,6 +16,10 @@ node packages/form-rules/bin/check-reactions.mjs     # the check gate's rule che
 node packages/form-rules/bin/browser-check.mjs       # the same verdicts, timed values and crossings in Node and in a browser build
 ```
 
+`ci` also checks every case in `cases/` and `cases/who/` on the Rust rules the worlds run (`v2/crates/replica/tests/rules.rs`
+and the who-may tests). A case in `cases/` the Rust rules do not answer yet is listed in
+`v2/crates/replica/cases/known-disagreements.json` as `{"file", "name", "issue"}`, naming the open issue that ports it.
+
 ## The answer
 
 - `{verdict: "yes", read}`: every need is met.

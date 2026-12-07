@@ -13,7 +13,7 @@
 //   domains  the primary and each older domain send GET/HEAD (301) and POST (308) to the public name, path and query kept
 //   sign-in  the primary's /sign-in bridge answers (200, no-store, its own CSP) for a return to /w/<v2>/ and to the home
 //            page's own sign-in link, refuses a return elsewhere, and the return page opens on the public name
-//   headers  pages refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
+//   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
 //   list     / (the home), /v1/worlds, /v1/auth/config and /v1/account/session are today's
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
@@ -22,6 +22,9 @@
 //   gateway  /w/<v2>/v2/ws and /w/<v2>/v1/bootstrap reach the new system; for --today both stay with today's launcher
 //   pairing  /pair is the new system's pairing card; /v1/pair/*, /v1/agent/account and /v1/account/view-token reach the
 //            new system
+//   directory  each of the directory's world routes (a god's handoff and archive, a creator's welcome words and visitors:
+//            tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES) answers in the directory's shape (`refused`), never
+//            the launcher's not-found (#6340); a GET, which the directory refuses as a method
 //   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After
 // --map reaches a name at another address (a local stand-in); redirects are still checked against the names.
 // Read-only: GETs and HEADs, plus a POST to an unknown path that each older domain redirects before anything reads it.
@@ -29,8 +32,9 @@
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { createHash } from 'node:crypto';
 import { signInHref } from '../../web/src/home/list.ts';
+import { DIRECTORY_WORLD_ROUTES } from '../../../tools/world-launcher/cutover.mjs';
 
-export const POINTS = ['worlds', 'client', 'aliases', 'domains', 'sign-in', 'headers', 'robots', 'list', 'address', 'site', 'stream', 'gateway', 'pairing'];
+export const POINTS = ['worlds', 'client', 'aliases', 'domains', 'sign-in', 'headers', 'robots', 'list', 'address', 'site', 'stream', 'gateway', 'pairing', 'directory'];
 const UA = 'souls-front-check';
 const FORGED = '203.0.113.77';   // a documentation address (RFC 5737): no visitor has it
 const COUNTER = 'goatcounter.com';
@@ -113,13 +117,13 @@ export async function frontCheck({ public: pub = 'https://soul.game', primary = 
       if (r.status === 200) bad('sign-in', 'the bridge accepted a return to another site');
     },
     headers: async () => {
-      for (const path of ['/', `/w/${v2}/`, `/w/${today}/`]) {
+      for (const path of ['/', '/pair', ...[v2, today].filter(Boolean).map((slug) => `/w/${slug}/`)]) {
         const r = await done(await page(path)), xfo = r.headers.get('x-frame-options') ?? '', csp = r.headers.get('content-security-policy') ?? '';
         seen.push(`headers: ${path} x-frame-options ${xfo || 'none'}; csp ${csp || 'none'}`);
         if (!/^(deny|sameorigin)$/i.test(xfo) && !/frame-ancestors\s+('none'|'self')/.test(csp)) bad('headers', `${path} may be framed by another site`);
         if (/(default|connect|img)-src/.test(csp) && !csp.includes(COUNTER)) bad('headers', `${path}: its CSP blocks the visitor counter (${COUNTER})`);
       }
-      for (const path of ['/__sim/healthz', '/v1/worlds', `/w/${today}/v1/config`, `/w/${v2}/v1/config`]) {
+      for (const path of ['/__sim/healthz', '/v1/worlds', ...[today, v2].filter(Boolean).map((slug) => `/w/${slug}/v1/config`)]) {
         const r = await done(await get(pub + path)), tag = r.headers.get('x-robots-tag') ?? '';
         seen.push(`headers: ${path} -> ${r.status} x-robots-tag ${tag || 'none'}`);
         if (!/noindex/.test(tag)) bad('headers', `${path} may be indexed (no X-Robots-Tag noindex)`);
@@ -186,6 +190,14 @@ export async function frontCheck({ public: pub = 'https://soul.game', primary = 
         const r = await done(await get(pub + path, { headers: { accept: 'application/json' } }));
         seen.push(`pairing: ${path} -> ${r.status} ${system(r)}`);
         if (system(r) !== 'v2' || r.status === 502) bad('pairing', `${path} answered ${r.status} from ${system(r)}, want the new system's directory`);
+      }
+    },
+    directory: async () => {
+      for (const path of DIRECTORY_WORLD_ROUTES) {
+        const r = await get(pub + path, { headers: { accept: 'application/json' } }), text = await r.text();
+        let body = null; try { body = JSON.parse(text); } catch {}
+        seen.push(`directory: ${path} -> ${r.status} ${system(r)} ${text.slice(0, 60)}`);
+        if (typeof body?.refused !== 'string' || r.status === 502) bad('directory', `${path} answered ${r.status} from ${system(r)} (${text.slice(0, 60)}), want the directory's answer`);
       }
     },
     poster: async () => {

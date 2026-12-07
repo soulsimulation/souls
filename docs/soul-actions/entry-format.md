@@ -795,6 +795,36 @@ not prove visible contact.
   anyone is in it, the form is refused and nothing changes.
   The examples are `packages/form-rules/cases/kinds/test/talk.json` and the lecture, `content/kinds/hall/lecture.json`.
 
+### An activity from a short file (`souls-activity/1`)
+
+An activity at a thing can be written as one short file, `content/activities/<name>.json`, and expanded by
+[`tools/entry/activity.mjs`](../../tools/entry/activity.mjs) into the full entry and its case files (#6478). The engine
+reads only the full entry. The short file has `format` (`"souls-activity/1"`), `kind`, `card` (one sentence),
+`category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `points` (beyond
+the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
+other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
+(`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
+
+- `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
+  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity;
+  `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
+  are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
+  or `howto`, and has no case file.
+- Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
+  `leave_<role>` (rise if seated; unlink; reparent into the place). `join` and `leave` (`{"events", "needs", "steps",
+  "effects"}`) add needs, steps and effects after the written ones and name the link and place events (left out:
+  `joined_as_<role>`, `left_as_<role>`, `sat_down`, `stood_up`, `took_place`, `left_place`).
+- `howto`: `{"<verb>": "<line>"}`, the how-to `<verb>` through the role's join and leave.
+
+`node tools/entry/activity.mjs <file> --out content/kinds/<family>` writes the entry, first key `"from"` naming the short
+file (a comment: in no section and no hash), and its rule and effect cases under `packages/form-rules/cases`: per role,
+joined, refused when its place is taken or the role is full, and left. `node tools/entry/activity.mjs --check` (run by
+the entry tests) fails when a written entry is not its short file's expansion. The party, shared meal, card game and
+hall lecture, and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
+hand-written entries, which keep their bytes; for those the check compares apart from form names and key order. The
+engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`) reads past `from`; `raise_a_toast` is the first entry
+published from a short file.
+
 ### Unsupported top-level activity sections
 
 `standing` and `pair` are not entry sections: the validator's closed `SECTIONS` table rejects them. Earlier
