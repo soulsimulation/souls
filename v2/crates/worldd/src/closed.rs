@@ -437,8 +437,8 @@ impl Withhold {
 }
 
 /// A record's child list (field 10) for a redaction: each withheld hash left out, each rewritten one named by its new
-/// hash, and a chunk record (#6675: `{5: audience, 10: [hash, ...]}`, no id) that holds either rewritten the same way,
-/// its new record kept with the redaction's.
+/// hash. A list of chunks (#6675: `{5: audience, 10: [hash, ...]}`, no id) has each chunk that holds either rewritten
+/// the same way, its new record kept with the redaction's. A list is all chunks or none: its first record tells which.
 fn rewritten(
     list: &[Value],
     gone: &BTreeSet<Vec<u8>>,
@@ -446,26 +446,29 @@ fn rewritten(
     records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     out: &mut Redaction,
 ) -> Vec<Value> {
+    let chunks = match list.first() {
+        Some(Value::Bytes(b)) if !gone.contains(b) && !new_of.contains_key(b) => {
+            chunk_of(records, b).is_some()
+        }
+        _ => false,
+    };
+    if !chunks {
+        return list
+            .iter()
+            .filter_map(|k| match k {
+                Value::Bytes(b) if gone.contains(b) => None,
+                Value::Bytes(b) => Some(Value::Bytes(new_of.get(b).unwrap_or(b).clone())),
+                other => Some(other.clone()),
+            })
+            .collect();
+    }
     let mut kept = Vec::with_capacity(list.len());
     for k in list {
-        let Value::Bytes(b) = k else {
-            kept.push(k.clone());
-            continue;
+        let chunk = match k {
+            Value::Bytes(b) => chunk_of(records, b).map(|m| (b, m)),
+            _ => None,
         };
-        if gone.contains(b) {
-            continue;
-        }
-        if let Some(n) = new_of.get(b) {
-            kept.push(Value::Bytes(n.clone()));
-            continue;
-        }
-        let chunk = records(b)
-            .and_then(|r| decode(&r).ok())
-            .and_then(|d| match d.value {
-                Value::Map(m) if !m.contains_key(&1) => Some(m),
-                _ => None,
-            });
-        let Some(mut m) = chunk else {
+        let Some((b, mut m)) = chunk else {
             kept.push(k.clone());
             continue;
         };
@@ -495,6 +498,17 @@ fn rewritten(
         kept.push(Value::Bytes(hb));
     }
     kept
+}
+
+/// The chunk record (no id) `hash` names, decoded; none for a node's record or one not held.
+fn chunk_of(
+    records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
+    hash: &[u8],
+) -> Option<BTreeMap<u64, Value>> {
+    match decode(&records(hash)?).ok()?.value {
+        Value::Map(m) if !m.contains_key(&1) => Some(m),
+        _ => None,
+    }
 }
 
 impl Redaction {
