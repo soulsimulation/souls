@@ -1426,6 +1426,7 @@
    "space": "outdoors",
    "provokes": [],
    "why": "The live director's yardstick (#6505): five minutes of Broadcast in the dense town with six Souls and seven scripted events, overlapping and handing over: a balloon ride from the start; a chess game; two talking, then dancing with a third; a jogger who ends on a bench; three round the fire for a story circle; a solo dance; then nothing new for the last 40 s. Each step that begins an event names it, and `events` gives each its Souls, its time and its tier (1 social, 2 eventful), for score.mjs `scoreRundown`.",
+   "gap": "Two events can fail to stage, and are then listed as not staged, never faked. The chess game: on 7 December 2026 `play_white` on commons-chess-table was refused `souls:no-way` from three starts (12,12; 12,16; 13.5,12.2), so its white seat could not be reached while `play_black` was accepted; `begin` is then refused `not_linked`. The ride: `ride:@balloon` at 0 s is refused `boarding-frame-away` whenever the balloon is away on its six-and-a-half-minute lap.",
    "things": {
     "balloon": {"name": "eden-balloon"},
     "table": {"name": "commons-chess-table"},
