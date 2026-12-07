@@ -375,7 +375,10 @@
     "stars": "stars",
     "test_card": "test card",
     "howto_watch": "Switch it on (it shows the garden), then watch the sea, the stars or the test card.",
-    "howto_present": "From where you stand, show words on its screen for everyone, then clear it."
+    "howto_present": "From where you stand, show words on its screen for everyone, then clear it.",
+    "power_button": "power button",
+    "channel_button": "channel button",
+    "screen": "screen"
   },
   "card": {
     "text": "card",
@@ -383,6 +386,20 @@
     "synonyms": [
       "tv",
       "telly"
+    ],
+    "parts": [
+      {
+        "name": "power_button",
+        "at": "power"
+      },
+      {
+        "name": "channel_button",
+        "at": "channel"
+      },
+      {
+        "name": "screen",
+        "at": "screen"
+      }
     ]
   },
   "howtos": {

@@ -28,8 +28,9 @@
     "card": "A long table for feasts and workshops, moved by two; wipe it clean.",
     "table": "table",
     "feast": "feast",
-    "refectory": "refectory",
-    "wipe": "wipe"
+    "wipe": "wipe",
+    "trestle_table": "trestle table",
+    "refectory_table": "refectory table"
   },
-  "card": { "text": "card", "category": "table", "synonyms": ["feast", "refectory"] }
+  "card": { "text": "card", "category": "table", "synonyms": ["trestle_table", "refectory_table", "feast"] }
 }

@@ -236,7 +236,10 @@
     "storage": "storage",
     "locker": "locker",
     "cubby": "cubby",
-    "howto_store": "Unlock the first locker if it is locked, open it, put things inside, close and lock it."
+    "howto_store": "Unlock the first locker if it is locked, open it, put things inside, close and lock it.",
+    "door": "door",
+    "locker_door": "locker door",
+    "lock": "lock"
   },
   "card": {
     "text": "card",
@@ -244,6 +247,19 @@
     "synonyms": [
       "locker",
       "cubby"
+    ],
+    "parts": [
+      {
+        "name": "door",
+        "aka": [
+          "locker_door"
+        ],
+        "at": "door"
+      },
+      {
+        "name": "lock",
+        "at": "lock"
+      }
     ]
   },
   "howtos": {

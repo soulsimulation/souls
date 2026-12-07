@@ -257,14 +257,17 @@
     "storage": "storage",
     "books": "books",
     "library": "library",
-    "howto_read": "With a hand free, take a book from the shelves, then read it."
+    "howto_read": "With a hand free, take a book from the shelves, then read it.",
+    "bookshelf": "bookshelf",
+    "shelves": "shelves"
   },
   "card": {
     "text": "card",
     "category": "storage",
     "synonyms": [
-      "books",
-      "library"
+      "bookshelf",
+      "shelves",
+      "books"
     ]
   },
   "howtos": {

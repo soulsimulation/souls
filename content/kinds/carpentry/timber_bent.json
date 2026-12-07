@@ -97,9 +97,13 @@
   "ever": true
  },
  "text": {
-  "card": "A timber bent, two 1.8 m posts and a tie beam: two carry it, one holds it up."
+   "card": "A timber bent, two 1.8 m posts and a tie beam: two carry it, one holds it up.",
+   "frame": "frame"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "frame"
+   ]
  }
 }

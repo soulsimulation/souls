@@ -45,7 +45,8 @@
     "light": "light",
     "fairy_lights": "fairy lights",
     "festoon_lights": "festoon lights",
-    "party_lights": "party lights"
+    "party_lights": "party lights",
+    "switch": "switch"
   },
-  "card": { "text": "card", "category": "light", "synonyms": ["fairy_lights", "festoon_lights", "party_lights"] }
+  "card": { "text": "card", "category": "light", "synonyms": ["fairy_lights", "festoon_lights", "party_lights"], "parts": [{ "name": "switch", "at": "switch" }] }
 }

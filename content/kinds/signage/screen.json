@@ -258,7 +258,8 @@
     "card": "A large screen on legs for a classroom: switch it on to show its picture.",
     "media": "media",
     "display": "display",
-    "projector_screen": "projector screen"
+    "projector_screen": "projector screen",
+    "switch": "switch"
   },
   "card": {
     "text": "card",
@@ -266,6 +267,12 @@
     "synonyms": [
       "display",
       "projector_screen"
+    ],
+    "parts": [
+      {
+        "name": "switch",
+        "at": "switch"
+      }
     ]
   }
 }

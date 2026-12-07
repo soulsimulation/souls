@@ -532,9 +532,13 @@
   "ever": true
  },
  "text": {
-  "card": "A 2.4 m rack frame: two carry it flat; one holds it up in its bay for the beams."
+   "card": "A 2.4 m rack frame: two carry it flat; one holds it up in its bay for the beams.",
+   "frame": "frame"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "frame"
+   ]
  }
 }

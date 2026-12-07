@@ -253,7 +253,11 @@
     "storage": "storage",
     "closet": "closet",
     "armoire": "armoire",
-    "howto_dress": "Open the doors, take a garment with a hand free, then close the doors."
+    "howto_dress": "Open the doors, take a garment with a hand free, then close the doors.",
+    "hanging_rail": "hanging rail",
+    "clothes_rail": "clothes rail",
+    "doors": "doors",
+    "wardrobe_doors": "wardrobe doors"
   },
   "card": {
     "text": "card",
@@ -261,6 +265,22 @@
     "synonyms": [
       "closet",
       "armoire"
+    ],
+    "parts": [
+      {
+        "name": "hanging_rail",
+        "aka": [
+          "clothes_rail"
+        ],
+        "at": "rail"
+      },
+      {
+        "name": "doors",
+        "aka": [
+          "wardrobe_doors"
+        ],
+        "at": "doors"
+      }
     ]
   },
   "howtos": {
