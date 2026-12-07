@@ -47,6 +47,7 @@
   "roles": {
     "player": {
       "need": "required",
+      "open": true,
       "places": { "in": "this", "slots": ["side_a_1", "side_b_1", "side_a_2", "side_b_2"] }
     }
   },

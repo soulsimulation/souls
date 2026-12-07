@@ -3,7 +3,7 @@
 Ten plans in `worlds/patches/eden-2026-showcase-*-20261205/` add things to Eden for the showcase (plan #6217,
 brought together in #6234). Each only adds or moves things, keeps Eden's look, and sends nothing when applied a
 second time. Apply them in folder order (cafe, dance hall, exercise, games, garden, gatherings, library, makers,
-music, usable) with `souls-god.mjs apply-batch`; `--dry-run` shows what a run would send.
+music, usable) with `node ~/souls/soul.mjs god apply-batch <batch.json>`; `--dry-run` shows what a run would send.
 
 | Area | Where in Eden | What a Soul can do there |
 | --- | --- | --- |

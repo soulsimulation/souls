@@ -3680,6 +3680,9 @@ impl World for Town {
 pub struct RouteMetrics {
     pub length_mm: u64,
     pub links: usize,
+    /// Its length as a body walks it ([`crate::routes::Map::walked`]: each crossing where the straight way on meets
+    /// it, never more than `length_mm`), mm: what a walk's expected time is measured by (#6621).
+    pub walked_mm: u64,
 }
 
 impl Town {
@@ -3843,7 +3846,9 @@ fn plan_on(
         to: goal,
         link: None,
     });
+    let walked_mm = map.walked(&route, from, to);
     let metrics = RouteMetrics {
+        walked_mm,
         length_mm: route.length,
         links: route
             .hops

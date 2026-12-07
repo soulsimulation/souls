@@ -154,6 +154,32 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: node .github/scripts/codex-files.mjs --repo "$GITHUB_REPOSITORY" --pr "$PR"
 
+  # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
+  # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
+  # anything else there fails here, with one line that names soul. By path, with no label. It reads the PR's files
+  # from the API, no checkout.
+  client-moved:
+    if: github.event_name == 'pull_request' || inputs.pr != ''
+    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: No client changes here (they go to soulsimulation/soul)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch)\.test\.mjs|test/compat/.+)$'
+        run: |
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          moved=$(printf '%s\n' "$files" | grep '^v2/client/' | grep -Ev "$WORLD_SIDE" || true)
+          if [ -n "$moved" ]; then
+            echo "::error title=The client moved::Change the Soul client in soulsimulation/soul, then pin its release here (node v2/client/pin.mjs pin <x.y.z>); under v2/client/ this repository keeps only the pin, pin.mjs, serve.mjs, switch.mjs, their tests and test/compat/. Changed here: $(printf '%s' "$moved" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "no client files changed beyond the world's side of v2/client/"
+
   qualify:
     name: ${{ matrix.name }}
     needs: scope
@@ -566,7 +592,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, codex-files, qualify, smoke, group-check]
+    needs: [scope, repo, codex-files, client-moved, qualify, smoke, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -588,11 +614,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
           CODEX_FILES: ${{ needs.codex-files.result }}
+          CLIENT_MOVED: ${{ needs.client-moved.result }}
         run: |
           echo "scope=$SCOPE repo=$REPO codex_files=$CODEX_FILES qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
           if [ "$EVENT" = merge_group ]; then echo "merge group: the PR's own ci-ok passed at its head; the combined code compiles: group-check=$GROUP"; test "$GROUP" = success; exit 0; fi
           test "$SCOPE" = success
           case "$CODEX_FILES" in failure|cancelled) echo "codex-files: $CODEX_FILES (#5068)"; exit 1;; esac
+          case "$CLIENT_MOVED" in failure|cancelled) echo "client-moved: $CLIENT_MOVED (#6216: client work goes to soulsimulation/soul)"; exit 1;; esac
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi

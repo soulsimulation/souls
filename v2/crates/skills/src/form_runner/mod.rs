@@ -1313,8 +1313,34 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("reparent", _) => reparent_alone(entry, e, args)?,
             (other, _) => return refuse("effect-not-built", other),
         });
+        // A stock's take (#6369): a make into the actor's hand by the form a stock of this entry names as its `take`,
+        // of the kind it yields, lowers the stock's count by one in the same batch. The make comes first: the pile's
+        // row is picked from the count before it falls.
+        if change == "create"
+            && e.get("into").and_then(Value::str) == Some("actor_hand")
+            && let Some(count) = e
+                .get("kind")
+                .and_then(Value::str)
+                .and_then(|kind| stock_count(entry, form, kind))
+        {
+            out.push(Effect::Add {
+                field: field_n(entry, count)?,
+                by: -1,
+            });
+        }
     }
     Ok(out)
+}
+
+/// The count field of the stock of `entry` whose `take` is form `form` and which yields `kind` (#6369), if one does.
+/// Kinds are compared by their plain names: a served world pins the create's kind (`<kind>@<hash>`) before binding.
+fn stock_count<'a>(entry: &'a Value, form: &str, kind: &str) -> Option<&'a str> {
+    let plain = replica::world_model::plain;
+    entry.get("stock")?.obj()?.iter().find_map(|(_, s)| {
+        (s.get("take")?.str()? == form && plain(s.get("kind")?.str()?) == plain(kind))
+            .then(|| s.get("count").and_then(Value::str))
+            .flatten()
+    })
 }
 
 /// What a `transfer` asks (F4): a whole number (zero or more), `"room"`, or a count argument's number (`{"arg": a}`,

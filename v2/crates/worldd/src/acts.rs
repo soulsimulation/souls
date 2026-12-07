@@ -138,11 +138,7 @@ pub(crate) struct Walk {
 /// at a door) still ends done, never by the clock. No total cap: a long walk that keeps moving ends done; C21's watch
 /// ends one that stalls, and the intent's expiry still bounds it.
 fn walk_span(length_mm: u64, links: usize, speed: i64) -> Micros {
-    let travel = |speed: i64| {
-        let speed = i128::from(speed.max(1));
-        i64::try_from((i128::from(length_mm) * 1_000_000_000 + speed - 1) / speed)
-            .unwrap_or(i64::MAX)
-    };
+    let travel = |speed: i64| travel_time(length_mm, speed);
     let at_gait = travel(speed);
     // Half the free time at the gait for bends and yielding, at least 5 s; at least the walking time; 5 s per link.
     at_gait
@@ -156,6 +152,20 @@ fn walk_span(length_mm: u64, links: usize, speed: i64) -> Micros {
         // And the ladder's whole climb: a walk that stops making progress is ended by the ladder, by name, before its
         // deadline (0.133 N1).
         .saturating_add(sim::unstick::END)
+}
+
+/// The time to cover `length_mm` at `speed` (µm a second), rounded up: a walk's estimated time, with no margin.
+fn travel_time(length_mm: u64, speed: i64) -> Micros {
+    let speed = i128::from(speed.max(1));
+    i64::try_from((i128::from(length_mm) * 1_000_000_000 + speed - 1) / speed).unwrap_or(i64::MAX)
+}
+
+/// A gateway walk planned: when it is due at the latest ([`walk_span`]: the deadline the act is held to), and when it
+/// is expected to end, its route at its gait's speed with no margin (#6621: the time a client tells its agent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Planned {
+    pub(crate) due: Micros,
+    pub(crate) expected: Micros,
 }
 
 impl Walk {
@@ -179,20 +189,23 @@ impl Walk {
         !std::mem::replace(&mut self.made_way, true)
     }
 
-    /// A newly planned deadline, and whether the walk stalled: never, now (the ladder ends a walk that makes no
-    /// progress, 0.133 N1). Neither changes the mover's path or authority.
-    pub(crate) fn step(&mut self, b: &mut Bodies, now: Micros) -> (Option<Micros>, bool) {
+    /// A newly planned deadline and expected end, and whether the walk stalled: never, now (the ladder ends a walk that
+    /// makes no progress, 0.133 N1). Neither changes the mover's path or authority.
+    pub(crate) fn step(&mut self, b: &mut Bodies, now: Micros) -> (Option<Planned>, bool) {
         if !b.runner.running(self.body) {
             return (None, false);
         }
-        let mut due = None;
+        let mut planned = None;
         if !self.planned
             && let Some(metrics) = b.runner.route_metrics(self.body, self.order)
         {
-            due = Some(now.saturating_add(walk_span(metrics.length_mm, metrics.links, self.speed)));
+            planned = Some(Planned {
+                due: now.saturating_add(walk_span(metrics.length_mm, metrics.links, self.speed)),
+                expected: now.saturating_add(travel_time(metrics.walked_mm, self.speed)),
+            });
             self.planned = true;
         }
-        (due, false)
+        (planned, false)
     }
 }
 
@@ -1963,7 +1976,12 @@ fn loaded(kinds: &Json) -> replica::kinds::Kinds {
             // left out, so the entry's amounts load (#3715).
             if let Some((_, Json::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
                 state.retain(|(_, f)| f.get("type").and_then(Json::str) != Some("timed"));
+                // Nor a schedule (a stall's open times), which no form reads as an amount (#6369).
+                state.retain(|(_, f)| f.get("type").and_then(Json::str) != Some("schedule"));
             }
+            // Nor a stock or a closed section, which the kind format does not read: without them a stocked or closed
+            // container's amounts load, so its take's fall of the count is bound against them (#6369).
+            o.retain(|(k, _)| k != "stock" && k != "closed");
         }
         if let Ok(text) = replica::kinds::entry::entry_to_kind(&e.to_json()) {
             loaded.load(&[("entry", text.as_str())]);
@@ -3763,6 +3781,18 @@ mod gateway_walk_tests {
         // A 600 m route is not capped at the old 180 s: 429 s of walking, plus half again.
         assert!(walk_span(600_000, 0, walk) > 600_000_000);
         assert_eq!(walk_span(u64::MAX, usize::MAX, walk), Micros::MAX);
+    }
+
+    #[test]
+    fn a_gateway_walks_expected_time_is_its_route_at_its_gait_with_no_margin() {
+        // #6621: 14 m at walking pace is 10 s expected; its deadline is 30 s.
+        let walk = crate::bodies::WALK;
+        assert_eq!(travel_time(14_000, walk), 10_000_000);
+        assert!(travel_time(14_000, walk) < walk_span(14_000, 0, walk));
+        assert!(
+            travel_time(140_000, crate::bodies::speed(Some("run"))) < travel_time(140_000, walk)
+        );
+        assert_eq!(travel_time(u64::MAX, 0), Micros::MAX);
     }
 
     #[test]

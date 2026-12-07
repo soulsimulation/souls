@@ -1049,7 +1049,7 @@ function connect() {
       const edit = { ...(names !== '-' ? { names: Object.fromEntries(names.split(',').map((p) => p.split('='))) } : {}), ...(op !== '-' ? { op: Number(op) } : {}) };
       // A refusal's own words (the world's detail: how far apart, what it reaches), after the seven fields.
       // An act's progress answer (accepted) says how long the world gives it at most, `left_us=<µs>`: a dance's minute.
-      const left = Number(c) === 3 ? /^left_us=(\d+)$/.exec(said) : null;
+      const left = Number(c) === 3 ? /^left_us=(\d+)(?: expected_us=\d+)?$/.exec(said) : null;
       const detail = said && !left ? readableDetail(said, rowsOf(copy).values()) : '';
       const answered = { kind: 'answer', sequence: a === '-' ? null : Number(a), version: b === '-' ? null : b, answer: Number(c), ...(d !== '-' ? { reason: d } : {}), ...(detail ? { detail } : {}), ...(left ? { left_ms: Math.round(Number(left[1]) / 1000) } : {}), ...edit };
       awayControl.received(Number(a), { phase: Number(c) === 1 ? 'done' : Number(c) === 2 ? 'refused' : Number(c) === 3 ? 'accepted' : Number(c) === 4 ? (achievedOf(Number(c), d) ? 'done' : 'ended') : 'unread', ...(d !== '-' ? { code: d } : {}) });

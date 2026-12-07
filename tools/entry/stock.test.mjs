@@ -12,7 +12,7 @@ const refused = (entry, path, word) => {
   assert.ok(errors.some(e => e.path === path && (!word || e.reason.includes(word))), `expected a refusal at ${path}, got ${JSON.stringify(errors)}`);
 };
 
-test('Step 0: a bookshelf, a wardrobe, a fridge and a market stall are stock of kinds, counts and a refill rate', () => {
+test('Step 0: a bookshelf, a wardrobe, a fridge and a market stall are stock of kinds and counts', () => {
   assert.equal(F.SECTIONS.stock, 15);
   for (const [name, e] of Object.entries(doc.kinds)) assert.deepEqual(F.validateEntry(e), [], name);
   assert.deepEqual(F.kindRefs(doc.kinds['test:bookshelf']), ['test:book']);
@@ -24,8 +24,7 @@ for (const c of doc.cases) {
     const entry = doc.kinds[c.kind];
     let got;
     if (c.take) got = F.takeStock(entry, {name: c.take, fields: c.fields, opened: c.opened ?? true, receipt: c.receipt});
-    else if (c.list) got = {listed: F.stockOf(entry, {fields: c.fields, opened: c.opened})};
-    else got = {count: F.refilled(entry, c.refill.stock, c.refill.from, c.refill.us)};
+    else got = {listed: F.stockOf(entry, {fields: c.fields, opened: c.opened})};
     assert.deepEqual(Object.fromEntries(Object.keys(c.expect).map(k => [k, got[k]])), c.expect);
   });
 }
@@ -53,13 +52,12 @@ test('A2: a take form that does not refuse an empty stock, or sets the count its
   e = copy(shelf); e.stock.books.take = 'nowhere'; refused(e, 'stock.books.take', 'names the form');
 });
 
-test('A2: a stock is a count that runs out and refills only by a stated rate', () => {
+test('A2: a stock is a count that runs out; it fills again only by a form, so a refill key is refused (#6369)', () => {
   const shelf = doc.kinds['test:bookshelf'];
   let e = copy(shelf); delete e.state.books.max; refused(e, 'stock.books.count', 'runs out');
   e = copy(shelf); e.state.books.min = 1; refused(e, 'stock.books.count', 'runs out');
   e = copy(shelf); e.state.books.default = 61; refused(e, 'stock.books.count');
-  e = copy(shelf); e.stock.books.refill = {every_us: 0}; refused(e, 'stock.books.refill.every_us', 'above zero');
-  e = copy(shelf); e.stock.books.refill = {per_s: 1}; refused(e, 'stock.books.refill.per_s', 'unknown key');
+  e = copy(shelf); e.stock.books.refill = {every_us: 600000000}; refused(e, 'stock.books.refill', 'by a form');
   e = copy(shelf); e.stock.books.price = 3; refused(e, 'stock.books.price', 'unknown key');
   e = copy(shelf); e.stock.books.carries = []; refused(e, 'stock.books.carries');
 });

@@ -623,6 +623,7 @@
  "roles": {
   "end_a": {
    "need": "replaceable",
+   "open": true,
    "places": {
     "in": "this",
     "slots": [
@@ -632,6 +633,7 @@
   },
   "end_b": {
    "need": "replaceable",
+   "open": true,
    "places": {
     "in": "this",
     "slots": [
@@ -641,6 +643,7 @@
   },
   "corner": {
    "need": "optional",
+   "open": true,
    "places": {
     "in": "this",
     "slots": [
