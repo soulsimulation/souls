@@ -170,6 +170,33 @@ fn entry(kind: &str) -> Json {
     .unwrap()
 }
 
+/// Slot `slot` of `kind`'s entry as a served world registers it: where it lies off its thing (µm, the thing unturned)
+/// and its stand point off the slot (`[x, z]`, mm), both read from the entry.
+fn slot_of(kind: &str, slot: &str) -> (Vec3, String) {
+    let e = entry(kind);
+    let mm = |v: Option<&Json>| -> Vec<i64> {
+        v.and_then(Json::arr)
+            .unwrap()
+            .iter()
+            .map(|n| match n {
+                Json::Int(n) => *n as i64,
+                _ => panic!("{kind} {slot}: a whole number of mm"),
+            })
+            .collect()
+    };
+    let s = e.get("slots").and_then(|s| s.get(slot)).unwrap();
+    let at = mm(s.get("at_mm"));
+    let stand = s.get("stand").and_then(Json::str).unwrap();
+    let to = mm(e
+        .get("points")
+        .and_then(|p| p.get(stand))
+        .and_then(|p| p.get("at_mm")));
+    (
+        Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000),
+        format!("[{}, {}]", to[0] - at[0], to[2] - at[2]),
+    )
+}
+
 /// The furniture: (node, kind, where, fields).
 fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
     vec![
@@ -384,9 +411,12 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 more: Vec::new(),
             })?;
         }
-        // The pool table's `break_end` (slot 1) and `side` (slot 2), each stood off its slot as the entry has it, and
-        // the piste's `circle`, six places a body's clearance apart along its width.
+        // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
+        // slot as the entry has it, and the piste's `circle`, six places a body's clearance apart along its width.
         let (p, c) = (pool_at(), circle_at());
+        let at = |d: Vec3| Vec3::new(p.x + d.x, p.y + d.y, p.z + d.z);
+        let ((end, end_stand), (side, side_stand)) =
+            (slot_of(POOL, "break_end"), slot_of(POOL, "side"));
         let circle = [
             Vec3::new(700_000, 0, 0),
             Vec3::new(-700_000, 0, 0),
@@ -395,27 +425,15 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
             Vec3::new(0, 0, 700_000),
         ];
         for (thing, slot, stand, point, more) in [
-            (
-                pool(),
-                1,
-                "[-250, 0]",
-                Vec3::new(p.x - 1_350_000, 0, p.z),
-                Vec::new(),
-            ),
-            (
-                pool(),
-                2,
-                "[0, 350]",
-                Vec3::new(p.x, 0, p.z + 750_000),
-                Vec::new(),
-            ),
-            (piste(), 1, "[0, 400]", c, circle.to_vec()),
+            (pool(), 1, end_stand, at(end), Vec::new()),
+            (pool(), 2, side_stand, at(side), Vec::new()),
+            (piste(), 1, "[0, 400]".to_owned(), c, circle.to_vec()),
             // The dance floor's `on_the_floor` (its second slot), stood on its own point, and four more places 900 mm
             // apart round it.
             (
                 dance_floor(),
                 2,
-                "[0, 0]",
+                "[0, 0]".to_owned(),
                 dance_floor_at(),
                 vec![
                     Vec3::new(900_000, 0, 0),
