@@ -342,6 +342,9 @@ pub struct Activities {
     /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
     to_face: Vec<Id>,
     unplaced: Vec<(Id, Id)>,
+    /// What a restart did not bring back whole ([`Activities::restore`]): each activity node, its kind and why. Read
+    /// once by [`Activities::take_unrestored`].
+    unrestored: Vec<(Id, Name, Refusal)>,
 }
 
 impl Activities {
@@ -369,6 +372,7 @@ impl Activities {
             leaders: BTreeMap::new(),
             to_face: Vec::new(),
             unplaced: Vec::new(),
+            unrestored: Vec::new(),
         }
     }
 
@@ -2385,8 +2389,11 @@ impl Activities {
     }
 
     /// The activities of `tree` after a restart, read from their nodes and membership links: each started one takes
-    /// its members' role claims again through `c`, all or none. A member whose link is not in the tree is dropped.
-    /// No move is restored, since none is stored.
+    /// its members' role claims again through `c`, all or none for that activity. One whose claims cannot all be
+    /// taken again holds none and ends alone at the first tick ([`Activities::finish`]), each member leaving by the
+    /// ordinary leave; the others are restored. A node that does not read as an activity, and an activity of a kind
+    /// with no entry, are left in the tree. Each of these is named in [`Activities::take_unrestored`]. A member whose
+    /// link is not in the tree is dropped. No move is restored, since none is stored.
     pub fn restore(
         header: Header,
         rules: Rules,
@@ -2398,9 +2405,32 @@ impl Activities {
         let mut a = Activities::new(header, rules, state.next, kinds);
         for (id, n) in &state.nodes {
             if !a.kinds.contains_key(&n.kind) {
+                // An activity (its rules say so, or members are linked to it) whose kind has no entry.
+                let activity = a
+                    .rules
+                    .kinds
+                    .get(n.kind.as_str())
+                    .is_some_and(|k| k.owner == "activity")
+                    || tree.links_at(*id).iter().any(|e| {
+                        tree.link(e.link)
+                            .is_some_and(|(ty, ends, ..)| ty.as_str() == MEMBER && ends[1] == *id)
+                    });
+                if activity {
+                    let why = Refusal {
+                        name: "activity-kind-unknown",
+                        detail: n.kind.as_str().to_owned(),
+                    };
+                    a.unrestored.push((*id, n.kind.clone(), why));
+                }
                 continue;
             }
-            let mut node = Node::from_fields(&n.fields)?;
+            let mut node = match Node::from_fields(&n.fields) {
+                Ok(node) => node,
+                Err(r) => {
+                    a.unrestored.push((*id, n.kind.clone(), r));
+                    continue;
+                }
+            };
             let links: BTreeSet<Id> = tree.links_at(*id).iter().map(|e| e.link).collect();
             node.members.retain(|m| links.contains(&m.link));
             let mut drivers = BTreeMap::new();
@@ -2413,13 +2443,16 @@ impl Activities {
                 if !kind.beat && kind.roles.iter().any(|r| r.mv.is_some()) {
                     a.ending.insert(*id);
                 }
+                let mut failed = None;
                 for m in &node.members {
-                    let role = kind.role(&m.role).ok_or_else(|| Refusal {
-                        name: "role-unknown",
-                        detail: m.role.as_str().to_owned(),
-                    })?;
-                    let shape = shape_of(kind, role, bound);
-                    match c.claim(m.body, &shape) {
+                    let claimed = kind
+                        .role(&m.role)
+                        .ok_or_else(|| Refusal {
+                            name: "role-unknown",
+                            detail: m.role.as_str().to_owned(),
+                        })
+                        .and_then(|role| c.claim(m.body, &shape_of(kind, role, bound)));
+                    match claimed {
                         Ok(d) => {
                             drivers.insert(m.body, d);
                             // Fields apart (`kind` borrows the kinds): as [`Activities::hold`].
@@ -2430,12 +2463,20 @@ impl Activities {
                             }
                         }
                         Err(r) => {
-                            for (b, d) in drivers {
-                                let _ = c.release(b, d);
-                            }
-                            return Err(r);
+                            failed = Some(r);
+                            break;
                         }
                     }
+                }
+                // A member that cannot hold its role is not in the activity: it ends alone, holding nothing.
+                if let Some(r) = failed {
+                    for (b, d) in std::mem::take(&mut drivers) {
+                        let _ = c.release(b, d);
+                    }
+                    a.talking.retain(|_, x| x != id);
+                    a.holding.retain(|_, x| x != id);
+                    a.ending.insert(*id);
+                    a.unrestored.push((*id, n.kind.clone(), r));
                 }
             }
             a.live.insert(
@@ -2452,6 +2493,12 @@ impl Activities {
             );
         }
         Ok(a)
+    }
+
+    /// What the restart did not bring back whole, read once: each activity node, its kind and why. A started
+    /// activity named here ends at the first tick; any other is left in the tree.
+    pub fn take_unrestored(&mut self) -> Vec<(Id, Name, Refusal)> {
+        std::mem::take(&mut self.unrestored)
     }
 }
 
