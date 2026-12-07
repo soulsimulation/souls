@@ -1415,6 +1415,12 @@ export async function openLauncher(cfg = {}) {
     if (req.readableEnded) up.end(); else req.pipe(up);   // a retried GET: its (empty) body was already read
   }
   /** #2393: a browser asking for one of a world's pages (not the Soul API, MCP, the launcher's routes or a file). */
+  // #6360: the site's own "No page here", static: no script, nothing loaded from elsewhere, the path escaped
+  const noPage = (req, res, path) => {
+    const shown = path.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': NOINDEX })
+      .end(req.method === 'HEAD' ? undefined : `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No page here</title><body style="font:16px system-ui;max-width:640px;margin:12vh auto;padding:0 20px"><h1>No page here</h1><p>There is nothing at ${shown}.</p><p><a href="${B}/">See the worlds</a></p>`);
+  };
   const pageAsk = (req, rest) => (req.method === 'GET' || req.method === 'HEAD') && !/^\/(?:v1|mcp|__)(?:\/|$)/.test(rest) && !extname(rest) && String(req.headers.accept ?? '').includes('text/html');
   /** #2393: a page asked of a world still loading (or waiting for room) gets a small page that names the world and asks
    *  again by itself every `s` seconds (a meta refresh: no script, nothing loaded from elsewhere) until the world answers.
@@ -2119,11 +2125,18 @@ export async function openLauncher(cfg = {}) {
         // 3.19 character wire files *.mesh.glb + clips-*.glb were a 404 there and /w/eden never drew). A file this release
         // lacks still goes to a world below.
         if (path.startsWith('/modular/') && marsWebDir && !/[\\%]|\.\./.test(path) && /\.(glb|json|bin|webp|png|jpe?g|svg)$/i.test(path)) { const f = inside(join(marsWebDir, 'modular'), path.slice('/modular'.length)); if (f && serveFile(res, f, 'public, max-age=86400, stale-while-revalidate=604800', req)) return; }
-        if (path.startsWith('/world-assets/')) { const f = inside(join(root, 'worlds'), decodeURIComponent(path.slice('/world-assets'.length))); if (f && serveFile(res, f, 'public, max-age=3600', req)) return; }
+        if (path.startsWith('/world-assets/')) {
+          // #6382: a malformed percent-escape is the client's bad address, not a server error
+          let rel; try { rel = decodeURIComponent(path.slice('/world-assets'.length)); } catch { json(res, 400, { ok: false, code: 'bad-path' }); return; }
+          const f = inside(join(root, 'worlds'), rel); if (f && serveFile(res, f, 'public, max-age=3600', req)) return;
+        }
         if (serveMarsStatic(req, res, path)) return;
       }
       // Anything else a world page asks for (Mars assets, engine files, …): any running world serves it (base stripped).
       // Original worlds at the root: the world the laptop proxy sent that path to (woken if asleep), as before the move.
+      // #6360: a page ask that no rule above claimed is "No page here", answered here; no world is asked or woken.
+      // The stream (/s/) and, at a legacy root, a path an original world owns still go on to a world.
+      if (pageAsk(req, path) && !/^\/s(?:\/|$)/.test(path) && !(oldRoot && legacyWorldFor(path))) { noPage(req, res, path); return; }
       const p = oldRoot ? await oldWorldPort(path) : anyRunning();
       const rootWorld = p && registry.worlds.find(w => pool.status(w.slug).port === p);
       if (rootWorld && cutover?.handle(req, res, rootWorld, url)) return;
@@ -2131,8 +2144,10 @@ export async function openLauncher(cfg = {}) {
       if (p) { proxyHttp(req, res, p, { path: B ? path + url.search : undefined, noindex: true }); return; }
       json(res, 404, { ok: false, code: 'not-found' });
     } catch (e) {
-      log(`error ${req.method} ${path}: ${e.message}`);
-      if (!res.headersSent) json(res, 500, { ok: false, code: 'internal', message: e.message }); else res.destroy();
+      // #6382: the exception goes to the log only; the caller gets a fixed message and an id to quote
+      const id = randomBytes(6).toString('hex');
+      log(`error ${id} ${req.method} ${path}: ${e.stack ?? e.message}`);
+      if (!res.headersSent) json(res, 500, { ok: false, code: 'internal', message: 'Something went wrong on our side.', requestId: id }); else res.destroy();
     }
   });
   // Idle keep-alive connections outlive the proxy's own idle timeout (Caddy's upstream default is 2 min), so the proxy, not
