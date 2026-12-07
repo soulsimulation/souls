@@ -56,6 +56,9 @@ const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(nu
 /** How long a pointer or part read may take before it is given up (25 Nov): a read that never answers would hold the
  *  poll, which waits for it, for good; given up, it is an error like a failed read, and the next poll reads again. */
 const READ_MS = 5000;
+/** #6354: how long a baseline or its words may take: the largest (about 9 MB) at 1 Mbit/s is about 72 s, and this stays
+ *  under the page's 120 s first-load limit (stream-health.ts). A read given up is a failed try like any other. */
+const BASELINE_MS = 90_000;
 
 /** #5068 item 13: whether a read was refused (any answer but a 2xx or a 404) or did not answer since this was last
  *  cleared, and how many polls in a row had one. A 404 is a file not written yet (the next part, a starting world's
@@ -63,9 +66,9 @@ const READ_MS = 5000;
 let refused = false;
 let fails = 0;
 
-/** `timed`: given up after READ_MS. Baselines are not: a slow viewer's 9 MB baseline may well take longer. */
-async function get(url: URL, timed = false, onRefused?: () => void): Promise<Uint8Array | null> {
-  const res = await fetch(url, { cache: 'no-store', ...(timed ? { signal: AbortSignal.timeout(READ_MS) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
+/** `limitMs`: the read, body included, is given up after it (0: never). */
+async function get(url: URL, limitMs = 0, onRefused?: () => void): Promise<Uint8Array | null> {
+  const res = await fetch(url, { cache: 'no-store', ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
   return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
 }
@@ -190,14 +193,14 @@ type StreamPointer = Pointer & { header: string; baseline?: string; generation?:
 async function run(stream: URL) {
   // #4898: the first pointer is asked for while the WASM loads; only reading it needs the WASM.
   refused = false;
-  let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), true).catch(() => null);
+  let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), READ_MS).catch(() => null);
   await init();
   // A starting/restarting world may not have published its pointer yet. Keep one bounded read in flight;
   // parse only after it answers, outside the retry catch, so invalid pointer bytes remain a visible error.
   let first: Uint8Array | null = null;
   while (!first) {
     if (!asked) refused = false;
-    first = await (asked ?? get(new URL('pointer', stream), true).catch(() => null));
+    first = await (asked ?? get(new URL('pointer', stream), READ_MS).catch(() => null));
     asked = null;
     fails = refused ? fails + 1 : 0;
     if (!first) await new Promise((resolve) => setTimeout(resolve, Math.max(POLL_MS, backoffMs(fails))));
@@ -243,12 +246,12 @@ async function run(stream: URL) {
       const file = path(p, `${k}${suffix}`);
       if (fetching.has(file)) continue;
       let lost = false;
-      const read = get(new URL(file, stream), true, () => { lost = true; }).catch(() => null);
+      const read = get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => null);
       fetching.set(file, read);
       void read.then((b) => { if (b) partRead = true; else if (lost && fetching.get(file) === read) fetching.delete(file); });
     }
     const file = path(p, `${n}${suffix}`);
-    const bytes = fetching.get(file) ?? get(new URL(file, stream), true);
+    const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS);
     fetching.delete(file);
     return bytes.then((b) => (b === undefined ? partFile(p, n, suffix, upTo) : b));
   };
@@ -380,15 +383,17 @@ async function run(stream: URL) {
   };
   const install = async (p: StreamPointer) => {
     // #4898: a baseline's words are asked for beside it. A failed read is thrown where they are used.
-    const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream)) : null;
+    const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
-    const header = await get(new URL(`../../../headers/${p.header}`, stream));
+    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS);
     if (!header) throw new Error('no header');
     if (!p.generation) { player = new StreamPlayer(header); active = undefined; return; }
     if (!/^[0-9a-f]{64}$/.test(p.generation) || p.baseline !== p.generation) throw new Error('stream-generation-record');
-    const baseline = await get(new URL(path(p, 'baseline'), stream));
+    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS);
+    // #6354: refused or not there is not corruption: only bytes that came and do not match are a hash error
+    if (!baseline) throw new Error('stream-baseline-refused');
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
-    if (!baseline || (globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
+    if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(baseline);
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
@@ -504,7 +509,21 @@ async function run(stream: URL) {
     }
     post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}) } });
   };
-  await install(ptr);
+  // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
+  // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the
+  // pointer read again first (a release may have moved the stream to a new generation). A baseline this page cannot
+  // read is not tried again (refuseFormat: the page reloads), nor are pointer bytes that do not parse.
+  for (;;) {
+    refused = false;
+    try { await install(ptr); fails = 0; break; } catch (e) {
+      if (String((e as Error)?.message ?? e).startsWith('stream-format')) throw e;
+      post({ t: 'error', message: String((e as Error)?.stack ?? e) });
+      fails++;
+      await new Promise((resolve) => setTimeout(resolve, Math.max(POLL_MS, backoffMs(fails))));
+      const b = await get(new URL('pointer', stream), READ_MS).catch(() => null);
+      if (b) ptr = readPtr(b) as StreamPointer;
+    }
+  }
   // #5068 item 13: a poll with a refused or unanswered read is followed by a wait that grows (backoffMs), counted in
   // polls passed over; the first poll whose reads are all good goes back to the usual pace.
   let wait = 0;
@@ -515,7 +534,7 @@ async function run(stream: URL) {
     refused = false;
     partRead = false;
     try {
-      const b = await get(new URL('pointer', stream), true);
+      const b = await get(new URL('pointer', stream), READ_MS);
       const latest = b ? readPtr(b) as StreamPointer : ptr;
       if (latest.generation !== active) {
         // #3825: the handoff names the generation it closes (none for the legacy stream). A viewer on it drains it and
