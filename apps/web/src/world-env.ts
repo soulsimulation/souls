@@ -104,7 +104,7 @@ export function sharedCoverProbe(root: THREE.Object3D): CoverProbe {
 // ---------------------------------------------------------------- the living view of a god world
 
 type ModelLike = {
-  entities: Map<string, { id: string; def: string; state?: Record<string, unknown> }>;
+  entities: Map<string, { id: string; def: string; state?: Record<string, unknown>; in?: { parent: string } }>;
   resolvedDef(ref: string): { components?: { light?: AuthoredLight; lights?: AuthoredLight[] }; tags?: string[]; size?: { box?: readonly number[] };
     make?: { args?: { shapes?: readonly { kind?: string; at?: readonly number[]; glow?: number }[] } } } | undefined;
   worldPose(e: unknown): { x: number; y: number; z: number; yaw?: number; s?: number };
@@ -126,6 +126,10 @@ const POOL_LAMP = (() => { const v = typeof location !== 'undefined' ? Number(ne
 const POOL_RADIUS = (() => { const v = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('poolr')) : NaN; return Number.isFinite(v) && v > 0 && v < 4 ? v : 0.3; })();
 /** #5904: a strand's per-bulb pool radius per metre its bulb hangs above the ground, its halo per metre of radius, and
  *  its band's peak against a lamp's; the light of a strand def that names none. */
+/** #6672: the night map holds one ground height per place, so a pool lights every storey under it. A light standing on a
+ *  storey this far (m) above the ground (its holder's height: a desk on an upper floor) paints no pool, or it would light
+ *  the rooms below through their ceilings and drown the pools of the lights there; its bulb and halo are still drawn. */
+const UPPER_STOREY = 2;
 const STRAND_RADIUS = 0.75, STRAND_HALO = 1.6, STRAND_PEAK = 1.4, STRAND_LIGHT: AuthoredLight = { color: '#ffd9a0', range: 4 };
 type SkyModel = Pick<ModelLike, 'entities' | 'resolvedDef' | 'worldPose' | 'readPass' | 'constants'> & { ground?(): { waters?: { area?: [number, number][]; level?: number }[] } };
 /** W2b: the balloons' loops ([cx, cz, rx, rz] × 4, or null for none) and the fog band ([x0, z0, x1, z1] over the largest
@@ -264,6 +268,9 @@ export class GodWorldLiving {
           sources.push({ x, z, base, radius, intensity: POOL_LAMP * STRAND_PEAK * Math.min(1, spacing / (Math.sqrt(Math.PI) * radius)), color: light.color ?? '#ffe9c4', halo: radius * STRAND_HALO, pattern: light.pattern, phase: lightPhase(e.id, i, own.length, light.pattern) });
         }
       }
+      // the height it stands at: its holder's (a lamp on a desk stands on the desk's storey), else its own
+      const holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined, standsAt = holder ? m.worldPose(holder).y : p.y;
+      const upper = !moving && standsAt - ((this.layer.groundPeek ? this.layer.groundPeek(p.x, p.z) : this.layer.groundAt(p.x, p.z)) ?? 0) > UPPER_STOREY;
       for (const [i, light] of lights.entries()) {
         if (light.on === false) continue;
         const at = light.at, dx = (at?.[0] ?? 0) * scale, dz = (at?.[at.length - 1] ?? 0) * scale;
@@ -271,7 +278,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) sources.push({ x, z, base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase });
+        if (!strand && !upper) sources.push({ x, z, base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase });
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
