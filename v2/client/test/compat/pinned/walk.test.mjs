@@ -184,8 +184,10 @@ for (const r of [pin, ...pin.supported]) {
 
     // Look, then find.
     verb('look');
-    const look = await waitFor('a look that sees the world', async () => { const l = await run(['look']); return l.d?.ok !== false && l.code === 0 && l; });
-    assert.ok(look.d?.doing, `look says what the Soul is doing: ${look.said}`);
+    // The client says when its copy is not the world yet (`stale`, a `gap`); a look counts once it is.
+    let look;
+    await waitFor('a look that sees the world', async () => { look = await run(['look']); return look.code === 0 && look.d?.ok && look.d.doing && !look.d.stale && !look.d.gap; })
+      .catch((e) => assert.fail(`${e.message}: the last ${look?.said}`));
     verb('find');
     const found = await run(['find', 'door']);
     assert.equal(found.code, 0, found.said);
