@@ -223,6 +223,76 @@ health page (O21, `/ops/health`) shows it in each world's Watcher row: a time mo
 the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
 sent).
 
+## The canary
+
+The watcher says a process is alive; the canary (#6532, `v2/tools/ops/watch/canary.mjs`) says a Soul can connect and
+act right now, and how long that takes. It is the second job of the watcher's scheduled workflow
+(`.github/workflows/watch.yml`, the same schedule line, `2-59/5 * * * *`), off the machine, through the public address:
+one marked test Soul of the unlisted world `release-probe`, with no mind, that says nothing. Each run fetches the
+released client as a new person does (`<world>/soul.mjs`, else `eden.mjs`, checked against its `.sha256`) into the
+canary's Souls folder, writes the Soul's two home files (`config.json`, `credentials.json`) there from the secret
+`CANARY_SOUL`, and runs the client in that folder: the client in the canary's Souls folder is given as
+`--client "$HOME/souls/soul.mjs"`. The steps, each with a 60 s limit and the whole run under 4 minutes, so runs never
+stack: `start`; `status` each second until it says connected, synced and in the world (`signin_s`); `act wave --wait`
+(`receipt_s`); `quit`, always, so each run measures a fresh connection.
+
+Each run appends one line to `canary.jsonl` (kept eight days in the Actions cache, `canary-state-*`): `at`, `ok`, the
+step that failed and its refusal's name, `signin_s`, `receipt_s`, the client's version, the version the world serves,
+the world's build, and `woke: true` when the look (`WATCH_TOKEN`) said the world was asleep at the start (it then
+measures the wake too). The run's public log is one line of counts; each run's job summary has the day so far (UTC),
+the same as `node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
+worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
+
+### Making the test Soul (once, the owner)
+
+From any machine with Node 22.18 or later and `gh` signed in to this repository, in a checkout of it. The token goes
+from the client's home straight into the secret: it is never printed, and the folder is removed afterwards.
+
+```bash
+CANARY_DIR=$(mktemp -d) && (cd "$CANARY_DIR" && curl -fsSO https://soul.game/w/release-probe/eden.mjs \
+  && curl -fsSO https://soul.game/w/release-probe/eden.mjs.sha256 && shasum -a 256 -c eden.mjs.sha256 \
+  && node eden.mjs pair https://soul.game/w/release-probe/ --name Canary)
+```
+
+It prints a request code. On the directory machine, approve it as an operator test Soul ([test-souls.md](test-souls.md)):
+
+```bash
+node v2/tools/ops/test-soul approve release-probe <code> --directory "$DIRECTORY_ORIGIN"
+```
+
+Back on the first machine: start it, see it stand in the world and wave once, end it, and make the secret.
+
+```bash
+(cd "$CANARY_DIR" && node eden.mjs start && sleep 5 && node eden.mjs status | grep -o '"in_world":[a-z]*' \
+  && node eden.mjs act wave --wait | grep -o '"phase":"[a-z]*"' && node eden.mjs quit)
+node v2/tools/ops/watch/canary.mjs --pack "$CANARY_DIR/.souls" | gh secret set CANARY_SOUL --repo soulsimulation/souls
+rm -rf "$CANARY_DIR"
+gh workflow run watch.yml --ref main
+```
+
+Expected: `"in_world":true`, then `"phase":"done"`; the dispatched run's `canary` job prints one line with `"ok":true`.
+The job needs `WATCH_DISCORD_WEBHOOK` too (the watcher's step 3 above); without either secret it prints
+`canary: not configured` and ends green. `--pack` refuses to print to a terminal. To retire the Soul:
+`node v2/tools/ops/test-soul retire <soul> --directory "$DIRECTORY_ORIGIN"` and `gh secret delete CANARY_SOUL`.
+
+### What its messages mean
+
+Two failed runs in a row send one message; the first good run after them sends one; nothing in between. A message
+that could not be sent is sent on the next run. A failed run is a reason to look, never to restart anything: a
+restart by hand hides the cause.
+
+| message | what failed | where to look |
+|---|---|---|
+| `... the last failed at fetch: http-404` (or another `http-<n>`) | the client is not served at the world's address | the front door's routes for `/w/release-probe/` (#6338 to #6342 were this) |
+| `... at fetch: checksum` | the served client is not the bytes its `.sha256` names | the served set on the machine (`/usr/local/lib/souls/client`) |
+| `... at start: <refusal>` | the client could not start or sign in; `token.refused` means the Soul was retired or its token revoked | the directory and the gateway; a retired Soul is made again (above) |
+| `... at status: not-connected` | the client never connected in 60 s | the gateway of `release-probe`, the front door's socket route, and whether the world woke (the watcher's messages) |
+| `... at status: not-in-world` or `syncing` | connected, but its body is not in its copy in 60 s | the world's log; a body gone from the world |
+| `... at act: <refusal>` | the world refused the wave by that name | the world's log for that refusal |
+| `... at act: timeout` or `still-running` | the wave's receipt did not end in 60 s | a stalled world (the watcher's `stalled` or `lag`) |
+| `... at quit: <refusal>` | the client's background process did not end | the client's release (it ended with the runner) |
+| `Souls recovered: the canary Soul acts on production again (...)` | a good run after a told failure, with its two times | nothing |
+
 ## The proof run
 
 `node v2/tools/ops/watch/drill.mjs --dir <empty folder>`, about 8 minutes on any machine: two test instances with
