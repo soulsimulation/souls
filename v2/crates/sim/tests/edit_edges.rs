@@ -14,15 +14,16 @@
 //!   square's middle can start (`World::plan`).
 //! - **The rule.** Never "edit allowed" with "the mover does not hold the Soul"; the kept and the whole rebuild give
 //!   the same answers. Refusals are fine. Every Soul stands on its ground before the edit.
-//! - **Known to fail** (`Row::known`, #5633's follow-up task): the check allows an edit that leaves a Soul up to 20 mm
-//!   inside the cut, where the mover does not hold it. Those rows are expected, and the test fails if any other row
-//!   is allowed and not held, or if a fix clears them without clearing the list.
+//! - **Inside the cut** (#6708): every Soul inside the cut, from 1 µm to the crate's middle, is refused
+//!   `edit.would-bury` by both checks: the check reads the ground after the edit at the Soul's exact point, as the
+//!   mover does.
 //!
 //! `cargo test -p sim --test edit_edges -- --nocapture` prints the table.
 
 mod common;
 
 use import_eden::F_SOLIDS;
+use replica::edit::BURIES;
 use replica::effects::{
     Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
 };
@@ -182,21 +183,6 @@ impl Row {
     }
     fn agree(&self) -> bool {
         self.kept == self.whole && self.mover_kept == self.mover_whole
-    }
-    /// Known to fail (#5633's sweep, its fix a task of its own): a Soul standing up to 20 mm inside the cut. The check
-    /// finds it ground after the edit within `AT_EDGE` (20 mm, `sim::edit::safety`) and allows the edit; the mover,
-    /// which reads the exact point, does not hold it there. On a square's line the check reads only the squares that
-    /// hold the point rounded to the millimetre, so only a Soul within half a millimetre of the line is allowed. The
-    /// commit's placing refuses each (`off-surface`), so the world refuses the edit, but not by the check's name.
-    fn known(&self) -> bool {
-        let Some(o) = self.off.filter(|&o| o < 0) else {
-            return false;
-        };
-        -o <= if self.line == "square line" {
-            500
-        } else {
-            20_000
-        }
     }
 }
 
@@ -400,13 +386,11 @@ fn edit_check_and_mover_agree_at_an_edge() {
             assert!(r.allowed(), "{name}: allowed");
             assert_eq!(r.mover_kept, [true; 3], "{name}: the mover holds it");
         }
-        // The known wrong allows, and only those (a fix that clears them clears this list too).
-        assert_eq!(r.wrong(), r.known(), "{name}: allowed and not held");
-        if r.known() {
-            assert!(
-                matches!(r.rebind, Some(Err(_))),
-                "{name}: the commit's placing refuses the known wrong allow"
-            );
+        // Never allowed and not held.
+        assert!(!r.wrong(), "{name}: allowed and not held");
+        // Inside the cut, buried, by the check's own name.
+        if r.off.is_none_or(|o| o < 0) {
+            assert_eq!(r.kept, Some(BURIES), "{name}: buried");
         }
     }
 }

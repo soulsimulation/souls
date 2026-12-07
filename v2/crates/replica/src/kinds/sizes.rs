@@ -62,6 +62,14 @@ impl Size {
         }
     }
 
+    /// How much further than a standard body this class reaches, mm (#6521): every reach is counted from the body's
+    /// edge, so it grows by the class's radius less the standard radius. Never below 0: a small body reaches as far
+    /// as a standard one.
+    pub const fn reach_more_mm(self) -> i64 {
+        let more = self.radius_mm() - Size::Standard.radius_mm();
+        if more > 0 { more } else { 0 }
+    }
+
     /// The least distance between the centres of a body of this class and one of `other` at rest, mm: both radii,
     /// a small body counted as standard (two standard bodies, or a small and a standard, keep 560 mm). Births, the
     /// make-way's step aside and step back, and a restart's placing keep each pair of bodies this far apart.

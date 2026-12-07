@@ -71,8 +71,8 @@ pub fn with_height(h: i64, v: i64) -> i64 {
 }
 
 /// How far a body of build `build` with feet at `from` is from the thing whose entry is `entry`, µm: across x and z
-/// from the body's edge (a standard body's radius from its feet, [`crate::ground::HUMAN_RADIUS`]: a hand reaches from
-/// the shoulder, not the feet) to the nearer of the thing's point `point` its entry names and its nearest surface,
+/// from the body's edge (its class's radius from its feet: a hand reaches from the shoulder, not the feet; #6521 grows
+/// no move's reach for it) to the nearer of the thing's point `point` its entry names and its nearest surface,
 /// the box its entry's `geometry.bounds_mm` gives (centred on its place); and in height, how far the point or the box
 /// lies outside the body's reach above and below its feet ([`off_height`]). `on` carries a point of the thing's frame
 /// into the body's; `None` when the entry gives neither or `on` carries none.
