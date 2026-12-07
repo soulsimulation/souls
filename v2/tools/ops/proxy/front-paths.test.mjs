@@ -1,6 +1,6 @@
 // One list of what goes where (front-paths.json), and every copy of it held to it: the two front-door files
-// (soul-game-moved.caddy, production's; soul-game.caddy, the local world's), today's launcher's AGENT_PATH
-// (tools/world-launcher/cutover.mjs) and the viewers' origin's routes (v2/tools/origin/world-routes.mjs). Plain text
+// (soul-game-moved.caddy, production's; soul-game.caddy, the local world's), today's launcher's AGENT_PATH and
+// DIRECTORY_WORLD_ROUTES (tools/world-launcher/cutover.mjs) and the viewers' origin's routes (v2/tools/origin/world-routes.mjs). Plain text
 // reads; no Caddy needed.
 //   node --test v2/tools/ops/proxy/front-paths.test.mjs
 import { test } from 'node:test';
@@ -58,12 +58,17 @@ test('the connector\'s pattern: both front-door files', () => {
   }
 });
 
-test('the directory\'s paths: the agent\'s the same in both files, the accounts each file\'s own', () => {
+test('the directory\'s paths: the agent\'s and the world routes the same in both files, the accounts each file\'s own', async () => {
+  // #6340: the world routes are today's launcher's relay list too
+  const { DIRECTORY_WORLD_ROUTES } = await import(join(REPO, 'tools/world-launcher/cutover.mjs'));
+  assert.deepEqual(sorted(DIRECTORY_WORLD_ROUTES), sorted(PATHS.directory.worlds.paths), 'cutover.mjs DIRECTORY_WORLD_ROUTES differs from front-paths.json');
   for (const [name, text] of Object.entries(FILES)) {
     const paths = one(text, /^\s*@pairing path (.*)$/m, `${name} @pairing`).trim().split(/\s+/);
     const agent = paths.filter((p) => p.startsWith('/v1/pair/') || p.startsWith('/v1/agent/'));
     assert.deepEqual(sorted(agent), sorted(PATHS.directory.agent), `${name}'s directory agent paths differ from front-paths.json`);
-    assert.deepEqual(sorted(paths.filter((p) => !agent.includes(p))), sorted(PATHS.directory.site[name]), `${name}'s other directory paths differ from front-paths.json (directory.site)`);
+    const worlds = paths.filter((p) => p.startsWith('/v1/worlds'));
+    assert.deepEqual(sorted(worlds), sorted(PATHS.directory.worlds.paths), `${name}'s directory world routes differ from front-paths.json (directory.worlds)`);
+    assert.deepEqual(sorted(paths.filter((p) => !agent.includes(p) && !worlds.includes(p))), sorted(PATHS.directory.site[name]), `${name}'s other directory paths differ from front-paths.json (directory.site)`);
     // the directory counts its limits per visitor: the visitor's address, replaced (#6584)
     const rest = text.slice(text.indexOf('handle @pairing {') + 1), block = rest.slice(0, rest.search(/\n\s*(@|handle)/));
     assert.match(block, /header_up X-Forwarded-For \{client_ip\}/, `${name}: the directory is not given the visitor's address`);

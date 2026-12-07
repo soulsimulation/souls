@@ -134,7 +134,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { FORK_SLUGS, RESERVED, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
 import { ChildPool, PSS_EVERY_MS, UNLOADED, compileCacheDir, defaultCommand, forkCommand, worldState } from './children.mjs';
 import { canonicalRequest } from './world-urls.mjs';
-import { cutoverFence, routeOnlyId, searchPlaces, searchText, withV2Stream } from './cutover.mjs';
+import { DIRECTORY_WORLD_ROUTES, cutoverFence, routeOnlyId, searchPlaces, searchText, withV2Stream } from './cutover.mjs';
 import { appFiles } from './app-files.mjs';
 import { movedAssets } from './moved-assets.mjs';
 import { placeShotKeeper, placeShots } from './place-shots.mjs';
@@ -778,6 +778,21 @@ export async function openLauncher(cfg = {}) {
         headers: { 'content-type': 'application/json', ...(dev ? {} : { authorization: `Bearer ${tok}` }) }, body: JSON.stringify(dev ? { test_person: tok.slice(4, 40) } : {}) });
       res.writeHead(r.status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(await r.text());
     } catch { json(res, 503, { ok: false, code: 'directory.unreachable', message: 'Your agents cannot be read just now; try again.' }, { 'retry-after': '5', 'cache-control': 'no-store' }); }
+  }
+  /** #6340: a god's handoff and archive and a creator's welcome words and visitors (cutover.mjs DIRECTORY_WORLD_ROUTES),
+   *  posted to the site's root, are the directory's. The front door routes them there; when its file lacks them, they
+   *  reach here and are passed on as they came (body and Authorization), the directory's status and JSON returned
+   *  unchanged. The directory checks the sign-in and who the creator is; this adds nothing and decides nothing. */
+  async function relayDirectoryWorld(req, res, path) {
+    const v2 = { 'cache-control': 'no-store', 'x-souls-system': 'v2' };
+    if (req.method !== 'POST') { json(res, 405, { refused: 'method' }, { ...v2, allow: 'POST' }); return; }
+    const chunks = []; let n = 0;
+    for await (const c of req) { n += c.length; if (n > 4096) { json(res, 413, { refused: 'too-large' }, v2); return; } chunks.push(c); }
+    try {
+      const r = await fetch(`${directoryUrl}${path}`, { method: 'POST', signal: AbortSignal.timeout(3000), body: Buffer.concat(chunks, n),
+        headers: { 'content-type': req.headers['content-type'] ?? 'application/json', ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) } });
+      res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/json', ...v2, 'x-robots-tag': NOINDEX }).end(Buffer.from(await r.arrayBuffer()));
+    } catch { json(res, 502, { refused: 'directory-unreachable' }, { ...v2, 'retry-after': '5' }); }
   }
   /** A world the new engine runs: the page's sign-in check (ClerkBridge, GET /v1/account/session -> {accountId, issuer,
    *  subject}) is the directory's (`POST /v1/account/session`, which verifies the token and answers {account}); the
@@ -1805,6 +1820,8 @@ export async function openLauncher(cfg = {}) {
         catch (e) { json(res, 503, { ok: false, code: e.message }); }
         return;
       }
+      // #6340: the directory's world routes, exact paths only, when the front door has not sent them there itself
+      if (DIRECTORY_WORLD_ROUTES.includes(path)) { await relayDirectoryWorld(req, res, path); return; }
       // #6198: a world's /mcp, moved or not, is the connector's (the front door's route), never a world's
       if (/^\/w\/[^/]+\/mcp(?:\/|$)/.test(path)) { mcpNotHere(req, res); return; }
       const cutoverSlug = /^\/(?:w|__sim\/worlds)\/([^/]+)(?:\/|$)/.exec(path)?.[1];

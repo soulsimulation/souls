@@ -20,6 +20,11 @@
 #   agent's feedback and reports (/v1/agent/feedback[/*], /v1/agent/reports[/*]); and /pair, the owner's pairing card
 #   (pair.html from the live release's web build). The directory counts its limits per visitor: X-Forwarded-For is
 #   replaced with the visitor's address, never appended (#6584).
+# - The directory's world routes, a god's handoff and archive (/v1/worlds/handoff/offer|cancel|accept,
+#   /v1/worlds/archive, God Mode's Forsake) and a creator's welcome words and visitors (/v1/worlds/welcome,
+#   /v1/worlds/visitors), to the directory (tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES, #6340; the launcher
+#   relays them there too when a file lacks them). Never /v1/worlds itself or /v1/worlds/settings: the launcher asks
+#   those on the page's behalf.
 # - The accounts, /v1/account[/*], to the directory too: a world's page exchanges its sign-in there for its view token,
 #   and the pairing card approves an agent's login at /v1/account/requests/<id>. Today's pages ask their own world's
 #   /w/<slug>/v1/account/*, which stays with today's launcher.
@@ -70,7 +75,7 @@ https://soul.game {
   }
   # The worlds, one line each, made from the routes table at install (frontdoor-install.sh)
   @@WORLD_LINES@@
-  @pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account /v1/account/*
+  @pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account /v1/account/* /v1/worlds/handoff/offer /v1/worlds/handoff/cancel /v1/worlds/handoff/accept /v1/worlds/archive /v1/worlds/welcome /v1/worlds/visitors
   handle @pairing {
     header X-Souls-System v2
     header X-Robots-Tag "noindex, nofollow"
