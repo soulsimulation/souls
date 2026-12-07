@@ -63,7 +63,7 @@ a night unless a core path is broken, saying why in the morning report. The reas
    release (the newest `v*` tag) and the client is not stamped, stamps it (`release-client.mjs stamp`: `stamp.mjs`
    with the next patch) in its own pull request (`bot/eden-sync-<sha12>`, `merge:ready`). The release only checks the
    head (`release-client.mjs check`) and refuses one from before that pull request merged, naming it; it never makes a
-   commit of its own that would need CI again ([versioning](../process/versioning.md#the-client-version)).
+   commit of its own that would need CI again ([versioning](../process/versioning.md)).
 1. **Gate receipt.** The candidate commit has a clean full-scope receipt from the
    [remote gate](../testing/remote-gate.md) (`tools/test-harness/release-gate.sh`), combined with the V7 browser walk
    into a ship receipt (`tools/test-harness/ship-receipt.mjs`). Start the gate after the head's push-to-main CI run is
