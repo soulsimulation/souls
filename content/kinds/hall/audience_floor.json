@@ -1,0 +1,110 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:hall_audience_floor",
+  "owner": "thing",
+  "links": {
+    "speaker": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "listener": { "n": 2, "from": "body", "most": 40, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "stage": { "role": "stand", "at_mm": [0, 0, -3800], "yaw_mdeg": 0 },
+    "front_of_the_audience": { "role": "stand", "at_mm": [0, 0, -1500], "yaw_mdeg": 180000 }
+  },
+  "slots": {
+    "on_the_stage": { "admits": "body", "most": 1, "at_mm": [0, 0, -3800], "stand": "stage" },
+    "in_the_audience": {
+      "admits": "body",
+      "most": 40,
+      "at_mm": [0, 0, -1500],
+      "yaw_mdeg": 180000,
+      "arrange": { "shape": "rows", "apart_mm": 800, "row_mm": 1000, "facing": "stage" },
+      "stand": "front_of_the_audience"
+    }
+  },
+  "geometry": { "bounds_mm": [6400, 200, 9000] },
+  "roles": {
+    "speaker": { "need": "required", "places": { "in": "this", "slots": ["on_the_stage"] } },
+    "listener": { "need": "optional", "places": { "in": "this", "slots": ["in_the_audience"] } }
+  },
+  "forms": {
+    "take_the_stage": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "slot_free", "slot": "on_the_stage" }, { "need": "unlinked", "link": "listener", "end": "actor" }],
+      "steps": [{ "step": "walk_to", "point": "on_the_stage" }],
+      "effects": [
+        { "change": "link", "link": "speaker", "from": "actor", "event": "took_the_stage" },
+        { "change": "reparent", "what": "actor", "into": "on_the_stage", "event": "stood_on_the_stage" }
+      ]
+    },
+    "leave_the_stage": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "speaker", "from": "actor", "event": "left_the_stage" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_off_the_stage" }
+      ]
+    },
+    "join_the_audience": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "spot": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [
+        { "need": "unlinked", "link": "listener", "end": "actor" },
+        { "need": "unlinked", "link": "speaker", "end": "actor" },
+        { "need": "slot_free", "slot": { "arg": "spot" } }
+      ],
+      "steps": [{ "step": "walk_to", "point": { "arg": "spot" } }],
+      "effects": [
+        { "change": "link", "link": "listener", "from": "actor", "event": "joined_the_audience" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "spot" }, "event": "stood_in_the_audience" }
+      ]
+    },
+    "leave_the_audience": {
+      "who": { "link": "listener" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "listener", "from": "actor", "event": "left_the_audience" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_out_of_the_audience" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [0, 20, -3500], "size": [6400, 40, 2000], "tint": "stage" },
+        { "kind": "box", "at": [0, 41, -2520], "size": [6400, 4, 40], "tint": "edge" },
+        { "kind": "box", "at": [0, 10, 1000], "size": [6400, 20, 7000], "tint": "floor" },
+        { "kind": "box", "at": [-1600, 21, 1000], "size": [20, 2, 7000], "tint": "line" },
+        { "kind": "box", "at": [1600, 21, 1000], "size": [20, 2, 7000], "tint": "line" }
+      ],
+      "palette": { "stage": "#6b4a2f", "edge": "#d9b45a", "floor": "#8a8f96", "line": "#c9ccd1" },
+      "tags": ["hall", "audience", "stage", "gathering"]
+    }
+  },
+  "text": {
+    "card": "An audience floor: one Soul takes the stage, the others stand in rows facing it, the front row first.",
+    "gathering": "gathering",
+    "audience": "audience",
+    "stage": "stage",
+    "howto_listen": "Join the audience: you walk to a free place in the rows facing the stage and stand there; leave the audience to go.",
+    "howto_speak": "Take the stage and speak to the rows in front of you; leave the stage to go."
+  },
+  "card": { "text": "card", "category": "gathering", "synonyms": ["audience", "stage"] },
+  "howtos": {
+    "listen": { "text": "howto_listen", "steps": [{ "form": "join_the_audience" }, { "form": "leave_the_audience" }] },
+    "speak": { "text": "howto_speak", "steps": [{ "form": "take_the_stage" }, { "form": "leave_the_stage" }] }
+  }
+}
