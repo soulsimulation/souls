@@ -170,30 +170,35 @@ fn entry(kind: &str) -> Json {
     .unwrap()
 }
 
-/// Slot `slot` of `kind`'s entry as a served world registers it: where it lies off its thing (µm, the thing unturned)
-/// and its stand point off the slot (`[x, z]`, mm), both read from the entry.
+/// Where `section`'s `name` (a slot or a point) of `kind`'s entry lies off its thing (`at_mm`, as µm, the thing
+/// unturned), and the entry's record of it.
+fn at_of(kind: &str, section: &str, name: &str) -> (Vec3, Json) {
+    let it = entry(kind)
+        .get(section)
+        .and_then(|s| s.get(name))
+        .cloned()
+        .unwrap();
+    let mm: Vec<i64> = it
+        .get("at_mm")
+        .and_then(Json::arr)
+        .unwrap()
+        .iter()
+        .map(|n| match n {
+            Json::Int(n) => *n as i64 * 1000,
+            _ => panic!("{kind} {name}: a whole number of mm"),
+        })
+        .collect();
+    (Vec3::new(mm[0], mm[1], mm[2]), it)
+}
+
+/// Slot `slot` of `kind`'s entry as a served world registers it: where it lies off its thing (µm) and its stand point
+/// off the slot (`[x, z]`, mm), both read from the entry.
 fn slot_of(kind: &str, slot: &str) -> (Vec3, String) {
-    let e = entry(kind);
-    let mm = |v: Option<&Json>| -> Vec<i64> {
-        v.and_then(Json::arr)
-            .unwrap()
-            .iter()
-            .map(|n| match n {
-                Json::Int(n) => *n as i64,
-                _ => panic!("{kind} {slot}: a whole number of mm"),
-            })
-            .collect()
-    };
-    let s = e.get("slots").and_then(|s| s.get(slot)).unwrap();
-    let at = mm(s.get("at_mm"));
-    let stand = s.get("stand").and_then(Json::str).unwrap();
-    let to = mm(e
-        .get("points")
-        .and_then(|p| p.get(stand))
-        .and_then(|p| p.get("at_mm")));
+    let (at, it) = at_of(kind, "slots", slot);
+    let (to, _) = at_of(kind, "points", it.get("stand").and_then(Json::str).unwrap());
     (
-        Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000),
-        format!("[{}, {}]", to[0] - at[0], to[2] - at[2]),
+        at,
+        format!("[{}, {}]", (to.x - at.x) / 1000, (to.z - at.z) / 1000),
     )
 }
 
@@ -1639,8 +1644,9 @@ fn a5774_a_player_back_during_its_step_off_keeps_control() {
     let walk = |n| intent_bytes(w2(), n, "eden:walk", Some(ground()), point(target));
     let (done, t, _) = run_to(&world, off + 300, Some((off + 1, walk(2))));
     let r = replay(&initial, &store);
-    // The side's stand point ([`hall_bodies`]).
-    let stand_at = Vec3::new(pool_at().x, 0, pool_at().z + 1_100_000);
+    // The side's stand point, where the entry puts it.
+    let (by_side, _) = at_of(POOL, "points", "by_side");
+    let stand_at = Vec3::new(pool_at().x + by_side.x, 0, pool_at().z + by_side.z);
     let stood = at(&r, w2());
     println!(
         "#5774 back during the step off (off at tick {off}): walk {done:?}; by tick {t} w2 at {stood:?}, {} µm from \
