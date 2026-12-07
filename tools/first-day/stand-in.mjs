@@ -58,9 +58,12 @@ export function askedIn(text) {
   return code ? { code, link: /(https?:\/\/[^\s"]+pair\?[^\s"]+)/.exec(text)?.[1] ?? null } : null;
 }
 
+/** A command's answer: the one it printed (stdout), else the one among its notes (stderr). */
+export const answerOf = (r) => answerIn(r.out) ?? answerIn(r.err);
+
 /** What the person would have been told: the answer's own words (`say`), else what the command printed. */
 export function saidOf(r) {
-  const a = answerIn(`${r.out}\n${r.err}`);
+  const a = answerOf(r);
   const text = a?.say ?? a?.message ?? a?.detail ?? (r.err.trim() || r.out.trim());
   return String(text).trim().slice(0, 1200);
 }
@@ -112,7 +115,7 @@ export function standIn({ world, home, exec = execIn, readPage = (w) => fetch(`$
     if (chat === 'new' || !page) { page = pageCommands(await readPage(world)); out.pageReads++; }
     if (!page.pair) { out.exit = 1; out.text = 'the start page gives no command that asks for a Soul'; return out; }
     const blanks = { world: other ?? world, name };
-    const end = (r, line) => { out.steps.push({ command: line, code: r.code, out: r.out, err: r.err }); out.exit = r.code; out.answer = answerIn(`${r.out}\n${r.err}`); out.text = saidOf(r); return r; };
+    const end = (r, line) => { out.steps.push({ command: line, code: r.code, out: r.out, err: r.err }); out.exit = r.code; out.answer = answerOf(r); out.text = saidOf(r); return r; };
     const run = async (line, opts = {}) => { if (!/^curl\b/.test(line)) out.commands++; const h = exec(line, { home, cwd, node, ...opts }); opts.started?.(h); return end(await h.done, line); };
     const file = page.file ? resolve(cwd, words(page.file, home)[0]) : null;   // a page may name a file in the chat's folder
     const fetchClient = async () => { out.fetches++; const r = await run(fill(page.fetch, blanks)); if (r.code === 0) await afterFetch?.(file); return r; };
@@ -125,9 +128,10 @@ export function standIn({ world, home, exec = execIn, readPage = (w) => fetch(`$
     let ask = fill(another && page.another ? page.another : page.pair, blanks), r = null, fetched = false, told = false;
     const waits = () => /--wait\b/.test(ask);
     for (let i = 0; i <= again; i++) {
-      let seen = '', gotAsked = null, running = null;
+      let seen = '', gotAsked = null, running = null, said = false;
       const asked = new Promise((ok) => { gotAsked = ok; });
-      const call = run(ask, { started: (h) => { running = h; }, onText: (t) => { seen += t; if (!out.asked && askedIn(seen)) { out.asked = askedIn(seen); gotAsked(out.asked); } } });
+      // (a call run again says its link and code again: the person looks at the page again)
+      const call = run(ask, { started: (h) => { running = h; }, onText: (t) => { seen += t; if (!said && askedIn(seen)) { said = true; out.asked = askedIn(seen); gotAsked(out.asked); } } });
       if (waits() && await Promise.race([asked.then(() => true), call.then(() => false)])) {
         // the link and the code came while the call still runs: the person answers on the page
         if (stop === 'request') { running.kill(); await call; out.stopped = 'request'; return out; }
@@ -168,7 +172,7 @@ export function standIn({ world, home, exec = execIn, readPage = (w) => fetch(`$
     page ??= pageCommands(await readPage(world));
     const line = `${file ? `node ${file}` : page.client} ${rest}`;
     const r = await exec(line, { home, cwd, node }).done;
-    return { command: line, code: r.code, out: r.out, err: r.err, answer: answerIn(`${r.out}\n${r.err}`), text: saidOf(r) };
+    return { command: line, code: r.code, out: r.out, err: r.err, answer: answerOf(r), text: saidOf(r) };
   }
   return { give, client, home, world, commands: async () => (page ??= pageCommands(await readPage(world))) };
 }

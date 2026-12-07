@@ -179,9 +179,9 @@ export const ROWS = [
       const before = snapshot(folder);
       const r = await a.give({ name, cwd: a.folder('projects'), chat: 'new', onAsked: approves(b, name) });
       const souls = await b.person.souls(name, { want: 1 });
-      const changed = differing(before, snapshot(folder));
+      // (before the old client runs again: once it does, it hears of the new Soul from the world, as of any other)
+      const changed = differing(before, snapshot(folder)), inHome = holds(join(a.home, 'souls', '.souls'), name), inOld = holds(join(folder, '.souls'), name);
       const start = await oldly('start'), look2 = await oldly('look'), still = await b.person.souls(oldName, { want: 1, sec: 5 });
-      const inHome = holds(join(a.home, 'souls', '.souls'), name), inOld = holds(join(folder, '.souls'), name);
       return { saw: r.text, checks: [
         ck('old-commands-work', [look1, quit, start, look2].every((x) => x.code === 0) && one(still) && connected(still), `look, quit, start, look: exit ${[look1, quit, start, look2].map((x) => x.code).join(', ')}; ${oldName}: ${soulsWords(still)}`),
         ck('old-home-unchanged', changed.length === 0, changed.length ? `changed by the new line: ${changed.slice(0, 6).join(', ')}` : `${Object.keys(before).length} files, byte-identical`),
@@ -348,14 +348,13 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
  *  a new tab (`reopen`). */
 function personOn(page, { pageState, open }) {
   let clicks = 0;
-  /** The pending card on the page now: {code, name, mine}. */
+  /** The card on the page now: {code, name, pending, mine}. One already answered (approved, its Soul arriving or
+   *  arrived) stays up until the person closes it, and no newer request shows meanwhile. */
   const shown = ({ name = null, code = null } = {}) => page.evaluate(({ name, code }) => {
-    for (const c of document.querySelectorAll('[data-pair-request][data-pair-state="pending"]')) {
-      if (c.dataset.pairScope !== 'soul') continue;
-      const said = (c.querySelector('.ap-name')?.textContent ?? '').trim();
-      return { code: c.dataset.pairRequest, name: said, mine: (!!code && c.dataset.pairRequest === code) || (!!name && said.toLowerCase() === name.toLowerCase()) };
-    }
-    return null;
+    const c = document.querySelector('[data-pair-request][data-pair-scope="soul"]');
+    if (!c) return null;
+    const said = (c.querySelector('.ap-name')?.textContent ?? '').trim(), pending = c.dataset.pairState === 'pending';
+    return { code: c.dataset.pairRequest, name: said, pending, mine: pending && ((!!code && c.dataset.pairRequest === code) || (!!name && said.toLowerCase() === name.toLowerCase())) };
   }, { name, code }).catch(() => null);
   const card = async (who) => { const c = await shown(who); return c?.mine ? c : null; };
   const aside = async () => { if (await shown()) { await page.keyboard.press('Escape').catch(() => {}); await pause(700); } };
