@@ -45,8 +45,8 @@ rule (BUILDSAFE): an edit that would bury a Soul, cut it off or change what it u
 | `place <def> --at x,z` | `place <kind> --in <id> --at x,y,z` (metres in the parent), `--title '<name>'` | has |
 | `place --near/--inside/--on/--along/--against/--between/--facing/--count/--row/--grid` | `place --beside/--on/--facing/--near/--inside/--against/--between`, `--along <path or id> --count n [--step m]`, each chosen on the copy and sent as one edit; `--row n --gap m [--along x\|z]` and `--grid CxR --gap m`, each one all-or-none batch | has (#6463) |
 | `place <path-def> --from --to`, `place <area-def> --rect/--circle/--area` | `place <kind> --path '[[x,z],...]' [--width m]`, `--area`, `--rect`, `--circle` | has |
-| `move <ref> --by / relations / --in` | `move <id> --at`, `move <id> [<id> ...] --by dx,dz [--yaw r]`, `move ... --beside/--facing/--near/--inside/--against/--between` | partial: no move to another parent, #6464 |
-| `set --param --state` | `set <id> <field number> <value>` | partial: params and state by name, #6464 |
+| `move <ref> --by / relations / --in` | `move <id> --at`, `move <id> [<id> ...] --by dx,dz [--yaw r]`, `move ... --beside/--facing/--near/--inside/--against/--between`, `move <id> --in <parent> [--at x,y,z]` (one batch of remove and place: a new id, its words, state and marks kept; refused `move.has-contents` with things in it) | has (soulsimulation/soul#99, #6464) |
+| `set --param --state` | `set <id> <name or number> <value>`, `place ... --state name=v`, `place ... --stocked [n]`, `stock <id> [n]`: a state field by its kind's name for it (`state.unknown` lists them) | has (soulsimulation/soul#99, #6464) |
 | `recolor` | `recolor <id> '#rrggbb' [--part <part>]`: a tint on the thing or one named part (field 145); `undo` takes it back | has |
 | `remove` | `remove <id>` (and its subtree) | has |
 | `clone`, `select [filters] [--remove ...]` | `clone <id> [--at x,z] [--count n] [--step dx,dz] [--yaw r]`; `select [--kind] [--name] [--in] [--area] [--near --radius] [--remove \| --by dx,dz]`, one edit | has |
