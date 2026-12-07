@@ -10,8 +10,8 @@ use std::path::Path;
 use replica::activity::{ActivityKind, MEMBER};
 use replica::bodies::{Class, Family};
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, fixture_bytes,
-    schema_hash,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest,
+    fixture_bytes, schema_hash,
 };
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope};
@@ -330,10 +330,15 @@ impl World {
 
     /// Bodies `a` and `b` (indexes) in a started pair, proposed by `a`'s Soul.
     fn pair(&mut self, a: usize, b: usize, at: Micros) -> Id {
+        self.pair_at(a, b, self.root, at)
+    }
+
+    /// [`World::pair`] under `place`.
+    fn pair_at(&mut self, a: usize, b: usize, place: Id, at: Micros) -> Id {
         let ask = self.ask(a, at);
         let act = self
             .acts
-            .propose(&mut self.tree, &mut self.mint, ask, &n(PAIR), self.root)
+            .propose(&mut self.tree, &mut self.mint, ask, &n(PAIR), place)
             .expect("proposed");
         for (who, role) in [(a, "test:first"), (b, "test:second")] {
             let ask = self.ask(who, at);
@@ -810,6 +815,271 @@ fn a4_after_a_restart_mid_activity_both_still_belong_and_either_can_leave() {
     assert_eq!(w.leave(0, act, at + 1), at + 1);
     assert!(w.free(b0) && w.tree.handle(act).is_none());
     println!("a4: restored mid-move; 2 members, every claim the activity's; both left at once");
+}
+
+/// The restart of [`World`]: a new controller holding `bodies` only, no moves, no timers; the activities read from the
+/// tree, which is what the log replays to (as A4), with `kinds`. Returns what was not restored.
+fn restart(w: &mut World, bodies: &[Id], kinds: Vec<ActivityKind>) -> Vec<(Id, Name, Refusal)> {
+    let (header, rules) = (w.acts.header.clone(), w.acts.rules.clone());
+    let mut c = controller(w.root, bodies);
+    let mut acts = Activities::restore(header, rules, kinds, &w.tree, &mut c).expect("restored");
+    w.c = c;
+    w.moves = Moves::new();
+    w.due = DueList::new();
+    let out = acts.take_unrestored();
+    w.acts = acts;
+    out
+}
+
+/// #6370: of three started pairs, the second cannot take its claims again at a restart (one member's body is not
+/// back). The first and third are restored with every claim held; the second holds nothing, is named, and ends alone
+/// at the first tick: each member leaves by the ordinary leave caused by its own join, the node, memberships and the
+/// role links on its thing go, and its members are free to join again.
+#[test]
+fn r6370_one_activity_that_cannot_take_its_claims_again_ends_alone_and_the_rest_go_on() {
+    let mut w = world(7, 0x63);
+    let b = w.bodies.clone();
+    let board = roles::board(&mut w);
+    let first = w.pair(0, 1, 0);
+    let second = w.pair_at(2, 3, board, 0);
+    let third = w.pair(4, 5, 0);
+    assert_eq!(
+        roles::linked(&w, board, "test:first"),
+        BTreeSet::from([b[2]])
+    );
+    let members = w.acts.members(second).expect("the second").to_vec();
+
+    // The restart: b3 is not back (its floor is gone), so the second's claims cannot all be taken again.
+    let back: Vec<Id> = b.iter().copied().filter(|x| *x != b[3]).collect();
+    let kinds = w.acts.kinds.values().cloned().collect();
+    let unrestored = restart(&mut w, &back, kinds);
+    assert_eq!(unrestored.len(), 1, "{unrestored:?}");
+    assert_eq!(
+        (unrestored[0].0, unrestored[0].1.clone()),
+        (second, n(PAIR))
+    );
+    assert!(w.free(b[2]), "the claim taken before the refusal is let go");
+    assert_eq!(w.acts.holder(b[2]), None, "nor is it held by the second");
+    for (act, pair) in [(first, [b[0], b[1]]), (third, [b[4], b[5]])] {
+        assert!(w.acts.started(act));
+        for body in pair {
+            assert_eq!(w.acts.holder(body), Some(act));
+            let running = w.c.claims(body).expect("a body").running().clone();
+            assert!(!running.is_empty(), "the activity took its claims again");
+            for driver in running.keys() {
+                assert!(w.acts.holds(&w.moves, body, *driver));
+            }
+        }
+    }
+
+    // The first tick ends the second alone; nobody's leave is refused, b3's included.
+    let at = 1_000_000;
+    let from = w.acts.stream.len();
+    let refused = w.acts.finish(
+        &mut w.tree,
+        &mut w.c,
+        &mut w.moves,
+        &mut w.due,
+        &mut w.mint,
+        at,
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+    assert!(w.acts.members(second).is_none() && w.tree.handle(second).is_none());
+    let left: Vec<&Effect> = w.acts.stream[from..]
+        .iter()
+        .filter(|e| {
+            e.events
+                .as_ref()
+                .is_some_and(|ev| ev.iter().any(|x| x.name.as_str() == "souls:activity-left"))
+        })
+        .collect();
+    assert_eq!(left.len(), members.len());
+    for (e, m) in left.iter().zip(&members) {
+        assert_eq!(
+            e.envelope.cause,
+            Cause::Intent(m.intent),
+            "its own join's cause"
+        );
+        assert_eq!(e.envelope.actor, Actor::Soul(m.soul));
+    }
+    for body in [b[2], b[3]] {
+        assert!(w.memberships(body).is_empty());
+        assert_eq!(w.acts.holder(body), None);
+    }
+    assert!(w.free(b[2]) && w.c.claims(b[3]).is_none());
+    assert!(roles::linked(&w, board, "test:first").is_empty());
+    assert!(roles::linked(&w, board, "test:second").is_empty());
+    for act in [first, third] {
+        assert!(w.acts.started(act) && w.acts.members(act).expect("live").len() == 2);
+    }
+    // A member of the second joins again, at the same thing: its roles are not held by anyone.
+    let again = w.pair_at(2, 6, board, at + 1);
+    assert!(w.acts.started(again));
+    println!(
+        "r6370: 3 started, 1 not restored ({}), ended alone at the first tick; 2 go on",
+        unrestored[0].2
+    );
+}
+
+/// #6370: a started activity that cannot take its claims again but has a node under it (a thing riding it) is named
+/// and holds nothing, and is not ended at the first tick: its end would take that node out of the tree with it.
+#[test]
+fn r6370_a_failed_activity_with_a_node_under_it_is_not_ended_with_that_node() {
+    let mut w = world(4, 0x65);
+    let b = w.bodies.clone();
+    let kept = w.pair(0, 1, 0);
+    let failed = w.pair(2, 3, 0);
+    // A book riding the failed pair.
+    for (k, kind) in w.acts.rules.kinds.iter_mut() {
+        if k == PAIR {
+            kind.children.insert("thing".into());
+        }
+    }
+    let book = w.mint.mint().expect("an id");
+    let header = w.acts.header.clone();
+    let create = Effect {
+        envelope: Envelope {
+            sequence: w.tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: failed,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: book,
+                kind: n(BOOK),
+                pose: Pose {
+                    frame: Frame {
+                        node: failed,
+                        slot: None,
+                    },
+                    position: Vec3::new(0, 1_000_000, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.root,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    w.tree
+        .commit(&header, &part(&header, &[create]), &w.acts.rules)
+        .expect("the book");
+
+    let back: Vec<Id> = b.iter().copied().filter(|x| *x != b[3]).collect();
+    let kinds = w.acts.kinds.values().cloned().collect();
+    let unrestored = restart(&mut w, &back, kinds);
+    assert_eq!(unrestored.len(), 1, "{unrestored:?}");
+    assert_eq!(unrestored[0].0, failed);
+    assert!(w.free(b[2]) && w.acts.holder(b[2]).is_none());
+    assert!(!w.acts.finishing(), "not ended at the first tick");
+    assert!(w.acts.started(kept) && !w.free(b[0]) && !w.free(b[1]));
+    assert!(w.tree.handle(book).is_some() && w.tree.handle(failed).is_some());
+    println!(
+        "r6370: a failed activity with a node under it is named, holds nothing, and keeps that node"
+    );
+}
+
+/// #6370: a node that does not read as an activity, and an activity of a kind with no entry, are each named by the
+/// restore and left in the tree; the other activities are restored.
+#[test]
+fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored() {
+    let mut w = world(6, 0x64);
+    let b = w.bodies.clone();
+    w.acts = Activities::new(
+        w.acts.header.clone(),
+        w.acts.rules.clone(),
+        w.tree.to_state().next,
+        vec![pair(), talk()],
+    );
+    let kept = w.pair(0, 1, 0);
+    let broken = w.pair(2, 3, 0);
+    // The conversation, started: its kind has no entry after the restart.
+    let ask = w.ask(4, 0);
+    let talking = w
+        .acts
+        .propose(&mut w.tree, &mut w.mint, ask, &n(TALK), w.root)
+        .expect("proposed");
+    for (who, role) in [(4, "souls:opener"), (5, "souls:member")] {
+        let ask = w.ask(who, 0);
+        let body = w.bodies[who];
+        w.acts
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                talking,
+                &n(role),
+                1,
+            )
+            .expect("joined");
+    }
+    let ask = w.ask(4, 0);
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, talking)
+        .expect("talking");
+    // The broken pair's state is one no build reads.
+    let header = w.acts.header.clone();
+    let set = Effect {
+        envelope: Envelope {
+            sequence: w.tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: broken,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: broken,
+                field: replica::activity::F_STATE,
+                to: Value::Uint(9),
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    w.tree
+        .commit(&header, &part(&header, &[set]), &w.acts.rules)
+        .expect("the broken state");
+
+    let unrestored = restart(&mut w, &b, vec![pair()]);
+    let named: BTreeMap<Id, (Name, &str)> = unrestored
+        .iter()
+        .map(|(id, k, r)| (*id, (k.clone(), r.name)))
+        .collect();
+    assert_eq!(
+        named,
+        BTreeMap::from([
+            (broken, (n(PAIR), "not-an-activity")),
+            (talking, (n(TALK), "activity-kind-unknown")),
+        ])
+    );
+    assert!(w.acts.started(kept));
+    for body in [b[0], b[1]] {
+        assert_eq!(w.acts.holder(body), Some(kept));
+        assert!(!w.free(body));
+    }
+    assert!(
+        w.tree.handle(broken).is_some() && w.tree.handle(talking).is_some(),
+        "left in the tree"
+    );
+    assert!(w.acts.members(broken).is_none() && w.acts.members(talking).is_none());
+    for (id, k, r) in &unrestored {
+        println!("r6370: activity {id:?} of {} not restored: {r}", k.as_str());
+    }
 }
 
 /// 0.135 G3: members take their places only when all stand on one node, each place in that node's axes. One seated
