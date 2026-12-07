@@ -46,9 +46,9 @@ use std::path::{Path, PathBuf};
 
 use archive::{R, refuse};
 use directoryd::directory::store::{Object, Store, When};
-use replica::encode::{Name, to_hex};
+use replica::encode::to_hex;
 use sim::log::{At, FileStore, Log};
-use supervisor::bucket::{Bucket, Generation, Under};
+use supervisor::bucket::{Bucket, Generation};
 use worldd::shipping::{self, Piece};
 
 use crate::world::err;
@@ -75,33 +75,6 @@ pub const SUPPORT: [&str; 12] = [
 
 /// Folders of support beside [`SUPPORT`]'s, copied whole.
 const SUPPORT_DIRS: [&str; 1] = ["hatches"];
-
-/// A store lent to a reader that wants its own copy (the archive's).
-struct Borrowed<'a, S>(&'a S);
-
-impl<S> Clone for Borrowed<'_, S> {
-    fn clone(&self) -> Self {
-        Borrowed(self.0)
-    }
-}
-
-impl<S: Store> Store for Borrowed<'_, S> {
-    fn get(&self, key: &str) -> R<Option<Object>> {
-        self.0.get(key)
-    }
-
-    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
-        self.0.put(key, bytes, when)
-    }
-
-    fn list(&self, prefix: &str) -> R<Vec<String>> {
-        self.0.list(prefix)
-    }
-
-    fn delete(&self, key: &str) -> R<()> {
-        self.0.delete(key)
-    }
-}
 
 /// The store, read only: a restore writes nothing to the bucket.
 struct ReadOnly<S>(S);
@@ -221,7 +194,7 @@ fn restore(args: &[String]) -> R<()> {
     let first = match &f.checkpoint {
         // A fork's archive numbers by record and fills what it lacks from the pieces: the log from the checkpoint.
         Some((record, bytes)) if fork => {
-            let (place, _) = checked_checkpoint(&to, &world, *record, bytes)?;
+            let place = checked_checkpoint(&to, &world, *record, bytes)?;
             write_cut_log(
                 &to.join("log"),
                 place,
@@ -230,21 +203,18 @@ fn restore(args: &[String]) -> R<()> {
             )?;
             *record
         }
-        // Any other world's archive resumes at its last closed object's end and numbers parts from the cut's note: the
-        // log is kept from that part's record (or the checkpoint's, if earlier), as the compactor keeps it.
+        // Any other world's archive and public history resume from its first part, which a restart feeds them from
+        // the log: the whole log is kept (a log cut past part 0 stops the public history at its next start, #6761).
+        // Every record's place is worked out as the writer made it, and the checkpoint's must come out exactly.
         Some((record, bytes)) => {
-            let (place, kind) = checked_checkpoint(&to, &world, *record, bytes)?;
-            let archived = archived(&store, instance, &world, &header, kind)?;
+            let place = checked_checkpoint(&to, &world, *record, bytes)?;
             let (cut, note, records) = kept_log(
                 |at| Ok(shipping::piece_at(&store, &f.record, at)?.map(|p| p.1)),
                 place,
                 end,
-                archived,
+                0,
             )?;
-            say(&format!(
-                "log: kept from record {} (part {note}; the archive's closed objects reach part {archived})",
-                cut.record
-            ));
+            say(&format!("log: kept from record {}", cut.record));
             write_cut_log(&to.join("log"), cut, note, &records)?;
             cut.record
         }
@@ -345,7 +315,7 @@ fn checked_checkpoint(
     world: &supervisor::World,
     record: u64,
     bytes: &[u8],
-) -> R<(At, Name)> {
+) -> R<At> {
     let dir = to.join("checkpoints");
     io(&dir, std::fs::create_dir_all(&dir))?;
     let path = dir.join(format!("ckpt-{record:020}"));
@@ -365,37 +335,13 @@ fn checked_checkpoint(
             "the checkpoint is another world's",
         );
     }
-    let kind = r
-        .tree
-        .node(r.tree.root())
-        .map(|n| n.kind().clone())
-        .ok_or_else(|| err("restore-checkpoint-bad", "the checkpoint has no root"))?;
     match r.root.log {
-        Some(at) if at.record == record => Ok((at, kind)),
+        Some(at) if at.record == record => Ok(at),
         _ => refuse(
             "restore-checkpoint-no-place",
             format!("the checkpoint at record {record} names no place in the log"),
         ),
     }
-}
-
-/// How far the world's archive in the store reaches: the part its last closed object ends at (0 with none). Read as
-/// `worldd serve`'s archiver opens it (its keys under the world's history folder), through the read-only store.
-fn archived<S: Store>(
-    store: &S,
-    instance: &str,
-    world: &supervisor::World,
-    header: &[u8],
-    kind: Name,
-) -> R<u64> {
-    let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
-    let header = replica::effects::Header::read(header)?;
-    let history = Under {
-        store: Borrowed(store),
-        prefix,
-    };
-    let archiver = archive::Archiver::open(history, "", &header, world.zone, kind)?;
-    Ok(archiver.durable_cursor())
 }
 
 /// The log a restart keeps, from record 0 through `end` as `piece(at)` gives the pieces (each starting at `at`): its
