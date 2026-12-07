@@ -46,7 +46,7 @@ use replica::tree::Rules;
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
-use sim::ground::scene::{F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
+use sim::ground::scene::{F_LINE, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -93,6 +93,11 @@ pub fn open_ground(copy: &Replica) -> Option<Id> {
 /// its bounds box as `sim::ground::scene::solids_for_entry` reads it (#6022): the ground judges it where it rests, walked
 /// over on the floor, a wall seated in a bay at a body's height. Bounds it cannot read refuse the whole edit
 /// `part.geometry`, naming the place.
+///
+/// A path or area thing (one placed along a line or over an outline, carrying it in fields 16 and 11) gets no
+/// box from its bounds (#6732): its shape is that line or outline in the world's frame, as the scene reads it, and its
+/// node stands at the frame's origin. A bounds box there stood at the world's origin and buried whoever stood there,
+/// however far away the path ran.
 pub fn stand_as_kinds(
     edit: &mut replica::edit::Edit,
     entries: &Json,
@@ -144,9 +149,11 @@ pub fn stand_as_kinds(
         if let Some(w) = &ways {
             solids = solids.and_then(|s| off_floors(&s, &w.floors));
         }
+        let shaped = fields.contains_key(&F_LINE) || fields.contains_key(&F_OUTLINE);
         if let Some(s) = solids
             && !holds_parts(entry, structure)
             && !walked
+            && !shaped
         {
             fields.entry(F_SOLIDS).or_insert(s);
         }
