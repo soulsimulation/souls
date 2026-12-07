@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // A band in Eden's music room (#6484): three policy seats sit at the piano, the drum kit and the guitar and play,
 // then join the band stand as players; a fourth takes the stand as leader, calls a tune and counts in; two more sit
-// down as listeners; a seventh stands in the hall as a bystander. The leader says one line (who hears it), the band
-// plays, the leader ends the tune.
+// down as listeners; a seventh is the bystander. Each seat first walks to the hall's door, and each act is followed to
+// its end before the next. The leader says one line the bystander hears (the check works), the bystander goes 30 m
+// away, the leader says the measured line (who hears it), the band plays, the leader ends the tune.
 //
 //   node tools/playtest/activities/band.mjs [--tune <name>] [--play-s <s>] [--no-page] [--hold]
 //
@@ -60,12 +61,34 @@ async function pageOn(page, dir, log) {
   };
 }
 
+/** An act's answer once it has ended: an `act --wait` still `running` after the client's minute (a long walk) is followed
+ *  by `receipt <sequence>` until the world answers it (done or refused), so the next act is not sent before it. */
+async function ended(seat, answer, limitS = 300) {
+  const seq = answer?.receipt?.sequence ?? answer?.sequence;
+  for (let t0 = Date.now(); answer?.phase === 'running' && Date.now() - t0 < limitS * 1000;) {
+    await sleep(3000);
+    const r = (await seat.cli('receipt', String(seq))).receipt;
+    const last = r?.answers?.at(-1);
+    if (r && !r.going && last?.answer === 'receipt') answer = { ...answer, phase: 'done', receipt: r };
+    else if (last?.answer === 'refused') answer = { ...answer, phase: 'refused', code: last.reason, receipt: r };
+  }
+  return { phase: answer?.phase ?? (answer?.ok ? 'done' : 'refused'), code: answer?.code ?? null };
+}
+
+/** Whether a seat heard `line` since its last read (its `heard` events). */
+const heard = async (seat, line) => ((await seat.cli('wait', '--for', '3')).events ?? []).some((e) => e.kind === 'heard' && e.words === line);
+
+/** Outside the music room's front door (world metres), where each seat first walks: the hall is ~110 m from the start. */
+const DOOR = [97.3, 58.2];
+/** Where the bystander goes for the measured line: 30 m north of the door, out of a say's 20 m. */
+const AWAY = [97.3, 28.0];
+
 export async function run({ tune = 'night_train', playS = 60, withPage = true, hold = false } = {}) {
   const dir = join(REPO_ROOT, '.local/band', new Date().toISOString().replace(/[:.]/g, '-'));
   mkdirSync(join(dir, 'shots'), { recursive: true });
   const log = (s) => process.stderr.write(`band: ${s}\n`);
   const eden = await startEden({ dir, n: 7, dress: false, log });
-  const out = { tune, players: [], leader: null, listeners: [], heard: {}, looks: {}, ended: null };
+  const out = { tune, players: [], leader: null, listeners: [], hearing: null, looks: {}, ended: null };
   let tab = null;
   try {
     const { seats } = eden;
@@ -73,28 +96,43 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     if (!band) throw Error('no band stand found');
     out.band = band.id;
     if (withPage) tab = await pageOn(eden.world.page, dir, log);
-    // the players: sit at (or take up) an instrument and play it, then join the band
-    for (const [k, p] of PLAYERS.entries()) {
+    // everyone walks to the hall's door first, together, each to its end
+    await Promise.all(seats.map(async (s, k) => ended(s, await s.cli('walk', `${DOOR[0] - 0.5 * (k % 3)},${DOOR[1] - 0.6 * Math.floor(k / 3)}`, '--wait'))));
+    log('all at the door');
+    // the players: sit at (or take up) an instrument and play it, each act to its end, then join the band
+    await Promise.all(PLAYERS.map(async (p, k) => {
       const seat = seats[k], thing = await find(seat, p.words, p.kind);
       const row = { seat: seat.name, instrument: p.kind, id: thing?.id ?? null, acts: [] };
-      for (const a of p.acts) row.acts.push({ act: a, answer: (await seat.cli('act', `${a}:${thing?.id}`, '--wait')).ok ?? null });
+      for (const a of p.acts) row.acts.push({ act: a, ...(await ended(seat, await seat.cli('act', `${a}:${thing?.id}`, '--wait'))) });
       row.join = await seat.cli('join', band.id, 'player');
-      out.players.push(row);
+      out.players[k] = row;
       log(`${seat.name}: ${p.kind} ${JSON.stringify(row.acts)} join ${row.join.ok}`);
-    }
+    }));
     const lead = seats[LEADER];
     out.leader = { seat: lead.name, join: await lead.cli('join', band.id, 'leader') };
     for (const i of LISTENERS) out.listeners.push({ seat: seats[i].name, join: await seats[i].cli('join', band.id, 'listener') });
-    await seats[BYSTANDER].cli('walk', 'Band stand', '--wait');
+    log(`leader ${out.leader.join.ok}, listeners ${out.listeners.map((l) => `${l.join.ok}${l.join.seat ? ' ' + l.join.seat.split('/').pop() : ' ' + (l.join.code ?? '')}`).join(', ')}`);
     out.call = await lead.cli('act', `call_tune:${band.id}`, `tune=${tune}`, '--wait');
     out.countIn = await lead.cli('act', `count_in:${band.id}`, '--wait');
     out.looks.leader = await lead.cli('look');
     out.looks.player = await seats[0].cli('look');
-    // A4: one line from the leader, and who hears it
+    // A4: the check is shown to work first (the bystander, at the door, hears a line from the leader), then the
+    // bystander goes 30 m away and the leader's measured line is looked for in every seat's events
+    const bystander = seats[BYSTANDER], others = seats.filter((s) => s !== lead);
+    await Promise.all(seats.map((s) => s.cli('wait', '--for', '1')));
+    const probe = 'Can everyone hear me at the back?';
+    await lead.cli('say', probe);
+    await sleep(3000);
+    const control = { line: probe, bystanderHeard: await heard(bystander, probe), bystanderM: (await find(bystander, 'band stand', 'eden:band'))?.metres ?? null };
+    await Promise.all(others.filter((s) => s !== bystander).map((s) => s.cli('wait', '--for', '1')));
+    control.walk = await ended(bystander, await bystander.cli('walk', AWAY.join(','), '--wait'));
     const line = 'Two bars, then the chorus.';
     await lead.cli('say', line);
     await sleep(3000);
-    for (const s of seats) if (s !== lead) out.heard[s.name] = JSON.stringify(await s.cli('wait', '--for', '2')).includes(line);
+    const rows = {};
+    for (const s of others) rows[s.name] = { heard: await heard(s, line), metres: (await find(s, 'band stand', 'eden:band'))?.metres ?? null, member: s !== bystander };
+    out.hearing = { control, line, seats: rows };
+    log(`hearing: control ${JSON.stringify(control)}; ${JSON.stringify(rows)}`);
     const t0 = Date.now();
     for (const at of [20, 45]) { await sleep(Math.max(0, t0 + at * 1000 - Date.now())); if (tab) await tab.still(join(dir, 'shots', `band-playing-${at}.png`)); }
     await sleep(Math.max(0, t0 + playS * 1000 - Date.now()));
