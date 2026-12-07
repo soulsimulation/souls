@@ -7,6 +7,7 @@ import {VisitorsLine} from './SoulTravel.tsx';
 import {ApprovalCard} from './god-ui/ApprovalDialog.tsx';
 import {useCardOpen,useShownApproval} from './pairing-slot.ts';
 import {bodiesFromEvents} from './soul-state.ts';
+import {awakeOthers,soulAsks} from './soul-asks.ts';
 import {useV2OwnedSouls} from './v2-engine/owner-mailbox.ts';
 type FocusProps={sim:Souls;api:Api;auth:AuthCtx;selected:string|null;select(id:string|null):void;manage():void;active?:boolean;camera?:{following:boolean;held?:boolean;follow():void;stop():void}};
 export function SoulFocus(props:FocusProps){
@@ -22,5 +23,8 @@ function FocusCard({sim,api,auth,selected,select,manage,camera,own,active=false}
  const shown=useShownApproval(),soul=selected?sim.conn.replica.souls.get(selected):null;
  if(active&&shown&&auth.authed)return <section className="soul-card" aria-label="Pairing" data-soul-state="pairing"><ApprovalCard key={shown.id} id={shown.id} signedIn embedded onDone={shown.done}/></section>;
  if(!soul)return <><h1>Meet its Souls</h1><p>Each Soul is run by its owner’s AI agent. Choose someone to watch.</p><VisitorsLine/><SoulChoices souls={[...sim.conn.replica.souls.values()]} ownedIds={approvedMe(auth,sim.me)?.souls??[]} select={select}/><button onClick={manage}>Your account</button></>;
- return <SoulCard api={api} soul={soul} owner={own} signedIn={auth.authed} bodyEvent={bodiesFromEvents(sim.edge??[]).get(soul.id)??null} camera={camera} activity={(sim.conn.replica.entities[soul.entityId] as {activity?:string}|undefined)?.activity}/>;
+ const bodies=bodiesFromEvents(sim.edge??[]),entities=sim.conn.replica.entities;
+ // #6518: the owner's asks name the nearest other awake Soul, by where the replica places its body
+ const asks=own?soulAsks({others:awakeOthers(soul.id,sim.conn.replica.souls.values(),bodies,s=>entities[s.entityId??'']?.pose?.p)}):undefined;
+ return <SoulCard api={api} soul={soul} owner={own} signedIn={auth.authed} bodyEvent={bodies.get(soul.id)??null} camera={camera} activity={(entities[soul.entityId] as {activity?:string}|undefined)?.activity} asks={asks}/>;
 }
