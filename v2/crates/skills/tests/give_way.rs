@@ -142,7 +142,7 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
         .iter()
         .map(|(&i, &to)| (i, Route::new(vec![Leg { to, link: None }], SPEED, TICK)))
         .collect();
-    let mut done: BTreeMap<Id, i64> = BTreeMap::new();
+    let mut done: BTreeMap<u64, i64> = BTreeMap::new();
     let (mut nearest, mut named, mut passed_at) = (i64::MAX, Vec::new(), None);
     let mut now = 0;
     for tick in 0..1_200i64 {
@@ -178,7 +178,7 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
             }
             if end != Progress::Going {
                 assert_eq!(end, Progress::Done, "{} ended", who.counter());
-                done.insert(who.counter() as i64, tick);
+                done.insert(who.counter(), tick);
                 runs.remove(&who);
             }
         }
