@@ -1116,9 +1116,10 @@ function form(f, path, ctx, err) {
       else if (e.amount === 'room') { if (e.into === 'this' && ctx.state[lands]?.type === 'int' && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
       else if (!(isInt(e.amount) && e.amount > 0)) err(`${p}.amount`, 'a whole number above zero, a count argument, or "room"');
     } else if (e.change === 'timer') {
-      only(e, ['change', 'form', 'after_us', 'event'], p, err);
+      only(e, ['change', 'form', 'after_us', 'keep_pending', 'event'], p, err);
       if (ctx.forms[e.form]?.starts !== 'timer') err(`${p}.form`, 'names a form of this kind that a timer starts');
       if (!(isInt(e.after_us) && e.after_us > 0)) err(`${p}.after_us`, 'whole microseconds above zero');
+      if ('keep_pending' in e && e.keep_pending !== true) err(`${p}.keep_pending`, 'true, or left out to replace a pending timer');
     }
   });
 }

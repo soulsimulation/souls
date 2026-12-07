@@ -22,7 +22,8 @@
 // - A timer is not a change to state: it is returned beside the changes, with its event. A timer is named by the
 //   form it starts; starting one replaces the node's pending timer of that form, which it names in `replaces`, so the
 //   engine clears it (Engine v2 T6 rule 15: a clear is "fired or cancelled"). A lamp put out early and lit again is
-//   not put out by the earlier timer.
+//   not put out by the earlier timer. A timer effect with `keep_pending: true` keeps a pending timer of its form and
+//   sets none (a plant watered again does not move its next growth step); with none pending it sets one.
 // - Every value is one Engine v2's encoding profile holds (T0, v2/docs/encoding.md): whole numbers and names,
 //   never a float, a boolean or null. A flag is 0 or 1, text is a key by reference `{text: <key>}` (never
 //   words), and a value that is missing is left out: a `set` without `to` clears the field to its default.
@@ -271,9 +272,10 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       if (!node) return refuse(i, 'bad_input', { what: 'malformed_subject' });
       out.push({ change: 'remove', node });
     } else if (e.change === 'timer') {
-      if (typeof e.form !== 'string' || !Number.isSafeInteger(e.after_us) || e.after_us! <= 0) return refuse(i, 'bad_input', { what: 'malformed_timer' });
+      if (typeof e.form !== 'string' || !Number.isSafeInteger(e.after_us) || e.after_us! <= 0 || (has(e, 'keep_pending') && e.keep_pending !== true)) return refuse(i, 'bad_input', { what: 'malformed_timer' });
       const pending = (Array.isArray(work[self].timers) ? work[self].timers! : []).filter((t) => t && t.form === e.form).map((t) => t.id);
-      done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
+      // `keep_pending`: a timer of this form already pending is kept, and none is set; the event is still written.
+      if (!(e.keep_pending && pending.length)) done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
     } else return refuse(i, 'bad_input', { what: 'unknown_change', change: e.change ?? null });
 
     event = { event: e.event.includes(':') ? e.event : namespace + e.event, node: self, changes: [] };

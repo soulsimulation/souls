@@ -53,6 +53,16 @@ test('A2: a float, a duration in ticks, a field without a number or an audience,
   refused(v, 'state.water.default', 'link');
 });
 
+test('#6372: a timer effect may keep a pending timer with keep_pending: true, and nothing else', () => {
+  const planter = load('content/kinds/garden/planter.json');
+  assert.deepEqual(F.validateEntry(planter), []);
+  const i = planter.forms.water.effects.findIndex(e => e.change === 'timer');
+  for (const bad of [false, 1, 'yes']) {
+    const e = copy(planter); e.forms.water.effects[i].keep_pending = bad;
+    refused(e, `forms.water.effects.${i}.keep_pending`, 'true');
+  }
+});
+
 test('A3: reordering a file\'s keys does not change the hash; changing a form does', () => {
   const kettle = load(ENTRIES[0]);
   const reverse = v => Array.isArray(v) ? v.map(reverse) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reverse(x)])) : v;

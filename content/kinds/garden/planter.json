@@ -108,10 +108,10 @@
       ],
       "effects": [
         { "change": "set", "field": "water", "to": 4000000, "rate": -15, "event": "watered" },
-        { "change": "timer", "form": "sprout", "after_us": 86400000000, "event": "sprout_due" },
-        { "change": "timer", "form": "leaf", "after_us": 86400000000, "event": "leaf_due" },
-        { "change": "timer", "form": "flower", "after_us": 86400000000, "event": "flower_due" },
-        { "change": "timer", "form": "fruit", "after_us": 86400000000, "event": "fruit_due" }
+        { "change": "timer", "form": "sprout", "after_us": 86400000000, "keep_pending": true, "event": "sprout_due" },
+        { "change": "timer", "form": "leaf", "after_us": 86400000000, "keep_pending": true, "event": "leaf_due" },
+        { "change": "timer", "form": "flower", "after_us": 86400000000, "keep_pending": true, "event": "flower_due" },
+        { "change": "timer", "form": "fruit", "after_us": 86400000000, "keep_pending": true, "event": "fruit_due" }
       ]
     },
     "pick": {
