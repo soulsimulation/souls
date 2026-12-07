@@ -49,9 +49,9 @@ export function placed(sample, nodes) {
  *  point-in-time seek (`historyAt`, V4's `state_at`): every body there as a row, stamped with the time of its own last
  *  motion record (so thinned samples are never read as one tick), once per record. The seek reads the state at each
  *  time asked, which is what these rows need; each bundle read is also handed to the page's validated timeline
- *  (`historyTimeline`), below, which accepts the rehearsal's bundles since #5730 (a form's entries are stamped at their
- *  commit, so the history no longer runs back a tick) and refuses any whose records are out of time order or past its
- *  window: `timelineRefused` names one. A time whose seek fails is kept as a refused span. Also each bundle read. */
+ *  (`historyTimeline`), below, which accepts the rehearsal's bundles since #5730 (a form's entry is never written
+ *  before the tick's earlier entries, so the history no longer runs back a tick) and refuses any whose records are out
+ *  of time order or past its window: `timelineRefused` names one. A time whose seek fails is kept as a refused span. Also each bundle read. */
 export async function rowsAt({ history, times, pkg, slotAt = () => null, marks = new Set() }) {
   const { hookOnce } = await import('../observer/new-engine/stream.mjs');
   hookOnce(pkg);
