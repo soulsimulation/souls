@@ -55,7 +55,7 @@ export function lineOf(e, ctx = {}) {
     case 'reconnected': return { kind: 'daemon', what: 'reconnected', gap_ms: e.gap_ms ?? null };
     case 'disconnected': return { kind: 'daemon', what: 'disconnected', ...(e.why ? { why: e.why } : {}) };
     case 'replaced': return { kind: 'daemon', what: 'replaced', detail: e.detail };
-    case 'token-refused': return { kind: 'error', code: 'token-refused', detail: 'the world refused this Soul\'s token: it may have been retired or revoked; `status` says more', fatal: true };
+    case 'token-refused': return { kind: 'error', code: 'token-refused', detail: 'the world refused this token: it moved to another device (the owner approved one), or was retired or revoked; `status` says more', fatal: true };
     case 'calendar': return { kind: 'calendar', what: e.what, ...(e.item ? { item: e.item } : {}), ...(e.step ? { step: e.step } : {}) };
     case 'activity': return { kind: 'member', what: e.what, activity: e.activity, ...(e.who ? { who: e.who } : {}), ...(e.why ? { why: e.why } : {}), untrusted: true };
     default:

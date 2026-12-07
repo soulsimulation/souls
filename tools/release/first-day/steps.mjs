@@ -64,7 +64,6 @@ export default async function steps(page, { mark }) {
   // 6: approve, named
   await dialog.locator('[data-pair-name]').click();
   await page.keyboard.type(process.env.NAME ?? 'Wren', { delay: 80 });
-  await dialog.locator('[data-pair-match]').click();
   await dialog.locator(`[data-pair-approve="${asked.code}"]`).click();
   const approvedAt = Date.now();
   await dialog.locator('[data-pair-arriving]').waitFor({ state: 'visible', timeout: 10_000 });

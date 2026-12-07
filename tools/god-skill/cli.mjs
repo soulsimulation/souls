@@ -43,6 +43,13 @@ export { SKILL_VERSION };
 export async function register(url, identity) {
   if (!url) throw new Error('usage: register <world-url> [dev:identity]');
   const base = url.replace(/[?#].*$/, '').replace(/\/$/, '');
+  // #6304 A4: a world the new engine runs (its config names its stream, `v2Stream`) is refused here, before any seat
+  // or file is written, with the line that pairs it
+  const peek = await fetch(`${base}/v1/config`, { signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (peek && typeof peek.v2Stream === 'string') {
+    throw Object.assign(new Error(`${peek.worldName || base} runs on the new engine, which this legacy CLI cannot pair; nothing was written. ` +
+      `From your Souls folder run: node eden.mjs god pair ${base} --creator <grant> (the line in God Mode's "Connect your agent")`), { code: 'world.new-engine' });
+  }
   const leaveSeat = seatForRegister(base);
   save({ world: base, ...(identity ? { identity } : {}) });
   const cfg = await call('/v1/config', { as: 'none' }).then((r) => ok(r, 'register')).catch((e) => { leaveSeat(); throw e; });

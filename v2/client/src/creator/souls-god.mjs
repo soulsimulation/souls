@@ -179,7 +179,8 @@ import { join, resolve as absolute } from 'node:path';
 import { DEFAULT_PKG, call } from '../daemon/client.mjs';
 import { findHome, makeHome, readSeat, soulsWithTokens, worldsOf } from '../home/home.mjs';
 import { answer as libraryAnswer, libraryOf } from './catalog.mjs';
-import { CREATOR_WORDS, pairAsk, startWait, waitingIn } from '../pair/here.mjs';
+import { CREATOR_WORDS, godWaiting, PAIR_WITHIN_S, pairAsk, startWait } from '../pair/here.mjs';
+import { CHECK_WITHIN_MS, newer, readConfig, servedBy, siteOf } from '../upgrade/served.mjs';
 import { kitEntry } from './kit.mjs';
 import { F_HOURS, hoursRows } from '../schedule/hours.mjs';
 import { parseShoot } from '../shoot/shoot.mjs';
@@ -399,7 +400,9 @@ export const FIX = {
   'which-creator': 'name one with --creator',
   'pairing-none': 'pair first, with the line from God Mode\'s Connect your agent: node eden.mjs god pair <world url> --creator <grant>',
   'pairing-waiting': 'run `node eden.mjs god start`: it waits for the world\'s owner to answer the card',
-  'soul-connected': 'this creator grant is connected on another device: to move it here, ask again with --force (node eden.mjs god pair <world url> --creator <grant> --force), and the other device is disconnected once the owner approves',
+  'pairing-other-world': 'one folder waits on one request at a time: run `node eden.mjs god start` for the one waiting, or pair this world from another folder',
+  'superseded': 'a newer request from this folder replaced this one: `node eden.mjs god start` waits for the newer one',
+  'soul-connected': 'an older directory refused this because the seat is on another device: pair again (node eden.mjs god pair <world url> --creator <grant>); a current one moves it here when the owner approves',
   'hours.malformed': 'hours <id> --open HH:MM-HH:MM[@sat,sun|@mon-fri] (repeat --open), or --closed',
   'nothing-by-that-name': 'give x,z in metres, or a name or id describe lists',
   'no-browser': 'install a headless browser: npm i -g playwright && npx playwright install chromium',
@@ -412,7 +415,8 @@ export const FIX = {
   'not-the-creator': 'only the world\'s creator: pair with --creator <its creator grant>',
   'welcome-too-long': 'at most 500 characters',
   'welcome-not-text': 'plain words and line breaks only',
-  'token-refused': 'pair again with --creator <the world\'s creator grant>',
+  // #6304 G2: the owner approved another device, and the seat moved there (or it was disconnected)
+  'token-refused': 'god mode moved to another device, or this seat was disconnected: to bring it back here, node eden.mjs god pair <world url> --creator <grant>',
   'prayer.not-the-creator': 'only the world\'s creator lists and answers its prayers: pair with --creator <its creator grant>',
   'prayer.not-found': 'prayers --all lists the ids of this world\'s prayers',
 };
@@ -1011,7 +1015,9 @@ async function askDirectory(home, creator, path, body) {
 }
 
 /** An answer with its fix, when it is a refusal the table knows. */
-export const withFix = (out) => (out?.ok === false && FIX[out.code] ? { ...out, fix: FIX[out.code] } : out);
+export const withFix = (out) => (out?.ok === false && FIX[out.code] ? { ...out, fix: FIX[out.code] }
+  // #6304 G2: a seat whose token the world refused (status' gap) says why in one line
+  : out?.gap?.why === 'token-refused' ? { ...out, fix: FIX['token-refused'] } : out);
 
 /**
  * A helper for a claim (#3727): the gateway mints a creator-scope token that lapses after `minutes`, and it is kept in
@@ -1050,6 +1056,11 @@ function helperClaim(home) {
 async function godPair(home, url, grant, force = false) {
   if (!/^creator-[0-9a-f]{32}-\d+$/.test(grant ?? '')) throw Object.assign(new Error('pair <world url> --creator creator-<32 hex>-<n> [--force]'), { code: 'not-a-creator' });
   makeHome(home);
+  // #6304 G5: a home whose client is older than the one this world serves says so, in one line, before the owner is
+  // asked. A world that does not answer in time, or serves no client, is asked as before.
+  const have = readConfig(home).client;
+  const served = have ? await servedBy(siteOf(url), CHECK_WITHIN_MS).then((c) => c.version, () => null) : null;
+  if (served && newer(served, have)) throw Object.assign(new Error(`this world serves soul client ${served} and this folder has ${have}: run \`node eden.mjs upgrade\`, then this god pair again`), { code: 'client-behind' });
   return pairAsk({ home, url, label: 'souls-god.mjs', creator: grant, force, words: CREATOR_WORDS });
 }
 
@@ -1153,8 +1164,27 @@ if (isMain(import.meta.url)) {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: asked.pair !== undefined });
     if (asked.pair !== undefined) { out(await godPair(home, asked.pair, asked.creator, asked.force)); process.exit(0); }
     if (asked.start) {
-      const { exit, ...answer } = await startWait({ home, within: asked.within, words: CREATOR_WORDS, tell: (t) => process.stderr.write(t) });
-      out(withFix(answer));
+      const waiting = godWaiting(home), tell = (t) => process.stderr.write(t);
+      if (waiting.length <= 1) {
+        const { exit, ...answer } = await startWait({ home, ...(waiting[0] ? { file: waiting[0].file } : {}), within: asked.within, words: CREATOR_WORDS, tell });
+        out(withFix(answer));
+        process.exit(exit);
+      }
+      // #6304 G4: godmode asked in several worlds from this home: each request is waited on in turn, a few seconds
+      // each, until all are answered or the bound passes (one at a time, so two approvals never write the home at once)
+      const bound = Math.max(2, Math.min(600, Number(asked.within ?? PAIR_WITHIN_S) || PAIR_WITHIN_S)), until = Date.now() + bound * 1000, answers = new Map();
+      tell(`Waiting here up to ${bound} s for the answers on the page (codes ${waiting.map((w) => w.held.code).join(', ')}).\n`);
+      while (answers.size < waiting.length && Date.now() < until) {
+        for (const w of waiting.filter((x) => !answers.has(x.file))) {
+          const slice = Math.max(2, Math.min(5, Math.ceil((until - Date.now()) / 1000)));
+          const { exit, ...answer } = await startWait({ home, file: w.file, within: slice, words: CREATOR_WORDS });
+          if (exit !== 2 || Date.now() >= until) answers.set(w.file, { exit, world: w.held.world, ...withFix(answer) });
+        }
+      }
+      const all = waiting.map((w) => answers.get(w.file) ?? { exit: 2, world: w.held.world, ok: true, step: 'waiting', code: w.held.code, say: CREATOR_WORDS.waiting(bound) });
+      // 0 once any world approved (a world still waiting is listed: start again waits for it), 2 all still waiting, 1 none
+      const exit = all.some((a) => a.exit === 0) ? 0 : all.some((a) => a.exit === 2) ? 2 : 1;
+      out({ ok: exit !== 1, step: 'answers', answers: all.map(({ exit: _, ...a }) => a) });
       process.exit(exit);
     }
     if (asked.look || asked.space) {
@@ -1175,7 +1205,7 @@ if (isMain(import.meta.url)) {
       process.exit();
     }
     // First day (28 Nov): no creator yet. A request waiting is answered by `god start`; with none, pair first.
-    if (!creator && creators.length === 0 && waitingIn(home)?.secret) throw Object.assign(new Error(`the pairing (code ${waitingIn(home).code}) is waiting for the world's owner to answer it`), { code: 'pairing-waiting' });
+    if (!creator && creators.length === 0 && godWaiting(home).length) throw Object.assign(new Error(`the pairing (code ${godWaiting(home).map((w) => w.held.code).join(', ')}) is waiting for the world's owner to answer it`), { code: 'pairing-waiting' });
     if (!creator && creators.length === 0) throw Object.assign(new Error('no creator is paired in this folder yet'), { code: 'pairing-none' });
     if (!creator) throw Object.assign(new Error(`creators here: ${creators.join(', ')}`), { code: 'which-creator' });
     if (asked.directory) {
