@@ -159,24 +159,43 @@ function ForAgents({ worlds }: { worlds: LauncherWorldCard[] }) {
   );
 }
 
+/** #6420: the New world dialog opens with a name filled in: two words from these short lists, never from the account's
+ *  name. The person can change it; a world's name is public and its address is made from it. */
+const NAME_FIRST = ['Willow', 'Amber', 'Quiet', 'Copper', 'Silver', 'Mossy', 'Golden', 'Hidden', 'Misty', 'Cedar', 'Bright', 'Hazel', 'Stony', 'Lantern', 'Clover', 'Juniper'];
+const NAME_SECOND = ['Hollow', 'Meadow', 'Harbor', 'Glen', 'Ridge', 'Vale', 'Grove', 'Crossing', 'Brook', 'Field', 'Haven', 'Landing', 'Common', 'Green', 'Bend', 'Rise'];
+export function suggestName(random: () => number = Math.random): string {
+  const pick = (l: string[]) => l[Math.min(l.length - 1, Math.floor(random() * l.length))];
+  return `${pick(NAME_FIRST)} ${pick(NAME_SECOND)}`;
+}
+/** #6420: the template a new world starts as unless the person picks another: the first of `starter`, `hello-hamlet` the
+ *  list holds, else the first listed that is not `empty`, else `empty`. */
+export function defaultTemplate(templates: Pick<LauncherTemplate, 'id'>[]): string {
+  for (const id of ['starter', 'hello-hamlet']) if (templates.some((t) => t.id === id)) return id;
+  return templates.find((t) => t.id !== 'empty')?.id ?? 'empty';
+}
+/** #6420: the new world's address with `#god`, so its page opens God Mode for its owner (GodButton). */
+export function godArrival(url: string, base: string): string { const u = new URL(url, base); u.hash = 'god'; return u.href; }
+
 export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemplate[]; onClose: () => void }) {
-  const [name, setName] = useState('');
+  // made when the dialog opens, so after a sign-in round trip (?new=1), never before it
+  const [name, setName] = useState(() => suggestName());
   const session = useSession();
   // shown on the homepage as this world's god; prefilled from the sign-in name, never from an email address
   const [godName, setGodName] = useState(() => { const l = (session.label ?? local()?.getItem('sim.dev') ?? '').replace(/^dev:/, ''); return l.includes('@') ? '' : l.slice(0, 32); });
-  const [template, setTemplate] = useState(templates.find((t) => t.id === 'hello-hamlet')?.id ?? templates[0]?.id ?? 'empty');
+  const [template, setTemplate] = useState(() => defaultTemplate(templates));
   // #1649: the world's time zone; its clock is the real local time there. The creator's own zone by default.
   const [timeZone, setTimeZone] = useState(browserTimeZone);
   const zones = useMemo(timeZoneNames, []);
   const zoneOk = isTimeZoneName(timeZone.trim());
   const [state, setState] = useState<{ phase: 'edit' | 'creating' | 'starting' | 'error'; message?: string; started?: number }>({ phase: 'edit' });
   const [now, setNow] = useState(Date.now());
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null), createButton = useRef<HTMLButtonElement>(null);
   // closing (Cancel, Escape, the backdrop) works while creating too: the page stops asking; a world already begun still
   // appears on the list when it is ready
   const closed = useRef(false);
   const close = useCallback(() => { closed.current = true; onClose(); }, [onClose]);
-  useEffect(() => { input.current?.focus(); }, []);
+  // #6420: everything is filled in, so one click (or Enter) makes the world; the dialog stays at its top, on the name
+  useEffect(() => { createButton.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => { if (state.phase !== 'creating') return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [state.phase]);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [close]);
   const slugPreview = name.trim().toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
@@ -204,7 +223,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
         const r: Response = await fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: name.trim(), template, creator, godName: godName.trim() || undefined, timeZone: timeZone.trim(), ...(resume ?? {}) }) });
         const d: { url?: string; key?: string; slug?: string; retry_after?: number; message?: string } = await r.json().catch(() => ({}));
         if (closed.current) return;
-        if (r.ok && d.url) { await keepMakersHint(d.url, { mode: session.mode, creator, headers }); location.href = d.url; return; }
+        if (r.ok && d.url) { await keepMakersHint(d.url, { mode: session.mode, creator, headers }); location.href = godArrival(d.url, location.href); return; }
         if ((r.status === 202 || r.status === 503) && typeof d.key === 'string' && typeof d.slug === 'string') {
           const wait = Math.min(10, Math.max(1, Number(d.retry_after) || 2)) * 1000;
           if (Date.now() + wait > deadline) { setState({ phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' }); return; }
@@ -223,7 +242,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
       <form className="lh-dialog" role="dialog" aria-modal="true" aria-labelledby="lh-dialog-title" data-new-world-dialog="1" onSubmit={create}>
         <h2 id="lh-dialog-title">A new world</h2>
         <label className="lh-label" htmlFor="lh-name">Name</label>
-        <input id="lh-name" ref={input} data-world-name="1" value={name} maxLength={40} placeholder="e.g. Willow Hollow" onChange={(e) => setName(e.target.value)} disabled={state.phase === 'creating'} autoComplete="off" />
+        <input id="lh-name" ref={input} data-world-name="1" value={name} maxLength={40} placeholder="e.g. Willow Hollow" onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} disabled={state.phase === 'creating'} autoComplete="off" />
         <p className="lh-slug dim">{slugPreview ? <>It will live at <code>{BASE}/w/{/^[a-z]/.test(slugPreview) ? slugPreview : 'world-' + slugPreview}</code></> : <>&nbsp;</>}</p>
         <label className="lh-label" htmlFor="lh-god">Your name, as its god <span className="lh-opt">(shown on the world list)</span></label>
         <input id="lh-god" data-god-name="1" value={godName} maxLength={32} placeholder="e.g. Gene" onChange={(e) => setGodName(e.target.value)} disabled={state.phase === 'creating'} autoComplete="off" />
@@ -245,9 +264,9 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
         {state.phase === 'starting' && <p className="lh-wait" data-create-starting="1">{state.message}</p>}
         <div className="lh-actions">
           <button type="button" className="lh-cancel" data-cancel="1" onClick={close}>{state.phase === 'starting' ? 'Close' : 'Cancel'}</button>
-          <button type="submit" className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `Starting the world… ${secs}s` : 'Create world'}</button>
+          <button type="submit" ref={createButton} className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `Building your world… ${secs} s` : 'Create world'}</button>
         </div>
-        {state.phase === 'creating' && <p className="lh-wait dim">A world takes 10–30 seconds to start the first time{template !== 'empty' ? ' (the template is being built through the same validated edits your agent will use)' : ''}.</p>}
+        {state.phase === 'creating' && <p className="lh-wait dim" data-create-wait="1">This takes 10–30 seconds. Then the world opens and you will get one line to give your agent.</p>}
       </form>
     </div>
   );
