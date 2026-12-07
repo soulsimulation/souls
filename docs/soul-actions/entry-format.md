@@ -806,7 +806,10 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 (`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
-  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity.
+  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity;
+  `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
+  are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
+  or `howto`, and has no case file.
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
   `leave_<role>` (rise if seated; unlink; reparent into the place). `join` and `leave` (`{"events", "needs", "steps",
   "effects"}`) add needs, steps and effects after the written ones and name the link and place events (left out:
@@ -817,10 +820,10 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 file (a comment: in no section and no hash), and its rule and effect cases under `packages/form-rules/cases`: per role,
 joined, refused when its place is taken or the role is full, and left. `node tools/entry/activity.mjs --check` (run by
 the entry tests) fails when a written entry is not its short file's expansion. The party, shared meal, card game and
-hall lecture have short files beside their hand-written entries, which keep their bytes; for those the check compares
-apart from form names and key order. Not yet: the engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`)
-refuses a `from` key (`entry-section-not-read`), so it must skip it before the first written entry is published
-under `content/kinds`.
+hall lecture, and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
+hand-written entries, which keep their bytes; for those the check compares apart from form names and key order. The
+engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`) reads past `from`; `raise_a_toast` is the first entry
+published from a short file.
 
 ### Unsupported top-level activity sections
 
