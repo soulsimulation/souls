@@ -2357,7 +2357,8 @@ fn t8_1_a_member_away_too_long_is_taken_out_and_its_place_is_free() {
     let mut c: Vec<Client> = (1..=3).map(|n| run.client(n)).collect();
     let mut gw = UnixStream::connect(&run.path).unwrap();
     tell(&mut gw, &[(1, true), (2, true), (3, true)], true);
-    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    // A conversation, two places (#6373: a group's second role takes its seven, so it would not be full of two).
+    let kind = [(1, Value::Text(name(&full(TALK))))];
     let open = run.created(
         &c[0]
             .act("activity:propose", Some(ground()), &kind)
