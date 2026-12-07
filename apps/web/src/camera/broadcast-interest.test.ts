@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { stories, freshness, live, CROWD_RISE, FRESH_DEVELOP, type Story, type StoriesIn } from './broadcast-interest.ts';
+import { stories, freshness, live, ACT_REACH, CROWD_RISE, FRESH_DEVELOP, type Story, type StoriesIn } from './broadcast-interest.ts';
+import { ACT_REACH as FINDER_REACH } from './planner/subject-group.ts';
 
 const at = (id: string, x: number, z: number) => ({ id, p: [x, 0, z] });
 const quiet = new Map<string, { at: number }>();
@@ -53,4 +54,16 @@ test('#6506 a crowd forming: three Souls in no activity within 6 m whose number 
   assert.ok(live(grown, 60));
   const first = stories({ activities: [], bodies: [at('a', 0, 0), at('b', 1, 0), at('c', 2, 0)], speaking: quiet, now: 0, before: null });
   assert.equal(first.length, 1); assert.ok(!live(first[0], 0), 'a crowd already there at the first look is not forming');
+});
+
+test('#6506 an activity\'s story is its members within the group finder\'s reach of their median: one who walks off leaves it', () => {
+  assert.equal(ACT_REACH, FINDER_REACH);
+  const bodies = (x: number) => [at('a', 0, 0), at('b', 1, 0), at('c', x, 0)];
+  const act = [{ id: 'talk', started: true, members: [{ body: 'a' }, { body: 'b' }, { body: 'c' }] }];
+  const s0 = stories({ activities: act, bodies: bodies(2), speaking: quiet, now: 0, before: null });
+  assert.deepEqual(s0[0].members, ['a', 'b', 'c']);
+  const s1 = stories({ activities: act, bodies: bodies(40), speaking: quiet, now: 5, before: s0 });
+  assert.deepEqual(s1[0].members, ['a', 'b'], 'the jogger is out of it'); assert.equal(s1[0].developed, 5, 'and that is a development');
+  const apart = stories({ activities: [{ id: 'far', started: true, members: [{ body: 'a' }, { body: 'c' }] }], bodies: [at('a', 0, 0), at('c', 40, 0)], speaking: quiet, now: 0, before: null });
+  assert.deepEqual(apart, [], 'two members 40 m apart are no story');
 });

@@ -270,10 +270,12 @@ export class WorldDirector {
   private lastNow: number | null = null;
   /** #6506: the air time of each choice over the last SHOWN_WINDOW seconds (key and tier, by when), the last `choose`
    *  time it was counted at, and since when a story has been live (null: none is). */
-  private ledger: { t: number; dt: number; key: string; tier: number | null }[] = [];
+  private ledger: { t: number; dt: number; key: string; tier: number | null; live: boolean }[] = [];
+  /** #6506: whether a story was live at the last call (its air time counts in the floor's share). */
+  private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.nightFirst = false; }
+  reset() { this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.nightFirst = false; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
@@ -394,7 +396,7 @@ export class WorldDirector {
   /** #6506: the time since the last call is the air time of the choice on screen. */
   private count(input: DirectorInput) {
     const now = input.now, cur = this.current;
-    if (this.ledgerAt !== null && cur) this.ledger.push({ t: now, dt: Math.min(1, Math.max(0, now - this.ledgerAt)), key: cur.key, tier: cur.kind === 'subjects' ? cur.tier ?? null : null });
+    if (this.ledgerAt !== null && cur) this.ledger.push({ t: now, dt: Math.min(1, Math.max(0, now - this.ledgerAt)), key: cur.key, tier: cur.kind === 'subjects' ? cur.tier ?? null : null, live: this.wasLive });
     this.ledgerAt = now;
     while (this.ledger.length && this.ledger[0].t <= now - SHOWN_WINDOW) this.ledger.shift();
   }
@@ -413,17 +415,20 @@ export class WorldDirector {
   }
   /** #6506: the tier-1 floor. While a story is live: under FLOOR_LOW of the last FLOOR_WINDOW seconds on tier-1 shots,
    *  only tier-1 candidates are in the draw ('only'); over FLOOR_HIGH, once a story has been live FLOOR_AFTER seconds,
-   *  only candidates of another tier worth LANDMARK_SCORE, or a view, when there is one ('away'). Both are decided
+   *  only candidates of another tier worth LANDMARK_SCORE (any, in a world with no views), or a view, when there is
+   *  one ('away'). The share is of the air time while a story was live. Both are decided
    *  early enough to keep the share inside: a change of tier is a cut, held at least MIN_CUT, and over it the share can
    *  move twice as fast as it is filled (the window's other end drops out), so a tier-1 shot is left only with room for
    *  that (FLOOR_LOW + LEAVE) and returned to only with room for it (FLOOR_HIGH − LEAVE); the shot on screen changes
    *  tier a decision step (STEP) before a bound. */
   private floor(input: DirectorInput, all: SubjectChoice[]): 'only' | 'away' | null {
     const now = input.now;
-    if (!(input.stories ?? []).some(s => live(s, now))) { this.liveSince = null; return null; }
+    this.wasLive = (input.stories ?? []).some(s => live(s, now));
+    if (!this.wasLive) { this.liveSince = null; return null; }
     this.liveSince ??= now;
+    // (the share is of the air time while a story was live, as the reel's yardstick counts it)
     let total = 0, first = 0;
-    for (const x of this.ledger) if (x.t > now - FLOOR_WINDOW) { total += x.dt; if (x.tier === 1) first += x.dt; }
+    for (const x of this.ledger) if (x.live && x.t > now - FLOOR_WINDOW) { total += x.dt; if (x.tier === 1) first += x.dt; }
     const share = total > 0 ? first / total : 0;
     const on = this.current?.kind === 'subjects' && this.current.tier === 1, LEAVE = 2 * MIN_CUT / FLOOR_WINDOW, STEP = 1 / FLOOR_WINDOW;
     const keep = (f: (c: SubjectChoice) => boolean) => { const k = all.filter(f); all.length = 0; all.push(...k); };
@@ -432,7 +437,8 @@ export class WorldDirector {
       keep(c => c.tier === 1); return 'only';
     }
     if (share > FLOOR_HIGH - (on ? STEP : LEAVE) && now - this.liveSince >= FLOOR_AFTER) {
-      const other = (c: SubjectChoice) => c.tier !== 1 && this.effective(c, now) >= LANDMARK_SCORE;
+      // (in a world with no town views any subject is worth a shot, as everywhere in the director)
+      const other = (c: SubjectChoice) => c.tier !== 1 && (!input.landmarks.length || this.effective(c, now) >= LANDMARK_SCORE);
       if (!all.some(other) && !input.landmarks.length) return null;
       keep(other); return 'away';
     }

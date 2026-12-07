@@ -1,6 +1,8 @@
 // Live director 2 (#6506): what is worth Broadcast's camera, read from the world's public facts, not from the word a
 // body is drawn with. A story is something several Souls are doing together:
-// - a published activity that has started with two or more of its members drawn (`activity:<its id>`);
+// - a published activity that has started with two or more of its members drawn within ACT_REACH of their median
+//   (`activity:<its id>`), as the group finder takes it (planner/subject-group.ts): a member who walked off is no
+//   longer in the story, and is filmed on its own;
 // - a crowd forming: three or more Souls within CROWD_REACH metres of one of them, in no published activity, whose
 //   number rose in the last CROWD_RISE seconds (`crowd:<its members' ids when it formed>`).
 // Each story keeps when it was born and when it last developed (a member joined or left; a member spoke after SILENCE
@@ -43,6 +45,9 @@ export type StoriesIn = {
   before: readonly Story[] | null;
 };
 
+/** The group finder's ACT_REACH (planner/subject-group.ts; not imported: the director, which loads with the page,
+ *  imports this file, and the planner stays in its lazy chunk). */
+export const ACT_REACH = 10;
 export const CROWD_REACH = 6, CROWD_LEAST = 3, CROWD_RISE = 20, CROWD_BASE = 8, SILENCE = 20;
 /** Freshness: +FRESH_GAIN at birth, falling in a line to 0 over FRESH_BIRTH seconds; a development, the same over
  *  FRESH_DEVELOP seconds. */
@@ -64,7 +69,10 @@ export function stories(input: StoriesIn): Story[] {
   for (const a of input.activities) for (const m of a.members) busy.add(m.body);
   for (const a of input.activities) {
     if (a.started !== true) continue;
-    const members = [...new Set(a.members.map((m) => m.body))].filter((id) => byId.has(id));
+    const here = [...new Set(a.members.map((m) => m.body))].filter((id) => byId.has(id));
+    const mid = (k: 0 | 2) => { const v = here.map((id) => byId.get(id)!.p[k]).sort((x, y) => x - y), h = v.length >> 1; return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2; };
+    const mx = here.length ? mid(0) : 0, mz = here.length ? mid(2) : 0;
+    const members = here.filter((id) => Math.hypot(byId.get(id)!.p[0] - mx, byId.get(id)!.p[2] - mz) <= ACT_REACH);
     if (members.length < 2) continue;
     out.push(follow(prior.get('activity:' + a.id) ?? null, { key: 'activity:' + a.id, kind: 'activity', members, base: activityBase(members.length) }, input, byId));
   }
