@@ -1309,7 +1309,10 @@ fn measure(
                 .push(named.clone());
             // C15: the place within reach the walk goes to instead, and whether the walk's cut stands a body there.
             let reach = skills::form_runner::REACH;
-            let near = town.view_for_size(size).expect("the class's geometry").stand_near(on, at, reach, None);
+            let near = town
+                .view_for_size(size)
+                .expect("the class's geometry")
+                .stand_near(on, at, reach, None);
             match near.map(|p| stand(town, on, p)) {
                 Some(Ok(q)) => {
                     m.nearby += 1;
@@ -1389,9 +1392,33 @@ fn a2_every_point_a_form_walks_to_on_eden_can_be_stood_on() {
     .expect("the town");
 
     use replica::kinds::sizes::Size;
-    let unturned = measure(&mut town, &tree, &things, &written, false, Size::Standard, None);
-    let before = measure(&mut town, &tree, &things, &written, true, Size::Standard, None);
-    let after = measure(&mut town, &tree, &things, &imported, true, Size::Standard, None);
+    let unturned = measure(
+        &mut town,
+        &tree,
+        &things,
+        &written,
+        false,
+        Size::Standard,
+        None,
+    );
+    let before = measure(
+        &mut town,
+        &tree,
+        &things,
+        &written,
+        true,
+        Size::Standard,
+        None,
+    );
+    let after = measure(
+        &mut town,
+        &tree,
+        &things,
+        &imported,
+        true,
+        Size::Standard,
+        None,
+    );
     unturned.show("as written, the points not turned (C12)");
     before.show("as written, turned");
     println!("the import report ({} lines):", report.len());
@@ -1451,32 +1478,48 @@ fn showcase_things(
         J::Num(s) => s.parse::<f64>().ok(),
         _ => None,
     };
-    let by_name: BTreeMap<&str, &str> = (facts.get("things").and_then(J::arr).unwrap_or(&[]).iter())
-        .filter_map(|t| Some((t.get("name")?.str()?, t.get("id")?.str()?)))
-        .collect();
+    let by_name: BTreeMap<&str, &str> =
+        (facts.get("things").and_then(J::arr).unwrap_or(&[]).iter())
+            .filter_map(|t| Some((t.get("name")?.str()?, t.get("id")?.str()?)))
+            .collect();
     let mut out = BTreeMap::new();
     // On the open ground: (x, z) µm, and the batch.
     let mut centres: Vec<(i64, i64, String)> = Vec::new();
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(format!("{root}/worlds/patches"))
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("eden-2026-showcase-")))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("eden-2026-showcase-"))
+        })
         .collect();
     dirs.sort();
     for dir in dirs {
         let area = dir.file_name().unwrap().to_str().unwrap().to_owned();
-        let batch = replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap()).unwrap();
+        let batch =
+            replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap())
+                .unwrap();
         for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
             for key in ["node", "in"] {
-                let Some(name) = op.get(key).and_then(J::str) else { continue };
+                let Some(name) = op.get(key).and_then(J::str) else {
+                    continue;
+                };
                 if name == "ground" {
-                    if let Some([x, _, z]) = op.get("at").and_then(J::arr).map(|a| a.iter().filter_map(num).collect::<Vec<_>>()).as_deref() {
+                    if let Some([x, _, z]) = op
+                        .get("at")
+                        .and_then(J::arr)
+                        .map(|a| a.iter().filter_map(num).collect::<Vec<_>>())
+                        .as_deref()
+                    {
                         centres.push(((x * 1e6) as i64, (z * 1e6) as i64, area.clone()));
                     }
                     continue;
                 }
                 let first = name.split('/').next().unwrap();
-                let Some(&id) = by_name.get(first).and_then(|f| nodes.get(*f)) else { continue };
+                let Some(&id) = by_name.get(first).and_then(|f| nodes.get(*f)) else {
+                    continue;
+                };
                 let mut next = vec![tree.handle(id).unwrap()];
                 while let Some(h) = next.pop() {
                     next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
@@ -1522,25 +1565,45 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(format!("{root}/worlds/patches"))
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("eden-2026-showcase-")))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("eden-2026-showcase-"))
+        })
         .collect();
     dirs.sort();
     let mut moves = Vec::new();
     for dir in dirs {
-        let batch = replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap()).unwrap();
+        let batch =
+            replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap())
+                .unwrap();
         for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
             if op.get("op").and_then(J::str) != Some("move") {
                 continue;
             }
             let node = op.get("node").and_then(J::str).unwrap().to_owned();
-            let at: Vec<f64> = op.get("at").and_then(J::arr).unwrap().iter().filter_map(num).collect();
+            let at: Vec<f64> = op
+                .get("at")
+                .and_then(J::arr)
+                .unwrap()
+                .iter()
+                .filter_map(num)
+                .collect();
             let r = op.get("r").and_then(num).unwrap_or(0.0);
             moves.push((node, at, r));
         }
     }
-    let J::Obj(top) = &mut facts else { panic!("facts") };
-    let things = top.iter_mut().find(|(k, _)| k == "things").map(|(_, v)| v).unwrap();
-    let J::Arr(things) = things else { panic!("things") };
+    let J::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let things = top
+        .iter_mut()
+        .find(|(k, _)| k == "things")
+        .map(|(_, v)| v)
+        .unwrap();
+    let J::Arr(things) = things else {
+        panic!("things")
+    };
     let id_of = |things: &[J], name: &str, parent: Option<&str>| {
         things
             .iter()
@@ -1554,13 +1617,22 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
     let mut said = Vec::new();
     for (node, at, r) in moves {
         let id = match node.split_once('/') {
-            Some((building, name)) => id_of(things, building, None).and_then(|b| id_of(things, name, Some(&b))),
+            Some((building, name)) => {
+                id_of(things, building, None).and_then(|b| id_of(things, name, Some(&b)))
+            }
             None => id_of(things, &node, None),
         }
         .unwrap_or_else(|| panic!("a showcase move's thing {node}"));
-        let t = things.iter_mut().find(|t| t.get("id").and_then(J::str) == Some(id.as_str())).unwrap();
+        let t = things
+            .iter_mut()
+            .find(|t| t.get("id").and_then(J::str) == Some(id.as_str()))
+            .unwrap();
         let J::Obj(fields) = t else { unreachable!() };
-        let pose = fields.iter_mut().find(|(k, _)| k == "pose").map(|(_, v)| v).unwrap();
+        let pose = fields
+            .iter_mut()
+            .find(|(k, _)| k == "pose")
+            .map(|(_, v)| v)
+            .unwrap();
         let mm = |m: f64| J::Int((m * 1000.0).round() as i128);
         let yaw = (r.to_degrees() * 1000.0).round() as i128;
         *pose = J::Arr(vec![mm(at[0]), mm(at[1]), mm(at[2]), J::Int(yaw)]);
@@ -1594,24 +1666,40 @@ fn uses_by_class() {
     // As `worldd seed` reads them: C13's stand-point repair, then the import with the entries.
     let mut found = Vec::new();
     entries(Path::new(&format!("{root}/content/kinds")), &mut found);
-    let report = import_eden::clear_stand_points(&import_eden::load(&text).expect("Eden loads"), &mut found);
-    let texts: Vec<(String, String)> = found.iter().map(|(k, e)| (k.clone(), e.to_json())).collect();
+    let report =
+        import_eden::clear_stand_points(&import_eden::load(&text).expect("Eden loads"), &mut found);
+    let texts: Vec<(String, String)> = found
+        .iter()
+        .map(|(k, e)| (k.clone(), e.to_json()))
+        .collect();
     let im = import_eden::load_with(&text, &texts).expect("Eden loads");
     let imported: BTreeMap<_, _> = found
         .iter()
         .map(|(k, v)| (plain(k).to_owned(), v.clone()))
         .collect();
     let things: std::collections::BTreeSet<Id> = im.nodes.values().copied().collect();
-    let tree = import_eden::load_with(&text, &texts).expect("Eden loads").tree;
+    let tree = import_eden::load_with(&text, &texts)
+        .expect("Eden loads")
+        .tree;
     let facts = replica::rules::json::parse(&text).expect("facts JSON");
     let ground = im.nodes["ground"];
     let showcase = showcase_things(&root, &facts, &tree, &im.nodes, ground);
-    let names: BTreeMap<Id, (String, String)> = (facts.get("things").and_then(|t| t.arr()).unwrap_or(&[]).iter())
-        .filter_map(|t| {
-            let id = t.get("id")?.str()?;
-            Some((*im.nodes.get(id)?, (id.to_owned(), t.get("name").and_then(|n| n.str()).unwrap_or("").to_owned())))
-        })
-        .collect();
+    let names: BTreeMap<Id, (String, String)> = (facts
+        .get("things")
+        .and_then(|t| t.arr())
+        .unwrap_or(&[])
+        .iter())
+    .filter_map(|t| {
+        let id = t.get("id")?.str()?;
+        Some((
+            *im.nodes.get(id)?,
+            (
+                id.to_owned(),
+                t.get("name").and_then(|n| n.str()).unwrap_or("").to_owned(),
+            ),
+        ))
+    })
+    .collect();
     let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
     let next = im.tree.to_state().next;
     let mut town = sim::walk::town::Town::new(
@@ -1623,16 +1711,30 @@ fn uses_by_class() {
     let classes = [Size::Standard, Size::Medium, Size::Large, Size::Giant];
     town.prepare_classes(classes).expect("the classes");
     let (places, ..) = worldd::places::register(&mut town, &found);
-    println!("the import report: {} stand points moved or left", report.len());
+    println!(
+        "the import report: {} stand points moved or left",
+        report.len()
+    );
 
     // Each class's failed uses, `thing kind:use` -> reason, and how many uses it has.
     let mut failed: BTreeMap<Size, BTreeMap<(Id, String), &'static str>> = BTreeMap::new();
     let mut totals: BTreeMap<Size, (usize, usize)> = BTreeMap::new();
     for size in classes {
         let reached = Reached::of(&tree, ground, size);
-        let m = measure(&mut town, &tree, &things, &imported, true, size, Some(&reached));
+        let m = measure(
+            &mut town,
+            &tree,
+            &things,
+            &imported,
+            true,
+            size,
+            Some(&reached),
+        );
         let rows = failed.entry(size).or_default();
-        for (list, why) in [(&m.still, "no-place-to-stand"), (&m.unreached, "not-reached")] {
+        for (list, why) in [
+            (&m.still, "no-place-to-stand"),
+            (&m.unreached, "not-reached"),
+        ] {
             for (k, ids) in list {
                 let point = k.split(" (").next().unwrap().to_owned();
                 for i in ids {
@@ -1642,7 +1744,10 @@ fn uses_by_class() {
                 }
             }
         }
-        let build = Build { size, ..Build::STANDARD };
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
         let body = measuring_body();
         for p in &places {
             let kind = tree
@@ -1650,19 +1755,29 @@ fn uses_by_class() {
                 .and_then(|h| tree.node(h))
                 .map_or(String::new(), |n| plain(n.kind().as_str()).to_owned());
             let floor = town.surfaces_for(size).and_then(|s| s.get(&p.floor));
-            let why = match floor.map(|f| (f, sim::slots::rise_point(f, p, body, build, &|_| false))) {
-                Some((f, Ok(Some(q)))) => {
-                    let frame = Frame { node: p.floor, slot: None };
-                    let at = f.place_built(body, frame, q, p.facing, build).map_or(q, |b| b.pose.position);
-                    (!reached.at(p.floor, at)).then_some("not-reached")
-                }
-                _ => Some("no-stand-point"),
-            };
+            let why =
+                match floor.map(|f| (f, sim::slots::rise_point(f, p, body, build, &|_| false))) {
+                    Some((f, Ok(Some(q)))) => {
+                        let frame = Frame {
+                            node: p.floor,
+                            slot: None,
+                        };
+                        let at = f
+                            .place_built(body, frame, q, p.facing, build)
+                            .map_or(q, |b| b.pose.position);
+                        (!reached.at(p.floor, at)).then_some("not-reached")
+                    }
+                    _ => Some("no-stand-point"),
+                };
             if let Some(why) = why {
-                rows.entry((p.thing, format!("{kind}:slot {}", p.place.slot))).or_insert(why);
+                rows.entry((p.thing, format!("{kind}:slot {}", p.place.slot)))
+                    .or_insert(why);
             }
         }
-        let used = (m.points - rows.keys().filter(|(_, u)| !u.contains(":slot ")).count(), places.len() - rows.keys().filter(|(_, u)| u.contains(":slot ")).count());
+        let used = (
+            m.points - rows.keys().filter(|(_, u)| !u.contains(":slot ")).count(),
+            places.len() - rows.keys().filter(|(_, u)| u.contains(":slot ")).count(),
+        );
         totals.insert(size, used);
     }
     let standard = failed[&Size::Standard].clone();
@@ -1674,13 +1789,22 @@ fn uses_by_class() {
             .filter(|(k, _)| !standard.contains_key(k))
             .map(|((id, what), why)| (*id, what.clone(), *why))
             .collect();
-        println!("== {s}: {} uses a standard body has and this class has not", rows.len());
+        println!(
+            "== {s}: {} uses a standard body has and this class has not",
+            rows.len()
+        );
         let mut by_kind: BTreeMap<(&str, String), usize> = BTreeMap::new();
         for (id, what, why) in rows {
-            let (fid, name) = names.get(&id).cloned().unwrap_or_else(|| (show(id), String::new()));
+            let (fid, name) = names
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| (show(id), String::new()));
             let area = showcase.get(&id).map_or("", String::as_str);
             println!("{s} {why} {what} {fid} {name} {area}");
-            let kind = what.rsplit_once(':').map_or(what.as_str(), |(k, _)| k).to_owned();
+            let kind = what
+                .rsplit_once(':')
+                .map_or(what.as_str(), |(k, _)| k)
+                .to_owned();
             *by_kind.entry((why, kind)).or_default() += 1;
             if size == Size::Medium && !area.is_empty() {
                 medium_showcase.push(format!("{why} {what} {fid} {name} {area}"));
