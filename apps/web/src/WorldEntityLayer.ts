@@ -68,6 +68,9 @@ const SECTOR_TILES = 4;              // 4×4 tiles (256 m) per terrain mesh
 const TERRAIN_STEP = 2;              // metres between terrain vertices in the picture
 const WATER_SINK_M = 0.03;          // still water drawn this far below its level (no z-fighting with a rim at the level)
 const EASE_IN_S = 2.5, EASE_OUT_S = 0.6, DROP_M = 40;
+/** #6519: the things one edit places drop in one after another, in the order it lists them: STEP apart, all started
+ *  within SPREAD. Drawing only: each is in the world (solid, usable) from the diff on. */
+export const ARRIVAL_STEP_S = 0.1, ARRIVAL_SPREAD_S = 2;
 const easeOut = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
 /** P1 phones: motion that only changes a light's glow (lamps: ~790 on Eden 2026); no part of the thing moves. */
 const glowOnly = (def: StoredDef) => !!(def.components.light || def.components.lights) && !hasMotion({ ...def, components: { ...def.components, light: undefined, lights: undefined } } as StoredDef);
@@ -467,6 +470,10 @@ export class WorldEntityLayer {
   private depictedTick = Infinity;
   private figures = new Map<string, Figure>();
   private now = 0;
+  /** #6519: the viewer asked for reduced motion (prefers-reduced-motion, live): things appear and go without the drop. */
+  reducedMotion: () => boolean = (() => { const q = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null; return () => q?.matches ?? false; })();
+  /** #6519: while a diff is drawn, the things that drop in, in the order it lists them (applyDiff staggers their starts). */
+  private arriving: Drawn[] | null = null;
   private readonly api: (p: string) => string;
   constructor(api: (p: string) => string) {
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.addEventListener('childadded', this.onPoolGeometryAdded);
@@ -733,6 +740,12 @@ export class WorldEntityLayer {
     }
   }
   onContextChanged?:()=>void;
+  /** #6519: one edit's drop-ins start one after another in the order it lists them, ARRIVAL_STEP_S apart and all within
+   *  ARRIVAL_SPREAD_S; the first starts at once (a single thing arrives as it always has). Each is hidden until it starts. */
+  private stagger(arriving: Drawn[]) {
+    const step = arriving.length > 1 ? Math.min(ARRIVAL_STEP_S, ARRIVAL_SPREAD_S / (arriving.length - 1)) : 0;
+    arriving.forEach((d, i) => { d.t0 += i * step * 1000; });
+  }
   private applyDiff(d: DiffMsg) {
     if (!this.model) return;
     // Edits may arrive while no native frame/people renderer is available.
@@ -759,7 +772,8 @@ export class WorldEntityLayer {
       if (d.ground) { const grew = JSON.stringify(d.ground.extent) !== JSON.stringify(this.model.ground().extent); this.model.terrain = sameBase(this.model.ground(), d.ground) ? this.model.terrain.retile(d.ground, d.diff.tiles) : new Terrain(d.ground); this.rebuildTerrain(new Set(d.diff.tiles)); this.rebuildWater(); if (grew) this.buildHorizon(); }
       if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) this.rebuildTerrain(); }
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
-      for (const e of d.diff.upserts) this.draw(e, true, false, existingParents.has(e.in.parent));
+      this.arriving = [];
+      try { for (const e of d.diff.upserts) this.draw(e, true, false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
       // children ride with a moved parent: refresh their targets without easing
       const upserted = new Set(d.diff.upserts.map(e => e.id));
       for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, false); }
@@ -976,7 +990,8 @@ export class WorldEntityLayer {
       const native=this.nativeTransports.get(id);if(native){d.obj.position.fromArray(native.p);d.obj.quaternion.set(native.q[1],native.q[2],native.q[3],native.q[0]);}
       const s = d.from.s + (d.to.s - d.from.s) * t;
       d.obj.scale.setScalar(s);
-      const shown = this.interiorVisible(id, d) && !this.juggled?.has(id);
+      // #6519: a drop-in later in its edit's queue is not shown before it starts
+      const shown = this.interiorVisible(id, d) && !this.juggled?.has(id) && (d.removing || nowMs >= d.t0);
       const inHand = !native && (cupHand || (!ride && !d.removing && this.held.has(id) && (d.obj.userData.handleGrip ? this.handleHeld(id, d) : this.handPoint(this.held.get(id)!, d.obj.position))));
       if (!inHand || !d.obj.userData.cupShown) this.cupWater(id, null);
       if (!inHand && this.pours.has(id)) this.pours.get(id)!.visible = false;
@@ -1679,6 +1694,8 @@ export class WorldEntityLayer {
     if (!existing && existingParent && !refinement && parent && pdef?.slots.some(slot => slot.id === e.in.slot && slot.kind === 'surface')) ease = false;
     // Completed native work already committed this ordinary ground output at full size. God edits retain their creation ease.
     if (!existing && !isWorld && !refinement && e.by === 'engine' && e.in.parent === 'world' && wp.y === 0 && !def.components.body) ease = false;
+    // #6519: with reduced motion asked for, a new thing appears in place (no drop)
+    if (!existing && ease && !refinement && this.reducedMotion()) ease = false;
     if (existing && existing.defHash === defHash && !existing.removing && !force) {
       if (isWorld) return;
       // The parent or slot can change without changing the world pose. Resolve its host again even when no easing is needed.
@@ -1742,6 +1759,7 @@ export class WorldEntityLayer {
     if (isWorld) { from.s = fresh && ease ? 1 : 1; }
     const mdef = rideMotionDef(def);  // BALLOON-BODY: a ride balloon does not hover; Core's vehicle owns its motion
     this.drawn.set(e.id, { ...(opening ? {opening} : {}), ...(instKey ? { inst: instKey, settled: false } : {}), obj: built, from, to, t0: this.now, dur: ease ? refinement?.seconds ?? EASE_IN_S : 0.001, defHash, world: isWorld, ...(hasMotion(mdef) ? { motion: { entity: e, def: mdef, yaw: wp.yaw, glowOnly: glowOnly(mdef) } } : {}) });
+    if (fresh && ease && !refinement) this.arriving?.push(this.drawn.get(e.id)!);
     if (this.motionInstancing && !instKey && hasMotion(mdef) && !glowOnly(mdef) && !hasFlames(mdef) && !rainbow) this.motionInstancer.track(built);   // PERF-BATCH round 2
     // entry 42: a thing kept in a shut container is hidden from its first frame (a resync can draw before the next update)
     if (this.keptIn.has(e.id)) { const k = this.drawn.get(e.id)!, v = this.interiorVisible(e.id, k); if (k.inst) k.shown = v; else k.obj.visible = v; }
@@ -1750,7 +1768,7 @@ export class WorldEntityLayer {
     this.forget(id);
     if (this.ring && !this.model?.entities.has(id)) this.ring.delete(id);   // PERF-STREAM: gone from the world
     const d = this.drawn.get(id); if (!d || d.removing) return;
-    d.removing = true; d.settled = false; d.from = { p: d.obj.position.clone(), s: d.obj.scale.x }; d.to = { p: d.obj.position.clone().add(new THREE.Vector3(0, 2, 0)), s: 0.01 }; d.t0 = this.now + delaySeconds * 1000; d.dur = EASE_OUT_S;
+    d.removing = true; d.settled = false; d.from = { p: d.obj.position.clone(), s: d.obj.scale.x }; d.to = { p: d.obj.position.clone().add(new THREE.Vector3(0, 2, 0)), s: 0.01 }; d.t0 = this.now + delaySeconds * 1000; d.dur = this.reducedMotion() ? 0.001 : EASE_OUT_S;
   }
   /** What a thing's picture had around it (jets, steam, growth, where it is kept or held). */
   private forget(id: string) {
