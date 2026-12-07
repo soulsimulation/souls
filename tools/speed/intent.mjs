@@ -12,7 +12,7 @@
 //
 // Message to pixel, its marks (wall ms, one machine): t0 the mailbox put answers; line `next` prints the `mail` line;
 // send the client's trace writes `send`; accepted its first `answer`; part the first public stream part whose entries
-// move Wren's body is read (the stream's own files, read as v2/tools/readers/readers.mjs reads them); pixel the first
+// move Wren's body is read (the stream's own files, read as the stream readers read them); pixel the first
 // drawn frame in which `__soulsEntity.transportFrame()` shows the body 5 cm or more from where it stood. The split's
 // hops: wake (t0 → line), commands (line → the act command starts: the loop's first commands), send (→ send), accepted,
 // part, pixel. Event to turn: t0 Otto's `say` naming Wren is answered (Otto's trace), line `next` prints the `called`
@@ -24,7 +24,6 @@ import { cpus, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { agentFor, cbor, get, readPointer } from '../../v2/tools/readers/readers.mjs';
 
 export const SCHEMA = 'speed/1';
 /** The six marks of a message's way to the screen, in the order they must come. */
@@ -124,6 +123,44 @@ export function table(r) {
   ].join('\n');
 }
 
+/**
+ * A small CBOR reader for the stream's files: unsigned and negative integers, byte and text strings, arrays, maps and
+ * the simple values. Local because nothing outside v2/ imports from it (K14), and v2/tools/readers/readers.mjs, which
+ * has the same reader, has no command that gives a part's records.
+ */
+export function cbor(buf) {
+  let i = 0;
+  const arg = (info) => {
+    if (info < 24) return info;
+    if (info > 27) throw new Error(`cbor: length form ${info} is not read here`);
+    let v = 0;
+    for (let k = 0, n = 1 << (info - 24); k < n; k++) v = v * 256 + buf[i++];
+    return v;
+  };
+  const item = () => {
+    if (i >= buf.length) throw new Error('cbor: runs past the end');
+    const b = buf[i++], major = b >> 5;
+    if (major === 7) { const s = b & 31; if (s === 20) return false; if (s === 21) return true; if (s === 22 || s === 23) return null; throw new Error(`cbor: simple value ${s} is not read here`); }
+    const a = arg(b & 31);
+    switch (major) {
+      case 0: return a;
+      case 1: return -1 - a;
+      case 2: return buf.subarray(i, (i += a));
+      case 3: return buf.subarray(i, (i += a)).toString('utf8');
+      case 4: return Array.from({ length: a }, item);
+      case 5: { const m = new Map(); for (let k = 0; k < a; k++) m.set(item(), item()); return m; }
+      default: throw new Error(`cbor: major type ${major} is not read here`);
+    }
+  };
+  return item();
+}
+
+/** The stream pointer's fields this reads (replica::stream::Pointer): newest part, its end, the anchor, the generation. */
+export function readPointer(buf) {
+  const m = cbor(buf), g = m.get(8);
+  return { newest: m.get(1), newestTo: m.get(4), anchorWorld: m.get(5), anchorWallMs: m.get(6), generation: g instanceof Uint8Array ? hex(g) : null };
+}
+
 /** The small LZ77 inside a stream part (v2/crates/replica/src/stream/lz.rs `unpack`). */
 export function unpack(packed) {
   let at = 0;
@@ -164,25 +201,25 @@ export function partMoves(bytes, body) {
 }
 
 /**
- * Reads the public stream at `base` + `stream` as readers.mjs does (the pointer, then every part it names, in order),
+ * Reads the public stream at `base` + `stream` as a page's reader does (the pointer, then every part it names, in order),
  * every `everyMs`, and notes when each part was first read and whether it moves `body`. → {firstMove(after), pointer(),
  * stop()}
  */
 export function streamReader({ base, stream, body, everyMs = 50 }) {
-  const agent = agentFor(base), dir = `/${new URL(stream, base).pathname.replace(/^\/|\/$/g, '')}/`;
+  const dir = `/${new URL(stream, base).pathname.replace(/^\/|\/$/g, '')}/`;
+  const get = async (path) => { const r = await fetch(new URL(path, base), { cache: 'no-store', signal: AbortSignal.timeout(5000) }); return { status: r.status, body: r.ok ? Buffer.from(await r.arrayBuffer()) : null }; };
   const moves = [];
   let pointer = null, gen, next = null, running = true, errors = 0;
   const loop = (async () => {
     while (running) {
       const began = Date.now();
       try {
-        const p = await get(base, `${dir}pointer`, agent);
+        const p = await get(`${dir}pointer`);
         if (p.status === 200) {
-          const g = cbor(p.body).get(8);
-          pointer = { ...readPointer(p.body), generation: g instanceof Uint8Array ? hex(g) : null };
+          pointer = readPointer(p.body);
           if (pointer.generation !== gen) { next = gen === undefined ? pointer.newest : Math.max(0, (pointer.newest ?? 0) - 20); gen = pointer.generation; }
           for (; pointer.newest != null && next <= pointer.newest && running; next++) {
-            const r = await get(base, `${dir}${gen ? `g/${gen}/` : ''}${next}`, agent);
+            const r = await get(`${dir}${gen ? `g/${gen}/` : ''}${next}`);
             if (r.status !== 200) continue;
             const seenAt = Date.now();
             try { if (partMoves(r.body, body)) moves.push({ n: next, seenAt }); } catch { errors++; }
@@ -191,7 +228,6 @@ export function streamReader({ base, stream, body, everyMs = 50 }) {
       } catch { errors++; }
       await sleep(Math.max(0, everyMs - (Date.now() - began)));
     }
-    agent.destroy();
   })();
   return {
     firstMove: (after) => moves.find((m) => m.seenAt >= after) ?? null,
