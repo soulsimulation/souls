@@ -135,7 +135,8 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
                 i,
                 Was {
                     at,
-                    velocity: Vec3::ZERO,
+                    // Each walked in toward the other, and is seen so on the first tick.
+                    velocity: Vec3::new(if i == a { SPEED } else { -SPEED }, 0, 0),
                     fields: BTreeMap::new(),
                 },
             )
@@ -238,7 +239,8 @@ fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
                 i,
                 Was {
                     at,
-                    velocity: Vec3::ZERO,
+                    // The one with no walk came toward the walker, and is seen so on the first tick.
+                    velocity: Vec3::new(if i == a { -SPEED } else { 0 }, 0, 0),
                     fields: BTreeMap::new(),
                 },
             )
@@ -275,6 +277,8 @@ fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
         } else {
             me.velocity = Vec3::ZERO;
         }
+        // It stands from the first tick on, until it is named.
+        next.get_mut(&a).expect("a body").velocity = Vec3::ZERO;
         if first.is_some() {
             let other = next.get_mut(&a).expect("a body");
             let dx = if tick % 2 == 0 { 5_000 } else { -5_000 };
