@@ -1508,13 +1508,75 @@ fn showcase_things(
 /// How near a thing on the open ground stands to a showcase batch's thing there to be in its area, µm.
 const SHOWCASE_NEAR: i64 = 5_000_000;
 
+/// #5848: Eden's facts `text` with each showcase batch's `move` ops applied (a thing named `<building>/<name>`, or
+/// `<name>`, put at `at` metres and `r` radians in its parent's frame, as the batch moves it), so the sweep measures
+/// the things a batch moves where the showcase stands them. Returns the text and a line per move.
+fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
+    use replica::rules::json::Value as J;
+    let num = |v: &J| match v {
+        J::Int(n) => Some(*n as f64),
+        J::Num(s) => s.parse::<f64>().ok(),
+        _ => None,
+    };
+    let mut facts = replica::rules::json::parse(text).expect("facts JSON");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(format!("{root}/worlds/patches"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("eden-2026-showcase-")))
+        .collect();
+    dirs.sort();
+    let mut moves = Vec::new();
+    for dir in dirs {
+        let batch = replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap()).unwrap();
+        for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
+            if op.get("op").and_then(J::str) != Some("move") {
+                continue;
+            }
+            let node = op.get("node").and_then(J::str).unwrap().to_owned();
+            let at: Vec<f64> = op.get("at").and_then(J::arr).unwrap().iter().filter_map(num).collect();
+            let r = op.get("r").and_then(num).unwrap_or(0.0);
+            moves.push((node, at, r));
+        }
+    }
+    let J::Obj(top) = &mut facts else { panic!("facts") };
+    let things = top.iter_mut().find(|(k, _)| k == "things").map(|(_, v)| v).unwrap();
+    let J::Arr(things) = things else { panic!("things") };
+    let id_of = |things: &[J], name: &str, parent: Option<&str>| {
+        things
+            .iter()
+            .find(|t| {
+                t.get("name").and_then(J::str) == Some(name)
+                    && parent.is_none_or(|p| t.get("parent").and_then(J::str) == Some(p))
+            })
+            .and_then(|t| t.get("id").and_then(J::str))
+            .map(str::to_owned)
+    };
+    let mut said = Vec::new();
+    for (node, at, r) in moves {
+        let id = match node.split_once('/') {
+            Some((building, name)) => id_of(things, building, None).and_then(|b| id_of(things, name, Some(&b))),
+            None => id_of(things, &node, None),
+        }
+        .unwrap_or_else(|| panic!("a showcase move's thing {node}"));
+        let t = things.iter_mut().find(|t| t.get("id").and_then(J::str) == Some(id.as_str())).unwrap();
+        let J::Obj(fields) = t else { unreachable!() };
+        let pose = fields.iter_mut().find(|(k, _)| k == "pose").map(|(_, v)| v).unwrap();
+        let mm = |m: f64| J::Int((m * 1000.0).round() as i128);
+        let yaw = (r.to_degrees() * 1000.0).round() as i128;
+        *pose = J::Arr(vec![mm(at[0]), mm(at[1]), mm(at[2]), J::Int(yaw)]);
+        said.push(format!("{node} ({id}) moved to {}", pose.to_json()));
+    }
+    (facts.to_json(), said)
+}
+
 /// #5848 A1, A2 and A4: every use a standard body has on Eden and a body of another class has not, by class. A use is
 /// a point a form walks to ([`measure`]) or a sit or lie slot as `worldd serve` registers it
 /// ([`worldd::places::register`]). Each row gives its reason: `no-place-to-stand` (the body neither stands at the point
 /// nor finds a place within the form's reach), `no-stand-point` (rising from the slot, `sim::slots::rise_point` finds
 /// nowhere for the class's build) or `not-reached` (its standing place is not on the open ground's main part for the
-/// class). Then the counts by kind, and how many points and slots each class can use. The medium class has no row in a
-/// showcase area ([`showcase_things`]); the other classes are reported only.
+/// class). Then the counts by kind, and how many points and slots each class can use. Eden is measured with the
+/// showcase batches' moves applied ([`with_showcase_moves`]); the things they place are not here (a served run checks
+/// those). The medium class has no row in a showcase area ([`showcase_things`]); the other classes are reported only.
 /// `cargo test -p worldd --release --test eden uses_by_class -- --ignored --nocapture` from `v2/`.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
@@ -1524,6 +1586,11 @@ fn uses_by_class() {
     use replica::world_model::{plain, show};
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    // The things a showcase batch moves, where it moves them.
+    let (text, moved) = with_showcase_moves(&root, &text);
+    for line in &moved {
+        println!("showcase move: {line}");
+    }
     // As `worldd seed` reads them: C13's stand-point repair, then the import with the entries.
     let mut found = Vec::new();
     entries(Path::new(&format!("{root}/content/kinds")), &mut found);
@@ -1610,10 +1677,10 @@ fn uses_by_class() {
         println!("== {s}: {} uses a standard body has and this class has not", rows.len());
         let mut by_kind: BTreeMap<(&str, String), usize> = BTreeMap::new();
         for (id, what, why) in rows {
-            let (fid, name) = names.get(&id).cloned().unwrap_or_default();
+            let (fid, name) = names.get(&id).cloned().unwrap_or_else(|| (show(id), String::new()));
             let area = showcase.get(&id).map_or("", String::as_str);
             println!("{s} {why} {what} {fid} {name} {area}");
-            let kind = what.split(':').next().unwrap().to_owned();
+            let kind = what.rsplit_once(':').map_or(what.as_str(), |(k, _)| k).to_owned();
             *by_kind.entry((why, kind)).or_default() += 1;
             if size == Size::Medium && !area.is_empty() {
                 medium_showcase.push(format!("{why} {what} {fid} {name} {area}"));

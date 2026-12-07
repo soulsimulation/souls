@@ -1,10 +1,10 @@
 {
   "schema": "souls-named-batch/1",
   "world": "eden-2026",
-  "note": "Eden showcase S08 (#6225, plan #6217): games in the games room, games under the hex pavilion and on the lawn. The room (5 x 4 m) cannot take the card table with room to stand at its seats, so the card table stands on the lawn east of the hex pavilion; in the room one bench moves to the long table's north side, the table moves 0.25 m south and both benches stand back from it, so each seat's stand point (0.455 m in front of the bench) is about 0.58 m clear of the table, room for a medium body (S17, #6234); the arcade cabinet goes to the cafe (the issue's escape hatch), on its east wall between the windows, clear of the cafe plan's bread board by the counters (S17, #6234). The card game's players sit on the four benches beside it. A checkers table waits for its shape (#6222).",
+  "note": "Eden showcase S08 (#6225, plan #6217): games in the games room, games under the hex pavilion and on the lawn. The room (5 x 4 m) cannot take the card table with room to stand at its seats, so the card table stands on the lawn east of the hex pavilion; in the room one bench moves to the long table's north side, the table moves 0.32 m south and both benches stand back from it, so between each bench and the table there is 0.94 m of floor, room for a medium body to stand at the seat and to rise from it (S17, #6234; #5848); the arcade cabinet goes to the cafe (the issue's escape hatch), on its east wall between the windows, clear of the cafe plan's bread board by the counters (S17, #6234). The card game's players sit on the four benches beside it. A checkers table waits for its shape (#6222).",
   "ops": [
-    {"op": "move", "node": "int-games-room/hall-bench-5", "room": "hall", "from": [0.933, 0, 0.634], "from_r": 3.142, "at": [0.933, 0, 1.2], "r": 3.142},
-    {"op": "move", "node": "int-games-room/hall-table", "room": "hall", "from": [0, 0, -0.522], "from_r": 0, "at": [0, 0, -0.272], "r": 0},
+    {"op": "move", "node": "int-games-room/hall-bench-5", "room": "hall", "from": [0.933, 0, 0.634], "from_r": 3.142, "at": [0.933, 0, 1.33], "r": 3.142},
+    {"op": "move", "node": "int-games-room/hall-table", "room": "hall", "from": [0, 0, -0.522], "from_r": 0, "at": [0, 0, -0.2], "r": 0},
     {"op": "move", "node": "int-games-room/hall-bench-3", "room": "hall", "from": [-0.933, 0, 0.634], "from_r": 3.142, "at": [-0.933, 0, -1.75], "r": 0},
     {"op": "place", "name": "showcase-games-card-table", "kind": "eden:card_table", "in": "ground", "at": [107.0, 0, 7.0], "title": "Card table"},
     {"op": "place", "name": "showcase-games-dartboard", "kind": "eden:dartboard", "in": "int-games-room/Hall", "at": [2.0, 0, -1.7], "title": "Dartboard"},
