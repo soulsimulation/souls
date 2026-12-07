@@ -37,7 +37,7 @@ import type {LocalClassroomPresentation} from './WorldClassroomPresentation.ts';
 import {WorldFollow} from './WorldFollow.ts';
 import {newCamera} from './camera/stream-tap.ts';
 import {worldCameraRenderRoots} from './WorldCameraRenderRoots.ts';
-import {SoulFlight} from './WorldSoulFlight.ts';import {WorldRtsCamera,EDEN_TERRAIN_EXTENT,forwardWheel} from './WorldRtsCamera.ts';import {FramePacer} from './frame-pacing.ts';
+import {SoulFlight,followShot} from './WorldSoulFlight.ts';import {WorldRtsCamera,EDEN_TERRAIN_EXTENT,forwardWheel} from './WorldRtsCamera.ts';import {FramePacer} from './frame-pacing.ts';
 import {createWorldAtmosphere} from './WorldAtmosphere.ts';
 import {SpectatorSpeechLayer,speechFromTalk,speechFromEdge,channelChip,type SpectatorSpeech,type EdgeSpectatorMessage} from './WorldSpectatorSpeech.ts';
 import {WorldFadingLayer,parseFadeOverride,fadingFromEdge,beamedOut,leavingBeams,type FadingState} from './WorldFading.ts';
@@ -61,7 +61,7 @@ installLookToneCurve();installMaterialDetail();  // look pass (rendering/WorldLo
 import {arrivalMark,arrivalOver,whenArrivalCardGone,whenMarked} from './arrival-marks.ts';import {earlyArrival,earlyArrivalWanted} from './early-arrival.ts';import {connectionLost} from './viewer-arrival.ts';import {activityWords,doingText} from './place-names.ts';
 import {worldDepictionBeat,type WorldBeatSampler} from './WorldDepiction.ts';
 import {RecordedGaitContinuity} from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { startWakeLock } from './wake-lock.ts';
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -118,7 +118,7 @@ import { anyPersonInView } from './people-in-view.ts';
 import { setAssetLoader } from './gen-mesh/gltf-assets.ts';import { worldResolution, rendererName, softwareRenderer } from './adaptive-resolution.ts';import { browserQuality } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, fitTextures, compileSceneAsync, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
 // P1 phones: the god panel and the constitution card are lazy chunks, mounted once the arrival card has gone (20 s cap), or
 // at once when the landing URL carries something for the panel (#join, #approve/…, an offer or pairing link, a preview)
-const GodPanel=lazy(()=>import('./GodPanel.tsx').then(m=>({default:m.GodPanel})));
+import { GodPanel } from './god-ui/god-panel-part.tsx';   // #6356: in its own boundary
 const godUiAtOnce=typeof location!=='undefined'&&(!['','#','#watch'].includes(location.hash)||new URLSearchParams(location.search).has('preview'));
 import { ensureToken as ensureGodToken } from './god-ui/god-api.ts';
 import { WorldPreviewGhost } from './WorldPreviewGhost.ts';
@@ -137,6 +137,7 @@ import {cameraGround,cameraGroundSampler,clearShotEye} from './WorldCameraGround
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import { godFeature } from './god-ui/features.ts';
+import { retryImport } from './retry-import.ts';
 import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
@@ -308,7 +309,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     stateSignature.current = signature; context.current.onViewerState(state);
   };
   const seeking = useRef<AbortController | null>(null);
-  const controlsApi = useRef<{ feedbackContext(): import('./WorldViewer.ts').WorldViewContext; overview(): void; frameSouls(ids:readonly string[]):boolean; framePoint(point:THREE.Vector3,radius:number):void; locations():readonly WorldLocation[];refreshLocations():void;locationPage():import('./WorldLocations.ts').WorldLocationPage|null;searchLocations(query:string):void;moreLocations():void;cancelLocationPictures():void;frameLocation(id:string):boolean;locationPreview(id:string):Promise<string|null>;framePlace(place:WorldPlaceId): boolean; placePreview(place:WorldPlaceId):Promise<string|null>; focusSelected(): boolean; reset(): boolean; releaseInput(): void; flyToSoul(soulId:string,opts?:{chip?:boolean}):boolean; move(delta: CameraMove): boolean; inputOwned(): boolean } | null>(null);
+  const controlsApi = useRef<{ feedbackContext(): import('./WorldViewer.ts').WorldViewContext; overview(): void; frameSouls(ids:readonly string[]):boolean; framePoint(point:THREE.Vector3,radius:number):void; locations():readonly WorldLocation[];refreshLocations():void;locationPage():import('./WorldLocations.ts').WorldLocationPage|null;searchLocations(query:string):void;moreLocations():void;cancelLocationPictures():void;frameLocation(id:string):boolean;locationPreview(id:string):Promise<string|null>;framePlace(place:WorldPlaceId): boolean; placePreview(place:WorldPlaceId):Promise<string|null>; focusSelected(): boolean; reset(): boolean; releaseInput(): void; flyToSoul(soulId:string,opts?:{chip?:boolean;cut?:boolean}):boolean; move(delta: CameraMove): boolean; inputOwned(): boolean } | null>(null);
   const playbackCommands = useRef<{ seek(tick: number, now?: number): Promise<void>; live(): void; setPlaying(playing: boolean): boolean } | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -432,7 +433,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     if(new URLSearchParams(location.search).get('camera-log')==='1')void import('./camera/log.ts').then(m=>{if(abort.signal.aborted)return;const soul=(id:string|null)=>id?context.current.sim.conn.replica.souls.get(id)?.entityId??null:null;cameraLog=m.startCameraLog({camera,canvas:renderer.domElement,look:()=>controls.target,tick:()=>shown.current.tick,mode:()=>context.current.cameraMode,held:()=>context.current.cameraMode==='follow'&&followView.held,shot:()=>{const k=renderer.domElement.dataset.cameraShot??'',i=k.indexOf(':');return context.current.cameraMode==='follow'?{shot:'follow',reason:followView.rule.name}:{shot:i<0?k:k.slice(i+1),reason:i<0?'':k.slice(0,i)};},primary:()=>context.current.cameraMode==='broadcast'?broadcast.subject:soul(context.current.selected),bodies:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),position:id=>shown.current.entities[id]?.p??null,object:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,riding:(id,p)=>shown.current.entities[id]?.activity==='ride'||ridingCarrier(p,rideCarriers)?1:0,roots:()=>visualObstructionRoots()});abort.signal.addEventListener('abort',()=>cameraLog?.dispose());});
     // C08 #5348, C13 #5353: by default (not ?camera=old) Follow goes to the planner (camera/follow-page.ts, its own chunk) while the viewer's hand is off
     let newFollow:import('./camera/follow-page.ts').NewFollow|null=null,newFollowOwns=false,followInputAt=-Infinity;
-    if(newCamera())void import('./camera/follow-page.ts').then(m=>{if(!abort.signal.aborted)newFollow=new m.NewFollow();}).catch(()=>{});
+    if(newCamera())void retryImport('Follow camera',()=>import('./camera/follow-page.ts')).then(m=>{if(!abort.signal.aborted)newFollow=new m.NewFollow();}).catch(()=>{});
     if(new URLSearchParams(location.search).has('camtrace'))void import('./camera-trace.ts').then(m=>{if(abort.signal.aborted)return;const t=m.startCameraTrace(renderer.domElement);camTrace=t.trace;abort.signal.addEventListener('abort',()=>t.stop());});
     let down: { x: number; y: number } | null = null;
     const newControls = (target?: THREE.Vector3) => createWorldOrbitControls(camera,renderer.domElement,target,{
@@ -631,7 +632,10 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         followView.reset();followed=null;  // #1316: Follow couples the camera again, whatever the mode was
         navigation?.release();rts.release();groupSelection.clear();c.onSelect(soulId,soulFlightChip?'chip':undefined);c.setThing(null);
         const target=new THREE.Vector3(p[0],p[1]+1,p[2]);
-        if(reducedMotionQuery?.matches){soulFlight=null;c.cameraMode='follow';c.follow=true;c.setCameraMode('follow');hapticTick();return true;}
+        // #6666: a cut (the owner's Soul as it arrives) puts the camera on the Follow shot at once: a glide from the Broadcast's
+        // far, hazy view showed "Following" over a view in which the Soul could not be seen
+        if(opts?.cut){const shot=followShot(camera.position,target);controls.target.copy(shot.target);camera.position.copy(shot.eye);camera.lookAt(shot.target);}
+        if(opts?.cut||reducedMotionQuery?.matches){soulFlight=null;c.cameraMode='follow';c.follow=true;c.setCameraMode('follow');hapticTick();return true;}
         c.manualNavigation='orbit';c.cameraMode='manual';c.follow=false;c.setManualNavigation('orbit');c.setCameraMode('manual');
         camera.updateMatrixWorld();soulFlightClock=performance.now();soulFlight=new SoulFlight(soulId,camera.position,camera.getWorldDirection(new THREE.Vector3()),camera.position.distanceTo(controls.target),target);
         return true;

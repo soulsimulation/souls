@@ -62,8 +62,8 @@ export default function v2Transport({build = true} = {}) {
     async remove(id) { await call({op: 'remove', id}); },
     async offers(id) { return (await call({op: 'offers', id})).forms; },
     async fields(id) { return (await call({op: 'fields', id})).fields; },
-    async act(id, form, args, scene = {}) { return call({op: 'act', id, ...sceneOf(id, form, args, scene)}); },
-    async begin(id, form, args, scene = {}) { return call({op: 'begin', id, ...sceneOf(id, form, args, scene)}); },
+    async act(id, form, args, scene = {}) { return named(await call({op: 'act', id, ...sceneOf(id, form, args, scene)})); },
+    async begin(id, form, args, scene = {}) { return named(await call({op: 'begin', id, ...sceneOf(id, form, args, scene)})); },
     async progress(rid) { return call({op: 'progress', rid}); },
     async wait(rid) { return call({op: 'wait', rid}); },
     async leave() { await call({op: 'leave'}); },
@@ -75,6 +75,10 @@ export default function v2Transport({build = true} = {}) {
   };
   return t;
 }
+
+/** An answer with its reason in the rules' terms: the world's who may refusal (`not-permitted`, sim::forms::may) is the
+ *  rules' `not_permitted` (whoMay); its code stays the world's. */
+const named = a => a?.reason === 'not-permitted' ? {...a, reason: 'not_permitted'} : a;
 
 /** The case the world decides on: the gate's, or (with none) the thing alone and a body with free hands. */
 function sceneOf(id, form, args, {case: c, ids}) {

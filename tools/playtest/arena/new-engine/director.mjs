@@ -11,11 +11,12 @@
 //
 // Only model-free seats: a cast with a live seat is refused (no model runs on this path). The scripts' words are the
 // cast's own; a step in the old client's words is read in the new client's (`newWords`).
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { join } from 'node:path';
 import { startWorld as startV2, stopWorld as stopV2, healthz as healthV2 } from './world.mjs';
 import { pairSeat } from './seat.mjs';
-import { streamViewer, closeViewers } from '../../observer/new-engine/stream.mjs';
+import { streamViewer, closeViewers, pageKey } from '../../observer/new-engine/stream.mjs';
 import { matchRule, stepArgs, stepOptions, bindPrev } from '../adapters/scripted-owner.mjs';
 import { sleep } from '../../lib/clock.mjs';
 
@@ -23,18 +24,26 @@ import { sleep } from '../../lib/clock.mjs';
 export const mailboxSoul = (soul) => String(soul).replace(/^s_/, 'soul-');
 
 /** The old client's verbs the new client has no form of yet: a step of one is listed and skipped, not re-made. */
-export const NO_NEW_FORM = { 'sit-ground': 'sitting on the ground', plan: 'a multi-step plan (out of 0.135)', 'walk-to': 'a walk to a point' };
+export const NO_NEW_FORM = { 'walk-to': 'a walk to a point' };
 
 /** An old-client step in the new client's words: `act "walk to <words>"` or `act walk:<id>` → `act ?<words>` (found in
  *  the Soul's copy); `--wait <n>` → `--wait`; `{{prev.found[i].act}}` → `!` and the found thing's id, read as that
  *  thing's own offer (`offerOf`: the new client's `find` names things, not acts, and an id alone is a walk there). Every
  *  act waits for its ending: the old client's `act` answered with the world's verdict, the new one's only sends it
- *  unless it waits, and a scripted seat closes its owner's message by that answer. A verb with no new-engine form →
- *  `{ skip }`. */
+ *  unless it waits, and a scripted seat closes its owner's message by that answer. `sit-ground:here` → the body's own
+ *  `sit_down` (where it stands). A `plan` of acts → `{ steps }`, each act in turn (#6639). A verb with no new-engine
+ *  form → `{ skip }`. */
 export function newWords(step) {
   const w = [...step];
   const verb = w[0] === 'act' ? String(w[1] ?? '').split(':')[0] : w[0];
   if (NO_NEW_FORM[verb]) return { skip: `${verb}: ${NO_NEW_FORM[verb]} has no new-engine form` };
+  if (w[0] === 'plan') {
+    let acts = null; try { acts = JSON.parse(w[1]); } catch { /* not a list */ }
+    if (!Array.isArray(acts) || !acts.every((a) => typeof a === 'string')) return { skip: 'plan: not a list of acts' };
+    const steps = acts.map((a) => newWords(['act', a]));
+    return steps.find((x) => x.skip) ?? { steps };
+  }
+  if (verb === 'sit-ground') w[1] = 'sit_down';
   if (w[0] === 'act' && typeof w[1] === 'string') {
     const to = /^walk to (.+)$/i.exec(w[1]) ?? /^walk:(.+)$/.exec(w[1]);
     if (to) w[1] = `?${to[1].replace(/\/.*$/, '')}`;
@@ -44,6 +53,9 @@ export function newWords(step) {
   if (w[0] === 'act' && !w.includes('--wait')) w.push('--wait');
   return w.map((x) => String(x).replace(/\{\{prev\.found\[(\d+)\]\.act\}\}/g, '!{{prev.found[$1].id}}'));
 }
+
+/** How many times a scripted seat sends an act still running after its wait again (about four minutes of walking). */
+export const RESEND_LONG = 4;
 
 /** The act a thing offers of its own, as the old `find` gave it (`sit:<id>` for a bench): the first of `inspect`'s
  *  offers that is not a plain walk there; the id alone (a walk) when it offers nothing else. */
@@ -72,10 +84,37 @@ export async function placeIn(v2, words) {
   return rooms[0] ?? there;
 }
 
+/** A body's posture field, by its number in the body's entry (content/kinds/body/humanoid.json `state.posture.n`). */
+const POSTURE_FIELD = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/body/humanoid.json'), 'utf8')).state.posture.n;
+/** `seated` while the body is in a slot or its posture is `sit` (the body's own `sit_down`, where it stands). */
+export const postureOf = (body) => (body.slot != null || /(^|:)sit$/.test(String(body.fields?.[POSTURE_FIELD] ?? '')) ? 'seated' : 'standing');
+
+const Q = 2 ** 30;
+const rotate = ([w, x, y, z], [vx, vy, vz]) => {
+  const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
+  return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
+};
+/** A stream node's world position in metres: its pose composed up its frames (a slot adds its point, mm), as the page's
+ *  world-state.ts `placedOf` composes one; null when a frame is not in view. `nodes`: the viewer's, by stream id. */
+export function worldAt(nodes, id) {
+  let p = [0, 0, 0];
+  for (let n = nodes.get(id), depth = 0; ; depth++) {
+    if (!n?.pos || depth > 32) return null;
+    const q = (n.rot ?? [Q, 0, 0, 0]).map((v) => v / Q), r = rotate(q, p);
+    p = [n.pos[0] + r[0], n.pos[1] + r[1], n.pos[2] + r[2]];
+    if (n.parent == null) break;
+    const up = nodes.get(n.parent), s = n.slot != null ? up?.slots?.find((x) => x[0] === n.slot) : undefined;
+    if (s) p = [p[0] + s[1] * 1000, p[1] + s[2] * 1000, p[2] + s[3] * 1000];
+    n = up;
+  }
+  return p.map((v) => v / 1e6);
+}
+
 export function newEngineModules({ log = () => {} } = {}) {
   let world = null, viewer = null;
   const sent = new Map(); // soul → [message ids], newest last
   const bodies = new Map(); // soul → its body's client id, as its own copy has it
+  const names = new Map(); // soul → its name
 
   const provision = {
     /** `facts`: an already exported genesis (the template's facts with things added), seeded instead of `genesis`. */
@@ -120,6 +159,29 @@ export function newEngineModules({ log = () => {} } = {}) {
       let v2 = null, looping = false, stopped = false;
       const handled = new Set(), transcript = join(dir, 'turns.jsonl'), skipped = [];
       const note = (rec) => appendFileSync(transcript, JSON.stringify({ t: new Date().toISOString(), ...rec }) + '\n');
+      /** One script step in the new client's words, run: → {skipped} | {error} | {words, answer, refused}. */
+      async function runStep(step, prev = null, message = null) {
+        let words = newWords(stepArgs(step));
+        if (words.skip) { note({ message, step: stepArgs(step), skipped: words.skip }); skipped.push(words.skip); return { skipped: words.skip }; }
+        if (words.steps) {   // a plan: each act in turn, until one is refused
+          let r = null;
+          for (const st of words.steps) { r = await runStep(st, prev, message); if (r.error || r.refused) break; prev = r.answer; }
+          return r;
+        }
+        if (message) words = words.map((x) => x.replaceAll('{id}', message));
+        const bound = bindPrev(words, prev);
+        if (bound.error) { note({ message, step: words, error: bound.error }); return { error: bound.error }; }
+        words = await Promise.all(bound.args.map(async (w) => (w.startsWith('?') ? (await placeIn(v2, w.slice(1)))?.id ?? w : w.startsWith('!') ? offerOf(v2, w.slice(1)) : w)));
+        let answer = await v2.cli(...words);
+        note({ message, step: words, answer });
+        // a walk longer than one wait (60 s): sent again, as an agent resends one still running (the old client's script
+        // waited on with `wait`), so the act's own end is what the step answers, up to RESEND_LONG times
+        for (let k = 0; k < RESEND_LONG && words[0] === 'act' && words.includes('--wait') && answer?.stillRunning && !answer.message && /^still running after/.test(answer.detail ?? ''); k++) {
+          answer = await v2.cli(...words);
+          note({ message, step: words, answer, resent: k + 1 });
+        }
+        return { words, answer, refused: answer?.ok === false || answer?.phase === 'refused' };
+      }
       /** One owner's message, answered by the script's first matching rule. */
       async function serve(m) {
         const rule = matchRule(s.script, m.text);
@@ -128,17 +190,11 @@ export function newEngineModules({ log = () => {} } = {}) {
         await v2.cli('ack', m.id, rule.ack ?? 'On it.');
         let ok = true, prev = null;
         for (const step of rule.do ?? []) {
-          let words = newWords(stepArgs(step));
-          if (words.skip) { note({ message: m.id, step: stepArgs(step), skipped: words.skip }); skipped.push(words.skip); continue; }
-          words = words.map((x) => x.replaceAll('{id}', m.id));
-          const bound = bindPrev(words, prev);
-          if (bound.error) { ok = false; note({ message: m.id, step: words, error: bound.error }); break; }
-          words = await Promise.all(bound.args.map(async (w) => (w.startsWith('?') ? (await placeIn(v2, w.slice(1)))?.id ?? w : w.startsWith('!') ? offerOf(v2, w.slice(1)) : w)));
-          const r = await v2.cli(...words);
-          prev = r;
-          const refused = r?.ok === false || r?.phase === 'refused';
-          note({ message: m.id, step: words, answer: r });
-          if (refused && (stepOptions(step)?.onRefused ?? 'fail') !== 'continue') { ok = false; break; }
+          const r = await runStep(step, prev, m.id);
+          if (r.skipped) continue;
+          if (r.error) { ok = false; break; }
+          prev = r.answer;
+          if (r.refused && (stepOptions(step)?.onRefused ?? 'fail') !== 'continue') { ok = false; break; }
         }
         if (rule.close !== 'open') await v2.cli('ack', m.id, (rule.result ?? (ok ? 'Done' : 'Could not')).slice(0, 140), '--close', ok ? 'done' : 'failed');
       }
@@ -146,9 +202,12 @@ export function newEngineModules({ log = () => {} } = {}) {
         info, dir, rails: null, budgetRefused: null, skipped, commands: () => join(dir, s.id, 'commands.jsonl'),
         /** The thin command with this seat's Soul, outside its script (another Soul's own step in an item). */
         cli: (...words) => v2.cli(...words),
+        /** One step in a script's words (old-client words read in the new client's, as a rule's are), outside its script:
+         *  an item's other Soul's `steps` and `poke`. → {skipped} | {error} | {words, answer, refused} */
+        step: (step) => runStep(step),
         async onboard() {
           v2 = await pairSeat({ world, dir, label: s.id, owner: s.id, name: info.soulName });
-          info.body = (await v2.join()).body; info.soulId = v2.soul; bodies.set(v2.soul, info.body);
+          info.body = (await v2.join()).body; info.soulId = v2.soul; bodies.set(v2.soul, info.body); names.set(v2.soul, info.soulName);
           note({ onboard: true, soul: v2.soul, body: info.body });
           return { ok: !!info.body, soulId: v2.soul, soulName: info.soulName };
         },
@@ -181,7 +240,17 @@ export function newEngineModules({ log = () => {} } = {}) {
       const placePath = placePathOf(viewer.nodes, body.id);
       const speech = viewer.said().filter((x) => x.speaker === bodies.get(soulId) && !x.private && x.words)
         .map((x) => ({ atMs: Math.round(x.at / 1000), tick: null, text: x.words, channel: 'say', pos: null, posSource: null }));
-      return { soulId, ok: true, place: placePath[0] ?? null, placePath, posture: body.slot != null ? 'seated' : 'standing', activity: null, speech, pos: [body.pos[0] / 1e6, body.pos[2] / 1e6], posSource: 'stream' };
+      return { soulId, ok: true, place: placePath[0] ?? null, placePath, posture: postureOf(body), activity: null, speech, pos: [body.pos[0] / 1e6, body.pos[2] / 1e6], posSource: 'stream' };
+    },
+    /** The world's live picture as measure.mjs `judge` reads it (`said`, `near`), from the public stream: each seat's Soul
+     *  where its body is ({id, name, at: [x, z] metres, its frames composed}), and each public line a seat's body said
+     *  ({soul, at: the local ms this viewer first played it, words}). */
+    live() {
+      if (!viewer) return { souls: [], speech: [] };
+      const soulOfBody = new Map([...bodies].map(([soul, body]) => [body, soul]));
+      const souls = [...bodies].map(([id, body]) => { const p = worldAt(viewer.nodes, pageKey(body)); return { id, name: names.get(id) ?? null, at: p ? [p[0], p[2]] : null }; });
+      const speech = viewer.said().filter((x) => !x.private && x.words && soulOfBody.has(x.speaker)).map((x) => ({ soul: soulOfBody.get(x.speaker), at: x.seenAt, words: x.words }));
+      return { souls, speech };
     },
     /** The calendar as the public stream shows it: each posted notice (a calendar entry with a poster) and who is
      *  coming (its `interested` links), each end named by the seat's Soul id when it is a seat's Soul or body. */
@@ -196,5 +265,5 @@ export function newEngineModules({ log = () => {} } = {}) {
     },
   });
 
-  return { provision, seat, owner, swarmTruth, truth: null, browser: null, world: () => world, track: (soul, body) => bodies.set(soul, body) };
+  return { provision, seat, owner, swarmTruth, truth: null, browser: null, world: () => world, track: (soul, body, name = null) => { bodies.set(soul, body); if (name) names.set(soul, name); } };
 }

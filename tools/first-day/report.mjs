@@ -58,7 +58,7 @@ export function pathsTable(rep) {
   const row = (what, f) => L.push(`| ${what} | ${PATHS.map(([k]) => (P[k] ? cell(f(P[k])) : '-')).join(' | ')} |`);
   L.push(`Mode: ${rep.mode === 'auto' ? 'auto (dialogs not counted)' : 'counted (the app\'s default permission setting; the person\'s hand answers each dialog)'}.`, '');
   L.push(`| | ${PATHS.map(([, h]) => h).join(' | ')} |`, `|---|${PATHS.map(() => '---').join('|')}|`);
-  row('**Prompts**', (p) => (p.skipped ? `skipped: ${p.skipped}` : num(p.prompts)));
+  row('**Prompts**', (p) => (p.skipped && p.clicks == null ? `skipped: ${p.skipped}` : num(p.prompts)));
   row('**Clicks**', (p) => num(p.clicks));
   row('Typed replies', (p) => num(p.typed));
   for (const k of ['tLanding', 'tLive', 'tDrawn', 'tCard', 'tConnected', 'tVisible', 'tMoving', 'tActing', 'tPlaced']) if (PATHS.some(([x]) => P[x]?.[k] !== undefined)) row(`${k} (s)`, (p) => (k in p ? num(p[k]) : ''));
@@ -73,6 +73,7 @@ export function pathsTable(rep) {
     const p = P[k];
     if (!p) continue;
     const parts = [];
+    if (p.skipped && p.clicks != null) parts.push(`stopped: ${p.skipped}`);
     if (p.pageClicks?.length) parts.push(`clicks on the page: ${p.pageClicks.map((c) => c.what).join(', ')}`);
     if (p.dialogs?.length) parts.push(`dialogs: ${p.dialogs.map((d) => `${d.tool} \`${String(d.target).slice(0, 80)}\``).join('; ')}`);
     if (p.typedReplies?.length) parts.push(`typed: ${p.typedReplies.map((t) => `"${t.text}"`).join(', ')}`);

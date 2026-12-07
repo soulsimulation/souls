@@ -4,7 +4,6 @@
   "owner": "thing",
   "state": {
     "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking", "ended"], "default": "announced", "audience": { "rule": "everyone" } },
-    "left_us": { "n": 29, "type": "timed", "unit": "us", "default": { "value": 3600000000, "per_s": -1000000, "set_us": 0 }, "min": 0, "audience": { "rule": "everyone" } },
     "slide": { "n": 34, "type": "text", "default": null, "audience": { "rule": "everyone" } }
   },
   "links": {
@@ -22,7 +21,7 @@
   "roles": {
     "speaker": { "need": "required", "places": { "in": "this", "slots": ["lectern"] } },
     "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
-    "now": { "floor": "speaker", "stage": "phase", "ends": "left_us" }
+    "now": { "floor": "speaker", "stage": "phase" }
   },
   "forms": {
     "take_the_lectern": {
@@ -97,17 +96,6 @@
         { "change": "unlink", "link": "listener", "from": "actor", "event": "left_the_audience" },
         { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
       ]
-    },
-    "lapse": {
-      "who": "world",
-      "starts": "timer",
-      "needs": [
-        { "need": "state", "field": "left_us", "at_most": 0 },
-        { "need": "unlinked", "link": "speaker" },
-        { "need": "unlinked", "link": "listener" }
-      ],
-      "steps": [],
-      "effects": [{ "change": "remove", "what": "this", "event": "lapsed" }]
     }
   },
   "motion": { "how": "fixed" },

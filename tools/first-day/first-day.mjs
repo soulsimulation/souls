@@ -72,18 +72,23 @@ export function startStack({ repo, template, dir, log, create = false }) {
 async function worldPath({ context, home, local = false, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp, contaminated }) {
   const wp = await context.newPage(), clicks = [], click = (what) => clicks.push({ what, at: Date.now() });
   const path = rep.paths.world = { prompts: null, clicks: null, typed: null, tDrawn: null, tConnected: null, tPlaced: null };
-  const skip = (from, why) => { for (const id of ['W1', 'W2', 'W3'].slice(['W1', 'W2', 'W3'].indexOf(from))) steps.push({ ...def(id), skipped: why, checks: [] }); path.skipped = why; };
+  const skip = (from, why) => {
+    for (const id of ['W1', 'W2', 'W3'].slice(['W1', 'W2', 'W3'].indexOf(from))) steps.push({ ...def(id), skipped: why, checks: [] });
+    path.skipped = why;
+    // what the person did before it stopped (no agent yet: no dialog, nothing typed)
+    if (clicks.length) Object.assign(path, { prompts: 0, typed: 0, clicks: clicks.length, pageClicks: clicks });
+  };
   try {
     await wp.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
     // locally the test person signs in with the page's dev sign-in (its own origin); the site's profile is signed in
     const signIn = wp.locator('button.account-sign-in, button:has-text("Sign in")').first();
-    // (isVisible does not wait: the button is drawn after the page's first answer)
-    if (local && await signIn.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false)) {
+    // (isVisible does not wait: waitFor does)
+    if (local && await signIn.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
       wp.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
       await signIn.click().catch(() => {}); await sleep(3000);
     }
     const button = wp.locator('[data-new-world]').first();
-    if (!await button.isVisible({ timeout: 10_000 }).catch(() => false)) return skip('W1', 'the home page offers no + New world');
+    if (!await button.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)) return skip('W1', 'the home page offers no + New world');
     // W1 + New world, a name, Create, to the world drawn
     let s = def('W1');
     await button.click().catch(() => {}); click('+ New world');
@@ -577,7 +582,7 @@ export async function firstDay(opts) {
       a.live?.close();
       log(`stopped ${stopAgentProcesses(a.home)} agent process(es) of the ${a.path} path`);
       // the walk's home and the `~/souls` its client made go with it; the transcripts and the hand's logs are in `out`
-      try { rmSync(a.home, { recursive: true, force: true }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
+      try { rmSync(a.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
     }
     await archiveNow();
     await browser?.close().catch(() => {});

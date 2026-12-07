@@ -31,6 +31,8 @@ export type DirectorInput = {
   landmarks: readonly Landmark[];
   /** DIRECTOR2: entity id → when it arrived in the world (WorldDirector fills this from what it has seen). */
   arrivals?: ReadonlyMap<string, number>;
+  /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
+  daylight?: number | null;
 };
 export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean };
 export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number };
@@ -54,6 +56,12 @@ const IN_WATER_Y = -.8, NEAR = 3.2, GROUP = 6, CONVERSATION_RECENT = 40, BAN_SEC
  *  PLACE_CELL-metre grid cell; activity changes count as motion for MOTION_WINDOW seconds. */
 export const NOVELTY = 90, BAND = .2, PLACE_CELL = 20;
 const MOTION_WINDOW = 20, SPEECH_RECENT = 10;
+/** #5182: below NIGHT daylight it is night; a view is lit by people when a Soul is within VIEW_NEAR metres of its target. */
+export const NIGHT = .2, VIEW_NEAR = 30;
+const night = (i: DirectorInput) => i.daylight != null && i.daylight < NIGHT;
+const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
+/** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
+export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
 
 const WORKING = /dance|paint|garden|plant|eat|read|write|cook|drink|play|craft|yoga|stretch|jump|pushup|situp|browse|piano|game|wave|post-letter|work|bow|clap|cheer|point|nod|shake-head|give|take|sing|fish|feed|swing|seesaw|picnic|tell-story/;
 /** Paired touch gestures (together.ts PAIRED, and a hand-over: the giver poses give, the taker take; both bodies share one
@@ -169,14 +177,14 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
 }
 
 /** #2202: the next town view, a shuffle: none of the last half of the views shown, weighted by the people around each
- *  (1 + crowd), so with nobody about it is a plain shuffle. */
+ *  (1 + crowd), so with nobody about it is a plain shuffle. #5182: at night only views with a Soul near, when any has. */
 export function drawLandmark(input: DirectorInput, recent: readonly string[], random: () => number): Landmark | null {
-  const all = input.landmarks;
+  const near = night(input) ? nearViews(input) : [], all = near.length ? near : input.landmarks;
   if (!all.length) return null;
   const skip = new Set(recent.slice(-Math.floor(all.length / 2)));
   const pool = all.filter(l => !skip.has(l.id));
   const from = pool.length ? pool : all;
-  const w = from.map(l => 1 + input.bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < 30).length);
+  const w = from.map(l => 1 + nearView(l, input.bodies));
   let x = random() * w.reduce((a, b) => a + b, 0);
   for (let i = 0; i < from.length; i++) { x -= w[i]; if (x <= 0) return from[i]; }
   return from[from.length - 1];
@@ -205,6 +213,8 @@ export class WorldDirector {
    *  view was the establishing shot already. The first opening is then over at once: the first choice is the Souls, not
    *  7 to 14 s more of the same view. Survives reset() (the first take's scene resets the broadcast); used by one opening. */
   openingShown = false;
+  /** #5182: the opening was skipped at night with Souls drawn; until the first choice, a walker beats a dark empty view. */
+  private nightFirst = false;
   private banned = new Map<string, number>();
   private cooling = new Map<string, number>();
   /** Only the preceding inferred-circle partition; explicit threads own their own identities. */
@@ -228,7 +238,7 @@ export class WorldDirector {
   /** #5708 (`cast` only): seconds a ride was on screen, by when (the last RIDE_WINDOW), and the last `choose` time. */
   private air: { t: number; dt: number }[] = [];
   private lastNow: number | null = null;
-  reset() { this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; }
+  reset() { this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.nightFirst = false; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
@@ -299,7 +309,11 @@ export class WorldDirector {
     const now = input.now;
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
-    if (input.landmarks.length && this.started === null) { this.started = this.openingShown ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity; }
+    // #5182: at night with Souls drawn there is no opening hold either (the first view would be dark ground).
+    if (input.landmarks.length && this.started === null) {
+      this.nightFirst = night(input) && input.bodies.length > 0;
+      this.started = this.openingShown || this.nightFirst ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity;
+    }
     for (const [k, until] of this.banned) if (until <= now) this.banned.delete(k);
     for (const [k, until] of this.cooling) if (until <= now) this.cooling.delete(k);
     for (const aliases of [this.talkBanned, this.talkCooling]) for (const [k, until] of aliases) if (until <= now) aliases.delete(k);
@@ -317,6 +331,7 @@ export class WorldDirector {
     for (const [k, e] of this.eventSeen) if (now - e[1] > 5) this.eventSeen.delete(k);
     this.track(input);
     const choice = this.decide(input, all);
+    if (choice) this.nightFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected is the only exception).
     if (choice && choice.key !== this.current?.key) {
       if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
@@ -442,6 +457,8 @@ export class WorldDirector {
     // Nothing is happening (walkers and idlers are not a show): the town tour.
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
     if (!best || effective(best) < threshold) {
+      // #5182: the first choice at night, and no view has a Soul near: the best subject there is, whatever its score
+      if (best && this.nightFirst && night(input) && !nearViews(input).length) return best;
       // C21: after a town view has had its time, the walker least recently shown (never shown first) takes a turn
       if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input); if (turn) return turn; }
       return this.landmark(input, now, false);
