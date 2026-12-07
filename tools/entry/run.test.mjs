@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadDef} from './load.mjs';
-import {casesFor, changeLine, newEngineGap, placeDistance, refusedBy, rulesFix, runOnce, setsOf, startFields, unloadedWhy} from './run.mjs';
+import {casesFor, changeLine, newEngineGap, placeDistance, refusedBy, rulesFix, runOnce, setsOf, startFields, unloadedWhy, whoRefuses} from './run.mjs';
 import {loadEntries} from './look.mjs';
-import {loadCases} from '../../packages/form-rules/src/load.ts';
+import {loadCases, loadEffectCases} from '../../packages/form-rules/src/load.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const entries = new Map(loadEntries(join(ROOT, 'content/kinds'), 'content/kinds').filter(r => r.entry && !r.errors.length).map(r => [r.entry.kind, r.entry]));
@@ -114,6 +114,18 @@ test('(9) a world that keeps a tree: what its tree refused decides the row, by t
   const [scene] = await runOnce(answer({scene_refused: ['k1 where the case has it: child-not-admitted: no']}), kinds, [row]);
   assert.deepEqual([scene.result, scene.why], ['skip', 'the world\'s tree would not hold the case\'s start: k1 where the case has it: child-not-admitted: no']);
   assert.deepEqual(refusedBy({verdict: 'yes'}), {scene: null, run: null});
+});
+
+test('(9b) who may comes first: a step the rules refuse by a need or an effect is the world\'s not_permitted when who may refuses it (#6648)', () => {
+  const effect = name => loadEffectCases().find(([, c]) => c.name === name)[1];
+  const pool = effect('pool_two_players_break_and_rerack');
+  // step 6: b2, a player, leaves; step 7: b3, who never played, leaves (the rules' effects say not_linked)
+  assert.deepEqual([6, 7].map(k => [pool.do[k].actor, pool.do[k].act.form, pool.do[k].expect.reason]), [['b2', 'leave', undefined], ['b3', 'leave', 'not_linked']]);
+  assert.equal(whoRefuses(pool, 6), false, 'a player may leave');
+  assert.equal(whoRefuses(pool, 7), true, 'one who never played may not');
+  assert.equal(whoRefuses(pool, 2), false, 'anyone may play: slot_taken stays the only answer');
+  const piano = effect('piano_each_mood_in_turn');
+  assert.equal(whoRefuses(piano, 2), true, 'stop by one who is not playing');
 });
 
 test('(10) a change other than a set is one line by the case\'s names, so a world\'s answer and a case compare', () => {
