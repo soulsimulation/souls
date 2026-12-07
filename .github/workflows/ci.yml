@@ -376,6 +376,11 @@ jobs:
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
               # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
+              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool);
+              # the hosted image has neither.
+              if ! command -v magick >/dev/null && ! command -v convert >/dev/null && ! command -v ffmpeg >/dev/null; then
+                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends imagemagick >/dev/null
+              fi
               mapfile -t files < <(node .github/scripts/playtest-tests.mjs ci)
               BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
               ;;
