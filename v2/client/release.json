@@ -1,7 +1,7 @@
 {
-  "version": "0.4.1",
-  "sha256": "4621b828976310db3221447dec2be879794d0feb1b4b4b1de499b206cb7cc215",
-  "bytes": 10240000,
+  "version": "0.4.2",
+  "sha256": "7f4ee4b86e428a1b51a2f97836472498385e330d38da52faaed02d4c3b72046b",
+  "bytes": 10250240,
   "kit": {
     "version": "2.2",
     "protocol": 2
