@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -143,7 +143,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 
 // #6411: the walk's own home, the person's hand, the tally, both pairing flows, the clocks and the table
 
-const tmp = (p) => mkdtempSync(join(tmpdir(), p));
+const made = [];
+const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names the tester\'s configuration', () => {
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDECODE: '1' }, { home: '/walk' });
@@ -155,6 +157,7 @@ test('the walk\'s home is new and empty, outside the checkout, with nothing abov
   const repo = tmp('first-day-repo-'), base = tmp('first-day-base-');
   const home = walkHome(repo, base);
   assert.deepEqual(readdirSync(home), []);
+  made.push(home);
   assert.ok(naiveFolder(repo, home).startsWith(`${home}/`), 'the agent\'s folder is in the walk\'s home');
   assert.throws(() => walkHome(repo, repo), /inside the checkout/);
   const above = tmp('first-day-above-'); writeFileSync(join(above, 'AGENTS.md'), '');
@@ -291,7 +294,7 @@ test('A2: a run leaves the tester\'s own ~/souls untouched, and the agent\'s fir
   const real = tmp('first-day-real-home-');
   mkdirSync(join(real, 'souls')); writeFileSync(join(real, 'souls', 'marker'), 'mine');
   const before = statSync(join(real, 'souls', 'marker')).mtimeMs;
-  const repo = tmp('first-day-repo-'), home = walkHome(repo), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
+  const repo = tmp('first-day-repo-'), home = walkHome(repo, tmp('first-day-base-')), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
   // a stand-in agent: its first command looks for the client, then it installs one in its home's souls
   writeFileSync(bin, `#!/bin/sh
 if [ -e "$HOME/souls/soul.mjs" ]; then found=yes; else found=no; fi

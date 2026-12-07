@@ -70,7 +70,12 @@ export function startStack({ repo, template, dir, log, create = false }) {
 async function worldPath({ context, home, local = false, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp, contaminated }) {
   const wp = await context.newPage(), clicks = [], click = (what) => clicks.push({ what, at: Date.now() });
   const path = rep.paths.world = { prompts: null, clicks: null, typed: null, tDrawn: null, tConnected: null, tPlaced: null };
-  const skip = (from, why) => { for (const id of ['W1', 'W2', 'W3'].slice(['W1', 'W2', 'W3'].indexOf(from))) steps.push({ ...def(id), skipped: why, checks: [] }); path.skipped = why; };
+  const skip = (from, why) => {
+    for (const id of ['W1', 'W2', 'W3'].slice(['W1', 'W2', 'W3'].indexOf(from))) steps.push({ ...def(id), skipped: why, checks: [] });
+    path.skipped = why;
+    // what the person did before it stopped (no agent yet: no dialog, nothing typed)
+    if (clicks.length) Object.assign(path, { prompts: 0, typed: 0, clicks: clicks.length, pageClicks: clicks });
+  };
   try {
     await wp.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
     // locally the test person signs in with the page's dev sign-in (its own origin); the site's profile is signed in
@@ -575,7 +580,7 @@ export async function firstDay(opts) {
       a.live?.close();
       log(`stopped ${stopAgentProcesses(a.home)} agent process(es) of the ${a.path} path`);
       // the walk's home and the `~/souls` its client made go with it; the transcripts and the hand's logs are in `out`
-      try { rmSync(a.home, { recursive: true, force: true }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
+      try { rmSync(a.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
     }
     await archiveNow();
     await browser?.close().catch(() => {});
