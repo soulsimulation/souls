@@ -1191,7 +1191,7 @@ fn c24_every_effect_content_uses_applies_and_a_replay_gives_the_same_tree() {
 }
 
 /// #6372 A4: a timer effect with `keep_pending` sets one when none is pending, then leaves the pending timer's due time
-/// as it is (no timer record written, its event still written); without the key the pending timer is replaced.
+/// as it is (its effect entry still written, with no timer record); without the key the pending timer is replaced.
 #[test]
 fn a_kept_timer_leaves_a_pending_one_and_sets_one_when_none_is_pending() {
     let mut b = Bench::new(1, 1, &[0]);
@@ -1204,22 +1204,27 @@ fn a_kept_timer_leaves_a_pending_one_and_sets_one_when_none_is_pending() {
             .map(|t| t.due)
             .collect()
     };
-    // The events and timer records of the log's entries on the thing since entry `from`.
-    let since = |b: &Bench, from: usize| -> (Vec<String>, usize) {
-        let mine = b.log[from..].iter().filter(|e| e.envelope.node == a);
-        let events = mine
-            .clone()
-            .flat_map(|e| e.events.iter().flatten())
-            .map(|ev| ev.name.as_str().to_owned())
-            .filter(|n| n.ends_with(":reminded"))
+    // The thing's effect entries since entry `from` (each carries the forms' `souls:effect` key event, numbered by
+    // effect), and the timer records among them.
+    let since = |b: &Bench, from: usize| -> (usize, usize) {
+        let mine: Vec<&Effect> = b.log[from..]
+            .iter()
+            .filter(|e| {
+                e.envelope.node == a
+                    && e.events
+                        .iter()
+                        .flatten()
+                        .any(|ev| ev.name.as_str() == "souls:effect")
+            })
             .collect();
         let records = mine
+            .iter()
             .map(|e| match &e.body {
                 Body::Timers(t) => t.len(),
                 _ => 0,
             })
             .sum();
-        (events, records)
+        (mine.len(), records)
     };
 
     // None pending: a kept timer sets one.
@@ -1231,7 +1236,7 @@ fn a_kept_timer_leaves_a_pending_one_and_sets_one_when_none_is_pending() {
         since(&b, from)
     );
     assert_eq!(first.len(), 1, "one set");
-    assert_eq!(since(&b, from), (vec!["f4:reminded".into()], 1));
+    assert_eq!(since(&b, from), (1, 1));
 
     // One pending: kept, its due time unchanged, nothing written but the event.
     for _ in 0..20 {
@@ -1242,7 +1247,11 @@ fn a_kept_timer_leaves_a_pending_one_and_sets_one_when_none_is_pending() {
     assert_eq!(run_at(&mut b, "remind", &[], 2), Ok("done".into()));
     println!("remind again: due {:?}, {:?}", timers(&b), since(&b, from));
     assert_eq!(timers(&b), first, "the pending timer is kept");
-    assert_eq!(since(&b, from), (vec!["f4:reminded".into()], 0));
+    assert_eq!(
+        since(&b, from),
+        (1, 0),
+        "its entry still written, with no timer"
+    );
 
     // Without the key the pending timer is replaced: cleared, and one set later.
     let from = b.log.len();
@@ -1251,7 +1260,7 @@ fn a_kept_timer_leaves_a_pending_one_and_sets_one_when_none_is_pending() {
     println!("remind_now: due {replaced:?}, {:?}", since(&b, from));
     assert_eq!(replaced.len(), 1);
     assert!(replaced[0] > first[0], "replaced by a later one");
-    assert_eq!(since(&b, from), (vec!["f4:reminded".into()], 2));
+    assert_eq!(since(&b, from), (1, 2), "a clear and a set");
     replayed(&b, &[0]);
 }
 
