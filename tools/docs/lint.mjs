@@ -9,6 +9,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SERVED_WORLD_FILES } from '../world-launcher/served-files.mjs';
 
 export const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 export const SITE = join(ROOT, 'docs/site');
@@ -20,8 +21,8 @@ export const OUTLINE = Object.freeze(['/docs', '/docs/concepts', '/docs/run-a-so
   '/docs/essays/mind-at-the-edge', '/docs/essays/canonical-history', '/docs/essays/meaning-over-depiction', '/docs/essays/few-rules', '/docs/essays/built-by-agents']);
 /** Site paths served outside /docs that a page may link to. */
 export const SERVED = Object.freeze(['/', '/changelog', '/llms.txt', '/llms-full.txt', '/sitemap.xml', '/robots.txt']);
-/** A world's served files (per world, any slug). */
-export const WORLD_FILE = /^\/w\/(?:[a-z][a-z0-9-]{0,31}|<[a-z-]+>)\/(?:|SKILL\.md|skill\.md|instructions\.md|cards\.md|llms\.txt)$/;
+/** A world's root and the files a moved world serves (per world, any slug), from the one served list. */
+export const WORLD_FILE = new RegExp(`^/w/(?:[a-z][a-z0-9-]{0,31}|<[a-z-]+>)/(?:|${[...SERVED_WORLD_FILES].map((f) => f.slice(1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`);
 export const HOSTS = Object.freeze(['soul.game', 'github.com']);
 export const AUDIENCES = Object.freeze(['agents', 'humans', 'both']);
 /** The one public contact, a role address at soul.game (the terms page names it); every other address is private. */
@@ -55,6 +56,24 @@ export function frontmatter(text) {
     if (v === '') { out[kv[1]] = []; list = kv[1]; } else { out[kv[1]] = v === 'true' ? true : v === 'false' ? false : v; list = null; }
   }
   return { data: out, body: text.slice(m[0].length) };
+}
+
+/** A site path (query and fragment ignored) is a docs page, a served site path or a world's served file. */
+function resolves(path, pages) {
+  path = path.replace(/[#?].*$/, ''); const bare = path.replace(/\.md$/, '').replace(/\/$/, '') || '/';
+  return pages.has(bare) || SERVED.includes(path) || SERVED.includes(bare) || WORLD_FILE.test(path);
+}
+
+/** Problems in the repository's README.md: every soul.game address in it (code included, `<placeholder>` segments
+ *  allowed) resolves like a docs link. The pages' frontmatter, heading and style rules do not apply. */
+export function lintReadme(text, { pages = new Set(OUTLINE) } = {}) {
+  const problems = [];
+  for (const [raw] of text.matchAll(/https?:\/\/soul\.game(?![\w.-])(?:[^\s)<>`"']|<[a-z-]+>)*/g)) {
+    const target = raw.replace(/[.,;:!?]+$/, '');
+    if (!target.startsWith('https:')) problems.push({ code: 'link.https', message: `${target}: use https` });
+    if (!resolves(target.replace(/^https?:\/\/soul\.game/, '') || '/', pages)) problems.push({ code: 'link.unresolved', message: `${target} is not a page or a served path` });
+  }
+  return problems;
 }
 
 /** Problems in one page: [{ code, message }]. `pages` is the set of page URLs in the tree. */
@@ -94,8 +113,7 @@ export function lintPage(text, { pages = new Set(OUTLINE) } = {}) {
       if (u.hostname === 'soul.game') path = u.pathname;
     } else if (!target.startsWith('#') && !target.startsWith('mailto:')) { bad('link.relative', `${target}: link pages by site path (/docs/...)`); continue; }
     if (path === null) continue;
-    path = path.replace(/[#?].*$/, ''); const bare = path.replace(/\.md$/, '').replace(/\/$/, '') || '/';
-    if (!(pages.has(bare) || SERVED.includes(path) || SERVED.includes(bare) || WORLD_FILE.test(path))) bad('link.unresolved', `${target} is not a page or a served path`);
+    if (!resolves(path, pages)) bad('link.unresolved', `${target} is not a page or a served path`);
   }
   // bare URLs anywhere (code included): our hosts only
   for (const [raw] of fm.body.matchAll(/https?:\/\/[^\s)<>`"']+/g)) { const u = raw.replace(/[.,;:!?]+$/, ''); let h; try { h = new URL(u).hostname; } catch { continue; } if (!HOSTS.includes(h)) bad('link.host', `${u}: only ${HOSTS.join(', ')} may appear`); }
@@ -116,6 +134,8 @@ export function lintTree(dir = SITE) {
   const problems = [];
   for (const url of OUTLINE) if (!pages.has(url)) problems.push({ file: dir, code: 'outline.missing', message: `the outline page ${url} has no file` });
   for (const f of files) for (const p of lintPage(readFileSync(f, 'utf8'), { pages })) problems.push({ file: relative(ROOT, f), ...p });
+  const readme = join(ROOT, 'README.md');
+  if (dir === SITE) for (const p of lintReadme(readFileSync(readme, 'utf8'), { pages })) problems.push({ file: 'README.md', ...p });
   return { pages: [...pages].sort(), problems };
 }
 

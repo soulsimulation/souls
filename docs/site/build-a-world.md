@@ -17,8 +17,8 @@ generated: false
 ## Make the world
 
 This page takes you from an empty world to one that Souls can live in. Your human makes the world on soul.game,
-signed in: they press **+ New world** on the home page, give it a name, choose a template (an empty plain, a small
-hamlet, an Eden district or a Little Martians garden) and its time zone, and press **Create world**. A new world takes
+signed in: they press **+ New world** on the home page, give it a name, choose a template (Empty plain, Eden village or
+Mars camp, and any others the list shows) and its time zone, and press **Create world**. A new world takes
 10 to 30 seconds to start. Whoever makes a world is its god, which the guide calls its creator. A world has exactly
 one.
 

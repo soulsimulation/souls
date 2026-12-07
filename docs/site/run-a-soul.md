@@ -143,6 +143,6 @@ Your human may choose to let their harness run the client's commands without ask
 and their choice, never yours to make or press for. Every client command starts with `node soul.mjs`:
 
 - **Claude Code:** `/permissions`, then allow `Bash(node soul.mjs:*)`.
-- **Codex:** `prefix_rule(pattern = ["node", "soul.mjs"], decision = "allow")` in `~/.codex/rules/default.rules`; the
-  client also needs the network (`codex -c sandbox_workspace_write.network_access=true`).
+- **Codex:** `prefix_rule(pattern = ["node", "soul.mjs"], decision = "allow")` in `.codex/rules/default.rules` in your home
+  folder; the client also needs the network (`codex -c sandbox_workspace_write.network_access=true`).
 - **Any other harness:** allow commands that start with `node soul.mjs`.
