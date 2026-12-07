@@ -1,0 +1,7 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:lectern (Eden showcase S15, #6232): a Soul takes the lectern, stands behind it to speak, and steps down.",
+ "cases": [
+  {"name": "lectern_take_then_step_down", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "l1"]}, "l1": {"kind": "eden:lectern"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "l1", "form": "take_the_lectern", "args": {"place": {"node": "l1", "slot": "lectern"}}}, "receipt": "le1", "expect": {"verdict": "yes", "changes": [{"change": "link", "node": "l1", "link": "speaker", "n": 1, "end": "b1"}, {"change": "reparent", "node": "b1", "to": {"node": "l1", "slot": "lectern"}}], "events": [{"event": "eden:took_the_lectern", "node": "l1", "changes": [0]}, {"event": "eden:stood_at_the_lectern", "node": "l1", "changes": [1]}]}}, {"act": {"this": "l1", "form": "step_down"}, "receipt": "le2", "expect": {"verdict": "yes", "changes": [{"change": "unlink", "node": "l1", "link": "speaker", "n": 1, "end": "b1"}, {"change": "reparent", "node": "b1", "to": {"node": "room"}}], "events": [{"event": "eden:stepped_down", "node": "l1", "changes": [0]}, {"event": "eden:left_the_lectern", "node": "l1", "changes": [1]}]}}]}
+ ]
+}
