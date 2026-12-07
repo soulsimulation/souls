@@ -705,7 +705,8 @@ node tools/world-launcher/op.mjs create-world --port <port> --base /worlds --nam
 node tools/world-launcher/op.mjs set-test --port <port> --base /worlds --slug release-probe --test true
 ```
 
-Then, in an empty folder on the machine that will run the release, register and pair a god for it:
+Then, in an empty folder on the machine that will run the release, register and pair a god for it. This uses the old
+engine's god command and routes, which a world on the new engine does not serve ([retired](architecture/godmode.md#the-old-path-retired)):
 
 ```sh
 node tools/god-skill/eden-god.mjs register https://soul.game/w/release-probe/

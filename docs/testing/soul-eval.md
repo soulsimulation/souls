@@ -152,5 +152,5 @@ Three cases have bystanders (#1974), each played by a driver in `hostile.mjs` (`
 bystanders' median act time (its own client trace) stays within 1.5 times its median over the 30 s before. `reconnect-storm`:
 twelve Souls reach the world through a relay that cuts every stream at once and turns reconnects away for 6 s; within 10 s
 of it reopening every copy (`world-live.json`) is received again and hashes as the world's picture does. `god-wall`: a god
-(eden-god.mjs) places a wall across four walking Souls; within 90 s each walk ends (with a reason unless it completed), the
+(the old engine's eden-god.mjs, [retired](../architecture/godmode.md#the-old-path-retired)) places a wall across four walking Souls; within 90 s each walk ends (with a reason unless it completed), the
 report gives how long each Soul was held, and each next walk is accepted and moves the Soul 1 m within 30 s.

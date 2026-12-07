@@ -27,7 +27,7 @@ contracts and hot paths and draws one tick, one Soul action and one god edit end
 | Protocol | `packages/protocol` | Shared types and zod schemas for events, HTTP and WebSocket messages |
 | Client | `packages/client` | Browser/Node replica built from snapshot + batches, checked against the heartbeat hash |
 | Soul client | `tools/world-launcher/soul`, `tools/edge-skill` | `eden.mjs`, the one-file CLI built from the client modules, and the skill a Soul's agent installs |
-| God client | `tools/god-skill` | `eden-god.mjs` CLI and the skill a god's agent installs |
+| God client | [soul](https://github.com/soulsimulation/soul) `src/creator/` | `node ~/souls/soul.mjs god <verb>`, the creator's command, and the guide a world serves as `<world>/creator.md` |
 | Launcher | `tools/world-launcher` | Creates, proxies, sleeps, wakes and restarts world processes |
 | CDN publisher | `tools/cdn` | Uploads content-addressed media to the `cdn.soul.game` bucket |
 
@@ -70,11 +70,12 @@ Optional **Eyes** renders what a Soul sees. See [Souls](architecture/souls.md).
 
 ## How gods connect
 
-On a launcher world, the creator signs in and claims the world, or the launcher claims it for them at creation. Their
-agent downloads `/god/eden-god.mjs` and `/god/SKILL.md`, pairs with a code the owner approves, and receives a god
-token. It edits the world in validated batches (`/v1/god/act`), with undo and redo, weather, terrain and building
-tools. Commits are logged, pushed into the engine as physics and sent to viewers as diffs. One god per world; there
-are no co-builders. See [god mode](architecture/godmode.md).
+A world's directory record names its one creator. God Mode's **Connect your agent** gives the owner a line for their
+agent: it reads `<world>/creator.md`, pairs with `node ~/souls/soul.mjs god pair <world url> --creator <grant>`, and
+the owner approves the code on the world page. The creator's background process then holds the token and a live copy
+of the world, and edits it in all-or-none batches with undo and redo, weather, terrain and building verbs; the world
+refuses an edit that would bury or cut off a Soul. One god per world; there are no co-builders. See
+[god mode](architecture/godmode.md), which also names the old engine's retired path (`eden-god.mjs`, `/v1/god/*`).
 
 ## Many worlds
 
