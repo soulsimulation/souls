@@ -36,7 +36,7 @@
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
 //!   the part of its step along that edge keeps within the guard's bounds too (#4215, A2-2).
-//! - **Giving way** (#6775). Held by a body standing ahead that came head-on (it last moved toward this one), with
+//! - **Giving way** (#6775). Held by a body standing ahead that came head-on (toward this one, since it was first seen near), with
 //!   no way round it (a passage narrower than two bodies' room) and no third body in reach, the higher id gives way:
 //!   it stands and names the other on its own body
 //!   ([`F_GIVES_WAY`]). The one named passes it one radius and slack off, as it passes a still body the world named.
@@ -190,8 +190,8 @@ pub struct Route {
     names: Option<Id>,
     /// The bodies it gave way to that did not pass: not given way to again while they stay near.
     vain: Vec<Id>,
-    /// Each body near that it has seen move: the way it last moved (x and z).
-    moved: Vec<(Id, [i64; 2])>,
+    /// Each body near, where it was first seen since it came near.
+    seen: Vec<(Id, Vec3)>,
     /// The line of the ground edge it slid along lately, and the ticks it is still taken to be there.
     slide: Option<([i64; 2], u32)>,
     /// The guard cut its last step to under half.
@@ -232,7 +232,7 @@ impl Route {
             giving: None,
             names: None,
             vain: Vec::new(),
-            moved: Vec::new(),
+            seen: Vec::new(),
             slide: None,
             short: false,
             landed: None,
@@ -830,15 +830,12 @@ impl Skill for Route {
             };
         }
         self.vain.retain(|id| near.iter().any(|n| n.id == *id));
-        let was = std::mem::take(&mut self.moved);
-        self.moved = near
+        let was = std::mem::take(&mut self.seen);
+        self.seen = near
             .iter()
-            .filter_map(|n| {
-                let v = [n.velocity.x, n.velocity.z];
-                if v != [0, 0] {
-                    return Some((n.id, v));
-                }
-                was.iter().find(|(i, _)| *i == n.id).copied()
+            .map(|n| {
+                let first = was.iter().find(|(i, _)| *i == n.id);
+                (n.id, first.map_or(n.position, |(_, at)| *at))
             })
             .collect();
         self.name_way(host, body, self.giving.map(|(to, ..)| to));
@@ -1017,15 +1014,16 @@ impl Skill for Route {
                     if self.blocked >= DETOUR_AFTER {
                         self.blocked = 0;
                         let way = self.way_round(host, (p, aim), b.position, &near, wait);
-                        // No way round it from here, it came head-on (it last moved toward this one: one that
-                        // never moved, or stands ahead going the same way, is not coming through), and the two are
-                        // alone (no third body in reach: a crowd is the ladder's): the higher id gives way, the
-                        // lower steps back if it can (#6775). Two that both stepped back would meet again where
-                        // they stood.
-                        let head_on = self.moved.iter().any(|(i, v)| {
+                        // No way round it from here, it came head-on (it has come toward this one since it
+                        // was first seen near: one that never moved, or stands ahead going the same way, is not
+                        // coming through), and the two are alone (no third body in reach: a crowd is the
+                        // ladder's): the higher id gives way, the lower steps back if it can (#6775). Two that
+                        // both stepped back would meet again where they stood.
+                        let head_on = self.seen.iter().any(|(i, at)| {
                             *i == b.id
-                                && i128::from(v[0]) * i128::from(p.x - b.position.x)
-                                    + i128::from(v[1]) * i128::from(p.z - b.position.z)
+                                && i128::from(b.position.x - at.x) * i128::from(p.x - b.position.x)
+                                    + i128::from(b.position.z - at.z)
+                                        * i128::from(p.z - b.position.z)
                                     > 0
                         });
                         let gives = !matches!(way, Some((_, false)))

@@ -4,7 +4,7 @@
 //!
 //! The host is a fake: a strip of ground 218 mm wide for a body's centre (a 0.9 m passage), whose mover refuses any
 //! step that would leave it and slides none, so no step closes on a body but one the walk's own guard let through.
-//! The two start as #6775's pair stood on the stair's landing: 292 mm apart, each against its own side.
+//! The two walk in to where #6775's pair stood on the stair's landing: 292 mm apart, each against its own side.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +20,9 @@ const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
 /// Half the strip's width for a body's centre, µm.
 const HALF: i64 = 109_000;
+/// The ticks a body is carried in toward the other at the start, and a tick's step at walking speed, µm.
+const IN: i64 = 5;
+const STEP: i64 = SPEED * TICK / 1_000_000;
 
 fn id(n: u64) -> Id {
     Id::new(Scope([7; 16]), n).expect("an id")
@@ -117,12 +120,13 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
 #[test]
 fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_passes() {
     let (a, b) = (id(1), id(2));
-    // Each against its own side of the strip, 292 mm apart and so inside the other's room (two radii and slack): the
-    // guard lets neither nearer. Each walks to a point 8 m on along its side, past the other by more than the
-    // walk's `CROWDED`, so neither ends as near as the crowd allows.
+    // Each walks in against its own side of the strip, carried the first `IN` ticks to where #6775's pair stood: 292 mm
+    // apart and so inside the other's room (two radii and slack), where the guard lets neither nearer. Each walks to
+    // a point 8 m on along its side, past the other by more than the walk's `CROWDED`, so neither ends as near as the
+    // crowd allows.
     let start = [
-        (a, Vec3::new(0, 0, HALF)),
-        (b, Vec3::new(195_000, 0, -HALF)),
+        (a, Vec3::new(-IN * STEP, 0, HALF)),
+        (b, Vec3::new(195_000 + IN * STEP, 0, -HALF)),
     ];
     let goal = BTreeMap::from([
         (a, Vec3::new(8_000_000, 0, HALF)),
@@ -135,8 +139,7 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
                 i,
                 Was {
                     at,
-                    // Each walked in toward the other, and is seen so on the first tick.
-                    velocity: Vec3::new(if i == a { SPEED } else { -SPEED }, 0, 0),
+                    velocity: Vec3::ZERO,
                     fields: BTreeMap::new(),
                 },
             )
@@ -169,6 +172,12 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
                 me.fields.insert(f, to);
             }
             let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
+            // Walking in: the first ticks' steps are the test's, straight along its side.
+            let v = if tick < IN {
+                Vec3::new(if who == a { SPEED } else { -SPEED }, 0, 0)
+            } else {
+                v
+            };
             let to = Vec3::new(
                 me.at.x + v.x * TICK / 1_000_000,
                 0,
@@ -184,12 +193,6 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
                 assert_eq!(end, Progress::Done, "{} ended", who.counter());
                 done.insert(who.counter(), tick);
                 runs.remove(&who);
-            }
-        }
-        // Each is seen walking in for the first ticks (the walk's first step only reads its route).
-        if tick < 3 {
-            for (i, w) in next.iter_mut() {
-                w.velocity = Vec3::new(if *i == a { SPEED } else { -SPEED }, 0, 0);
             }
         }
         was = next;
@@ -236,17 +239,16 @@ fn c6775_held_head_on_in_a_narrow_passage_the_higher_id_gives_way_and_the_lower_
 #[test]
 fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
     let (a, b) = (id(1), id(2));
-    // The lower id has no walk and stands in the strip's middle: no way round it. Once named, it shuffles 5 mm to
+    // The lower id has no walk: it comes toward the walker, then stands in the strip's middle, no way round it. Once named, it shuffles 5 mm to
     // and fro every tick, so it never stands and never passes.
-    let mut was: BTreeMap<Id, Was> = [(a, Vec3::new(600_000, 0, 0)), (b, Vec3::ZERO)]
+    let mut was: BTreeMap<Id, Was> = [(a, Vec3::new(800_000 + IN * STEP, 0, 0)), (b, Vec3::ZERO)]
         .into_iter()
         .map(|(i, at)| {
             (
                 i,
                 Was {
                     at,
-                    // The one with no walk came toward the walker, and is seen so on the first tick.
-                    velocity: Vec3::new(if i == a { -SPEED } else { 0 }, 0, 0),
+                    velocity: Vec3::ZERO,
                     fields: BTreeMap::new(),
                 },
             )
@@ -283,8 +285,14 @@ fn c6775_one_that_never_passes_holds_the_giver_a_bounded_time_and_once() {
         } else {
             me.velocity = Vec3::ZERO;
         }
-        // It stands from the first tick on, until it is named.
-        next.get_mut(&a).expect("a body").velocity = Vec3::ZERO;
+        // It comes toward the walker the first ticks, then stands until it is named.
+        let other = next.get_mut(&a).expect("a body");
+        if tick < IN {
+            other.at.x -= STEP;
+            other.velocity = Vec3::new(-SPEED, 0, 0);
+        } else {
+            other.velocity = Vec3::ZERO;
+        }
         if first.is_some() {
             let other = next.get_mut(&a).expect("a body");
             let dx = if tick % 2 == 0 { 5_000 } else { -5_000 };
