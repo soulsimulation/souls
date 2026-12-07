@@ -1,0 +1,18 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6458: a label for the things a Soul can use on the shore of the Commons Pond (its four sets of lights and its punt). Apply after shores-places.json; see README.md.",
+ "counts": {
+  "about": 5,
+  "with_uses": 0,
+  "bytes": 179
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9838","kind":"eden:twinkle_lights","at":[-34,0,13],"node":"lights-pond-4","title":"southeast lights","aliases":["fairy lights","string lights","lights-pond-4"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9837","kind":"eden:twinkle_lights","at":[-42,0,13.5],"node":"lights-pond-3","title":"southwest lights","aliases":["fairy lights","string lights","lights-pond-3"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9836","kind":"eden:twinkle_lights","at":[-34,0,-13],"node":"lights-pond-2","title":"northeast lights","aliases":["fairy lights","string lights","lights-pond-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10697","kind":"eden:rowing_punt","at":[-37,-2,0],"node":"rowing-punt-2","title":"punt","aliases":["boat","rowboat","rowing-punt-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9835","kind":"eden:twinkle_lights","at":[-42,0,-13.5],"node":"lights-pond-1","title":"northwest lights","aliases":["fairy lights","string lights","lights-pond-1"],"merge":true}
+ ]
+}
