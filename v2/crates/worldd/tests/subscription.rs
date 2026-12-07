@@ -1072,8 +1072,12 @@ fn tree_of(ground: Id, effects: &[Effect]) -> replica::tree::Tree {
         .map(|(i, e)| {
             let mut e = e.clone();
             e.envelope.sequence = i as u64;
-            // An entry is written at a node that is there before it: the ground.
-            e.envelope.node = ground;
+            // A creation is written at the node it is made in.
+            if let Body::Changes(cs) = &e.body
+                && let Some(Change::Create { pose, .. }) = cs.first().map(|c| &c.change)
+            {
+                e.envelope.node = pose.frame.node;
+            }
             e.to_value()
         })
         .collect();
