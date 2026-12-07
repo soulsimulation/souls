@@ -311,7 +311,6 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })?;
     b.add_place(PlaceAt {
         thing: chair(),
@@ -321,7 +320,6 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })?;
     b.add_place(PlaceAt {
         thing: upper_chair(),
@@ -331,7 +329,6 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: upstairs,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })?;
     let pose = Pose {
         frame: Frame {

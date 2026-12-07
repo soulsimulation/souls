@@ -214,7 +214,6 @@ fn obstructed_queue(heads: usize) {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })
     .unwrap();
     let mut now = 0;
@@ -340,7 +339,6 @@ fn b7c_planner_refused_approach_ends_no_way_and_others_walk_on() {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })
     .unwrap();
     let mut now = 0;

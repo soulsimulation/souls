@@ -2556,9 +2556,6 @@ pub struct BodySlot {
     /// Each place's turn from the slot's front (#6774): its facing less the slot's own `yaw_mdeg`, millidegrees in
     /// `(-180000, 180000]`, as `sim::slots::PlaceAt::turns` turns a body handed into it. Empty for a slot of one body.
     pub turns: Vec<i64>,
-    /// Whether a body takes the slot's places in their order, its arrangement's fill order (rows, a line, pairs), not
-    /// the free one nearest it (a grid's, [`replica::arrange::Shape::fills_in_order`]).
-    pub in_order: bool,
 }
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
@@ -2650,13 +2647,12 @@ type ByKind<'a> = BTreeMap<
 >;
 
 /// A slot's places past its point as its arrangement lays them: [`BodySlot::more`], [`BodySlot::facings`],
-/// [`BodySlot::turns`] and [`BodySlot::in_order`]. Empty for a slot of one body.
+/// and [`BodySlot::turns`]. Empty for a slot of one body.
 #[derive(Clone, Debug, Default)]
 struct Laid {
     more: Vec<Vec3>,
     facings: Vec<i64>,
     turns: Vec<i64>,
-    in_order: bool,
 }
 
 fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKind<'_> {
@@ -2746,12 +2742,10 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     .iter()
                     .map(|f| 180_000 - (180_000 - (f - yaw)).rem_euclid(360_000))
                     .collect();
-                let in_order = all.len() > 1 && a.shape.fills_in_order();
                 let laid = Laid {
                     more,
                     facings,
                     turns,
-                    in_order,
                 };
                 Some((n, lie, at, stand, board, laid))
             })
@@ -2837,7 +2831,6 @@ fn slots_on(
                     more,
                     facings,
                     turns,
-                    in_order,
                 } = if borrowed {
                     Laid::default()
                 } else {
@@ -2853,7 +2846,6 @@ fn slots_on(
                     more,
                     facings,
                     turns,
-                    in_order,
                 })
             }),
     );

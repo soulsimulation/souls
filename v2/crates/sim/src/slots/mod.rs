@@ -546,9 +546,6 @@ pub struct PlaceAt {
     /// frame, so it faces the way its place does (rows toward a stage, pairs each other); unturned (the slot's front, as
     /// before) for a place it does not name. Empty for a slot of one body.
     pub turns: Vec<i64>,
-    /// Whether a body handed in standing takes the lowest free place, its arrangement's fill order (#6774: the front
-    /// row first, a line from its head), rather than the free place nearest it (a grid's: a dance floor, #5883).
-    pub in_order: bool,
 }
 
 impl PlaceAt {
@@ -1109,16 +1106,13 @@ impl Slots {
             .collect()
     }
 
-    /// The free place of seat `key` (at `at`) a body handed in standing takes: in a seat whose places are taken in
-    /// order ([`PlaceAt::in_order`], #6774: rows, a line, pairs) the lowest, its arrangement's fill order; else the
-    /// one nearest where `body` stands on its floor, x and z, ties by place number (#5883): a body handed into a
-    /// standing slot of several places (a dance floor's) takes the place it walked to, not the lowest, measured from
-    /// each place's stand point (where a walk to it ends, [`spot_stand`]). The lowest free place when the body stands
-    /// on no floor of the seat's.
-    fn standing_spot(&self, key: Key, at: &PlaceAt, c: &Controller, body: Id) -> Option<u32> {
-        if at.in_order {
-            return self.free_spot(key);
-        }
+    /// The free place of seat `key` (at `at`) nearest where `body` stands on its floor, x and z, ties by place number
+    /// (#5883): a body handed into a standing slot of several places (a dance floor's) takes the place it walked to,
+    /// not the lowest, measured from each place's stand point (where a walk to it ends, [`spot_stand`]). A walker is
+    /// sent to the lowest free place (`worldd::acts`'s `aim_places`), so bodies fill a slot in its places' order, an
+    /// arrangement's fill order (#6774: the front row first, a line from its head). The lowest free place when the body
+    /// stands on no floor of the seat's.
+    fn nearest_free_spot(&self, key: Key, at: &PlaceAt, c: &Controller, body: Id) -> Option<u32> {
         let Some(me) = c
             .body(body)
             .map(|b| b.pose)
@@ -1139,11 +1133,11 @@ impl Slots {
     }
 
     /// Where `body` stands to be handed standing into the seat of `thing` in `slot` when it has several places (#5883):
-    /// the stand point of the free place it would take ([`Slots::take`]: the next in order, or the one nearest it), the seat's stand point
+    /// the stand point of the free place it would take ([`Slots::take`]: the one nearest it), the seat's stand point
     /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free.
     pub fn place_stand(&self, c: &Controller, body: Id, thing: Id, slot: u64) -> Option<Vec3> {
         let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
-        spot_stand(at, self.standing_spot((thing, slot), at, c, body)?)
+        spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body)?)
     }
 
     /// The stand point of the place `body` holds standing in a seat of several places (#5883): the seat's stand point
@@ -1318,10 +1312,10 @@ impl Slots {
         let Some(at) = self.places.get(&key) else {
             return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
         };
-        // A body handed in standing into a slot of several places takes the next in its arrangement's order (#6774),
-        // else the free one nearest it (#5883), the place its walk aimed at; every other the lowest free place.
+        // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
+        // walk aimed at; every other the lowest free place, as before.
         let spot = if r.stance == Stance::Stand && at.most() > 1 {
-            self.standing_spot(key, at, c, r.body)
+            self.nearest_free_spot(key, at, c, r.body)
         } else {
             self.free_spot(key)
         };

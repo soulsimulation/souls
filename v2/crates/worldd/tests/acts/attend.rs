@@ -432,7 +432,6 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
-                in_order: false,
             })?;
         }
     }
@@ -453,7 +452,6 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })?;
     // #6608: the piano's `bench`, slot 1, a seat as a bench's.
     let place = replica::moves::Place::from_value(
@@ -472,7 +470,6 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })?;
     // #5774: the standing slots, only where a test takes them (the gathering lecture's pick of the nearest free seat
     // in its parent is left as the other tests have it): the hall lecture's `lectern` 520 mm and the card game's
@@ -492,7 +489,6 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
-                in_order: false,
             })?;
         }
         // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
@@ -536,7 +532,6 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
             )?;
             b.add_place(sim::slots::PlaceAt {
                 turns: Vec::new(),
-                in_order: false,
                 thing,
                 place,
                 point,
@@ -2004,11 +1999,11 @@ fn held_at(r: &Replica, body: Id) -> (Option<Id>, Option<u64>, Option<replica::t
 }
 
 /// #6774: two Souls come from behind to the hall's audience floor (rows of eight facing its stage) and to a line of
-/// five (a queue: an arrangement that is not the hall's), each by its entry's own form. Each takes its places in the
-/// arrangement's fill order, not the nearest: the first the slot's point (the front row's middle, the line's head),
-/// the second the next (beside it in the front row, behind the head in the line), as the entries' places list them;
-/// each held turned to its place's facing, so every listener faces the stage within 5 degrees. The same steps in a
-/// second world give the same state digest.
+/// five (a queue: an arrangement that is not the hall's), each by its entry's own form, nearest their back places.
+/// Each takes the places in the arrangement's fill order (a walker is sent to the lowest free place): the first the
+/// slot's point (the front row's middle, the line's head), the second the next (beside it in the front row, behind the
+/// head in the line), as the entries' places list them; each held turned to its place's facing, so every listener
+/// faces the stage within 5 degrees and the line its front. The same steps in a second world give the same digest.
 fn arranged_places(tag: &str) -> [u8; 32] {
     let (world, store, initial, _) = hall_world(
         tag,
@@ -2063,27 +2058,51 @@ fn arranged_places(tag: &str) -> [u8; 32] {
             };
             assert_eq!(place.orientation, turn, "{form}: turned its place's way");
         }
-        // Each one faces as its place does: the slot's front turned by its place's turn.
-        for (k, _) in [w1(), w2()].into_iter().enumerate() {
-            let facing = slot.facings[k];
+        // Each body's own turn, after its slot's front (the entry's `yaw_mdeg`; the thing is unturned), is the way it
+        // faces in the world: every listener toward the stage, the line the slot's front.
+        let (_, entry_slot) = at_of(
+            if thing == audience_floor() {
+                AUDIENCE
+            } else {
+                QUEUE
+            },
+            "slots",
+            if thing == audience_floor() {
+                "in_the_audience"
+            } else {
+                "in_line"
+            },
+        );
+        let yaw = match entry_slot.get("yaw_mdeg") {
+            Some(Json::Int(m)) => *m as i64,
+            _ => 0,
+        };
+        for (k, soul) in [w1(), w2()].into_iter().enumerate() {
+            let place = held_at(&r, soul).2.expect("a place");
+            let way = place
+                .orientation
+                .rotate(Vec3::new(0, 0, 1_000_000))
+                .and_then(|v| Quat::from_yaw_mdeg(yaw)?.rotate(v))
+                .expect("a way");
+            let (wx, wz) = (way.x as f64, way.z as f64);
             if thing == audience_floor() {
                 let at = Vec3::new(
-                    slot.at.x + if k == 0 { 0 } else { slot.more[0].x },
+                    slot.at.x + place.position.x,
                     0,
-                    slot.at.z + if k == 0 { 0 } else { slot.more[0].z },
+                    slot.at.z + place.position.z,
                 );
                 let (stage, _) = at_of(AUDIENCE, "points", "stage");
-                let way = Quat::from_yaw_mdeg(facing)
-                    .and_then(|q| q.rotate(Vec3::new(0, 0, 1_000_000)))
-                    .expect("a way");
                 let (dx, dz) = ((stage.x - at.x) as f64, (stage.z - at.z) as f64);
-                let cos = (way.x as f64 * dx + way.z as f64 * dz) / (1e6 * dx.hypot(dz));
+                let cos = (wx * dx + wz * dz) / (wx.hypot(wz) * dx.hypot(dz));
                 assert!(
                     cos > 5f64.to_radians().cos(),
-                    "place {k} faces the stage: cos {cos}"
+                    "listener {k} faces the stage: cos {cos}"
                 );
             } else {
-                assert_eq!(facing, 0, "the line faces its front");
+                assert!(
+                    wz > 0.999 * wx.hypot(wz),
+                    "in line {k}, facing the line's front (+z): {way:?}"
+                );
             }
         }
     }

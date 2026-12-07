@@ -145,7 +145,6 @@ pub fn bodies() -> Result<Bodies, Refusal> {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
-            in_order: false,
         })?;
     }
     Ok(b)

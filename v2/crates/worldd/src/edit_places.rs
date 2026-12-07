@@ -154,7 +154,6 @@ impl Projection {
                         places.push((
                             PlaceAt {
                                 turns: slot.turns,
-                                in_order: slot.in_order,
                                 thing,
                                 place: replica::moves::Place {
                                     slot: slot.slot,
@@ -374,7 +373,6 @@ mod tests {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
-            in_order: false,
         };
         let projected = || {
             Projection(
@@ -441,7 +439,6 @@ mod tests {
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
-                in_order: false,
             };
             let registered = BTreeMap::from([(1, place.clone())]);
             let runs = sim::courses::rides::seat_runs(

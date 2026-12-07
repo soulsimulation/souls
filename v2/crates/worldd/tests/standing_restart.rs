@@ -94,7 +94,6 @@ fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
-        in_order: false,
     })?;
     let refused = b.seat_placed(placed, at);
     assert!(refused.is_empty(), "handed back into the slot: {refused:?}");
