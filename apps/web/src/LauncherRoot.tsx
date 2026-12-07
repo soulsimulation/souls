@@ -8,6 +8,7 @@ import { signOutAndReturn } from './clerk-sign-out.ts';
 import { BASE } from './base-path.ts';
 import { publishSession, type Session } from './auth-session.ts';
 import { LauncherHome, type LauncherList } from './god-ui/LauncherHome.tsx';
+import { local } from './browser-storage.ts';
 
 /** The page, and beside it the sign-in that publishes its session: Clerk when the launcher serves Clerk worlds (creating
  *  a world needs a signed-in creator), else the local name. #2464: the page is never remounted when Clerk arrives. */
@@ -21,13 +22,13 @@ function HomeSession({ list }: { list: LauncherList }) {
     if (route.initialize) return <HomeClerkWhenNeeded list={list} publishableKey={a.clerkPublishableKey} />;
     return <Publish session={{ mode: 'clerk', ready: true, authed: false, label: null, signInUrl: route.signInUrl ?? undefined, getToken: async () => null, login: () => { if (route.signInUrl) location.assign(route.signInUrl); }, logout: () => {} }} />;
   }
-  const name = localStorage.getItem('sim.dev');
-  return <Publish session={{ mode: 'dev', ready: true, authed: !!name, label: name, getToken: async () => name ? 'dev:' + name : null, login: devLogin, logout: () => { localStorage.removeItem('sim.dev'); location.reload(); } }} />;
+  const name = local()?.getItem('sim.dev') ?? null;
+  return <Publish session={{ mode: 'dev', ready: true, authed: !!name, label: name, getToken: async () => name ? 'dev:' + name : null, login: devLogin, logout: () => { try { local()?.removeItem('sim.dev'); } catch { /* storage blocked */ } location.reload(); } }} />;
 }
 /** Local test launcher: sign in under a typed name (dev auth accepts any; `admin` is an admin). */
 function devLogin() {
   const n = (prompt('Sign in locally as (any name):') ?? '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36);
-  if (n) { localStorage.setItem('sim.dev', n); location.reload(); }
+  if (n) { try { local()?.setItem('sim.dev', n); } catch { /* storage full */ } location.reload(); }
 }
 function Publish({ session }: { session: Session }) {
   useEffect(() => { publishSession(session); });

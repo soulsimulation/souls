@@ -31,6 +31,7 @@ import initialAssets from './initial-assets.json';
 import {newWorld} from './world-kind.ts';
 import {forkInitialAssets,marsFork} from './mars-fork.ts';
 import {BACKDROP_BLOBS,MARS_CAMPUS_URL,prefetchBackdrop} from './backdrop-prefetch.ts';
+import { local } from './browser-storage.ts';
 if(!newWorld)assetBytes.expect(forkInitialAssets((initialAssets as {worlds?:Record<string,Record<string,number>>}).worlds?.[worldKey]??{}));  // MARSLAND-FORK: the Mars fork's own campus
 
 // Presentation gate only. Exact reviewed candidate builds may enable it;
@@ -71,11 +72,11 @@ function ClerkWorld({cfg,publishableKey}:{cfg:Cfg;publishableKey:string}){
 }
 
 function WithDev({ cfg }: { cfg: Cfg }) {
-  const [name, setName] = useState<string | null>(() => localStorage.getItem('sim.dev'));
+  const [name, setName] = useState<string | null>(() => local()?.getItem('sim.dev') ?? null);
   const auth: AuthCtx = {
     mode: 'dev', ready: true, authed: !!name, label: name ? `dev:${name}` : null,
-    login: () => { const n = prompt('Local demo name (use the same name when you return)'); if (n) { localStorage.setItem('sim.dev', n); setName(n); } },
-    logout: async () => { localStorage.removeItem('sim.dev'); setName(null); },
+    login: () => { const n = prompt('Local demo name (use the same name when you return)'); if (n) { try { local()?.setItem('sim.dev', n); } catch { /* storage full */ } setName(n); } },
+    logout: async () => { try { local()?.removeItem('sim.dev'); } catch { /* storage blocked */ } setName(null); },
     getToken: async () => (name ? `dev:${name}` : null),
     debug: { privyUserId: null, wallet: null, linked: [] },
   };

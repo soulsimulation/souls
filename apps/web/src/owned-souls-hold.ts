@@ -1,3 +1,4 @@
+import { session } from './browser-storage.ts';
 /** #2280: the navbar's own Souls across a reconnect. A new socket retires private authority (Me goes to null) until its
  * welcome, so the navbar showed no Souls for a moment on every reconnect. Until that welcome, the navbar keeps the last
  * list the same signed-in identity was given, marked reconnecting; a welcome without Me or another identity drops it. Display only: chips select and follow public Souls. Ownership and the private API still come only from the
@@ -18,7 +19,7 @@ export function shownOwnedSouls(held: HeldSouls | null, authed: boolean, identit
 }
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
-export function readHeldSouls(key: string, store: Pick<Storage, 'getItem'> | undefined = globalThis.sessionStorage): HeldSouls | null {
+export function readHeldSouls(key: string, store: Pick<Storage, 'getItem'> | undefined = session() ?? undefined): HeldSouls | null {
   try {
     const v = JSON.parse(store?.getItem(key) ?? 'null') as unknown;
     if (!v || typeof v !== 'object') return null;
@@ -27,6 +28,6 @@ export function readHeldSouls(key: string, store: Pick<Storage, 'getItem'> | und
     return { identity, souls: souls.filter((id): id is string => typeof id === 'string' && ID.test(id)).slice(0, 100) };
   } catch { return null; }
 }
-export function writeHeldSouls(key: string, held: HeldSouls | null, store: Pick<Storage, 'setItem' | 'removeItem'> | undefined = globalThis.sessionStorage) {
+export function writeHeldSouls(key: string, held: HeldSouls | null, store: Pick<Storage, 'setItem' | 'removeItem'> | undefined = session() ?? undefined) {
   try { if (held) store?.setItem(key, JSON.stringify(held)); else store?.removeItem(key); } catch { /* memory only */ }
 }

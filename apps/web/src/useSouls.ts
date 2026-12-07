@@ -13,6 +13,7 @@ import {createStationConnection,type StationConnection} from './score/station-co
 import * as stationCodec from '@souls/protocol';
 import { PROTO } from '@souls/protocol';
 import type { StationLiveContract, BrainCall, CameraLine, KernelView, LogEvent, Me, NarrativeView, PlayView, ServerStats, TalkLine, TickerLine } from '@souls/protocol';
+import { session as sessionStore } from './browser-storage.ts';
 
 declare const __BUILD__: string;
 
@@ -37,7 +38,9 @@ export type EdgeMsg = { type: 'edge'; kind?: string; [k: string]: unknown };
  *  itself" and losing its account state on return); the next page load takes the new bundle. */
 export function staleBundle(build: string, incompatible: boolean): boolean {
   if (!incompatible) return false;
-  sessionStorage.setItem('sim.reloaded', build); location.reload(); return true;
+  // the page must remember it reloaded for this build; with storage blocked it cannot, so it never reloads (no loop)
+  try { const s = sessionStore(); if (!s) return false; s.setItem('sim.reloaded', build); } catch { return false; }
+  location.reload(); return true;
 }
 
 /** One connection for the page. Re-renders about 5 times a second while the world runs. */
@@ -87,7 +90,7 @@ function useOldSouls(getToken: () => Promise<string | null>, authed: boolean,ide
         acceptPrivateAuthority(st,authedRef.current,identityRef.current,me);
         // after a deploy, a page still running the old bundle: a new protocol needs the new bundle now (reload once); a
         // compatible release keeps this viewer running (it reconnected and resumed) and never reloads it (#2368)
-        if (w.build && w.build !== 'dev' && __BUILD__ !== 'dev' && w.build !== __BUILD__ && sessionStorage.getItem('sim.reloaded') !== w.build) staleBundle(w.build, w.proto !== undefined && w.proto !== PROTO);
+        if (w.build && w.build !== 'dev' && __BUILD__ !== 'dev' && w.build !== __BUILD__ && sessionStore()?.getItem('sim.reloaded') !== w.build) staleBundle(w.build, w.proto !== undefined && w.proto !== PROTO);
       },
       onLog: (ev) => { const seen = new Set(st.log.map((e) => e.seq)); st.log = [...st.log, ...ev.filter((e) => !seen.has(e.seq))].slice(-400); },
       onBrain: (calls) => { const current=matchingMe(authedRef.current,identityRef.current,st.me);if(!current)return;const own=new Set(current.souls);const seen = new Set(st.brain.map((c) => c.id)); st.brain = [...st.brain, ...calls.filter((c) => !seen.has(c.id)&&(current.role==='admin'||(typeof c.soulId==='string'&&own.has(c.soulId))))].slice(-300); },

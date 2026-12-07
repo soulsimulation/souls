@@ -27,6 +27,7 @@ import { closeApproval, closedApprovals, pickWindowApproval, useWindowApprovals 
 import { OfferCard, offerFromHash } from './god-ui/OfferCard.tsx';
 import { countEvent } from './visitor-counts.ts';
 import './god-ui/god-panel.css';
+import { local } from './browser-storage.ts';
 
 const query = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 const shotMode = query.get('shot') === '1';
@@ -64,7 +65,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   useEffect(() => { const changed = () => { const id = approvalFromHash(location.hash); if (id) { approvalClosed = false; setApprovalId(id); } }; addEventListener('hashchange', changed); return () => removeEventListener('hashchange', changed); }, []);
   // #worldoffer/<code>, #cobuildpair/<code> (the launcher's co-builder and handoff links): that card first
   const [offerLink, setOfferLink] = useState(() => offerFromHash(landingHash));
-  const [open, setOpen] = useState<boolean>(() => joinHash || !!approvalId || (PHONE() ? localStorage.getItem(openKey()) === '1' : localStorage.getItem(openKey()) !== '0'));
+  const [open, setOpen] = useState<boolean>(() => joinHash || !!approvalId || (PHONE() ? local()?.getItem(openKey()) === '1' : local()?.getItem(openKey()) !== '0'));
   const god = useGod();
   const hashCode = landingHash.startsWith('#godpair/') ? decodeURIComponent(landingHash.slice('#godpair/'.length)) : null;
   const [edits, setEdits] = useState<G.EditRow[] | null>(null);
@@ -88,7 +89,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const refresh = useCallback(async () => { const s = await G.getStatus(); if (s) setStatus(s); }, []);
   useEffect(() => G.watchStatus(setStatus), []);
   useEffect(() => { void refresh(); }, [refresh, session.authed, session.label]);
-  useEffect(() => { localStorage.setItem(openKey(), open ? '1' : '0'); }, [open]);
+  useEffect(() => { try { local()?.setItem(openKey(), open ? '1' : '0'); } catch { /* storage full */ } }, [open]);
   // journal, flags: whenever the world's edit counter moves
   useEffect(() => {
     if (seq === undefined) return;
@@ -137,14 +138,14 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   // embedded browsers drop it).
   const signIn = () => {
     if (session.signInUrl) { location.assign(session.signInUrl); return; }
-    if (session.mode === 'dev') { setDevName(localStorage.getItem('sim.dev') ?? ''); setNaming(true); return; }
+    if (session.mode === 'dev') { setDevName(local()?.getItem('sim.dev') ?? ''); setNaming(true); return; }
     if (session.mode === 'none') { setNote({ text: 'Sign-in is not configured on this server.', bad: true }); return; }
     session.login();
   };
   const devSignIn = (e: React.FormEvent) => {
     e.preventDefault();
     const n = devName.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36);
-    if (!n) return; localStorage.setItem('sim.dev', n); G.forgetToken(); location.reload();
+    if (!n) return; try { local()?.setItem('sim.dev', n); } catch { /* storage full */ } G.forgetToken(); location.reload();
   };
   const signInForm = naming && (
     <form className="gp-row" data-signin-form="1" onSubmit={devSignIn}>
