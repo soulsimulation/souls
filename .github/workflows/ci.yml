@@ -108,6 +108,7 @@ jobs:
           tools/assets/manifest.test.mjs
           tools/assets/mars-web.test.mjs
           .github/scripts/ci-scope.test.mjs
+          .github/scripts/workflow-pipes.test.mjs
           .github/scripts/ci-main.test.mjs
           .github/scripts/codex-files.test.mjs
           .github/scripts/gate-renames.test.mjs

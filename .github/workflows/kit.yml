@@ -23,6 +23,10 @@ permissions:
   contents: read
 # Kit numbers count up one at a time: one kit run at a time, none cancelled.
 concurrency: { group: kit, cancel-in-progress: false }
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   kit:
     # The release's runner: an older system library than the newest runner's, so the programs start on newer ones too
