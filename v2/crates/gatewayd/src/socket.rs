@@ -379,7 +379,7 @@ async fn serve(
     else {
         return;
     };
-    let Ok(hello) = answer_hello(&first, PROTOCOL, &gw.build) else {
+    let Ok(hello) = answer_hello(&first, PROTOCOL + 1, &gw.build) else {
         return;
     };
     let refused_version =
