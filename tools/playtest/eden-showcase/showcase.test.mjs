@@ -57,3 +57,10 @@ test('presetsFor: n different presets spread over the catalogue, never more than
   assert.deepEqual(presetsFor(7, catalogue), ['m1', 'm2', 'm3', 'pip', 'ghost', 'fox', 'owl']);
   assert.throws(() => presetsFor(8, catalogue), /7 presets/);
 });
+
+test('presetsFor: --presets names the bodies, one per body, each in the catalogue (#5848)', () => {
+  const catalogue = { bodies: ['m1', 'm2', 'pip'].map((preset) => ({ preset })) };
+  assert.deepEqual(presetsFor(2, catalogue, ['pip', 'm2']), ['pip', 'm2']);
+  assert.throws(() => presetsFor(2, catalogue, ['pip']), /--presets/);
+  assert.throws(() => presetsFor(1, catalogue, ['owl']), /owl/);
+});
