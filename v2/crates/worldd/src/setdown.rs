@@ -360,7 +360,8 @@ pub fn check(
 }
 
 /// Things made at a body's feet (#6575), as the clock thread takes them for the checker: the intent, its Soul and
-/// body, where the controller has the body (`None`: where the copy has it), the kinds to make in order, and when.
+/// body, where the controller has the body (`None`: its entry in the bodies judged, else where the copy has it; given,
+/// it is the one pose the maker stands, is kept clear of and is judged at), the kinds to make in order, and when.
 #[derive(Clone, Debug)]
 pub struct MakeAsk {
     pub id: Id,
@@ -444,9 +445,30 @@ pub fn check_makes(
     for k in &a.kinds {
         outlines.insert(k.clone(), flat_outlines(kinds, k)?);
     }
-    let pose = a
-        .pose
-        .or_else(|| bodies.iter().find(|w| w.body == a.body).map(|w| w.pose));
+    // One pose for the maker everywhere: where it stands on the tree, the clearance the planner keeps from it, and
+    // where G2 judges it. `a.pose`, when given, is the controller's and replaces the maker's entry in `bodies`.
+    let moved: Vec<Who>;
+    let bodies = match a.pose {
+        Some(pose) => {
+            moved = bodies
+                .iter()
+                .map(|w| {
+                    if w.body == a.body {
+                        Who { pose, ..*w }
+                    } else {
+                        *w
+                    }
+                })
+                .collect();
+            &moved[..]
+        }
+        None => bodies,
+    };
+    let pose = bodies
+        .iter()
+        .find(|w| w.body == a.body)
+        .map(|w| w.pose)
+        .or(a.pose);
     let before = standing(copy, a.body, pose, a.at)?;
     let standing = stood(&before, bodies, classes);
     let header = copy.header();
