@@ -20,9 +20,9 @@
 // (6) frontdoor-install.sh, the one command, on the live-shaped file again, the repository's file as it is (no world
 // named in it, its lines made from the routes table), through each of its endings: not root; the connector down; Caddy's
 // global options without the CDN's trusted_proxies; a file whose /v2/kinds check fails after the write (put back); OK,
-// after which each world's /v2/kinds is gatewayd's and / carries X-Frame-Options and X-Souls-System today; a second run
-// `unchanged`, with no reload; a third world added to the routes table, reached through the front door after the next
-// install with no file edited; and `undo`, which puts back the file the last install replaced.
+// after which each world's /v2/kinds is gatewayd's, /, a world's page and /pair refuse framing by another site and /ops
+// keeps its own DENY; a second run `unchanged`, with no reload; a third world added to the routes table, reached through
+// the front door after the next install with no file edited; and `undo`, which puts back the file the last install replaced.
 //   node v2/tools/ops/proxy/moved-standin.mjs     (BRAIN_MODE=fake is set for every process; nothing leaves loopback)
 // Needs caddy on the path, and directoryd, gatewayd, worldd and testworld (v2/target/debug, or DIRECTORYD=... and so
 // on) and replica's wasm-bindgen package (v2/target/wasm-load/pkg, or SOULS_REPLICA_PKG). Exit 0 when all of it holds.
@@ -122,6 +122,10 @@ const launcherPort = await listen(createServer((req, res) => {
   if (a) { res.writeHead(a.status, { 'content-type': a.type, 'content-length': a.body.length, 'x-stand-in': 'old-launcher' }); res.end(a.body); return; }
   if (/^\/w\/(eden|hamlet)\/v2\/kinds$/.test(path)) {   // as cutover.mjs answers a moved world's path it does not serve (0.157)
     res.writeHead(404, { 'content-type': 'application/json', 'x-stand-in': 'old-launcher' }).end(JSON.stringify({ ok: false, code: 'world.new-engine', message: 'This world uses the new engine.' }));
+    return;
+  }
+  if (path === '/ops') {   // the owner's page refuses all framing itself, as the real launcher's does (launcher.mjs)
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'x-stand-in': 'old-launcher' }).end('<!doctype html><title>ops</title>');
     return;
   }
   const pageOf = /^\/w\/(eden|hamlet)\/$/.exec(path)?.[1];
@@ -420,11 +424,15 @@ const installedText = readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8');
 check(installedText.includes(`import moved-world eden ${at('eden')}`) && installedText.includes(`import moved-gateway hamlet ${at('hamlet')}`) && !/^[^#]*@@/m.test(installedText),
   'the installed file has a line per world from the routes table, each with its own gatewayd, and no placeholder left');
 for (const slug of ['eden', 'hamlet']) await kinds('after frontdoor-install.sh', slug, false);
-for (const [path, what] of [['/', 'the home page'], ['/w/eden/', 'a world\'s page']]) {
+// #6556: every page refuses framing by another site, the pairing card included; a page with its own headers keeps them
+for (const [path, what, sys] of [['/', 'the home page', 'today'], ['/w/eden/', 'a world\'s page', 'today'], ['/pair', 'the pairing card', 'v2']]) {
   const r = await fetch(FRONT + path, { headers: { accept: 'text/html' } });
-  check(r.headers.get('x-frame-options') === 'SAMEORIGIN' && r.headers.get('content-security-policy') === "frame-ancestors 'self'" && r.headers.get('x-souls-system') === 'today',
-    `${what}, ${path}: X-Frame-Options ${r.headers.get('x-frame-options')}, X-Souls-System ${r.headers.get('x-souls-system')}`);
+  check(r.headers.get('x-frame-options') === 'SAMEORIGIN' && r.headers.get('content-security-policy') === "frame-ancestors 'self'" && r.headers.get('x-souls-system') === sys,
+    `${what}, ${path}: X-Frame-Options ${r.headers.get('x-frame-options')}, CSP ${r.headers.get('content-security-policy')}, X-Souls-System ${r.headers.get('x-souls-system')}`);
 }
+const ops = await fetch(`${FRONT}/ops`, { headers: { accept: 'text/html' } });
+check(ops.headers.get('x-frame-options') === 'DENY' && ops.headers.get('content-security-policy') === "default-src 'none'; frame-ancestors 'none'",
+  `/ops keeps its own: X-Frame-Options ${ops.headers.get('x-frame-options')}, CSP ${ops.headers.get('content-security-policy')}`);
 const k = await fetch(`${FRONT}/w/eden/v2/kinds`);
 check(k.headers.get('x-souls-system') === 'v2' && k.headers.get('x-robots-tag') === 'noindex, nofollow', `/w/eden/v2/kinds: X-Souls-System ${k.headers.get('x-souls-system')}, not indexed`);
 for (const p of ['/v1/agent/feedback', '/v1/agent/reports']) check(ok.out.includes(`front door GET ${p}: `) && !ok.out.includes(`${p} is not`), `${p}: the directory's through the front door`);
