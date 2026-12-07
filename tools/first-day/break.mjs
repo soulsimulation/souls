@@ -281,7 +281,7 @@ const NAMES = ['Asha', 'Bruno', 'Calla', 'Dov', 'Elke', 'Farid', 'Greta', 'Hugo'
 
 /** The real bench: the local prod-like stack (two, for the other world), the served set under test put where the world
  *  serves it, the person's browser signed in as the local test person. */
-async function localBench({ out, repo, template, headed, node18, oldCardMin, served, second, log }) {
+async function localBench({ out, repo, template, headed, node18, oldCardMin, served, second, log, onStarting = () => {} }) {
   const { startStack } = await import('./first-day.mjs');
   const { walkHome, stopAgentProcesses } = await import('./agent.mjs');
   const { openBrowser, pageState, waitLive } = await import('./page.mjs');
@@ -296,6 +296,8 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
     if (!existsSync(join(sets.test, 'soul-client.json'))) throw new Error(`${sets.test} is not a served set (no soul-client.json)`);
     const starting = [startStack({ repo, template, dir: join(out, 'stack'), log }), ...(second ? [startStack({ repo, template, dir: join(out, 'stack-2'), log })] : [])];
     for (const s of starting) s.then((x) => stops.push(x.stop), () => {});
+    // a run stopped while its stacks start still stops them: a stack can be stopped only once it is ready
+    onStarting(async () => { await Promise.allSettled(starting); await close(); });
     const stacks = await Promise.all(starting);
     const browser = await openBrowser({ out, headed }); stops.push(() => browser.close());
     let serving = null;
@@ -409,9 +411,9 @@ if (isMain(import.meta.url)) {
   const mine = join(homedir(), 'souls'), had = existsSync(mine);
   let build = null;
   try { build = execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
-  let bench = null;
-  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await bench?.close().catch(() => {}); process.exit(130); });
-  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), second: !has('no-second-world'), log });
+  let bench = null, starting = null;
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await (bench ? bench.close() : starting?.())?.catch(() => {}); process.exit(130); });
+  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), second: !has('no-second-world'), log, onStarting: (stop) => { starting = stop; } });
   const rep = await breakStart(bench, { only: opt('only')?.split(',') ?? null, log, stamp, build });
   if (rep.left) rep.left.souls = !had && existsSync(mine);
   writeFileSync(join(out, 'break.json'), JSON.stringify(rep, null, 1));
