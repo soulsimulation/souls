@@ -9632,13 +9632,17 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
         "team 1 seats frame A in the west bay and holds it",
     )
     .await;
+    // Frame B from the west yard's second stand is first carried 3 m east along the stand's line: led straight at the
+    // bay from where its crew steps out (#6022's routes take the straight line), the back, still beside the stand, was
+    // pressed onto the stand's corner and the crew held up (`souls:crew-held-up`, 0.5 m off its place).
+    let past_w2 = v3(home(3).x + 3_000_000, 0, home(3).z);
     let crew_wb = carry_in(
         &s,
         s3,
         s6,
         wb,
         frame_ends,
-        &[v3(w_b.x - 3_000_000, 0, w_b.z), w_b],
+        &[past_w2, v3(w_b.x - 3_000_000, 0, w_b.z), w_b],
         into_slot(bw, ub),
         "Souls 3 and 6 seat frame B in the west bay and hold it",
     )
