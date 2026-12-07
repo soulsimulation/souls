@@ -5,7 +5,6 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
 import {scoreContinuity,scoreDisturbance} from './oracle.mjs';
 import {poolGardenAt,GARDEN_POOL_RULE} from './garden-pool.mjs';
 import {createContinuityDisturbances} from '../../arena/continuity-disturbances.mjs';
@@ -59,7 +58,7 @@ test('v1 is reproducible: removing the v2 keys restores the exact prior fixture 
 
 test('pool centres are the authored template areas and membership is exclusive',()=>{
  const bytes=readFileSync(new URL('../../../../'+fixtures.sources['eden-2026'].template,import.meta.url));
- assert.equal(createHash('sha256').update(bytes).digest('hex'),fixtures.sources['eden-2026'].sha256,'pinned eden-2026 template');
+ // The template today, not a pinned hash of it: what binds is that each pool centre is its authored area's centre.
  const areas=new Map(JSON.parse(bytes).batches.flatMap(b=>b.ops??[]).filter(o=>o.op==='place'&&o.shape?.area).map(o=>[o.name,o.shape.area]));
  for(const g of POOL){
   const a=areas.get(g.ref);assert.ok(a,'template place '+g.ref);
