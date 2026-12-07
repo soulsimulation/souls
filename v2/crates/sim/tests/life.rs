@@ -14,7 +14,7 @@ use replica::pose::{Quat, Support, Vec3, fixture};
 use sim::controller::Stance;
 use sim::ground::Piece;
 use sim::host::{Runner, named};
-use sim::life::{Birth, Life, Ring};
+use sim::life::{Birth, Life, Ring, Standing};
 use sim::mover::Surface;
 use sim::moves::{Moves, Reach, load};
 use sim::slots::{PlaceAt, Request, Slots};
@@ -567,4 +567,141 @@ fn a_birth_passes_over_a_spot_sealed_off_from_the_main_ground() {
         .position;
     println!("the first spot east is walled in; born at {at:?}");
     assert!(at.x <= 0, "born outside the pen: {at:?}");
+}
+
+/// Floors that hold a body of every class on the same ground.
+struct AnyClass<'a>(&'a BTreeMap<Id, Surface>);
+impl sim::mover::Floors for AnyClass<'_> {
+    fn for_build(&self, _: replica::kinds::sizes::Build) -> Option<&BTreeMap<Id, Surface>> {
+        Some(self.0)
+    }
+}
+
+/// Births one tick at a time, each Soul of its own class: where each is born, by Soul.
+fn born_by_class(
+    ring: &Ring,
+    floors: &BTreeMap<Id, Surface>,
+    entry: Id,
+    ticks: &[&[(u64, replica::kinds::sizes::Size)]],
+) -> BTreeMap<u64, (Vec3, replica::kinds::sizes::Size)> {
+    use replica::kinds::sizes::Build;
+    let mut runner = Runner::new(TICK);
+    let mut life = Life::new(WORLD, 8);
+    let mut at = BTreeMap::new();
+    for (t, souls) in ticks.iter().enumerate() {
+        for &(n, _) in *souls {
+            life.ask(Birth {
+                soul: soul(n),
+                entry,
+                asked: 0,
+            })
+            .expect("asked");
+        }
+        let class = |s: Id| {
+            let size = souls
+                .iter()
+                .find(|&&(n, _)| soul(n) == s)
+                .map_or(replica::kinds::sizes::Size::Standard, |&(_, z)| z);
+            Build {
+                size,
+                ..Build::STANDARD
+            }
+        };
+        let now = (t as i64 + 1) * TICK;
+        for b in life.tick_built(now, &mut runner, &AnyClass(floors), ring, &family(), &class) {
+            let n = souls
+                .iter()
+                .find(|&&(n, _)| soul(n) == b.soul)
+                .expect("asked this tick");
+            let p = runner.controller.body(b.body).expect("born").pose.position;
+            at.insert(n.0, (p, n.1));
+        }
+    }
+    at
+}
+
+fn apart(a: Vec3, b: Vec3) -> i64 {
+    (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
+}
+
+/// #6376 A1: a spot is held by a body nearer it than both bodies' radii, each by its own class. A large body (radius
+/// 500 mm) stands on an entry's first spot; the next spot round the ring is 569 mm from it, which two standard bodies'
+/// 560 mm allowed. A standard and a medium Soul born after it each take another spot, no nearer the large body than
+/// the two radii together (780 and 890 mm), and no nearer each other than theirs (670 mm).
+#[test]
+fn a_birth_beside_a_large_body_keeps_both_radii_from_it() {
+    use replica::kinds::sizes::Size;
+    let (floor, surface) = floor_of(40_000);
+    let entry = fixture(2);
+    let ring = Ring {
+        entries: BTreeMap::from([(entry, (floor, Vec3::ZERO))]),
+        radius: 1_100_000,
+        gap: 1_000_000,
+        rings: 1,
+    };
+    let (s0, s1) = (
+        ring.spot(entry, 0).unwrap().1,
+        ring.spot(entry, 1).unwrap().1,
+    );
+    assert_eq!(
+        apart(s0, s1) / 1000,
+        569,
+        "the next spot round is 569 mm on"
+    );
+    let floors = BTreeMap::from([(floor, surface)]);
+    let at = born_by_class(
+        &ring,
+        &floors,
+        entry,
+        &[
+            &[(1, Size::Large)],
+            &[(2, Size::Standard), (3, Size::Medium)],
+        ],
+    );
+    println!("#6376 A1: born at {at:?}");
+    assert_eq!(at.len(), 3, "every birth taken");
+    assert_eq!(at[&1].0, s0, "the large body on the first spot");
+    let bodies: Vec<_> = at.values().copied().collect();
+    for (i, &(a, sa)) in bodies.iter().enumerate() {
+        for &(b, sb) in &bodies[i + 1..] {
+            let d = apart(a, b);
+            assert!(
+                d >= sa.apart_mm(sb) * 1000,
+                "a {sa:?} and a {sb:?} body {d} µm apart (both radii: {} mm)",
+                sa.apart_mm(sb)
+            );
+        }
+    }
+}
+
+/// #6376 A2: the wider rule never stops a birth. A giant (radius 1,300 mm) stands on an entry's first spot; a standard
+/// Soul is still born within the entry's own tries, 1,580 mm or more from it.
+#[test]
+fn a_birth_beside_a_giant_is_still_taken_by_the_entry() {
+    use replica::kinds::sizes::Size;
+    let (floor, surface) = floor_of(40_000);
+    let entry = fixture(2);
+    let ring = Ring {
+        entries: BTreeMap::from([(entry, (floor, Vec3::ZERO))]),
+        radius: 1_100_000,
+        gap: 1_000_000,
+        rings: 1,
+    };
+    let floors = BTreeMap::from([(floor, surface)]);
+    let at = born_by_class(
+        &ring,
+        &floors,
+        entry,
+        &[&[(1, Size::Giant)], &[(2, Size::Standard)]],
+    );
+    println!("#6376 A2: born at {at:?}");
+    assert_eq!(at.len(), 2, "both born");
+    let own: Vec<Vec3> = (0..ring.tries())
+        .filter_map(|i| ring.spot(entry, i).map(|s| s.1))
+        .collect();
+    assert!(own.contains(&at[&2].0), "on one of the entry's own spots");
+    assert!(
+        apart(at[&1].0, at[&2].0) >= 1_580_000,
+        "both radii from the giant"
+    );
 }

@@ -4,6 +4,7 @@
 //! still, 115 mm off at tick 192. `aside` kept its end two standard radii from every body, but not its way; it now
 //! keeps its way too (#6178).
 use replica::ids::{Id, Scope};
+use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
 use sim::mover::Body;
 use sim::unstick::{APART, Unstick, aside, way_aside};
@@ -26,6 +27,11 @@ impl Unstick for Open {
     fn nearest(&self, _: Id, at: Vec3) -> Option<Vec3> {
         Some(at)
     }
+}
+
+/// Places of standard bodies.
+fn standard(at: &[Vec3]) -> Vec<(Vec3, Size)> {
+    at.iter().map(|&p| (p, Size::Standard)).collect()
 }
 
 fn mm(x: i64, z: i64) -> Vec3 {
@@ -61,13 +67,28 @@ fn c6182_a_step_aside_never_walks_through_another_body() {
     let at = mm(2_000, 100);
     let both = [mm(2_000, 700), mm(2_000, -700)];
     assert_eq!(
-        aside(&Open, node, at, line, &both, |_| true),
+        aside(
+            &Open,
+            node,
+            (at, Size::Standard),
+            line,
+            &standard(&both),
+            |_| true
+        ),
         None,
         "every way aside passes a body"
     );
     let north = [mm(2_000, 700)];
     for (taken, want) in [(&north[..], mm(2_000, -660))] {
-        let to = aside(&Open, node, at, line, taken, |_| true).expect("a way aside");
+        let to = aside(
+            &Open,
+            node,
+            (at, Size::Standard),
+            line,
+            &standard(taken),
+            |_| true,
+        )
+        .expect("a way aside");
         assert_eq!(to, want, "with bodies at {taken:?}");
         for &t in taken {
             let near = to_segment(at, to, t);
@@ -106,11 +127,26 @@ fn c6196_a_body_in_a_ring_gap_steps_out_in_two_legs() {
         taken.push(mm(x, z));
     }
     assert_eq!(
-        aside(&Open, node, at, line, &taken, |_| true),
+        aside(
+            &Open,
+            node,
+            (at, Size::Standard),
+            line,
+            &standard(&taken),
+            |_| true
+        ),
         None,
         "no straight way aside"
     );
-    let way = way_aside(&Open, node, at, line, &taken, |_, _| true).expect("a way out");
+    let way = way_aside(
+        &Open,
+        node,
+        (at, Size::Standard),
+        line,
+        &standard(&taken),
+        |_, _| true,
+    )
+    .expect("a way out");
     println!("the way out of the gap: {way:?}");
     let [mid, to] = way[..] else {
         panic!("two legs: {way:?}")
@@ -192,12 +228,26 @@ fn c6179_a_still_body_at_a_full_treads_step_steps_through_it() {
         }
     }
     assert_eq!(
-        way_aside(&Steps { link: false }, node, at, line, &taken, |_, _| true),
+        way_aside(
+            &Steps { link: false },
+            node,
+            (at, Size::Standard),
+            line,
+            &standard(&taken),
+            |_, _| true
+        ),
         None,
         "no way aside on the tread, and none across the riser without a link"
     );
-    let way = way_aside(&Steps { link: true }, node, at, line, &taken, |_, _| true)
-        .expect("a way through the step");
+    let way = way_aside(
+        &Steps { link: true },
+        node,
+        (at, Size::Standard),
+        line,
+        &standard(&taken),
+        |_, _| true,
+    )
+    .expect("a way through the step");
     println!("the way through the step: {way:?}");
     assert_eq!(
         way,
@@ -224,4 +274,58 @@ fn c6179_a_still_body_at_a_full_treads_step_steps_through_it() {
         len(to, mm(1_320, 0)) >= 600_000,
         "it keeps the far end's room"
     );
+}
+
+/// #6376 A3: a step aside keeps both bodies' radii from each other body, each by its own class. A walker's line runs
+/// east along z = 0; the still body stands on it, and another stands 600 mm east of the first spot across the line
+/// (660 mm north). Two standard bodies keep 560 mm, so a standard body takes that spot, 600 mm from it. A medium body
+/// beside a medium one keeps 780 mm, and a large one beside a medium one 890 mm: each steps to the far side instead.
+#[test]
+fn c6376_a_step_aside_keeps_both_bodies_radii_by_class() {
+    let node = Id::new(Scope([7; 16]), 1).unwrap();
+    let line = (mm(0, 0), mm(4_000, 0));
+    let at = mm(2_000, 0);
+    let other = mm(2_600, 660);
+    let standard_to = aside(
+        &Open,
+        node,
+        (at, Size::Standard),
+        line,
+        &[(other, Size::Standard)],
+        |_| true,
+    );
+    assert_eq!(standard_to, Some(mm(2_000, 660)), "two standard bodies");
+    for (mine, theirs) in [(Size::Medium, Size::Medium), (Size::Large, Size::Medium)] {
+        let taken = [(other, theirs)];
+        let to = aside(&Open, node, (at, mine), line, &taken, |_| true).expect("a way aside");
+        let way = way_aside(&Open, node, (at, mine), line, &taken, |_, _| true).expect("a way");
+        println!("#6376 A3: a {mine:?} body beside a {theirs:?} one steps to {to:?}");
+        assert_eq!(way, vec![to], "one straight step");
+        assert!(
+            len(to, other) >= mine.apart_mm(theirs) * 1000,
+            "a {mine:?} body {} mm from a {theirs:?} one (both radii: {} mm)",
+            len(to, other) / 1000,
+            mine.apart_mm(theirs)
+        );
+    }
+}
+
+/// #6376: a walker refused inside another body's room steps back to both bodies' radii by class. Refused 325 mm short
+/// of a body, its goal beyond it: a standard walker by a standard body steps straight back to 575 mm from it, a medium
+/// one by a medium body to 780 mm or more.
+#[test]
+fn c6376_a_step_back_keeps_both_bodies_radii_by_class() {
+    let node = Id::new(Scope([7; 16]), 1).unwrap();
+    let (at, goal, other) = (mm(0, 1_325), mm(0, 0), mm(0, 1_000));
+    for (size, want) in [(Size::Standard, 575), (Size::Medium, 825)] {
+        let to = sim::unstick::back_out(&Open, node, (at, size), goal, &[(other, size)], |_| true)
+            .expect("a step back");
+        println!("#6376: a {size:?} walker steps back to {to:?}");
+        assert_eq!(
+            to,
+            mm(0, 1_000 + want),
+            "{size:?}: straight back, the least step"
+        );
+        assert!(len(to, other) >= size.apart_mm(size) * 1000);
+    }
 }

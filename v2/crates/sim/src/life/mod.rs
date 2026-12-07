@@ -367,18 +367,22 @@ impl Life {
         let mut placed: Option<Moved> = None;
         let next = self.minter.next();
         let body = Id::new(self.minter.scope(), next)?;
-        // Held: a body closer than two body radii to the spot, as the index has it (bodies born this tick included).
-        let clear = 2 * build.size.radius_mm().max(Size::Standard.radius_mm()) * 1000;
+        // Held: a body nearer the spot than its own radius and the newborn's together (`Size::apart_mm`, #6376), as
+        // the index has it (bodies born this tick included). The index is asked out to the widest class's pair.
+        let reach = build.size.apart_mm(Size::Giant) * 1000;
         let mut held = false;
         for i in 0..standing.tries() + standing.beyond() {
             let Some((node, at)) = standing.spot(b.entry, i) else {
                 break;
             };
-            if !runner
-                .controller
-                .near()
-                .bodies_within(node, [at.x, at.z], clear)
-                .is_empty()
+            let c = &runner.controller;
+            if c.near()
+                .bodies_within(node, [at.x, at.z], reach)
+                .into_iter()
+                .any(|(id, d)| {
+                    let size = c.build(id).map_or(Size::Standard, |o| o.size);
+                    d < build.size.apart_mm(size) * 1000
+                })
             {
                 held = true;
                 continue;

@@ -10,6 +10,7 @@ mod common;
 use common::{arrived, dist, id, stand, walk};
 use replica::host::Progress;
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 use sim::ground::exits;
 use sim::ground::{
@@ -708,8 +709,13 @@ fn s5711_a_step_back_never_crosses_a_wall() {
     let from = b.pose.position;
     let goal = v(1_000_000, 2_000_000);
     // What the end-point check alone would allow: across the wall, so the case is one the wall decides.
-    let taken = [v(1_300_000, 0), v(400_000, 0)];
-    let loose = sim::unstick::back_out(&s.t, f1, from, goal, &taken, |to| s.t.may_walk_to(&b, to));
+    let taken = [
+        (v(1_300_000, 0), Size::Standard),
+        (v(400_000, 0), Size::Standard),
+    ];
+    let loose = sim::unstick::back_out(&s.t, f1, (from, Size::Standard), goal, &taken, |to| {
+        s.t.may_walk_to(&b, to)
+    });
     println!("s5711 wall: the end-point check alone gives {loose:?}");
     assert!(
         loose.is_some_and(|p| p.z.abs() >= 450_000),
@@ -773,9 +779,9 @@ fn s5711_two_refusals_one_tick_apart_land_apart() {
     // review): computed, to show the case is one the first walker's landing decides.
     let bb = *body_of(&s, b);
     let mid = body_of(&s, a).pose.position;
-    let mut taken: Vec<Vec3> = crowd.iter().map(|&(_, p)| p).collect();
-    taken.push(mid);
-    let loose = sim::unstick::back_out(&s.t, g, from_b, goal_b, &taken, |to| {
+    let mut taken: Vec<(Vec3, Size)> = crowd.iter().map(|&(_, p)| (p, Size::Standard)).collect();
+    taken.push((mid, Size::Standard));
+    let loose = sim::unstick::back_out(&s.t, g, (from_b, Size::Standard), goal_b, &taken, |to| {
         s.t.may_walk_to(&bb, to) && s.t.walks_straight(&bb, to)
     });
     let to_b =
