@@ -88,8 +88,13 @@ test("a cast's and a battery's old words in the new client's, and what the strea
   assert.equal(await offerOf(seat([{ name: 'walk', act: 'walk:t-1' }, { name: 'sit', act: 'sit:t-1' }]), 't-1'), 'sit:t-1');
   assert.equal(await offerOf(seat([{ name: 'walk', act: 'walk:t-1' }]), 't-1'), 't-1', 'a thing that offers only a walk is walked to');
   assert.deepEqual(newWords(['say', 'Hello']), ['say', 'Hello']);
-  assert.match(newWords(['act', 'sit-ground:here']).skip, /sit-ground/);
-  assert.match(newWords(['plan', '["walk:cottage"]', '--for', '{id}']).skip, /plan/);
+  // #6639: sitting where it stands is the body's own sit_down; a plan is its acts in turn; a walk to a point has no form
+  assert.deepEqual(newWords(['act', 'sit-ground:here']), ['act', 'sit_down', '--wait']);
+  assert.deepEqual(newWords(['plan', '["walk:eden-windmill","sit-ground:here"]', '--for', '{id}']), { steps: [['act', '?eden-windmill', '--wait'], ['act', 'sit_down', '--wait']] });
+  assert.match(newWords(['act', 'walk-to:1,2']).skip, /walk-to/);
+  assert.match(newWords(['plan', '["walk-to:1,2"]']).skip, /walk-to/);
+  const { postureOf } = await import('./director.mjs');
+  assert.deepEqual([postureOf({ slot: 2 }), postureOf({ slot: null, fields: { 28: 'souls:sit' } }), postureOf({ slot: null, fields: { 28: 'souls:stand' } }), postureOf({ slot: null })], ['seated', 'seated', 'standing', 'standing']);
   assert.equal(mailboxSoul('s_ab12-0'), 'soul-ab12-0');
   const nodes = new Map([['b.0', { id: 'b.0', parent: 'f.45' }], ['f.45', { id: 'f.45', parent: 'h.44' }], ['h.44', { id: 'h.44', parent: 'g.1', placeName: 'lab-pond-hall' }], ['g.1', { id: 'g.1', parent: null }]]);
   assert.deepEqual(placePathOf(nodes, 'b.0'), ['lab-pond-hall']);
@@ -126,4 +131,47 @@ test('canonical appearance binds only the ordinary boot world without changing o
  assert.equal(canonicalAppearanceNamed(JSON.stringify({v2Appearance:descriptor}),appearance),true);assert.equal(canonicalAppearanceNamed(JSON.stringify({v2Appearance:{...descriptor,stream:'/s/stale/'}}),appearance),false);
  bindCanonicalAppearance(file,'meal',appearance);const bound=JSON.parse(readFileSync(file,'utf8'));assert.deepEqual(bound.worlds[0].appearance,appearance);assert.deepEqual(bound.worlds[1],original.worlds[1]);
  assert.throws(()=>bindCanonicalAppearance(file,'other',appearance),/appearance-binding/);assert.throws(()=>bindCanonicalAppearance(file,'absent',appearance),/appearance-binding/);
+});
+
+test("#6639: a place's kind from the world's facts, and a body's place in the world from its frames", async () => {
+  const { placeKindsOf } = await import('./battery.mjs');
+  const { worldAt } = await import('./director.mjs');
+  const facts = { kinds: [{ ref: 'core-windmill@1', name: 'core:windmill' }, { ref: 'core-pavilion@3', name: 'core:pavilion' }],
+    things: [{ name: 'eden-windmill', ref: 'core-windmill@1' }, { name: 'eden-bandstand', def: 'core-pavilion@3' }, { ref: 'core-pavilion@3' }],
+    places: [{ name: 'place-field', kind: 'zone' }, { name: 'land-west-lake', kind: 'lake' }] };
+  const kinds = placeKindsOf(facts);
+  assert.equal(kinds.get('g-eden-windmill'), 'mill', 'the battery calls a windmill a mill, as the old catalog did');
+  assert.equal(kinds.get('g-eden-bandstand'), 'pavilion');
+  assert.equal(kinds.get('g-land-west-lake'), 'lake');
+  assert.equal(kinds.size, 4, 'a nameless thing is no place');
+  const Q = 2 ** 30, half = Math.SQRT1_2 * Q;   // a quarter turn about +y
+  const nodes = new Map([['b.0', { pos: [1e6, 0, 0], rot: [Q, 0, 0, 0], parent: 'r.1' }], ['r.1', { pos: [10e6, 0, 20e6], rot: [half, 0, half, 0], parent: null }]]);
+  assert.deepEqual(worldAt(nodes, 'b.0').map((v) => Math.round(v * 1000) / 1000), [10, 0, 19]);
+  const seated = new Map([['b.0', { pos: [0, 0, 0], parent: 's.2', slot: 1 }], ['s.2', { pos: [5e6, 0, 5e6], parent: null, slots: [[1, 500, 400, 0]] }]]);
+  assert.deepEqual(worldAt(seated, 'b.0'), [5.5, 0.4, 5], 'a slot adds its point');
+  assert.equal(worldAt(new Map([['b.0', { pos: [0, 0, 0], parent: 'gone.1' }]]), 'b.0'), null, 'a frame out of view');
+});
+
+test('#6639: a live run on the new engine stops before its paid cap and records what it spent', async () => {
+  const { runBatteryV2 } = await import('./battery.mjs');
+  const out = mkdtempSync(join(tmpdir(), 'v2-cap-'));
+  try {
+    const battery = { battery: 't', world: 'eden-2026', items: ['a', 'b', 'c', 'd'].map((id) => ({ id, instruction: id, check: { card: 'done' } })) };
+    const seatCfg = { adapter: 'claude-headless', model: 'haiku', turnModule: 'stand-in' };
+    await assert.rejects(runBatteryV2({ battery, seatCfg, genesis: 'g', out }), /--max-usd/, 'a live seat needs a cap');
+    const ran = [];
+    // each episode's one turn reserves the first-turn worst case from the cap and costs $0.30
+    const episode = async ({ item, cap }) => {
+      const h = cap.reserve('wren'); ran.push(item.id);
+      if (!h.ok) return { item: item.id, succeeded: false, budgetRefused: h.reason, skipped: [], seat: { costUsd: 0, cliCalls: {} }, refusals: {} };
+      cap.settle(h, 0.3);
+      return { item: item.id, succeeded: true, why: 'ok', skipped: [], seat: { modelTurns: 1, costUsd: 0.3, cliCalls: {} }, refusals: {} };
+    };
+    const { result } = await runBatteryV2({ battery, seatCfg, genesis: 'g', out, maxUsd: 1, episode });
+    assert.deepEqual(ran, ['a', 'b'], 'the third episode is not started: its first turn would not fit');
+    assert.equal(result.spentUsd, 0.6);
+    assert.equal(result.maxUsd, 1);
+    assert.ok(result.spentUsd <= result.maxUsd);
+    assert.match(result.stoppedBy, /paid cap \$1 reached/);
+  } finally { rmSync(out, { recursive: true, force: true }); }
 });

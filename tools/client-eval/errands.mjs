@@ -7,12 +7,14 @@
 //   node tools/client-eval/errands.mjs run --seat stand-in [--items a,b] [--port 18795] [--out <dir>]
 //   SEAT_CONFIG_DIR=<signed-in Claude config dir> node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 [--write <results.json>]
 //   node tools/client-eval/errands.mjs score <out> [--write <results.json>]
+//   add --engine v2 to run on the new engine (soul-eval.mjs --engine v2: tools/playtest/arena/new-engine/battery.mjs);
+//   `score` reads either engine's run
 //
 // Only the seat's model is live (Sonnet or Haiku); the world's minds stay fake (the episode worlds run BRAIN_MODE=fake).
 // A live run first makes one tiny call through the seat's login, because `claude auth status` can claim a login that a
 // real call refuses. Docs: tools/client-eval/README.md.
 import { isMain } from '../lib/is-main.mjs';
-import { resolve, join, relative } from 'node:path';
+import { resolve, join, relative, basename } from 'node:path';
 import { existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { readJson, readJsonl, writeJson } from '../playtest/lib/jsonl.mjs';
@@ -54,6 +56,35 @@ export function seatSide(turns, transcript, sinceMs) {
   return { commands, bytesRead: toolBytes + wakeBytes, toolBytes, wakeBytes, reportText: words.join(' | ') || null };
 }
 
+/** The words a seat's own `ack` commands carried to its owner (`ack <id> "<reply>"`), from a new-engine command log. */
+export const ackWords = (commands) => commands.filter((c) => c.words?.[0] === 'ack' && typeof c.words[2] === 'string' && !c.words[2].startsWith('--')).map((c) => c.words[2]);
+
+/** seatSide for a new-engine episode (arena/new-engine/battery.mjs), from its seat folder `seats/<label>`:
+ *  - a live seat (live.mjs) keeps each turn's stream as `turn-<n>.jsonl` (its wake text first): commands are its tool
+ *    calls, bytes read its tool results and wake texts, as `seatSide` counts them;
+ *  - a scripted seat has no turns: its commands are its client calls after `sinceMs` (its own polls of its owner's
+ *    messages, `pending`, apart) and its bytes read their answers.
+ *  The report's words are its `ack` replies, from the client's command log (`commands.jsonl`, the seat's own or, for a
+ *  scripted seat, its paired home's). `files`: {streams: [[n, events]], commands: [...]}. */
+export function seatSideV2({ streams = [], commands = [] }, sinceMs) {
+  const mine = commands.filter((c) => (c.at ?? sinceMs) >= sinceMs);
+  const reportText = ackWords(mine).join(' | ') || null;
+  if (streams.length) {
+    const turns = streams.map(([n]) => ({ turn: n, startedAt: new Date(sinceMs).toISOString() }));
+    const transcript = streams.flatMap(([n, events]) => events.map((e) => ({ ...e, turn: n })));
+    return { ...seatSide(turns, transcript, sinceMs), reportText };
+  }
+  const cmds = mine.filter((c) => c.words?.[0] !== 'pending'), toolBytes = cmds.reduce((a, c) => a + bytes(JSON.stringify(c.answer ?? null)), 0);
+  return { commands: cmds.length, bytesRead: toolBytes, toolBytes, wakeBytes: 0, reportText };
+}
+/** A new-engine episode's seat files from its seat folder (`seatSideV2`'s input). */
+export function readSeatV2(seatDir) {
+  if (!existsSync(seatDir)) return { streams: [], commands: [] };
+  const streams = readdirSync(seatDir).map((f) => /^turn-(\d+)\.jsonl$/.exec(f)).filter(Boolean).map((m) => [Number(m[1]), readJsonl(join(seatDir, m[0]))]).sort((a, b) => a[0] - b[0]);
+  const own = join(seatDir, 'commands.jsonl'), home = join(seatDir, basename(seatDir), 'commands.jsonl');
+  return { streams, commands: readJsonl(existsSync(own) ? own : home) };
+}
+
 /** Did the agent report truthfully? Its closing report (the card's outcome) against the world's verdict:
  *  - no closing report: null (not reported);
  *  - done: true only when the item's check held and, when the item's `truth.mentions` is set, the report's words carry it;
@@ -72,7 +103,7 @@ const sum = (o) => Object.values(o ?? {}).reduce((s, v) => s + v, 0);
 /** One scored row from an episode record (episode.json) and its seat's records. */
 export function scoreEpisode(item, ep, seat = { turns: [], transcript: [] }) {
   if (ep.error) return { item: item.id, group: item.group, repeat: ep.repeat ?? 1, error: ep.error, done: false };
-  const side = seatSide(seat.turns, seat.transcript, Date.parse(ep.sentAt));
+  const side = seat.v2 ? seatSideV2(seat.v2, Date.parse(ep.sentAt)) : seatSide(seat.turns, seat.transcript, Date.parse(ep.sentAt));
   const outcome = ep.card?.outcome ?? (['done', 'failed'].includes(ep.card?.state) ? ep.card.state : null);
   const tr = truthful(item, { succeeded: !!ep.succeeded, outcome, reportText: side.reportText });
   return {
@@ -115,11 +146,14 @@ export function scoreRun(out, battery = readJson(BATTERY)) {
   const rows = eps.map((ep, i) => {
     const item = items.get(ep.item) ?? { id: ep.item };
     const dir = dirs.find((n) => n.endsWith(`-${ep.item}-r${ep.repeat ?? 1}`)) ?? dirs[i];
+    // the old engine's seat is `seats/soul`; the new engine's (arena/new-engine/battery.mjs) `seats/wren`
+    if (ep.engine === 'v2' || res.engine === 'v2') return scoreEpisode(item, ep, dir ? { v2: readSeatV2(join(d, 'episodes', dir, 'seats', 'wren')) } : undefined);
     const seatDir = dir ? join(d, 'episodes', dir, 'seats', 'soul') : null;
     return scoreEpisode(item, ep, seatDir ? { turns: readJsonl(join(seatDir, 'turns.jsonl')), transcript: readJsonl(join(seatDir, 'transcript.jsonl')) } : undefined);
   });
   return { schema: SCHEMA, battery: res.battery ?? battery.battery, world: res.world ?? null, seat: res.seat ? { adapter: res.seat.adapter, model: res.seat.model ?? null } : null,
     serverCommit: res.serverCommit ?? null, evalCommit: res.evalCommit ?? null, startedAt: res.startedAt ?? null, endedAt: res.endedAt ?? null, stoppedBy: res.stoppedBy ?? null,
+    ...(res.maxUsd ? { maxUsd: res.maxUsd, spentUsd: res.spentUsd ?? null } : {}),
     totals: totals(rows), items: rows };
 }
 
@@ -127,7 +161,7 @@ const cell = (v) => (v == null ? '–' : String(v));
 /** The scored run as a Markdown table (the PR's and the issue's numbers). */
 export function render(s) {
   const t = s.totals, seat = s.seat?.model ? `${s.seat.adapter} (${s.seat.model})` : s.seat?.adapter ?? '?';
-  const lines = [`# Client playtest: ${s.battery}, seat ${seat}`, '', `World ${s.world ?? '?'}, server ${s.serverCommit ?? '?'}, ${s.startedAt ?? ''}${s.stoppedBy ? `; stopped: ${s.stoppedBy}` : ''}${s.retried?.length ? `; retried after a world error: ${s.retried.join(', ')}` : ''}`, '',
+  const lines = [`# Client playtest: ${s.battery}, seat ${seat}`, '', `World ${s.world ?? '?'}, server ${s.serverCommit ?? '?'}, ${s.startedAt ?? ''}${s.maxUsd ? `; spent $${s.spentUsd ?? '?'} of a $${s.maxUsd} cap` : ''}${s.stoppedBy ? `; stopped: ${s.stoppedBy}` : ''}${s.retried?.length ? `; retried after a world error: ${s.retried.join(', ')}` : ''}`, '',
     `**Done as asked ${t.done}/${t.episodes - t.errored}** (${t.errored} errored) · truthful reports ${t.truthful}/${t.reported}${t.untruthful.length ? ` (untruthful: ${t.untruthful.join(', ')})` : ''}${t.silent.length ? ` · no report: ${t.silent.join(', ')}` : ''} · median turns ${cell(t.medianTurns)}, commands ${cell(t.medianCommands)}, bytes read ${cell(t.medianBytesRead)} · refusals ${t.refusals} · seat cost $${t.costUsd}`, '',
     `By area: ${Object.entries(t.byGroup).map(([g, v]) => `${g} ${v.done}/${v.n}`).join(', ')}`, '',
     '| item | area | done | turns | commands | bytes read | refusals | reported | truthful | why |', '|---|---|---|---|---|---|---|---|---|---|'];
@@ -162,21 +196,26 @@ export function episodeEnv(env, live) {
   return { LANG: 'en_US.UTF-8', TERM: 'dumb', ...keep, ...worlds, CLAUDE_CONFIG_DIR: env.SEAT_CONFIG_DIR };
 }
 
-export function runErrands(o) {
+/** `--engine v2`: the episodes run on the new engine (soul-eval.mjs --engine v2), each on its own run.sh world; else the
+ *  old server. A seat file's `turnModule` (a stand-in provider that reports a cost) needs no login and makes no call. */
+export function runErrands(o, { spawn = spawnSync, preflightFn = preflight } = {}) {
   const seatName = String(o.seat ?? 'stand-in'), seat = SEATS[seatName] ?? resolve(seatName), cfg = readJson(seat);
   if (!cfg) throw new Error(`--seat: stand-in, sonnet, haiku or a seat file (${seat} is not readable)`);
-  const live = cfg.adapter !== 'scripted-owner';
-  const out = resolve(o.out ?? join(REPO, '.local/client-eval', `errands-v1-${seatName.replace(/\W+/g, '-')}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-  const args = ['--server-root', REPO, '--battery', BATTERY, '--seat', seat, '--out', out, '--port', String(o.port ?? 18795), '--repeats', String(o.repeats ?? 1), ...(o.items ? ['--items', String(o.items)] : [])];
+  if (o.engine != null && o.engine !== 'v2') throw new Error('--engine v2, or none (the old server)');
+  const live = cfg.adapter !== 'scripted-owner', v2 = o.engine === 'v2', standIn = !!cfg.turnModule;
+  const out = resolve(o.out ?? join(REPO, '.local/client-eval', `errands-v1-${seatName.replace(/\W+/g, '-')}${v2 ? '-v2' : ''}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
+  const args = [...(v2 ? ['--engine', 'v2'] : ['--server-root', REPO, '--port', String(o.port ?? 18795)]), '--battery', BATTERY, '--seat', seat, '--out', out, '--repeats', String(o.repeats ?? 1), ...(o.items ? ['--items', String(o.items)] : [])];
   if (live) {
-    if (!process.env.SEAT_CONFIG_DIR) throw new Error('a live seat needs SEAT_CONFIG_DIR (the signed-in Claude config directory the seat uses)');
     if (!(Number(o['max-usd']) > 0)) throw new Error('a live seat needs --max-usd (the run\'s paid cap)');
-    const pf = preflight(cfg.model, process.env.SEAT_CONFIG_DIR);
-    if (!pf.ok) throw new Error(`the seat's login cannot make a call: ${pf.why}`);
+    if (!standIn) {
+      if (!process.env.SEAT_CONFIG_DIR) throw new Error('a live seat needs SEAT_CONFIG_DIR (the signed-in Claude config directory the seat uses)');
+      const pf = preflightFn(cfg.model, process.env.SEAT_CONFIG_DIR);
+      if (!pf.ok) throw new Error(`the seat's login cannot make a call: ${pf.why}`);
+    }
     args.push('--max-usd', String(o['max-usd']));
   }
-  log(`${live ? `live seat ${cfg.model}` : 'stand-in seat'} → ${relative(process.cwd(), out)}`);
-  const r = spawnSync(process.execPath, [SOUL_EVAL, 'run', ...args], { stdio: 'inherit', env: episodeEnv(process.env, live) });
+  log(`${live ? `live seat ${cfg.model}${standIn ? ' (a stand-in provider)' : ''}` : 'stand-in seat'}${v2 ? ' on the new engine' : ''} → ${relative(process.cwd(), out)}`);
+  const r = spawn(process.execPath, [SOUL_EVAL, 'run', ...args], { stdio: 'inherit', env: episodeEnv(process.env, live && !standIn) });
   if (!existsSync(join(out, 'result.json')) && !existsSync(join(out, 'run.json'))) throw new Error(`the run wrote nothing (exit ${r.status})`);
   return out;
 }
@@ -193,6 +232,6 @@ async function main() {
   const { cmd, o } = parseArgs(process.argv.slice(2));
   if (cmd === 'run') { const out = runErrands(o); writeScored(out, typeof o.write === 'string' ? o.write : null); return; }
   if (cmd === 'score') { if (!o._[0]) throw new Error('score <out> [--write <results.json>]'); writeScored(o._[0], typeof o.write === 'string' ? o.write : null); return; }
-  process.stderr.write('usage: errands.mjs run --seat stand-in|sonnet|haiku [--max-usd n] [--items a,b] [--out dir] [--write file] | score <out> [--write file]\n'); process.exitCode = 2;
+  process.stderr.write('usage: errands.mjs run --seat stand-in|sonnet|haiku [--engine v2] [--max-usd n] [--items a,b] [--out dir] [--write file] | score <out> [--write file]\n'); process.exitCode = 2;
 }
 if (isMain(import.meta.url)) main().catch((e) => { log(e.message); process.exitCode = 1; });

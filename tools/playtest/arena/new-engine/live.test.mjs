@@ -49,3 +49,38 @@ test("0.133 Q2: a walk that ended within reach of an open-ground place is at it,
   assert.deepEqual(walkedTo([find, walk('ab-70', 0.2)], 5), [], 'before the instruction');
   assert.deepEqual(placeIds(['lab-pond-hall', 'pond shore']), ['g-lab-pond-hall', 'g-pond.shore-bank']);
 });
+
+test('#6639: a live seat reserves each turn from its budgets before the provider call, and settles its real cost', async () => {
+  const { liveSeat, runCap } = await import('./live.mjs');
+  const { turnReservation } = await import('../world-budget.mjs');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'live-cap-'));
+  try {
+    assert.throws(() => runCap(0), /--max-usd/);
+    const first = turnReservation(null).usd, cap = runCap(first + 0.1);
+    // a stand-in provider: its session's total grows $0.25 a turn; it records each call and the CLI cap it was given
+    const calls = [];
+    const turn = async (a) => { calls.push(a); return { stream: [{ type: 'assistant', message: { usage: { input_tokens: 1000, output_tokens: 100 } } }], usage: { costUsd: 0.25 * calls.length }, sessionId: a.sessionId, wallMs: 1, exit: 0, timedOut: false, toolCalls: [], finalText: 'ok' }; };
+    const seat = await liveSeat({ dir, budgets: [cap], turn });
+    assert.ok(await seat.deliver({ id: 'm_1', text: 'Sit down.' }));
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].maxBudgetUsd > 0 && calls[0].maxBudgetUsd < first, 'the CLI is capped below the reservation');
+    assert.equal(cap.spentUsd, 0.25, 'settled at the real cost, not the reservation');
+    assert.equal(cap.reservedUsd, 0);
+    // the second turn reserves from its context (smaller): it fits; the session total 0.50 makes this turn $0.25
+    assert.ok(await seat.deliver({ id: 'm_2', text: 'Stand up.' }));
+    assert.equal(cap.spentUsd, 0.5);
+    assert.equal(seat.usage.costUsd, 0.5);
+    // a turn whose worst case would pass the cap is not made at all
+    const tight = runCap(0.1), seat2 = await liveSeat({ dir: join(dir, 'b'), budgets: [tight], turn });
+    assert.equal(await seat2.deliver({ id: 'm_3', text: 'Go.' }), null);
+    assert.equal(calls.length, 2, 'no provider call');
+    assert.match(seat2.budgetRefused, /run cap: spent \$0 \+ this turn's worst case/);
+    // a turn with no known cost (killed at its wall) counts its whole reservation
+    const c3 = runCap(5), seat3 = await liveSeat({ dir: join(dir, 'c'), budgets: [c3], turn: async (a) => ({ stream: [], usage: null, sessionId: a.sessionId, timedOut: true, toolCalls: [] }) });
+    await seat3.deliver({ id: 'm_4', text: 'Go.' });
+    assert.equal(c3.spentUsd, first);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
