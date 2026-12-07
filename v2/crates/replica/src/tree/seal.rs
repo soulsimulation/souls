@@ -73,10 +73,10 @@ type Bigs = BTreeMap<u64, Hash>;
 /// sibling: a step on Eden's open ground (2,226 children) re-sends a chunk of about 2.3 KB, not 80 KB.
 pub const CHUNK: usize = 64;
 
-/// Whether a new tree chunks its child lists ([`CHUNK`]): on since every client a world serves reads chunk records
-/// (soul 0.4.0, kit 2.2; #6675's series landed the readers first, then turned this on).
+/// Whether a new tree chunks its child lists ([`CHUNK`]). Off until every client a world serves reads chunk records:
+/// #6675's series lands the readers (this library, the kit, the client and its pin) first, then turns this on.
 /// [`Tree::chunk_children`] turns it on for one tree (tests, measurements).
-pub const CHUNKED: bool = true;
+pub const CHUNKED: bool = false;
 
 /// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
 /// `ids`): above every field number.
