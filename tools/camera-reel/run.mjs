@@ -55,6 +55,7 @@ import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, mat
 import { sidecar } from '../recording-meta/meta.mjs';
 import { openTake } from './take.mjs';
 import { renderLabels } from './labels.mjs';
+import { printRundown, scoreRundown } from './score.mjs';
 
 const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
 /** The escape hatch (#5342): two pages of one world further apart than this after alignment are reported first. */
@@ -323,9 +324,22 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
   const c0 = Date.now();
   if (record.staged) cut(scene, record, takes, dir, labels, log);
   record.timings.cutS = +((Date.now() - c0) / 1000).toFixed(1);
+  if (record.staged && scene.camera.mode === 'broadcast') yardstick(scene, record, takes, dir, log);
   record.timings.totalS = +((Date.now() - t0) / 1000).toFixed(1);
   save();
   return record;
+}
+
+/** #6505: a Broadcast take's rundown (take.mjs `<variant>.rundown.json`) scored as the live director's yardstick
+ *  (score.mjs `scoreRundown`): kept in scene.json `rundown` per variant, and its table printed. */
+function yardstick(scene, record, takes, dir, log) {
+  record.rundown = {};
+  for (const t of takes) {
+    const file = join(dir, `${t.variant.name}.rundown.json`);
+    if (!existsSync(file)) { log(`the ${t.variant.name} take kept no rundown`); continue; }
+    try { record.rundown[t.variant.name] = scoreRundown(JSON.parse(readFileSync(file, 'utf8')), scene, record); } catch (e) { log(`rundown of ${t.variant.name}: ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
+  if (Object.keys(record.rundown).length) log(`the yardstick:\n${printRundown(record.rundown)}`);
 }
 
 /** Picks every take's frames by the world tick each showed (its camera log) and joins the takes left to right with

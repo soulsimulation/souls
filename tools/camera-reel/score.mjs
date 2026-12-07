@@ -5,6 +5,8 @@
 //
 //   node tools/camera-reel/score.mjs <log.json | directory> ...
 //
+// A Broadcast take's `<variant>.rundown.json` (#6505) is scored by `scoreRundown` and printed as the yardstick's table.
+//
 // A log file is the page's drain (`window.__soulsCameraLog.drain()`), optionally with `scene` (a catalogue scene id),
 // `variant` (e.g. old, new) and `bodies_by_seat` ({ a: <body id>, ... }) added by the runner. Without them the scene is
 // the nearest directory named like a catalogue scene (else the file name), the variant the file name up to its first
@@ -501,10 +503,141 @@ export function scoreFiles(paths, cat = loadCatalogue()) {
   return entries;
 }
 
+// ---------------------------------------------------------------- the Broadcast rundown (#6505)
+// The live director's yardstick: what a Broadcast take showed, from the page's rundown (`window.__soulsRundown`, one
+// record per framing, apps/web/src/WorldBroadcast.ts), the scene's scripted `events` and the take's scene.json (its
+// start, the seats' body ids, the commands' answers). README.md "The yardstick" has the table and its targets.
+
+/** The answer to a command says the world refused it (reel.mjs `receiptState`). */
+const refused = (a) => a?.ok === false || a?.phase === 'refused' || a?.phase === 'unread' || ['refused', 'unread'].includes(a?.receipt?.answers?.at(-1)?.answer);
+/** Whether each scripted event was staged in this take: the step that begins it was sent and not refused, its answer
+ *  nor its last receipt. Without the take's commands every event counts as staged. → {name: true | reason} */
+export function eventsStaged(scene, record) {
+  const out = {};
+  for (const e of scene.events ?? []) {
+    const step = (scene.steps ?? []).findIndex((x) => x.event === e.name);
+    if (!record?.commands) { out[e.name] = true; continue; }
+    const sent = record.commands.filter((c) => c.step === step && c.who === scene.steps[step]?.who);
+    const first = sent.find((c) => 'words' in c || 'error' in c), last = sent.findLast((c) => 'receipt' in c);
+    out[e.name] = step < 0 ? 'no step begins it' : !first ? 'its step was never sent' : first.error ? `error: ${first.error}` : refused(first.answer) ? `refused: ${first.answer?.code ?? first.answer?.message ?? 'no reason'}` : last?.state === 'refused' ? `refused: ${last.answer?.code ?? 'by its receipt'}` : true;
+  }
+  return out;
+}
+const median = (v) => quantile(v, 0.5);
+/** The camera's bearing round what it looks at, in 45° steps (0 to 7). */
+const side = (r) => ((Math.round(Math.atan2(r.eye0[2] - r.look0[2], r.eye0[0] - r.look0[0]) / (Math.PI / 4)) % 8) + 8) % 8;
+/** Runs of three alike in a row in `xs` (each run of n counts n - 2). */
+const threes = (xs) => xs.reduce((n, x, i) => n + (i >= 2 && x === xs[i - 1] && x === xs[i - 2] ? 1 : 0), 0);
+
+/** The yardstick's numbers for one Broadcast take. `rundown` is the take's `<variant>.rundown.json` ({rundown, cost}) or
+ *  the records alone; `scene` the catalogue's scene (its `events`, `souls`, `length_s`); `record` its scene.json
+ *  (`startMs`, `bodies_by_seat`, `commands`). Times are seconds on the scene's clock; only the scene's window counts. */
+export function scoreRundown(rundown, scene, record) {
+  const list = Array.isArray(rundown) ? rundown : rundown?.rundown ?? [], cost = Array.isArray(rundown) ? [] : rundown?.cost ?? [];
+  const L = scene.length_s, start = (record?.startMs ?? 0) / 1000;
+  const seatOf = new Map(Object.entries(record?.bodies_by_seat ?? {}).map(([seat, id]) => [bodyKey(id), seat]));
+  // the records in the window, clipped to it, with their Souls as seats
+  const shots = list.map((r) => ({ ...r, a: Math.max(0, r.t0 - start), b: Math.min(L, r.t1 - start), seats: [...new Set(r.souls.map((id) => seatOf.get(bodyKey(id)) ?? bodyKey(id)))] }))
+    .filter((r) => r.b > r.a);
+  const staged = eventsStaged(scene, record), events = (scene.events ?? []).map((e) => ({ ...e, staged: staged[e.name] === true, to: Math.min(L, e.to) }));
+  const live = events.filter((e) => e.staged);
+  const at = (t) => shots.find((r) => r.a <= t && t < r.b) ?? null;
+  // social share: on a 0.1 s grid, of the time a social event is live, the time a shot shows a Soul of one
+  let socialLive = 0, socialShown = 0;   // tenths of a second
+  for (let k = 0; k < L * 10; k++) {
+    const t = (k + 0.5) / 10, now = live.filter((e) => e.tier === 1 && e.from <= t && t < e.to);
+    if (!now.length) continue;
+    socialLive++;
+    const r = at(t);
+    if (r && now.some((e) => e.souls.some((s) => r.seats.includes(s)))) socialShown++;
+  }
+  socialLive /= 10; socialShown /= 10;
+  // time to cover each staged event: to the first shot of 4 s or more with one of its Souls (0 when one is running)
+  const cover = live.map((e) => {
+    const r = shots.find((x) => x.b - x.a >= 4 - 1e-6 && x.b > e.from && x.a < e.to && e.souls.some((s) => x.seats.includes(s)));
+    return { name: e.name, s: r ? +Math.max(0, r.a - e.from).toFixed(2) : null };
+  });
+  const delays = cover.map((c) => c.s ?? Infinity);
+  // repeats: key, scale and side all seen in the 3 minutes before
+  const repeats = shots.filter((r, i) => shots.slice(0, i).some((q) => r.a - q.a <= 180 && q.key === r.key && q.scale === r.scale && side(q) === side(r))).length;
+  // early returns: the same set of Souls back within 120 s of leaving the screen, none of theirs beginning between
+  let early = 0; const returns = [];
+  shots.forEach((r, i) => {
+    if (!r.seats.length) return;
+    const set = [...r.seats].sort().join(',');
+    const j = shots.findLastIndex((q, k) => k < i && [...q.seats].sort().join(',') === set);
+    if (j < 0 || j === i - 1) return;
+    const left = shots[j].b;
+    if (r.a - left >= 120) return;
+    if (events.some((e) => e.from > left && e.from <= r.a && e.souls.some((s) => r.seats.includes(s)))) return;
+    early++; returns.push({ souls: set, left: +left.toFixed(1), back: +r.a.toFixed(1) });
+  });
+  const air = shots.reduce((n, r) => n + r.b - r.a, 0) || 1e-9, n = shots.length || 1e-9;
+  const scales = shots.map((r) => r.scale), moving = shots.filter((r) => r.move !== 'still');
+  const share = (f) => shots.filter(f).length / n;
+  const seatAir = Object.fromEntries(scene.souls.map((s) => [s, +(shots.filter((r) => r.seats.includes(s)).reduce((t, r) => t + r.b - r.a, 0) / L).toFixed(3)]));
+  const cuts = shots.filter((r) => r.cut && r.a > 0);
+  const close = cuts.filter((r, i) => i > 0 && r.a - cuts[i - 1].a < 6).length;
+  // the records cover the take: each closes when the next opens (A2), each with a scale and a move
+  const joins = list.slice(1).map((r, i) => r.t0 - list[i].t1);
+  return {
+    shots: shots.length, seconds: +air.toFixed(1),
+    notStaged: events.filter((e) => !e.staged).map((e) => ({ name: e.name, why: staged[e.name] })),
+    socialShare: socialLive ? socialShown / socialLive : NaN, socialLiveS: +socialLive.toFixed(1),
+    cover, coverMedian: median(delays), coverWithin15: delays.length ? delays.filter((d) => d <= 15).length / delays.length : NaN,
+    repeatIndex: repeats / n, repeats,
+    earlyReturns: early, returns,
+    scaleMix: { AW: share((r) => r.scale === 'A' || r.scale === 'W'), M: share((r) => r.scale === 'M'), C: share((r) => r.scale === 'C'), threes: threes(scales) },
+    moving: { shots: moving.length / n, air: moving.reduce((t, r) => t + r.b - r.a, 0) / air, stillThrees: threes(shots.map((r) => (r.move === 'still' ? 's' : `m${r.a}`))) },
+    cast: { shown: scene.souls.filter((s) => shots.some((r) => r.seats.includes(s))).length / scene.souls.length, air: seatAir },
+    cutsUnder6: close, over30: shots.filter((r) => r.b - r.a > 30).length,
+    cost: { mean: cost.length ? cost.reduce((a, b) => a + b, 0) / cost.length : NaN, p95: quantile(cost, 0.95), frames: cost.length },
+    rundown: { records: list.length, gaps: joins.filter((d) => d > 1e-6).length, overlaps: joins.filter((d) => d < -1e-6).length, unscaled: list.filter((r) => !r.scale).length, unmoved: list.filter((r) => !r.move).length },
+  };
+}
+
+/** The yardstick's table for one or more takes side by side (names in order). */
+export function printRundown(cards, names = Object.keys(cards)) {
+  const secs = (v) => (v === Infinity ? 'never' : Number.isFinite(v) ? `${v.toFixed(1)} s` : 'n/a');
+  const rows = [
+    ['Social share', (c) => `${pct(c.socialShare)} of ${num(c.socialLiveS, 0)} s`],
+    ['Time to cover, median', (c) => secs(c.coverMedian)],
+    ['Covered within 15 s', (c) => pct(c.coverWithin15)],
+    ['Time to cover, each', (c) => c.cover.map((x) => `${x.name} ${x.s === null ? 'never' : x.s}`).join(', ')],
+    ['Repeat index', (c) => `${pct(c.repeatIndex)} (${c.repeats})`],
+    ['Early returns', (c) => String(c.earlyReturns)],
+    ['Scale mix A+W / M / C', (c) => `${pct(c.scaleMix.AW)} / ${pct(c.scaleMix.M)} / ${pct(c.scaleMix.C)}, ${c.scaleMix.threes} three alike`],
+    ['Moving shots, by shots / air', (c) => `${pct(c.moving.shots)} / ${pct(c.moving.air)}, ${c.moving.stillThrees} three still`],
+    ['Cast shown', (c) => `${pct(c.cast.shown)}: ${Object.entries(c.cast.air).map(([s, v]) => `${s} ${pct(v)}`).join(' ')}`],
+    ['Cuts under 6 s apart; shots over 30 s', (c) => `${c.cutsUnder6}; ${c.over30}`],
+    ['Camera cost, ms', (c) => `${num(c.cost.mean, 3)} mean, ${num(c.cost.p95, 3)} p95 (${c.cost.frames} frames)`],
+    ['Shots; rundown gaps, overlaps', (c) => `${c.shots}; ${c.rundown.gaps}, ${c.rundown.overlaps} (${c.rundown.records} records, ${c.rundown.unscaled} unscaled)`],
+    ['Events not staged', (c) => c.notStaged.map((e) => `${e.name} (${e.why})`).join(', ') || 'none'],
+  ].map(([name, show]) => [name, ...names.map((v) => (cards[v] ? show(cards[v]) : '-'))]);
+  const widths = [0, ...names].map((_, c) => Math.max(c ? names[c - 1].length : 0, ...rows.map((r) => r[c].length)) + 2);
+  return [['', ...names], ...rows].map((r) => r.map((x, c) => pad(x, widths[c])).join('').trimEnd()).join('\n');
+}
+
+/** Every `<variant>.rundown.json` under `paths` with the scene.json beside it, scored. → [{dir, scene, variant, card}] */
+export function scoreRundownFiles(paths, cat = loadCatalogue()) {
+  const out = [];
+  const walk = (p) => {
+    if (statSync(p).isDirectory()) { for (const f of readdirSync(p).sort()) walk(join(p, f)); return; }
+    if (!p.endsWith('.rundown.json')) return;
+    let record = null; try { record = JSON.parse(readFileSync(join(dirname(p), 'scene.json'), 'utf8')); } catch { /* none */ }
+    const scene = cat.scenes.find((s) => s.id === (record?.id ?? basename(dirname(p))));
+    if (scene) out.push({ dir: dirname(p), scene: scene.id, variant: basename(p).replace(/\.rundown\.json$/, ''), card: scoreRundown(JSON.parse(readFileSync(p, 'utf8')), scene, record) });
+  };
+  for (const p of paths) walk(resolve(p));
+  return out;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const paths = process.argv.slice(2);
   if (!paths.length) { console.error('usage: node tools/camera-reel/score.mjs <log.json | directory> ...'); process.exit(2); }
-  const cat = loadCatalogue(), entries = scoreFiles(paths, cat);
-  if (!entries.length) { console.error(`no ${LOG_FORMAT} logs found`); process.exit(1); }
-  console.log(report(entries, cat));
+  const cat = loadCatalogue(), entries = scoreFiles(paths, cat), rundowns = scoreRundownFiles(paths, cat);
+  if (!entries.length && !rundowns.length) { console.error(`no ${LOG_FORMAT} logs or Broadcast rundowns found`); process.exit(1); }
+  if (entries.length) console.log(report(entries, cat));
+  // #6505: a Broadcast take's rundown, the yardstick's table per scene
+  for (const [id, takes] of Map.groupBy(rundowns, (r) => r.scene)) console.log(`\n== ${id}: the yardstick (rundown)\n${printRundown(Object.fromEntries(takes.map((t) => [t.variant, t.card])))}`);
 }
