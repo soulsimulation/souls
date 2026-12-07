@@ -9,7 +9,7 @@ const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: str
 Object.assign(globalThis, { localStorage: storage, sessionStorage: storage,
   location: { origin: 'https://soul.example', pathname: '/w/hamlet/', search: '', hash: '', href: 'https://soul.example/w/hamlet/' } });
 const { GodButton } = await import('./GodButton.tsx');
-const { godHint, hintAfter, hintedOwner, godPanelNow } = await import('./god-early.ts');
+const { godHint, hintAfter, hintedOwner, godPanelNow, keepGodHintFor, keepMakersHint } = await import('./god-early.ts');
 const { publishSession } = await import('../auth-session.ts');
 
 const session = (s: { ready: boolean; authed: boolean; scope?: string | null; label?: string | null }) =>
@@ -49,4 +49,37 @@ test('God opened before the arrival card is gone mounts the panel at once, on a 
   assert.equal(godPanelNow({ newWorld: true, entityWorld: true, afterCard: false, open: false }), false, 'unopened, it still waits for the card');
   assert.equal(godPanelNow({ newWorld: true, entityWorld: true, afterCard: true, open: false }), true);
   assert.equal(godPanelNow({ newWorld: false, entityWorld: false, afterCard: false, open: true }), false, 'an old world has no God panel');
+});
+
+// #6461: the browser that makes a world keeps the answer then, so the new world's first page draws God at once.
+test('a world\'s maker has the God button from the first paint: the kept hint draws while signing in, for that account only', () => {
+  store.clear();
+  keepGodHintFor('hamlet', 'acct_god');
+  assert.equal(store.get('sim.godHint:hamlet'), 'acct_god');
+  session({ ready: false, authed: false });
+  assert.match(draw(), /data-god-open="owner"/, 'drawn while the sign-in loads');
+  session({ ready: true, authed: true, scope: 'acct_god' });
+  assert.match(draw(), /data-god-open="owner"/, 'drawn for the maker\'s account');
+  session({ ready: true, authed: true, scope: 'acct_visitor' });
+  assert.equal(draw(), '', 'another account: nothing');
+  store.clear();
+});
+
+test('a successful create keeps the hint under the new world\'s key, as the world\'s page will name its maker', async () => {
+  store.clear();
+  const asked: string[] = [];
+  globalThis.fetch = (async (u: string, init?: RequestInit) => { asked.push(`${u} ${(init?.headers as Record<string, string>).authorization}`);
+    return new Response(JSON.stringify({ accountId: 'acct_maker', issuer: 'i', subject: 's' }), { status: 200 }); }) as typeof fetch;
+  await keepMakersHint('/w/willow-hollow/?new=1', { mode: 'clerk', headers: { authorization: 'Bearer tok' } });
+  assert.equal(store.get('sim.godHint:willow-hollow'), 'acct_maker', 'a provider sign-in: the account the world\'s sign-in check answers');
+  assert.deepEqual(asked, ['/w/willow-hollow/v1/account/session Bearer tok']);
+  await keepMakersHint('/w/dev-world/?dev=1&new=1', { mode: 'dev', creator: 'kim', headers: { authorization: 'Bearer dev:kim' } });
+  assert.equal(store.get('sim.godHint:dev-world'), 'dev:kim', 'a local sign-in: the name the world page signs in under');
+  globalThis.fetch = (async () => new Response('{}', { status: 401 })) as typeof fetch;
+  await keepMakersHint('/w/no-account/?new=1', { mode: 'clerk', headers: { authorization: 'Bearer tok' } });
+  await keepMakersHint('/w/signed-out/?new=1', { mode: 'clerk', headers: {} });
+  await keepMakersHint('/w/no-name/?dev=1&new=1', { mode: 'dev', headers: {} });
+  await keepMakersHint('https://elsewhere.example/w/away/', { mode: 'dev', creator: 'kim', headers: {} });
+  assert.deepEqual([...store.keys()].sort(), ['sim.godHint:dev-world', 'sim.godHint:willow-hollow'], 'an account not known, or another origin: nothing written');
+  store.clear();
 });
