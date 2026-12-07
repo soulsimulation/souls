@@ -66,6 +66,11 @@ pub struct Ways {
     pub ladders: Vec<Ladder>,
 }
 
+/// The structural kind a declared floor is a node of (the import's `FLOOR`, `sim::ground::scene::FLOOR`): a kind whose
+/// entry declares ways admits it as a child, a boot kind by the import and a creator's by its definition
+/// ([`super::defined::read`]).
+pub const FLOOR: &str = "eden:floor";
+
 /// A standing body's height, mm (`sim::ground::BODY_HIGH`): a standing place's floor is at least this far above the
 /// ground or the thing's floor under it, so nobody walks under a floor they cannot fit beneath.
 pub const STANDING_HEIGHT_MM: i64 = 1_800;

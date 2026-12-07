@@ -248,11 +248,17 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     }
     // Its rules as the loader gives a boot kind's (`Kinds::admits`): T3's kinds-file reader does not read the loader's
     // slot rows, so a record with slots read through it was refused.
-    let kind = loaded
+    let mut kind = loaded
         .admits()
         .into_values()
         .next()
         .ok_or(("kind.invalid", "no kind".to_owned()))?;
+    // A record that declares ways (`geometry.floors`, `stairs`, `ladders`: a god's model's measured tops) admits the
+    // floors a thing of it is given for them (`worldd::buildsafe::with_buildings`), as the import lets a boot kind
+    // with ways hold them: by what its record says, never by its name.
+    if super::ways::Ways::read(&entry).is_ok_and(|w| !w.is_empty()) {
+        kind.children.insert(super::ways::FLOOR.to_owned());
+    }
     Ok(Defined {
         full: full_name(name, &bytes),
         bytes,

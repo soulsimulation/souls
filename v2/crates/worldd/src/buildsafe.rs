@@ -328,23 +328,53 @@ pub fn rest_as_kinds(
 /// building's place, saying so. A plan the mapping cannot read refuses the edit
 /// (`edit.building-plan`), never placing a shell. Gives the batch names of the parts it placed, which
 /// [`stand_as_kinds`] leaves as the plan has them (a structural window is no furniture window's box).
+///
+/// A creator's own kind (#6859) is read as a boot kind is: its record and its rules from its definition in `tree`
+/// (`souls:kind` at the root) or in this batch, so a god's model defined with its measured tops (`geometry.floors`)
+/// gets its floors as a boot kind with ways does.
 pub fn with_buildings(
     edit: &mut replica::edit::Edit,
     entries: &Json,
     kinds: &BTreeMap<String, Kind>,
+    tree: &replica::tree::Tree,
 ) -> Result<BTreeSet<u64>, replica::edit::Refused> {
     use import_eden::placed::{Parts, ops};
     use replica::edit::{Op, Ref};
+    use replica::kinds::defined;
     use sim::ground::scene::{FLOOR, ROOM, WINDOW};
     const DOOR: &str = "eden:door";
     let pinned = |p: &str| kinds.keys().find(|k| plain(k) == p).map(String::as_str);
     let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
         return Ok(BTreeSet::new());
     };
-    let admits = |parent: &str, child: &str, category: Option<&str>| {
-        kinds.get(parent).is_some_and(|k| {
-            k.children.contains(child) || category.is_some_and(|c| k.children.contains(c))
+    // The creator's kinds this batch defines, by full name, before any of its places is read.
+    let batch: BTreeMap<String, Arc<defined::Defined>> = edit
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Place { kind, fields, .. } if defined::is_definition(kind.as_str()) => {
+                let full = defined::named(fields)?;
+                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
+                    return None;
+                };
+                Some((full.to_owned(), defined::stored(full, b)?))
+            }
+            _ => None,
         })
+        .collect();
+    let creators = |k: &str| {
+        batch
+            .get(k)
+            .cloned()
+            .or_else(|| defined::defined_named(tree, k))
+    };
+    let admits = |parent: &str, child: &str, category: Option<&str>| {
+        let takes = |k: &Kind| {
+            k.children.contains(child) || category.is_some_and(|c| k.children.contains(c))
+        };
+        kinds
+            .get(parent)
+            .map_or_else(|| creators(parent).is_some_and(|d| takes(&d.kind)), takes)
     };
     // A helper's edit under a build claim keeps its places as they are: an outside doorway's far end, the open ground,
     // is judged at the world's origin, outside every claim, so its building would be refused whole.
@@ -391,7 +421,9 @@ pub fn with_buildings(
         else {
             continue;
         };
-        let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
+        let boot = entries.get(import_eden::entry_name(kind.as_str(), fields));
+        let own = boot.is_none().then(|| creators(kind.as_str())).flatten();
+        let Some(entry) = boot.or(own.as_ref().map(|d| &d.entry)) else {
             continue;
         };
         // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
@@ -749,14 +781,38 @@ pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
 /// How many ids `edit`'s places of building kinds may mint with their parts beyond its own operations' ([`ids_most`]),
 /// as [`with_buildings`] would add them, and its places of parts the joints [`crate::edit_joins`] adds. Under a build
 /// claim no building brings parts, but a part placed into a bay's slot is still joined: the count is the same, at most
-/// a few ids more than are minted.
-pub fn parts_ids(edit: &replica::edit::Edit, most: &BTreeMap<String, u64>) -> u64 {
+/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the floors and ways its definition
+/// declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
+pub fn parts_ids(
+    edit: &replica::edit::Edit,
+    most: &BTreeMap<String, u64>,
+    tree: &replica::tree::Tree,
+) -> u64 {
+    use replica::kinds::defined;
+    let own = |kind: &str| {
+        edit.ops
+            .iter()
+            .find_map(|op| match op {
+                replica::edit::Op::Place {
+                    kind: k, fields, ..
+                } if defined::is_definition(k.as_str()) && defined::named(fields) == Some(kind) => {
+                    match fields.get(&defined::ENTRY) {
+                        Some(replica::encode::Value::Bytes(b)) => defined::stored(kind, b),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .or_else(|| defined::defined_named(tree, kind))
+            .and_then(|d| import_eden::placed::way_ids_most(&d.entry))
+    };
     edit.ops
         .iter()
         .filter_map(|op| match op {
             replica::edit::Op::Place { kind, fields, .. } => most
                 .get(import_eden::entry_name(kind.as_str(), fields))
-                .copied(),
+                .copied()
+                .or_else(|| own(kind.as_str())),
             _ => None,
         })
         .fold(0, u64::saturating_add)
