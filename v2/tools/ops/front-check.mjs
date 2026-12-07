@@ -13,7 +13,7 @@
 //   domains  the primary and each older domain send GET/HEAD (301) and POST (308) to the public name, path and query kept
 //   sign-in  the primary's /sign-in bridge answers (200, no-store, its own CSP) for a return to /w/<v2>/ and to the home
 //            page's own sign-in link, refuses a return elsewhere, and the return page opens on the public name
-//   headers  pages refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
+//   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
 //   list     / (the home), /v1/worlds, /v1/auth/config and /v1/account/session are today's
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
@@ -117,13 +117,13 @@ export async function frontCheck({ public: pub = 'https://soul.game', primary = 
       if (r.status === 200) bad('sign-in', 'the bridge accepted a return to another site');
     },
     headers: async () => {
-      for (const path of ['/', `/w/${v2}/`, `/w/${today}/`]) {
+      for (const path of ['/', '/pair', ...[v2, today].filter(Boolean).map((slug) => `/w/${slug}/`)]) {
         const r = await done(await page(path)), xfo = r.headers.get('x-frame-options') ?? '', csp = r.headers.get('content-security-policy') ?? '';
         seen.push(`headers: ${path} x-frame-options ${xfo || 'none'}; csp ${csp || 'none'}`);
         if (!/^(deny|sameorigin)$/i.test(xfo) && !/frame-ancestors\s+('none'|'self')/.test(csp)) bad('headers', `${path} may be framed by another site`);
         if (/(default|connect|img)-src/.test(csp) && !csp.includes(COUNTER)) bad('headers', `${path}: its CSP blocks the visitor counter (${COUNTER})`);
       }
-      for (const path of ['/__sim/healthz', '/v1/worlds', `/w/${today}/v1/config`, `/w/${v2}/v1/config`]) {
+      for (const path of ['/__sim/healthz', '/v1/worlds', ...[today, v2].filter(Boolean).map((slug) => `/w/${slug}/v1/config`)]) {
         const r = await done(await get(pub + path)), tag = r.headers.get('x-robots-tag') ?? '';
         seen.push(`headers: ${path} -> ${r.status} x-robots-tag ${tag || 'none'}`);
         if (!/noindex/.test(tag)) bad('headers', `${path} may be indexed (no X-Robots-Tag noindex)`);
