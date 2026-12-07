@@ -1,0 +1,422 @@
+#!/usr/bin/env node
+// The first-day walk tries to break the start, part one (#6412): the same line twice, stopped half-way, refused, a
+// second Soul, an older home. The walk (first-day.mjs) runs the path once, cleanly; this battery runs the served
+// client against a real local world and page and does what a confused person and their agent do. The agent is a
+// script that follows the served start page (stand-in.mjs), in a home folder of its own for each row; the person is
+// the walk's page driver (page.mjs), who approves or declines the card. Each row is one named check, judged by the
+// page's state and the home's files; what the client said is kept as the text the owner would have seen. A failing
+// row is a finding with a drafted issue text (report.mjs). This battery fixes nothing.
+//
+//   node tools/first-day/break.mjs [--repo <checkout>] [--served <folder>] [--node18 <path to a Node 18>] [--only I1,S3]
+//     [--old-card-min <minutes, default 10.2; 0 leaves that row not-run>] [--no-second-world] [--headed] [--out <dir>]
+//
+// The client under test is the one the local world serves: the pinned release (`v2/client/pin.mjs served`, which
+// honours SOUL_RELEASE_FROM), or with --served a served set built from a checkout of soul
+// (`node tools/release.mjs build` there writes `dist/client`). The report names it by version and hash, as the world
+// answers them. Local stack, fake minds, never a live site. Everything goes to .local/first-day/break-<UTC stamp>/
+// (break.md, break.json); each row's home folder is removed, and the worlds go with the stacks.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import { homedir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { isMain } from '../lib/is-main.mjs';
+import { REPO_ROOT } from '../lib/paths.mjs';
+import { stepPassed, findingsOf } from './report.mjs';
+import { standIn } from './stand-in.mjs';
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const ck = (check, ok, detail) => ({ check, ok: !!ok, detail: String(detail ?? ''), severity: 'major' });
+
+/** "One plain sentence": words a person can read (no stack trace, no raw JSON, no more than two sentences and 320
+ *  characters), and `does` (a pattern) names the one thing to do. → {ok, detail} */
+export function plain(text, does) {
+  const t = String(text ?? '').trim(), n = t.split(/(?<=[.!?])\s+(?=[A-Z`"'(])/).filter(Boolean).length;
+  const trace = /\n\s+at\s|\bat (?:file|node):|^\s*[{[]|SyntaxError|TypeError|ReferenceError/m.test(t);
+  const ok = t.length > 0 && t.length <= 320 && n <= 2 && !trace && does.test(t);
+  return { ok, detail: !t ? 'it said nothing' : `${n} sentence(s), ${t.length} characters${trace ? ', a stack trace or raw data' : ''}${does.test(t) ? '' : ', names nothing to do'}` };
+}
+
+/** Every file under `dir` with its hash: {relative path: sha256}. */
+export function snapshot(dir) {
+  const out = {};
+  const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) walk(f); else if (e.isFile()) out[relative(dir, f)] = createHash('sha256').update(readFileSync(f)).digest('hex'); } };
+  if (existsSync(dir)) walk(dir);
+  return out;
+}
+const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => a[f] !== b[f]);
+/** One byte of a file changed (its last), so its hash is another and it still runs. */
+export function changeByte(file) { const b = readFileSync(file); b[b.length - 1] = b[b.length - 1] === 0x20 ? 0x0a : 0x20; writeFileSync(file, b); }
+/** Whether any file under `dir` holds `text`. */
+const holds = (dir, text) => { if (!existsSync(dir)) return false; const walk = (d) => readdirSync(d, { withFileTypes: true }).some((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.isFile() && statSync(join(d, e.name)).size < 4_000_000 && readFileSync(join(d, e.name)).includes(text))); return walk(dir); };
+
+// The person, for a row: approves the card of this request once it is on the page; or leaves it.
+const approves = (b, name, person = b.person) => async (asked) => { const c = await person.waitCard({ name, code: asked?.code }, 25); if (c) await person.approve(c); return c ? 'clicked' : 'no-card'; };
+const one = (souls) => souls.length === 1;
+const connected = (souls) => souls.length > 0 && souls.every((s) => s.connected);
+const soulsWords = (souls) => (souls.length ? souls.map((s) => `${s.id} ${s.connected ? 'connected' : `not connected (${s.status ?? 'no card'})`}`).join('; ') : 'none on the page');
+/** A first Soul, made cleanly: the row's ground. → {r, souls, ok, why} */
+async function made(b, a, name, cwd, person = b.person) {
+  const r = await a.give({ name, cwd, onAsked: approves(b, name, person) });
+  const souls = await person.souls(name, { want: 1 });
+  return { r, souls, ok: one(souls), why: `the row's first Soul did not arrive (${soulsWords(souls)}); the agent was told: ${r.text.slice(0, 300)}` };
+}
+const ground = (m) => ({ checks: [ck('first-soul', false, m.why)], saw: m.r.text });
+
+/** The line again, with a Soul of that name here already. */
+const again = (chat, elsewhere) => async (b) => {
+  const name = b.name(), a = b.agent(), cwd = a.folder('chat');
+  const m = await made(b, a, name, cwd);
+  if (!m.ok) return ground(m);
+  let card = null;
+  // the person asked for nothing new: a second card is left unanswered, and the agent stops there
+  const r = await a.give({ name, cwd: elsewhere ? a.folder('elsewhere') : cwd, chat, onAsked: async (asked) => { card = await b.person.waitCard({ name, code: asked?.code }, 8); return 'leave'; } });
+  card ??= await b.person.card({ name });
+  const souls = await b.person.souls(name, { want: 2, sec: 10 });
+  return { saw: r.text, checks: [
+    ck('one-soul', one(souls), `${souls.length} Soul(s) named ${name} on the page`),
+    ck('no-second-card', !card && !r.asked, card ? `a second card came on the page (code ${card.code})` : r.asked ? `the client asked again (code ${r.asked.code})` : 'none'),
+    ck('names-the-soul', r.text.includes(name), r.text.includes(name) ? `it names ${name}` : `the answer does not name ${name}`),
+    ck('exit-0', r.exit === 0 && !r.stopped, r.stopped ? 'the agent was left waiting on a second request' : `exit ${r.exit}`),
+    ck('no-second-fetch', r.fetches === 0, `${r.fetches} fetch(es) of the client`)] };
+};
+
+/** Stopped at `stop`, then the line again. */
+const stopped = (stop) => async (b) => {
+  const name = b.name(), hold = stop === 'click' ? await b.hold() : null, a = b.agent(hold ? { world: hold.world } : {}), cwd = a.folder('chat');
+  try {
+    const r1 = await a.give({ name, cwd, stop, hold, onAsked: approves(b, name) });
+    const r2 = await a.give({ name, cwd, chat: 'new', onAsked: approves(b, name) });
+    const souls = await b.person.souls(name, { want: 1 });
+    await pause(b.settleMs ?? 0);
+    const after = await b.person.souls(name, { want: 2, sec: 6 });
+    return { saw: r2.text, checks: [
+      ck('stopped-there', r1.stopped === stop, r1.stopped ? `stopped after the ${r1.stopped}` : `the agent was not stopped there: exit ${r1.exit}, "${r1.text.slice(0, 200)}"`),
+      ck('one-soul', one(after), `${after.length} Soul(s) named ${name} on the page`),
+      ck('connected', connected(souls.length ? after : souls), soulsWords(after)),
+      ck('line-again-exit-0', r2.exit === 0, `exit ${r2.exit}`)] };
+  } finally { await hold?.close(); }
+};
+
+export const ROWS = [
+  { id: 'I1', quality: 'Idempotent', title: 'The line again in the same chat', expect: 'Still one Soul; no second card; the answer names the Soul that exists; exit 0; no second fetch.', run: again('same', false) },
+  { id: 'I2', quality: 'Idempotent', title: 'The line again in a new chat in the same folder', expect: 'Still one Soul; no second card; the answer names the Soul that exists; exit 0; no second fetch.', run: again('new', false) },
+  { id: 'I3', quality: 'Idempotent', title: 'The line again in a new chat in another folder', expect: 'Still one Soul; no second card; the answer names the Soul that exists; exit 0; no second fetch.', run: again('new', true) },
+  { id: 'S1', quality: 'Idiot-proof: stopped', title: 'Stopped after the fetch, then the line again', expect: 'One Soul, connected.', run: stopped('fetch') },
+  { id: 'S2', quality: 'Idiot-proof: stopped', title: 'Stopped after the request and before the click, then the line again', expect: 'One Soul, connected.', run: stopped('request') },
+  { id: 'S3', quality: 'Idiot-proof: stopped', title: 'Stopped after the click and before the client starts, then the line again', expect: 'One Soul, connected.', run: stopped('click') },
+  { id: 'R1', quality: 'Idiot-proof: refused', title: 'Declined, then the line again', expect: 'One plain sentence naming the one thing to do; nothing left running; the line again asks anew.',
+    run: async (b) => {
+      const name = b.name(), a = b.agent(), cwd = a.folder('chat');
+      const r1 = await a.give({ name, cwd, again: 0, onAsked: async (asked) => { const c = await b.person.waitCard({ name, code: asked?.code }, 25); if (c) await b.person.decline(c); } });
+      const p = plain(r1.text, /declin|ask again|pair|tell/i), running = await b.running(a.home), none = await b.person.souls(name, { want: 1, sec: 5 });
+      let card = null;
+      const r2 = await a.give({ name, cwd, chat: 'same', onAsked: async (asked) => { card = await b.person.waitCard({ name, code: asked?.code }, 15); return 'leave'; } });
+      return { saw: r1.text, checks: [
+        ck('declined', r1.exit === 1 && none.length === 0, `exit ${r1.exit}, ${none.length} Soul(s) named ${name} on the page`),
+        ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`),
+        ck('line-again-asks-anew', !!card && !!r2.asked && r2.asked.code !== r1.asked?.code, card ? `a new card, code ${card.code}` : `no new card on the page; the agent was told: ${r2.text.slice(0, 200)}`)] };
+    } },
+  { id: 'R2', quality: 'Idiot-proof: refused', title: 'A card older than ten minutes, clicked', expect: 'One plain sentence naming the one thing to do, nothing left running (or the Soul arrives, once).',
+    // the request is made as the battery starts, and its card is clicked last, once it is old enough
+    begin: async (b) => {
+      if (!b.oldCardMs) return null;
+      const name = b.name(), a = b.agent(), cwd = a.folder('chat');
+      const r = await a.give({ name, cwd, stop: 'request' }), at = b.now();
+      // the person does not answer it: the card is put aside, so the page can show the next ones
+      if (r.asked) { await b.person.waitCard({ name, code: r.asked.code }, 20); await b.person.aside?.(); }
+      return { name, a, cwd, r, at };
+    },
+    run: async (b, begun) => {
+      if (!begun) return { notRun: 'no wait was given for it (--old-card-min 0)' };
+      const { name, a, cwd, r } = begun;
+      if (!r.asked) return { saw: r.text, checks: [ck('asked', false, `the client asked for nothing: ${r.text.slice(0, 300)}`)] };
+      await b.until(begun.at + b.oldCardMs);
+      // the person comes back to the world's page in a new tab, where a card put aside shows again
+      await b.person.reopen?.();
+      const card = await b.person.waitCard({ name, code: r.asked.code }, 15);
+      if (card) await b.person.approve(card);
+      const s = await a.client('start', { cwd }), souls = await b.person.souls(name, { want: 1, sec: 10 });
+      if (souls.length) return { saw: s.text, checks: [ck('one-soul', one(souls) && connected(souls), `the old card still made a Soul: ${soulsWords(souls)}`)] };
+      const p = plain(s.text, /pair|again|new code/i), running = await b.running(a.home);
+      return { saw: s.text, checks: [ck('plain-sentence', p.ok, `${card ? 'the old card was still on the page and was clicked' : 'the old card had left the page'}: ${p.detail}`), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
+    } },
+  { id: 'R3', quality: 'Idiot-proof: refused', title: 'Run with Node 18', expect: 'One plain sentence naming the one thing to do (a newer Node); no card; nothing left running.',
+    run: async (b) => {
+      if (!b.node18) return { notRun: 'no Node 18 on this machine was named (--node18 <path>)' };
+      const name = b.name(), a = b.agent({ node: b.node18 }), cwd = a.folder('chat');
+      const r = await a.give({ name, cwd, again: 0, onAsked: async () => 'leave' });
+      const p = plain(r.text, /node/i), running = await b.running(a.home), card = await b.person.card({ name });
+      return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? 'a card came on the page' : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
+    } },
+  { id: 'R4', quality: 'Idiot-proof: refused', title: 'A fetched client with one byte changed', expect: 'One plain sentence naming the one thing to do (fetch it again); no card; nothing left running.',
+    run: async (b) => {
+      const name = b.name(), a = b.agent(), cwd = a.folder('chat');
+      const r = await a.give({ name, cwd, again: 0, afterFetch: changeByte, onAsked: async () => 'leave' });
+      const p = plain(r.text, /fetch|download|curl/i), running = await b.running(a.home), card = await b.person.card({ name });
+      return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? `the changed client was let ask (a card, code ${card.code})` : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
+    } },
+  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; no click (this computer has a login); `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
+    run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 0 }) },
+  { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
+    run: (b) => (b.second ? another(b, { name: b.name(), person: b.second.person, world: b.second.world, clicksAllowed: 1 }) : { notRun: 'no second world was started (--no-second-world)' }) },
+  { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/souls.',
+    run: async (b) => {
+      const oldName = b.name(), name = b.name(), a = b.agent(), folder = a.folder('projects/garden');
+      // the older layout: the pinned release's page, its client fetched into the Soul's own folder under its first name
+      await b.serve('pinned');
+      const old = b.agent({ home: a.home, page: (t) => t.replaceAll('~/souls/soul.mjs', './eden.mjs').replaceAll('<world>/soul.mjs', '<world>/eden.mjs') });
+      const m = await made(b, old, oldName, folder);
+      await b.serve('test');
+      if (!m.ok || !existsSync(join(folder, '.souls'))) return ground({ ...m, why: m.ok ? `the older client made no .souls in its folder (${readdirSync(folder).join(', ')})` : m.why });
+      const oldly = (rest) => old.client(rest, { cwd: folder, file: './eden.mjs' });
+      // the old home's own client writes its state while it runs, so it is stopped while the new line is given:
+      // whatever changes in the old home then is the new line's doing
+      const look1 = await oldly('look'), quit = await oldly('quit');
+      await pause(b.settleMs ?? 2000);
+      const before = snapshot(folder);
+      const r = await a.give({ name, cwd: a.folder('projects'), chat: 'new', onAsked: approves(b, name) });
+      const souls = await b.person.souls(name, { want: 1 });
+      const changed = differing(before, snapshot(folder));
+      const start = await oldly('start'), look2 = await oldly('look'), still = await b.person.souls(oldName, { want: 1, sec: 5 });
+      const inHome = holds(join(a.home, 'souls', '.souls'), name), inOld = holds(join(folder, '.souls'), name);
+      return { saw: r.text, checks: [
+        ck('old-commands-work', [look1, quit, start, look2].every((x) => x.code === 0) && one(still) && connected(still), `look, quit, start, look: exit ${[look1, quit, start, look2].map((x) => x.code).join(', ')}; ${oldName}: ${soulsWords(still)}`),
+        ck('old-home-unchanged', changed.length === 0, changed.length ? `changed by the new line: ${changed.slice(0, 6).join(', ')}` : `${Object.keys(before).length} files, byte-identical`),
+        ck('new-soul-in-home', one(souls) && inHome && !inOld, `${name}: ${soulsWords(souls)}; ${inHome ? 'kept in ~/souls/.souls' : 'not in ~/souls/.souls'}${inOld ? ', and written into the old home' : ''}`)] };
+    } },
+];
+
+async function another(b, { name, person, world, clicksAllowed }) {
+  const first = b.name(), a = b.agent(), cwd = a.folder('chat');
+  const m = await made(b, a, first, cwd);
+  if (!m.ok) return ground(m);
+  const clicks = person.clicks();
+  const r = await a.give({ name, world, another: true, chat: 'new', cwd: a.folder('elsewhere'), onAsked: approves(b, name, person) });
+  const mine = await person.souls(name, { want: 1 }), kept = await b.person.souls(first, { want: 1, sec: 5 });
+  const cast = await a.client('cast', { cwd }), words = `Which of us is this ${b.now()}`;
+  const bare = await a.client(`say "${words}"`, { cwd });
+  await pause(b.settleMs ?? 3000);
+  const acted = (await b.person.said(words)) || (await person.said(words));
+  return { saw: r.text, checks: [
+    ck('one-command', r.commands === 1, `${r.commands} client command(s): ${r.steps.map((s) => s.command.split(' ').slice(2, 3)).join(', ')}`),
+    ck('no-fetch', r.fetches === 0, `${r.fetches} fetch(es) of the client`),
+    ck('clicks', person.clicks() - clicks <= clicksAllowed, `${person.clicks() - clicks} click(s) on the page, at most ${clicksAllowed}`),
+    ck('both-souls', one(mine) && connected(mine) && one(kept), `${name}: ${soulsWords(mine)}; ${first}: ${soulsWords(kept)}`),
+    ck('cast-lists-all', cast.code === 0 && cast.out.includes(first) && cast.out.includes(name), `cast (exit ${cast.code}) ${[first, name].filter((n) => !cast.out.includes(n)).map((n) => `does not list ${n}`).join(', ') || 'lists both'}`),
+    ck('no-soul-refused', bare.code !== 0 && /--soul/.test(`${bare.text}${bare.out}${bare.err}`) && !acted, acted ? 'a Soul said the words: the command acted for one of them' : `exit ${bare.code}: ${bare.text.slice(0, 160)}`)] };
+}
+
+/** Runs the rows on a bench. A row that throws is a failed row, never a stopped battery. → rows, each
+ *  {id, quality, title, expect, status: pass | fail | not-run, checks, saw, why, seconds} */
+export async function runRows(bench, { only = null, log = () => {} } = {}) {
+  const rows = ROWS.filter((r) => !only || only.includes(r.id)), begun = new Map(), out = [];
+  for (const row of rows) if (row.begin) begun.set(row.id, await row.begin(bench).catch((e) => ({ threw: e })));
+  // a row begun early (its wait runs beside the others) ends last
+  for (const row of [...rows.filter((r) => !r.begin), ...rows.filter((r) => r.begin)]) {
+    const t0 = Date.now(), base = { id: row.id, quality: row.quality, title: row.title, expect: row.expect, judged: false };
+    let res;
+    try { const b = begun.get(row.id); if (b?.threw) throw b.threw; res = await row.run(bench, b); } catch (e) { res = { saw: '', checks: [ck('ran', false, `the row stopped: ${String(e?.stack ?? e).split('\n').slice(0, 3).join(' ')}`)] }; }
+    const r = res.notRun ? { ...base, status: 'not-run', why: res.notRun, checks: [], saw: '' } : { ...base, checks: res.checks, saw: res.saw ?? '', seen: `The owner would have seen: "${(res.saw ?? '').slice(0, 500)}".` };
+    r.status ??= stepPassed(r) ? 'pass' : 'fail';
+    r.seconds = Math.round((Date.now() - t0) / 100) / 10;
+    log(`${r.id} ${r.status}${r.status === 'fail' ? `: ${r.checks.filter((c) => !c.ok).map((c) => `${c.check} (${c.detail})`).join('; ')}` : r.why ? `: ${r.why}` : ''}`);
+    out.push(r);
+    await bench.rowDone?.();
+  }
+  return ROWS.filter((r) => out.some((o) => o.id === r.id)).map((r) => out.find((o) => o.id === r.id));
+}
+
+/** The findings of the failed rows, each drafted as issue text (report.mjs's writer). */
+export const findings = (rows) => findingsOf(rows.filter((r) => r.status === 'fail'), { repro: (r) => `Run row ${r.id} of the break battery on a local stack: node tools/first-day/break.mjs --only ${r.id}` });
+
+const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+/** break.md: one line per row, then the findings. */
+export function markdown(rep) {
+  const n = (s) => rep.rows.filter((r) => r.status === s).length, L = [];
+  L.push('# The start, broken on purpose (part one)', '', `Run ${rep.stamp}, ${rep.seconds ?? '?'} s. Client under test: ${rep.client?.version ?? 'unknown'} (${rep.client?.sha256 ?? 'no hash'}), ${rep.client?.from ?? ''}. Build: ${rep.build ?? 'unknown'}.`,
+    `${n('pass')} pass, ${n('fail')} fail, ${n('not-run')} not run.`, '');
+  if (rep.aborted) L.push(`**Stopped:** ${rep.aborted}`, '');
+  L.push('| Row | Quality | Do | Result | Failed checks | What the owner would have seen |', '|---|---|---|---|---|---|');
+  for (const r of rep.rows) L.push(`| ${r.id} | ${r.quality} | ${cell(r.title)} | ${r.status === 'not-run' ? `not-run: ${cell(r.why)}` : r.status.toUpperCase()} | ${cell(r.checks.filter((c) => !c.ok).map((c) => `${c.check}: ${c.detail}`).join('; ') || (r.status === 'pass' ? 'none' : ''))} | ${cell(r.saw.slice(0, 400))} |`);
+  if (rep.left) L.push('', `Left behind: ${rep.left.souls ? 'a new `souls` folder in the tester\'s home' : 'no new `souls` folder in the tester\'s home'}; ${rep.left.processes} client process(es) of the run alive.`);
+  L.push('', '## Findings', '');
+  if (!rep.findings.length) L.push('None.');
+  rep.findings.forEach((f, i) => L.push(`### ${i + 1}. [${f.severity}] ${f.title}`, '', `- **Row:** ${f.step}`, `- **Expected:** ${f.expected}`, `- **Seen:** ${f.seen}`, `- **Repro:** ${f.repro}`, ''));
+  return L.join('\n');
+}
+
+/** A door in front of a world that can keep the pairing poll's answer back (the click has happened, the client has not
+ *  heard): `arm()` parks every poll from then on, `held()` resolves once one is parked, `release()` drops them.
+ *  Everything else passes, the client's WebSocket too. → {world, arm, held, release, close} */
+export async function holdDoor(world, { match = /\/v1\/pair\/poll$/ } = {}) {
+  const up = new URL(world), parked = new Set(), sockets = new Set();
+  let armed = false, seen = null, tell = null;
+  const server = http.createServer((req, res) => {
+    if (armed && match.test(new URL(req.url, up).pathname)) { req.resume(); parked.add(res); tell?.(); return; }
+    const out = http.request({ host: up.hostname, port: up.port, method: req.method, path: req.url, headers: { ...req.headers, host: up.host } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    out.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    req.pipe(out);
+  });
+  server.on('upgrade', (req, socket, head) => {
+    const to = net.connect(Number(up.port), up.hostname, () => {
+      to.write(`${req.method} ${req.url} HTTP/1.1\r\n${req.rawHeaders.map((h, i) => (i % 2 ? `${h}\r\n` : `${h}: `)).join('')}\r\n`); to.write(head);
+      socket.pipe(to); to.pipe(socket);
+    });
+    for (const s of [to, socket]) s.on('error', () => { to.destroy(); socket.destroy(); });
+  });
+  server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  return { world: `http://127.0.0.1:${server.address().port}${up.pathname.replace(/\/$/, '')}`,
+    arm: () => { armed = true; seen = new Promise((ok) => { tell = ok; }); },
+    held: () => seen ?? Promise.resolve(),
+    release: () => { armed = false; for (const r of parked) r.destroy(); parked.clear(); },
+    close: async () => { for (const s of sockets) s.destroy(); await new Promise((ok) => server.close(ok)); } };
+}
+
+const NAMES = ['Asha', 'Bruno', 'Calla', 'Dov', 'Elke', 'Farid', 'Greta', 'Hugo', 'Ines', 'Jonas', 'Kaia', 'Lev', 'Mina', 'Nico', 'Odile', 'Pavel', 'Quinn', 'Rosa', 'Sven', 'Tova', 'Ugo', 'Vera', 'Wim', 'Xena', 'Yara', 'Zeno', 'Alba', 'Boaz', 'Cleo', 'Dag'];
+
+/** The real bench: the local prod-like stack (two, for the other world), the served set under test put where the world
+ *  serves it, the person's browser signed in as the local test person. */
+async function localBench({ out, repo, template, headed, node18, oldCardMin, served, second, log }) {
+  const { startStack } = await import('./first-day.mjs');
+  const { walkHome, stopAgentProcesses } = await import('./agent.mjs');
+  const { openBrowser, pageState, waitLive } = await import('./page.mjs');
+  const { TEST_PERSON } = await import('./script.mjs');
+  const stops = [], homes = [];
+  const close = async () => { for (const f of stops.splice(0).reverse()) await f().catch?.(() => {}); };
+  try {
+    // the served sets: the pinned release's, and the one under test
+    const pinned = join(out, 'pinned');
+    execFileSync(process.execPath, [join(repo, 'v2/client/pin.mjs'), 'served', '--out', pinned], { cwd: repo, stdio: 'ignore' });
+    const sets = { pinned, test: served ? resolve(served) : pinned };
+    if (!existsSync(join(sets.test, 'soul-client.json'))) throw new Error(`${sets.test} is not a served set (no soul-client.json)`);
+    const starting = [startStack({ repo, template, dir: join(out, 'stack'), log }), ...(second ? [startStack({ repo, template, dir: join(out, 'stack-2'), log })] : [])];
+    for (const s of starting) s.then((x) => stops.push(x.stop), () => {});
+    const stacks = await Promise.all(starting);
+    const browser = await openBrowser({ out, headed }); stops.push(() => browser.close());
+    let serving = null;
+    const serve = async (which) => { if (serving === which) return; for (const d of ['stack', 'stack-2'].slice(0, stacks.length)) cpSync(sets[which], join(out, d, 'client'), { recursive: true }); serving = which; };
+    await serve('test');
+    const sides = [];
+    for (const stack of stacks) {
+      const world = stack.page.replace(/\/$/, '');
+      const open = async () => {
+        const page = await browser.context.newPage();
+        await page.goto(stack.page, { waitUntil: 'domcontentloaded', timeout: 60_000 }); await waitLive(page, 60);
+        if (!(await pageState(page)).signedIn) {
+          page.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
+          await page.locator('button.account-sign-in').first().click({ timeout: 8000 }).catch(() => {});
+          await page.waitForSelector('summary.account-avatar', { timeout: 15_000 }).catch(() => {});
+          await waitLive(page, 30);
+        }
+        return page;
+      };
+      sides.push({ world, person: personOn(await open(), { pageState, open }) });
+    }
+    const config = await fetch(`${sides[0].world}/v1/config`).then((r) => r.json()).catch(() => null);
+    let n = 0;
+    const bench = {
+      world: sides[0].world, person: sides[0].person, second: sides[1] ?? null, node18, oldCardMs: oldCardMin ? oldCardMin * 60_000 : 0, serve,
+      client: { version: config?.soulClient?.version ?? null, sha256: config?.soulClient?.sha256 ?? null, from: served ? 'a served set built from a soul checkout (--served)' : 'the pinned release' },
+      name: () => NAMES[n++ % NAMES.length], now: Date.now, until: async (at) => { if (at > Date.now()) { log(`waiting ${Math.round((at - Date.now()) / 1000)} s for the old card`); await pause(at - Date.now()); } },
+      agent: ({ node = null, world = null, home = null, page = null } = {}) => {
+        if (!home) { home = walkHome(repo); homes.push(home); }
+        const w = world ?? sides[0].world, read = (x) => fetch(`${x}/instructions.md`).then((r) => r.text());
+        return { ...standIn({ world: w, home, node, readPage: page ? async (x) => page(await read(x)) : read }), folder: (name) => { const d = join(home, name); mkdirSync(d, { recursive: true }); return d; } };
+      },
+      running: async (home) => execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(home)).length,
+      hold: () => holdDoor(sides[0].world),
+      // a row's clients are stopped as the row ends; its home goes when the battery ends
+      rowDone: async () => { for (const h of homes) stopAgentProcesses(h); for (const s of sides) await s.person.aside(); },
+      close: async () => {
+        await pause(500);
+        for (const h of homes) { stopAgentProcesses(h); try { rmSync(h, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`a row's home stays: ${e.message}`); } }
+        const alive = execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => homes.some((h) => l.includes(h))).length;
+        await close();
+        return { processes: alive };
+      },
+    };
+    return bench;
+  } catch (e) { await close(); throw e; }
+}
+
+/** The person at one world's page: the cards, the clicks, the Souls the page draws and what was said. The page shows
+ *  one request's card at a time, the newest this tab has not put aside (Escape); a card put aside shows again only in
+ *  a new tab (`reopen`). */
+function personOn(page, { pageState, open }) {
+  let clicks = 0;
+  /** The pending card on the page now: {code, name, mine}. */
+  const shown = ({ name = null, code = null } = {}) => page.evaluate(({ name, code }) => {
+    for (const c of document.querySelectorAll('[data-pair-request][data-pair-state="pending"]')) {
+      if (c.dataset.pairScope !== 'soul') continue;
+      const said = (c.querySelector('.ap-name')?.textContent ?? '').trim();
+      return { code: c.dataset.pairRequest, name: said, mine: (!!code && c.dataset.pairRequest === code) || (!!name && said.toLowerCase() === name.toLowerCase()) };
+    }
+    return null;
+  }, { name, code }).catch(() => null);
+  const card = async (who) => { const c = await shown(who); return c?.mine ? c : null; };
+  const aside = async () => { if (await shown()) { await page.keyboard.press('Escape').catch(() => {}); await pause(700); } };
+  const press = async (what, c) => {
+    const done = await page.locator(`[data-pair-${what}="${c.code}"]`).first().click({ timeout: 5000 }).then(() => true, () => false);
+    if (done) clicks++;
+    await pause(1000);
+    return done;
+  };
+  const named = async (name) => (await pageState(page)).souls.filter((s) => (s.name ?? '').toLowerCase() === name.toLowerCase());
+  return {
+    clicks: () => clicks, card,
+    aside, reopen: async () => { const old = page; page = await open(); await old.close().catch(() => {}); },
+    // another request's card (one left unanswered earlier) is put aside: the person is looking for this one
+    waitCard: async (who, sec) => { for (const t0 = Date.now(); Date.now() - t0 < sec * 1000; await pause(500)) { const c = await shown(who); if (c?.mine) return c; if (c) await aside(); } return null; },
+    approve: (c) => press('approve', c), decline: (c) => press('decline', c),
+    /** The Souls of that name the page draws, each with its card's word on its client. Waits up to `sec` for `want`. */
+    souls: async (name, { want = 1, sec = 45 } = {}) => {
+      let found = [];
+      for (const t0 = Date.now(); Date.now() - t0 < sec * 1000; await pause(1000)) { found = await named(name); if (found.length >= want) break; }
+      const out = [];
+      for (const s of found) {
+        let status = null;
+        await page.evaluate((id) => { location.hash = `soul/${encodeURIComponent(id)}`; }, s.id).catch(() => {});
+        for (const t0 = Date.now(); Date.now() - t0 < 15_000; await pause(750)) { status = (await pageState(page)).card?.statusKey ?? null; if (status === 'connected') break; }
+        out.push({ id: s.id, connected: status === 'connected', status });
+      }
+      await page.evaluate(() => { location.hash = ''; }).catch(() => {});
+      return out;
+    },
+    said: async (text) => (await pageState(page)).speech.some((w) => String(w.text ?? '').includes(text)),
+  };
+}
+
+/** The battery on a bench: the rows, the findings, what was left behind. `bench.close()` stops everything. */
+export async function breakStart(bench, { only = null, log = () => {}, stamp = null, build = null } = {}) {
+  const t0 = Date.now(), rep = { stamp, build, client: bench.client ?? null, startedAt: new Date(t0).toISOString(), rows: [], findings: [] };
+  try { rep.rows = await runRows(bench, { only, log }); } catch (e) { rep.aborted = String(e?.message ?? e); }
+  rep.findings = findings(rep.rows);
+  rep.left = await bench.close?.().catch((e) => ({ processes: null, error: e.message })) ?? null;
+  rep.seconds = Math.round((Date.now() - t0) / 1000);
+  return rep;
+}
+
+if (isMain(import.meta.url)) {
+  const a = process.argv.slice(2), opt = (k, d = null) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : d; }, has = (k) => a.includes(`--${k}`);
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+  const out = resolve(opt('out', join(REPO_ROOT, '.local/first-day', `break-${stamp}`))), repo = resolve(opt('repo', REPO_ROOT));
+  mkdirSync(out, { recursive: true });
+  const log = (m) => process.stderr.write(`[break] ${m}\n`);
+  const mine = join(homedir(), 'souls'), had = existsSync(mine);
+  let build = null;
+  try { build = execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
+  let bench = null;
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await bench?.close().catch(() => {}); process.exit(130); });
+  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), second: !has('no-second-world'), log });
+  const rep = await breakStart(bench, { only: opt('only')?.split(',') ?? null, log, stamp, build });
+  if (rep.left) rep.left.souls = !had && existsSync(mine);
+  writeFileSync(join(out, 'break.json'), JSON.stringify(rep, null, 1));
+  writeFileSync(join(out, 'break.md'), markdown(rep));
+  log(`report: ${join(out, 'break.md')}`);
+  console.log(JSON.stringify({ report: join(out, 'break.md'), pass: rep.rows.filter((r) => r.status === 'pass').length, fail: rep.rows.filter((r) => r.status === 'fail').length, notRun: rep.rows.filter((r) => r.status === 'not-run').length, left: rep.left, aborted: rep.aborted ?? null }));
+  process.exit(rep.aborted || rep.left?.souls || rep.left?.processes ? 1 : 0);
+}
