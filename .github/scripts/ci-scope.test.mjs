@@ -646,6 +646,21 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, codex-files, qualify, smoke, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, codex-files, client-moved, qualify, smoke, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
+});
+
+test('client-moved (#6216): under v2/client/ a PR changes only the world\'s side; anything else fails with one line naming soul', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  client-moved:'), workflow.indexOf('\n  qualify:'));
+  const side = new RegExp(/WORLD_SIDE: '([^']+)'/.exec(job)[1].replace(/\\\\/g, '\\'));
+  const refused = (f) => f.startsWith('v2/client/') && !side.test(f);
+  for (const f of ['v2/client/release.json', 'v2/client/README.md', 'v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/served/serve.mjs',
+    'v2/client/served/switch.mjs', 'v2/client/served/served.test.mjs', 'v2/client/served/switch.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'apps/web/src/main.tsx']) assert.equal(refused(f), false, f);
+  for (const f of ['v2/client/src/cli/souls.mjs', 'v2/client/skill/SKILL.md', 'v2/client/skills/creator.md', 'v2/client/served/build.mjs', 'v2/client/served/eden.mjs',
+    'v2/client/pin.mjs.bak', 'v2/client/test/other.test.mjs']) assert.equal(refused(f), true, f);
+  assert.equal(job.match(/::error/g).length, 1, 'one line');
+  assert.match(job, /::error[^\n]*soulsimulation\/soul/);
+  assert.doesNotMatch(job, /label/i, 'by path, with no label');
+  assert.match(workflow.slice(workflow.indexOf('\n  ci-ok:')), /case "\$CLIENT_MOVED" in failure\|cancelled\)/);
 });

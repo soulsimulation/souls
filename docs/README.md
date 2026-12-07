@@ -53,7 +53,8 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | plan cooperative physical actions and construction within controllability | [physical coordination design](design/physical-coordination.md), [workstream #560](https://github.com/soulsimulation/souls/issues/560) under [#623](https://github.com/soulsimulation/souls/issues/623) |
 | understand folder ownership and ordinary commands | [repository layout](development/repository-layout.md), [development](development.md) |
 | understand project reporting and visual release history | [project visibility design](design/project-visibility.md), [contribution attribution](process/contribution-attribution.md) |
-| work on Souls or the Soul client | [Souls at the edge](architecture/souls.md) |
+| work on the Soul client (its source, skill, help, releases) | [soulsimulation/soul](https://github.com/soulsimulation/soul): client work happens there; this repository pins its release ([v2/client/README.md](../v2/client/README.md)) |
+| work on Souls at the edge | [Souls at the edge](architecture/souls.md) |
 | plan where Souls live on a machine, Soul memory, presence and relationships | [Soul context design](design/soul-context.md), [tranche #1133](https://github.com/soulsimulation/souls/issues/1133) |
 | plan custom bodies and non-humanoid actions | [custom body design](design/custom-bodies.md) |
 | plan the move of the Soul client to its own repository, the world kit and the client release | [the `soul` repository](design/soul-repository.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
