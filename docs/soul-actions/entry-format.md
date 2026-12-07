@@ -586,7 +586,7 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
 ### A slot's arrangement (`arrange`, #6479)
 
 A body slot of several places says how its bodies stand. `shape` is one of `grid` (the default, and every slot with no
-`arrange`: a triangular grid round its point, ring by ring), `rows` (rows across the way the places face, as many in each as its space holds; the slot's
+`arrange`: a triangular grid round its point, ring by ring), `rows` (rows across the slot's front, its `yaw_mdeg`, as many in each as its space holds; the slot's
 point is the front row's first place, each row is filled from the slot point's column, then from its middle outward,
 and each next row is `row_mm` further back; a row of eight is centred when the slot's point is half a pitch off the
 space's middle), `line` (one behind another from the slot's point, its head) and `pairs` (two lines
@@ -594,8 +594,8 @@ space's middle), `line` (one behind another from the slot's point, its head) and
 along a row or line (else the slot's own `apart_mm`, else a body's clearance diameter); `row_mm` spaces rows and the
 two of a pair (else `apart_mm`); neither is ever under 560 mm. `facing` is `front` (the default but for pairs: each
 faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's space), `partner` (pairs only, their
-default) or the name of one of the entry's points: rows and lines are laid across the way to it, and each place faces
-it. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the
+default) or the name of one of the entry's points, which each place faces. Every shape is laid along the slot's front
+(`yaw_mdeg`), whatever its places face. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the
 fill order: a body seated into the slot takes the lowest free place, so 2 stand together in a 40-place audience's front
 row; a body handed in standing takes the free place nearest it (#5883), which is the fill order only when bodies come
 from the front. Each place's facing is published on the import's body slots (`BodySlot::facings`); the world does not

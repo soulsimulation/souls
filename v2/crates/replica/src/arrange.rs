@@ -9,12 +9,11 @@
 //! (`sim::slots`, #5883), so standing bodies follow this order only when they come from the front.
 //!
 //! - `grid`: the points of a triangular grid around the slot's point, ring by ring outward (E16, #5883).
-//! - `rows`: rows across the way the places face, the one nearest the facing point first (its first place the slot's
-//!   point), each filled from the slot's point's column, then from its middle outward, each further back by `row_mm`:
+//! - `rows`: rows across the slot's front (its `yaw_mdeg`), the front one first (its first place the slot's point), each filled from the slot's point's column, then from its middle outward, each further back by `row_mm`:
 //!   an audience facing a stage. A row of an even count has its middle half a pitch from that column, so an entry
 //!   that wants one centred puts its slot's point half a pitch off its space's middle.
-//! - `line`: one behind another from the slot's point, its head: a queue at a counter.
-//! - `pairs`: two lines `row_mm` apart, filled two by two as a row is, the two of a pair face to face.
+//! - `line`: one behind another from the slot's point, its head, back from the slot's front: a queue at a counter.
+//! - `pairs`: two lines `row_mm` apart across the slot's front, filled two by two as a row is, face to face.
 //!
 //! A place's facing is a yaw in millidegrees in the same axes and sense as a slot's own `yaw_mdeg` (its +z turned by
 //! it). `front` faces every place the slot's way; `centre` toward the middle of the space; `partner` toward the other
@@ -184,13 +183,9 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
     let [w, d] = space.size;
     let at = space.at;
     let fits = |o: Vec3| (at.x + o.x).abs() + r <= w / 2 && (at.z + o.z).abs() + r <= d / 2;
-    // The way the shape is laid: toward its facing point (or the space's middle), else the slot's own.
-    let lay = match a.facing {
-        Facing::Toward([x, z]) => yaw_toward(x - at.x, z - at.z, r),
-        Facing::Centre => yaw_toward(-at.x, -at.z, r),
-        Facing::Front | Facing::Partner => None,
-    }
-    .unwrap_or(space.yaw);
+    // The way the shape is laid: the slot's own (its front, the way an entry turns it), whatever each place faces, so a
+    // place's position never depends on where it looks.
+    let lay = space.yaw;
     let Ok(q) = Quat::from_yaw_mdeg(lay.rem_euclid(TURN)) else {
         return Vec::new();
     };

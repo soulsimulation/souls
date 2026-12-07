@@ -85,21 +85,27 @@ fn rows_fill_the_front_row_from_its_middle() {
 }
 
 #[test]
-fn rows_turn_toward_a_point_to_the_side() {
-    // A stage off to the right: the rows are laid across the way to it, and still fit the space.
+fn rows_are_laid_along_the_slots_front_and_face_their_point() {
+    // A slot turned to face +x (yaw 90 degrees) and a stage off to its right: the rows run along z, one behind another
+    // toward -x, and every place faces the stage.
     let stage = [6_000_000, -1_600_000];
     let space = Space {
         size: [8_000_000, 8_000_000],
-        at: Vec3::new(-2_000_000, 0, 0),
-        yaw: 0,
+        at: Vec3::new(2_000_000, 0, 0),
+        yaw: 90_000,
     };
     let all = places(&rows_to(stage), 12, space);
     assert_eq!(all.len(), 12);
-    let first = all[0].0;
+    assert!(all[1].0.x.abs() < 10, "a row runs along z: {all:?}");
+    let back = all.iter().map(|p| p.0.x).min().unwrap();
     assert!(
-        all[1].0.x.abs_diff(first.x) < 300_000,
-        "a row runs across the way to the stage: {all:?}"
+        (back + 1_000_000).abs() < 10,
+        "the second row 1 m behind: {all:?}"
     );
+    for (o, yaw) in &all {
+        let here = Vec3::new(space.at.x + o.x, 0, space.at.z + o.z);
+        assert!(off(*yaw, here, stage) <= 1, "{here:?} faces the stage");
+    }
     check_room(&all, space);
 }
 
