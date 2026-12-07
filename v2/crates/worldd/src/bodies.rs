@@ -4061,6 +4061,82 @@ mod class_reach_tests {
         }
     }
 
+    /// #6607: a body of class `size` beside a standard body at rest 1 m off (the entry ring's spacing, where Souls are
+    /// born before one wears another class), sent 6 m to an open point on its neighbour's side: how its walk ended and
+    /// how far from the point it stands, mm.
+    fn walk_beside(size: Size, beside: Vec3) -> (Result<(), String>, i64, Option<(u64, bool)>) {
+        let (mut town, ground) = crate::testbodies::town().expect("the test world");
+        town.prepare_classes([size]).expect("its class's ground");
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let (body, other) = (id(1), id(2));
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let from = Vec3::new(-40 * M, 0, 30 * M);
+        let to = Vec3::new(from.x, 0, from.z + 6 * M);
+        let walker = town.surfaces_for(size).expect("its ground")[&ground]
+            .place_built(body, frame, from, Quat::IDENTITY, build)
+            .expect("placed");
+        let neighbour = town.surfaces[&ground]
+            .place(
+                other,
+                frame,
+                Vec3::new(from.x + beside.x, 0, from.z + beside.z),
+                Quat::IDENTITY,
+            )
+            .expect("placed");
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        b.add_body_built(humanoid(), walker, build).expect("added");
+        b.add_body(humanoid(), neighbour).expect("added");
+        let act = id(90);
+        let ask = Asked {
+            body,
+            actor: Actor::Soul(body),
+            ask: move_check::Ask::Walk {
+                node: ground,
+                point: Some(to),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let mut out = b.start(vec![(act, ask)]);
+        let mut ended = None;
+        for _ in 0..1_200 {
+            if let Some((_, r)) = out.iter().find(|(i, _)| *i == act)
+                && r.is_err()
+            {
+                ended = Some(r.clone().map_err(|e| e.name.to_owned()));
+                break;
+            }
+            let now = b.runner.now + b.runner.tick;
+            if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == act) {
+                ended = Some(r);
+                break;
+            }
+            out = b.start(Vec::new());
+        }
+        let at = b.pose(body).map(|(_, p)| p).expect("its pose");
+        (
+            ended.expect("the walk ends within 60 s"),
+            gap(at, to) / 1000,
+            b.stopped_short.get(&act).copied(),
+        )
+    }
+
+    #[test]
+    fn a6607_beside_probe() {
+        for size in Size::ALL {
+            for (x, z) in [(600, 800), (800, 600), (-600, 800), (0, 1000), (1000, 0), (600, -800)] {
+                let got = walk_beside(size, Vec3::new(x * 1000, 0, z * 1000));
+                println!("6607 beside {} ({x}, {z}) mm: {got:?}", size.name());
+            }
+        }
+    }
+
     /// #6607 probe: walks of each class 6 m east across the district template's facts (`F6607`), the ones that end
     /// more than 0.4 m off.
     #[test]
