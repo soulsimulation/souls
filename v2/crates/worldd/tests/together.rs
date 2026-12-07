@@ -22,7 +22,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
 
 use import_eden::Import;
-use replica::activity::{ActivityKind, Role};
+use replica::activity::{ActivityKind, Role, RoleLink};
 use replica::apply::Replica;
 use replica::bodies::{Class, Family, Resource, Want};
 use replica::effects::{
@@ -112,11 +112,11 @@ fn dance_at() -> ActivityKind {
             (k * 45_000 + 180_000) % 360_000,
         )
     };
-    let mut k = ActivityKind {
+    let mut k = others(ActivityKind {
         most: 8,
         beat: true,
         ..touch(DANCE_AT, 60_000_000, "souls:dance")
-    };
+    });
     k.roles[0].stands = vec![ring(0)];
     k.roles[1].stands = (1..8).map(ring).collect();
     k
@@ -124,11 +124,11 @@ fn dance_at() -> ActivityKind {
 
 /// [`dance`] whose roles say how near its middle members stand: 1 m.
 fn dance_near() -> ActivityKind {
-    let mut k = ActivityKind {
+    let mut k = others(ActivityKind {
         most: 8,
         beat: true,
         ..touch(DANCE_NEAR, 60_000_000, "souls:dance")
-    };
+    });
     for r in &mut k.roles {
         r.within = Some(1_000_000);
     }
@@ -146,10 +146,10 @@ fn follow() -> ActivityKind {
 
 /// A standing group (#423): up to eight members, no moves, nowhere to stand.
 fn group() -> ActivityKind {
-    let mut k = ActivityKind {
+    let mut k = others(ActivityKind {
         most: 8,
         ..touch(GROUP, 60_000_000, "souls:none")
-    };
+    });
     for r in &mut k.roles {
         r.mv = None;
     }
@@ -351,11 +351,23 @@ fn greetings() -> Vec<ActivityKind> {
 
 /// Dancing together (0.134 T3): content's `dance` on the world's beat, up to eight members.
 fn dance() -> ActivityKind {
-    ActivityKind {
+    others(ActivityKind {
         most: 8,
         beat: true,
         ..touch(DANCE, 60_000_000, "souls:dance")
-    }
+    })
+}
+
+/// `k` with its second role taking every place its first leaves of its `most` (#6373: a role's places are its link's
+/// `most`, as an entry's link says; on a kind of thing none of these activities is under, so no link is written).
+fn others(mut k: ActivityKind) -> ActivityKind {
+    k.roles[1].link = Some(RoleLink {
+        ty: k.roles[1].name.clone(),
+        soul: false,
+        on: "test:nothing".into(),
+        most: Some(k.most as u64 - 1),
+    });
+    k
 }
 
 fn humanoid() -> Family {
