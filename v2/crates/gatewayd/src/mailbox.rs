@@ -263,6 +263,8 @@ pub fn on_text(
         return None;
     }
     let (_, path) = PASSED.iter().find(|(p, _)| text.starts_with(p))?;
+    // With no mailbox set the frame goes nowhere, and is not counted.
+    gw.mailbox.get()?;
     let Some(held) = slots.take(gw) else {
         return Some(BUSY);
     };
