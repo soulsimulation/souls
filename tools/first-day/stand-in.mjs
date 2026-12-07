@@ -174,5 +174,40 @@ export function standIn({ world, home, exec = execIn, readPage = (w) => fetch(`$
     const r = await exec(line, { home, cwd, node }).done;
     return { command: line, code: r.code, out: r.out, err: r.err, answer: answerOf(r), text: saidOf(r) };
   }
-  return { give, client, home, world, commands: async () => (page ??= pageCommands(await readPage(world))) };
+  /** The listener the page names (`stream`), left running as a chat's background watcher (part two, #6566): what it
+   *  has printed, whether it still runs, `waitFor(pattern, sec)` for a line, `stop()` (the chat ends). */
+  function listen({ cwd, rest = 'stream' }) {
+    let text = '', alive = true, kill = null;
+    const run = (async () => { page ??= pageCommands(await readPage(world)); const h = exec(`${page.client} ${rest}`, { home, cwd, node, maxSec: 3600, onText: (t) => { text += t; } }); kill = h.kill; return h.done; })();
+    const stop = async () => { kill?.(); await Promise.race([run, new Promise((r) => setTimeout(r, 5000))]); };
+    run.then(() => { alive = false; }, () => { alive = false; });
+    return { text: () => text, alive: () => alive, stop, done: run,
+      waitFor: async (pattern, sec) => { for (const t0 = Date.now(); ; await new Promise((r) => setTimeout(r, Math.min(500, sec * 250)))) { if (pattern.test(text)) return (Date.now() - t0) / 1000; if (Date.now() - t0 >= sec * 1000) return null; } } };
+  }
+  /** The client fetched as the page says, once on this computer; nothing else. → number of fetches */
+  async function fetchOnce(cwd) {
+    page ??= pageCommands(await readPage(world));
+    const file = page.file ? resolve(cwd, words(page.file, home)[0]) : null;
+    if (!page.fetch || !file || existsSync(file)) return 0;
+    await exec(fill(page.fetch, { world, name: '' }), { home, cwd, node }).done;
+    return 1;
+  }
+  /** A line a person pastes (a Soul card's): the commands it names, run as written, one at a time. A command it names
+   *  as `node <file> ...` runs only while that file is there; one that is not is told, as the agent would see it. */
+  async function follow(line, { cwd }) {
+    const out = { commands: 0, steps: [], text: '' };
+    for (const m of String(line).matchAll(/(?:`|\brun\s+)(node\s+[^`;(\n]+?)(?:`|\s*\(|;|\.\s|$)/g)) {
+      out.commands++;
+      const r = await exec(m[1].trim(), { home, cwd, node }).done;
+      out.steps.push({ command: m[1].trim(), code: r.code, out: r.out, err: r.err }); out.text = saidOf(r); out.exit = r.code;
+    }
+    return out;
+  }
+  /** One client command left running, to be stopped half-way: {done: Promise of its result, kill()}. */
+  function start(rest, { cwd }) {
+    let h = null;
+    const done = (async () => { page ??= pageCommands(await readPage(world)); h = exec(`${page.client} ${rest}`, { home, cwd, node, maxSec: 900 }); const r = await h.done; return { code: r.code, out: r.out, err: r.err, answer: answerOf(r), text: saidOf(r) }; })();
+    return { done, kill: () => h?.kill() };
+  }
+  return { give, client, listen, fetchOnce, follow, start, home, world, commands: async () => (page ??= pageCommands(await readPage(world))) };
 }

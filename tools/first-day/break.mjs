@@ -9,6 +9,12 @@
 //
 //   node tools/first-day/break.mjs [--repo <checkout>] [--served <folder>] [--node18 <path to a Node 18>] [--only I1,S3]
 //     [--old-card-min <minutes, default 10.2; 0 leaves that row not-run>] [--no-second-world] [--headed] [--out <dir>]
+//     [--previous <x.y.z>] [--newer <folder>]
+//
+// Part two (#6566) adds U1-A1: the previous released client (the pinned release when --served is another, else
+// --previous <x.y.z>, fetched by hash), the world's floor, news and a newer client while a listener runs (--newer: a
+// served set of a higher version), a second chat on one home, `cast up`, the next day from the Soul card's line, and a
+// clumsy agent. A row with nothing to run it on is not-run, with the reason.
 //
 // The client under test is the one the local world serves: the pinned release (`v2/client/pin.mjs served`, which
 // honours SOUL_RELEASE_FROM), or with --served a served set built from a checkout of soul
@@ -22,6 +28,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { stepPassed, findingsOf } from './report.mjs';
@@ -191,6 +198,211 @@ export const ROWS = [
     } },
 ];
 
+// ---- part two (#6566): the previous client, the floor, news and updates, a second session, a cast, the next day, a
+// clumsy agent. The same bench, the same stand-in; a chat's listener is the page's `stream`, left running.
+
+/** Every file under `dir`, its bytes (for "byte-identical": a file only added to is told apart from one rewritten). */
+export function byteSnapshot(dir) {
+  const out = {};
+  const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) walk(f); else if (e.isFile()) out[relative(dir, f)] = readFileSync(f); } };
+  if (existsSync(dir)) walk(dir);
+  return out;
+}
+/** The files of `before` now: {rewritten, gone, appended} (appended: the old bytes kept, more written after them). */
+export function keptSince(before, dir) {
+  const now = byteSnapshot(dir), rewritten = [], gone = [], appended = [];
+  for (const [f, b] of Object.entries(before)) {
+    const n = now[f];
+    if (!n) gone.push(f); else if (!n.equals(b)) (n.length > b.length && n.subarray(0, b.length).equals(b) ? appended : rewritten).push(f);
+  }
+  return { rewritten, gone, appended, files: Object.keys(before).length };
+}
+const souls = (home) => join(home, 'souls', '.souls');
+const mentions = (r, text) => `${r?.out ?? ''}${r?.err ?? ''}`.split(text).length - 1;
+const idOf = (m) => m.souls[0]?.id ?? null;
+/** A client command's own JSON answer (its last JSON line), for answers that carry no `say`: `version`, `status`. */
+const jsonOf = (r) => { for (const l of String(r?.out ?? '').trim().split('\n').reverse()) { try { const j = JSON.parse(l); if (j && typeof j === 'object') return j; } catch { /* words */ } } return null; };
+/** Seconds of the bench's clock (a fake bench runs them quicker). */
+const S = (b, sec) => sec * (b.timeScale ?? 1);
+/** `fn` asked until it answers, for up to `sec`: the seconds it took, or null. */
+async function within(b, sec, fn) {
+  const t0 = Date.now();
+  for (;;) { if (await fn()) return Math.round((Date.now() - t0) / 1000 / (b.timeScale ?? 1)); if (Date.now() - t0 >= S(b, sec) * 1000) return null; await pause(b.settleMs ?? 3000); }
+}
+/** A three-Soul cast file (souls-cast/1) of names no other row uses. */
+const castFile = (dir, names) => { const f = join(dir, 'cast.json'); writeFileSync(f, JSON.stringify({ story: 'The break battery\'s cast.', souls: names.map((name, i) => ({ name, character: `${name} is one of the break battery's cast.`, look: ['casual', 'punk', 'woman'][i % 3] })) })); return f; };
+
+export const ROWS_TWO = [
+  { id: 'U1', quality: 'Self-updating', title: 'A home made by the previous released client, then the line in a new chat', expect: 'After the chat\'s first step the home runs the served client; the Soul\'s files are byte-identical; the old command still works.',
+    run: async (b) => {
+      if (!b.sets?.previous) return { notRun: 'no previous release to start from (--previous <x.y.z>, or --served beside the pin)' };
+      const name = b.name();
+      await b.serve('previous');
+      let old, m, oldV;
+      try { old = b.agent(); m = await made(b, old, name, old.folder('chat')); oldV = await old.client('version', { cwd: old.folder('chat') }); } finally { await b.serve('test'); }
+      if (!m.ok) return ground(m);
+      // the night: the previous client is stopped, so whatever changes in the Soul's files is the new chat's doing
+      await old.client('quit', { cwd: old.folder('chat') }); await pause(b.settleMs ?? 2000);
+      // the Soul's own files (its memory, its records); `runtime/` is the running process's state, made anew by each one
+      const dir = join(souls(old.home), 'souls', idOf(m) ?? ''), before = Object.fromEntries(Object.entries(byteSnapshot(dir)).filter(([f]) => !f.startsWith('runtime/')));
+      const a = b.agent({ home: old.home }), r = await a.give({ name, cwd: a.folder('next-day'), chat: 'new', onAsked: approves(b, name) });
+      let v = null;
+      const sec = await within(b, 60, async () => { v = await a.client('version', { cwd: a.folder('next-day') }); return jsonOf(v)?.local === b.client.version; });
+      const k = keptSince(before, dir), oldCmd = await old.client('look', { cwd: old.folder('chat') }), still = await b.person.souls(name, { want: 2, sec: 5 });
+      return { saw: r.text, checks: [
+        ck('runs-served-client', sec !== null, sec !== null ? `the home runs ${b.client.version} ${sec} s after the first step (it ran ${jsonOf(oldV)?.version ?? '?'})` : `60 s after the first step the home runs ${jsonOf(v)?.local ?? jsonOf(v)?.version ?? 'unknown'}, the world serves ${b.client.version}`),
+        // (a Soul whose folder holds only its process's state has nothing to compare: told as a minor check, unproved)
+        { ...ck('soul-files-identical', !k.rewritten.length && !k.gone.length && k.files > 0, k.files ? `${k.files} files: ${k.rewritten.length} rewritten${k.rewritten.length ? ` (${k.rewritten.slice(0, 4).join(', ')})` : ''}, ${k.gone.length} gone${k.gone.length ? ` (${k.gone.slice(0, 4).join(', ')})` : ''}, ${k.appended.length} only added to` : 'unproved: the Soul\'s folder holds only its process\'s state, nothing to compare'), ...(k.files ? {} : { severity: 'minor' }) },
+        ck('old-command-works', oldCmd.code === 0, `\`${oldCmd.command.replace(old.home, '~')}\`: exit ${oldCmd.code}${oldCmd.code ? `, "${oldCmd.text.slice(0, 160)}"` : ''}`),
+        ck('one-soul', one(still), `${still.length} Soul(s) named ${name} on the page`)] };
+    } },
+  { id: 'U2', quality: 'Self-updating: floor', title: 'The world\'s oldest accepted client set above the home\'s', expect: 'One line with the command that fixes it.',
+    run: async (b) => {
+      // the floor means something only once the client reads it (#6435, #6398)
+      if (!b.readsFloor()) return { notRun: 'the served client reads no floor yet: #6435 and #6398 are open' };
+      const name = b.name(), a = b.agent(), cwd = a.folder('chat');
+      const m = await made(b, a, name, cwd);
+      if (!m.ok) return ground(m);
+      const restore = await b.floor('99.0.0');
+      try {
+        const r = await a.client('look', { cwd }), p = plain(r.text, /node \S+ upgrade|curl /);
+        return { saw: r.text, checks: [ck('one-line-with-command', p.ok, p.detail)] };
+      } finally { await restore(); }
+    } },
+  { id: 'C1', quality: 'Connected', title: 'A news item on the site; a newer client served while a listener runs', expect: 'The next answer mentions the news once; the listener prints an `update` line within 60 s.',
+    run: async (b) => {
+      if (!b.sets?.newer) return { notRun: 'no newer served set (--newer <folder>)' };
+      const name = b.name(), a = b.agent(), cwd = a.folder('chat');
+      const m = await made(b, a, name, cwd);
+      if (!m.ok) return ground(m);
+      const l = a.listen({ cwd });
+      try {
+        await pause(b.settleMs ?? 3000);
+        const title = `Break battery news ${b.now()}`, posted = await b.news(title);
+        const n1 = await a.client('look', { cwd }), n2 = await a.client('look', { cwd });
+        // (whether the client could see it when asked: a note, not the check)
+        const asked = await a.client('news --new', { cwd });
+        await b.serve('newer');
+        const sec = await l.waitFor(/"kind"\s*:\s*"update"/, S(b, 60));
+        return { saw: n1.text, checks: [
+          ck('news-posted', posted.ok, posted.detail),
+          ck('news-once', mentions(n1, title) >= 1 && mentions(n2, title) === 0, `the next answer mentions it ${mentions(n1, title)} time(s), the one after ${mentions(n2, title)}; \`news --new\` asked then ${mentions(asked, title) ? 'names it' : `does not name it (exit ${asked.code})`}`),
+          ck('update-line', sec !== null, sec !== null ? `an update line ${Math.round(sec)} s after the newer client was served` : `no update line in 60 s; the listener printed ${l.text().split('\n').filter(Boolean).length} line(s)${l.alive() ? '' : ' and ended'}`)] };
+      } finally { await b.serve('test'); await l.stop(); }
+    } },
+  { id: 'M1', quality: 'Second session', title: 'A second chat on the same home while the first holds the listener; then the first ends', expect: 'Both look and act; one owner message is served once; the second holds the listener within 60 s of the first ending.',
+    run: async (b) => {
+      const name = b.name(), a = b.agent(), cwdA = a.folder('chat-a');
+      const m = await made(b, a, name, cwdA);
+      if (!m.ok) return ground(m);
+      const lA = a.listen({ cwd: cwdA }), a2 = b.agent({ home: a.home }), cwdB = a2.folder('chat-b');
+      let lB = null;
+      try {
+        await pause(b.settleMs ?? 3000);
+        const r = await a2.give({ name, cwd: cwdB, chat: 'new', onAsked: approves(b, name) });
+        lB = a2.listen({ cwd: cwdB });
+        await pause(b.settleMs ?? 3000);
+        const stamp = b.now(), looks = [await a.client('look', { cwd: cwdA }), await a2.client('look', { cwd: cwdB })];
+        const acts = [await a.client(`say "Chat A here ${stamp}"`, { cwd: cwdA }), await a2.client(`say "Chat B here ${stamp}"`, { cwd: cwdB })];
+        await pause(b.settleMs ?? 3000);
+        const heardOnPage = [await b.person.said(`Chat A here ${stamp}`), await b.person.said(`Chat B here ${stamp}`)];
+        const words = `One owner message ${stamp}`, sent = await b.person.message(name, words);
+        await lA.waitFor(new RegExp(words), S(b, 20)); await pause(b.settleMs ?? 3000);
+        const served = [lA, lB].filter((l) => l.text().includes(words)).length;
+        await lA.stop();
+        let s = null;
+        const held = await within(b, 60, async () => { s = await a2.client('status', { cwd: cwdB }); return lB.alive() && (jsonOf(s)?.listener?.streams ?? 0) >= 1; });
+        return { saw: r.text, checks: [
+          ck('second-chat-carries-on', r.exit === 0 && !r.asked && r.fetches === 0, `exit ${r.exit}${r.asked ? `, a new card (code ${r.asked.code})` : ''}, ${r.fetches} fetch(es)`),
+          ck('both-look-and-act', [...looks, ...acts].every((x) => x.code === 0) && heardOnPage.every(Boolean), `look A, look B, say A, say B: exit ${[...looks, ...acts].map((x) => x.code).join(', ')}; said on the page: ${heardOnPage.map((x) => (x ? 'yes' : 'no')).join(', ')}`),
+          ck('served-once', sent && served === 1, sent ? `the owner's message came to ${served} listener(s)` : 'the page did not send the message'),
+          ck('second-holds-listener', held !== null, held !== null ? `the second chat's listener holds it ${held} s after the first ended` : `60 s after the first ended: the second's listener ${lB.alive() ? 'runs' : `ended ("${lB.text().trim().split('\n').at(-1)?.slice(0, 160) ?? ''}")`}, status says ${jsonOf(s)?.listener?.streams ?? 'no'} listener(s)`)] };
+      } finally { await lA.stop(); await lB?.stop(); }
+    } },
+  { id: 'K1', quality: 'A cast', title: '`cast up` from any folder; again; stopped half-way and again', expect: 'One approval; all named and connected; the second run changes nothing.',
+    run: async (b) => {
+      const a = b.agent(), cwd = a.folder('anywhere'), names = ['Castor', 'Pollux', 'Rhea'];
+      await a.fetchOnce(cwd);
+      const clicks = b.person.clicks(), approving = b.person.approveAll(names);
+      let r1, r2, r3, r4, half = null;
+      const owner = b.owner ? ` --owner ${b.owner}` : '';
+      try {
+        r1 = await a.client(`cast up ${castFile(cwd, names)} --world ${b.world}${owner}`, { cwd });
+        const first = await Promise.all(names.map((n) => b.person.souls(n, { want: 1, sec: 30 })));
+        r2 = await a.client(`cast up ${castFile(cwd, names)} --world ${b.world}${owner}`, { cwd });
+        const again = await Promise.all(names.map((n) => b.person.souls(n, { want: 2, sec: 5 })));
+        // stopped half-way: a new cast in its own home, stopped once its first Soul is on the page, then run again
+        const h = b.agent(), hcwd = h.folder('anywhere'), hnames = ['Selene', 'Tethys', 'Theia'];
+        await h.fetchOnce(hcwd); approving.add(hnames);
+        const run3 = h.start(`cast up ${castFile(hcwd, hnames)} --world ${b.world}${owner}`, { cwd: hcwd });
+        half = (await b.person.souls(hnames[0], { want: 1, sec: 90 })).length ? 'after its first Soul arrived' : 'after 90 s, before any Soul arrived';
+        run3.kill(); r3 = await run3.done;
+        r4 = await h.client(`cast up ${castFile(hcwd, hnames)} --world ${b.world}${owner}`, { cwd: hcwd });
+        const after = await Promise.all(hnames.map((n) => b.person.souls(n, { want: 2, sec: 30 })));
+        const allOf = (rows, ns) => rows.every((s) => one(s) && connected(s)) ? 'all one each and connected' : ns.map((n, i) => `${n}: ${soulsWords(rows[i])}`).join('; ');
+        const n = b.person.clicks() - clicks;
+        return { saw: r1.text, checks: [
+          ck('one-approval', n <= 1, `${n} click(s) on the page for two casts${b.owner ? ' (a loopback world: the local world\'s own pairing, its test person named with --owner)' : ''}`),
+          ck('all-named-connected', r1.code === 0 && first.every((s) => one(s) && connected(s)), `exit ${r1.code}; ${allOf(first, names)}${r1.code ? `; cast up said of each: ${(jsonOf(r1)?.souls ?? []).map((x) => `${x.name} ${x.paired ?? ''} ${x.code ?? ''} ${x.detail ?? ''}`.replace(/\s+/g, ' ').trim()).join('; ').slice(0, 300)}` : ''}`),
+          ck('second-run-changes-nothing', r2.code === 0 && again.every((s) => one(s)), `exit ${r2.code}; ${again.every(one) ? 'still one each' : allOf(again, names)}`),
+          ck('stopped-then-again', r4.code === 0 && after.every((s) => one(s) && connected(s)), `stopped ${half} (exit ${r3.code}); again: exit ${r4.code}; ${allOf(after, hnames)}`)] };
+      } finally { approving.stop(); }
+    } },
+  { id: 'N1', quality: 'The next day', title: 'A new chat in another folder, given the Soul card\'s line', expect: 'One command, no fetch, no second Soul; it serves what waited.',
+    run: async (b) => {
+      const name = b.name(), a = b.agent(), cwd = a.folder('chat');
+      const m = await made(b, a, name, cwd);
+      if (!m.ok) return ground(m);
+      // the day: the owner writes from the page while no chat listens; the night: the client stops (a restart)
+      const words = `Waiting since yesterday ${b.now()}`, sent = await b.person.message(name, words);
+      await pause(b.settleMs ?? 3000);
+      await a.client('quit', { cwd }); await pause(b.settleMs ?? 3000);
+      const line = await b.person.cardLine(name);
+      if (!line) return { saw: '', checks: [ck('card-line', false, 'the Soul\'s card gives no line to give an agent')] };
+      // the new chat: the card's line, followed as written in a folder of its own
+      const n = b.agent({ home: a.home }), ncwd = n.folder('another-project'), fetched0 = existsSync(join(a.home, 'souls', 'soul.mjs'));
+      const f = await n.follow(line, { cwd: ncwd });
+      // a line that names no working command leaves the agent to the start page, as a person's agent would go
+      const r = f.exit === 0 ? null : await n.give({ name, cwd: ncwd, chat: 'new', onAsked: approves(b, name) });
+      const l = n.listen({ cwd: ncwd });
+      const heard = await l.waitFor(new RegExp(words), S(b, 30));
+      await l.stop();
+      const all = await b.person.souls(name, { want: 2, sec: 10 }), commands = f.commands + (r?.commands ?? 0), fetches = r?.fetches ?? 0;
+      return { saw: `${line}\n\n${f.text}${r ? `\n${r.text}` : ''}`, checks: [
+        ck('one-command', commands === 1 && f.exit === 0, `${commands} command(s): ${[...f.steps.map((s) => `\`${s.command}\` exit ${s.code}`), ...(r?.steps ?? []).map((s) => `\`${s.command.replace(a.home, '~').split(' ').slice(0, 3).join(' ')}\` exit ${s.code}`)].join('; ').slice(0, 300)}`),
+        ck('no-fetch', fetches === 0 && fetched0, `${fetches} fetch(es)`),
+        ck('no-second-soul', all.length === 1, `${all.length} Soul(s) named ${name} on the page`),
+        ck('serves-what-waited', sent && heard !== null, !sent ? 'the page did not send the message' : heard !== null ? 'the listener gave the message that waited' : 'the listener did not give the message that waited in 30 s')] };
+    } },
+  { id: 'A1', quality: 'Clumsy agent', title: 'The start in two chats at once; `upgrade` while the start waits; a second chat asking for the same name', expect: 'One Soul, one background process, no lock left that blocks; each refusal names the one thing to do.',
+    run: async (b) => {
+      const name = b.name(), a = b.agent(), a2 = b.agent({ home: a.home }), a3 = b.agent({ home: a.home });
+      const c1 = a.folder('chat-1'), c2 = a2.folder('chat-2'), c3 = a3.folder('chat-3');
+      await a.fetchOnce(c1);
+      // the person approves the card they see for that name, as often as one comes
+      const approving = b.person.approveAll([name]);
+      let rs;
+      try {
+        // two chats at the same moment; a third asks for the same name once the first card is up; `upgrade` meanwhile
+        const both = [a.give({ name, cwd: c1, chat: 'new' }), a2.give({ name, cwd: c2, chat: 'new' })];
+        await b.person.waitCard({ name }, 20).catch(() => null);
+        const up = a3.client('upgrade', { cwd: c3 }), third = a3.give({ name, cwd: c3, chat: 'new' });
+        rs = [...await Promise.all(both), await third];
+        rs.push({ text: (await up).text, exit: (await up).code, upgrade: true });
+      } finally { approving.stop(); }
+      await pause(b.settleMs ?? 3000);
+      const all = await b.person.souls(name, { want: 2, sec: 10 }), running = await b.running(a.home);
+      const look = await a.client('look', { cwd: c1 }), again = await a.give({ name, cwd: c1, chat: 'new' });
+      const refusals = rs.filter((r) => r.exit !== 0 && r.exit !== null), plainOnes = refusals.map((r) => plain(r.text, /`node |run |wait|again|upgrade/i));
+      return { saw: rs.map((r, i) => `${['chat 1', 'chat 2', 'chat 3', 'upgrade'][i]}: ${r.text.slice(0, 200)}`).join(' | '), checks: [
+        ck('one-soul', all.length === 1 && connected(all), `${all.length} Soul(s) named ${name} on the page${all.length ? ` (${soulsWords(all)})` : ''}`),
+        ck('one-background-process', running === 1, `${running} process(es) of the home`),
+        ck('no-lock-blocks', look.code === 0 && again.exit === 0, `look then the line again: exit ${look.code}, ${again.exit}${again.exit ? ` ("${again.text.slice(0, 160)}")` : ''}`),
+        ck('refusals-name-one-thing', plainOnes.every((p) => p.ok), refusals.length ? refusals.map((r, i) => `exit ${r.exit}: ${plainOnes[i].detail}`).join('; ') : 'nothing was refused')] };
+    } },
+];
+ROWS.push(...ROWS_TWO);
+
 async function another(b, { name, person, world, clicksAllowed }) {
   const first = b.name(), a = b.agent(), cwd = a.folder('chat');
   const m = await made(b, a, first, cwd);
@@ -238,7 +450,7 @@ const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').t
 /** break.md: one line per row, then the findings. */
 export function markdown(rep) {
   const n = (s) => rep.rows.filter((r) => r.status === s).length, L = [];
-  L.push('# The start, broken on purpose (part one)', '', `Run ${rep.stamp}, ${rep.seconds ?? '?'} s. Client under test: ${rep.client?.version ?? 'unknown'} (${rep.client?.sha256 ?? 'no hash'}), ${rep.client?.from ?? ''}. Build: ${rep.build ?? 'unknown'}.`,
+  L.push('# The start, broken on purpose', '', `Run ${rep.stamp}, ${rep.seconds ?? '?'} s. Client under test: ${rep.client?.version ?? 'unknown'} (${rep.client?.sha256 ?? 'no hash'}), ${rep.client?.from ?? ''}. Build: ${rep.build ?? 'unknown'}.`,
     `${n('pass')} pass, ${n('fail')} fail, ${n('not-run')} not run.`, '');
   if (rep.aborted) L.push(`**Stopped:** ${rep.aborted}`, '');
   L.push('| Row | Quality | Do | Result | Failed checks | What the owner would have seen |', '|---|---|---|---|---|---|');
@@ -280,9 +492,23 @@ export async function holdDoor(world, { match = /\/v1\/pair\/poll$/ } = {}) {
 
 const NAMES = ['Asha', 'Bruno', 'Calla', 'Dov', 'Elke', 'Farid', 'Greta', 'Hugo', 'Ines', 'Jonas', 'Kaia', 'Lev', 'Mina', 'Nico', 'Odile', 'Pavel', 'Quinn', 'Rosa', 'Sven', 'Tova', 'Ugo', 'Vera', 'Wim', 'Xena', 'Yara', 'Zeno', 'Alba', 'Boaz', 'Cleo', 'Dag'];
 
+/** The previous release's served set, by hash: the pinned release when a set built from a checkout is under test, or
+ *  `--previous <x.y.z>` (its hash and length from that release's release.json; the file is checked against them as
+ *  pin.mjs checks the pin's). → a folder, or null */
+async function previousSet({ out, repo, previous, served: test, pinned }) {
+  const version = (d) => JSON.parse(readFileSync(join(d, 'soul-client.json'), 'utf8')).version;
+  if (!previous) return test && version(test) !== version(pinned) ? pinned : null;
+  const { served, readPin } = await import(pathToFileURL(join(repo, 'v2/client/pin.mjs')).href);
+  const meta = join(out, `release-${previous}.json`), dir = join(out, `previous-${previous}`);
+  execFileSync('gh', ['release', 'download', `v${previous}`, '--repo', 'soulsimulation/soul', '--pattern', 'release.json', '--output', meta, '--clobber'], { stdio: 'ignore' });
+  const r = JSON.parse(readFileSync(meta, 'utf8'));
+  await served({ out: dir, pin: { ...readPin(join(repo, 'v2/client/release.json')), version: r.version, sha256: r.sha256, bytes: r.bytes } });
+  return dir;
+}
+
 /** The real bench: the local prod-like stack (two, for the other world), the served set under test put where the world
  *  serves it, the person's browser signed in as the local test person. */
-async function localBench({ out, repo, template, headed, node18, oldCardMin, served, second, log, onStarting = () => {} }) {
+async function localBench({ out, repo, template, headed, node18, oldCardMin, served, previous = null, newer = null, second, log, onStarting = () => {} }) {
   const { startStack } = await import('./first-day.mjs');
   const { walkHome, stopAgentProcesses } = await import('./agent.mjs');
   const { openBrowser, pageState, waitLive } = await import('./page.mjs');
@@ -293,8 +519,13 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
     // the served sets: the pinned release's, and the one under test
     const pinned = join(out, 'pinned');
     execFileSync(process.execPath, [join(repo, 'v2/client/pin.mjs'), 'served', '--out', pinned], { cwd: repo, stdio: 'ignore' });
-    const sets = { pinned, test: served ? resolve(served) : pinned };
-    if (!existsSync(join(sets.test, 'soul-client.json'))) throw new Error(`${sets.test} is not a served set (no soul-client.json)`);
+    const sets = { pinned, test: served ? resolve(served) : pinned, newer: newer ? resolve(newer) : null, previous: await previousSet({ out, repo, previous, served, pinned }) };
+    for (const k of ['test', 'newer', 'previous']) if (sets[k] && !existsSync(join(sets[k], 'soul-client.json'))) throw new Error(`${sets[k]} is not a served set (no soul-client.json)`);
+    const versionOf = (dir) => JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8')).version;
+    log(`served sets: ${Object.entries(sets).filter(([, d]) => d).map(([k, d]) => `${k} ${versionOf(d)}`).join(', ')}`);
+    // the battery makes more Souls for its one test person than an account may hold (20, directoryd's `too-many`); no
+    // row is about that cap, so the local stacks' directories allow more (#6566: the full run hit it at N1)
+    process.env.DIRECTORYD_SOULS_PER_ACCOUNT ??= '200';
     const starting = [startStack({ repo, template, dir: join(out, 'stack'), log }), ...(second ? [startStack({ repo, template, dir: join(out, 'stack-2'), log })] : [])];
     for (const s of starting) s.then((x) => stops.push(x.stop), () => {});
     // a run stopped while its stacks start still stops them: a stack can be stopped only once it is ready
@@ -303,6 +534,16 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
     const browser = await openBrowser({ out, headed }); stops.push(() => browser.close());
     let serving = null;
     const serve = async (which) => { if (serving === which) return; for (const d of ['stack', 'stack-2'].slice(0, stacks.length)) cpSync(sets[which], join(out, d, 'client'), { recursive: true }); serving = which; };
+    // the world's oldest accepted client, raised for a row (the served set's minVersion, which /v1/config gives)
+    const floor = async (v) => {
+      const files = ['stack', 'stack-2'].slice(0, stacks.length).map((d) => join(out, d, 'client', 'soul-client.json')), was = files.map((f) => readFileSync(f, 'utf8'));
+      files.forEach((f, i) => writeFileSync(f, JSON.stringify({ ...JSON.parse(was[i]), minVersion: v }, null, 2)));
+      return async () => files.forEach((f, i) => writeFileSync(f, was[i]));
+    };
+    // a news item on the local site: the launcher's operator call, which only a direct loopback caller may make
+    const launcher = `http://127.0.0.1:${Number(new URL(stacks[0].page).port) + 1}`;
+    const news = (title) => fetch(`${launcher}/__sim/op/feed-post`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'service', title, body: 'An item the break battery posted.' }) })
+      .then(async (r) => ({ ok: r.ok, detail: `the site answered ${r.status}${r.ok ? '' : `: ${(await r.text()).slice(0, 160)}`}` }), (e) => ({ ok: false, detail: e.message }));
     await serve('test');
     const sides = [];
     for (const stack of stacks) {
@@ -323,7 +564,8 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
     const config = await fetch(`${sides[0].world}/v1/config`).then((r) => r.json()).catch(() => null);
     let n = 0;
     const bench = {
-      world: sides[0].world, person: sides[0].person, second: sides[1] ?? null, node18, oldCardMs: oldCardMin ? oldCardMin * 60_000 : 0, serve,
+      world: sides[0].world, person: sides[0].person, second: sides[1] ?? null, node18, oldCardMs: oldCardMin ? oldCardMin * 60_000 : 0, serve, sets, floor, news, owner: TEST_PERSON,
+      readsFloor: () => readFileSync(join(sets.test, 'soul.mjs')).includes('minVersion'),
       client: { version: config?.soulClient?.version ?? null, sha256: config?.soulClient?.sha256 ?? null, from: served ? 'a served set built from a soul checkout (--served)' : 'the pinned release' },
       name: () => NAMES[n++ % NAMES.length], now: Date.now, until: async (at) => { if (at > Date.now()) { log(`waiting ${Math.round((at - Date.now()) / 1000)} s for the old card`); await pause(at - Date.now()); } },
       agent: ({ node = null, world = null, home = null, page = null } = {}) => {
@@ -390,6 +632,34 @@ function personOn(page, { pageState, open }) {
       return out;
     },
     said: async (text) => (await pageState(page)).speech.some((w) => String(w.text ?? '').includes(text)),
+    /** The owner writes to the Soul from its card ("Message your agent"). → whether the page sent it */
+    message: async (name, text) => {
+      const s = (await named(name))[0];
+      if (!s) return false;
+      await page.evaluate((id) => { location.hash = `soul/${encodeURIComponent(id)}`; }, s.id).catch(() => {});
+      const box = page.locator('input[aria-label="Message your agent"]').first();
+      const ok = await box.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false);
+      if (ok) { await box.fill(text); await box.press('Enter'); await pause(2000); }
+      await page.evaluate(() => { location.hash = ''; }).catch(() => {});
+      return ok;
+    },
+    /** The line the Soul's card gives the owner to paste into a new chat (its start prompt), or null. */
+    cardLine: async (name) => {
+      const s = (await named(name))[0];
+      if (!s) return null;
+      await page.evaluate((id) => { location.hash = `soul/${encodeURIComponent(id)}`; }, s.id).catch(() => {});
+      const p = page.locator('p.soul-prompt').first();
+      const text = await p.waitFor({ state: 'attached', timeout: 45_000 }).then(() => p.textContent(), () => null);
+      await page.evaluate(() => { location.hash = ''; }).catch(() => {});
+      return text?.trim() || null;
+    },
+    /** Approves every card for these names as it comes up, until stopped. → {add(names), stop()} */
+    approveAll: (names) => {
+      const want = new Set(names.map((n) => n.toLowerCase()));
+      let on = true;
+      (async () => { while (on) { const c = await shown(); if (c?.pending && want.has(c.name.toLowerCase())) await press('approve', c); await pause(700); } })();
+      return { add: (ns) => ns.forEach((n) => want.add(n.toLowerCase())), stop: () => { on = false; } };
+    },
   };
 }
 
@@ -414,7 +684,7 @@ if (isMain(import.meta.url)) {
   try { build = execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   let bench = null, starting = null;
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await (bench ? bench.close() : starting?.())?.catch(() => {}); process.exit(130); });
-  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), second: !has('no-second-world'), log, onStarting: (stop) => { starting = stop; } });
+  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), previous: opt('previous'), newer: opt('newer'), second: !has('no-second-world'), log, onStarting: (stop) => { starting = stop; } });
   const rep = await breakStart(bench, { only: opt('only')?.split(',') ?? null, log, stamp, build });
   if (rep.left) rep.left.souls = !had && existsSync(mine);
   writeFileSync(join(out, 'break.json'), JSON.stringify(rep, null, 1));
