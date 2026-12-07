@@ -1,8 +1,10 @@
 {
   "schema": "souls-named-batch/1",
   "world": "eden-2026",
-  "note": "Eden showcase S11 (#6228): craft workshops in the barn and the market pavilion. Adds only; nothing moved or removed. The pavilion already holds a row of market stalls whose south side Souls cannot reach, so its small kits lie on the stalls' tables turned to the stallholders' (north) side, and its benches stand against the north posts facing them.",
+  "note": "Eden showcase S11 (#6228): craft workshops in the barn and the market pavilion. Adds things, and moves the pavilion's back crate and barrel clear of where a medium body stands to use what is beside them (#6636); nothing removed. The pavilion already holds a row of market stalls whose south side Souls cannot reach, so its small kits lie on the stalls' tables turned to the stallholders' (north) side, and its benches stand against the north posts facing them.",
   "ops": [
+    {"op": "move", "node": "market-pergola-crate-2", "from": [69.8, 0, 31.3], "from_r": 0.4, "at": [79.0, 0, 33.0], "r": 0},
+    {"op": "move", "node": "market-pergola-barrel", "from": [73.8, 0, 31.4], "from_r": 0, "at": [78.0, 0, 33.0], "r": 0},
     {"op": "place", "name": "showcase-makers-papermaking", "kind": "eden:papermaking_station", "in": "eden-barn-1/Barn", "at": [5.43, 0, -1.25], "yaw": 4.7124, "title": "Papermaking station"},
     {"op": "place", "name": "showcase-makers-pottery", "kind": "eden:pottery_bench", "in": "eden-barn-1/Barn", "at": [5.48, 0, 0.6], "yaw": 4.7124, "title": "Pottery bench"},
     {"op": "place", "name": "showcase-makers-loom", "kind": "eden:table_loom", "in": "eden-barn-1/Barn", "at": [2.7, 0, 0.9], "yaw": 4.7124, "title": "Table loom"},
