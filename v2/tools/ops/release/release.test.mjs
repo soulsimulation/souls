@@ -230,6 +230,8 @@ test('move: the directory and the origin go on the release once, after the world
   // R13: the move gave the directory the mailbox key before it restarted it, and checked the gateways (none here)
   assert.match(read(join(ok.env.RELEASE_ETC, 'directory.args')), / --mailbox-key \S+mailbox\.key\n$/);
   assert.match(moved.stdout, /mailbox: add --mailbox-key [\s\S]*mailbox: no gateway here to check/);
+  // #6535: the move adds the kept inbox after the mailbox, before the gateway (none here)
+  assert.match(moved.stdout, /mailbox: add --mailbox-key [\s\S]*inbox: no gateway here\n[\s\S]*move: gateway-upgrade/);
   // #6199: the move set the Eden alias, after the mailbox and before the gateway
   assert.match(moved.stdout, /mailbox: [\s\S]*eden-alias: created: eden-2026 -> eden\n[\s\S]*move: gateway-upgrade/);
   assert.equal(JSON.parse(read(okMap)).aliases['eden-2026'], 'eden');
@@ -443,6 +445,38 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
   assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
   assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
+});
+
+test('inbox: plan names each gateway file without --inbox-dir and changes nothing; apply adds it once, last; a placed world is left alone and still resumes', () => {
+  const root = join(dir, 'inbox-root'), etc = join(root, 'etc/souls'), env = { RELEASE_ETC: etc };
+  const read = (f) => readFileSync(f, 'utf8');
+  const place = (name) => spawnSync('bash', [join(here, '..', 'place-world.sh'), '--configuration-only', '--instance', name, '--port', '7500', '--resume'], { encoding: 'utf8', env: { ...process.env, PLACE_ROOT: root } });
+  const fresh = `${'a'.repeat(32)}-${'1'.repeat(32)}-0`, old = `${'b'.repeat(32)}-${'2'.repeat(32)}-0`;
+  assert.match(run(['inbox', 'plan'], env).stdout, /no gateway here\nchanged: *\n?$/);
+  for (const w of [fresh, old]) { const p = place(w); assert.equal(p.status, 0, p.stderr); }
+  const freshFile = join(etc, `gateway-${fresh}.env`), oldFile = join(etc, `gateway-${old}.env`), placed = read(oldFile), freshText = read(freshFile);
+  assert.match(placed, new RegExp(` --inbox-dir /var/lib/souls/worlds/worlds/${old}/inbox\n$`), 'place-world.sh writes it last');
+  // a world placed before #6535: the same line without the flag; and a file with no tokens to place it beside
+  writeFileSync(oldFile, placed.replace(/ --inbox-dir \S+\n$/, '\n')); chmodSync(oldFile, 0o640);
+  writeFileSync(join(etc, 'gateway-odd.env'), 'GATEWAYD_ARGS=--listen 127.0.0.1:7502\n');
+  const before = read(oldFile), plan = run(['inbox', 'plan'], env);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, new RegExp(`inbox: would add --inbox-dir /var/lib/souls/worlds/worlds/${old}/inbox to \\S+gateway-${old}\\.env`));
+  assert.match(plan.stdout, /gateway-odd\.env has no --tokens; left as it is/);
+  assert.match(plan.stdout, new RegExp(`^changed: ${old}$`, 'm'), 'only the file without it');
+  assert.equal(read(oldFile), before, 'a plan changes nothing');
+  const applied = run(['inbox', 'apply'], env);
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(applied.stdout, new RegExp(`^changed: ${old}$`, 'm'));
+  assert.equal(read(oldFile), placed, 'apply adds the flag at the end: the line place-world.sh writes');
+  assert.equal(statSync(oldFile).mode & 0o777, 0o640, 'the file keeps its mode');
+  assert.equal(read(freshFile), freshText, 'a world placed with the flag is left alone');
+  assert.equal(read(join(etc, 'gateway-odd.env')), 'GATEWAYD_ARGS=--listen 127.0.0.1:7502\n');
+  const again = run(['inbox', 'apply'], env);
+  assert.match(again.stdout, /every gateway already has --inbox-dir\nchanged: *\n?$/);
+  assert.equal(read(oldFile), placed, 'a second apply changes nothing');
+  const resumed = place(old);
+  assert.equal(resumed.status, 0, `place-world.sh --resume accepts the file apply changed: ${resumed.stderr}`);
 });
 
 test('eden-alias: created, unchanged, a stale one of Eden\'s replaced, one held by another world refused; plan changes nothing', () => {
