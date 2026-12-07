@@ -107,6 +107,7 @@ jobs:
           node --test --test-concurrency=1
           tools/assets/manifest.test.mjs
           tools/assets/mars-web.test.mjs
+          tools/assets/mars-web.paths.test.mjs
           .github/scripts/ci-scope.test.mjs
           .github/scripts/ci-main.test.mjs
           .github/scripts/codex-files.test.mjs
