@@ -40,7 +40,9 @@ service and data names stay `sim-*`. Every listed world runs the engine's `world
 - **No required gate receipt.** The input `gate` defaults to `report`: the job `receipts` is skipped and nothing
   waits for a Modal gate receipt. `gate=required` restores the old check ([accepted exceptions](#accepted-exceptions)).
 - **The nightly.** A release is main at a green nightly (`ci.yml`'s daily full-scope run on main, 06:23 UTC), or its
-  summary says why not. No workflow checks this today: the release owner reads the last daily run and writes why.
+  summary says why not. `release-v2.yml`'s preflight prints the last completed daily run's result, commit and age; a
+  real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
+  that reason is then the first line of the summary (a dry run says what a real run would do and goes on; #6397).
 - **The checks at the head.** `v2/tools/ops/release/release.sh checks` refuses a head where `ci-ok`, the seven v2
   CI legs, `scrub-guard` or `gitleaks` has not passed. The merge queue's green `ci` run at the head counts, so a
   merged fix needs no run of its own on main ([the list](../v2/docs/release.md#the-checks-a-release-head-must-pass)).

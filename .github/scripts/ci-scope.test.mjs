@@ -6,11 +6,12 @@ import { execFileSync } from 'node:child_process';
 import { FULL_EVENTS, GOD_SKILL_TESTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
+import { REPORT_ONLY } from './nightly-report.mjs';
 
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
-// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots).
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
 /** BY_DIFF less the pick-up check and the playtest tests, which only their own paths select (K36b, #6669). */
 const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest');
@@ -494,12 +495,30 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && j.name !== 'pickup' && j.name !== 'playtest').map(j => j.name), 'true']);
 });
 
-test('v2-worldd-nightly and v2-worldd-slots run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
-  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots']) {
+test('v2-worldd-nightly, v2-worldd-slots and v2-worldd-rack run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-worldd-rack']) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
     for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
     for (const f of ['v2/crates/worldd/tests/edit_served.rs', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
   }
+});
+
+test('v2-worldd-rack only reports (#6397): ci.yml lets it fail, ci-ok reads it only through qualify, the nightly report skips it', () => {
+  assert.deepEqual(JOBS.filter(j => j.report).map(j => j.name), ['v2-worldd-rack']);
+  assert.deepEqual(REPORT_ONLY, JOBS.filter(j => j.report).map(j => j.name));
+  const rack = run('--files', '', '--event', 'schedule');
+  assert.ok(rack.matrix.includes('v2-worldd-rack'));
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  const qualify = /^  qualify:[\s\S]*?(?=^  \S)/m.exec(workflow)?.[0] ?? '';
+  assert.match(qualify, /^    continue-on-error: \$\{\{ matrix\.report \|\| false \}\}$/m);
+  assert.doesNotMatch(workflow.slice(workflow.indexOf('\n  ci-ok:')), /rack/, 'ci-ok names no rack job of its own');
+  // ci.sh: the leg runs only in a full run, picks its tests by the `rack` reason, and fails only on the build.
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  assert.match(ci, /^if on worldd-rack && \[\[ -n \$full \]\]; then tests_worldd_rack; fi$/m);
+  const fn = /^tests_worldd_rack\(\) \{[\s\S]*?^\}/m.exec(ci)?.[0] ?? '';
+  assert.match(fn, /#\\\[ignore = "rack/);
+  assert.match(fn, /step tests-worldd-rack-build cargo test -p worldd --locked --test edit_served --no-run\n/);
+  assert.match(fn, /\|\| true\n/);
 });
 
 

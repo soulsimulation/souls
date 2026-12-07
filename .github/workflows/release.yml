@@ -118,6 +118,9 @@ on:
         description: Run the walks, poster and stall on the GPU runner against the live build and stop. No probe, no environment, no secret, nothing staged; any branch
         type: boolean
         default: false
+      nightly_red_reason:
+        description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -138,6 +141,14 @@ jobs:
       label: ${{ steps.refs.outputs.label }}
       date: ${{ steps.refs.outputs.date }}
     steps:
+      # The reason a release goes out on a nightly that is not green leads the summary (#6397); release-v2.yml's
+      # preflight reads the nightly and stops a real run without one.
+      - name: The nightly's reason
+        if: ${{ inputs.nightly_red_reason != '' }}
+        env:
+          REASON: ${{ inputs.nightly_red_reason }}
+        run: |
+          echo "Released on a nightly that is not green: ${REASON%%$'\n'*}" >> "$GITHUB_STEP_SUMMARY"
       - name: Required secrets and variables
         if: ${{ !inputs.receipts_only && !inputs.eyes_only }}
         env:
@@ -727,6 +738,7 @@ jobs:
       date: ${{ needs.preflight.outputs.date }}
       called: true
       part: stage
+      nightly_red_reason: ${{ inputs.nightly_red_reason }}
 
   v2-move:
     needs: [preflight, v2]
@@ -747,6 +759,7 @@ jobs:
       reseed: ${{ inputs.reseed }}
       called: true
       part: move
+      nightly_red_reason: ${{ inputs.nightly_red_reason }}
 
   # Once both have moved (or, in a dry run, both stayed): Eden's page answers at its address and names the build it
   # should. A real ship: today's system's we-<sha12>; a dry run: the live build, unchanged.
