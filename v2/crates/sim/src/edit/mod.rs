@@ -460,21 +460,22 @@ fn effects(
         .collect();
     // A kind the world defines (#6780): its record as the tree holds it, or as this edit defines it (the check made its
     // fields the canonical record and full name).
-    let held = |full: &str| {
-        defined::defined_named(tree, full).or_else(|| {
-            edit.ops.iter().find_map(|op| match op {
-                Op::Place { kind, fields, .. }
-                    if defined::is_definition(kind.as_str())
-                        && defined::named(fields) == Some(full) =>
-                {
-                    match fields.get(&defined::ENTRY) {
-                        Some(Value::Bytes(b)) => defined::stored(full, b),
-                        _ => None,
-                    }
+    let batch: BTreeMap<&str, &[u8]> = edit
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Place { kind, fields, .. } if defined::is_definition(kind.as_str()) => {
+                match fields.get(&defined::ENTRY) {
+                    Some(Value::Bytes(b)) => Some((defined::named(fields)?, b.as_slice())),
+                    _ => None,
                 }
-                _ => None,
-            })
+            }
+            _ => None,
         })
+        .collect();
+    let held = |full: &str| {
+        defined::defined_named(tree, full)
+            .or_else(|| batch.get(full).and_then(|b| defined::stored(full, b)))
     };
     let id = |r: Ref| match r {
         Ref::Node(id) => id,
