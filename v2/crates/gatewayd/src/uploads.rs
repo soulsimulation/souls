@@ -9,7 +9,12 @@
 //!   `reason` too), the hash being `souls/upload/1` over the stripped bytes; a refusal is `422 {"refused":
 //!   "upload.<name>", "detail": ..}`, and nothing is kept.
 //! - **Kept by hash:** an allowed upload's bytes in `<dir>/<hash>`, a held one's in `<dir>/held/<hash>`, so they
-//!   outlast a restart. Releasing or removing a held upload is W9's.
+//!   outlast a restart. Releasing or removing a held upload is W9's. The bytes are on the disk only: this process
+//!   keeps none once written (#6583).
+//! - **The folder is the count (#6583):** at start the files of both folders whose names are a hash count against the
+//!   world's limits ([`assets::store::WorldLimits`], 2,000 files and 500 MB unless `--uploads-count <n>` and
+//!   `--uploads-bytes <n>`, read by [`limits`]), so a limit holds across a restart; a file already kept counts once. A
+//!   `<hash>.part` left by a crash is removed; anything else there is neither counted nor touched.
 //! - **`GET /v2/uploads/<hash>`** serves an allowed upload's bytes, with their type and a year's immutable caching
 //!   (the bytes are their hash's); held, removed or unknown is 404. No sign-in: a page draws what a world shows.
 //! - **One at a time:** checks run on a blocking thread, one upload at a time per gateway, each logged with its size,
@@ -32,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use assets::child::{self, Checker};
-use assets::store::{State as Kept, Store};
+use assets::store::{State as Kept, Store, WorldLimits};
 use assets::tops;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
@@ -85,6 +90,9 @@ impl Uploads {
         if hold {
             store.classifier = Arc::new(HoldAll);
         }
+        for folder in [dir.to_owned(), dir.join("held")] {
+            count_folder(&folder, &mut store)?;
+        }
         Ok(Uploads {
             dir: dir.to_owned(),
             store: Mutex::new(store),
@@ -92,6 +100,17 @@ impl Uploads {
             tops: Mutex::new(tops::Cache::new()),
             measuring: Mutex::new(()),
         })
+    }
+
+    /// These uploads under `limits` in place of [`WorldLimits::default`].
+    pub fn with_limits(self, limits: WorldLimits) -> Uploads {
+        self.store.lock().unwrap_or_else(|e| e.into_inner()).limits = limits;
+        self
+    }
+
+    /// What the world's limits count now: files, and their bytes.
+    pub fn used(&self) -> WorldLimits {
+        self.store.lock().unwrap_or_else(|e| e.into_inner()).used()
     }
 
     /// These uploads with their tops measured by `checker` (its program and bounds) in place of the store's.
@@ -118,6 +137,53 @@ impl Uploads {
             _ => kept.keep(key, answer),
         }
     }
+}
+
+/// Whether `name` is a hash as a file here is named: `1220` and 64 lowercase hex digits.
+fn is_hash(name: &str) -> bool {
+    name.len() == 68
+        && name.starts_with("1220")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Counts the hash-named regular files of `folder` into `store`, and removes the `<hash>.part` files a crash left.
+fn count_folder(folder: &Path, store: &mut Store) -> Result<(), String> {
+    let at = |e: std::io::Error| format!("{}: {e}", folder.display());
+    for entry in std::fs::read_dir(folder).map_err(at)? {
+        let entry = entry.map_err(at)?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let meta = entry.metadata().map_err(at)?;
+        if !meta.is_file() {
+            continue;
+        }
+        if name.strip_suffix(".part").is_some_and(is_hash) {
+            std::fs::remove_file(entry.path()).map_err(at)?;
+        } else if is_hash(&name) {
+            store.counting(name, meta.len());
+        }
+    }
+    Ok(())
+}
+
+/// The world's upload limits from the gateway's arguments: `--uploads-count <n>` files and `--uploads-bytes <n>`
+/// bytes, each [`WorldLimits::default`]'s when absent.
+pub fn limits(arg: impl Fn(&str) -> Option<String>) -> Result<WorldLimits, String> {
+    let mut limits = WorldLimits::default();
+    for (name, to) in [
+        ("--uploads-count", &mut limits.count),
+        ("--uploads-bytes", &mut limits.bytes),
+    ] {
+        if let Some(v) = arg(name) {
+            *to = v
+                .parse()
+                .map_err(|_| format!("{name} is a whole number, not {v:?}"))?;
+        }
+    }
+    Ok(limits)
 }
 
 /// `--uploads-hold`: every upload is held for the owner's review (W9 releases it), none served until then.
@@ -215,9 +281,8 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         let up = gw2.uploads.get().expect("checked above");
         let mut store = up.store.lock().unwrap_or_else(|e| e.into_inner());
         store.creator = creator;
-        let receipt = store.upload(actor, &body)?;
+        let (receipt, bytes) = store.upload(actor, &body)?;
         let record = store.record(receipt.reference).cloned();
-        let bytes = store.kept(receipt.reference).map(<[u8]>::to_vec);
         Ok::<_, assets::check::Refused>((receipt, record, bytes))
     })
     .await;
@@ -240,9 +305,14 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         }
     };
     let hash = to_hex(&receipt.hash.to_bytes());
-    let (state, reason, path, bytes) = match (&receipt.state, kept) {
-        (Kept::Allowed, Some(b)) => ("allowed", None, dir.join(&hash), b),
-        (Kept::Held(why), Some(b)) => ("held", Some(why.clone()), dir.join("held").join(&hash), b),
+    let (state, reason, path, bytes) = match &receipt.state {
+        Kept::Allowed => ("allowed", None, dir.join(&hash), kept),
+        Kept::Held(why) => (
+            "held",
+            Some(why.clone()),
+            dir.join("held").join(&hash),
+            kept,
+        ),
         _ => {
             return refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -365,13 +435,8 @@ pub async fn serve(State(gw): State<Arc<Gateway>>, UrlPath(hash): UrlPath<String
     let Some(up) = gw.uploads.get() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    // Only a hash names a file here: `1220` and 64 lowercase hex digits.
-    if hash.len() != 68
-        || !hash.starts_with("1220")
-        || !hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    // Only a hash names a file here.
+    if !is_hash(&hash) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let path = up.dir.join(&hash);
@@ -430,12 +495,7 @@ fn uploaded_model(entry: &[u8]) -> Option<String> {
 
 /// Whether `hash` (`1220` and 64 lowercase hex digits) is an allowed upload kept here, as `GET /v2/uploads/<hash>` serves.
 fn allowed(gw: &Gateway, hash: &str) -> bool {
-    let named = hash.len() == 68
-        && hash.starts_with("1220")
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    named
+    is_hash(hash)
         && gw
             .uploads
             .get()

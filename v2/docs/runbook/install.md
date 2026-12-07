@@ -43,7 +43,11 @@ entries (`--entries <world>/entries`), which the gateway serves to the world's p
 and the world's kinds text beside them (`<world>/world.kinds`) at `/v2/kinds`, which a creator's client keeps to check
 its edits against; a gateway whose entries folder is missing or empty refuses to start. It ends with the world's
 uploads folder (`--uploads <world>/uploads`, #1960), where the creator's checked models and pictures are kept and
-served by hash; the gateway refuses to start without `assets-check` beside it.
+served by hash; the gateway refuses to start without `assets-check` beside it. A world holds at most 2,000 uploads
+and 500 MB of them (refused `upload.world-count` and `upload.world-bytes`), so one world cannot fill the disk every
+world's log shares; `--uploads-count <n>` and `--uploads-bytes <n>` on the gateway's arguments change them for one
+world. The gateway counts them from the folder (and its `held` folder) at each start, a file sent twice once, and
+keeps no upload in memory (#6583).
 
 A world placed before 25 Nov 2026 has no `--uploads`, so its creator's uploads are refused `upload.off`. Once a
 release with `assets-check` has moved (it is then at `/usr/local/lib/souls/assets-check`), add it on the host as the
