@@ -54,6 +54,24 @@ function answer(dir, path) {
     return { status: 200, type: typeOf(name), body: readBounded(join(dir, name), 32 * 1024 * 1024) };
   } catch { return null; }
 }
+// An old-line Soul client (2.x, tools/world-launcher/soul/eden.mjs) names itself in `x-soul-client` with a bare version;
+// the new client sends none. Its calls under /v1/edge and /v1/agent to a world on the new engine are answered with the
+// frozen refusal it understands (docs/architecture/api.md, "Soul client upgrade"): it prints "needs <min> or newer ...
+// Run: <run>", and `serve` stops instead of retrying. Its own `upgrade` cannot cross to the new client (0.x is not
+// newer than 2.x), so `run` is the way the world's instructions.md fetches the new one: download it and its hash,
+// check it, run its `upgrade`. The old client appends the home's world key to `run`; the closing `echo upgraded`
+// takes that word as text, so the steps still run as written.
+const OLD_CLIENT_PATH = /^\/v1\/(edge|agent)(\/|$)/, BARE_VERSION = /^\d+\.\d+\.\d+$/;
+export const NEW_ENGINE_CLIENT = "the new engine's eden.mjs";
+export const upgradeSteps = (world) => `curl -fsSO ${world}/eden.mjs && curl -fsSO ${world}/eden.mjs.sha256 && shasum -a 256 -c eden.mjs.sha256 && node eden.mjs upgrade && echo upgraded`;
+/** The `client.upgrade-required` body for an old-line Soul client's request at `path` (under the world) of a world on
+ *  the new engine at `world` (its public address), else null. */
+export function oldClientRefusal(req, path, world) {
+  const have = req?.headers?.['x-soul-client'];
+  if (!world || !OLD_CLIENT_PATH.test(path) || typeof have !== 'string' || !BARE_VERSION.test(have)) return null;
+  const run = upgradeSteps(world);
+  return { ok: false, code: 'client.upgrade-required', message: `This world now runs on the new engine, and this Soul client (${have}) cannot reach it. Run: ${run}`, min: NEW_ENGINE_CLIENT, have, run };
+}
 // The same public stream path the v2 origin's routes accept (v2/tools/origin/world-routes.mjs): `/s/…/`, no dot segments.
 const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
 // A world's gateway paths its agents use (the front door's `moved-gateway`): the socket, a creator's posts, the entries,
@@ -455,7 +473,8 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
     /** `o.config()`: the routed world's page config, which its `/v1/config` answers beside `soulClient` (else only that).
      *  `o.cold`: the world has no old process to ask (24 Nov; D2b: every moved world, launcher.mjs oldCold): a view not
      *  published for this stream is then answered 404 `world.new-engine`, as for a world with no old twin, and the page
-     *  draws the world from its stream (W2, stream-scene.ts). */
+     *  draws the world from its stream (W2, stream-scene.ts). `o.world`: the world's public address, which an old-line
+     *  Soul client's refused write is told to fetch the new client from (`oldClientRefusal`). */
     /** Whether the old views are published for the world's current stream (its snapshot, in staticDir or held). */
     published(w) {
       const stream = this.v2Stream(w);
@@ -582,6 +601,8 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
         return true;
       }
       if (mutating) {
+        const told = oldClientRefusal(req, path, o?.world);
+        if (told) { res.writeHead(426, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? undefined : JSON.stringify(told)); return true; }
         res.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, code: 'world.new-engine', message: 'This world uses the new engine. Run: node eden.mjs upgrade' }));
         return true;
