@@ -80,7 +80,7 @@ const EVENT = /^(conversation:|game:|pair:|arrival:|ride:|activity:|crowd:)/;
  *  tier-1 shots have FLOOR_LOW to FLOOR_HIGH of the air time over the last FLOOR_WINDOW seconds; over FLOOR_HIGH the
  *  camera leaves them only once a story has been live FLOOR_AFTER seconds. */
 export const STORY_CAST = 6, SHOWN_STEP = 15, SHOWN_WINDOW = 180, SHOWN_MOST = 4;
-export const FLOOR_WINDOW = 120, FLOOR_LOW = .6, FLOOR_HIGH = .85, FLOOR_AFTER = 60;
+export const FLOOR_WINDOW = 120, FLOOR_LOW = .75, FLOOR_HIGH = .85, FLOOR_AFTER = 60;
 const RESTING = /^(sit|warm|sit-ground|rest)$/;
 /** #6506: what is no gesture: standing, walking, sitting, lying. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn|stroll|sit|lie|sleep|rest)/;

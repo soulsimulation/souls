@@ -75,7 +75,7 @@ test('#6506 A2: a started activity of two sitters beats a walker; a member joini
   assert.equal(later.developed,-Infinity,'no development without a change');
 });
 
-test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shots have 60 to 85% of every rolling 2 minutes', () => {
+test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shots have 75 to 85% of every rolling 2 minutes (inside the issue\'s 60 to 85%)', () => {
   // (with town views, and in a world with none, where the others are only walkers and Souls standing about)
   for(const seed of [1,2,3,4,5]) for(const cast of [true,false]) for(const views of [L,[]]){
     const scene:Scene=t=>({input:{bodies:[body('s1',0,0,'sit'),body('s2',1,0,'sit'),body('s3',0,1,'sit'),...(views.length?[body('r',40,-5,'read'),body('d',-30,30,'dance'),body('p',30,40,'paint')]:[body('i',40,-5,'idle'),body('j',-30,30,'idle')]),body('w',10+t*.5,-20,'walk')],speaking:new Map(),now:t,landmarks:views},
@@ -83,7 +83,7 @@ test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shot
     const shot=film(new WorldDirector(seed,{cast}),scene,0,240);
     for(let end=120;end<=240;end+=5){
       const w=shot.filter(x=>x.t>=end-120&&x.t<end),share=w.filter(x=>tier1(x.c)).length/w.length;
-      assert.ok(share>=.6&&share<=.85,`seed ${seed} cast ${cast} views ${views.length}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
+      assert.ok(share>=.75&&share<=.85,`seed ${seed} cast ${cast} views ${views.length}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
     }
   }
 });
