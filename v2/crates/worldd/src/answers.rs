@@ -9684,8 +9684,9 @@ mod tests {
     }
 
     /// Sets the hand clock to `t` and returns once the world has run every tick due by it. A free-running loop runs at
-    /// most one tick, then takes one event, so two reports in a row that name the same tick mean none was left due;
-    /// and an intent sent before this call is taken at the first tick after `t`.
+    /// most one tick, then takes one event, so two reports in a row that name the same tick mean none was left due.
+    /// An intent sent before a call that leaves the clock where it stood is in hand by its return, and is taken at
+    /// the next tick the clock reaches; one sent just before the clock moves may be taken a tick later.
     fn run_until(w: &World, clock: &Mutex<Micros>, t: Micros) {
         *clock.lock().unwrap() = t;
         let report = || {
@@ -9731,13 +9732,14 @@ mod tests {
             &world,
             &toggle(pairs[3].0, pairs[3].1, 1, HAND0 + 60_000_000),
         );
+        // The clock unmoved: the act is in hand before the next tick can run.
         run_until(&world, &clock, HAND0);
         run_until(&world, &clock, HAND0 + 10_000);
         // Its deadline is after HAND0 + 100 ms: still open there.
         run_until(&world, &clock, HAND0 + DEADLINE);
         assert!(still_open(&rx), "open until its deadline");
-        // And by HAND0 + 110 ms: ended by then.
-        run_until(&world, &clock, HAND0 + DEADLINE + 20_000);
+        // And by HAND0 + 110 ms: ended at that tick.
+        run_until(&world, &clock, HAND0 + DEADLINE + 10_000);
         assert_eq!(reason(&answer(&rx)), TIMED_OUT);
         world.stop();
     }
@@ -9845,13 +9847,14 @@ mod tests {
         let small = send(&world, &small);
         let bulk = send(&world, &bulk);
         let act = send(&world, &toggle(body, thing, 1, i64::MAX));
+        // The clock unmoved: all three are in hand before the next tick can run.
         run_until(&world, &clock, HAND0);
         run_until(&world, &clock, HAND0 + tick);
         // The edit: open to 8 s (its deadline), `act.timed-out` from then and before 10 s, while the other two are
         // still open.
         run_until(&world, &clock, HAND0 + EDIT_ANSWERED_WITHIN);
         assert!(still_open(&small), "the edit is open to its 8 s");
-        run_until(&world, &clock, HAND0 + EDIT_ANSWERED_WITHIN + 2 * tick);
+        run_until(&world, &clock, HAND0 + EDIT_ANSWERED_WITHIN + tick);
         assert_eq!(
             reason(&answer(&small)),
             TIMED_OUT,
@@ -9863,7 +9866,7 @@ mod tests {
         run_until(&world, &clock, HAND0 + 10_000_000);
         assert!(still_open(&bulk), "the bulk edit stays open to its 10 s");
         assert!(still_open(&act), "the act stays open to its 10 s");
-        run_until(&world, &clock, HAND0 + 10_000_000 + 2 * tick);
+        run_until(&world, &clock, HAND0 + 10_000_000 + tick);
         for (what, rx) in [("bulk edit", &bulk), ("act", &act)] {
             assert_eq!(reason(&answer(rx)), TIMED_OUT, "{what}");
         }
