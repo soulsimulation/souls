@@ -1,8 +1,8 @@
 {
   "keys": [
     { "at_permille": 0, "hands": [null, [60, 20, -600]] },
-    { "at_permille": 400, "hands": [null, [330, -60, 230]], "look_mrad": -120 },
-    { "at_permille": 650, "hands": [null, [330, -60, 250]], "look_mrad": -120 },
+    { "at_permille": 400, "hands": [null, [200, 320, 140]], "look_mrad": -120 },
+    { "at_permille": 650, "hands": [null, [210, 320, 160]], "look_mrad": -120 },
     { "at_permille": 1000, "hands": [null, [60, 20, -600]] }
   ],
   "loop": false,
