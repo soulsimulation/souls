@@ -242,19 +242,24 @@ function withRouteOnly(fence, bindings, edge) {
     if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) return {};
     return value.worlds;
   };
-  const routed = (slug, r) => !bound.has(slug) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
+  // #6553: a row the table routes to the new engine (canonical, not archived, a public stream), bound or not; `routed`
+  // is such a row no binding binds (a world with no old twin)
+  const routedAny = (slug, r) => /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
     && r.canonical === true && r.archived !== true && publicStream(r.stream);
+  const routed = (slug, r) => !bound.has(slug) && routedAny(slug, r);
   const routeOnly = () => Object.entries(table()).filter(([slug, r]) => routed(slug, r)).map(([slug]) => slug);
   // 26 Nov: a world with no old twin answers its agents here, as the front door's own routes answer a moved world's
   // (v2/tools/ops/proxy/soul-game-moved.caddy `moved-world`): the bootstrap (and world.json) the client pairs from,
   // built from the routes file as the v2 origin builds it (v2/tools/origin/world-routes.mjs), and its gateway's agent
   // paths, which the launcher passes to that world's gatewayd. A created world is in no caddy line, so without this its
   // bootstrap was this launcher's 404 and no agent could pair with it or reach its gateway.
+  // #6553: a bound world's too, by its canonical slug (its table row), so a front door that lacks one of its agent
+  // paths costs a hop here, never 404 world.new-engine.
   const agent = (slug, path) => {
     const bootstrap = path === '/v1/bootstrap' || path === '/views/world.json';
     if (!bootstrap && !AGENT_PATH.test(path)) return null;
     const worlds = table(), r = Object.hasOwn(worlds, slug) ? worlds[slug] : null;
-    if (!routed(slug, r)) return null;
+    if (!routedAny(slug, r)) return null;
     const base = `/w/${slug}`;
     if (bootstrap) return { bootstrap: { world: slug, stream: r.stream, ...(publicStream(r.history) ? { history: r.history } : {}), directory: '/', gateway: `${base}/v2/ws`, creatorToken: `${base}/v2/creator-token` } };
     return { port: loopbackPort(r.gateway) };
