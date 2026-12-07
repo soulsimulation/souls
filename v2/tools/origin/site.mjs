@@ -23,7 +23,9 @@ import { opsOverview } from './ops.mjs';
 
 // install.sh puts the served-client adapter beside this file; the checkout keeps it with the client.
 const { answer } = await import(existsSync(new URL('./serve.mjs', import.meta.url)) ? './serve.mjs' : '../../client/served/serve.mjs');
-const CLIENT_PATH = /^\/w\/[a-z0-9][a-z0-9-]*\/(soul\.mjs|soul\.mjs\.sha256|eden\.mjs|eden\.mjs\.sha256|skill\.md|creator\.md|instructions\.md|safety\.md|llms\.txt|replica\.js|replica_bg\.wasm|v1\/config)$/;
+// A world's client address, by shape only: `/w/<slug>/` then `v1/config` or one file name. Which names are served is
+// the release's own list (its soul-client.json), so `answer` decides (#6341); a path it does not answer is not ours.
+const CLIENT_PATH = /^\/w\/[a-z0-9][a-z0-9-]*\/(v1\/config|[^/]+)$/;
 
 export const SITE_PATHS = Object.freeze(['/changelog', '/changelog/', '/changelog.md', '/v1/feed', '/ops', '/v1/auth/config']);
 export const FEED_LIMITS = Object.freeze({ pageDefault: 20, pageMax: 100 });
@@ -143,7 +145,7 @@ export function siteRoutes({ web = process.env.SOULS_WEB || '/usr/local/lib/soul
   };
   const handle = (req, res) => {
     const url = new URL(req.url, 'http://origin'), path = url.pathname;
-    const isClient = CLIENT_PATH.test(path);
+    const clientAnswer = CLIENT_PATH.test(path) ? answer(client, path) : null, isClient = !!clientAnswer;
     if (!SITE_PATHS.includes(path) && !isClient) return false;
     if (path === '/ops') { ops(req, res, url); return true; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { json(res, 405, { ok: false, code: 'read-only' }, { allow: 'GET, HEAD' }); return true; }
@@ -157,9 +159,8 @@ export function siteRoutes({ web = process.env.SOULS_WEB || '/usr/local/lib/soul
       return true;
     }
     if (isClient) {
-      const a = answer(client, path);
-      if (!a) json(res, 404, { ok: false, code: 'not-found' });
-      else res.writeHead(a.status, { 'content-type': a.type, 'content-length': a.body.length, 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : a.body);
+      const a = clientAnswer;
+      res.writeHead(a.status, { 'content-type': a.type, 'content-length': a.body.length, 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : a.body);
       return true;
     }
     if (path === '/v1/feed') feed.serve(req, res, url);
