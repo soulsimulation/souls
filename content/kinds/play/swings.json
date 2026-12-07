@@ -67,8 +67,12 @@
     "swing": "swing",
     "swing_set": "swing set",
     "play": "play",
-    "howto_swing": "Sit on a free swing and swing; get off when you are done."
+    "howto_swing": "Sit on a free swing and swing; get off when you are done.",
+    "red_swing": "red swing",
+    "blue_swing": "blue swing",
+    "swing_seat": "swing seat"
   },
-  "card": { "text": "card", "category": "playground", "synonyms": ["swing", "swing_set", "play"] },
+  "card": { "text": "card", "category": "playground", "synonyms": ["swing", "swing_set", "play"],
+    "parts": [{ "name": "red_swing", "aka": ["swing_seat"], "at": "swing_1" }, { "name": "blue_swing", "aka": ["swing_seat"], "at": "swing_2" }] },
   "howtos": { "swing": { "text": "howto_swing", "steps": [{ "form": "swing" }, { "form": "get_off" }] } }
 }

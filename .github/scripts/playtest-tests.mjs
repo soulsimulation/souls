@@ -16,11 +16,7 @@ export const NIGHTLY = [
 ];
 
 /** Red today, and the fix is not a one-line one: a task of its own, then the file comes off this list. */
-export const LEFT_OUT = {
-  'tools/playtest/review/test/near-targets.test.mjs': 'N1/N2: the hello-hamlet template moved, so checkNear no longer refuses an answer that names only the cottage',
-  'tools/playtest/scenarios/continuity/garden-pool-v2.test.mjs': 'pins the eden-2026 template by hash; the template has changed since, and a pin moves only with proof',
-  'tools/playtest/scenarios/unified/closed-entry-retention.test.mjs': 'diffs two commits of a branch that never reached main, so it cannot pass in any checkout of main',
-};
+export const LEFT_OUT = {};
 
 /** Every tools/playtest test file, sorted, skipping node_modules. */
 export function playtestTestFiles(root = '.') {

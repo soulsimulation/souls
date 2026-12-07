@@ -50,3 +50,24 @@ test('card: a purpose line, one category word and synonyms, all by reference to 
   const g = good(); g.card.synonyms = [];
   refused(g, 'card.synonyms', 'list');
 });
+
+test('card.parts (#6449): a part names a point or a slot of the entry, in one to three words by reference', () => {
+  const good = () => { const e = board(); e.points = {face: {role: 'contact', at_mm: [0, 1000, 0]}}; e.geometry = {bounds_mm: [1000, 2000, 1000]};
+    Object.assign(e.text, {writing_face: 'writing face', slate: 'slate', board_front: 'board front'});
+    e.card.parts = [{name: 'writing_face', aka: ['slate', 'board_front'], at: 'face'}]; return e; };
+  assert.deepEqual(F.validateEntry(good()), []);
+  const a = good(); a.card.parts[0].at = 'back';
+  refused(a, 'card.parts.0.at', 'point or a slot');
+  const b = good(); b.card.parts[0].name = 'the writing face';
+  refused(b, 'card.parts.0.name', 'text table');
+  const c = good(); c.text.slate = 'the face you write on';
+  refused(c, 'card.parts.0.aka.0', 'one to three words');
+  const d = good(); d.card.parts[0].role = 'contact';
+  refused(d, 'card.parts.0.role', 'unknown key');
+  const g = good(); g.card.parts = Array.from({length: F.CARD_PARTS_MOST + 1}, () => ({name: 'writing_face', at: 'face'}));
+  refused(g, 'card.parts', `one to ${F.CARD_PARTS_MOST}`);
+  const h = good(); h.card.parts = [{name: 'writing_face', at: 'face'}]; // aka is optional
+  assert.deepEqual(F.validateEntry(h), []);
+  const e = good(), bare = good(); delete bare.card.parts;
+  assert.equal(F.hashKinds([e]).get(e.kind).ref, F.hashKinds([bare]).get(e.kind).ref, 'naming a part does not rename the kind');
+});

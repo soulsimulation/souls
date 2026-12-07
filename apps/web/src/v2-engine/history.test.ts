@@ -352,3 +352,52 @@ test('validated timeline preserves within-bundle birth, reparent/full rotation a
  const transformed=window.parts.recorded.pose('load',T0+13e6)!;assert.deepEqual(transformed.p,[2,0,-1]);assert(Math.abs(transformed.q[1])===1);
  assert.equal(window.parts.recorded.pose('load',T0+16e6),null);h.stop();
 });
+
+test('#6357: a worker that fails (its script would not load) rejects the waiting seek, and the next seek makes a new worker', async () => {
+  const realFetch = globalThis.fetch, realLocation = (globalThis as { location?: unknown }).location;
+  (globalThis as { location?: unknown }).location = { href: 'http://example.invalid/w/a/' };
+  globalThis.fetch = (async () => new Response(null, { status: 404 })) as typeof fetch; // no first moment: none known
+  let made = 0;
+  const broken = { onmessage: null, onerror: null as null | ((e: Event) => void), onmessageerror: null, terminated: false,
+    postMessage() { queueMicrotask(() => broken.onerror?.(new Event('error'))); }, terminate() { broken.terminated = true; } };
+  try {
+    const h = new V2History('/s/x/history/', () => (++made === 1 ? broken : fakeWorker().w) as unknown as Worker, { rulesVersion: 'test/1' });
+    const from = (T0 + 30_000_000) / TICK_US;
+    await assert.rejects(h.chunks(from, from + 4 * TICKS, 4), /history: the reader stopped/, 'the waiting seek is rejected, not left for ever');
+    assert.ok(broken.terminated, 'the failed worker is ended');
+    assert.equal((await h.chunks(from, from + 4 * TICKS, 4)).length, 4, 'the next seek is answered');
+    assert.equal(made, 2, 'by a fresh worker');
+  } finally {
+    globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
+  }
+});
+
+test('#6357: a first moment that fails to read (a 503, a dropped connection) is read again on the next ask', async () => {
+  const { encode } = await import('cborg');
+  const DAY = 86_400_000_000, day = 20781, first = day * DAY + 50_000_000_000, now = first + 3_600_000_000;
+  const files: Record<string, unknown> = {
+    'history/everyone/counts/year/0056': new Map<number, unknown>([[1, 1], [5, [[day - 56 * 365, 0, 3]]]]),
+    [`bundles/000${day}/index`]: new Map<number, unknown>([[1, 1], [2, day], [3, [[first, 'k', new Uint8Array(32)]]]]),
+  };
+  const realFetch = globalThis.fetch, realLocation = (globalThis as { location?: unknown }).location;
+  (globalThis as { location?: unknown }).location = { href: 'http://example.invalid/w/a/' };
+  let fail: 'status' | 'network' | null = 'status';
+  globalThis.fetch = (async (u: URL) => {
+    const path = String(u).replace('http://example.invalid/s/x/history/', '');
+    if (fail === 'network') throw new TypeError('fetch failed');
+    if (fail === 'status') return new Response(null, { status: 503 });
+    return files[path] ? new Response(encode(files[path])) : new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const h = new V2History('/s/x/history/', () => ({}) as Worker, { rulesVersion: 'test/1' });
+    await assert.rejects(h.first(now), /503/, 'a 503 is a failure, not "no history"');
+    fail = 'network';
+    await assert.rejects(h.first(now), /fetch failed/, 'asked again, and the network error is a failure too');
+    fail = null;
+    assert.equal(await h.first(now), first, 'the next ask reads it');
+    fail = 'status';
+    assert.equal(await h.first(now), first, 'and that answer is kept');
+  } finally {
+    globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
+  }
+});
