@@ -8,7 +8,7 @@ the walkway graph failing at a corner or join that was not on dry open ground. T
 
 `spec.json` holds every line, in metres (+x east, +z south):
 
-- **23 walkways reshaped** (`moves`, by template name), each only where the measure's own test said a corner or a join
+- **22 walkways reshaped** (`moves`, by template name), each only where the measure's own test said a corner or a join
   was not on or by dry open ground (`Map::spot_near` within 1.5 m):
   - footpath ends that ran into a building or a shop row pulled back to the open ground in front of it (the abbey
     approach, the golf approach, the hill village lane, the quays under the old town's north arcade, and others), and
@@ -18,17 +18,19 @@ the walkway graph failing at a corner or join that was not on dry open ground. T
     door rather than inside the dome, and the resort promenade passes north of the carousel that stands on it;
   - the canal quays stand 1.5 m (west) and 2.5 m (east) further from the canal, and the paths that met the canal and
     river bridges stop short of them, so each bridge is met at its dry end, not along its span over the water;
-  - the botanic red bridge reaches the east shore of its pond (it stopped 7 m short, in the water), and the
-    lighthouse breakwater reaches the lighthouse's island (it stopped 5 m short).
-- **181 footpaths added** (`paths`, 2.6 km, 2 m gravel, as Eden's own trails): one from the network to each named
-  outdoor area or landmark that had no walkway within about 6 m (`walk-<place>`), and one to each walkway that was a
+  - the lighthouse breakwater reaches the lighthouse's island (it stopped 5 m short, in the sea).
+- **151 footpaths added** (`paths`, 2.35 km, 2 m gravel, as Eden's own trails): one from the network to each named
+  outdoor area or landmark that had no walkway within 7 m (`walk-<place>`), and one to each walkway that was a
   part of its own (`walk-join-<walkway>`: the pontoons, the railway bed, the alpine paths). Each runs over dry open
-  ground with at least 1.2 m to spare on either side and ends within 4 m of its place's middle. They were laid by a
-  one-off planner (shortest ways over that ground, grown from the network one place at a time, nearest first) and are
-  kept here as data.
+  ground with at least 1.2 m to spare on either side, never over a bed, flower garden, reed bed, court, pitch, lawn
+  or sand (they are drawn on the ground as a path is), starts at the edge of the walkway it leaves and ends within
+  4 m of its place's middle, or as near as those allow. They were laid by a one-off planner (shortest ways over that
+  ground, grown from the network one place at a time, nearest first) and are kept here as data.
 
-Left out: three courtyards closed inside their houses, the abbey's cloister, two groves of old trees and the northern
-mountains, which no path on the open ground reaches.
+Left out: places a path on the open ground cannot reach (three courtyards closed inside their houses, the abbey's
+cloister, the northern mountains, groves deep in woods) and places that are themselves a bed, a lawn or a pitch
+larger than a path can stop beside within 8 m (the farm fields, the commons lawn, the football pitch). They are
+why 8.9 % of the measure's walks still start more than 8 m from a walkway.
 
 ## The two homes, and why the template is one
 
@@ -38,12 +40,13 @@ mountains, which no path on the open ground reaches.
    `place` ops of `core/footpath@1`). Every new Eden is born from the template, and so are the facts the import and
    the measure read (`v2/tools/import-eden/export/export.ts`). Eden's walkways are read from those facts by the #6524
    measure now and by the walkway graph (#6576) next; a patch kept only beside the template would leave both measuring
-   the old paths. Bridges and piers can only be reshaped here: their decks are baked from their line when the
-   template is replayed, and a creator's edit cannot rebuild a bridge's deck.
+   the old paths. A pier can only be reshaped here: its deck is baked from its line when the template is replayed,
+   and a creator's edit cannot rebuild it.
 2. **`batch.json`** (`souls-named-batch/1`), for an Eden already born from the template before this batch, applied by
    its creator through the world's own creator path. It places each new footpath as a thing laid along a line (its
-   line, field 16, its width, 17, and the ribbon they make, 11, as `place --path` does), and removes and places again
-   each reshaped footpath under its own name. The two bridge and pier ends are not in it (above).
+   line, field 16, its width, 17, and the ribbon they make, 11, as `place --path` does), and removes each reshaped
+   footpath and places it again as `<name>-joined` (a place finds a thing by its name, so under the old name it would
+   read as already there). The lighthouse breakwater's end is not in it (above).
 
 ## Apply to a world born before this batch
 
@@ -63,11 +66,11 @@ A second run sends nothing (`already`).
 
 | | before | after |
 |---|---|---|
-| walkways (footpaths, piers, bridges) | 64, 9, 4 | 245, 9, 4 |
+| walkways (footpaths, piers, bridges) | 64, 9, 4 | 215, 9, 4 |
 | separate parts | 12 | 1 |
-| walks starting more than 8 m from a walkway | 547 of 1,000 | 0 of 1,000 |
-| an ask's start to the nearest walkway (median) | 9.5 m | 3.5 m |
+| walks starting more than 8 m from a walkway | 547 of 1,000 | 89 of 1,000 |
+| an ask's start to the nearest walkway (median) | 9.5 m | 3.6 m |
 | ways by the graph failing at a corner or join off dry open ground | 106 | 0 |
-| walked metres on walkways, by the graph at the 1.25 bound | 13.0 % | 19.4 % |
-| the same with no bound | 21.5 % | 68.5 % |
-| widths from the line's own width (field 17) | 0 of 77 | 258 of 258 |
+| walked metres on walkways, by the graph at the 1.25 bound | 13.0 % | 19.7 % |
+| the same with no bound | 21.5 % | 63.2 % |
+| widths from the line's own width (field 17) | 0 of 77 | 228 of 228 |

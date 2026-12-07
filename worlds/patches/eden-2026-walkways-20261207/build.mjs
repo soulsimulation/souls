@@ -3,7 +3,7 @@
 // `v2/tools/bench/tests/walkways.rs`). `spec.json` holds the lines, metres, +x east, +z south:
 //   moves  a walkway's new line, by its template name: a footpath end or corner that stood in a building, a fountain or
 //          a bridge's wet span pulled back onto dry open ground; two quays set 1.5 m back from the canal bridges, so
-//          they meet each bridge at its end; two bridge and pier ends carried on to the dry shore they were short of
+//          they meet each bridge at its end; the lighthouse breakwater carried on to the island it was short of
 //   paths  a new 2 m gravel footpath, from the network out to a named place (`walk-<place>`) or to a walkway that was
 //          a part of its own (`walk-join-<walkway>`), laid over dry open ground with a metre and a half to spare
 //
@@ -47,7 +47,8 @@ writeFileSync(TPL, JSON.stringify(tpl, null, 2) + '\n');
 
 // The live batch: N1's fields for a thing laid along a line (`soul` src/creator/shapes.mjs): its line (16) and width
 // (17) in mm, and the ribbon they make (11), which the page drapes on the ground. A reshaped footpath is removed and
-// placed again under its own name; the two bridge and pier ends are the template's only (README.md).
+// placed again as `<name>-joined` (a place finds a thing by its name, so the old one would read as already there); the
+// lighthouse breakwater's end is the template's only (README.md).
 const mm = (pts) => pts.map(([x, z]) => [Math.round(x * 1000), Math.round(z * 1000)]);
 function ribbon(line, width) {
   const h = width / 2, left = [], right = [];
@@ -64,14 +65,14 @@ const liveOps = [];
 for (const [name, path] of Object.entries(spec.moves)) {
   const o = placed.get(name);
   if (o.def !== 'core/footpath@1') continue;
-  liveOps.push({ op: 'remove', node: name }, live(name, path, Number(o.params?.width ?? WIDTH)));
+  liveOps.push({ op: 'remove', node: name }, live(`${name}-joined`, path, Number(o.params?.width ?? WIDTH)));
 }
 for (const p of spec.paths) liveOps.push(live(p.name, p.line, WIDTH));
 for (const o of liveOps) if (o.title === null) delete o.title;
 writeFileSync(`${here}/batch.json`, JSON.stringify({
   schema: 'souls-named-batch/1',
   world: 'eden-2026',
-  note: batch.note + ' For a world born before the template had it: the footpaths only; the two bridge and pier ends come with the template.',
+  note: batch.note + ' For a world born before the template had it: the footpaths only; the end of the lighthouse breakwater comes with the template.',
   ops: liveOps,
 }, null, 1) + '\n');
 console.log(JSON.stringify({ template: { moves: Object.keys(spec.moves).length, places: spec.paths.length }, batch: liveOps.length }));

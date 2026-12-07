@@ -110042,7 +110042,7 @@
       ]
     },
     {
-      "note": "#6715: Eden's walkways joined into one network that reaches its named places: 23 walkways reshaped onto dry open ground, 181 footpaths added (worlds/patches/eden-2026-walkways-20261207).",
+      "note": "#6715: Eden's walkways joined into one network that reaches its named places: 22 walkways reshaped onto dry open ground, 151 footpaths added (worlds/patches/eden-2026-walkways-20261207).",
       "group": "eden-6715-walkways",
       "ops": [
         {
@@ -110089,22 +110089,6 @@
               [
                 -74,
                 -134
-              ]
-            ]
-          }
-        },
-        {
-          "op": "move",
-          "id": "land-botanic-red-bridge",
-          "shape": {
-            "path": [
-              [
-                -82,
-                -152
-              ],
-              [
-                -51,
-                -152
               ]
             ]
           }
@@ -110660,11 +110644,35 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-garden-plot-1",
+          "shape": {
+            "path": [
+              [
+                26,
+                45
+              ],
+              [
+                27,
+                45
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-region-canal-quarter",
           "shape": {
             "path": [
               [
-                146,
+                145,
                 8
               ],
               [
@@ -110684,35 +110692,11 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-farm-wheat",
-          "shape": {
-            "path": [
-              [
-                -99,
-                100
-              ],
-              [
-                -97,
-                102
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-join-garden-lane",
           "shape": {
             "path": [
               [
-                25,
+                26,
                 38
               ],
               [
@@ -110732,108 +110716,12 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-garden-plot-20",
-          "shape": {
-            "path": [
-              [
-                63,
-                77
-              ],
-              [
-                63,
-                74
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-21",
-          "shape": {
-            "path": [
-              [
-                63,
-                74
-              ],
-              [
-                65,
-                72
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n9ton8-n8",
-          "shape": {
-            "path": [
-              [
-                -167,
-                -150
-              ],
-              [
-                -164,
-                -150
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-22",
-          "shape": {
-            "path": [
-              [
-                73,
-                77
-              ],
-              [
-                73,
-                74
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-join-railway-bed",
           "shape": {
             "path": [
               [
-                202,
-                -53
+                201,
+                -54
               ],
               [
                 201,
@@ -110852,232 +110740,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-11-n5",
-          "shape": {
-            "path": [
-              [
-                237,
-                -88
-              ],
-              [
-                234,
-                -90
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-10to11-n2",
-          "shape": {
-            "path": [
-              [
-                215,
-                -35
-              ],
-              [
-                218,
-                -33
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-4",
-          "shape": {
-            "path": [
-              [
-                25,
-                53
-              ],
-              [
-                29,
-                53
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-1",
-          "shape": {
-            "path": [
-              [
-                29,
-                53
-              ],
-              [
-                31,
-                50
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-5",
-          "shape": {
-            "path": [
-              [
-                31,
-                51
-              ],
-              [
-                34,
-                53
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-7",
-          "shape": {
-            "path": [
-              [
-                33,
-                53
-              ],
-              [
-                33,
-                56
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-8",
-          "shape": {
-            "path": [
-              [
-                33,
-                56
-              ],
-              [
-                35,
-                58
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-garden-plot-2",
           "shape": {
             "path": [
               [
-                32,
-                51
+                38,
+                39
               ],
               [
-                35,
-                49
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-10",
-          "shape": {
-            "path": [
-              [
-                25,
-                66
-              ],
-              [
-                29,
-                66
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-region-canal-quarter-allotments",
-          "shape": {
-            "path": [
-              [
-                114,
-                2
-              ],
-              [
-                114,
-                6
+                38,
+                41
               ]
             ]
           },
@@ -111097,7 +110769,7 @@
             "path": [
               [
                 -59,
-                -70
+                -72
               ],
               [
                 -59,
@@ -111121,7 +110793,7 @@
             "path": [
               [
                 -43,
-                -70
+                -72
               ],
               [
                 -43,
@@ -111140,20 +110812,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-garden-plot-3",
+          "name": "walk-old-11-n5",
           "shape": {
             "path": [
               [
-                35,
-                49
+                236,
+                -89
               ],
               [
-                37,
-                49
-              ],
-              [
-                39,
-                47
+                234,
+                -90
               ]
             ]
           },
@@ -111168,172 +110836,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-garden-plot-6",
+          "name": "walk-old-10to11-n2",
           "shape": {
             "path": [
               [
-                39,
-                47
+                216,
+                -34
               ],
               [
-                41,
-                50
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-9",
-          "shape": {
-            "path": [
-              [
-                35,
-                58
-              ],
-              [
-                37,
-                58
-              ],
-              [
-                39,
-                60
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-11",
-          "shape": {
-            "path": [
-              [
-                39,
-                60
-              ],
-              [
-                38,
-                62
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-12",
-          "shape": {
-            "path": [
-              [
-                39,
-                61
-              ],
-              [
-                41,
-                63
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-17",
-          "shape": {
-            "path": [
-              [
-                65,
-                72
-              ],
-              [
-                65,
-                70
-              ],
-              [
-                63,
-                68
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-18",
-          "shape": {
-            "path": [
-              [
-                63,
-                68
-              ],
-              [
-                65,
-                66
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-19",
-          "shape": {
-            "path": [
-              [
-                65,
-                66
-              ],
-              [
-                67,
-                66
-              ],
-              [
-                69,
-                64
+                218,
+                -33
               ]
             ]
           },
@@ -111352,7 +110864,7 @@
           "shape": {
             "path": [
               [
-                105,
+                107,
                 -12
               ],
               [
@@ -111372,16 +110884,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-2to4-6",
+          "name": "walk-garden-plot-4",
           "shape": {
             "path": [
               [
-                70,
-                139
+                26,
+                53
               ],
               [
-                70,
-                134
+                29,
+                53
               ]
             ]
           },
@@ -111396,16 +110908,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-12-n5",
+          "name": "walk-garden-plot-7",
           "shape": {
             "path": [
               [
-                242,
-                -93
+                26,
+                60
               ],
               [
-                246,
-                -90
+                29,
+                60
               ]
             ]
           },
@@ -111420,88 +110932,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-garden-plot-14",
+          "name": "walk-garden-plot-10",
           "shape": {
             "path": [
               [
-                58,
-                38
+                26,
+                66
               ],
               [
-                58,
-                43
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-13",
-          "shape": {
-            "path": [
-              [
-                58,
-                43
-              ],
-              [
-                55,
-                46
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-16",
-          "shape": {
-            "path": [
-              [
-                55,
-                46
-              ],
-              [
-                56,
-                48
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-garden-plot-15",
-          "shape": {
-            "path": [
-              [
-                55,
-                47
-              ],
-              [
-                53,
-                49
+                29,
+                66
               ]
             ]
           },
@@ -111521,7 +110961,7 @@
             "path": [
               [
                 30,
-                139
+                137
               ],
               [
                 30,
@@ -111540,20 +110980,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-resort-strand",
+          "name": "walk-old-2to4-6",
           "shape": {
             "path": [
               [
-                154,
-                133
+                70,
+                137
               ],
               [
-                154,
-                136
-              ],
-              [
-                156,
-                138
+                70,
+                134
               ]
             ]
           },
@@ -111568,16 +111004,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-botanic-zen-gravel",
+          "name": "walk-region-canal-quarter-allotments",
           "shape": {
             "path": [
               [
-                -60,
-                -162
+                107,
+                10
               ],
               [
-                -54,
-                -162
+                110,
+                10
               ]
             ]
           },
@@ -111592,20 +111028,64 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-eden-gardens",
+          "name": "walk-old-12-n5",
           "shape": {
             "path": [
               [
-                53,
-                49
+                245,
+                -94
               ],
               [
-                52,
-                53
+                247,
+                -92
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-11",
+          "shape": {
+            "path": [
+              [
+                36,
+                76
               ],
               [
-                53,
-                54
+                36,
+                72
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-14",
+          "shape": {
+            "path": [
+              [
+                59,
+                39
+              ],
+              [
+                59,
+                44
               ]
             ]
           },
@@ -111624,8 +111104,8 @@
           "shape": {
             "path": [
               [
-                284,
-                22
+                285,
+                23
               ],
               [
                 288,
@@ -111644,164 +111124,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-park-lawns-west",
+          "name": "walk-garden-plot-3",
           "shape": {
             "path": [
               [
-                -23,
-                115
+                46,
+                39
               ],
               [
-                -24,
-                116
-              ],
-              [
-                -29,
-                116
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-join-marina-pontoon-1",
-          "shape": {
-            "path": [
-              [
-                124,
-                133
-              ],
-              [
-                124,
-                140
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-join-marina-pontoon-2",
-          "shape": {
-            "path": [
-              [
-                136,
-                133
-              ],
-              [
-                136,
-                140
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-join-marina-pontoon-3",
-          "shape": {
-            "path": [
-              [
-                148,
-                133
-              ],
-              [
-                148,
-                140
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-region-seaside-resort",
-          "shape": {
-            "path": [
-              [
-                148,
-                150
-              ],
-              [
-                153,
-                150
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-farm-vegetables",
-          "shape": {
-            "path": [
-              [
-                -73,
-                90
-              ],
-              [
-                -73,
-                98
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-region-farm-hamlet-fields",
-          "shape": {
-            "path": [
-              [
-                -73,
-                98
-              ],
-              [
-                -78,
-                103
+                46,
+                45
               ]
             ]
           },
@@ -111821,7 +111153,7 @@
             "path": [
               [
                 -60,
-                -142
+                -141
               ],
               [
                 -60,
@@ -111844,7 +111176,7 @@
           "shape": {
             "path": [
               [
-                112,
+                111,
                 -110
               ],
               [
@@ -111864,67 +111196,11 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-region-farm-hamlet",
-          "shape": {
-            "path": [
-              [
-                -78,
-                103
-              ],
-              [
-                -78,
-                106
-              ],
-              [
-                -74,
-                110
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-social-eden-fire-circle",
-          "shape": {
-            "path": [
-              [
-                28,
-                5
-              ],
-              [
-                28,
-                3
-              ],
-              [
-                24,
-                -2
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-eden-performance-stage",
           "shape": {
             "path": [
               [
-                105,
+                103,
                 -28
               ],
               [
@@ -111944,12 +111220,40 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-botanic-zen-gravel",
+          "shape": {
+            "path": [
+              [
+                -59,
+                -165
+              ],
+              [
+                -55,
+                -168
+              ],
+              [
+                -52,
+                -168
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-set-159",
           "shape": {
             "path": [
               [
                 -112,
-                -73
+                -72
               ],
               [
                 -112,
@@ -111976,40 +111280,12 @@
           "shape": {
             "path": [
               [
-                -112,
+                -111,
                 -65
               ],
               [
                 -110,
-                -63
-              ],
-              [
-                -110,
                 -58
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n11ton10-n3",
-          "shape": {
-            "path": [
-              [
-                -202,
-                -56
-              ],
-              [
-                -200,
-                -54
               ]
             ]
           },
@@ -112029,11 +111305,7 @@
             "path": [
               [
                 -174,
-                -58
-              ],
-              [
-                -174,
-                -53
+                -57
               ],
               [
                 -173,
@@ -112057,15 +111329,39 @@
             "path": [
               [
                 -112,
-                -58
-              ],
-              [
-                -112,
-                -56
+                -57
               ],
               [
                 -116,
                 -52
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n9-n4",
+          "shape": {
+            "path": [
+              [
+                -171,
+                -59
+              ],
+              [
+                -171,
+                -65
+              ],
+              [
+                -170,
+                -66
               ]
             ]
           },
@@ -112085,7 +111381,7 @@
             "path": [
               [
                 288,
-                27
+                28
               ],
               [
                 294,
@@ -112104,20 +111400,20 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-n9-n4",
+          "name": "walk-old-9to11-0",
           "shape": {
             "path": [
               [
-                -173,
-                -58
+                212,
+                -2
               ],
               [
-                -173,
-                -62
+                212,
+                4
               ],
               [
-                -170,
-                -66
+                210,
+                6
               ]
             ]
           },
@@ -112137,7 +111433,7 @@
             "path": [
               [
                 150,
-                -124
+                -123
               ],
               [
                 150,
@@ -112156,68 +111452,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-9to11-0",
-          "shape": {
-            "path": [
-              [
-                210,
-                -4
-              ],
-              [
-                210,
-                6
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-commons-flowers",
-          "shape": {
-            "path": [
-              [
-                77,
-                38
-              ],
-              [
-                77,
-                41
-              ],
-              [
-                72,
-                46
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-old-4to5-n7",
           "shape": {
             "path": [
               [
-                112,
-                -124
+                111,
+                -125
               ],
               [
-                110,
-                -124
+                109,
+                -125
               ],
               [
                 104,
@@ -112236,16 +111480,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-region-vineyard-orchard",
+          "name": "walk-join-alpine-switchback",
           "shape": {
             "path": [
               [
-                104,
-                -110
+                -52,
+                -169
               ],
               [
-                94,
-                -112
+                -45,
+                -176
               ]
             ]
           },
@@ -112260,16 +111504,96 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-vineyard-orchard",
+          "name": "walk-join-alpine-station-path",
           "shape": {
             "path": [
               [
-                94,
-                -112
+                -2,
+                -298
               ],
               [
-                92,
-                -110
+                -3,
+                -301
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n2-n9",
+          "shape": {
+            "path": [
+              [
+                -37,
+                -167
+              ],
+              [
+                -34,
+                -170
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n1-n11",
+          "shape": {
+            "path": [
+              [
+                -6,
+                -217
+              ],
+              [
+                -6,
+                -215
+              ],
+              [
+                -8,
+                -213
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n3-n10",
+          "shape": {
+            "path": [
+              [
+                -45,
+                -179
+              ],
+              [
+                -45,
+                -181
+              ],
+              [
+                -50,
+                -186
               ]
             ]
           },
@@ -112288,7 +111612,7 @@
           "shape": {
             "path": [
               [
-                -8,
+                -9,
                 -52
               ],
               [
@@ -112308,16 +111632,204 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-park-playground-sand",
+          "name": "walk-region-vineyard-orchard",
           "shape": {
             "path": [
               [
-                17,
-                90
+                103,
+                -110
               ],
               [
-                18,
-                99
+                94,
+                -112
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-12",
+          "shape": {
+            "path": [
+              [
+                44,
+                76
+              ],
+              [
+                44,
+                71
+              ],
+              [
+                45,
+                70
+              ],
+              [
+                46,
+                69
+              ],
+              [
+                46,
+                68
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-9",
+          "shape": {
+            "path": [
+              [
+                46,
+                67
+              ],
+              [
+                46,
+                62
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-eden-gardens",
+          "shape": {
+            "path": [
+              [
+                47,
+                62
+              ],
+              [
+                50,
+                60
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-15",
+          "shape": {
+            "path": [
+              [
+                50,
+                59
+              ],
+              [
+                51,
+                56
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-6",
+          "shape": {
+            "path": [
+              [
+                49,
+                58
+              ],
+              [
+                46,
+                55
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-17",
+          "shape": {
+            "path": [
+              [
+                51,
+                60
+              ],
+              [
+                54,
+                60
+              ],
+              [
+                59,
+                64
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-18",
+          "shape": {
+            "path": [
+              [
+                58,
+                62
+              ],
+              [
+                61,
+                59
+              ],
+              [
+                64,
+                59
               ]
             ]
           },
@@ -112336,16 +111848,12 @@
           "shape": {
             "path": [
               [
-                -116,
-                -52
+                -93,
+                37
               ],
               [
-                -114,
-                -50
-              ],
-              [
-                -114,
-                -41
+                -104,
+                37
               ]
             ]
           },
@@ -112365,7 +111873,7 @@
             "path": [
               [
                 -51,
-                -20
+                -21
               ],
               [
                 -50,
@@ -112388,7 +111896,7 @@
           "shape": {
             "path": [
               [
-                -198,
+                -199,
                 10
               ],
               [
@@ -112413,115 +111921,11 @@
             "path": [
               [
                 -104,
-                37
+                36
               ],
               [
                 -104,
                 26
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-commons-kitchen",
-          "shape": {
-            "path": [
-              [
-                -27,
-                7
-              ],
-              [
-                -17,
-                7
-              ],
-              [
-                -16,
-                6
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-commons-deck",
-          "shape": {
-            "path": [
-              [
-                24,
-                -1
-              ],
-              [
-                13,
-                -1
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-commons",
-          "shape": {
-            "path": [
-              [
-                13,
-                -1
-              ],
-              [
-                11,
-                2
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-commons-mown-lawn",
-          "shape": {
-            "path": [
-              [
-                11,
-                1
-              ],
-              [
-                5,
-                1
-              ],
-              [
-                4,
-                0
               ]
             ]
           },
@@ -112541,11 +111945,43 @@
             "path": [
               [
                 190,
-                -54
+                -55
               ],
               [
                 190,
                 -66
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-garden-plot-19",
+          "shape": {
+            "path": [
+              [
+                79,
+                76
+              ],
+              [
+                79,
+                73
+              ],
+              [
+                76,
+                70
+              ],
+              [
+                76,
+                66
               ]
             ]
           },
@@ -112565,7 +112001,7 @@
             "path": [
               [
                 61,
-                5
+                4
               ],
               [
                 61,
@@ -112588,12 +112024,36 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-cliff-village-windmill-west",
+          "shape": {
+            "path": [
+              [
+                250,
+                101
+              ],
+              [
+                259,
+                92
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-old-n9ton8-3",
           "shape": {
             "path": [
               [
                 -160,
-                52
+                53
               ],
               [
                 -160,
@@ -112616,68 +112076,16 @@
           "shape": {
             "path": [
               [
-                -166,
+                -167,
                 -177
               ],
               [
-                -170,
-                -179
-              ],
-              [
                 -172,
-                -183
+                -181
               ],
               [
                 -172,
                 -187
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-far-west-conifers",
-          "shape": {
-            "path": [
-              [
-                -94,
-                -35
-              ],
-              [
-                -84,
-                -45
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-cliff-village-windmill-west",
-          "shape": {
-            "path": [
-              [
-                249,
-                102
-              ],
-              [
-                259,
-                92
               ]
             ]
           },
@@ -112697,14 +112105,6 @@
             "path": [
               [
                 -193,
-                -7
-              ],
-              [
-                -198,
-                -8
-              ],
-              [
-                -200,
                 -10
               ],
               [
@@ -112724,368 +112124,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-n15-n2",
-          "shape": {
-            "path": [
-              [
-                -271,
-                -30
-              ],
-              [
-                -286,
-                -30
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n15-n1",
-          "shape": {
-            "path": [
-              [
-                -271,
-                -10
-              ],
-              [
-                -286,
-                -10
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-join-abbey-approach",
-          "shape": {
-            "path": [
-              [
-                -160,
-                66
-              ],
-              [
-                -150,
-                77
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-abbey-kitchen-garden",
-          "shape": {
-            "path": [
-              [
-                -159,
-                87
-              ],
-              [
-                -164,
-                87
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n8-4",
-          "shape": {
-            "path": [
-              [
-                -159,
-                90
-              ],
-              [
-                -154,
-                90
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-set-34",
-          "shape": {
-            "path": [
-              [
-                -154,
-                90
-              ],
-              [
-                -143,
-                90
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-set-35",
-          "shape": {
-            "path": [
-              [
-                -143,
-                90
-              ],
-              [
-                -142,
-                94
-              ],
-              [
-                -139,
-                94
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-set-36",
-          "shape": {
-            "path": [
-              [
-                -139,
-                94
-              ],
-              [
-                -135,
-                94
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-set-37",
-          "shape": {
-            "path": [
-              [
-                -135,
-                94
-              ],
-              [
-                -131,
-                94
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-join-alpine-switchback",
-          "shape": {
-            "path": [
-              [
-                -54,
-                -162
-              ],
-              [
-                -43,
-                -173
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-join-alpine-station-path",
-          "shape": {
-            "path": [
-              [
-                -4,
-                -296
-              ],
-              [
-                -4,
-                -301
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n2-n9",
-          "shape": {
-            "path": [
-              [
-                -38,
-                -166
-              ],
-              [
-                -34,
-                -170
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n1-n11",
-          "shape": {
-            "path": [
-              [
-                -5,
-                -218
-              ],
-              [
-                -5,
-                -216
-              ],
-              [
-                -8,
-                -213
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n3-n10",
-          "shape": {
-            "path": [
-              [
-                -44,
-                -178
-              ],
-              [
-                -44,
-                -180
-              ],
-              [
-                -50,
-                -186
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-old-n1-n9",
           "shape": {
             "path": [
               [
-                -12,
-                -188
+                -11,
+                -187
               ],
               [
-                -12,
-                -182
-              ],
-              [
-                -10,
-                -180
+                -11,
+                -175
               ],
               [
                 -10,
@@ -113104,212 +112152,16 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-n11-1",
+          "name": "walk-far-west-conifers",
           "shape": {
             "path": [
               [
-                -196,
-                17
+                -94,
+                -36
               ],
               [
-                -207,
-                28
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-join-central-house-street",
-          "shape": {
-            "path": [
-              [
-                79,
-                38
-              ],
-              [
-                79,
-                22
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n5ton2-n3",
-          "shape": {
-            "path": [
-              [
-                -60,
-                -70
-              ],
-              [
-                -60,
-                -54
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-north-west-conifers",
-          "shape": {
-            "path": [
-              [
-                -60,
-                -54
-              ],
-              [
-                -52,
+                -85,
                 -46
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-1to3-n3",
-          "shape": {
-            "path": [
-              [
-                50,
-                -70
-              ],
-              [
-                50,
-                -54
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-north-east-canopy",
-          "shape": {
-            "path": [
-              [
-                50,
-                -54
-              ],
-              [
-                53,
-                -54
-              ],
-              [
-                62,
-                -46
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n15-0",
-          "shape": {
-            "path": [
-              [
-                -270,
-                10
-              ],
-              [
-                -286,
-                10
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-region-sports-ground",
-          "shape": {
-            "path": [
-              [
-                63,
-                90
-              ],
-              [
-                63,
-                106
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-sports-football",
-          "shape": {
-            "path": [
-              [
-                63,
-                106
-              ],
-              [
-                61,
-                108
               ]
             ]
           },
@@ -113328,7 +112180,7 @@
           "shape": {
             "path": [
               [
-                105,
+                107,
                 64
               ],
               [
@@ -113357,11 +112209,7 @@
             "path": [
               [
                 145,
-                63
-              ],
-              [
-                145,
-                65
+                64
               ],
               [
                 148,
@@ -113385,7 +112233,7 @@
             "path": [
               [
                 145,
-                65
+                66
               ],
               [
                 141,
@@ -113409,19 +112257,327 @@
             "path": [
               [
                 141,
-                70
+                71
               ],
               [
                 141,
-                76
+                77
               ],
               [
                 139,
-                78
+                79
               ],
               [
                 139,
                 81
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n5ton2-n3",
+          "shape": {
+            "path": [
+              [
+                -60,
+                -68
+              ],
+              [
+                -60,
+                -54
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-north-west-conifers",
+          "shape": {
+            "path": [
+              [
+                -59,
+                -54
+              ],
+              [
+                -57,
+                -54
+              ],
+              [
+                -51,
+                -48
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-1to3-n3",
+          "shape": {
+            "path": [
+              [
+                50,
+                -68
+              ],
+              [
+                50,
+                -54
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n15-n2",
+          "shape": {
+            "path": [
+              [
+                -272,
+                -30
+              ],
+              [
+                -286,
+                -30
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n15-n1",
+          "shape": {
+            "path": [
+              [
+                -272,
+                -10
+              ],
+              [
+                -286,
+                -10
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-join-abbey-approach",
+          "shape": {
+            "path": [
+              [
+                -160,
+                67
+              ],
+              [
+                -150,
+                77
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n8-4",
+          "shape": {
+            "path": [
+              [
+                -154,
+                81
+              ],
+              [
+                -150,
+                86
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-set-34",
+          "shape": {
+            "path": [
+              [
+                -150,
+                87
+              ],
+              [
+                -149,
+                89
+              ],
+              [
+                -144,
+                89
+              ],
+              [
+                -143,
+                90
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-set-35",
+          "shape": {
+            "path": [
+              [
+                -143,
+                91
+              ],
+              [
+                -142,
+                94
+              ],
+              [
+                -139,
+                94
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-set-36",
+          "shape": {
+            "path": [
+              [
+                -138,
+                94
+              ],
+              [
+                -135,
+                94
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-set-37",
+          "shape": {
+            "path": [
+              [
+                -134,
+                94
+              ],
+              [
+                -131,
+                94
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-north-east-canopy",
+          "shape": {
+            "path": [
+              [
+                51,
+                -54
+              ],
+              [
+                54,
+                -54
+              ],
+              [
+                62,
+                -46
               ]
             ]
           },
@@ -113441,11 +112597,7 @@
             "path": [
               [
                 242,
-                -94
-              ],
-              [
-                241,
-                -95
+                -96
               ],
               [
                 241,
@@ -113468,15 +112620,87 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-join-central-house-street",
+          "shape": {
+            "path": [
+              [
+                79,
+                37
+              ],
+              [
+                79,
+                22
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n15-0",
+          "shape": {
+            "path": [
+              [
+                -271,
+                10
+              ],
+              [
+                -286,
+                10
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-n11-1",
+          "shape": {
+            "path": [
+              [
+                -197,
+                17
+              ],
+              [
+                -208,
+                27
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-old-n3-n6",
           "shape": {
             "path": [
               [
-                -31,
+                -32,
                 -111
               ],
               [
-                -32,
+                -33,
                 -112
               ],
               [
@@ -113504,7 +112728,7 @@
           "shape": {
             "path": [
               [
-                -172,
+                -173,
                 -183
               ],
               [
@@ -113528,80 +112752,24 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-eden-market-kiosks",
-          "shape": {
-            "path": [
-              [
-                61,
-                -46
-              ],
-              [
-                61,
-                -40
-              ],
-              [
-                59,
-                -38
-              ],
-              [
-                58,
-                -30
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-meadow-tufts-2",
-          "shape": {
-            "path": [
-              [
-                58,
-                -32
-              ],
-              [
-                54,
-                -31
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-old-n11-n2",
           "shape": {
             "path": [
               [
                 -206,
-                -10
+                -11
               ],
               [
                 -206,
-                -16
+                -14
               ],
               [
-                -208,
-                -18
+                -209,
+                -17
               ],
               [
-                -208,
-                -24
+                -209,
+                -25
               ],
               [
                 -210,
@@ -113624,16 +112792,16 @@
           "shape": {
             "path": [
               [
-                282,
-                -10
+                283,
+                -11
               ],
               [
-                282,
-                -13
+                283,
+                -17
               ],
               [
                 285,
-                -16
+                -19
               ],
               [
                 285,
@@ -113656,96 +112824,24 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-14-n2",
+          "name": "walk-eden-market-kiosks",
           "shape": {
             "path": [
               [
-                289,
-                -24
+                62,
+                -45
               ],
               [
-                290,
-                -26
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-region-abbey-lavender",
-          "shape": {
-            "path": [
-              [
-                -164,
-                87
+                62,
+                -42
               ],
               [
-                -167,
-                87
+                59,
+                -39
               ],
               [
-                -178,
-                77
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-abbey-lavender",
-          "shape": {
-            "path": [
-              [
-                -178,
-                77
-              ],
-              [
-                -186,
-                77
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-n10-3",
-          "shape": {
-            "path": [
-              [
-                -186,
-                77
-              ],
-              [
-                -186,
-                75
-              ],
-              [
-                -188,
-                73
+                58,
+                -30
               ]
             ]
           },
@@ -113764,7 +112860,7 @@
           "shape": {
             "path": [
               [
-                71,
+                72,
                 -144
               ],
               [
@@ -113793,15 +112889,15 @@
             "path": [
               [
                 -187,
-                -188
+                -189
               ],
               [
                 -187,
-                -194
+                -195
               ],
               [
                 -189,
-                -196
+                -197
               ],
               [
                 -190,
@@ -113824,20 +112920,20 @@
           "shape": {
             "path": [
               [
-                -190,
+                -189,
                 -206
               ],
               [
-                -184,
+                -186,
                 -206
               ],
               [
-                -182,
-                -208
+                -183,
+                -209
               ],
               [
-                -176,
-                -208
+                -175,
+                -209
               ],
               [
                 -174,
@@ -113860,16 +112956,12 @@
           "shape": {
             "path": [
               [
-                -207,
+                -208,
                 28
               ],
               [
-                -207,
-                34
-              ],
-              [
-                -209,
-                36
+                -208,
+                44
               ],
               [
                 -210,
@@ -113892,7 +112984,7 @@
           "shape": {
             "path": [
               [
-                -174,
+                -173,
                 -210
               ],
               [
@@ -113917,35 +113009,11 @@
             "path": [
               [
                 190,
-                -66
+                -67
               ],
               [
                 190,
                 -86
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-old-13to15-n3",
-          "shape": {
-            "path": [
-              [
-                290,
-                -26
-              ],
-              [
-                290,
-                -46
               ]
             ]
           },
@@ -113965,7 +113033,7 @@
             "path": [
               [
                 248,
-                -107
+                -108
               ],
               [
                 248,
@@ -113993,11 +113061,7 @@
             "path": [
               [
                 -221,
-                -55
-              ],
-              [
-                -221,
-                -53
+                -54
               ],
               [
                 -224,
@@ -114029,15 +113093,15 @@
             "path": [
               [
                 -236,
-                -42
+                -41
               ],
               [
                 -236,
-                -36
+                -35
               ],
               [
                 -238,
-                -34
+                -33
               ],
               [
                 -238,
@@ -114065,15 +113129,15 @@
             "path": [
               [
                 -239,
-                -26
+                -25
               ],
               [
-                -239,
-                -23
+                -238,
+                -21
               ],
               [
                 -236,
-                -20
+                -19
               ],
               [
                 -235,
@@ -114097,11 +113161,7 @@
             "path": [
               [
                 -154,
-                -210
-              ],
-              [
-                -154,
-                -208
+                -209
               ],
               [
                 -140,
@@ -114124,7 +113184,7 @@
           "shape": {
             "path": [
               [
-                150,
+                149,
                 -114
               ],
               [
@@ -114153,7 +113213,7 @@
             "path": [
               [
                 150,
-                -124
+                -125
               ],
               [
                 150,
@@ -114176,20 +113236,20 @@
           "shape": {
             "path": [
               [
-                150,
+                151,
                 -146
               ],
               [
-                156,
+                154,
                 -146
               ],
               [
-                158,
-                -148
+                157,
+                -149
               ],
               [
-                164,
-                -148
+                165,
+                -149
               ],
               [
                 166,
@@ -114208,24 +113268,60 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-region-abbey-lavender",
+          "shape": {
+            "path": [
+              [
+                -161,
+                67
+              ],
+              [
+                -164,
+                67
+              ],
+              [
+                -167,
+                70
+              ],
+              [
+                -171,
+                70
+              ],
+              [
+                -178,
+                77
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-old-9to10-n7",
           "shape": {
             "path": [
               [
-                178,
+                180,
                 -120
               ],
               [
-                181,
-                -123
+                180,
+                -122
               ],
               [
                 184,
-                -124
+                -125
               ],
               [
-                190,
-                -124
+                191,
+                -125
               ],
               [
                 196,
@@ -114244,24 +113340,52 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-harbour-sand",
+          "name": "walk-region-cliff-village-harbour-quay",
           "shape": {
             "path": [
               [
-                -97,
-                139
+                260,
+                131
               ],
               [
-                -91,
-                139
+                265,
+                134
               ],
               [
-                -89,
-                141
+                276,
+                134
               ],
               [
-                -76,
-                142
+                278,
+                132
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-old-13to15-n3",
+          "shape": {
+            "path": [
+              [
+                289,
+                -25
+              ],
+              [
+                289,
+                -45
+              ],
+              [
+                290,
+                -46
               ]
             ]
           },
@@ -114281,11 +113405,11 @@
             "path": [
               [
                 88,
-                -147
+                -148
               ],
               [
                 88,
-                -155
+                -154
               ],
               [
                 77,
@@ -114308,15 +113432,15 @@
           "shape": {
             "path": [
               [
-                87,
+                88,
                 -173
               ],
               [
-                90,
+                91,
                 -173
               ],
               [
-                93,
+                94,
                 -170
               ],
               [
@@ -114340,7 +113464,7 @@
           "shape": {
             "path": [
               [
-                249,
+                248,
                 -125
               ],
               [
@@ -114349,7 +113473,7 @@
               ],
               [
                 247,
-                -131
+                -132
               ],
               [
                 250,
@@ -114373,7 +113497,7 @@
             "path": [
               [
                 250,
-                -146
+                -147
               ],
               [
                 250,
@@ -114397,15 +113521,15 @@
             "path": [
               [
                 290,
-                -46
+                -47
               ],
               [
                 290,
-                -49
+                -50
               ],
               [
                 293,
-                -52
+                -53
               ],
               [
                 293,
@@ -114433,7 +113557,7 @@
             "path": [
               [
                 300,
-                -66
+                -67
               ],
               [
                 300,
@@ -114456,15 +113580,15 @@
           "shape": {
             "path": [
               [
-                293,
+                292,
                 -59
               ],
               [
-                290,
+                289,
                 -59
               ],
               [
-                287,
+                286,
                 -62
               ],
               [
@@ -114492,7 +113616,7 @@
           "shape": {
             "path": [
               [
-                196,
+                197,
                 -130
               ],
               [
@@ -114516,7 +113640,7 @@
           "shape": {
             "path": [
               [
-                -259,
+                -260,
                 90
               ],
               [
@@ -114541,19 +113665,19 @@
             "path": [
               [
                 -286,
-                90
+                91
               ],
               [
                 -286,
-                96
+                94
               ],
               [
-                -288,
-                98
+                -289,
+                97
               ],
               [
-                -288,
-                104
+                -289,
+                105
               ],
               [
                 -290,
@@ -114572,12 +113696,40 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-region-farm-hamlet",
+          "shape": {
+            "path": [
+              [
+                -103,
+                117
+              ],
+              [
+                -78,
+                117
+              ],
+              [
+                -77,
+                116
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-old-n15-n4",
           "shape": {
             "path": [
               [
-                -267,
-                -48
+                -268,
+                -49
               ],
               [
                 -287,
@@ -114601,15 +113753,15 @@
             "path": [
               [
                 -287,
-                -68
+                -69
               ],
               [
                 -287,
-                -71
+                -72
               ],
               [
                 -284,
-                -74
+                -75
               ],
               [
                 -284,
@@ -114632,79 +113784,11 @@
         {
           "op": "place",
           "def": "core/footpath@1",
-          "name": "walk-old-n9-5",
-          "shape": {
-            "path": [
-              [
-                -170,
-                85
-              ],
-              [
-                -176,
-                91
-              ],
-              [
-                -176,
-                107
-              ],
-              [
-                -174,
-                109
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-region-cliff-village-harbour-quay",
-          "shape": {
-            "path": [
-              [
-                251,
-                130
-              ],
-              [
-                251,
-                132
-              ],
-              [
-                255,
-                135
-              ],
-              [
-                275,
-                135
-              ],
-              [
-                278,
-                132
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
           "name": "walk-region-vineyard-vines",
           "shape": {
             "path": [
               [
-                71,
+                70,
                 -111
               ],
               [
@@ -114729,7 +113813,7 @@
             "path": [
               [
                 -142,
-                94
+                95
               ],
               [
                 -142,
@@ -114756,12 +113840,16 @@
           "shape": {
             "path": [
               [
-                -163,
-                -138
+                -162,
+                -135
               ],
               [
-                -188,
-                -113
+                -164,
+                -135
+              ],
+              [
+                -187,
+                -112
               ]
             ]
           },
@@ -114780,11 +113868,7 @@
           "shape": {
             "path": [
               [
-                -290,
-                106
-              ],
-              [
-                -292,
+                -291,
                 106
               ],
               [
@@ -114809,19 +113893,19 @@
             "path": [
               [
                 -316,
-                130
+                131
               ],
               [
                 -316,
-                136
+                134
               ],
               [
-                -318,
-                138
+                -319,
+                137
               ],
               [
-                -318,
-                144
+                -319,
+                145
               ],
               [
                 -320,
@@ -114840,12 +113924,48 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-old-n9-5",
+          "shape": {
+            "path": [
+              [
+                -178,
+                78
+              ],
+              [
+                -182,
+                82
+              ],
+              [
+                -182,
+                101
+              ],
+              [
+                -174,
+                109
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-old-7-n10",
           "shape": {
             "path": [
               [
-                150,
-                -146
+                157,
+                -150
+              ],
+              [
+                157,
+                -179
               ],
               [
                 150,
@@ -114868,20 +113988,20 @@
           "shape": {
             "path": [
               [
-                150,
-                -186
-              ],
-              [
-                156,
-                -186
-              ],
-              [
                 158,
-                -188
+                -179
               ],
               [
-                175,
-                -189
+                161,
+                -179
+              ],
+              [
+                164,
+                -182
+              ],
+              [
+                168,
+                -182
               ],
               [
                 176,
@@ -114905,11 +114025,7 @@
             "path": [
               [
                 176,
-                -190
-              ],
-              [
-                176,
-                -192
+                -191
               ],
               [
                 190,
@@ -114933,11 +114049,15 @@
             "path": [
               [
                 190,
-                -206
+                -207
               ],
               [
-                170,
-                -226
+                190,
+                -209
+              ],
+              [
+                172,
+                -227
               ]
             ]
           },
@@ -114956,12 +114076,16 @@
           "shape": {
             "path": [
               [
-                190,
-                -206
+                191,
+                -209
               ],
               [
-                192,
-                -206
+                194,
+                -209
+              ],
+              [
+                198,
+                -212
               ],
               [
                 216,
@@ -114985,19 +114109,19 @@
             "path": [
               [
                 216,
-                -230
+                -231
               ],
               [
                 216,
-                -236
+                -234
               ],
               [
-                218,
-                -238
+                219,
+                -237
               ],
               [
-                218,
-                -244
+                219,
+                -245
               ],
               [
                 220,
@@ -115021,7 +114145,7 @@
             "path": [
               [
                 214,
-                -228
+                -227
               ],
               [
                 228,
@@ -115045,15 +114169,15 @@
             "path": [
               [
                 220,
-                -246
+                -247
               ],
               [
                 220,
-                -249
+                -250
               ],
               [
                 223,
-                -252
+                -253
               ],
               [
                 223,
@@ -115080,7 +114204,7 @@
           "shape": {
             "path": [
               [
-                230,
+                231,
                 -266
               ],
               [
@@ -115104,20 +114228,44 @@
         {
           "op": "place",
           "def": "core/footpath@1",
+          "name": "walk-region-west-river-fishing-hamlet",
+          "shape": {
+            "path": [
+              [
+                -183,
+                101
+              ],
+              [
+                -211,
+                129
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
           "name": "walk-old-8to9-n14",
           "shape": {
             "path": [
               [
-                223,
-                -259
+                172,
+                -228
               ],
               [
-                195,
-                -259
+                172,
+                -258
               ],
               [
-                184,
-                -270
+                180,
+                -266
               ]
             ]
           },
@@ -115136,52 +114284,24 @@
           "shape": {
             "path": [
               [
-                184,
+                180,
+                -267
+              ],
+              [
+                180,
                 -270
               ],
               [
-                184,
-                -272
+                177,
+                -273
+              ],
+              [
+                177,
+                -279
               ],
               [
                 170,
                 -286
-              ]
-            ]
-          },
-          "params": {
-            "width": 2,
-            "material": "gravel",
-            "maxGrade": 0,
-            "autoBridge": false,
-            "edging": false
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/footpath@1",
-          "name": "walk-region-west-river-fishing-hamlet",
-          "shape": {
-            "path": [
-              [
-                -176,
-                107
-              ],
-              [
-                -179,
-                107
-              ],
-              [
-                -182,
-                110
-              ],
-              [
-                -189,
-                110
-              ],
-              [
-                -210,
-                131
               ]
             ]
           },
@@ -115201,7 +114321,7 @@
             "path": [
               [
                 -280,
-                -86
+                -87
               ],
               [
                 -280,
@@ -115229,7 +114349,7 @@
             "path": [
               [
                 -290,
-                -126
+                -127
               ],
               [
                 -290,
@@ -115253,7 +114373,7 @@
             "path": [
               [
                 -290,
-                -146
+                -147
               ],
               [
                 -290,
@@ -115276,8 +114396,12 @@
           "shape": {
             "path": [
               [
-                282,
-                -5
+                284,
+                -3
+              ],
+              [
+                333,
+                -3
               ],
               [
                 335,
@@ -115301,7 +114425,7 @@
             "path": [
               [
                 335,
-                -5
+                -6
               ],
               [
                 364,
@@ -115324,11 +114448,7 @@
           "shape": {
             "path": [
               [
-                278,
-                132
-              ],
-              [
-                283,
+                279,
                 132
               ],
               [
@@ -115360,12 +114480,16 @@
           "shape": {
             "path": [
               [
-                326,
+                327,
                 150
               ],
               [
-                346,
-                130
+                329,
+                150
+              ],
+              [
+                347,
+                132
               ]
             ]
           },
@@ -115384,20 +114508,16 @@
           "shape": {
             "path": [
               [
-                346,
-                130
+                347,
+                131
               ],
               [
-                346,
-                124
+                347,
+                125
               ],
               [
-                348,
-                122
-              ],
-              [
-                348,
-                116
+                349,
+                123
               ],
               [
                 350,
@@ -115421,15 +114541,15 @@
             "path": [
               [
                 350,
-                114
+                113
               ],
               [
                 350,
-                111
+                110
               ],
               [
                 347,
-                108
+                107
               ],
               [
                 347,
@@ -115457,15 +114577,15 @@
             "path": [
               [
                 340,
-                94
+                93
               ],
               [
                 340,
-                91
+                90
               ],
               [
                 343,
-                88
+                87
               ],
               [
                 343,
@@ -115492,12 +114612,68 @@
           "shape": {
             "path": [
               [
-                346,
-                130
+                348,
+                132
               ],
               [
                 366,
                 150
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-region-seaside-resort",
+          "shape": {
+            "path": [
+              [
+                205,
+                134
+              ],
+              [
+                205,
+                149
+              ],
+              [
+                203,
+                151
+              ],
+              [
+                159,
+                151
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-join-marina-pontoon-3",
+          "shape": {
+            "path": [
+              [
+                158,
+                151
+              ],
+              [
+                148,
+                151
               ]
             ]
           },
@@ -115517,31 +114693,31 @@
             "path": [
               [
                 300,
-                -86
+                -87
               ],
               [
                 300,
-                -92
+                -93
               ],
               [
                 302,
-                -94
+                -95
               ],
               [
                 302,
-                -101
-              ],
-              [
-                303,
                 -102
               ],
               [
                 303,
-                -116
+                -103
+              ],
+              [
+                303,
+                -117
               ],
               [
                 326,
-                -139
+                -140
               ],
               [
                 326,
@@ -115550,6 +114726,54 @@
               [
                 330,
                 -146
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-join-marina-pontoon-1",
+          "shape": {
+            "path": [
+              [
+                124,
+                134
+              ],
+              [
+                124,
+                140
+              ]
+            ]
+          },
+          "params": {
+            "width": 2,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "walk-join-marina-pontoon-2",
+          "shape": {
+            "path": [
+              [
+                136,
+                134
+              ],
+              [
+                136,
+                140
               ]
             ]
           },
