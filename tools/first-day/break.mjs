@@ -251,7 +251,8 @@ export const ROWS_TWO = [
       const k = keptSince(before, dir), oldCmd = await old.client('look', { cwd: old.folder('chat') }), still = await b.person.souls(name, { want: 2, sec: 5 });
       return { saw: r.text, checks: [
         ck('runs-served-client', sec !== null, sec !== null ? `the home runs ${b.client.version} ${sec} s after the first step (it ran ${jsonOf(oldV)?.version ?? '?'})` : `60 s after the first step the home runs ${jsonOf(v)?.local ?? jsonOf(v)?.version ?? 'unknown'}, the world serves ${b.client.version}`),
-        ck('soul-files-identical', !k.rewritten.length && !k.gone.length && k.files > 0, k.files ? `${k.files} files: ${k.rewritten.length} rewritten${k.rewritten.length ? ` (${k.rewritten.slice(0, 4).join(', ')})` : ''}, ${k.gone.length} gone${k.gone.length ? ` (${k.gone.slice(0, 4).join(', ')})` : ''}, ${k.appended.length} only added to` : 'the Soul has no files to keep'),
+        // (a Soul whose folder holds only its process's state has nothing to compare: told as a minor check, unproved)
+        { ...ck('soul-files-identical', !k.rewritten.length && !k.gone.length && k.files > 0, k.files ? `${k.files} files: ${k.rewritten.length} rewritten${k.rewritten.length ? ` (${k.rewritten.slice(0, 4).join(', ')})` : ''}, ${k.gone.length} gone${k.gone.length ? ` (${k.gone.slice(0, 4).join(', ')})` : ''}, ${k.appended.length} only added to` : 'unproved: the Soul\'s folder holds only its process\'s state, nothing to compare'), ...(k.files ? {} : { severity: 'minor' }) },
         ck('old-command-works', oldCmd.code === 0, `\`${oldCmd.command.replace(old.home, '~')}\`: exit ${oldCmd.code}${oldCmd.code ? `, "${oldCmd.text.slice(0, 160)}"` : ''}`),
         ck('one-soul', one(still), `${still.length} Soul(s) named ${name} on the page`)] };
     } },
