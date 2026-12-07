@@ -16,8 +16,9 @@
 //!   the same fields, and the restarted world switches the lamp off, closes the door and switches the screen off, each
 //!   of which its entry allows only from on (open): a world that lost the state would refuse it (`field_differs`).
 //! - **A2**: the lamp switched on again, picked up (the body's `pick_up`), carried into the east room and set down
-//!   there (`hands:set-down`, here): its parent is the east room, and it is on. The world is killed and served again:
-//!   still in the east room, still on, and the restarted world switches it off where it stands.
+//!   there (`hands:set-down`, here): it stands on the building's ground floor (the surface the body stands on; a room
+//!   is a place on its floor), inside the east room's outline, and it is on. The world is killed and served again:
+//!   still there, still on, and the restarted world switches it off where it stands.
 //!
 //! No mechanism here is the lamp's, the door's or the screen's: each act is its entry's own form or the body's.
 //! `cargo test -p worldd --test visible_state -- --nocapture` from `v2/`.
@@ -235,10 +236,11 @@ fn world() -> String {
     f.to_json()
 }
 
-/// What the world's log says of `node` now: its parent and each field it holds, from its create through every change
-/// and move after it.
-fn read(dir: &Path, node: Id) -> (Option<Id>, BTreeMap<u64, Value>) {
-    let (mut parent, mut fields) = (None, BTreeMap::new());
+/// What the world's log says of `node` now: its parent, its place in its parent's frame (x, z mm) and each field it
+/// holds, from its create through every change and move after it.
+fn read(dir: &Path, node: Id) -> (Option<Id>, (i64, i64), BTreeMap<u64, Value>) {
+    let (mut parent, mut at, mut fields) = (None, (0, 0), BTreeMap::new());
+    let mm = |v: replica::pose::Vec3| (v.x / 1000, v.z / 1000);
     for r in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
         .unwrap()
         .records
@@ -258,6 +260,7 @@ fn read(dir: &Path, node: Id) -> (Option<Id>, BTreeMap<u64, Value>) {
                                 ..
                             } if n == node => {
                                 parent = Some(pose.frame.node);
+                                at = mm(pose.position);
                                 fields = f;
                             }
                             Change::Set {
@@ -267,6 +270,7 @@ fn read(dir: &Path, node: Id) -> (Option<Id>, BTreeMap<u64, Value>) {
                             }
                             Change::Reparent { node: n, pose, .. } if n == node => {
                                 parent = Some(pose.frame.node);
+                                at = mm(pose.position);
                             }
                             _ => {}
                         }
@@ -274,18 +278,19 @@ fn read(dir: &Path, node: Id) -> (Option<Id>, BTreeMap<u64, Value>) {
                 }
                 Body::Transfer(TransferRec::Leave { node: n, pose, .. }) if n == node => {
                     parent = Some(pose.frame.node);
+                    at = mm(pose.position);
                 }
                 _ => {}
             }
         }
     }
-    (parent, fields)
+    (parent, at, fields)
 }
 
 /// Whether `node`'s bool field `field` is on, as the log has it (a field never written is its entry's default, off
 /// for every field read here).
 fn on(dir: &Path, node: Id, field: u64) -> bool {
-    matches!(read(dir, node).1.get(&field), Some(Value::Uint(1)))
+    matches!(read(dir, node).2.get(&field), Some(Value::Uint(1)))
 }
 
 /// The Soul's body: the first body the log creates (the world is seeded with none).
@@ -324,7 +329,9 @@ fn a_lamp_a_door_and_a_screen_keep_what_a_soul_set_over_a_restart_and_the_lamp_w
         im.nodes["screen"],
         im.nodes["marker"],
     );
-    let (south, east) = (im.nodes["building/r0b"], im.nodes["building/r0d"]);
+    let floor = im.nodes["building/floor-0"];
+    // The east room's outline in its floor's frame (the building's), mm: its walls' inner faces.
+    let east = |(x, z): (i64, i64)| (3_100..=7_900).contains(&x) && (-5_900..=5_900).contains(&z);
     let base = std::env::var_os("VISIBLE_STATE_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
     let tmp = base.join(format!("visible-state-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -359,7 +366,7 @@ fn a_lamp_a_door_and_a_screen_keep_what_a_soul_set_over_a_restart_and_the_lamp_w
     );
     // The screen's entry starts it on: the facts' captured state starts it off.
     assert_eq!(
-        read(&dir, screen).1.get(&ON),
+        read(&dir, screen).2.get(&ON),
         Some(&Value::Uint(0)),
         "the screen starts off"
     );
@@ -409,21 +416,27 @@ fn a_lamp_a_door_and_a_screen_keep_what_a_soul_set_over_a_restart_and_the_lamp_w
     let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
     soul.act("hands:set-down", Some(lamp), here)
         .expect("set down");
-    let (parent, _) = read(&dir, lamp);
+    let (parent, at, _) = read(&dir, lamp);
     println!(
-        "set down in {parent:?} (the east room {east:?}, the south room {south:?}); on {}",
+        "set down on {parent:?} (the ground floor {floor:?}) at {at:?} mm; on {}",
         on(&dir, lamp, ON)
     );
-    assert_eq!(parent, Some(east), "set down in the east room");
+    assert!(
+        parent == Some(floor) && east(at),
+        "set down in the east room: on {parent:?} at {at:?}"
+    );
     assert!(on(&dir, lamp, ON), "still lit");
 
     let (served, mut soul) = restart(served, soul, &dir);
-    let (parent, _) = read(&dir, lamp);
+    let (parent, at2, _) = read(&dir, lamp);
     println!(
-        "after the second restart: in {parent:?}, on {}",
+        "after the second restart: on {parent:?} at {at2:?} mm, on {}",
         on(&dir, lamp, ON)
     );
-    assert_eq!(parent, Some(east), "in the east room after the restart");
+    assert!(
+        parent == Some(floor) && at2 == at,
+        "in the east room after the restart: on {parent:?} at {at2:?}"
+    );
     assert!(on(&dir, lamp, ON), "lit in the east room after the restart");
     soul.form("switch_off", lamp);
     assert!(!on(&dir, lamp, ON), "switched off where it stands");
