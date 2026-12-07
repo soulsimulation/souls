@@ -56,6 +56,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::host::F_HELD, "host::F_HELD", On::Body),
     r(crate::host::F_SETTLED, "host::F_SETTLED", On::Body),
     r(crate::host::F_LINE, "host::F_LINE", On::Body),
+    r(crate::host::F_GIVES_WAY, "host::F_GIVES_WAY", On::Body),
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),
     r(crate::sky::F_CIVIL_ORIGIN, "sky::F_CIVIL_ORIGIN", On::World),
