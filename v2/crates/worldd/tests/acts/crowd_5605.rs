@@ -158,7 +158,7 @@ pub(super) fn run_to(run: &Run, tick: i64) -> answers::Ran {
 }
 
 /// Each walker's last body row, reading every record of the log (no record left out for having no effects).
-pub(super) fn last_rows(run: &Run) -> BTreeMap<Id, (Vec3, i64)> {
+fn last_rows(run: &Run) -> BTreeMap<Id, (Vec3, i64)> {
     let log = run.store.0.lock().unwrap().bytes.clone();
     let mut at = BTreeMap::new();
     for rec in recover(&log).unwrap().records {
@@ -358,8 +358,8 @@ fn intent_until(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>, expir
 }
 
 /// A walk's final answer, if any: its sequence, done or refused by name, and the tick.
-pub(super) type Answer = Option<(u64, Result<Vec<u64>, String>, Option<i64>)>;
-pub(super) type Answers = Vec<Answer>;
+type Answer = Option<(u64, Result<Vec<u64>, String>, Option<i64>)>;
+type Answers = Vec<Answer>;
 
 /// Sends walker k's walk (sequence `seq`) to `to[k]` at `tick`, runs to `until`, and collects each final answer.
 fn walks(
@@ -758,7 +758,7 @@ fn closest_at_rest(
 }
 
 /// The refusals among `answers`, by name, and how many of each.
-pub(super) fn refusals(got: &Answers) -> BTreeMap<String, usize> {
+fn refusals(got: &Answers) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for a in got.iter().flatten() {
         if let (_, Err(e), _) = a {

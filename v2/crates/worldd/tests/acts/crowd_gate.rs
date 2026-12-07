@@ -16,9 +16,13 @@
 //! saying why. Each scene prints its table and the run prints `crowd-gate: PASS` or `crowd-gate: FAIL`, with a JSON
 //! report under `.local/crowd-gate/`. Run by `v2/tools/bench/crowd-gate/run.sh` (`--fast`: one seed a scene).
 //!
-//! The harness is #5605's (`super::crowd_5605`): its log readers `run_to`, `last_rows` and `ladders`. Its walker ids,
-//! test world and intents are its own world's, so this file starts Eden and sends Eden's verbs itself.
-use super::crowd_5605::{Ladder, Mix, ladders, last_rows, run_to};
+//! The harness is #5605's (`super::crowd_5605`): its lockstep stepper `run_to`, its ladder reader `ladders` and its
+//! seeded mixer `Mix`. Its other helpers are tied to its own test world (walker ids, `test:walk` intents, one radius),
+//! so this file starts Eden, sends Eden's verbs and reads the bodies' rows in the ground's frame itself.
+// The gate times each tick for its reported tick p99: a measure, never in the world's log.
+#![allow(clippy::disallowed_methods, clippy::needless_range_loop)]
+
+use super::crowd_5605::{Ladder, Mix, ladders, run_to};
 use super::*;
 
 use replica::effects::Effect as Eff;
@@ -136,7 +140,10 @@ fn read_entries(dir: &Path, out: &mut Vec<(String, Json)>) {
 fn eden() -> Eden {
     let text = std::fs::read_to_string(facts_file()).expect("the Eden facts file");
     let mut found = Vec::new();
-    read_entries(Path::new(&format!("{}/content/kinds", root_dir())), &mut found);
+    read_entries(
+        Path::new(&format!("{}/content/kinds", root_dir())),
+        &mut found,
+    );
     import_eden::clear_stand_points(&import_eden::load(&text).expect("Eden loads"), &mut found);
     let texts: Vec<(String, String)> = found
         .iter()
@@ -151,8 +158,9 @@ fn eden() -> Eden {
     im.rules
         .kinds
         .extend(parse_kinds(&root_kind).expect("the root's kind"));
-    let body = parse_kinds("{1: \"souls:body\", 2: \"family\", 6: {1: [\"thing\"], 2: [\"thing\"]}}")
-        .expect("the body's kind");
+    let body =
+        parse_kinds("{1: \"souls:body\", 2: \"family\", 6: {1: [\"thing\"], 2: [\"thing\"]}}")
+            .expect("the body's kind");
     let body_kind = body.keys().next().cloned().unwrap();
     im.rules.kinds.extend(body);
     for (k, kind) in im.rules.kinds.iter_mut() {
@@ -300,9 +308,7 @@ fn starts(town: &Town, ground: Id, centre: Vec3, n: usize, seed: u64) -> Vec<Vec
             centre.z - 60_000_000 + rng.below(120_000_001) as i64,
         );
         let size = class_of(out.len());
-        let apart = |q: &Vec3, j: usize| {
-            dist(*q, p) < (size.apart_mm(class_of(j)) + 200) * 1000
-        };
+        let apart = |q: &Vec3, j: usize| dist(*q, p) < (size.apart_mm(class_of(j)) + 200) * 1000;
         if out.iter().enumerate().any(|(j, q)| apart(q, j)) {
             continue;
         }
@@ -369,8 +375,7 @@ fn things_named(e: &Eden, pattern: &[&str]) -> Vec<(String, String)> {
             let id = t.get("id")?.str()?;
             let name = t.get("name").and_then(|n| n.str()).unwrap_or("");
             pattern
-                .iter()
-                .any(|p| name == *p)
+                .contains(&name)
                 .then(|| (id.to_owned(), name.to_owned()))
         })
         .collect()
@@ -432,7 +437,11 @@ fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt]) -> Places {
         if node == building {
             return true;
         }
-        match tree.handle(node).and_then(|h| tree.node(h)).and_then(|n| n.parent()) {
+        match tree
+            .handle(node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent())
+        {
             Some(up) => node = up,
             None => return false,
         }
@@ -746,19 +755,14 @@ enum Doing {
 }
 
 /// The bodies' last known point in the ground's frame, as the scene's orders left them (where each was sent last).
-fn pick_thing(
-    places: &Places,
-    size: Size,
-    from: Vec3,
-    rng: &mut Mix,
-) -> Option<(String, Vec3)> {
+fn pick_thing(places: &Places, size: Size, from: Vec3, rng: &mut Mix) -> Option<(String, Vec3)> {
     let near: Vec<(&String, Vec3)> = places
         .things
         .iter()
         .filter_map(|(_, n, at)| {
             let p = *at.get(&size)?;
             let d = dist(p, from);
-            (d <= 150_000_000 && d >= 5_000_000).then_some((n, p))
+            (5_000_000..=150_000_000).contains(&d).then_some((n, p))
         })
         .collect();
     if near.is_empty() {
@@ -771,9 +775,7 @@ fn pick_thing(
 /// What one scene run measured.
 #[derive(Default)]
 struct Measured {
-    scene: String,
     seed: u64,
-    bodies: usize,
     orders: usize,
     /// Bar 1: Souls with an order unanswered 20 s past its expected end, and Souls that could not walk 5 m away.
     unanswered: Vec<(usize, String, i64)>,
@@ -826,9 +828,7 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         seq: vec![0; n],
         orders: Vec::new(),
     };
-    let mut doing: Vec<Doing> = (0..n)
-        .map(|k| Doing::Idle(1 + (k as i64 % 20)))
-        .collect();
+    let mut doing: Vec<Doing> = (0..n).map(|k| Doing::Idle(1 + (k as i64 % 20))).collect();
     let mut was: Vec<Vec3> = s.at.clone();
     let mut taken: BTreeSet<Id> = BTreeSet::new();
     let mut room_turn: Vec<usize> = (0..n).collect();
@@ -841,7 +841,8 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         r.dedup();
         r
     };
-    let wait = |rng: &mut Mix, lo: i64, hi: i64| (lo + rng.below((hi - lo + 1) as u64) as i64) * TPS;
+    let wait =
+        |rng: &mut Mix, lo: i64, hi: i64| (lo + rng.below((hi - lo + 1) as u64) as i64) * TPS;
 
     for t in 1..=SCENE_TICKS + SETTLE_TICKS {
         let ordering = t <= SCENE_TICKS;
@@ -855,7 +856,15 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                 all.swap(i, rng.below(i as u64 + 1) as usize);
             }
             for &k in all.iter().take(n / 3) {
-                let o = tx.send(t, k, Verb::Walk, mname.clone(), Some(node), BTreeMap::new(), None);
+                let o = tx.send(
+                    t,
+                    k,
+                    Verb::Walk,
+                    mname.clone(),
+                    Some(node),
+                    BTreeMap::new(),
+                    None,
+                );
                 doing[k] = Doing::Busy(o);
             }
         }
@@ -880,13 +889,29 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                         }
                         let seat = free[rng.below(free.len() as u64) as usize];
                         taken.insert(seat);
-                        let o = tx.send(t, k, Verb::Walk, room.clone(), Some(seat), BTreeMap::new(), Some(seat));
+                        let o = tx.send(
+                            t,
+                            k,
+                            Verb::Walk,
+                            room.clone(),
+                            Some(seat),
+                            BTreeMap::new(),
+                            Some(seat),
+                        );
                         doing[k] = Doing::Busy(o);
                     } else {
                         match pick_thing(&s.places, size, was[k], &mut rng) {
                             Some((place, p)) => {
                                 was[k] = p;
-                                let o = tx.send(t, k, Verb::Walk, place, Some(s.ground), point(p), None);
+                                let o = tx.send(
+                                    t,
+                                    k,
+                                    Verb::Walk,
+                                    place,
+                                    Some(s.ground),
+                                    point(p),
+                                    None,
+                                );
                                 doing[k] = Doing::Busy(o);
                             }
                             None => doing[k] = Doing::Idle(t + 5 * TPS),
@@ -894,7 +919,15 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                     }
                 }
                 Doing::Seated(until, seat) if until <= t => {
-                    let o = tx.send(t, k, Verb::Rise, "rise".into(), None, BTreeMap::new(), Some(seat));
+                    let o = tx.send(
+                        t,
+                        k,
+                        Verb::Rise,
+                        "rise".into(),
+                        None,
+                        BTreeMap::new(),
+                        Some(seat),
+                    );
                     doing[k] = Doing::Busy(o);
                 }
                 _ => {}
@@ -916,7 +949,11 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                     let o2 = tx.send(t + 1, body, Verb::Sit, place, seat, BTreeMap::new(), seat);
                     Doing::Busy(o2)
                 }
-                ("indoors-12", Verb::Sit, true) => Doing::Seated(t + wait(&mut rng, 20, 40), seat.unwrap()),
+                // After the scene, a body that sits rises at once, so all stand when sent away.
+                ("indoors-12", Verb::Sit, true) if !ordering => Doing::Seated(t + 1, seat.unwrap()),
+                ("indoors-12", Verb::Sit, true) => {
+                    Doing::Seated(t + wait(&mut rng, 20, 40), seat.unwrap())
+                }
                 ("indoors-12", Verb::Rise, _) | ("indoors-12", _, false) => {
                     if let Some(th) = seat {
                         taken.remove(&th);
@@ -930,7 +967,15 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         if t == SCENE_TICKS {
             for k in 0..n {
                 if let Doing::Seated(_, seat) = doing[k] {
-                    let o = tx.send(t + 1, k, Verb::Rise, "rise".into(), None, BTreeMap::new(), Some(seat));
+                    let o = tx.send(
+                        t + 1,
+                        k,
+                        Verb::Rise,
+                        "rise".into(),
+                        None,
+                        BTreeMap::new(),
+                        Some(seat),
+                    );
                     doing[k] = Doing::Busy(o);
                 }
             }
@@ -938,12 +983,12 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     }
 
     // The walk away: every body to a point 5 m from where it stands, on its class's open ground.
-    let rows = last_rows(&s.run);
+    let here = here_all(&s);
     let t_away = SCENE_TICKS + SETTLE_TICKS + 1;
     let mut away_from = Vec::new();
     let mut away_orders = Vec::new();
     for k in 0..n {
-        let here = here_of(&s, &rows, k);
+        let here = here[k];
         away_from.push(here);
         let size = class_of(k);
         let to = (0..12)
@@ -954,7 +999,15 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             })
             .find(|p| on_ground(&s.check, s.ground, size, *p));
         match to {
-            Some(p) => away_orders.push(Some(tx.send(t_away, k, Verb::Away, "5 m away".into(), Some(s.ground), point(p), None))),
+            Some(p) => away_orders.push(Some(tx.send(
+                t_away,
+                k,
+                Verb::Away,
+                "5 m away".into(),
+                Some(s.ground),
+                point(p),
+                None,
+            ))),
             None => away_orders.push(None),
         }
     }
@@ -964,10 +1017,10 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         tick_ns.push(started.elapsed().as_nanos());
         tx.read(t);
     }
-    let rows = last_rows(&s.run);
-    let mut m = measure(&s, &tx.orders, scene, seed);
+    let there = here_all(&s);
+    let mut m = measure(&s, &tx.orders, seed);
     for k in 0..n {
-        let moved = dist(here_of(&s, &rows, k), away_from[k]);
+        let moved = dist(there[k], away_from[k]);
         let ok = away_orders[k]
             .map(|o| matches!(tx.orders[o].answered, Some((_, Ok(())))))
             .unwrap_or(false);
@@ -996,15 +1049,13 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     m
 }
 
-/// Where body `k` stands now in the ground's frame, from the log's last rows.
-fn here_of(s: &Served, rows: &BTreeMap<Id, (Vec3, i64)>, k: usize) -> Vec3 {
-    // `last_rows` gives the position in the body's own frame; the frame is read again from the log by `tracks`.
-    let tracks = tracks_cache(s);
-    tracks
-        .get(k)
-        .and_then(|t| t.last())
-        .map(|r| r.at)
-        .unwrap_or_else(|| rows.get(&body_id(k)).map_or(s.at[k], |r| r.0))
+/// Where each body stands now in the ground's frame: its last row, or where it started.
+fn here_all(s: &Served) -> Vec<Vec3> {
+    tracks(s)
+        .iter()
+        .enumerate()
+        .map(|(k, t)| t.last().map_or(s.at[k], |r| r.at))
+        .collect()
 }
 
 fn on_ground(town: &Town, ground: Id, size: Size, p: Vec3) -> bool {
@@ -1014,7 +1065,10 @@ fn on_ground(town: &Town, ground: Id, size: Size, p: Vec3) -> bool {
     };
     town.surfaces_for(size)
         .and_then(|s| s.get(&ground))
-        .is_some_and(|s| s.place_built(body_id(9_998), frame, p, Quat::IDENTITY, build_of(size)).is_ok())
+        .is_some_and(|s| {
+            s.place_built(body_id(9_998), frame, p, Quat::IDENTITY, build_of(size))
+                .is_ok()
+        })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1028,10 +1082,6 @@ struct Row {
     frame: Id,
     local: Vec3,
     seated: bool,
-}
-
-fn tracks_cache(s: &Served) -> Vec<Vec<Row>> {
-    tracks(s)
 }
 
 /// Every body's rows from the log, in order, each in the ground's frame (#6189: moves are added up there, never in
@@ -1097,14 +1147,12 @@ fn events_named(s: &Served, word: &str) -> Vec<(usize, i64)> {
     out
 }
 
-fn measure(s: &Served, orders: &[Order], scene: &str, seed: u64) -> Measured {
+fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let n = s.at.len();
     let tr = tracks(s);
     let end = SCENE_TICKS + SETTLE_TICKS + AWAY_TICKS + 1;
     let mut m = Measured {
-        scene: scene.to_owned(),
         seed,
-        bodies: n,
         orders: orders.len(),
         ..Measured::default()
     };
@@ -1123,17 +1171,28 @@ fn measure(s: &Served, orders: &[Order], scene: &str, seed: u64) -> Measured {
         let stop = o.answered.as_ref().map_or(end, |(t, _)| *t);
         // Bar 1: an answer within 20 s of the walk's expected end.
         if matches!(o.verb, Verb::Walk) {
-            let due = o.sent + o.expected_us.map_or(120 * TPS, |us| us / TICK_US) + ANSWER_GRACE_TICKS;
+            let due =
+                o.sent + o.expected_us.map_or(120 * TPS, |us| us / TICK_US) + ANSWER_GRACE_TICKS;
             if o.answered.as_ref().is_none_or(|(t, _)| *t > due) && due < end {
                 let late = match &o.answered {
                     Some((t, a)) => format!("{} answered {a:?} at tick {t}", o.place),
                     None => format!("{} never answered", o.place),
                 };
-                m.unanswered.push((k, format!("{late}, expected {:?} s", o.expected_us.map(|u| u / 1_000_000)), o.sent));
+                m.unanswered.push((
+                    k,
+                    format!(
+                        "{late}, expected {:?} s",
+                        o.expected_us.map(|u| u / 1_000_000)
+                    ),
+                    o.sent,
+                ));
             }
         }
         // Bar 2: the longest stall under the order.
-        let rows: Vec<&Row> = tr[k].iter().filter(|r| r.tick > o.sent && r.tick <= stop).collect();
+        let rows: Vec<&Row> = tr[k]
+            .iter()
+            .filter(|r| r.tick > o.sent && r.tick <= stop)
+            .collect();
         let (mut anchor, mut anchor_t) = (at_tick(k, o.sent).0, o.sent);
         let mut worst = 0;
         for r in &rows {
@@ -1157,7 +1216,9 @@ fn measure(s: &Served, orders: &[Order], scene: &str, seed: u64) -> Measured {
                 m.stuck.push((o.place.clone(), w.clone(), k, *t));
             }
             if o.verb == Verb::Sit {
-                *m.sit_refusals.entry(format!("{} {w}", size.name())).or_default() += 1;
+                *m.sit_refusals
+                    .entry(format!("{} {w}", size.name()))
+                    .or_default() += 1;
             }
         }
         if o.verb == Verb::Sit {
@@ -1262,7 +1323,7 @@ fn measure(s: &Served, orders: &[Order], scene: &str, seed: u64) -> Measured {
         let size = class_of(k);
         let surfaces = s.check.surfaces_for(size);
         let mut off_since: Option<(i64, Vec3)> = None;
-        let mut close = |since: Option<(i64, Vec3)>, t: i64, m: &mut Measured| {
+        let close = |since: Option<(i64, Vec3)>, t: i64, m: &mut Measured| {
             if let Some((t0, at)) = since {
                 m.off_ticks_all += (t - t0) as usize;
                 if t - t0 > PASSAGE_TICKS {
@@ -1278,8 +1339,14 @@ fn measure(s: &Served, orders: &[Order], scene: &str, seed: u64) -> Measured {
                         node: r.frame,
                         slot: None,
                     };
-                    sf.place_built(body_id(9_997), frame, r.local, Quat::IDENTITY, build_of(size))
-                        .is_err()
+                    sf.place_built(
+                        body_id(9_997),
+                        frame,
+                        r.local,
+                        Quat::IDENTITY,
+                        build_of(size),
+                    )
+                    .is_err()
                 });
             match (off, off_since) {
                 (true, None) => off_since = Some((r.tick, r.at)),
@@ -1331,7 +1398,10 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
             }
         }
         for (k, why, t) in &m.not_away {
-            fails.push(format!("not 5 m away ({why}): {}", at(m, *k, "its end", *t)));
+            fails.push(format!(
+                "not 5 m away ({why}): {}",
+                at(m, *k, "its end", *t)
+            ));
         }
     }
     lines.push(Line {
@@ -1353,7 +1423,10 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         limit: format!("{}", b.stall_s),
         pass,
         fails: match (pass, worst) {
-            (false, Some(m)) => vec![format!("stalled {stall_s:.1} s: {}", at(m, m.stall.1, &m.stall.2, m.stall.3))],
+            (false, Some(m)) => vec![format!(
+                "stalled {stall_s:.1} s: {}",
+                at(m, m.stall.1, &m.stall.2, m.stall.3)
+            )],
             _ => Vec::new(),
         },
     });
@@ -1393,7 +1466,10 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         .iter()
         .flat_map(|m| {
             m.rest_pairs.iter().map(move |(a, c, mm, t)| {
-                format!("bodies {a} and {c} at rest {mm} mm apart: seed {}, tick {t}", m.seed)
+                format!(
+                    "bodies {a} and {c} at rest {mm} mm apart: seed {}, tick {t}",
+                    m.seed
+                )
             })
         })
         .collect();
@@ -1427,10 +1503,15 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
     // 6
     let mut ratios: Vec<f64> = runs.iter().flat_map(|m| m.ratios.iter().copied()).collect();
     ratios.sort_by(f64::total_cmp);
-    let p99 = ratios.get((ratios.len() * 99 / 100).min(ratios.len().saturating_sub(1))).copied().unwrap_or(0.0);
+    let p99 = ratios
+        .get((ratios.len() * 99 / 100).min(ratios.len().saturating_sub(1)))
+        .copied()
+        .unwrap_or(0.0);
     let max = ratios.last().copied().unwrap_or(0.0);
     let pass = p99 <= WALK_RATIO_P99 && max <= WALK_RATIO_MAX;
-    let worst = runs.iter().max_by(|a, c| a.worst_ratio.0.total_cmp(&c.worst_ratio.0));
+    let worst = runs
+        .iter()
+        .max_by(|a, c| a.worst_ratio.0.total_cmp(&c.worst_ratio.0));
     lines.push(Line {
         bar: 6,
         what: "walked over measured at the grant, done walks with no hold over 1 s: p99 / max",
@@ -1452,7 +1533,10 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
     for m in runs {
         total += m.sunk.len() + m.walk_outs + m.off_ground;
         for (k, t) in &m.sunk {
-            fails.push(format!("walk.body-sunk: seed {} body {k}, tick {t}", m.seed));
+            fails.push(format!(
+                "walk.body-sunk: seed {} body {k}, tick {t}",
+                m.seed
+            ));
         }
         if m.walk_outs > 0 {
             fails.push(format!("{} walk-outs: seed {}", m.walk_outs, m.seed));
@@ -1488,7 +1572,11 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         value: if digests.is_empty() {
             "not run".into()
         } else {
-            digests.iter().map(|(s, a, _)| format!("seed {s} {a}")).collect::<Vec<_>>().join(", ")
+            digests
+                .iter()
+                .map(|(s, a, _)| format!("seed {s} {a}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         },
         limit: "same".into(),
         pass: fails.is_empty(),
@@ -1531,16 +1619,23 @@ fn reported(runs: &[Measured]) -> String {
 #[test]
 #[ignore = "the crowd gate: needs Eden's facts; run by v2/tools/bench/crowd-gate/run.sh"]
 fn crowd_gate() {
-    let seeds: u64 = std::env::var("CROWD_GATE_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
+    let seeds: u64 = std::env::var("CROWD_GATE_SEEDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
     let scenes: Vec<String> = std::env::var("CROWD_GATE_SCENES")
         .map(|s| s.split(',').map(str::to_owned).collect())
         .unwrap_or_else(|_| vec!["mingle-24".into(), "event-60".into(), "indoors-12".into()]);
     let out = PathBuf::from(
-        std::env::var("CROWD_GATE_OUT").unwrap_or_else(|_| format!("{}/.local/crowd-gate", root_dir())),
+        std::env::var("CROWD_GATE_OUT")
+            .unwrap_or_else(|_| format!("{}/.local/crowd-gate", root_dir())),
     );
     std::fs::create_dir_all(&out).unwrap();
     let e = eden();
-    println!("crowd-gate: Eden 2026 from its facts with {} entries; bodies standard : medium : large = 5 : 5 : 1; giants and the showcase batches are not in version 1", e.kinds.len());
+    println!(
+        "crowd-gate: Eden 2026 from its facts with {} entries; bodies standard : medium : large = 5 : 5 : 1; giants and the showcase batches are not in version 1",
+        e.kinds.len()
+    );
     let _ = e.root;
     let mut all_pass = true;
     let mut json_scenes = Vec::new();
@@ -1564,7 +1659,10 @@ fn crowd_gate() {
         }
         let lines = judge(scene, &runs, &digests);
         println!("crowd-gate {scene} ({} seeds):", runs.len());
-        println!("  {:>3} | {:<6} | {:<34} | {:<10} | what", "bar", "result", "measured", "bar value");
+        println!(
+            "  {:>3} | {:<6} | {:<34} | {:<10} | what",
+            "bar", "result", "measured", "bar value"
+        );
         for l in &lines {
             println!(
                 "  {:>3} | {:<6} | {:<34} | {:<10} | {}",
@@ -1632,7 +1730,15 @@ fn crowd_gate_smoke() {
         tx.send(1, 0, Verb::Walk, name, Some(node), BTreeMap::new(), None);
     }
     if let Some((room, seat)) = s.places.seats.first().cloned() {
-        tx.send(1, 1, Verb::Walk, room, Some(seat), BTreeMap::new(), Some(seat));
+        tx.send(
+            1,
+            1,
+            Verb::Walk,
+            room,
+            Some(seat),
+            BTreeMap::new(),
+            Some(seat),
+        );
     }
     for t in 1..=1_200 {
         run_to(&s.run, t);
@@ -1652,8 +1758,22 @@ fn crowd_gate_smoke() {
     let tr = tracks(&s);
     for (k, rows) in tr.iter().enumerate() {
         let frame = rows.last().map(|r| r.frame);
-        let known = frame.and_then(|f| s.tree.handle(f)).and_then(|h| s.tree.node(h)).map(|n| (n.kind().as_str().to_owned(), n.parent(), n.place().map(|p| p.position)));
-        println!("smoke body {k}: {} rows, last {:?} frame {:?} {known:?}", rows.len(), rows.last().map(|r| (r.tick, r.at, r.local)), frame.map(replica::world_model::show));
+        let known = frame
+            .and_then(|f| s.tree.handle(f))
+            .and_then(|h| s.tree.node(h))
+            .map(|n| {
+                (
+                    n.kind().as_str().to_owned(),
+                    n.parent(),
+                    n.place().map(|p| p.position),
+                )
+            });
+        println!(
+            "smoke body {k}: {} rows, last {:?} frame {:?} {known:?}",
+            rows.len(),
+            rows.last().map(|r| (r.tick, r.at, r.local)),
+            frame.map(replica::world_model::show)
+        );
     }
     s.run.world.stop();
 }
