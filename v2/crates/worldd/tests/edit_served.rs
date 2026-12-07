@@ -8057,8 +8057,9 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
     };
     // A frame's second crew of two, while its first two stand beside its edges ([`frame_ends`]): off the frame's face
     // outside the bay (`out`, toward -z or +z), in line with its edges, so each is within reach of the grip at its
-    // edge and a body's room from the holder there. Beside the holders' places (the old 1.2 m) a body is 0.24 m from
-    // a holder, and bodies at rest keep two radii apart (#6040): the world answers a walk there `goal-unreachable`.
+    // edge and a body's room from the holder there. Sent beside the holders (1.2 m from the middle, 0.24 m from a
+    // holder), each stood crowded 0.33 m off a holder, in the beams' crew's way: its back, kept a walker's room from
+    // it, was held up (`souls:crew-held-up`); main now answers that walk `goal-unreachable`.
     let frame_off = |at: Vec3, out: i64| {
         let edge = FRAME_FROM - sim::activity::carry::grips::HOLD_STAND;
         (
