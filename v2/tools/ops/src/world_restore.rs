@@ -57,12 +57,11 @@ const EPOCH: u64 = 1;
 
 /// What the release's bundle gives a placed world's folder (a seed's or a fork's), copied from `--from`. Everything else
 /// in a folder is the bucket's, rebuilt by the world at its start, or allowed to be lost (`restore.md`).
-pub const SUPPORT: [&str; 13] = [
+pub const SUPPORT: [&str; 12] = [
     "world.json",
     "facts.json",
     "facts.courses",
     "header.kinds",
-    "world.kinds",
     "boot",
     "bodies.json",
     "births.json",
