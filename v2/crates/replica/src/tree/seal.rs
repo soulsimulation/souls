@@ -6,7 +6,7 @@
 //!   9 the links it owns that share its audience, `[[id, link], ...]` in id order, and 10 the hashes of its children
 //!   that share its audience, in id order. Its hash is T3's: `souls/state-public/1` for a public node,
 //!   `souls/state-private/1` for a private one, over the record's bytes, so it covers its children's hashes.
-//! - **A long child list is chunked** (#6675): past [`CHUNK`] children, field 10 lists the hashes of chunk records
+//! - **A long child list is chunked** (#6675, while [`CHUNKED`] or [`Tree::chunk_children`] says so): past [`CHUNK`] children, field 10 lists the hashes of chunk records
 //!   `{5: audience, 10: [hash, ...]}`, each the next run of up to [`CHUNK`] children's hashes in id order (and chunks
 //!   of chunks past [`CHUNK`] chunks), hashed with the node's audience's label. A chunk has no id (key 1): a reader
 //!   that walks field 10 reads its hashes as the node's children. A child that moves changes its chunk's record and
@@ -73,6 +73,11 @@ type Bigs = BTreeMap<u64, Hash>;
 /// sibling: a step on Eden's open ground (2,226 children) re-sends a chunk of about 2.3 KB, not 80 KB.
 pub const CHUNK: usize = 64;
 
+/// Whether a new tree chunks its child lists ([`CHUNK`]). Off until every client a world serves reads chunk records:
+/// #6675's series lands the readers (this library, the kit, the client and its pin) first, then turns this on.
+/// [`Tree::chunk_children`] turns it on for one tree (tests, measurements).
+pub const CHUNKED: bool = false;
+
 /// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
 /// `ids`): above every field number.
 pub const CHUNK_KEY: u64 = 1 << 63;
@@ -92,13 +97,14 @@ fn chunk_record(a: Audience, hashes: &[Hash]) -> R<(Hash, Vec<u8>)> {
 /// What a node of `id` and audience `a` lists in its field 10 for its children's `hashes` ([`CHUNK`]): the hashes
 /// themselves when they are at most [`CHUNK`], else its chunks' (and their chunks'), each chunk's record given to `out`.
 fn chunked(
+    on: bool,
     id: Id,
     a: Audience,
     mut hashes: Vec<Hash>,
     mut out: Option<Giving<'_>>,
 ) -> R<Vec<Hash>> {
     let mut level = 0u64;
-    while hashes.len() > CHUNK {
+    while on && hashes.len() > CHUNK {
         let mut up = Vec::with_capacity(hashes.len().div_ceil(CHUNK));
         for (k, run) in hashes.chunks(CHUNK).enumerate() {
             let (h, bytes) = chunk_record(a, run)?;
@@ -290,7 +296,7 @@ impl Tree {
         out: Option<Giving<'_>>,
     ) -> R<(Hash, Vec<u8>)> {
         let rec = &self.nodes[slot as usize];
-        let listed = chunked(rec.id, rec.audience, children, out)?;
+        let listed = chunked(self.chunked, rec.id, rec.audience, children, out)?;
         let Value::Map(mut m) = self.record(rec, self.parent_id(rec), bigs) else {
             unreachable!("a record is a map")
         };
@@ -376,7 +382,7 @@ impl Tree {
             hashes.push(self.state_node(c)?);
         }
         let rec = &self.nodes[slot as usize];
-        let listed = chunked(rec.id, rec.audience, hashes, None)?;
+        let listed = chunked(self.chunked, rec.id, rec.audience, hashes, None)?;
         // The children's array as `bytes_of` writes it (each hash a byte string of 34), written straight from the
         // hashes: a node such as the ground has thousands of children, and one walking Soul rehashes it every tick.
         let mut children = crate::encode::head(4, listed.len() as u64);
@@ -416,6 +422,19 @@ impl Tree {
             self.heads.insert(slot, sha.clone());
         }
         Ok(sha)
+    }
+
+    /// Chunks its child lists past [`CHUNK`] or not ([`CHUNKED`] at the start): every node is hashed again at the
+    /// next seal and state hash.
+    pub fn chunk_children(&mut self, on: bool) {
+        if self.chunked == on {
+            return;
+        }
+        self.chunked = on;
+        for rec in &mut self.nodes {
+            (rec.hash, rec.state) = (None, None);
+        }
+        self.kept = None;
     }
 
     /// Nodes [`Tree::state_hashes`] has hashed again since the tree was built: a measure of its work.
@@ -739,6 +758,8 @@ impl Tree {
         let mut timers = BTreeMap::new();
         let mut flights = Vec::new();
         let mut zone = None;
+        // A checkpoint written chunked is read back chunked, so its nodes' hashes stay the ones it names.
+        let mut chunked = false;
         for (a, h) in audiences {
             let mut m = map(read(*a, h)?.0)?;
             if read_audience(&take(&mut m, 1)?)? != *a {
@@ -752,6 +773,7 @@ impl Tree {
                 let (v, hash) = read(*a, &h)?;
                 // A chunk's record continues its node's children (#6675): its hashes are read as the node's were.
                 if let Some(more) = chunk_in(&v, *a)? {
+                    chunked = true;
                     stack.extend(more);
                     continue;
                 }
@@ -811,6 +833,7 @@ impl Tree {
             return refuse("checkpoint-record", "a zone has one root");
         };
         let mut t = Tree::start(root.id, root.kind.clone());
+        t.chunked |= chunked;
         let mut hashes = Vec::new();
         t.place_all(nodes, Life::Live, &mut hashes)?;
         for (id, f) in flights {

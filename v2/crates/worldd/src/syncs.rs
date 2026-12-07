@@ -271,11 +271,11 @@ mod tests {
 
     /// A test world whose building is a closed kind (creator only), sealed, and the records its seal gave.
     fn world() -> (Tree, Records, Withhold, Id) {
-        world_of(0)
+        world_of(0, false)
     }
 
-    /// [`world`] with `things` small things besides.
-    fn world_of(things: usize) -> (Tree, Records, Withhold, Id) {
+    /// [`world`] with `things` small things besides, its child lists chunked or not (`Tree::chunk_children`).
+    fn world_of(things: usize, chunked: bool) -> (Tree, Records, Withhold, Id) {
         let generated = testworld::generate(1, things).expect("the synthetic world");
         let mut im = import_eden::load(&generated.text).expect("the imported world");
         let building = im.nodes["building"];
@@ -287,6 +287,7 @@ mod tests {
                 .as_str(),
         )
         .to_owned();
+        im.tree.chunk_children(chunked);
         let sealed = im.tree.seal().expect("sealed");
         let mut kept = Records::default();
         kept.keep(&sealed);
@@ -385,7 +386,7 @@ mod tests {
     fn a_closed_container_among_many_siblings_is_redacted_through_its_chunk() {
         use replica::encode::decode;
         use replica::tree::CHUNK;
-        let (tree, kept, mut w, building) = world_of(4 * CHUNK);
+        let (tree, kept, mut w, building) = world_of(4 * CHUNK, true);
         let b = tree.handle(building).unwrap();
         let ground = tree
             .handle(tree.node(b).unwrap().parent().unwrap())

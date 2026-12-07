@@ -642,6 +642,7 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
     use replica::tree::{CHUNK, Tree};
     const SIBLINGS: usize = 5 * CHUNK + 7;
     let mut g = Gen::new(6675);
+    g.replica.tree_for_seal().chunk_children(true);
     let root = g.nodes[0];
     let create = |g: &mut Gen, parent: Id| {
         let node = g.id();
@@ -738,6 +739,7 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
         })
     })
     .unwrap();
+    // Read back chunked, as it was written.
     assert_eq!(
         back.state_hashes_whole().unwrap(),
         g.replica.tree().state_hashes_whole().unwrap()
