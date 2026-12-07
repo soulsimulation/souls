@@ -59,6 +59,11 @@ const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/
 // A world's gateway paths its agents use (the front door's `moved-gateway`): the socket, a creator's posts, the entries,
 // the kinds text and allowed uploads, each at `/v2/<path>` on that world's gatewayd.
 const AGENT_PATH = /^\/v2\/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads\/1220[0-9a-f]{64})$/;
+// #6340: the directory's world routes a god and a creator's client post to at the site's root (God Mode's Forsake,
+// `souls-god welcome|visitors`). The front door sends them to the directory (its directory matcher); when a front-door
+// file lacks them, the launcher relays them there itself (launcher.mjs `relayDirectoryWorld`). Not `/v1/worlds` itself nor
+// `/v1/worlds/settings`: the launcher asks those on the page's behalf, with its own checks.
+export const DIRECTORY_WORLD_ROUTES = Object.freeze(['/v1/worlds/handoff/offer', '/v1/worlds/handoff/cancel', '/v1/worlds/handoff/accept', '/v1/worlds/archive', '/v1/worlds/welcome', '/v1/worlds/visitors']);
 // The routes file's gateway, `http://127.0.0.1:<port>` (or localhost), as the v2 origin accepts it: its port, else null.
 const loopbackPort = (s) => {
   let u; try { u = new URL(s); } catch { return null; }
