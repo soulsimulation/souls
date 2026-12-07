@@ -1050,7 +1050,24 @@ impl Ladder {
             .collect();
         let to = back_out(town, node, (at, size), goal, &taken, |to| {
             town.may_walk_to(&body, to) && town.walks_straight(&body, to)
-        })?;
+        });
+        if std::env::var("DBG6185").is_ok() {
+            let rel: Vec<(i64, i64)> = taken
+                .iter()
+                .map(|(p, _)| ((p.x - at.x) / 1000, (p.z - at.z) / 1000))
+                .collect();
+            eprintln!(
+                "DBG6185 step_back {} t {} at ({}, {}) goal rel ({}, {}) to {:?} taken {rel:?}",
+                who.counter(),
+                runner.now / 1000,
+                at.x / 1000,
+                at.z / 1000,
+                (goal.x - at.x) / 1000,
+                (goal.z - at.z) / 1000,
+                to.map(|t| ((t.x - at.x) / 1000, (t.z - at.z) / 1000)),
+            );
+        }
+        let to = to?;
         let track = Track {
             link: None,
             line: vec![to],
