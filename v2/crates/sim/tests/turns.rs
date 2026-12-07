@@ -942,3 +942,387 @@ fn a2_4_a_waiter_out_gapped_at_a_narrow_place_is_let_in() {
         "the far waiter goes once passed over {PASSED_NARROW} times by later ones"
     );
 }
+
+/// A flight of three treads inside one floor (#6032): a deck 500 mm up, its foot landing x -7 m to -3.84 m, three
+/// treads 1.28 m deep (0.6 m for a body's centre, once the floor is shrunk by its radius at each step, as Eden's are)
+/// and 150 mm apart in height, and its top landing x 0 to 4 m, all 3 m wide. Every edge is more than two steps above
+/// the ground, so the deck is walked on by its own four steps alone.
+const FLIGHT: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "point"}],
+  "things": [
+    {"id": "e_flight", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-flight",
+     "floors": [
+       {"level": 1, "y": 500, "polygon": [[-7000, -1500], [-3840, -1500], [-3840, 1500], [-7000, 1500]]},
+       {"level": 1, "y": 650, "polygon": [[-3840, -1500], [-2560, -1500], [-2560, 1500], [-3840, 1500]]},
+       {"level": 1, "y": 800, "polygon": [[-2560, -1500], [-1280, -1500], [-1280, 1500], [-2560, 1500]]},
+       {"level": 1, "y": 950, "polygon": [[-1280, -1500], [0, -1500], [0, 1500], [-1280, 1500]]},
+       {"level": 1, "y": 1100, "polygon": [[0, -1500], [4000, -1500], [4000, 1500], [0, 1500]]}]}
+  ],
+  "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-30000, -30000], [30000, -30000], [30000, 30000], [-30000, 30000]]}],
+  "bake": {"things": 1, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": 5, "solids": 0, "slots": 0, "windows": 0, "doorways": 0},
+  "byRef": {"core-deck@1": 1}
+}"#;
+
+/// #6032: two walkers going opposite ways on a flight of three treads both arrive, and never stand on its treads at
+/// once: one waits at the foot or the top while the other goes over. Before, each step kept its own turns, and both
+/// came on together.
+#[test]
+fn a_flight_of_steps_is_taken_in_turns_as_one_link() {
+    use replica::world_model::plain;
+    let im = import_eden::load(FLIGHT).expect("the flight loads");
+    let floor = {
+        let t = &im.tree;
+        t.children(t.handle(im.nodes["e_flight"]).unwrap())
+            .unwrap()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .find(|n| plain(n.kind().as_str()) == import_eden::FLOOR)
+            .map(|n| n.id())
+            .expect("the deck's floor")
+    };
+    let (mut t, _) = common::town_of(im, b"souls/turns-test/flight");
+    let mut steps: Vec<&sim::links::Link> = t
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .filter(|l| l.kind == Kind::Step && l.nodes == [floor, floor])
+        .collect();
+    steps.sort_by_key(|l| l.line[0].x.min(l.line[l.line.len() - 1].x));
+    for l in &steps {
+        println!(
+            "step {}: from x {} to {} mm, y {} to {} mm, width {} mm",
+            show(l.id),
+            l.line[0].x / 1000,
+            l.line[l.line.len() - 1].x / 1000,
+            l.line[0].y / 1000,
+            l.line[l.line.len() - 1].y / 1000,
+            l.width / 1000
+        );
+    }
+    assert_eq!(
+        steps.len(),
+        4,
+        "four steps: three treads between the landings"
+    );
+    // The flight's treads lie between its foot's top and its top's foot, in x.
+    let xs = |l: &sim::links::Link| {
+        let (a, b) = (l.line[0].x, l.line[l.line.len() - 1].x);
+        (a.min(b), a.max(b))
+    };
+    let (foot, top) = (xs(steps[0]).0, xs(steps[3]).1);
+    let mut c = Runner::new(TICK);
+    let up = stand(&t, id(1), floor, Vec3::new(-5_500_000, 500_000, -500_000));
+    let down = stand(&t, id(2), floor, Vec3::new(2_500_000, 1_100_000, 500_000));
+    walk(
+        &mut c,
+        &mut t,
+        up,
+        SPEED,
+        floor,
+        Vec3::new(3_000_000, 1_100_000, -800_000),
+    )
+    .unwrap_or_else(|e| panic!("no plan up: {}: {}", e.name, e.detail));
+    walk(
+        &mut c,
+        &mut t,
+        down,
+        SPEED,
+        floor,
+        Vec3::new(-6_000_000, 500_000, 800_000),
+    )
+    .unwrap_or_else(|e| panic!("no plan down: {}: {}", e.name, e.detail));
+    let on = |c: &Runner, who: Id| {
+        let x = c.controller.body(who).unwrap().pose.position.x;
+        x > foot && x < top
+    };
+    let (mut both, mut waited) = (0, [0u64; 2]);
+    for _ in 0..1_200 {
+        if c.runs.is_empty() {
+            break;
+        }
+        c.tick(&mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        let here = [on(&c, id(1)), on(&c, id(2))];
+        if here == [true, true] {
+            both += 1;
+        }
+        for (k, who) in [id(1), id(2)].into_iter().enumerate() {
+            if waiting(c.fields.get(&who)).is_some() && !here[k] {
+                waited[k] += 1;
+            }
+        }
+    }
+    let at = |who: Id| arrived(&c, who).map(|a| a / 1000);
+    println!(
+        "flight: up arrived at {:?} ms, down at {:?} ms; ticks both on the treads {both}; ticks waiting off them: up \
+         {}, down {}",
+        at(id(1)),
+        at(id(2)),
+        waited[0],
+        waited[1]
+    );
+    assert!(at(id(1)).is_some() && at(id(2)).is_some(), "both arrive");
+    assert_eq!(both, 0, "never both on the flight's treads at once");
+    assert!(waited[1] > 0, "the one going down waits at the top");
+}
+
+/// A deck of one floor: each surface its height and its x span (mm), 3 m deep in z.
+fn deck(name: &str, floors: &[(i64, i64, i64)]) -> String {
+    let floors: Vec<String> = floors
+        .iter()
+        .map(|&(y, a, b)| {
+            format!(
+                r#"{{"level": 1, "y": {y}, "polygon": [[{a}, -1500], [{b}, -1500], [{b}, 1500], [{a}, 1500]]}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{
+  "format": "souls/import-eden/1",
+  "kinds": [{{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "point"}}],
+  "things": [
+    {{"id": "e_deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "{name}", "floors": [{}]}}
+  ],
+  "doors": [],
+  "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-30000, -30000], [30000, -30000], [30000, 30000], [-30000, 30000]]}}],
+  "bake": {{"things": 1, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": {}, "solids": 0, "slots": 0, "windows": 0, "doorways": 0}},
+  "byRef": {{"core-deck@1": 1}}
+}}"#,
+        floors.join(", "),
+        floors.len()
+    )
+}
+
+/// The town of a deck, its floor, and its steps on that floor in x order.
+fn deck_town(json: &str, seed: &[u8]) -> (Town, Id, Vec<sim::links::Link>) {
+    use replica::world_model::plain;
+    let im = import_eden::load(json).expect("the deck loads");
+    let floor = {
+        let t = &im.tree;
+        t.children(t.handle(im.nodes["e_deck"]).unwrap())
+            .unwrap()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .find(|n| plain(n.kind().as_str()) == import_eden::FLOOR)
+            .map(|n| n.id())
+            .expect("the deck's floor")
+    };
+    let (t, _) = common::town_of(im, seed);
+    let mut steps: Vec<sim::links::Link> = t
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .filter(|l| l.kind == Kind::Step && l.nodes == [floor, floor])
+        .cloned()
+        .collect();
+    steps.sort_by_key(|l| l.line[0].x.min(l.line[l.line.len() - 1].x));
+    (t, floor, steps)
+}
+
+/// A step's upper end's middle.
+fn top_of(l: &sim::links::Link) -> Vec3 {
+    let high = usize::from(l.line[0].y > l.line[l.line.len() - 1].y);
+    l.ends[1 - high].unwrap().middle()
+}
+
+/// The last turn at link `l`, µs, from its own state.
+fn last_turn(t: &Town, l: Id) -> Option<i64> {
+    let link = t.buildings.iter().find_map(|b| b.link(l))?;
+    t.turns
+        .as_ref()?
+        .state(link)?
+        .timeline
+        .last()
+        .map(|e| match *e {
+            Turn::Change { at, .. } | Turn::Grant { at, .. } => at,
+        })
+}
+
+/// #6032 review: a bridge's two halves, each rising to one deck from its own foot, are one flight with two ends of its
+/// own, its feet. Two walkers coming from both feet both arrive and never meet on it: one waits at its foot. While
+/// it waits, a turn at the far foot (the other coming off) restarts its ladder's clock (`Unstick::moved`), and only
+/// the flight's own ends do: a tread's step keeps its own turns alone.
+#[test]
+fn a_bridge_of_two_halves_is_one_flight_taken_in_turns_from_both_feet() {
+    use sim::unstick::Unstick;
+    let json = deck(
+        "test-bridge",
+        &[
+            (500, -9000, -3840),
+            (650, -3840, -2560),
+            (800, -2560, -1280),
+            (950, -1280, 0),
+            (1100, 0, 2000),
+            (950, 2000, 3280),
+            (800, 3280, 4560),
+            (650, 4560, 5840),
+            (500, 5840, 9000),
+        ],
+    );
+    let (mut t, floor, steps) = deck_town(&json, b"souls/turns-test/bridge");
+    assert_eq!(steps.len(), 8, "four steps up each half");
+    let fl = t.turns.as_ref().unwrap().flight_links.clone();
+    let keys: std::collections::BTreeSet<Id> = steps
+        .iter()
+        .filter_map(|l| fl.get(&l.id).map(|f| f.key))
+        .collect();
+    assert_eq!(keys.len(), 1, "both halves are one flight: {keys:?}");
+    assert!(
+        steps.iter().all(|l| fl.contains_key(&l.id)),
+        "every step is of it"
+    );
+    let ends: Vec<Id> = steps
+        .iter()
+        .filter(|l| fl[&l.id].is_end())
+        .map(|l| l.id)
+        .collect();
+    assert_eq!(
+        ends,
+        vec![steps[0].id, steps[7].id],
+        "its own ends are its feet"
+    );
+    let (west, east) = (steps[0].id, steps[7].id);
+    {
+        let turns = t.turns.as_ref().unwrap();
+        let mut q = turns.queue_of(west);
+        q.sort();
+        let mut both = vec![west, east];
+        both.sort();
+        assert_eq!(
+            q, both,
+            "a foot's queue moves with the flight's own ends, and only those"
+        );
+        assert_eq!(
+            turns.queue_of(steps[3].id),
+            vec![steps[3].id],
+            "a tread's step: its own"
+        );
+    }
+    let xs = |l: &sim::links::Link| {
+        let (a, b) = (l.line[0].x, l.line[l.line.len() - 1].x);
+        (a.min(b), a.max(b))
+    };
+    let (foot, top) = (xs(&steps[0]).0, xs(&steps[7]).1);
+    let mut c = Runner::new(TICK);
+    let a = stand(&t, id(1), floor, Vec3::new(-7_500_000, 500_000, -500_000));
+    let b = stand(&t, id(2), floor, Vec3::new(7_500_000, 500_000, 500_000));
+    walk(
+        &mut c,
+        &mut t,
+        a,
+        SPEED,
+        floor,
+        Vec3::new(7_500_000, 500_000, -800_000),
+    )
+    .unwrap_or_else(|e| panic!("no plan east: {}: {}", e.name, e.detail));
+    walk(
+        &mut c,
+        &mut t,
+        b,
+        SPEED,
+        floor,
+        Vec3::new(-7_500_000, 500_000, 800_000),
+    )
+    .unwrap_or_else(|e| panic!("no plan west: {}: {}", e.name, e.detail));
+    let on = |c: &Runner, who: Id| {
+        let x = c.controller.body(who).unwrap().pose.position.x;
+        x > foot && x < top
+    };
+    let (mut both, mut waited, mut restarted) = (0, 0u64, 0u64);
+    for _ in 0..2_400 {
+        if c.runs.is_empty() {
+            break;
+        }
+        c.tick(&mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        if on(&c, id(1)) && on(&c, id(2)) {
+            both += 1;
+        }
+        for who in [id(1), id(2)] {
+            let Some((l, _)) = waiting(c.fields.get(&who)) else {
+                continue;
+            };
+            if on(&c, who) || (l != west && l != east) {
+                continue;
+            }
+            waited += 1;
+            let far = if l == west { east } else { west };
+            let moved = t.moved(l);
+            // Bounded: the latest turn at the flight's own ends, never later, and never from elsewhere.
+            assert_eq!(moved, last_turn(&t, l).max(last_turn(&t, far)));
+            assert!(moved.is_none_or(|m| m <= c.now), "no turn after now");
+            if moved.is_some() && moved > last_turn(&t, l) {
+                restarted += 1;
+            }
+        }
+    }
+    let at = |who: Id| arrived(&c, who).map(|a| a / 1000);
+    println!(
+        "bridge: east-bound arrived at {:?} ms, west-bound at {:?} ms; ticks both on it {both}; ticks waiting at a \
+         foot {waited}, of them restarted by the far foot {restarted}",
+        at(id(1)),
+        at(id(2)),
+    );
+    assert!(at(id(1)).is_some() && at(id(2)).is_some(), "both arrive");
+    assert_eq!(both, 0, "never both on the bridge at once");
+    assert!(waited > 0, "one waits at its foot");
+    assert!(
+        restarted > 0,
+        "a turn at the far foot restarts the waiter's clock"
+    );
+}
+
+/// #6032 review: two platforms 1 m apart, each with its own stair rising toward the other, are two flights, not one:
+/// their tops face each other within `LANDING`, but no ground joins them.
+#[test]
+fn two_platforms_apart_with_their_own_stairs_are_two_flights() {
+    let json = deck(
+        "test-platforms",
+        &[
+            (500, -9000, -5040),
+            (650, -5040, -3760),
+            (800, -3760, -2480),
+            (950, -2480, -1200),
+            (1100, -1200, 0),
+            (1100, 1000, 2200),
+            (950, 2200, 3480),
+            (800, 3480, 4760),
+            (650, 4760, 6040),
+            (500, 6040, 9000),
+        ],
+    );
+    let (t, _, steps) = deck_town(&json, b"souls/turns-test/platforms");
+    assert_eq!(steps.len(), 8, "four steps up to each platform");
+    let (w, e) = (top_of(&steps[3]), top_of(&steps[4]));
+    let apart = (i128::from(e.x - w.x).pow(2) + i128::from(e.z - w.z).pow(2)).isqrt();
+    println!("platforms: their stairs' tops {} mm apart", apart / 1000);
+    assert!(
+        apart <= i128::from(sim::links::turns::LANDING),
+        "the tops are within LANDING, so only the ground between them tells them apart"
+    );
+    let fl = &t.turns.as_ref().unwrap().flight_links;
+    let key = |l: &sim::links::Link| fl.get(&l.id).map(|f| f.key);
+    assert!(
+        key(&steps[0]).is_some() && key(&steps[7]).is_some(),
+        "each stair is a flight"
+    );
+    assert!(
+        steps[..4].iter().all(|l| key(l) == key(&steps[0])),
+        "the west stair is one flight"
+    );
+    assert!(
+        steps[4..].iter().all(|l| key(l) == key(&steps[7])),
+        "the east stair is one flight"
+    );
+    assert_ne!(key(&steps[0]), key(&steps[7]), "two flights, not one");
+    assert!(
+        fl[&steps[3].id].is_end() && fl[&steps[4].id].is_end(),
+        "each top is a flight's own end"
+    );
+}
