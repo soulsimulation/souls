@@ -9752,6 +9752,7 @@ mod tests {
         cfg.measures = false;
         cfg.clock = Some(Box::new(Fast(t0)));
         cfg.edits = Some(edit::World { creator, kinds });
+        let tick = cfg.tick.as_micros() as Micros;
         let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
         let edit = |sequence: u64, words: usize| {
             let mut fields = BTreeMap::new();
@@ -9794,6 +9795,8 @@ mod tests {
         let (small, bulk) = (edit(1, 0), edit(2, 6_000));
         assert!(encode(&small.to_value()).unwrap().len() as u64 <= INTENT_MOST);
         assert!(encode(&bulk.to_value()).unwrap().len() as u64 > INTENT_MOST);
+        // A deadline counts from the start of the tick that admits the intent; a tick running late stamps that start
+        // before this test read `sent`, so the lower bounds allow one tick.
         let sent = world_now();
         let small = send(&world, &small);
         let bulk = send(&world, &bulk);
@@ -9802,7 +9805,10 @@ mod tests {
         let a = answer(&small);
         let at = world_now() - sent;
         assert_eq!(reason(&a), TIMED_OUT, "the late edit is refused by name");
-        assert!(at >= EDIT_ANSWERED_WITHIN, "not before its 8 s: {at} µs");
+        assert!(
+            at + tick >= EDIT_ANSWERED_WITHIN,
+            "not before its 8 s: {at} µs"
+        );
         assert!(at < 10_000_000, "inside the client's 10 s wait: {at} µs");
         assert!(bulk.try_recv().is_err(), "the bulk edit is still open");
         assert!(act.try_recv().is_err(), "the act is still open");
@@ -9812,7 +9818,7 @@ mod tests {
             let at = world_now() - sent;
             assert_eq!(reason(&a), TIMED_OUT, "{what}");
             assert!(
-                at >= 10_000_000,
+                at + tick >= 10_000_000,
                 "the {what} stays open to its 10 s: {at} µs"
             );
         }
