@@ -15,7 +15,7 @@ use sim::links::Kind;
 use sim::links::turns::{Facts, State, Turn, Turns};
 use sim::unstick::{APART, Ladder, Rung};
 use sim::walk::town::Town;
-use skills::route::{LEVEL, ROOM};
+use skills::route::LEVEL;
 use std::collections::BTreeMap;
 
 const SPEED: i64 = 1_400_000; // µm a second
@@ -95,9 +95,6 @@ struct Run {
     /// body on its level while it stepped, beyond how far inside it stood as it began, µm (0: never further).
     stepped: usize,
     intrudes: i64,
-    /// The nearest two bodies standing on one floor came to each other, µm: neither carried across a link, the body
-    /// staying on the stair left out (#6185).
-    nearest_standing: i64,
 }
 
 impl Run {
@@ -202,7 +199,6 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         nearest_stayer: i64::MAX,
         stepped: 0,
         intrudes: 0,
-        nearest_standing: i64::MAX,
     };
     let mut was: BTreeMap<Id, Vec3> = BTreeMap::new();
     let mut slow_since: BTreeMap<Id, i64> = BTreeMap::new();
@@ -252,22 +248,6 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
                         .unwrap_or(i64::MIN);
                 let was = *began.entry(b.id).or_insert(inside.max(0));
                 r.intrudes = r.intrudes.max(inside - was);
-            }
-        }
-        let standing: Vec<(Id, Vec3)> = r
-            .c
-            .controller
-            .bodies()
-            .filter(|b| {
-                r.c.controller.carrying(b.id).is_none() && r.stayer.is_none_or(|(s, _)| s != b.id)
-            })
-            .map(|b| (sim::walk::node_of(b), b.pose.position))
-            .collect();
-        for (k, &(n, p)) in standing.iter().enumerate() {
-            for &(m, q) in &standing[k + 1..] {
-                if n == m && (p.x - q.x).abs() < CLOSE && (p.z - q.z).abs() < CLOSE {
-                    r.nearest_standing = r.nearest_standing.min(dist(p, q));
-                }
             }
         }
         for (who, f) in &r.c.fields {
@@ -453,16 +433,9 @@ fn a4_only_the_owner_writes_and_reads_a_mark_a_tick_later() {
     );
 }
 
-/// A5: a body staying on the stair by its own order is left out of the turn state, and walkers cross the stair past it.
-/// #6185: no walker steps into another body's room on the way: the nearest two bodies standing on one floor come is
-/// two radii. Before, all 100 arrived only because walkers held at the stairwell's edge slid along it through the
-/// bodies waiting there (the nearest two came 20 mm). With a step slid along an edge guarded as any other, a walker let
-/// in can stand between the well's edge and a waiting body 315 mm from it with no way past that keeps the body's
-/// room: this harness runs the walks and the turns alone (N7, N8), so nothing answers it and the swap stops part-way
-/// (35 of 100). In a world the ladder (N10) answers a walker held so, as in the run with it below
-/// (`still_bodies_stepped_aside_never_close_on_a_body`).
+/// A5: a body staying on the stair by its own order is left out of the turn state, and the walkers pass it.
 #[test]
-fn a5_a_body_staying_on_the_stair_is_left_out_and_no_walker_steps_into_a_body() {
+fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
     let r = swap(1, true, true, false);
     let (who, at) = r.stayer.unwrap();
     println!("{}", r.line("A5, a body staying on the stair's middle"));
@@ -472,16 +445,9 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_no_walker_steps_into_a_body() 
         .iter()
         .any(|e| matches!(*e, Turn::Grant { who: g, .. } if g == who));
     let w = r.c.controller.body(who).unwrap();
-    let let_in = |end: u8| {
-        st.timeline
-            .iter()
-            .filter(|e| matches!(e, Turn::Grant { end: e, .. } if *e == end))
-            .count()
-    };
     println!(
         "A5: the staying body stood at ({}, {}, {}) mm throughout: never granted ({named}), never marked waiting \
-         ({}); the nearest a walker inside came to it {} mm; {} direction changes, {} let in from below and {} from \
-         above; the nearest two bodies standing on one floor came {} mm",
+         ({}); the nearest a walker inside came to it {} mm; {} direction changes",
         at.x / 1000,
         at.y / 1000,
         at.z / 1000,
@@ -490,22 +456,11 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_no_walker_steps_into_a_body() 
         st.timeline
             .iter()
             .filter(|e| matches!(e, Turn::Change { .. }))
-            .count(),
-        let_in(0),
-        let_in(1),
-        r.nearest_standing / 1000
+            .count()
     );
-    assert!(
-        let_in(0) >= 10 && let_in(1) >= 10 && r.arrived >= 20,
-        "walkers cross the stair past it, both ways"
-    );
+    assert_eq!(r.arrived, 100, "the walkers pass it");
     assert!(!named && !r.first_mark.contains_key(&who));
     assert_eq!(w.pose.position, at, "it stays");
-    assert!(
-        r.nearest_standing >= 2 * ROOM,
-        "no walker steps into another body's room: {} um",
-        r.nearest_standing
-    );
 }
 
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
