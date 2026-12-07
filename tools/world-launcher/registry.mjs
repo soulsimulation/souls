@@ -137,6 +137,8 @@ export const NEW_ENGINE_TITLES = {
   empty: { name: 'Empty plain', description: 'Open flat ground with every kind ready to place: build from scratch.' },
   'eden-2026': { name: 'Eden village', description: 'Homes, libraries, a cafe and a campus around a pond, with gardens, canals and hills.' },
   'mars-camp': { name: 'Mars camp', description: 'A desert camp: a kitchen, a living room, a bunk house and stock piles to build with.' },
+  // #6606: the repository's small starter (worlds/templates/pond-village/), published by each release as `empty` is
+  'pond-village': { name: 'Pond village', description: 'Four homes, a library hall and a green with a pavilion, a balloon ride and a punt on the pond: a small place to start.' },
 };
 const wordsOf = (id) => { const s = id.replace(/[-_]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
 
