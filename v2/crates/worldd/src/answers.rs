@@ -8406,7 +8406,10 @@ fn edit_checker(
                                 let souls = buildsafe::souls(&copy, &kinds);
                                 let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
                                 let t = town.on(&copy, ground, false);
-                                crate::setdown::check(&a, &copy, t, rules, mint, &bodies, souls)
+                                let classes = &snapshot.classes;
+                                crate::setdown::check(
+                                    &a, &copy, t, rules, mint, &bodies, classes, souls,
+                                )
                             }
                             None => Err(Refusal {
                                 name: "setdown-off",

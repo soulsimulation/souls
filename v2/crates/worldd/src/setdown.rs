@@ -21,6 +21,7 @@ use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
 use replica::intents::{Intent, Target};
 use replica::kinds::place::{Facing, Word};
+use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Vec3};
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
@@ -256,7 +257,9 @@ fn standing(copy: &Replica, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree>
 }
 
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
-/// bodies as G2 judges them (the controller's where it holds them) and `souls` the copy's.
+/// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
+/// the standard (the clock's snapshot), and `souls` the copy's.
+#[allow(clippy::too_many_arguments)]
 pub fn check(
     a: &Ask,
     copy: &Replica,
@@ -264,6 +267,7 @@ pub fn check(
     rules: &Rules,
     mint: &mut Minter,
     bodies: &[Who],
+    classes: &std::collections::BTreeMap<Id, Size>,
     souls: Vec<Who>,
 ) -> R<Checked> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
@@ -284,13 +288,15 @@ pub fn check(
                 format!("{} holds no {}", show(a.body), show(a.thing)),
             )
         })?;
-    // Every Soul's body where it stands, in the root's frame: no place is chosen under one.
+    // Every Soul's body where it stands, in the root's frame, with its size class: no place is chosen within its own
+    // class's clearance of one, as that class's ground is cut round the thing (#6320).
     let root = tree.root();
-    let standing: Vec<Vec3> = bodies
+    let standing: Vec<(Vec3, Size)> = bodies
         .iter()
         .filter_map(|w| {
             let h = tree.handle(w.pose.frame.node)?;
-            xform_to(&tree, h, root).ok()?.point(w.pose.position).ok()
+            let at = xform_to(&tree, h, root).ok()?.point(w.pose.position).ok()?;
+            Some((at, classes.get(&w.body).copied().unwrap_or(Size::Standard)))
         })
         .collect();
     let ask = e4::Ask {
