@@ -70,6 +70,9 @@ export function splitOf(m) {
  */
 export function summarise({ message, event, lags = [], stepMs, commit = null, date = null, machine = null }) {
   const failures = [];
+  // whole milliseconds (a page's clock gives fractions): rounded marks keep the split's sum exact
+  const whole = (m) => Object.fromEntries(Object.entries(m ?? {}).map(([k, v]) => [k, Number.isFinite(v) ? Math.round(v) : v]));
+  message = message.map((r) => ({ ...r, marks: whole(r.marks) }));
   const good = message.flatMap((r, i) => {
     const c = checkMarks(r.marks);
     if (!c.ok) { failures.push({ run: i + 1, measure: 'messageToPixel', missing: c.missing, disorder: c.disorder }); return []; }
