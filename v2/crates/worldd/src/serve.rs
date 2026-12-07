@@ -1048,14 +1048,18 @@ fn build_from(
         Some(data) => {
             let w =
                 worldd::stock::World::of(data, &json::parse(facts)?, &im.nodes, &im.tree, entries)?;
-            // A placed copy of a yielded kind carries its row from the world's start: in its import's create.
+            // A placed copy of a yielded kind carries its row from the world's start, and a stocked copy starts with
+            // its row's count (#6369): both in its import's create.
             for e in &mut im.effects {
                 if let replica::effects::Body::Changes(cs) = &mut e.body {
                     for c in cs {
-                        if let replica::effects::Change::Create { node, fields, .. } = &mut c.change
-                            && let Some(f) = w.placed.get(node)
-                        {
-                            fields.extend(f.clone());
+                        if let replica::effects::Change::Create { node, fields, .. } = &mut c.change {
+                            if let Some(f) = w.placed.get(node) {
+                                fields.extend(f.clone());
+                            }
+                            if let Some((field, count)) = w.counts.get(node) {
+                                fields.insert(*field, count.clone());
+                            }
                         }
                     }
                 }

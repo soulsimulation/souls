@@ -6,13 +6,18 @@
 //!
 //! - **The pile.** A copy of a stock row (`content/worlds/<world>/stock.json`) holds `start` rows of its draw's pool,
 //!   from `offset` on: row `j` of the pile is `pool[(offset + j) mod pool size]`. A take yields the row at index
-//!   `count - 1`, the top of the pile, `count` being the container's count field as the take reads it, or `start`
-//!   while that field was never written.
+//!   `(count - 1) mod start`, the top of the pile, `count` being the container's count field as the take reads it
+//!   (before it falls), or `start` while that field was never written.
 //! - **Deterministic.** The pile and the pool are the world's own data, fixed at its start; the count is the tree's.
 //!   Nothing here reads a clock or draws a number.
 //!
-//! Not here: lowering the count as the take yields (the stock's count is the container's own field, unchanged by a
-//! take today), refills.
+//! - **The count falls with each take** (#6369): the take's form is bound as the make and then its stock's count by
+//!   -1 (`skills::form_runner`, from the entry's own `stock` section), so the next take reads the row below. A copy
+//!   seeded with a stock file starts with its row's `count` written (`worldd::stock`); one seeded before has it
+//!   unwritten and falls from the entry's default, which may be above the pile: the row is `(count - 1) mod start`,
+//!   so two takes in a row never give the same row. A take from an empty stock is refused by its form's need.
+//! - **Filling again is a form**, not a key here: a take arms a world form by `timer`, and that form sets the count
+//!   (the market stall's `restock`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -48,7 +53,9 @@ impl Stocked {
             return BTreeMap::new();
         }
         let start = self.start.max(1);
-        let top = count.unwrap_or(start).clamp(1, start) - 1;
+        // A count above the pile (a copy seeded before its count was written reads its entry's default) walks round
+        // the pile: two takes in a row never give the same row (#6369).
+        let top = (count.unwrap_or(start).max(1) - 1) % start;
         let at = self.offset.wrapping_add(top as u64) % size;
         self.pool[at as usize].clone()
     }
@@ -67,7 +74,7 @@ mod tests {
     }
 
     /// The top of the pile is the row at `count - 1` from the copy's offset, wrapping round the pool; a count never
-    /// written is the pile's start; a count past the pile's start reads its top.
+    /// written is the pile's start; a count past the pile's start walks round the pile (#6369).
     #[test]
     fn the_top_of_the_pile_is_the_row_at_count_less_one() {
         let s = Stocked {
@@ -87,5 +94,24 @@ mod tests {
             ..s
         };
         assert!(empty.carried(None).is_empty());
+    }
+
+    /// #6369: a copy seeded before its count was written falls from its entry's default (100 on a pile of 24): each
+    /// take in a row gives another row, and a count never written still gives the pile's top.
+    #[test]
+    fn a_count_above_the_pile_gives_another_row_at_each_take() {
+        let s = Stocked {
+            kind: "eden:book".into(),
+            count: 28,
+            start: 24,
+            offset: 0,
+            pool: pool(100),
+        };
+        let rows: Vec<_> = [100, 99, 98].map(|n| s.carried(Some(n))).into();
+        assert_ne!(rows[0], rows[1]);
+        assert_ne!(rows[1], rows[2]);
+        assert_ne!(rows[0], rows[2]);
+        assert_eq!(s.carried(None), BTreeMap::from([(29, Value::Uint(23))]));
+        assert_eq!(s.carried(Some(24)), s.carried(None));
     }
 }

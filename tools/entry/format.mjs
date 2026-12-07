@@ -348,27 +348,26 @@ function children(table, err) {
 
 /** Stock: the things a container is known to hold, yielded when taken (SA-F12, #2851). A stock is a count in an int
  *  state field that is capped at both ends, so it runs out; taking makes one thing in the actor's hand and lowers the
- *  count in the same batch; it may refill, one more every so long, up to its cap. Free to take for now: buying, lending
+ *  count in the same batch (#6369: the engine binds the take as the make and the count by -1). It fills again only by a
+ *  form: its take arms a world form by "timer", and that form sets the count (#6369). Free to take for now: buying, lending
  *  and debts are not here. What a stocked thing carries by reference (a book's title and first page) comes from a
  *  library the world's creator supplies; the entry only names the text fields. */
-export const STOCK_KEYS = ['kind', 'count', 'take', 'carries', 'refill'];
+export const STOCK_KEYS = ['kind', 'count', 'take', 'carries'];
 function stock(entry, err) {
   const table = section(entry, 'stock', err), state = section(entry, 'state', err), forms = section(entry, 'forms', err);
   for (const [name, s] of Object.entries(table)) {
     const p = `stock.${name}`;
     if (!IDENT.test(name)) err(p, 'a stock name is lower_snake_case');
-    if (!isObj(s)) { err(p, 'a stock is an object: {"kind", "count", "take", "carries", "refill"}'); continue; }
-    only(s, STOCK_KEYS, p, err);
+    if (!isObj(s)) { err(p, 'a stock is an object: {"kind", "count", "take", "carries"}'); continue; }
+    const {refill, ...keys} = s;
+    if (refill !== undefined) err(`${p}.refill`, 'a stock fills again by a form, not a key: its take arms a world form by "timer", and that form sets the count');
+    only(keys, STOCK_KEYS, p, err);
     if (entry.owner !== 'thing') err(p, 'a thing holds stock');
     if (!(typeof s.kind === 'string' && KIND.test(s.kind))) err(`${p}.kind`, 'the kind it yields, "namespace:name"');
     const f = state[s.count];
     if (!(typeof s.count === 'string' && isObj(f))) err(`${p}.count`, 'names a state field of this kind: how many are left');
     else if (!(f.type === 'int' && f.unit === 'count' && f.min === 0 && isInt(f.max) && f.max > 0 && isInt(f.default) && f.default >= 0 && f.default <= f.max)) err(`${p}.count`, `"${s.count}" is an int field in unit count with a min of 0 and a max above 0, its default within them: stock is a count and it runs out`);
     if (s.carries !== undefined && !(Array.isArray(s.carries) && s.carries.length > 0 && s.carries.length <= 4 && s.carries.every(c => typeof c === 'string' && IDENT.test(c)))) err(`${p}.carries`, 'one to four text fields of the yielded kind that come by reference from the world\'s library (a book\'s title and first page)');
-    if (s.refill !== undefined) {
-      if (!isObj(s.refill)) err(`${p}.refill`, 'an object: {"every_us": whole microseconds}');
-      else { only(s.refill, ['every_us'], `${p}.refill`, err); if (!(isInt(s.refill.every_us) && s.refill.every_us > 0)) err(`${p}.refill.every_us`, 'one more every this long, whole microseconds above zero'); }
-    }
     const t = forms[s.take], tp = `${p}.take`;
     if (!(typeof s.take === 'string' && isObj(t))) { err(tp, 'names the form of this kind that takes one'); continue; }
     const needs = Array.isArray(t.needs) ? t.needs : [], effects = Array.isArray(t.effects) ? t.effects : [];
@@ -409,11 +408,6 @@ export function takeStock(entry, {name, fields = {}, opened = false, receipt, ha
     {change: 'set', field: s.count, n: entry.state[s.count].n, to: left - 1, by: -1}], event: s.take};
 }
 
-/** The count a refill reaches `us` microseconds after the count was `count`: one more every `every_us`, never above its cap. */
-export function refilled(entry, name, count, us) {
-  const s = entry.stock[name], cap = entry.state[s.count].max;
-  return s.refill ? Math.min(cap, count + Math.floor(us / s.refill.every_us)) : count;
-}
 
 /** Areas (SA-D6, #2861): what a kind says about resting on it, or about a part of its surroundings, where its shape cannot.
  *  Engine v2 E3 (#2777) reads a declared area first, then surfaces, then shape, so a kind writes an area only where shape

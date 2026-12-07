@@ -7736,3 +7736,175 @@ fn i5796_within_20_m_outside_the_classroom_wall_posts() {
     posted.expect("posted through the wall from within 20 m");
     assert_eq!(before, after, "the post moved nothing");
 }
+
+/// Each node's fields as the world's import created it (its first records), by node.
+fn imported_fields(dir: &Path) -> BTreeMap<Id, BTreeMap<u64, Value>> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = BTreeMap::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for e in Part::read(&r).unwrap().effects {
+            if let Body::Changes(changes) = e.body {
+                for c in changes {
+                    if let replica::effects::Change::Create { node, fields, .. } = c.change {
+                        out.entry(node).or_insert(fields);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The last value the world's log sets field `field` of `node` to, if it ever does.
+fn last_set(dir: &Path, node: Id, field: u64) -> Option<Value> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut last = None;
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for e in Part::read(&r).unwrap().effects {
+            if let Body::Changes(changes) = e.body {
+                for c in changes {
+                    if let replica::effects::Change::Set { node: n, field: f, to, .. } = c.change
+                        && n == node
+                        && f == field
+                    {
+                        last = Some(to);
+                    }
+                }
+            }
+        }
+    }
+    last
+}
+
+/// #6369: a take from a stocked container lowers its count, on Eden as it is served, seeded with its stock
+/// (`content/worlds/eden/stock.json`, with one row put first here: the street crate nearest the market seeded at 1).
+/// Each stocked copy starts with its row's count in its import (a fridge 3 pies, the office's parcel crate 0, a library
+/// bookcase 120); two takes from one library bookcase give two different books and leave it two lower; the crate
+/// seeded at 1 gives one apple and then refuses by its need; the parcel crate whose row says 0 refuses the first take.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
+    use replica::rules::json::Value as Json;
+    let facts = facts_path();
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    // Eden's stock with the street crate seeded at 1, kept under the checkout so its libraries are found above it.
+    let mut stock = replica::rules::json::parse(
+        &std::fs::read_to_string(format!("{root}/content/worlds/eden/stock.json")).unwrap(),
+    )
+    .unwrap();
+    if let Json::Obj(top) = &mut stock
+        && let Some((_, Json::Arr(rows))) = top.iter_mut().find(|(k, _)| k == "rows")
+    {
+        rows.insert(
+            0,
+            replica::rules::json::parse(
+                r#"{"entry": "eden:crate", "stock": "apples", "where": {"name": ["street-crate-1"]}, "count": 1}"#,
+            )
+            .unwrap(),
+        );
+    }
+    let stock_dir = PathBuf::from(format!(
+        "{root}/.local/stocked-take-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&stock_dir).unwrap();
+    let stock_file = stock_dir.join("stock.json");
+    std::fs::write(&stock_file, stock.to_json()).unwrap();
+    let facts_json = replica::rules::json::parse(&text).unwrap();
+    let by_name = |name: &str| -> Id {
+        let id = facts_json
+            .get("things")
+            .and_then(Json::arr)
+            .unwrap()
+            .iter()
+            .find(|t| t.get("name").and_then(Json::str) == Some(name))
+            .and_then(|t| t.get("id")?.str())
+            .unwrap_or_else(|| panic!("{name} in Eden's facts"));
+        im.nodes[id]
+    };
+    let of_def = |def: &str| -> Vec<Id> {
+        facts_json
+            .get("things")
+            .and_then(Json::arr)
+            .unwrap()
+            .iter()
+            .filter(|t| t.get("def").and_then(Json::str) == Some(def))
+            .filter_map(|t| im.nodes.get(t.get("id")?.str()?).copied())
+            .collect()
+    };
+    let (bookcase, crate_of_one, empty_crate) = (
+        by_name("library-east-low-south"),
+        by_name("street-crate-1"),
+        by_name("office-f0-parcels-1"),
+    );
+    let (served, mut soul, dir, _) = serve_seeded(
+        &facts,
+        &format!("{root}/content/kinds"),
+        &["--stock", stock_file.to_str().unwrap()],
+        "74.0,-1.0",
+        "stocked-take",
+        lineage,
+    );
+    let _ = std::fs::remove_dir_all(&stock_dir);
+
+    // A3, and each copy's start: in the import, the row's count.
+    let start = imported_fields(&dir);
+    let fridges = of_def("core-fridge@1");
+    assert!(!fridges.is_empty());
+    for f in &fridges {
+        assert_eq!(start[f].get(&29), Some(&Value::Uint(3)), "a fridge holds 3 pies");
+    }
+    assert_eq!(start[&bookcase].get(&28), Some(&Value::Uint(120)), "a library bookcase holds 120 books");
+    assert_eq!(start[&crate_of_one].get(&28), Some(&Value::Uint(1)));
+    assert_eq!(start[&empty_crate].get(&28), Some(&Value::Uint(0)), "the parcel crate's row says 0");
+
+    // A1: two takes from one bookcase, one into each hand.
+    soul.0.set_read_timeout(Some(Duration::from_secs(600))).unwrap();
+    let walked = soul.act_within("eden:walk", Some(bookcase), BTreeMap::new(), 300_000_000);
+    let first = soul.act_within("eden:take", Some(bookcase), BTreeMap::new(), 300_000_000);
+    let second = soul.act_within("eden:take", Some(bookcase), BTreeMap::new(), 300_000_000);
+    println!("bookcase: walk {walked:?}; take {first:?}; take {second:?}");
+    first.expect("the first take is done");
+    second.expect("the second take is done");
+    let books: Vec<_> = books_made(&dir)
+        .into_iter()
+        .filter(|(_, held, _)| !start.contains_key(held))
+        .collect();
+    assert_eq!(books.len(), 2, "two books made in the Soul's hands");
+    assert_ne!(
+        books[0].2.get(&29),
+        books[1].2.get(&29),
+        "two takes give two different books"
+    );
+    assert_eq!(last_set(&dir, bookcase, 28), Some(Value::Uint(118)), "the bookcase is two lower");
+
+    // A2: the crate seeded at 1 gives one and then refuses by its need; the one whose row says 0 refuses at once.
+    let mut crater = join(&dir, 2, lineage);
+    crater.0.set_read_timeout(Some(Duration::from_secs(600))).unwrap();
+    let walked = crater.act_within("eden:walk", Some(crate_of_one), BTreeMap::new(), 300_000_000);
+    let one = crater.act_within("eden:take", Some(crate_of_one), BTreeMap::new(), 300_000_000);
+    let none = crater.act_within("eden:take", Some(crate_of_one), BTreeMap::new(), 300_000_000);
+    println!("crate of one: walk {walked:?}; take {one:?}; take {none:?}");
+    one.expect("the crate's one apple is taken");
+    let none = none.expect_err("an empty crate refuses");
+    assert!(none.contains("apples"), "refused by its need on apples: {none}");
+    assert_eq!(last_set(&dir, crate_of_one, 28), Some(Value::Uint(0)));
+    let mut emptier = join(&dir, 3, lineage);
+    emptier.0.set_read_timeout(Some(Duration::from_secs(600))).unwrap();
+    let walked = emptier.act_within("eden:walk", Some(empty_crate), BTreeMap::new(), 300_000_000);
+    let refused = emptier.act_within("eden:take", Some(empty_crate), BTreeMap::new(), 300_000_000);
+    println!("empty crate: walk {walked:?}; take {refused:?}");
+    let refused = refused.expect_err("a crate whose row says 0 refuses its first take");
+    assert!(refused.contains("apples"), "refused by its need on apples: {refused}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+}

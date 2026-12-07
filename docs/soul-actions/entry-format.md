@@ -404,22 +404,25 @@ vehicle or a ride, not both. Eden's own are in `content/kinds/vehicles/` and `co
 
 **Stock** (section 15, SA-F12, [#2851](https://github.com/soulsimulation/souls/issues/2851)). What a bookshelf, a
 wardrobe, a fridge or a stall is known to hold, made real when someone reaches for it. A stock is
-`{kind, count, take, carries, refill}`: the kind it yields; `count`, an `int` state field in unit `count` with `min` 0
+`{kind, count, take, carries}`: the kind it yields; `count`, an `int` state field in unit `count` with `min` 0
 and a `max` (so it runs out; its default is how many a copy starts with); `take`, the form that takes one; optional
 `carries`, one to four text fields of the yielded kind that come by reference from a library the world's creator
-supplies (a book's title and first page); optional `refill`, `{every_us}`, one more every so long up to the `max`
-(a timed value, SA-F5a). The take form is checked: it is a Soul's act that needs the count `at_least` 1 (an empty
+supplies (a book's title and first page). The take form is checked: it is a Soul's act that needs the count `at_least` 1 (an empty
 stock refuses) and a free hand, and its one `create` makes the kind into `actor_hand`; it never sets the count. The engine
-lowers the count by one in the same batch as the make (`takeStock` shows the batch: a `create` and a `set` with `by` -1), so
-nothing is made from nothing, and the check gate's `makes` rule counts the stock as what pays for it. Stock is free to
+lowers the count by one in the same batch as the make (`takeStock` shows the batch: a `create` and a `set` with `by` -1; the
+engine binds the take as the make, then the stock's count by -1, [#6369](https://github.com/soulsimulation/souls/issues/6369)),
+so each take leaves one fewer and nothing is made from nothing. A world's stock file starts each copy at its row's `count`.
+A stock fills again only by a form, never by a key (a `refill` key is refused): its take arms a world form by the `timer`
+change, and that form sets the count; arming it again moves its time, so it comes a fixed time after the last take (the
+market stall's `restock`, 600 s). A take from an empty stock is refused by its need. The check gate's `makes` rule counts the stock as what pays for it. Stock is free to
 take; buying, lending and debts are not here. A kind whose contents are
 closed lists `count` in `closed.fields` and shows its stock only once opened (`stockOf` answers `null` until then; a shelf
 or a stall is always open). The cases are `packages/form-rules/cases/stock/stock.json`. On the new engine
 ([#4837](https://github.com/soulsimulation/souls/issues/4837)) a world seeded with its stock file
 (`worldd seed --stock content/worlds/<world>/stock.json`, `v2/crates/worldd/src/stock.rs`) works out each container's
 pile from its stock row and draw; a take gives the thing it makes the carried fields of the row at the top of the pile,
-as references to the library row's words, which the world serves beside the record as public words. It does not yet
-lower the count. Eden's own storage
+as references to the library row's words, which the world serves beside the record as public words, and the count
+falls by one (#6369). Eden's own storage
 (`content/kinds/storage/`, SA-X26 [#2916](https://github.com/soulsimulation/souls/issues/2916)) names each stock's take form `take`. Section 15 is meaning, so covered by the hash.
 
 **Links, children and lists.** Who belongs, who owns and whose turn it is are links (contract T2,

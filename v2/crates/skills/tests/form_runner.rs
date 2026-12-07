@@ -846,3 +846,33 @@ fn e20_a_walk_before_a_move_ends_on_its_point_and_a_held_argument_still_approach
     assert!(walks("wash"), "a held argument: the walk to its own point");
     assert!(!walks("sip"), "its own thing held: no walk");
 }
+
+/// #6369: a stock's take lowers its count by one in the same batch as the make, the make first; a `create` into a
+/// slot, of another kind, or by a form that is not the stock's take adds nothing; a second effect stays as it was.
+#[test]
+fn a_stocks_take_is_a_make_then_its_count_by_minus_one() {
+    use skills::form_runner::{Effect, Place, bind_effects};
+    let entry = parse(
+        r#"{"format":"souls-entry/1","kind":"t:case",
+        "state":{"pile":{"n":28,"type":"int","default":5,"min":0,"max":9},"neat":{"n":29,"type":"bool","default":true}},
+        "slots":{"shelf":{"admits":"thing"}},
+        "stock":{"things":{"kind":"t:thing","count":"pile","take":"take"}},
+        "forms":{
+          "take":{"steps":[{"step":"wait","us":1}],"effects":[
+            {"change":"create","kind":"t:thing","into":"actor_hand"},{"change":"set","field":"neat","to":false}]},
+          "shelve":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"create","kind":"t:thing","into":"shelf"}]},
+          "pick":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"create","kind":"t:thing","into":"actor_hand"}]},
+          "other":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"create","kind":"t:else","into":"actor_hand"}]}}}"#,
+    )
+    .expect("JSON");
+    let take = bind_effects(&entry, "take").expect("binds");
+    assert_eq!(take.len(), 3, "{take:?}");
+    assert!(matches!(&take[0], Effect::Make { kind, into: Place::Hand, .. } if kind.as_str() == "t:thing"), "{take:?}");
+    assert_eq!(take[1], Effect::Add { field: 28, by: -1 });
+    assert!(matches!(take[2], Effect::Set { field: 29, .. }), "{take:?}");
+    for form in ["shelve", "pick", "other"] {
+        let e = bind_effects(&entry, form).expect("binds");
+        assert_eq!(e.len(), 1, "{form}: {e:?}");
+        assert!(matches!(e[0], Effect::Make { .. }), "{form}: {e:?}");
+    }
+}

@@ -14,7 +14,9 @@
 //!   numbered 0, 1, 2 in that order.
 //! - **A row naming a stock** (a section of its entry: `{kind, count, take, carries}`) makes each copy a stocked
 //!   container ([`sim::forms::Stocked`]): its pile holds `count` rows of the draw's pool from `k * count`, and a take
-//!   yields the row at the top. **A row naming none** names copies of a yielded kind placed in the world: each
+//!   yields the row at the top. Each copy starts with the row's `count` written into its count field, within the
+//!   field's range (0 included), a row with no library too ([`World::counts`]); each take lowers it by one (#6369).
+//!   **A row naming none** names copies of a yielded kind placed in the world: each
 //!   carries the top row of its own pile, written into the import when the world is seeded ([`World::placed`]).
 //! - **The pool** is the library's rows whose tags meet the draw's (all rows with none), in library order. A row's
 //!   carried fields are the yielded kind's text fields the stock names, each a reference (`{21: id}`, T8) to the row's
@@ -125,6 +127,9 @@ pub struct World {
     pub stocks: Arc<Stocks>,
     /// The placed copies of a yielded kind, by node, with the fields each carries.
     pub placed: BTreeMap<Id, BTreeMap<u64, Value>>,
+    /// Each stocked copy's count as its row gives it (#6369), by node: its count field and the value, within the
+    /// field's least and capacity. A row with no library is here too; one without a `count` is not.
+    pub counts: BTreeMap<Id, (u64, Value)>,
     /// Every library row's words, by reference.
     pub words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// The rows left out, each with why: an entry, a stock, a field or a library the world lacks.
@@ -199,6 +204,14 @@ fn matches(row: &Json, c: &Copy<'_>) -> bool {
         })
 }
 
+/// A whole number as a field's value.
+fn whole(n: i64) -> Value {
+    match u64::try_from(n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    }
+}
+
 fn int(v: Option<&Json>) -> Option<i64> {
     match v {
         Some(Json::Int(n)) => i64::try_from(*n).ok(),
@@ -266,6 +279,8 @@ impl World {
             entry: String,
             kind: String,
             count: Option<u64>,
+            /// The row's own `count` for a stocked row, within the count field's least and capacity (0 included).
+            seeded: Option<i64>,
             start: i64,
             pool: Arc<Vec<BTreeMap<u64, Value>>>,
         }
@@ -280,7 +295,7 @@ impl World {
                     .and_then(Json::str)
                     .ok_or(why("no entry".into()))?;
                 let holder = entry(name).ok_or(why(format!("{name} is not an entry here")))?;
-                let (kind, count) = match row.get("stock").and_then(Json::str) {
+                let (kind, count, seeded) = match row.get("stock").and_then(Json::str) {
                     Some(s) => {
                         let st = holder
                             .get("stock")
@@ -296,9 +311,15 @@ impl World {
                             .ok_or(why(format!("{s}: no count")))?;
                         let n = field_n(holder, field)
                             .ok_or(why(format!("{name} has no field {field}")))?;
-                        (kind.to_owned(), Some(n))
+                        let def = holder.get("state").and_then(|st| st.get(field));
+                        let (min, max) = (
+                            int(def.and_then(|d| d.get("min"))).unwrap_or(0),
+                            int(def.and_then(|d| d.get("max"))).unwrap_or(i64::MAX),
+                        );
+                        let seeded = int(row.get("count")).map(|c| c.clamp(min, max.max(min)));
+                        (kind.to_owned(), Some(n), seeded)
                     }
-                    None => (name.to_owned(), None),
+                    None => (name.to_owned(), None, None),
                 };
                 let start = int(row.get("count")).unwrap_or(1).max(1);
                 let carries = carries_of(&kind).unwrap_or_default();
@@ -362,6 +383,7 @@ impl World {
                     entry: name.to_owned(),
                     kind,
                     count,
+                    seeded,
                     start,
                     pool: Arc::new(pool),
                 })
@@ -372,12 +394,13 @@ impl World {
                     entry: String::new(),
                     kind: String::new(),
                     count: None,
+                    seeded: None,
                     start: 1,
                     pool: Arc::default(),
                 }
             }));
         }
-        let (mut stocks, mut placed) = (Stocks::new(), BTreeMap::new());
+        let (mut stocks, mut placed, mut counts) = (Stocks::new(), BTreeMap::new(), BTreeMap::new());
         let mut numbered = vec![0u64; made.len()];
         for c in copies(facts) {
             let Some(node) = nodes.get(c.id).copied() else {
@@ -393,6 +416,10 @@ impl World {
             };
             let (row, k) = (&made[i], numbered[i]);
             numbered[i] += 1;
+            // Its count as its row gives it, a row with no library (apples, pies, logs) included (#6369).
+            if let (Some(field), Some(c)) = (row.count, row.seeded) {
+                counts.insert(node, (field, whole(c)));
+            }
             if row.pool.is_empty() {
                 continue;
             }
@@ -418,6 +445,7 @@ impl World {
         Ok(World {
             stocks: Arc::new(stocks),
             placed,
+            counts,
             words: Arc::new(words),
             notes,
         })
@@ -609,6 +637,45 @@ mod tests {
         assert_eq!(
             w.words.get(&reference("books", "first_page", 0).unwrap()),
             Some(&b"z".to_vec())
+        );
+    }
+
+    /// #6369: each stocked copy starts with its row's count, within its field's range, a row with no library and a
+    /// row of 0 included; a row with no `count` writes none, and a placed copy is no container.
+    #[test]
+    fn each_stocked_copy_starts_with_its_rows_count() {
+        let im = import_eden::load(TINY).expect("the tiny world imports");
+        let entries = vec![(
+            "eden:bookcase".to_owned(),
+            json::parse(
+                r#"{"kind": "eden:bookcase", "state": {"books": {"n": 28, "min": 0, "max": 50}},
+                    "stock": {"books": {"kind": "eden:book", "count": "books"}}}"#,
+            )
+            .unwrap(),
+        )];
+        let stock = json::parse(
+            r#"{"rows": [
+              {"entry": "eden:bookcase", "stock": "books", "where": {"name": ["stacks-a"]}, "count": 0},
+              {"entry": "eden:bookcase", "stock": "books", "where": {"name": ["stacks-b"]}, "count": 900},
+              {"entry": "eden:bookcase", "stock": "books", "where": {}}
+            ]}"#,
+        )
+        .unwrap();
+        let data = Data {
+            stock,
+            libraries: BTreeMap::new(),
+        };
+        let w = World::of(&data, &json::parse(TINY).unwrap(), &im.nodes, &im.tree, &entries)
+            .expect("the stock");
+        let node = |id: &str| im.nodes[id];
+        assert!(w.stocks.is_empty(), "no library: no pile, as before");
+        assert_eq!(
+            w.counts,
+            BTreeMap::from([
+                (node("e_a"), (28, Value::Uint(0))),
+                (node("e_b"), (28, Value::Uint(50))),
+            ]),
+            "a row of 0 is written; one above the field's capacity is held to it; one with no count writes none"
         );
     }
 
