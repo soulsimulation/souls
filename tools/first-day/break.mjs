@@ -163,7 +163,7 @@ export const ROWS = [
     run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 0 }) },
   { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
     run: (b) => (b.second ? another(b, { name: b.name(), person: b.second.person, world: b.second.world, clicksAllowed: 1 }) : { notRun: 'no second world was started (--no-second-world)' }) },
-  { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/souls.',
+  { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/souls/.',
     run: async (b) => {
       const oldName = b.name(), name = b.name(), a = b.agent(), folder = a.folder('projects/garden');
       // the older layout: the pinned release's page, its client fetched into the Soul's own folder under its first name
