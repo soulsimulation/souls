@@ -54,9 +54,12 @@ const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|w
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
 // The client pin (v2/client/release.json, K36b #6094) is read by no leg: it names a `soul` release, which the pick-up
 // job checks (PICKUP_PATHS), so a pin-only change runs that job alone, with no Rust build.
+// rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
+// sim's who-may test check each case on the Rust rules (#6364).
+const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
-  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)`),
-  sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/`),
+  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
+  sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/|${FORM_CASES}`),
   worldd: v2Paths(''),
   'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/src/history/`),
