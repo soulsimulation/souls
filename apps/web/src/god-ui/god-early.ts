@@ -6,6 +6,7 @@
 import { worldKey } from '../world-path.ts';
 import { BASE } from '../base-path.ts';
 import { worldKeyFrom } from '../snapshot-prefetch.ts';
+import { local } from '../browser-storage.ts';
 
 /** The page's sign-in as far as the hint needs it (auth-session.ts Session). */
 export type HintSession = { ready: boolean; authed: boolean; scope?: string | null; label: string | null };
@@ -20,7 +21,7 @@ export function godHint(): string | null { try { return localStorage.getItem(KEY
 export function keepGodHint(account: string) { try { if (localStorage.getItem(KEY) !== account) localStorage.setItem(KEY, account); } catch { /* storage disabled */ } }
 /** #6461: the browser that makes a world keeps its maker's hint for it, so the new world's page draws God from its first
  *  paint as for a returning owner. `account` is what `hintAccount` will give on that world's page. */
-export function keepGodHintFor(world: string, account: string) { try { localStorage.setItem(PREFIX + world, account); } catch { /* storage disabled */ } }
+export function keepGodHintFor(world: string, account: string) { try { local()?.setItem(PREFIX + world, account); } catch { /* storage full */ } }
 /** #6461: after "New world" is made (LauncherHome), before the browser goes to it: keep the maker's hint under the account
  *  the world's page will name them by (`hintAccount` there): a local sign-in is `dev:<name>`; a provider sign-in is the
  *  account the world's own sign-in check answers (ClerkBridge asks the same `/v1/account/session`). An address off this
