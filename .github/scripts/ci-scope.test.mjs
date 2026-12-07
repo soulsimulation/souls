@@ -162,6 +162,11 @@ test('affected paths: content the v2 world loads runs every v2 leg; other conten
   // content/worlds stays unmapped for today's gate (today's server loads it), so every job runs
   assert.deepEqual(names(['content/worlds/eden/map.json']), FULL);
 });
+test('affected paths: a Soul Actions case runs the rust and sim legs, which check it on the Rust rules (#6364)', () => {
+  for (const f of ['packages/form-rules/cases/kettle.json', 'packages/form-rules/cases/who/vehicles.json'])
+    assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-rust', 'v2-sim'], f);
+  assert.equal(V2_PATHS.rust.test('packages/form-rules/src/rules.ts'), false);
+});
 test('affected paths: v2 docs run no leg except the MCP page the client reads', () => {
   assert.deepEqual(names(['v2/docs/TRUNK.md']), []);
   assert.deepEqual(names(['v2/docs/site/mcp.md']), ['v2-client']);
@@ -437,7 +442,7 @@ test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and the
   const plan = jobsFor(LOW);
   assert.equal(plan.scope, 'low-risk');
   assert.deepEqual(plan.include.map(j => j.name), ['soul-tools', 'kinds', ...V2_NAMES]);
-  assert.deepEqual(names(LOW.filter(f => !/^content\/(kinds|moves)\//.test(f))), ['soul-tools', 'kinds']);
+  assert.deepEqual(names(LOW.filter(f => !/^(?:content\/(?:kinds|moves)|packages\/form-rules\/cases)\//.test(f))), ['soul-tools', 'kinds']);
   for (const n of SKIPPED) assert.ok(!names(LOW).includes(n), n);
   assert.equal(smokeFor(LOW), false);
   for (const f of LOW) assert.deepEqual(names([f]).filter(n => SKIPPED.includes(n)), [], f);
