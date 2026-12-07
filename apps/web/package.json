@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node ../../tools/assets/pull.mjs --check --quiet --only 'apps/web/**'",
+    "prebuild": "node ../../tools/assets/pull.mjs --check --quiet --only 'apps/web/**' && node ../../tools/entry/draws.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },
