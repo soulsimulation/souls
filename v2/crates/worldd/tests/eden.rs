@@ -1115,6 +1115,10 @@ struct Measured {
     /// does not (by `kind:point (role, why)`, with each thing's id).
     nearby: usize,
     still: BTreeMap<String, Vec<String>>,
+    /// #5848: of the points a body stands on or acts at from a place within reach, those whose standing place is not
+    /// joined to the open ground's main part for the measured class (by `kind:point (role, not-reached)`, with each
+    /// thing's id). Kept only when [`measure`] is given the class's map ([`Reached`]).
+    unreached: BTreeMap<String, Vec<String>>,
 }
 
 impl Measured {
@@ -1155,23 +1159,63 @@ impl Measured {
 /// 0.25 m).
 const TODAY: i64 = 4_000_000;
 
+/// #5848: the map a body of one class walks on (`sim::routes::Map::build_for`, as `import-eden`'s `rooms.rs` reads
+/// it) and the part of it that holds the most of the open ground: a place a body stands on is reached when its piece
+/// lies in that part.
+struct Reached {
+    map: sim::routes::Map,
+    parts: Vec<u32>,
+    main: u32,
+}
+
+impl Reached {
+    fn of(tree: &replica::tree::Tree, ground: Id, size: replica::kinds::sizes::Size) -> Reached {
+        let map = sim::routes::Map::build_for(tree, ground, size, &|_| 0).expect("the map");
+        let parts = map.parts(sim::routes::HANDS);
+        let mut on_ground: BTreeMap<u32, usize> = BTreeMap::new();
+        for q in 0..map.counts().0 as u32 {
+            if map.patch_of(q).node == ground {
+                *on_ground.entry(parts[q as usize]).or_default() += 1;
+            }
+        }
+        let main = *on_ground.iter().max_by_key(|(_, c)| **c).expect("ground").0;
+        Reached { map, parts, main }
+    }
+
+    /// Whether a body standing at `at` (µm, `node`'s frame) stands on the main part.
+    fn at(&self, node: Id, at: replica::pose::Vec3) -> bool {
+        self.map
+            .spot(node, at)
+            .is_some_and(|s| self.parts[s.piece as usize] == self.main)
+    }
+}
+
+/// The body [`measure`] stands at each point; #5848 puts it in the measured class ([`sim::walk::town::Town::set_class`]).
+fn measuring_body() -> Id {
+    Id::new(Scope([0xc1; 16]), 1).unwrap()
+}
+
 /// For every point a form walks to on each of Eden's things with an entry in `found`, turned by the thing's
-/// orientation as the world turns it ([`skills::form_runner::turn`]; not, when not `turned`), whether a body can
-/// stand there: the point is carried up the tree to the first node a body stands on (the open ground, or a
-/// building's floor) and placed on that node's ground as the walk cuts it ([`sim::walk::town::Town::relocate`]: a
-/// body's radius and margin clear of every solid, `off-surface` when not).
+/// orientation as the world turns it ([`skills::form_runner::turn`]; not, when not `turned`), whether a body of class
+/// `size` (#5848) can stand there: the point is carried up the tree to the first node a body stands on (the open
+/// ground, or a building's floor) and placed on that node's ground as the walk cuts it for that class
+/// ([`sim::walk::town::Town::relocate`]: a body's radius and margin clear of every solid, `off-surface` when not).
+/// Given `reached`, each place a body stands on or acts from is also checked to lie on the main ground's part.
 fn measure(
     town: &mut sim::walk::town::Town,
     tree: &replica::tree::Tree,
     things: &std::collections::BTreeSet<Id>,
     found: &BTreeMap<String, replica::rules::json::Value>,
     turned: bool,
+    size: replica::kinds::sizes::Size,
+    reached: Option<&Reached>,
 ) -> Measured {
     use replica::pose::{Frame, Pose, Quat, Support, Vec3};
     use replica::world_model::{plain, show};
+    town.set_class(measuring_body(), size);
     let stand = |town: &sim::walk::town::Town, node: Id, at: Vec3| {
         let body = sim::mover::Body {
-            id: Id::new(Scope([0xc1; 16]), 1).unwrap(),
+            id: measuring_body(),
             pose: Pose {
                 frame: Frame { node, slot: None },
                 position: at,
@@ -1185,8 +1229,11 @@ fn measure(
             piece: 0,
             tri: 0,
         };
-        town.relocate(&body).map(|_| ()).map_err(|r| r.name)
+        town.relocate(&body)
+            .map(|b| b.pose.position)
+            .map_err(|r| r.name)
     };
+    let off_main = |node: Id, at: Vec3| reached.is_some_and(|r| !r.at(node, at));
     let mut m = Measured::default();
     for &id in things {
         let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) else {
@@ -1242,9 +1289,18 @@ fn measure(
                     r => break r,
                 }
             };
-            let Err(why) = why else {
-                m.standing += 1;
-                continue;
+            let why = match why {
+                Ok(p) => {
+                    m.standing += 1;
+                    if off_main(on, p) {
+                        m.unreached
+                            .entry(format!("{kind}:{point} ({role}, not-reached)"))
+                            .or_default()
+                            .push(show(id));
+                    }
+                    continue;
+                }
+                Err(why) => why,
             };
             let named = format!("{} by {}", show(id), blocked_by(tree, id, near));
             m.cannot
@@ -1253,8 +1309,20 @@ fn measure(
                 .push(named.clone());
             // C15: the place within reach the walk goes to instead, and whether the walk's cut stands a body there.
             let reach = skills::form_runner::REACH;
-            match town.view().stand_near(on, at, reach, None) {
-                Some(p) if stand(town, on, p).is_ok() => m.nearby += 1,
+            let near = town
+                .view_for_size(size)
+                .expect("the class's geometry")
+                .stand_near(on, at, reach, None);
+            match near.map(|p| stand(town, on, p)) {
+                Some(Ok(q)) => {
+                    m.nearby += 1;
+                    if off_main(on, q) {
+                        m.unreached
+                            .entry(format!("{kind}:{point} ({role}, not-reached)"))
+                            .or_default()
+                            .push(show(id));
+                    }
+                }
                 Some(_) => m
                     .still
                     .entry(format!(
@@ -1264,7 +1332,11 @@ fn measure(
                     .push(named),
                 // Named by how far the nearest place is, out to today's approach (rings of 0.25 m out to 4 m).
                 None => {
-                    let far = match town.view().stand_near(on, at, TODAY, None) {
+                    let far = match town
+                        .view_for_size(size)
+                        .expect("the class's geometry")
+                        .stand_near(on, at, TODAY, None)
+                    {
                         Some(p) if stand(town, on, p).is_ok() => {
                             let d = sim::spots::flat(p, at) / 100_000;
                             format!("the nearest {}.{} m away", d / 10, d % 10)
@@ -1282,6 +1354,7 @@ fn measure(
             }
         }
     }
+    town.set_class(measuring_body(), replica::kinds::sizes::Size::Standard);
     m
 }
 
@@ -1318,9 +1391,34 @@ fn a2_every_point_a_form_walks_to_on_eden_can_be_stood_on() {
     )
     .expect("the town");
 
-    let unturned = measure(&mut town, &tree, &things, &written, false);
-    let before = measure(&mut town, &tree, &things, &written, true);
-    let after = measure(&mut town, &tree, &things, &imported, true);
+    use replica::kinds::sizes::Size;
+    let unturned = measure(
+        &mut town,
+        &tree,
+        &things,
+        &written,
+        false,
+        Size::Standard,
+        None,
+    );
+    let before = measure(
+        &mut town,
+        &tree,
+        &things,
+        &written,
+        true,
+        Size::Standard,
+        None,
+    );
+    let after = measure(
+        &mut town,
+        &tree,
+        &things,
+        &imported,
+        true,
+        Size::Standard,
+        None,
+    );
     unturned.show("as written, the points not turned (C12)");
     before.show("as written, turned");
     println!("the import report ({} lines):", report.len());
@@ -1362,6 +1460,374 @@ fn a2_every_point_a_form_walks_to_on_eden_can_be_stood_on() {
     }
     assert_eq!(after.points, before.points);
     assert!(after.cannot(true) < before.cannot(true));
+}
+
+/// #5848: the things of Eden's showcase areas: each thing a showcase batch (`worlds/patches/eden-2026-showcase-*`)
+/// moves, places into or names, with everything in it, and each thing on the open ground within [`SHOWCASE_NEAR`] of
+/// one of those on the open ground or of a place a batch puts a thing there. By id, with its area's batch.
+fn showcase_things(
+    root: &str,
+    facts: &replica::rules::json::Value,
+    tree: &replica::tree::Tree,
+    nodes: &BTreeMap<String, Id>,
+    ground: Id,
+) -> BTreeMap<Id, String> {
+    use replica::rules::json::Value as J;
+    let num = |v: &J| match v {
+        J::Int(n) => Some(*n as f64),
+        J::Num(s) => s.parse::<f64>().ok(),
+        _ => None,
+    };
+    let by_name: BTreeMap<&str, &str> =
+        (facts.get("things").and_then(J::arr).unwrap_or(&[]).iter())
+            .filter_map(|t| Some((t.get("name")?.str()?, t.get("id")?.str()?)))
+            .collect();
+    let mut out = BTreeMap::new();
+    // On the open ground: (x, z) µm, and the batch.
+    let mut centres: Vec<(i64, i64, String)> = Vec::new();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(format!("{root}/worlds/patches"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("eden-2026-showcase-"))
+        })
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        let area = dir.file_name().unwrap().to_str().unwrap().to_owned();
+        let batch =
+            replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap())
+                .unwrap();
+        for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
+            for key in ["node", "in"] {
+                let Some(name) = op.get(key).and_then(J::str) else {
+                    continue;
+                };
+                if name == "ground" {
+                    if let Some([x, _, z]) = op
+                        .get("at")
+                        .and_then(J::arr)
+                        .map(|a| a.iter().filter_map(num).collect::<Vec<_>>())
+                        .as_deref()
+                    {
+                        centres.push(((x * 1e6) as i64, (z * 1e6) as i64, area.clone()));
+                    }
+                    continue;
+                }
+                let first = name.split('/').next().unwrap();
+                let Some(&id) = by_name.get(first).and_then(|f| nodes.get(*f)) else {
+                    continue;
+                };
+                let mut next = vec![tree.handle(id).unwrap()];
+                while let Some(h) = next.pop() {
+                    next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+                    if let Some(n) = tree.node(h) {
+                        out.entry(n.id()).or_insert_with(|| area.clone());
+                    }
+                }
+                let n = tree.node(tree.handle(id).unwrap()).unwrap();
+                if let (Some(pl), Some(parent)) = (n.place(), n.parent())
+                    && parent == ground
+                {
+                    centres.push((pl.position.x, pl.position.z, area.clone()));
+                }
+            }
+        }
+    }
+    for h in tree.children(tree.handle(ground).unwrap()).unwrap_or(&[]) {
+        let Some(n) = tree.node(*h) else { continue };
+        let Some(pl) = n.place() else { continue };
+        if let Some((.., area)) = centres.iter().find(|(x, z, _)| {
+            (pl.position.x - x).abs() <= SHOWCASE_NEAR && (pl.position.z - z).abs() <= SHOWCASE_NEAR
+        }) {
+            out.entry(n.id()).or_insert_with(|| area.clone());
+        }
+    }
+    out
+}
+
+/// How near a thing on the open ground stands to a showcase batch's thing there to be in its area, µm.
+const SHOWCASE_NEAR: i64 = 5_000_000;
+
+/// #5848: Eden's facts `text` with each showcase batch's `move` ops applied (a thing named `<building>/<name>`, or
+/// `<name>`, put at `at` metres and `r` radians in its parent's frame, as the batch moves it), so the sweep measures
+/// the things a batch moves where the showcase stands them. Returns the text and a line per move.
+fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
+    use replica::rules::json::Value as J;
+    let num = |v: &J| match v {
+        J::Int(n) => Some(*n as f64),
+        J::Num(s) => s.parse::<f64>().ok(),
+        _ => None,
+    };
+    let mut facts = replica::rules::json::parse(text).expect("facts JSON");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(format!("{root}/worlds/patches"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("eden-2026-showcase-"))
+        })
+        .collect();
+    dirs.sort();
+    let mut moves = Vec::new();
+    for dir in dirs {
+        let batch =
+            replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap())
+                .unwrap();
+        for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
+            if op.get("op").and_then(J::str) != Some("move") {
+                continue;
+            }
+            let node = op.get("node").and_then(J::str).unwrap().to_owned();
+            let at: Vec<f64> = op
+                .get("at")
+                .and_then(J::arr)
+                .unwrap()
+                .iter()
+                .filter_map(num)
+                .collect();
+            let r = op.get("r").and_then(num).unwrap_or(0.0);
+            moves.push((node, at, r));
+        }
+    }
+    let J::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let things = top
+        .iter_mut()
+        .find(|(k, _)| k == "things")
+        .map(|(_, v)| v)
+        .unwrap();
+    let J::Arr(things) = things else {
+        panic!("things")
+    };
+    let id_of = |things: &[J], name: &str, parent: Option<&str>| {
+        things
+            .iter()
+            .find(|t| {
+                t.get("name").and_then(J::str) == Some(name)
+                    && parent.is_none_or(|p| t.get("parent").and_then(J::str) == Some(p))
+            })
+            .and_then(|t| t.get("id").and_then(J::str))
+            .map(str::to_owned)
+    };
+    let mut said = Vec::new();
+    for (node, at, r) in moves {
+        let id = match node.split_once('/') {
+            Some((building, name)) => {
+                id_of(things, building, None).and_then(|b| id_of(things, name, Some(&b)))
+            }
+            None => id_of(things, &node, None),
+        }
+        .unwrap_or_else(|| panic!("a showcase move's thing {node}"));
+        let t = things
+            .iter_mut()
+            .find(|t| t.get("id").and_then(J::str) == Some(id.as_str()))
+            .unwrap();
+        let J::Obj(fields) = t else { unreachable!() };
+        let pose = fields
+            .iter_mut()
+            .find(|(k, _)| k == "pose")
+            .map(|(_, v)| v)
+            .unwrap();
+        let mm = |m: f64| J::Int((m * 1000.0).round() as i128);
+        let yaw = (r.to_degrees() * 1000.0).round() as i128;
+        *pose = J::Arr(vec![mm(at[0]), mm(at[1]), mm(at[2]), J::Int(yaw)]);
+        said.push(format!("{node} ({id}) moved to {}", pose.to_json()));
+    }
+    (facts.to_json(), said)
+}
+
+/// #5848 A1, A2 and A4: every use a standard body has on Eden and a body of another class has not, by class. A use is
+/// a point a form walks to ([`measure`]) or a sit or lie slot as `worldd serve` registers it
+/// ([`worldd::places::register`]). Each row gives its reason: `no-place-to-stand` (the body neither stands at the point
+/// nor finds a place within the form's reach), `no-stand-point` (rising from the slot, `sim::slots::rise_point` finds
+/// nowhere for the class's build) or `not-reached` (its standing place is not on the open ground's main part for the
+/// class). Then the counts by kind, and how many points and slots each class can use. Eden is measured with the
+/// showcase batches' moves applied ([`with_showcase_moves`]); the things they place are not here (a served run checks
+/// those). The medium class has no row in a showcase area ([`showcase_things`]); the other classes are reported only.
+/// `cargo test -p worldd --release --test eden uses_by_class -- --ignored --nocapture` from `v2/`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn uses_by_class() {
+    use replica::kinds::sizes::{Build, Size};
+    use replica::pose::Frame;
+    use replica::world_model::{plain, show};
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    // The things a showcase batch moves, where it moves them.
+    let (text, moved) = with_showcase_moves(&root, &text);
+    for line in &moved {
+        println!("showcase move: {line}");
+    }
+    // As `worldd seed` reads them: C13's stand-point repair, then the import with the entries.
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let report =
+        import_eden::clear_stand_points(&import_eden::load(&text).expect("Eden loads"), &mut found);
+    let texts: Vec<(String, String)> = found
+        .iter()
+        .map(|(k, e)| (k.clone(), e.to_json()))
+        .collect();
+    let im = import_eden::load_with(&text, &texts).expect("Eden loads");
+    let imported: BTreeMap<_, _> = found
+        .iter()
+        .map(|(k, v)| (plain(k).to_owned(), v.clone()))
+        .collect();
+    let things: std::collections::BTreeSet<Id> = im.nodes.values().copied().collect();
+    let tree = import_eden::load_with(&text, &texts)
+        .expect("Eden loads")
+        .tree;
+    let facts = replica::rules::json::parse(&text).expect("facts JSON");
+    let ground = im.nodes["ground"];
+    let showcase = showcase_things(&root, &facts, &tree, &im.nodes, ground);
+    let names: BTreeMap<Id, (String, String)> = (facts
+        .get("things")
+        .and_then(|t| t.arr())
+        .unwrap_or(&[])
+        .iter())
+    .filter_map(|t| {
+        let id = t.get("id")?.str()?;
+        Some((
+            *im.nodes.get(id)?,
+            (
+                id.to_owned(),
+                t.get("name").and_then(|n| n.str()).unwrap_or("").to_owned(),
+            ),
+        ))
+    })
+    .collect();
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    let classes = [Size::Standard, Size::Medium, Size::Large, Size::Giant];
+    town.prepare_classes(classes).expect("the classes");
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    println!(
+        "the import report: {} stand points moved or left",
+        report.len()
+    );
+
+    // Each class's failed uses, `thing kind:use` -> reason, and how many uses it has.
+    let mut failed: BTreeMap<Size, BTreeMap<(Id, String), &'static str>> = BTreeMap::new();
+    let mut totals: BTreeMap<Size, (usize, usize)> = BTreeMap::new();
+    for size in classes {
+        let reached = Reached::of(&tree, ground, size);
+        let m = measure(
+            &mut town,
+            &tree,
+            &things,
+            &imported,
+            true,
+            size,
+            Some(&reached),
+        );
+        let rows = failed.entry(size).or_default();
+        for (list, why) in [
+            (&m.still, "no-place-to-stand"),
+            (&m.unreached, "not-reached"),
+        ] {
+            for (k, ids) in list {
+                let point = k.split(" (").next().unwrap().to_owned();
+                for i in ids {
+                    let thing = i.split(" by ").next().unwrap();
+                    let id = things.iter().copied().find(|t| show(*t) == thing).unwrap();
+                    rows.entry((id, point.clone())).or_insert(why);
+                }
+            }
+        }
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let body = measuring_body();
+        for p in &places {
+            let kind = tree
+                .handle(p.thing)
+                .and_then(|h| tree.node(h))
+                .map_or(String::new(), |n| plain(n.kind().as_str()).to_owned());
+            let floor = town.surfaces_for(size).and_then(|s| s.get(&p.floor));
+            let why =
+                match floor.map(|f| (f, sim::slots::rise_point(f, p, body, build, &|_| false))) {
+                    Some((f, Ok(Some(q)))) => {
+                        let frame = Frame {
+                            node: p.floor,
+                            slot: None,
+                        };
+                        let at = f
+                            .place_built(body, frame, q, p.facing, build)
+                            .map_or(q, |b| b.pose.position);
+                        (!reached.at(p.floor, at)).then_some("not-reached")
+                    }
+                    _ => Some("no-stand-point"),
+                };
+            if let Some(why) = why {
+                rows.entry((p.thing, format!("{kind}:slot {}", p.place.slot)))
+                    .or_insert(why);
+            }
+        }
+        let used = (
+            m.points - rows.keys().filter(|(_, u)| !u.contains(":slot ")).count(),
+            places.len() - rows.keys().filter(|(_, u)| u.contains(":slot ")).count(),
+        );
+        totals.insert(size, used);
+    }
+    let standard = failed[&Size::Standard].clone();
+    let mut medium_showcase = Vec::new();
+    for size in classes {
+        let s = size.name();
+        let rows: Vec<(Id, String, &str)> = failed[&size]
+            .iter()
+            .filter(|(k, _)| !standard.contains_key(k))
+            .map(|((id, what), why)| (*id, what.clone(), *why))
+            .collect();
+        println!(
+            "== {s}: {} uses a standard body has and this class has not",
+            rows.len()
+        );
+        let mut by_kind: BTreeMap<(&str, String), usize> = BTreeMap::new();
+        for (id, what, why) in rows {
+            let (fid, name) = names
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| (show(id), String::new()));
+            let area = showcase.get(&id).map_or("", String::as_str);
+            println!("{s} {why} {what} {fid} {name} {area}");
+            let kind = what
+                .rsplit_once(':')
+                .map_or(what.as_str(), |(k, _)| k)
+                .to_owned();
+            *by_kind.entry((why, kind)).or_default() += 1;
+            if size == Size::Medium && !area.is_empty() {
+                medium_showcase.push(format!("{why} {what} {fid} {name} {area}"));
+            }
+        }
+        for ((why, kind), n) in &by_kind {
+            println!("{s} count {why} {kind} {n}");
+        }
+    }
+    let (sp, ss) = totals[&Size::Standard];
+    for size in classes {
+        let (p, sl) = totals[&size];
+        println!(
+            "{}: points a form walks to used {p} (standard {sp}); seats and beds used {sl} (standard {ss}), of {} registered",
+            size.name(),
+            places.len()
+        );
+    }
+    assert!(
+        medium_showcase.is_empty(),
+        "a showcase thing a standard body uses and a medium body cannot:\n{}",
+        medium_showcase.join("\n")
+    );
 }
 
 /// Whether node `n`'s own solids (field 12, its frame), carried into its parent's frame by its place (or not, when
