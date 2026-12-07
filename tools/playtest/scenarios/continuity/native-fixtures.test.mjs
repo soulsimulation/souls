@@ -9,7 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 import {bootEden} from '../../../../apps/server/test/eden-capabilities-timing.ts';
 import {accept,invite} from '../../../../apps/server/test/native-owner-fixture.ts';
-import {hereFrame} from '../../../../apps/server/src/edge/perception/here.ts';
+import {hereBodyFrame} from '../../../../apps/server/src/edge/perception/here.ts';
 import {insidePolygon} from '../../review/journey-oracles.mjs';
 import {poolGardenAt} from './garden-pool.mjs';
 
@@ -19,17 +19,19 @@ const inRegion=(body,region)=>Math.hypot(body.pos[0]-region.pos[0],body.pos[2]-r
 
 test('sealed Eden holdout paths and bandstand crowd/performance have bounded native physical witnesses', {timeout:180000},async t=>{
  const proof={schema:'continuity-holdout-native-preflight/1',startedAt:new Date().toISOString(),status:'incomplete',scope:'in-memory full Eden template, five synthetic owned bodies, fake Brain quiesced; accelerated native ticks establish feasibility only, not real-time holds, independent agent behavior, release readiness, A/B or holdout acceptance',sourceHead:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),fixturesSha256:sha(fixtureBytes),templateSha256:sha(readFileSync(new URL('../../../../worlds/templates/eden-2026.json',import.meta.url))),testSha256:sha(readFileSync(new URL(import.meta.url))),checks:[],failures:[],boot:[]};
- let w;
+ let w,closed=false;
  t.after(()=>{
-  if(w){proof.finalTick=w.host.engine.world.tick;proof.nativeViolations=structuredClone(w.host.engine.runtime.violations);proof.paidCost=w.db.paidCost();w.close();}
+  if(w){proof.finalTick=w.host.engine.world.tick;proof.nativeViolations=structuredClone(w.host.engine.runtime.violations);proof.paidCost=w.db.paidCost();closed=true;w.close();}
   proof.endedAt=new Date().toISOString();
   const requested=process.env.CONTINUITY_NATIVE_FIXTURE_PROOF_DIR;
   if(requested){const out=resolve(requested),allowed=resolve('.local/playtest/continuity-fixtures');assert.ok(out===allowed||out.startsWith(allowed+'/'),'export only to explicitly authorized fixture proof directory');mkdirSync(out,{recursive:true});const file=join(out,`holdout-native-${Date.now()}-${process.pid}.json`);writeFileSync(file,JSON.stringify(proof,null,2)+'\n');t.diagnostic('native fixture proof: '+file);}
  });
  w=await bootEden(message=>proof.boot.push(message));w.brain.quiesce();
- const tick=async(n=20)=>{for(let i=0;i<n;i++){w.host.tickOnce();if(i%20===0){await setImmediate();w.host.drainInputs();}}};
+ // A body cut off by the test's timeout must not tick a world whose ledger t.after has closed.
+ const tick=async(n=20)=>{for(let i=0;i<n;i++){if(closed)throw new Error('world closed: the test ended');w.host.tickOnce();if(i%20===0){await setImmediate();w.host.drainInputs();}}};
  const body=soul=>{
-  const entity=w.host.engine.world.entities[soul.entityId],me=hereFrame(w.edge,soul).me;
+  // the own-body projection: the full here frame plans every exit's route, which is not this witness's to pay
+  const entity=w.host.engine.world.entities[soul.entityId],me=hereBodyFrame(w.edge,soul).me;
   return {tick:w.host.engine.world.tick,source:'current-native-engine',pos:[...entity.pose.p],posture:me.posture,activity:entity.human?.activity??null,instrument:entity.human?.instrument??null,seat:me.seat??null,reportedIntentActivity:me.activity};
  };
  const souls=[w.soul];
