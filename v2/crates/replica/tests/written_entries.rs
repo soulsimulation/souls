@@ -1,4 +1,4 @@
-//! Entries written from a short file (#6760): every `content/kinds` entry whose first key is `from`
+//! Entries written from a short file (#6760): every `content/kinds` entry with a `from` key
 //! (`tools/entry/activity.mjs`) is read by the kind reader as the loaders read an entry (its forms and roles left
 //! out, `Structure::from_entries` and worldd's amounts), and loads with no refusal. `from` is in no section: the
 //! kind is the same without it.
@@ -40,6 +40,7 @@ fn every_written_entry_is_read_and_from_is_in_no_section() {
     files.sort();
     let mut written = 0;
     for f in &files {
+        // A file that does not parse is the entry check's to refuse (`tools/entry/check.mjs`), not this test's.
         let Ok(e) = parse(&std::fs::read_to_string(f).unwrap()) else {
             continue;
         };
