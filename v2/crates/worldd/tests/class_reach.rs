@@ -61,14 +61,17 @@ impl Drop for Served {
 /// N2's test world seeded with `souls` Souls 2 m apart along x from (x m, z m), with a catalogue of one body per
 /// class; served on `socket`. The world's root, its ground, the Souls and the process.
 fn serve(d: &Path, souls: u64, at: (i64, i64), socket: &Path) -> (Id, Id, Vec<Id>, Served) {
-    let text = testworld::generate(1, 0).expect("the test world").text;
+    let text = match std::env::var_os("F6607") {
+        Some(f) => std::fs::read_to_string(f).expect("the facts"),
+        None => testworld::generate(1, 0).expect("the test world").text,
+    };
     let facts = d.join("facts.json");
     std::fs::write(&facts, &text).expect("facts");
     let im = import_eden::load(&text).expect("loads");
     let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
     let dir = d.join("w");
-    let out = Command::new(env!("CARGO_BIN_EXE_worldd"))
-        .args(["seed", "--facts"])
+    let mut seed = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    seed.args(["seed", "--facts"])
         .arg(&facts)
         .arg("--dir")
         .arg(&dir)
@@ -77,9 +80,11 @@ fn serve(d: &Path, souls: u64, at: (i64, i64), socket: &Path) -> (Id, Id, Vec<Id
             &souls.to_string(),
             "--at",
             &format!("{},{}", at.0, at.1),
-        ])
-        .output()
-        .expect("seed runs");
+        ]);
+    if std::env::var_os("F6607").is_some() {
+        seed.arg("--entries").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"));
+    }
+    let out = seed.output().expect("seed runs");
     assert!(
         out.status.success(),
         "seed: {}",
@@ -229,7 +234,13 @@ fn walk(s: &mut UnixStream, root: Id, ground: Id, body: Id, sequence: u64, x: i6
 fn every_class_walks_to_an_open_point_and_arrives() {
     let d = scratch("c6607");
     let socket = d.join("s");
-    let (x0, z0) = (-46, 30);
+    let (x0, z0) = std::env::var("A6607")
+        .ok()
+        .and_then(|t| {
+            let (x, z) = t.split_once(',')?;
+            Some((x.parse().ok()?, z.parse().ok()?))
+        })
+        .unwrap_or((-46, 30));
     let (root, ground, souls, served) = serve(&d, 4, (x0, z0), &socket);
     served.line("listening ", 600);
     let mut s = connect(&socket);
@@ -255,16 +266,36 @@ fn every_class_walks_to_an_open_point_and_arrives() {
         assert_eq!(got.0, 1, "wears the {preset} body: {got:?}");
     }
     let mut failed = Vec::new();
-    for (k, (&body, class)) in souls
-        .iter()
-        .zip(["standard", "medium", "large", "giant"])
-        .enumerate()
-    {
-        sequence += 1;
-        let got = walk(&mut s, root, ground, body, sequence, (x0 + 2 * k as i64) * M, (z0 + 6) * M);
-        println!("#6607 the {class} body walks 6 m north: {got:?}");
-        if got.0 != 1 {
-            failed.push((class, got));
+    let origins: Vec<(i64, i64)> = std::env::var("O6607")
+        .ok()
+        .map(|t| {
+            t.split(';')
+                .filter_map(|p| p.split_once(','))
+                .map(|(x, z)| (x.parse().unwrap(), z.parse().unwrap()))
+                .collect()
+        })
+        .unwrap_or_else(|| vec![(x0, z0)]);
+    for (ox, oz) in origins {
+        for (k, &body) in souls.iter().enumerate() {
+            if (ox, oz) == (x0, z0) {
+                break;
+            }
+            sequence += 1;
+            let got = walk(&mut s, root, ground, body, sequence, (ox + 3 * k as i64) * M, oz * M);
+            println!("#6607 to the start ({ox}, {oz}) soul {k}: {got:?}");
+        }
+        let step = if (ox, oz) == (x0, z0) { 2 } else { 3 };
+        for (k, (&body, class)) in souls
+            .iter()
+            .zip(["standard", "medium", "large", "giant"])
+            .enumerate()
+        {
+            sequence += 1;
+            let got = walk(&mut s, root, ground, body, sequence, (ox + step * k as i64) * M, (oz + 6) * M);
+            println!("#6607 from ({ox}, {oz}) the {class} body walks 6 m north: {got:?}");
+            if got.0 != 1 {
+                failed.push((class, got));
+            }
         }
     }
     assert!(failed.is_empty(), "every class arrives: {failed:?}");
