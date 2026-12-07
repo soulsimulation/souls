@@ -78,6 +78,27 @@ so a drill lowers it without touching the machine).
 restart record has a newer `exit oom-kill`, one message says so, with the world's name, and nothing follows it. A
 watcher's first run only learns the counters, so an old kill is never told.
 
+### The machine itself (#6378)
+
+The look also reads, without starting, stopping or waking anything: one `systemctl show` of the machine's units
+(`services`), the free space of the file system that holds the worlds root (`disk`), and the slice's task counter and
+cap (`tasks`, `pids.current` and `pids.max`). A unit should be up when it is one of `souls-directory`,
+`souls-agents`, `souls-origin`, `souls-alarms` or `souls-mcp` and its unit file is enabled, or when it is
+`souls-gateway@<world>` for a world that is awake or asleep (a sleeper's gateway holds its intents and asks for the
+wake). A stopped world's gateway, a disabled unit and a unit systemd does not know are not checked. Where there is no
+`systemctl` (a laptop), or with `--no-services`, `services` is null and nothing is told of them. The watcher judges:
+
+| code | when | what the owner does |
+|---|---|---|
+| `service down` | a unit that should be up is not `active` on all three looks (a state: one message, one on its end) | `systemctl status <unit>` and `journalctl -u <unit> -n 50` on the machine: read why it stopped. A gateway down means no agent reaches that world; the directory down means no pairing, sign-in, mailbox or new world; the relay (`souls-agents`) down means no agent reaches any created world |
+| `service restarting` | a unit's restart counter (`NRestarts`) rose by 3 or more since the last run (an event, said once). A release restarts the directory and the origin once each, under the bar; a counter that falls (a unit stopped and started by hand) is learned, not told | the same: its journal says why it keeps ending |
+| `disk` | free bytes under 10 % of the total on all three looks (`--disk-pct` on the watcher; a state) | find what grew (`du -xh -d1 /var/lib/souls`); archive a world or clear old run outputs. A world that cannot write ends `disk-failed (exited 87)` |
+| `full` | no room for one more world by the directory's own rule (#5491): the slice's anon × 5/4 + a new world (1 GiB, `--new-world-gb`) × 5/4 + a reserve (2 GiB, `--reserve-gb`) over its memory cap, or its tasks + 45 over its task cap (a state) | new worlds are being refused with "This machine is full"; archive a world nobody uses, or follow the scaling plan ([world-restarting.md](world-restarting.md)) |
+
+A message is a reason to look, never to restart: the watcher restarts nothing, and a restart by hand hides the cause.
+`-f mode=facts` prints each service's row, the disk's free share, the tasks and `room for N more worlds`; a gateway is
+named by its world's public name.
+
 ## Unplanned restarts
 
 `unplanned restart` (#5640) is an event too. The supervisor's restart record (`health/<world>.log`, its last 200
