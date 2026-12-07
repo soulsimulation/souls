@@ -159,8 +159,9 @@ export const ROWS = [
       const p = plain(r.text, /fetch|download|curl/i), running = await b.running(a.home), card = await b.person.card({ name });
       return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? `the changed client was let ask (a card, code ${card.code})` : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
     } },
-  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; no click (this computer has a login); `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
-    run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 0 }) },
+  // one click: a first pairing gives the computer no login, and the approval on the card is the owner's licence (#6778)
+  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
+    run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 1 }) },
   { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
     run: (b) => (b.second ? another(b, { name: b.name(), person: b.second.person, world: b.second.world, clicksAllowed: 1 }) : { notRun: 'no second world was started (--no-second-world)' }) },
   { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/souls/.',
