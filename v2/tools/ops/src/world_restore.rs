@@ -76,33 +76,6 @@ pub const SUPPORT: [&str; 12] = [
 /// Folders of support beside [`SUPPORT`]'s, copied whole.
 const SUPPORT_DIRS: [&str; 1] = ["hatches"];
 
-/// A store lent to a reader that wants its own copy (the archive's).
-struct Borrowed<'a, S>(&'a S);
-
-impl<S> Clone for Borrowed<'_, S> {
-    fn clone(&self) -> Self {
-        Borrowed(self.0)
-    }
-}
-
-impl<S: Store> Store for Borrowed<'_, S> {
-    fn get(&self, key: &str) -> R<Option<Object>> {
-        self.0.get(key)
-    }
-
-    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
-        self.0.put(key, bytes, when)
-    }
-
-    fn list(&self, prefix: &str) -> R<Vec<String>> {
-        self.0.list(prefix)
-    }
-
-    fn delete(&self, key: &str) -> R<()> {
-        self.0.delete(key)
-    }
-}
-
 /// The store, read only: a restore writes nothing to the bucket.
 struct ReadOnly<S>(S);
 
@@ -390,10 +363,7 @@ fn archived<S: Store>(
 ) -> R<u64> {
     let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
     let header = replica::effects::Header::read(header)?;
-    let history = Under {
-        store: Borrowed(store),
-        prefix,
-    };
+    let history = Under { store, prefix };
     let archiver = archive::Archiver::open(history, "", &header, world.zone, kind)?;
     Ok(archiver.durable_cursor())
 }

@@ -72,9 +72,8 @@ fn i6761_an_archive_fed_from_a_cut_log_publishes_as_one_never_reopened() {
     let parts = queue.borrow_mut().drain(..).collect::<Vec<_>>();
     let root = w.tree.node(w.tree.root()).expect("root").id();
     let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
-    let open = |store| opened(store, &w.header, root, &kind);
     let whole = Memory::default();
-    let mut a = open(&whole);
+    let mut a = opened(&whole, &w.header, root, &kind);
     for (n, p) in parts.iter().enumerate() {
         a.push(n as u64, p.clone()).expect("archives");
     }
@@ -92,49 +91,62 @@ fn i6761_an_archive_fed_from_a_cut_log_publishes_as_one_never_reopened() {
 
     // The first run's objects: it stops unflushed (killed) partway, after several closed; its open object is lost.
     // Its public writes are left out: the resumed run must make the whole public history from the objects alone.
-    let cut = Memory::default();
-    let mut packer =
-        archive::Packer::open(&cut, PREFIX, w.header.stored(), root, kind.clone()).expect("opens");
-    packer.set_target(20_000);
-    for (n, p) in parts.iter().enumerate().take(parts.len() / 2) {
-        packer.push(n as u64, p.clone()).expect("archives");
-    }
-    drop(packer);
-    let reach = open(&cut).durable_cursor();
-    // The log was cut where an object closed after the first: the cut's note, a part its closed objects hold.
+    let killed = || {
+        let store = Memory::default();
+        let mut packer =
+            archive::Packer::open(&store, PREFIX, w.header.stored(), root, kind.clone())
+                .expect("opens");
+        packer.set_target(20_000);
+        for (n, p) in parts.iter().enumerate().take(parts.len() / 2) {
+            packer.push(n as u64, p.clone()).expect("archives");
+        }
+        store
+    };
+    let cut = killed();
+    let reach = opened(&cut, &w.header, root, &kind).durable_cursor();
+    // The log cut where an object closed after the first, or partway through the next: the cut's note, a part its
+    // closed objects hold.
     let f = fetch(&cut, PREFIX).expect("fetched");
     assert!(f.segments.len() > 2, "several closed objects");
-    let from = f.segments[1].first + f.segments[1].records.len() as u64;
-    assert!(from > 0 && from <= reach, "{from} {reach}");
+    let boundary = f.segments[1].first + f.segments[1].records.len() as u64;
+    assert!(
+        f.segments[2].records.len() > 3 && boundary + 3 <= reach,
+        "{boundary} {reach}"
+    );
 
     // Fed from the cut with no resume: the bundler has no state before it.
-    let mut a = open(&cut);
-    let refused = (from..parts.len() as u64)
+    let mut a = opened(&cut, &w.header, root, &kind);
+    let refused = (boundary..parts.len() as u64)
         .try_for_each(|n| a.push(n, parts[n as usize].clone()))
         .expect_err("no state before the cut");
     assert_eq!(refused.name, "sequence-gap", "{refused:?}");
     drop(a);
 
     // A cut past the closed objects' reach is a gap, refused by name before anything is published.
-    let mut a = open(&cut);
+    let mut a = opened(&cut, &w.header, root, &kind);
     let gap = a.resume_public(reach + 1).expect_err("past the reach");
     assert_eq!(gap.name, "archive-gap");
 
     // Resumed: brought to the cut from the closed objects, then fed on from the log.
-    let mut a = open(&cut);
-    a.resume_public(from).expect("resumes");
-    for n in from..parts.len() as u64 {
-        a.push(n, parts[n as usize].clone()).expect("archives");
-    }
-    a.flush().expect("flushes");
-    let (want, got) = (contents(&whole), contents(&cut));
+    let want = contents(&whole);
     assert!(want.iter().any(|(k, _)| k.contains("bundles/")));
-    assert_eq!(
-        got.iter().map(|(k, _)| k).collect::<Vec<_>>(),
-        want.iter().map(|(k, _)| k).collect::<Vec<_>>()
-    );
-    for ((k, a), (_, b)) in got.iter().zip(&want) {
-        assert!(a == b, "{k} differs from the one run's");
+    for from in [boundary, boundary + 3] {
+        let cut = killed();
+        let mut a = opened(&cut, &w.header, root, &kind);
+        a.resume_public(from).expect("resumes");
+        for n in from..parts.len() as u64 {
+            a.push(n, parts[n as usize].clone()).expect("archives");
+        }
+        a.flush().expect("flushes");
+        let got = contents(&cut);
+        assert_eq!(
+            got.iter().map(|(k, _)| k).collect::<Vec<_>>(),
+            want.iter().map(|(k, _)| k).collect::<Vec<_>>(),
+            "from part {from}"
+        );
+        for ((k, a), (_, b)) in got.iter().zip(&want) {
+            assert!(a == b, "from part {from}: {k} differs from the one run's");
+        }
     }
 }
 
