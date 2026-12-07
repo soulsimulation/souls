@@ -10,6 +10,7 @@ import './launcher-home.css';
 import { useSession, userAuthHeaders, type Session } from '../auth-session.ts';
 import { AccountPicture } from '../AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
+import { local } from '../browser-storage.ts';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
 export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
@@ -151,11 +152,11 @@ function ForAgents() {
   );
 }
 
-function NewWorldDialog({ templates, onClose }: { templates: LauncherTemplate[]; onClose: () => void }) {
+export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemplate[]; onClose: () => void }) {
   const [name, setName] = useState('');
   const session = useSession();
   // shown on the homepage as this world's god; prefilled from the sign-in name, never from an email address
-  const [godName, setGodName] = useState(() => { const l = (session.label ?? localStorage.getItem('sim.dev') ?? '').replace(/^dev:/, ''); return l.includes('@') ? '' : l.slice(0, 32); });
+  const [godName, setGodName] = useState(() => { const l = (session.label ?? local()?.getItem('sim.dev') ?? '').replace(/^dev:/, ''); return l.includes('@') ? '' : l.slice(0, 32); });
   const [template, setTemplate] = useState(templates.find((t) => t.id === 'hello-hamlet')?.id ?? templates[0]?.id ?? 'empty');
   // #1649: the world's time zone; its clock is the real local time there. The creator's own zone by default.
   const [timeZone, setTimeZone] = useState(browserTimeZone);
@@ -180,11 +181,11 @@ function NewWorldDialog({ templates, onClose }: { templates: LauncherTemplate[];
     try {
       // the creator's sign-in goes along: the launcher has the new world claim them as its god at birth
       let headers = await userAuthHeaders();
-      let creator = localStorage.getItem('sim.dev') ?? undefined;
+      let creator = local()?.getItem('sim.dev') ?? undefined;
       // local test launcher (dev sign-in): the name typed here is also the local sign-in, so the creator is its god at birth, as in production
       if (session.mode === 'dev' && !headers.authorization && godName.trim()) {
         const n = godName.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36);
-        if (n) { localStorage.setItem('sim.dev', n); creator = n; headers = { authorization: `Bearer dev:${n}` }; }
+        if (n) { try { local()?.setItem('sim.dev', n); } catch { /* storage full */ } creator = n; headers = { authorization: `Bearer dev:${n}` }; }
       }
       // 0.135 W1: a world on the new engine may still be starting (202, or 503 with its key): ask again for the same world,
       // with its key and address and a fresh sign-in token each time, until it is made; after five minutes the dialog

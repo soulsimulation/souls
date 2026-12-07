@@ -757,9 +757,9 @@ esac`);
   assert.match(check.stdout, /^placement: eden-2026 republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   assert.match(check.stdout, /^placement: mars-camp republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   // E105: the repository's empty template, which the catalogue does not hold yet, made from its facts and the kinds
-  assert.match(check.stdout, /templates: eden-2026 empty mars-camp \(from the repository: empty\)$/m);
+  assert.match(check.stdout, /templates: eden-2026 empty mars-camp pond-village \(from the repository: empty pond-village\)$/m);
   assert.match(check.stdout, /^placement: empty republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
-  assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 empty mars-camp; check only, nothing changed/);
+  assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 empty mars-camp pond-village; check only, nothing changed/);
   unchanged('a check');
   assert.deepEqual(restarts(), []);
 
@@ -818,7 +818,7 @@ esac`);
   assert.equal(statSync(join(etc, 'placement.json')).mode & 0o777, 0o640);
   assert.equal(JSON.parse(readFileSync(join(etc, '.placement.json.prev'), 'utf8')).build, config.build);
   // Only the three templates beside the aside folder: nothing stray the directory would list.
-  assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp']);
+  assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp', 'pond-village']);
   assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'mars-camp', 'mars-camp.20261126']);
   assert.equal(existsSync(join(lib, '.templates.next')), false);
   for (const n of ['eden-2026', 'mars-camp']) {
@@ -837,6 +837,10 @@ esac`);
   const kinds = (d) => readdirSync(d, { recursive: true }).filter((f) => f.endsWith('.json')).sort();
   assert.deepEqual(kinds(join(tpl, 'empty/entries')), kinds(join(repo, 'content/kinds')));
   for (const k of ['construction/rack_beam.json', 'seating/bench.json', 'lights/desk_lamp.json']) assert.ok(existsSync(join(tpl, 'empty/entries', k)), k);
+  // #6606: the repository's starter, Pond village, is made the same way from its own facts and entry point
+  assert.equal(readFileSync(join(tpl, 'pond-village/facts.json'), 'utf8'), readFileSync(join(repo, 'worlds/templates/pond-village/facts.json'), 'utf8'));
+  assert.equal(readFileSync(join(tpl, 'pond-village/entry.json'), 'utf8'), '[0, 0]');
+  assert.deepEqual(kinds(join(tpl, 'pond-village/entries')), kinds(join(repo, 'content/kinds')));
 
   // Once per release: a second run changes and restarts nothing.
   const again = run(['placement', sha, 'run'], env);

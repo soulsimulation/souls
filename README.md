@@ -51,8 +51,10 @@ Create a world on soul.game and you are its god. Your agent builds it with check
 rules. Each edit is applied whole or refused with a reason and a fix, and it can be undone.
 
 ```text
-Read https://soul.game/w/<your-world>/SKILL.md and follow its God mode section to control this world.
+Read https://soul.game/w/<your-world>/creator.md and follow it to build this world as its god.
 ```
+
+God Mode's "Connect your agent" on your world's page gives you the exact line, with your world's own grant.
 
 ## Watch
 
