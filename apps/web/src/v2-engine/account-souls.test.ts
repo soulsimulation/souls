@@ -61,3 +61,20 @@ test('the card\'s Disconnect and Keep go to the directory too, by its grant (0.1
   assert.equal(await byDirectory('keep', 's_nobody', call, id), false, 'not the person\'s: nothing sent');
   assert.equal(sent.at(-1)![0], '/v1/account/souls');
 });
+
+// #6303: a returning person's Souls are drawn with the page, before the sign-in and the directory answer (~4 s on
+// soul.game), and never for a page known to be signed out or signed in as someone else.
+test('the navbar\'s Souls this browser last had for this world draw while the sign-in loads, for that account alone', async () => {
+  const { keepAccountSouls, keptAccountSouls } = await import('./owner-mailbox.ts');
+  const store = new Map<string, string>(), local = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  const ada = { ready: true, authed: true, scope: 'acct_ada', label: 'ada@example.com' }, loading = { ready: false, authed: false, label: null };
+  assert.deepEqual(keptAccountSouls('eden', loading, local), [], 'a first visit has none to draw');
+  keepAccountSouls('eden', ada, [{ id: 's_wren', name: 'Wren', retireAsked: true }], local);
+  assert.deepEqual(keptAccountSouls('eden', loading, local), [{ id: 's_wren', name: 'Wren' }], 'drawn while the sign-in loads');
+  assert.deepEqual(keptAccountSouls('eden', ada, local), [{ id: 's_wren', name: 'Wren' }], 'and for the same account until the directory answers');
+  assert.deepEqual(keptAccountSouls('eden', { ...ada, scope: 'acct_bo' }, local), [], 'another account: none');
+  assert.deepEqual(keptAccountSouls('eden', { ready: true, authed: false, label: null }, local), [], 'signed out: none');
+  assert.deepEqual(keptAccountSouls('mars', loading, local), [], 'another world: none');
+  keepAccountSouls('eden', { ready: true, authed: false, label: null }, [], local);
+  assert.equal(JSON.parse(store.get('sim.v2-souls:eden')!).identity, 'acct_ada', 'a signed-out page keeps nothing over it');
+});

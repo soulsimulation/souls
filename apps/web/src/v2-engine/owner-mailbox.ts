@@ -435,6 +435,34 @@ export function accountSoulsOf(body: unknown, world: string, soulIdOf: (grant: s
     ? [{ id: soulIdOf(r.soul), name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().slice(0, 60) : null, ...(r.retire_asked === true ? { retireAsked: true as const } : {}) }] : []);
 }
 
+/** #6303: the navbar's Souls on this world as this browser last had them, so a returning person's Souls are drawn with
+ *  the page instead of after the sign-in and the directory (~4 s on soul.game). Display only, as owned-souls-hold.ts:
+ *  shown while the sign-in loads, or for the same account until the directory answers; a known other account or a
+ *  signed-out page shows none. */
+type KeptSouls = { identity: string; souls: { id: string; name: string | null }[] };
+type Who = { ready: boolean; authed: boolean; scope?: string | null; label: string | null };
+const keptKey = (world: string) => `sim.v2-souls:${world}`;
+const identityOf = (s: Who) => s.scope ?? s.label ?? null;
+function readKept(world: string, store: Pick<Storage, 'getItem'> | undefined): KeptSouls | null {
+  try {
+    const v = JSON.parse(store?.getItem(keptKey(world)) ?? 'null') as KeptSouls | null;
+    if (!v || typeof v.identity !== 'string' || !Array.isArray(v.souls)) return null;
+    return { identity: v.identity, souls: v.souls.filter((x) => x && typeof x.id === 'string' && ID_SHAPE.test(x.id)).slice(0, 100).map((x) => ({ id: x.id, name: typeof x.name === 'string' ? x.name.slice(0, 60) : null })) };
+  } catch { return null; }
+}
+const ID_SHAPE = /^[A-Za-z0-9_-]{1,100}$/;
+export function keptAccountSouls(world: string | null, s: Who, store: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): readonly V2AccountSoul[] {
+  const kept = world ? readKept(world, store) : null;
+  if (!kept) return [];
+  if (!s.ready) return kept.souls;
+  return s.authed && identityOf(s) === kept.identity ? kept.souls : [];
+}
+export function keepAccountSouls(world: string, s: Who, souls: readonly V2AccountSoul[], store: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage) {
+  const identity = identityOf(s);
+  if (!s.authed || !identity) return;
+  try { store?.setItem(keptKey(world), JSON.stringify({ identity, souls: souls.map(({ id, name }) => ({ id, name })) })); } catch { /* memory only */ }
+}
+
 /** A POST to this world's directory signed in as the person (the view-token exchange's sign-in: a provider session as
  *  the bearer, a local `dev:<name>` or `?as=` as the directory's test person); null when no one is signed in. */
 async function accountPost(place: MailboxPlace, path: string, body: Record<string, unknown>): Promise<Response | null> {
@@ -483,7 +511,7 @@ export const v2Retire = () => v2Act('retire');
  *  navbar's "your Souls"); asked again when this page approves one. Empty on an old-engine world or signed out. */
 export function useV2AccountSouls(world: string | null = v2WorldName()): readonly V2AccountSoul[] {
   const s = useSession();
-  const [souls, setSouls] = useState<readonly V2AccountSoul[]>([]);
+  const [souls, setSouls] = useState<readonly V2AccountSoul[]>(() => keptAccountSouls(world, s));
   const [asked, setAsked] = useState(0);
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -493,18 +521,19 @@ export function useV2AccountSouls(world: string | null = v2WorldName()): readonl
   }, []);
   useEffect(() => {
     const place = PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
-    if (!place || !world || (!s.authed && !('testName' in place.session))) { setSouls([]); return; }
+    if (!place || !world || (!s.authed && !('testName' in place.session))) { setSouls(place ? keptAccountSouls(world, s) : []); return; }
     let live = true;
+    setSouls((now) => (now.length ? now : keptAccountSouls(world, s)));
     void (async () => {
       try {
         const [{ soulIdOf }, res] = await Promise.all([import('./bridge.ts'), accountPost(place, '/v1/account/souls', {})]);
         if (!res) return;
         const body = res.ok ? await res.json().catch(() => null) : null;
-        if (live && body) setSouls(accountSoulsOf(body, world, soulIdOf));
+        if (live && body) { const list = accountSoulsOf(body, world, soulIdOf); setSouls(list); keepAccountSouls(world, s, list); }
       } catch { /* the directory is unreachable now: keep the last list */ }
     })();
     return () => { live = false; };
-  }, [s.authed, s.mode, s.label, asked, world]);
+  }, [s.authed, s.ready, s.mode, s.label, s.scope, asked, world]);
   return souls;
 }
 /** Said on the window when this page approved a Soul: the owned list is asked again (useV2OwnedSouls). */

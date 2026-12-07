@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { worldIdOf } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
+import { SERVED_WORLD_FILES as files } from './served-files.mjs';
 
-const files = new Set(['/v1/config', '/eden.mjs', '/eden.mjs.sha256', '/skill.md', '/creator.md', '/instructions.md', '/llms.txt', '/replica.js', '/replica_bg.wasm']);
 const types = { 'eden.mjs': 'text/javascript; charset=utf-8', 'replica.js': 'text/javascript; charset=utf-8', 'replica_bg.wasm': 'application/wasm',
   'skill.md': 'text/markdown; charset=utf-8', 'creator.md': 'text/markdown; charset=utf-8', 'instructions.md': 'text/markdown; charset=utf-8',
   'eden.mjs.sha256': 'text/plain; charset=utf-8' };

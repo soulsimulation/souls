@@ -153,6 +153,11 @@ const MEET_OFF: i64 = 60;
 /// a pond's or a wall's corner still passes it.
 const AIM_OFF: i64 = 200;
 
+/// How far a route's aim keeps from a portal's end where something stands, where the measured line passes that end
+/// (#6183), mm: aimed [`AIM_OFF`] from such an end, one of #6037's walks in Eden turned back and forth beside it and
+/// did not arrive. Aimed at the portal's middle instead (#6172), those 1,000 walks ran 54 m further in all.
+const STAND_OFF: i64 = 1_000;
+
 const NONE: u32 = u32::MAX;
 /// In a search's `via`: reached across a link (its index below this bit), not across a piece.
 const LINK: u32 = 1 << 31;
@@ -496,16 +501,48 @@ fn meets(a: [i64; 2], b: [i64; 2], s: [i64; 2], t: [i64; 2]) -> Option<[i64; 2]>
     })
 }
 
-/// The point `c` on the portal `a`–`b` (mm) moved along it to at least [`AIM_OFF`] from each end; the portal's middle
-/// where it is shorter than twice that.
-fn off_ends(a: [i64; 2], b: [i64; 2], c: [i64; 2]) -> [i64; 2] {
+/// Where a straight walk from `p` past the corner `v` (mm) meets the portal `a`–`b`, moved along it away from `c`
+/// (where the walk crossed it round the corner) far enough to pass the corner [`AIM_OFF`] clear, and kept that far
+/// from the portal's ends (#6183); none where that walk misses the portal.
+fn past_corner(
+    a: [i64; 2],
+    b: [i64; 2],
+    p: [i64; 2],
+    v: [i64; 2],
+    c: [i64; 2],
+) -> Option<[i64; 2]> {
+    let pv = len2(p, v);
+    if pv == 0 {
+        return None;
+    }
+    // Far enough past the corner to reach any portal of the piece (a square is 16 m across).
+    let far = |i: usize| p[i] + (v[i] - p[i]) * (4 * SQUARE / pv + 1);
+    let x = meets(a, b, p, [far(0), far(1)])?;
     let l = len2(a, b);
-    if l <= 2 * AIM_OFF {
+    if l == 0 {
+        return None;
+    }
+    let u = [b[0] - a[0], b[1] - a[1]];
+    let away = (x[0] - c[0]) * u[0] + (x[1] - c[1]) * u[1];
+    let d = AIM_OFF * len2(p, x) / pv * away.signum();
+    Some(off_ends(
+        a,
+        b,
+        [x[0] + u[0] * d / l, x[1] + u[1] * d / l],
+        AIM_OFF,
+    ))
+}
+
+/// The point `c` on the portal `a`–`b` (mm) moved along it to at least `off` from each end; the portal's middle
+/// where it is shorter than twice that.
+fn off_ends(a: [i64; 2], b: [i64; 2], c: [i64; 2], off: i64) -> [i64; 2] {
+    let l = len2(a, b);
+    if l <= 2 * off {
         return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     }
     let u = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
     let along = (i128::from(c[0] - a[0]) * u[0] + i128::from(c[1] - a[1]) * u[1]) / i128::from(l);
-    let s = along.clamp(i128::from(AIM_OFF), i128::from(l - AIM_OFF));
+    let s = along.clamp(i128::from(off), i128::from(l - off));
     [
         a[0] + (u[0] * s / i128::from(l)) as i64,
         a[1] + (u[1] * s / i128::from(l)) as i64,
@@ -2646,9 +2683,10 @@ impl Map {
     /// measures: each crossing where the straight way on from the last one to the goal meets the portal, kept
     /// [`AIM_OFF`] from its ends (#6145: a square's edge is up to 16 m long, and a walker aimed at its middle walked
     /// up to 8 m aside and back), as long as that way is the shorter, as `walked_in` takes the shorter: on a route of
-    /// one or two crossings exactly as `walked_in` weighs it, on a longer one over its first two pieces. Otherwise,
-    /// across a link (the goal lies on another frame), and where the walker's straight stretch past its first edge
-    /// would run into something the measured line goes round, each portal's middle.
+    /// one or two crossings exactly as `walked_in` weighs it, on a longer one over its first two pieces. Where the
+    /// walker's straight stretch from its first aim to its second would leave the piece, the second aim moves along its
+    /// portal to where that stretch stays on the piece (#6183). Otherwise, across a link (the goal lies on another
+    /// frame), and where no such second aim is found, each portal's middle.
     fn aims(
         &self,
         sc: &mut Scratch,
@@ -2675,21 +2713,21 @@ impl Map {
             return middles();
         }
         let mut at = start;
-        let aims: Vec<(u32, [i64; 2])> = (chain.iter().filter(|(p, _)| *p != goal))
+        let mut aims: Vec<(u32, [i64; 2])> = (chain.iter().filter(|(p, _)| *p != goal))
             .map(|&(p, _)| {
                 let por = &self.portals[p as usize];
                 // Where the straight way on misses the portal, the measured line crosses at its nearer end. An end
                 // on a squares' corner is open ground going on into the next square; any other end is where
-                // something stands, which the walker's straight stretch to it would run into: it aims at the middle.
+                // something stands, which a walker aimed close beside may not get round: the aim keeps further off.
                 let corner =
                     |p: [i64; 2]| p[0].rem_euclid(SQUARE) == 0 && p[1].rem_euclid(SQUARE) == 0;
-                at = match meets(por.a, por.b, at, end) {
-                    Some(c) => off_ends(por.a, por.b, c),
-                    None => match crossing(por.a, por.b, at, end) {
-                        c if corner(c) => off_ends(por.a, por.b, c),
-                        _ => por.mid(),
-                    },
+                let c = crossing(por.a, por.b, at, end);
+                let off = if meets(por.a, por.b, at, end).is_some() || corner(c) {
+                    AIM_OFF
+                } else {
+                    STAND_OFF
                 };
+                at = off_ends(por.a, por.b, c, off);
                 (por.pieces[0], at)
             })
             .collect();
@@ -2700,20 +2738,38 @@ impl Map {
         // searched for again at each edge), then straight on to the goal; to the goal itself when it lies within
         // them. Through the middles the search's own cost to the last of them (`length` to the goal).
         // The walker goes on from its first aim straight to the second (or the goal), whatever stands on that piece
-        // (#5650): where the piece's own line there bends, the straight stretch would run into what it bends round,
-        // so the middles are kept.
+        // (#5650): where a straight walk to the second aim leaves the piece (its own line bends), the stretch would run
+        // into what the line bends round, so the second aim moves (#6183): to where a straight walk past the line's
+        // first corner meets its portal, else to its middle. Where neither stays on the piece, the middles are kept.
+        // The goal is not moved: a walker refused on the way to it follows the piece's own line (#5650).
         const AHEAD: usize = 2;
+        let bent = |l: &[[i64; 2]]| l.windows(2).filter(|w| w[0] != w[1]).count() > 1;
         let k = aims.len().min(AHEAD);
         let (mut by_aims, mut at, mut bends) = (0u64, start, false);
         for (j, &(_, via)) in chain.iter().enumerate().take(k + 1) {
-            let to = match aims.get(j) {
+            let mut to = match aims.get(j) {
                 Some(&(_, to)) if j < k => to,
                 _ if j == aims.len() => end,
                 _ => break,
             };
-            let line = self.line_in(sc, via, at, to);
+            let mut line = self.line_in(sc, via, at, to);
+            if j == 1 && j < k && bent(&line) {
+                let por = &self.portals[chain[1].0 as usize];
+                let v = line[1..].iter().copied().find(|&v| v != at).unwrap_or(to);
+                bends = true;
+                for c in [past_corner(por.a, por.b, at, v, to), Some(por.mid())]
+                    .into_iter()
+                    .flatten()
+                {
+                    let l = self.line_in(sc, via, at, c);
+                    if !bent(&l) {
+                        (to, line, bends) = (c, l, false);
+                        aims[1].1 = c;
+                        break;
+                    }
+                }
+            }
             by_aims += line.windows(2).map(|w| len2(w[0], w[1])).sum::<i64>() as u64;
-            bends |= j == 1 && line.windows(2).filter(|w| w[0] != w[1]).count() > 1;
             at = to;
         }
         let by_middles = if k == aims.len() {

@@ -91,9 +91,22 @@ export function brief(errors) {
 /** What a step not run because its world's `load` step failed is marked with. It is not a pass: the world fails. */
 export const SKIPPED_AFTER_LOAD = 'skipped-after-load-failure';
 
+/** 0.156: the GPU runner lost the page's WebGL context, and the world failed on search and follow timeouts that read as
+ *  a code fault. A loss on a connected canvas (a canvas torn down on purpose is not one: client-errors.ts) now fails the
+ *  world with this one line instead, so the release owner can tell a runner fault from a code fault. */
+export const GL_LOST = 'the GPU runner lost the WebGL context';
+export const SKIPPED_AFTER_GL_LOST = 'skipped-after-webgl-context-lost';
+/** Calls `onLost` when any page of the Playwright context `ctx` loses a WebGL context on a connected canvas. */
+export async function watchGlLoss(ctx, onLost) {
+  await ctx.exposeBinding('__controlsGlLost', () => onLost());
+  await ctx.addInitScript(() => addEventListener('webglcontextlost', (e) => { if (e.target?.isConnected) globalThis.__controlsGlLost?.(); }, true));
+}
+
 /** A world's verdict from its steps and the errors seen on its own origin. Steps skipped after a failed load are named
- *  in one line, after the load's own failure. */
-export function verdict(slug, steps) {
+ *  in one line, after the load's own failure. `glLost`: the step during which the page lost its WebGL context; the
+ *  world then fails with that one line, whatever the steps say. */
+export function verdict(slug, steps, { glLost = null } = {}) {
+  if (glLost) return { slug, ok: false, glLost, failures: [`${GL_LOST} (${slug}, during "${glLost}")`], steps };
   const failures = steps.filter((s) => !s.ok && !s.skipped).map((s) => `${s.name}: ${[s.detail, ...brief(s.errors)].filter(Boolean).join(' | ')}`);
   const skipped = steps.filter((s) => s.skipped);
   if (skipped.length) failures.push(`${skipped.length} step(s) ${SKIPPED_AFTER_LOAD}: ${skipped.map((s) => s.name).join(', ')}`);
@@ -189,6 +202,9 @@ async function walkWorld(browser, origin, slug, dir) {
     });
   };
   ctx.on('page', watch);
+  // GL_LOST: any of the world's pages losing its WebGL context on a connected canvas is noted with the step running then
+  let current = 'load', glLost = null;
+  await watchGlLoss(ctx, () => { glLost ??= current; });
   const page = await ctx.newPage();
   const steps = [];
   // The world's own today: the newest tick drawn, run on by the wall since (world time runs at the wall's pace).
@@ -202,12 +218,13 @@ async function walkWorld(browser, origin, slug, dir) {
   // of each waiting out its own timeouts, so one stuck world costs its load step, not 20 minutes.
   let loadFailed = false;
   const step = async (name, fn) => {
-    if (loadFailed) {
-      const s = { name, ok: false, skipped: SKIPPED_AFTER_LOAD, ms: 0, detail: SKIPPED_AFTER_LOAD, errors: [] };
-      steps.push(s); console.log(`[${slug}] skip ${name}: ${SKIPPED_AFTER_LOAD}`);
+    if (loadFailed || glLost) {
+      const why = glLost ? SKIPPED_AFTER_GL_LOST : SKIPPED_AFTER_LOAD;
+      const s = { name, ok: false, skipped: why, ms: 0, detail: why, errors: [] };
+      steps.push(s); console.log(`[${slug}] skip ${name}: ${why}`);
       return s;
     }
-    errs = []; held = []; const t0 = Date.now(); let detail = null, ok = true;
+    current = name; errs = []; held = []; const t0 = Date.now(); let detail = null, ok = true;
     try { detail = (await fn()) ?? null; } catch (e) { ok = false; detail = String(e?.message ?? e).split('\n')[0].slice(0, 240); }
     await sleep(300);
     const h = held; held = [];
@@ -217,6 +234,7 @@ async function walkWorld(browser, origin, slug, dir) {
     const s = { name, ok: ok && errs.length === 0, ms: Date.now() - t0, detail, errors: [...new Set(errs)], shot };
     steps.push(s); const shown = brief(s.errors);
     console.log(`[${slug}] ${s.ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}${shown.length ? ` [${shown.join(' | ')}]` : ''}`);
+    if (glLost === name) console.log(`[${slug}] ${GL_LOST} during "${name}"`);
     return s;
   };
   const fail = (m) => { throw Error(m); };
@@ -392,7 +410,7 @@ async function walkWorld(browser, origin, slug, dir) {
     fail(`no sign-in form; the page is ${u.host}${u.pathname}`);
   });
   await ctx.close().catch(() => {});
-  const v = verdict(slug, steps);
+  const v = verdict(slug, steps, { glLost });
   writeFileSync(join(dir, 'verdict.json'), JSON.stringify({ ...v, origin, at: new Date().toISOString() }, null, 1) + '\n');
   return v;
 }
@@ -423,6 +441,8 @@ export async function main(argv = process.argv.slice(2)) {
   console.log(`\ncontrols: ${ok ? 'PASS' : 'FAIL'}`);
   for (const p of site) if (!p.ok) console.log(`  site: ${p.method} ${p.path} -> ${p.status}, want ${p.want}`);
   for (const w of worlds) for (const f of w.failures) console.log(`  ${w.slug}: ${f}`);
+  // in the release run, the annotation says it in one line: a runner fault, not a code fault
+  if (process.env.GITHUB_ACTIONS) for (const w of worlds) if (w.glLost) console.log(`::error::${w.failures[0]}`);
   console.log(`summary: ${join(out, 'summary.json')}`);
   return ok ? 0 : 1;
 }

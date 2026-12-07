@@ -17,8 +17,8 @@ use replica::rules::json::{Value, parse};
 use replica::time::Micros;
 
 use skills::form_runner::{
-    Amount, Arg, Args, Effect, Limits, Next, Of, Runner, Step, Woke, bind_effects_args, bind_with,
-    check,
+    Amount, Arg, Args, Effect, Limits, Next, Of, Place, Runner, Step, Woke, bind_effects_args,
+    bind_with, check,
 };
 
 const ENTRY: &str = r#"{
@@ -384,6 +384,28 @@ fn content_transfers_by_a_count_argument_bind_as_that_number() {
             .name,
         "effect-malformed"
     );
+}
+
+/// #6321: the dumbbell kit's `assemble_*` forms make the dumbbell in the actor's hand. They made it `here`, which the
+/// runner refuses `effect-not-built` (create here), so the kit could never be used.
+#[test]
+fn the_dumbbell_kit_makes_each_dumbbell_in_the_hand() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let kit =
+        parse(&std::fs::read_to_string(root.join("exercise/dumbbell_kit.json")).expect("read"))
+            .expect("JSON");
+    for load in ["2kg", "6kg", "10kg"] {
+        let made: Vec<(String, Place)> =
+            bind_effects_args(&kit, &format!("assemble_{load}"), &args(&[]))
+                .expect("binds")
+                .into_iter()
+                .filter_map(|e| match e {
+                    Effect::Make { kind, into, .. } => Some((kind.as_str().to_owned(), into)),
+                    _ => None,
+                })
+                .collect();
+        assert_eq!(made, vec![(format!("eden:dumbbell_{load}"), Place::Hand)]);
+    }
 }
 
 #[test]

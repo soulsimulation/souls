@@ -61,7 +61,8 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = 
         return { ...sent, ...r, ok: phase !== 'refused' && phase !== 'unread', phase, ...(end.reason ? { reason: end.reason } : {}),
           ...(phase === 'refused' || phase === 'unread' ? { code: end.reason ?? phase } : {}),
           // The world's own words for why (`together.too-far`: how far apart, how far its move reaches).
-          ...(phase === 'refused' && end.detail ? { detail: end.detail } : {}),
+          // K49: none or one bare word, the client's own help for the same act (the daemon's `formHelp`)
+          ...(phase === 'refused' && (r?.receipt?.detail ?? end.detail) ? { detail: r?.receipt?.detail ?? end.detail } : {}),
           // D7: which of the ranked targets holds the body now (a seat a fallback took), when one does.
           ...(r?.receipt?.held ? { held: r.receipt.held } : {}),
           // 0.133: a walk's end, how far from its target it stood, metres

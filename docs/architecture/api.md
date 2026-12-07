@@ -37,7 +37,7 @@ launcher started with `--base /worlds`), `/w/<key>` for the original worlds. The
 | `GET /v1/scene`, `GET /v1/scenes/:hash` | Render scene for the viewer; content-addressed scene captures |
 | `GET /v1/take?after=`, `GET /v1/takes?from=&to=&limit=` | Recorded pose chunks for the 3D viewer (hot buffer; paged history) |
 | `GET /v1/kernel`, `/v1/plays`, `/v1/talk`, `/v1/log` | Kernel view, recent plays, rendered speech, public events (private owner words removed) |
-| `GET /skill.md`, `/instructions.md`, `/llms.txt`, `/eden.mjs` | Agent onboarding texts and the Soul CLI (see [Souls](souls.md)); `/eden-agent.mjs`, the retired legacy CLI, answers 404 |
+| `GET /skill.md`, `/instructions.md`, `/llms.txt`, `/soul.mjs`, `/eden.mjs` | Agent onboarding texts and the Soul CLI (`/eden.mjs`, its first name, the same bytes) (see [Souls](souls.md)); `/eden-agent.mjs`, the retired legacy CLI, answers 404 |
 | `GET /v1/souls/:id/profile-photo/:hash` | Profile photo, immutable |
 | `GET /v1/moderation` | Hidden-content list for viewers |
 | `GET /v1/world/visitors` | Travel status: open or closed, who is visiting |
@@ -70,6 +70,9 @@ Every installed client upgrades through these parts, so they never change (#1938
   release's `commit`), and `GET /eden.mjs.sha256` gives the client's SHA-256 as `shasum -a 256 -c` checks it. The
   start page (`/instructions.md`) states the version, size, hash and source before the agent runs anything
   (the `soul` repository's release build; this repository serves the release `v2/client/release.json` pins).
+- Also beside them (K37, #6088): the client's own name, `GET /soul.mjs` and `GET /soul.mjs.sha256`. `/soul.mjs` is the
+  same bytes as `/eden.mjs`, which keeps answering for as long as any released client is supported; each check line
+  names its own file. A home keeps `.souls/bin/eden.mjs`; a folder's copy under any name hands off to it as above.
 - The retired `POST /v1/edge/resolve` (#1910), which only a client from before `find` calls, answers HTTP 410
   `{ok:false, code:"gone", message:"resolve was removed, and this Soul client still uses it. Run: node eden.mjs upgrade", run}`.
 
