@@ -1442,7 +1442,7 @@
    ],
    "setup": [
     {"who": "a", "cmd": ["act", "walk:-17,-6", "gait=run", "--wait"]},
-    {"who": "b", "cmd": ["act", "walk:12,12", "gait=run", "--wait"]},
+    {"who": "b", "cmd": ["act", "walk:12,16", "gait=run", "--wait"]},
     {"who": "c", "cmd": ["act", "walk:16,16", "gait=run", "--wait"]},
     {"who": "d", "cmd": ["act", "walk:34,-21", "gait=run", "--wait"]},
     {"who": "e", "cmd": ["act", "walk:36,-22", "gait=run", "--wait"]},
@@ -1473,7 +1473,7 @@
     {"t": 120, "who": "d", "cmd": ["act", "walk:62,22", "gait=jog"], "event": "jog"},
     {"t": 130, "who": "b", "cmd": ["act", "rise"]},
     {"t": 130, "who": "c", "cmd": ["act", "rise"]},
-    {"t": 132, "who": "b", "cmd": ["act", "walk:22.5,-9.5"]},
+    {"t": 132, "who": "b", "cmd": ["act", "walk:21.9,-9.15"]},
     {"t": 132, "who": "c", "cmd": ["act", "walk:25.5,-9.5"]},
     {"t": 132, "who": "f", "cmd": ["act", "walk:24,-3.5"]},
     {"t": 150, "who": "d", "cmd": ["act", "walk:42,9", "gait=jog"]},
