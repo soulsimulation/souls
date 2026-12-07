@@ -1,0 +1,370 @@
+#!/usr/bin/env node
+// An activity from a short file (#6478): `souls-activity/1` in content/activities/<name>.json, expanded into the full
+// `souls-entry/1` entry and its case files. The engine reads only the full entry; this is its one writer.
+//
+//   node tools/entry/activity.mjs <file>                         print the entry
+//   node tools/entry/activity.mjs <file> --out <dir> [--cases <dir>]
+//                                                                write <dir>/<name>.json (first key "from") and its
+//                                                                rule and effect cases (default packages/form-rules/cases)
+//   node tools/entry/activity.mjs --check                        every short file against its entry; exit 1 on a difference
+//
+// For each role the short file writes the link (`most`), the places and their stands, and two forms: `join_<role>`
+// (take a free own slot, or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
+// into the place). A role's `join` and `leave` add needs, steps and effects after the written ones and name their
+// events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
+// entry (state, geometry, extra points, extra forms, looks, text) is carried as written.
+//
+// --check: an entry written by this tool (first key "from") must equal the expansion byte for byte. A hand-written
+// entry of the same kind (the four the short files were made from) must equal it apart from form names and key order:
+// regenerating those is a comparison, never a replacement.
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {basename, dirname, join, relative, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {isMain} from '../lib/is-main.mjs';
+import {canonical, loadDir, parseEntry, validateEntry} from './format.mjs';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+export const ACTIVITY_FORMAT = 'souls-activity/1';
+export const ACTIVITIES_DIR = join(ROOT, 'content/activities');
+export const KINDS_DIR = join(ROOT, 'content/kinds');
+export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
+
+const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'points', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
+/** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
+const CARRIED = ['need', 'least', 'turns', 'open', 'part', 'move', 'on_beat', 'follows'];
+const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
+const EXTRA = ['events', 'needs', 'steps', 'effects'];
+const NAME = /^[a-z][a-z0-9_]*$/;
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isInt = (v) => Number.isInteger(v);
+
+/** Refuse, by path, each key of `obj` not in `keys`. */
+function only(obj, keys, path, err) {
+  for (const k of Object.keys(obj)) if (!keys.includes(k)) err(path ? `${path}.${k}` : k, `unknown key "${k}"`);
+}
+
+/** The short file's own errors, `{path, reason}` each; the expansion is then checked as any entry is. */
+export function shortErrors(s) {
+  const errors = [];
+  const err = (path, reason) => errors.push({path, reason});
+  if (!isObj(s)) return [{path: '', reason: 'a short file is an object'}];
+  only(s, TOP, '', err);
+  if (s.format !== ACTIVITY_FORMAT) err('format', `must be "${ACTIVITY_FORMAT}"`);
+  if (typeof s.kind !== 'string') err('kind', 'must be "namespace:name"');
+  if (!(typeof s.card === 'string' && s.card.length)) err('card', 'one sentence: what the activity is');
+  if (!(typeof s.category === 'string' && NAME.test(s.category))) err('category', 'the card\'s category, one word of lower-case letters and "_"');
+  if (s.synonyms !== undefined && !(Array.isArray(s.synonyms) && s.synonyms.every((w) => typeof w === 'string' && NAME.test(w)))) err('synonyms', 'a list of words of lower-case letters and "_", or left out');
+  if (!isObj(s.geometry)) err('geometry', 'the entry\'s geometry, as written in an entry');
+  if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => r !== 'now')) { err('roles', 'an object of at least one role'); return errors; }
+  const verbs = new Set();
+  for (const [name, r] of Object.entries(s.roles)) {
+    if (name === 'now') continue; // the activity's now line, carried as written
+    const p = `roles.${name}`;
+    if (!NAME.test(name)) err(p, 'a role\'s name is lower-case letters, digits and "_"');
+    if (!isObj(r)) { err(p, 'a role is an object: {"need", "most", "places"}'); continue; }
+    only(r, ROLE, p, err);
+    if (!(isInt(r.most) && r.most > 0)) err(`${p}.most`, 'how many the role takes (its link\'s most), a whole number above zero');
+    const pl = r.places;
+    if (!isObj(pl)) err(`${p}.places`, 'an object: {"in": "this", "slots"} or {"in": "here", "posture": "sit", "within_mm"}');
+    else if (pl.in === 'this') {
+      only(pl, ['in', 'slots'], `${p}.places`, err);
+      if (!(isObj(pl.slots) && Object.keys(pl.slots).length)) err(`${p}.places.slots`, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}');
+      else for (const [slot, d] of Object.entries(pl.slots)) {
+        const sp = `${p}.places.slots.${slot}`;
+        if (!NAME.test(slot)) err(sp, 'a slot\'s name is lower-case letters, digits and "_"');
+        if (!isObj(d)) { err(sp, 'an object: {"at_mm", "stand", "yaw_mdeg"}'); continue; }
+        only(d, ['at_mm', 'stand', 'yaw_mdeg'], sp, err);
+        if (!(Array.isArray(d.at_mm) && d.at_mm.length === 3 && d.at_mm.every(isInt))) err(`${sp}.at_mm`, 'where the slot is, [x, y, z] whole millimetres');
+        if (d.stand !== undefined && !(typeof d.stand === 'string' && NAME.test(d.stand))) err(`${sp}.stand`, 'the stand point\'s name, or left out for "by_<slot>"');
+      }
+    } else if (pl.in === 'here') {
+      only(pl, ['in', 'posture', 'within_mm'], `${p}.places`, err);
+      if (pl.posture !== 'sit') err(`${p}.places.posture`, '"sit": a join is written for a seat near the activity; standing near it is not generated yet');
+    } else err(`${p}.places.in`, '"this" (the activity\'s own slots) or "here" (seats near it)');
+    for (const side of ['join', 'leave']) {
+      const x = r[side];
+      if (x === undefined) continue;
+      if (!isObj(x)) { err(`${p}.${side}`, `an object: {${EXTRA.map((k) => `"${k}"`).join(', ')}}`); continue; }
+      only(x, EXTRA, `${p}.${side}`, err);
+      for (const k of ['needs', 'steps', 'effects']) if (x[k] !== undefined && !Array.isArray(x[k])) err(`${p}.${side}.${k}`, `a list, added after the ${k} the tool writes`);
+      if (x.events !== undefined) {
+        if (!isObj(x.events)) err(`${p}.${side}.events`, 'an object: {"link", "place"}');
+        else {
+          only(x.events, ['link', 'place'], `${p}.${side}.events`, err);
+          for (const [k, v] of Object.entries(x.events)) if (!(typeof v === 'string' && NAME.test(v))) err(`${p}.${side}.events.${k}`, 'an event\'s name, lower-case letters, digits and "_"');
+        }
+      }
+    }
+    if (r.howto !== undefined) {
+      const ks = isObj(r.howto) ? Object.keys(r.howto) : [];
+      if (!(ks.length === 1 && NAME.test(ks[0]) && typeof r.howto[ks[0]] === 'string')) err(`${p}.howto`, 'one how-to: {"<verb>": "<one line>"}');
+      else if (verbs.has(ks[0])) err(`${p}.howto`, `how-to "${ks[0]}" is another role's`);
+      else verbs.add(ks[0]);
+    }
+  }
+  for (const f of Object.keys(isObj(s.forms) ? s.forms : {})) {
+    if (/^(join|leave)_/.test(f) && f.replace(/^(join|leave)_/, '') in s.roles) err(`forms.${f}`, 'a role\'s join and leave are written by the tool; add to them under the role\'s "join" and "leave"');
+  }
+  return errors;
+}
+
+/** The full entry for short file `s` (already free of shortErrors). `from` is the short file's path from the repository
+ *  root; given, it is the entry's first key. */
+export function expand(s, {from} = {}) {
+  const roles = Object.entries(s.roles).filter(([n]) => n !== 'now');
+  const links = {}, points = {}, slots = {}, entryRoles = {}, forms = {}, howtos = {}, howtoText = {};
+  roles.forEach(([name, r], i) => {
+    links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
+    const role = {};
+    for (const k of CARRIED) if (r[k] !== undefined) role[k] = r[k];
+    const seated = r.places.in === 'here';
+    if (seated) role.places = {in: 'here', posture: 'sit', within_mm: r.places.within_mm};
+    else {
+      for (const [slot, d] of Object.entries(r.places.slots)) {
+        const stand = d.stand ?? `by_${slot}`;
+        points[stand] = {role: 'stand', at_mm: d.at_mm, ...(d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg})};
+        slots[slot] = {admits: 'body', most: 1, at_mm: d.at_mm, stand};
+      }
+      role.places = {in: 'this', slots: Object.keys(r.places.slots)};
+    }
+    entryRoles[name] = role;
+    const join = r.join ?? {}, leave = r.leave ?? {};
+    const arg = seated ? 'seat' : 'place';
+    forms[`join_${name}`] = {
+      who: 'anyone',
+      starts: 'act',
+      takes: {[arg]: {type: 'slot', select: seated ? {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1} : {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}},
+      needs: [{need: 'slot_free', slot: {arg}}, ...(join.needs ?? [])],
+      steps: [{step: 'walk_to', point: {arg}}, ...(seated ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
+      effects: [
+        {change: 'link', link: name, from: 'actor', event: join.events?.link ?? `joined_as_${name}`},
+        {change: 'reparent', what: 'actor', into: {arg}, event: join.events?.place ?? (seated ? 'sat_down' : 'took_place')},
+        ...(join.effects ?? []),
+      ],
+    };
+    forms[`leave_${name}`] = {
+      who: {link: name},
+      starts: 'act',
+      needs: [...(leave.needs ?? [])],
+      steps: [...(seated ? [{step: 'rise'}] : []), ...(leave.steps ?? [])],
+      effects: [
+        {change: 'unlink', link: name, from: 'actor', event: leave.events?.link ?? `left_as_${name}`},
+        {change: 'reparent', what: 'actor', into: 'here', event: leave.events?.place ?? (seated ? 'stood_up' : 'left_place')},
+        ...(leave.effects ?? []),
+      ],
+    };
+    if (r.howto) {
+      const [verb, line] = Object.entries(r.howto)[0];
+      howtoText[`howto_${verb}`] = line;
+      howtos[verb] = {text: `howto_${verb}`, steps: [{form: `join_${name}`}, {form: `leave_${name}`}]};
+    }
+  });
+  if (s.roles.now !== undefined) entryRoles.now = s.roles.now;
+  const words = [s.category, ...(s.synonyms ?? [])];
+  const entry = {
+    ...(from !== undefined && {from}),
+    format: 'souls-entry/1',
+    kind: s.kind,
+    owner: s.owner ?? 'thing',
+    ...(s.state !== undefined && {state: s.state}),
+    links,
+    points: {...points, ...s.points},
+    slots,
+    geometry: s.geometry,
+    roles: entryRoles,
+    forms: {...forms, ...s.forms},
+    motion: s.motion ?? {how: 'fixed'},
+    loose: s.loose ?? {ever: true},
+    ...(s.looks !== undefined && {looks: s.looks}),
+    text: {card: s.card, ...Object.fromEntries(words.map((w) => [w, w.replace(/_/g, ' ')])), ...howtoText, ...s.text},
+    card: {text: 'card', category: s.category, synonyms: s.synonyms ?? []},
+    ...(Object.keys(howtos).length && {howtos}),
+  };
+  if (!Object.keys(entry.points).length) delete entry.points;
+  if (!Object.keys(entry.slots).length) delete entry.slots;
+  return entry;
+}
+
+/** The entry's text, as the entries are written (two-space JSON and a newline). */
+export const entryText = (entry) => `${JSON.stringify(entry, null, 2)}\n`;
+
+/** Read and expand one short file. Returns {entry, errors}; errors name the short file's paths, or the entry's. */
+export function expandFile(file, {activities = ACTIVITIES_DIR} = {}) {
+  const {entry: s, errors} = parseEntry(readFileSync(file, 'utf8'));
+  if (!s) return {errors};
+  const own = [...errors, ...shortErrors(s)];
+  if (own.length) return {errors: own};
+  const from = `content/activities/${relative(activities, resolve(file)).split('\\').join('/')}`;
+  const entry = expand(s, {from});
+  return {entry, errors: validateEntry(entry).map((e) => ({path: `entry: ${e.path}`, reason: e.reason}))};
+}
+
+// ---- cases ----------------------------------------------------------------------------------------------------------
+
+/** The rule and effect cases of a generated entry, per role: joined, refused (its place taken, and each `unlinked`
+ *  need unmet), full (the link at its most), and left. Needs of other kinds get no case here; prove names them. */
+export function casesOf(entry) {
+  const ns = entry.kind.split(':')[0], local = entry.kind.split(':')[1];
+  const body = () => ({hands: {left: null, right: null}});
+  const roles = Object.entries(entry.roles).filter(([n]) => n !== 'now');
+  const rules = [], effects = [];
+  const base = (seated) => ({room: {loose: ['b1', 't1', ...(seated ? ['c1'] : [])]}, t1: {kind: entry.kind}, ...(seated && {c1: {kind: 'eden:chair'}}), b1: body()});
+  for (const [name, role] of roles) {
+    const seated = role.places.in === 'here', join = `join_${name}`, leave = `leave_${name}`;
+    const slot = seated ? 'seat' : role.places.slots[0];
+    const holder = seated ? 'c1' : 't1';
+    const args = seated ? {seat: {node: 'c1', slot: 'seat'}} : {place: slot};
+    const rule = (n, form, nodes, expect, act = {this: 't1', form, ...(form === join && {args})}) => rules.push({name: `${local}/${n}`, act, state: {actor: 'b1', nodes}, asker: {sees: ['public']}, expect});
+    const sat = (nodes) => { nodes[holder].slots = {[slot]: ['b1']}; return nodes; };
+    const linked = (nodes, link = name) => { nodes.t1.links = {...nodes.t1.links, [link]: ['b1']}; return nodes; };
+    rule(`${join}_every_need_met`, join, base(seated), {verdict: 'yes'});
+    rule(`${join}_its_place_is_taken`, join, {...base(seated), [holder]: {...base(seated)[holder], slots: {[slot]: ['b2']}}, b2: body()}, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: holder, slot}});
+    for (const [form, needs] of [[join, entry.forms[join].needs], [leave, entry.forms[leave].needs]]) {
+      needs.forEach((n, i) => {
+        if (n.need !== 'unlinked' || n.end !== 'actor') return;
+        const nodes = form === leave ? sat(linked(base(seated))) : base(seated);
+        rule(`${form}_refused_to_a_${n.link}`, form, linked(nodes, n.link), {verdict: 'no', reason: 'already_linked', need: i});
+      });
+    }
+    rule(`${leave}_every_need_met`, leave, sat(linked(base(seated))), {verdict: 'yes'});
+    // The effect cases: joined and left, then refused when the role is full.
+    const state = entry.state ?? {};
+    const expected = (form, receipt, actor) => {
+      const f = entry.forms[form];
+      const changes = [], events = [];
+      for (const e of f.effects) {
+        let c;
+        if (e.change === 'link' || e.change === 'unlink') c = {change: e.change, node: 't1', link: e.link, n: entry.links[e.link].n, end: actor};
+        else if (e.change === 'reparent') c = {change: 'reparent', node: actor, to: e.into === 'here' ? {node: 'room'} : {node: holder, slot}};
+        else if (e.change === 'set' && state[e.field]) c = {change: 'set', node: 't1', field: e.field, n: state[e.field].n, to: e.to};
+        else return {verdict: 'yes'}; // an effect this writer does not spell out: its run is still checked by verdict
+        changes.push(c);
+        if (e.event) events.push({event: `${ns}:${e.event}`, node: 't1', changes: [changes.length - 1]});
+      }
+      return {verdict: 'yes', changes, events, receipt};
+    };
+    effects.push({
+      name: `${local}/${join}_then_${leave}`,
+      state: {actor: 'b1', nodes: base(seated)},
+      do: [
+        {act: {this: 't1', form: join, args}, receipt: `${local}_${name}_1`, expect: expected(join, `${local}_${name}_1`, 'b1')},
+        {act: {this: 't1', form: leave}, receipt: `${local}_${name}_2`, expect: expected(leave, `${local}_${name}_2`, 'b1')},
+      ],
+    });
+    const most = entry.links[name].most;
+    const others = Array.from({length: most}, (_, k) => `m${k + 1}`);
+    const full = base(seated);
+    full.t1.links = {[name]: others};
+    for (const m of others) full[m] = body();
+    effects.push({
+      name: `${local}/${join}_refused_when_full`,
+      state: {actor: 'b1', nodes: full},
+      do: [{act: {this: 't1', form: join, args}, receipt: `${local}_${name}_full`, expect: {verdict: 'no', reason: 'link_full'}}],
+    });
+  }
+  const about = `${entry.kind}, written by tools/entry/activity.mjs from ${entry.from ?? 'its short file'}: per role, joined, refused when its place is taken or the role is full, and left.`;
+  return {rules: {format: 'souls-form-cases/1', about, cases: rules}, effects: {format: 'souls-effect-cases/1', about, cases: effects}};
+}
+
+/** Write a short file's entry under `out` and its cases under `cases`. Refuses to overwrite a hand-written entry. */
+export function write(file, {out, cases = CASES_DIR, activities = ACTIVITIES_DIR}) {
+  const {entry, errors} = expandFile(file, {activities});
+  if (errors.length) return {ok: false, errors};
+  const local = entry.kind.split(':')[1];
+  const at = join(out, `${local}.json`);
+  if (existsSync(at)) {
+    const was = JSON.parse(readFileSync(at, 'utf8'));
+    if (was.from !== entry.from) return {ok: false, errors: [{path: relative(ROOT, at), reason: `an entry not written from ${entry.from} is there; existing entries keep their bytes`}]};
+  }
+  const {rules, effects} = casesOf(entry);
+  const files = {[at]: entryText(entry), [join(cases, `${local}.json`)]: `${JSON.stringify(rules)}\n`, [join(cases, 'effects', `${local}.json`)]: `${JSON.stringify(effects)}\n`};
+  for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(f), {recursive: true}); writeFileSync(f, text); }
+  return {ok: true, kind: entry.kind, files: Object.keys(files).map((f) => relative(ROOT, f) || f)};
+}
+
+// ---- the check ------------------------------------------------------------------------------------------------------
+
+/** `entry` with its forms renamed by `names` (old -> new), in howtos too. */
+function renamed(entry, names) {
+  const e = structuredClone(entry);
+  e.forms = Object.fromEntries(Object.entries(e.forms ?? {}).map(([n, f]) => [names[n] ?? n, f]));
+  for (const h of Object.values(e.howtos ?? {})) for (const st of h.steps ?? []) if (st.form in names) st.form = names[st.form];
+  return e;
+}
+
+/** How a hand-written entry differs from a generated one apart from form names and key order: a list of lines, empty
+ *  when they are the same. `names` (generated form -> hand-written form) is set for each form matched by its body. */
+export function differences(generated, written, names = {}) {
+  const out = [];
+  const gen = {...generated};
+  delete gen.from;
+  const left = new Map(Object.entries(written.forms ?? {}).map(([n, f]) => [canonical(f), n]));
+  for (const [n, f] of Object.entries(gen.forms)) {
+    const k = canonical(f);
+    if (left.has(k)) { names[n] = left.get(k); left.delete(k); }
+  }
+  const a = renamed(gen, names);
+  for (const key of new Set([...Object.keys(a), ...Object.keys(written)])) {
+    if (key === 'forms') {
+      for (const f of new Set([...Object.keys(a.forms), ...Object.keys(written.forms ?? {})])) {
+        if (canonical(a.forms[f]) !== canonical(written.forms?.[f])) out.push(`forms.${f}: ${f in a.forms ? (f in (written.forms ?? {}) ? 'differs' : 'only in the expansion') : 'only in the written entry'}`);
+      }
+    } else if (canonical(a[key]) !== canonical(written[key])) {
+      const sub = isObj(a[key]) && isObj(written[key]) ? [...new Set([...Object.keys(a[key]), ...Object.keys(written[key])])].filter((k) => canonical(a[key][k]) !== canonical(written[key][k])) : [];
+      out.push(`${key}${sub.length ? `: ${sub.join(', ')}` : ''} differs`);
+    }
+  }
+  return out;
+}
+
+/** Every short file against its entry. Returns one row per short file, and one per generated entry whose short file
+ *  is gone: {file, kind, entry, mode: "generated" | "hand-written", names, differences}. */
+export function check({activities = ACTIVITIES_DIR, kinds = KINDS_DIR} = {}) {
+  const library = loadDir(kinds).map((f) => ({f, text: readFileSync(f, 'utf8')})).map(({f, text}) => {
+    try { return {f, text, e: JSON.parse(text)}; } catch { return {f, text, e: null}; }
+  }).filter((x) => isObj(x.e));
+  const rows = [];
+  const shorts = existsSync(activities) ? loadDir(activities) : [];
+  const seen = new Set();
+  for (const file of shorts) {
+    const name = relative(ROOT, file);
+    const {entry, errors} = expandFile(file, {activities});
+    if (errors.length) { rows.push({file: name, differences: errors.map((e) => `${e.path}: ${e.reason}`)}); continue; }
+    const mine = library.find((x) => x.e.from === entry.from) ?? library.find((x) => x.e.kind === entry.kind);
+    if (!mine) { rows.push({file: name, kind: entry.kind, differences: [`no entry of ${entry.kind} under ${relative(ROOT, kinds)}; write it with --out`]}); continue; }
+    seen.add(mine.f);
+    if (mine.e.from !== undefined) {
+      const diff = mine.text === entryText(entry) ? [] : [`${relative(ROOT, mine.f)} is not the expansion of ${name}; write it again with --out`];
+      rows.push({file: name, kind: entry.kind, entry: relative(ROOT, mine.f), mode: 'generated', differences: diff});
+    } else {
+      const names = {};
+      rows.push({file: name, kind: entry.kind, entry: relative(ROOT, mine.f), mode: 'hand-written', names, differences: differences(entry, mine.e, names)});
+    }
+  }
+  for (const x of library) if (x.e.from !== undefined && !seen.has(x.f)) rows.push({file: x.e.from, kind: x.e.kind, entry: relative(ROOT, x.f), differences: [`its short file ${x.e.from} is gone or names another kind`]});
+  return rows;
+}
+
+if (isMain(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const flag = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
+  if (args.includes('--check')) {
+    const rows = check();
+    for (const r of rows) console.log(JSON.stringify(r));
+    process.exitCode = rows.some((r) => r.differences.length) ? 1 : 0;
+  } else {
+    const file = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
+    if (!file) {
+      console.log(JSON.stringify({error: 'usage: node tools/entry/activity.mjs <file> [--out <dir>] [--cases <dir>] | --check'}));
+      process.exitCode = 2;
+    } else if (flag('out')) {
+      const r = write(file, {out: resolve(flag('out')), cases: flag('cases') ? resolve(flag('cases')) : CASES_DIR});
+      console.log(JSON.stringify(r));
+      process.exitCode = r.ok ? 0 : 1;
+    } else {
+      const {entry, errors} = expandFile(file);
+      if (errors.length) { console.log(JSON.stringify({file: basename(file), errors})); process.exitCode = 1; } else process.stdout.write(entryText(entry));
+    }
+  }
+}

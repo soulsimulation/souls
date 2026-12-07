@@ -83,9 +83,9 @@ export const JOBS = [
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul; soul-runtime's native client test uses the server's comms fixture.
   { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules|apps\/server)\// },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
-  // a case, the form rules or the entry tools change (`pathsOnly`: full scope on a pull request, merge group or push never
-  // adds it), and in the daily full run on main.
-  { name: 'kinds', kind: 'kinds', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/kinds|packages\/form-rules|tools\/entry)\// },
+  // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
+  // full scope on a pull request, merge group or push never adds it), and in the daily full run on main.
+  { name: 'kinds', kind: 'kinds', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/kinds|content\/activities|packages\/form-rules|tools\/entry)\// },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself) and the daily full run add it. The slow ones run in playtest-nightly below.
   { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|\.github\/scripts\/playtest-tests\.mjs$)/ },
@@ -141,7 +141,7 @@ const strip = ({ steps, paths, pathsOnly, ...job }) => job;
  * prefixes, plus Markdown at the root other than the agent rules. Nothing in apps/server, the packages the walk audits or
  * the e2e reads them; the readers outside them are the entry and form-rules tests and card-search.test.mjs, which the
  * soul-tools job runs (ci.yml), and apps/web, which imports packages/form-rules/src (LOW_RISK_WEB). */
-export const LOW_RISK = /^(?:tools\/entry|content\/(?:kinds|asks|moves)|packages\/form-rules|docs|changes)\//;
+export const LOW_RISK = /^(?:tools\/entry|content\/(?:kinds|asks|moves|activities)|packages\/form-rules|docs|changes)\//;
 const LOW_RISK_ROOT = file => /^[^/]+\.md$/.test(file) && !['AGENTS.md', 'CLAUDE.md'].includes(file);
 export const lowRisk = files => Array.isArray(files) && files.length > 0 && files.every(f => LOW_RISK.test(f) || LOW_RISK_ROOT(f));
 /** apps/web/src/gen-mesh/vocab-look.ts imports packages/form-rules/src/looks.ts: a change there keeps the web
