@@ -28,7 +28,7 @@
   "geometry": { "bounds_mm": [6000, 200, 6000] },
   "roles": {
     "dj": { "need": "required", "places": { "in": "this", "slots": ["at_the_deck"] } },
-    "dancer": { "need": "optional", "places": { "in": "this", "slots": ["on_the_floor"] } }
+    "dancer": { "need": "optional", "part": {"act": "dance", "while": {"field": "playing", "is": true}, "on_beat": true}, "places": { "in": "this", "slots": ["on_the_floor"] } }
   },
   "forms": {
     "play_the_deck": {

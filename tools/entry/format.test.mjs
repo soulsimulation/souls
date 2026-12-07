@@ -193,3 +193,27 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
     refused(bad, 'roles.now.floor', 'a role or a link');
   }
 });
+
+test('#6592: a role may say `open` and `part`; a wrong shape of either is refused by name', () => {
+  const floor = load('content/kinds/together/dance_floor.json'), chess = load('content/kinds/games/chess_table.json');
+  assert.deepEqual(floor.roles.dancer.part, {act: 'dance', while: {field: 'playing', is: true}, on_beat: true});
+  assert.equal(chess.roles.white.open, true);
+  for (const e of [floor, chess]) assert.deepEqual(F.validateEntry(e), [], e.kind);
+  const closed = copy(chess); closed.roles.black.open = false;
+  assert.deepEqual(F.validateEntry(closed), []);
+  const bare = copy(floor); bare.roles.dancer.part = {act: 'clap'};
+  assert.deepEqual(F.validateEntry(bare), [], 'while and on_beat are optional');
+
+  const yes = copy(chess); yes.roles.white.open = 'yes';
+  refused(yes, 'roles.white.open', 'true or false');
+  const extra = copy(floor); extra.roles.dancer.part.target = 'at_the_deck';
+  refused(extra, 'roles.dancer.part.target', 'unknown key');
+  const lacks = copy(floor); lacks.roles.dancer.part.while.field = 'volume';
+  refused(lacks, 'roles.dancer.part.while.field', 'a state field of this kind');
+  const notValue = copy(floor); notValue.roles.dancer.part.while.is = 'loud';
+  refused(notValue, 'roles.dancer.part.while.is', 'a value of field "playing"');
+  const offBeat = copy(floor); offBeat.roles.dancer.part.on_beat = false;
+  refused(offBeat, 'roles.dancer.part.on_beat', 'true, or left out');
+  const unknown = copy(chess); unknown.roles.white.opens = true;
+  refused(unknown, 'roles.white.opens', 'unknown key');
+});

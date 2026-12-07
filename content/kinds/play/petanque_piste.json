@@ -60,7 +60,7 @@
       "effects": [{ "change": "set", "field": "jack_out", "to": false, "event": "boules_gathered" }]
     }
   },
-  "roles": { "player": { "need": "required", "places": { "in": "this", "slots": ["circle"] } } },
+  "roles": { "player": { "need": "required", "open": true, "places": { "in": "this", "slots": ["circle"] } } },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {

@@ -60,7 +60,7 @@
       "effects": [{ "change": "set", "field": "racked", "to": false, "event": "shot_taken" }]
     }
   },
-  "roles": { "player": { "need": "required", "places": { "in": "this", "slots": ["break_end", "side"] } } },
+  "roles": { "player": { "need": "required", "open": true, "places": { "in": "this", "slots": ["break_end", "side"] } } },
   "motion": { "how": "two_souls" },
   "loose": { "ever": true },
   "looks": {

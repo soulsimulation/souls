@@ -733,6 +733,14 @@ not prove visible contact.
 - A **role** is one of the kind's link types; membership is that link to the body, and the link's `most` is how many
   the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
   may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below.
+- **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
+  an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
+- **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat"}`. `act` is a form of
+  the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
+  one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
+  state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
+  starts the act on the world's beat. Neither key is read by the engine yet: the Soul client reads both (#6477), and
+  the world keeping a part running is #6482.
 - **places** say where a member of the role may be, in a fixed order. `in: "this"`: the activity's own `slots`, in
   the order listed, so a body becomes the activity's child. `in: "here"`: the slots of things in the same place as
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the

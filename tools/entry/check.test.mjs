@@ -116,3 +116,19 @@ test('0.134 B2: a body\'s family may hold up to 48 forms (it cannot be split); a
   assert.equal(bounded({...humanoid, forms: forms(49)}).length, 1, 'a family over 48 is refused');
   assert.equal(bounded({...humanoid, owner: 'thing', forms: forms(33)}).length, 1, 'a thing over 32 is refused');
 });
+
+test('#6592: a role\'s part is a form of the body\'s kind that takes no thing or place; any other act is refused by name', () => {
+  const body = `${root}content/kinds/body/humanoid.json`, floor = JSON.parse(readFileSync(`${root}content/kinds/together/dance_floor.json`, 'utf8'));
+  const withAct = act => { const e = structuredClone(floor); e.roles.dancer.part.act = act; const f = join(dir, `part-${act}.json`); writeFileSync(f, JSON.stringify(e)); return f; };
+  const findings = act => C.checkFiles([withAct(act)], [withAct(act), body]).flatMap(r => r.findings);
+  assert.deepEqual(findings('dance'), []);
+  assert.deepEqual(findings('cheer'), [], 'a form that takes nothing');
+  const [none] = findings('moonwalk');
+  assert.deepEqual([none.rule, none.path, none.field], ['refs', 'roles.dancer.part.act', 'dancer']);
+  assert.match(none.reason, /"moonwalk" is not a form of eden:humanoid/);
+  const [thing] = findings('wave_at');
+  assert.match(thing.reason, /"wave_at" of eden:humanoid takes toward \(thing\): a part takes no thing or place/);
+  assert.equal(findings('go_to')[0].path, 'roles.dancer.part.act', 'a place is refused too');
+  const r = run(`${root}content/kinds/together/dance_floor.json`, `${root}content/kinds/games/chess_table.json`);
+  assert.equal(r.status, 0, r.stdout);
+});

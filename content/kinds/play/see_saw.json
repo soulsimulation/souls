@@ -63,7 +63,7 @@
       "effects": [{ "change": "set", "field": "low_end", "to": "end_1", "event": "end_1_went_down" }]
     }
   },
-  "roles": { "rider": { "need": "required", "places": { "in": "this", "slots": ["end_1", "end_2"] } } },
+  "roles": { "rider": { "need": "required", "open": true, "places": { "in": "this", "slots": ["end_1", "end_2"] } } },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
