@@ -138,6 +138,13 @@ fn a2_the_audience_stands_in_rows_facing_the_stage() {
         ],
         [0, 0]
     );
+    // The places and facings, for a plot of them (#6479's proof frame): x, z mm and yaw mdeg, in fill order.
+    let plot: Vec<[i64; 3]> = at
+        .iter()
+        .zip(&audience.facings)
+        .map(|(p, y)| [p.x / 1000, p.z / 1000, *y])
+        .collect();
+    eprintln!("audience_floor places: {plot:?}");
     let row = |p: &Vec3| (p.z + 1_500_000 + 500_000).div_euclid(1_000_000);
     // Two: the front row, side by side, 800 mm apart, either side of its middle.
     assert_eq!((row(&at[0]), row(&at[1])), (0, 0));
