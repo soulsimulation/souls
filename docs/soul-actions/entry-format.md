@@ -678,7 +678,10 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   nothing moved ([#4086](https://github.com/soulsimulation/souls/issues/4086)).
 - **A timer is named by the form it starts.** Starting a timer replaces the thing's pending timer for the same form
   (Engine v2 T6 rule 15: the engine clears it, a clear being "fired or cancelled"; T5: it is due at a world time in
-  microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. The
+  microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. A
+  timer effect with `"keep_pending": true` instead keeps a pending timer of its form and sets none; with none pending
+  it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
+  ([#6372](https://github.com/soulsimulation/souls/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
@@ -736,6 +739,14 @@ not prove visible contact.
 - A **role** is one of the kind's link types; membership is that link to the body, and the link's `most` is how many
   the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
   may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below.
+- **least** (a whole number, zero or more, #6373) is how many members the role needs before the activity starts. Left
+  out, it is 0 for an `optional` role and 1 otherwise.
+- **turns** (`false`, or left out, #6373) says that the role's members are never turned to face the others, as when
+  their hands are on a load. Left out, they are turned as the activity starts and as others join.
+- **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the world's
+  served activities name that role as the offerer's; any other kind is proposed. An offer may be made in another role
+  of an offered kind. An accept, or a join that names no role, takes the role with a free place and the fewest
+  members, then the first in the entry's order.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
 - **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat"}`. `act` is a form of

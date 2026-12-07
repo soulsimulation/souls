@@ -367,7 +367,20 @@ fn carry_of(plain: &str, lasts: u64) -> ActivityKind {
 
 /// A crew's carry (rung 3, 0.135 C5): a front, a back and a side, up to six members, as `mars:carry` is served.
 fn crew_kind() -> ActivityKind {
-    carry_roles(CREW, 60_000_000, Some(6), &[FRONT, BACK, SIDE])
+    let mut k = carry_roles(CREW, 60_000_000, Some(6), &[FRONT, BACK, SIDE]);
+    // #6373: as the entry says it, its side takes four places, none is needed to start, and nobody is turned.
+    let side = k.roles.last_mut().expect("the side");
+    side.link = Some(replica::activity::RoleLink {
+        ty: name(SIDE),
+        soul: false,
+        on: "test:nothing".into(),
+        most: Some(4),
+    });
+    side.least = 0;
+    for r in &mut k.roles {
+        r.turns = false;
+    }
+    k
 }
 
 /// [`carry_of`] taking up to `most` members (two when none), with the roles `roles`.

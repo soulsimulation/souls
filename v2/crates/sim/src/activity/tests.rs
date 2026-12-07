@@ -102,6 +102,28 @@ fn pair() -> ActivityKind {
     .expect("the pair")
 }
 
+/// The pair as a crew's carry (0.135 C5) says it as data (#6373): a third role, `test:side`, of `most - 2` places (its
+/// link's `most`, on a kind of thing none of these activities is under, so nothing is bound and no link is written),
+/// needing none to start, and no member turned to face the others.
+fn crew(most: usize) -> ActivityKind {
+    let mut k = pair();
+    let mut side = k.roles[1].clone();
+    side.name = n("test:side");
+    side.link = Some(replica::activity::RoleLink {
+        ty: n("test:side"),
+        soul: false,
+        on: "test:book".into(),
+        most: Some(most as u64 - 2),
+    });
+    side.least = 0;
+    k.roles.push(side);
+    for r in &mut k.roles {
+        r.turns = false;
+    }
+    k.most = most;
+    k
+}
+
 /// The conversation: an opener and a member, each claiming one voice, as the engine's.
 fn talk() -> ActivityKind {
     let role = |r: &str| {

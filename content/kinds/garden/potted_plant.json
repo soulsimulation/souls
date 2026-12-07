@@ -145,18 +145,21 @@
           "change": "timer",
           "form": "sprout",
           "after_us": 86400000000,
+          "keep_pending": true,
           "event": "sprout_due"
         },
         {
           "change": "timer",
           "form": "leaf",
           "after_us": 86400000000,
+          "keep_pending": true,
           "event": "leaf_due"
         },
         {
           "change": "timer",
           "form": "flower",
           "after_us": 86400000000,
+          "keep_pending": true,
           "event": "flower_due"
         }
       ]

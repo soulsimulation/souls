@@ -81,6 +81,10 @@ const ENTRY: &str = r#"{
     "end": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
       "effects": [{ "change": "unlink", "link": "user", "from": "actor", "event": "ended" },
         { "change": "set", "field": "mood", "to": "calm", "event": "calmed" }] },
+    "remind": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
+      "effects": [{ "change": "timer", "form": "calm_down", "after_us": 60000000, "keep_pending": true, "event": "reminded" }] },
+    "remind_now": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
+      "effects": [{ "change": "timer", "form": "calm_down", "after_us": 60000000, "event": "reminded" }] },
     "free_all": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
       "effects": [{ "change": "unlink", "link": "user", "from": "all", "event": "freed" }] },
     "calm_down": { "who": "world", "steps": [{ "step": "wait", "us": 50000 }],
@@ -1184,6 +1188,80 @@ fn c24_every_effect_content_uses_applies_and_a_replay_gives_the_same_tree() {
         b.log.len() - b.parts[0]
     );
     assert_eq!(fresh.tree.to_state(), b.tree.to_state());
+}
+
+/// #6372 A4: a timer effect with `keep_pending` sets one when none is pending, then leaves the pending timer's due time
+/// as it is (its effect entry still written, with no timer record); without the key the pending timer is replaced.
+#[test]
+fn a_kept_timer_leaves_a_pending_one_and_sets_one_when_none_is_pending() {
+    let mut b = Bench::new(1, 1, &[0]);
+    let a = id(100);
+    let timers = |b: &Bench| -> Vec<Micros> {
+        b.tree
+            .timers()
+            .values()
+            .filter(|t| t.node == a)
+            .map(|t| t.due)
+            .collect()
+    };
+    // The thing's effect entries since entry `from` (each carries the forms' `souls:effect` key event, numbered by
+    // effect), and the timer records among them.
+    let since = |b: &Bench, from: usize| -> (usize, usize) {
+        let mine: Vec<&Effect> = b.log[from..]
+            .iter()
+            .filter(|e| {
+                e.envelope.node == a
+                    && e.events
+                        .iter()
+                        .flatten()
+                        .any(|ev| ev.name.as_str() == "souls:effect")
+            })
+            .collect();
+        let records = mine
+            .iter()
+            .map(|e| match &e.body {
+                Body::Timers(t) => t.len(),
+                _ => 0,
+            })
+            .sum();
+        (mine.len(), records)
+    };
+
+    // None pending: a kept timer sets one.
+    let from = b.log.len();
+    assert_eq!(run_at(&mut b, "remind", &[], 1), Ok("done".into()));
+    let first = timers(&b);
+    println!(
+        "remind with none pending: due {first:?}, {:?}",
+        since(&b, from)
+    );
+    assert_eq!(first.len(), 1, "one set");
+    assert_eq!(since(&b, from), (1, 1));
+
+    // One pending: kept, its due time unchanged, nothing written but the event.
+    for _ in 0..20 {
+        b.tick();
+        b.flush();
+    }
+    let from = b.log.len();
+    assert_eq!(run_at(&mut b, "remind", &[], 2), Ok("done".into()));
+    println!("remind again: due {:?}, {:?}", timers(&b), since(&b, from));
+    assert_eq!(timers(&b), first, "the pending timer is kept");
+    assert_eq!(
+        since(&b, from),
+        (1, 0),
+        "its entry still written, with no timer"
+    );
+
+    // Without the key the pending timer is replaced: cleared, and one set later.
+    let from = b.log.len();
+    assert_eq!(run_at(&mut b, "remind_now", &[], 3), Ok("done".into()));
+    let replaced = timers(&b);
+    println!("remind_now: due {replaced:?}, {:?}", since(&b, from));
+    assert_eq!(replaced.len(), 1);
+    assert!(replaced[0] > first[0], "replaced by a later one");
+    assert_eq!(since(&b, from), (1, 2), "a clear and a set");
+    replayed(&b, &[0]);
 }
 
 /// Form `form` of the bench's entry, done by body 2 at thing 100 as intent `n` with value arguments `vals`, run to its

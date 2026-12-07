@@ -125,7 +125,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    **A walk to a clear point (#5592).** A point that is clear ground, that no body holds and that is not kept for
    another body's room, is granted itself when the walk reaches it, however long the walk is, and whether or not it
    goes through doorways. Of bodies sent to it in one tick, the lowest id gets it; the others, and a walk to any
-   other point, are given the place that costs least by walk and gap. A body that holds another place for that point
+   other point, are given the place that costs least by walk and gap. **What that cost is, in plain words (#5609):**
+   the walk to the place, as the engine measures it, plus 3 times the place's straight distance to the point. So a
+   Soul sent to a point no body can stand on (inside a bench's clearance, in water) ends on clear ground beside it:
+   the nearest such ground, unless reaching it means walking round an obstacle (a pond, a bench, a wall) for 3 m or
+   more for each metre nearer; then it stops on its own side. A place is never chosen through a wall. Crowds are
+   served in id order, each body taking the least-cost free place. There is no second step that sends a body farther
+   round for a smaller gain. A body that holds another place for that point
    keeps it while the same order is sent again (the world's own resends of a walk); a new order to the point is
    checked once the same way, and the body is given the point if it passes, else keeps its place. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every

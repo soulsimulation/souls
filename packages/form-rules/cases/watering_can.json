@@ -1,0 +1,76 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:watering_can: a Soul takes the can into a free hand, to water a planter or a potted plant with it. Refused with both hands full, naming put as the fix.",
+ "cases": [
+  {
+   "name": "watering_can_take_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "take"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:watering_can"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "watering_can_take_both_hands_full",
+   "act": {
+    "this": "c1",
+    "form": "take"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:watering_can"
+     },
+     "h1": {
+      "kind": "eden:basket"
+     },
+     "h2": {
+      "kind": "eden:basket"
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": "h2"
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 0,
+    "detail": {},
+    "fix": {
+     "step": "put"
+    }
+   }
+  }
+ ]
+}

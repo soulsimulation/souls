@@ -658,6 +658,14 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 }),
                 _ => None,
             };
+            // #6373: how many it needs to start (`least`; else none when `optional`, one otherwise) and whether its
+            // members are turned to face the others (`turns: false` when hands hold a load).
+            let least = match v.get("least") {
+                Some(Json::Int(n)) => usize::try_from(*n).map_err(|_| "a role's least")?,
+                Some(_) => return Err("a role's least is a whole number".into()),
+                None => usize::from(v.get("need").and_then(Json::str) != Some("optional")),
+            };
+            let turns = v.get("turns") != Some(&Json::Bool(false));
             out.push(Role {
                 name: Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?,
                 place: Name::new(&place).ok_or("a role's place")?,
@@ -666,6 +674,8 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 stands,
                 within,
                 link,
+                least,
+                turns,
             });
         }
         // 0.135 G3: the stands its roles resolve to (from the entry's slots and points) are part of what is pinned; a
@@ -833,18 +843,9 @@ fn served_activities(entries: &[(String, Json)], kinds: &[ActivityKind], moves: 
             .filter_map(|mv| moves.iter().find(|m| m.name == *mv))
             .map(|m| m.reach)
             .min();
-        // Offered (`activity:offer`) only as the engine takes an offer: a pair's kind, or a crew's three roles, the
-        // third taken by several (`sim::activity::offer`); any other is proposed at its thing, and has no offerer.
-        let crew = roles.len() == 3 && a.most > 3;
-        let offerer = (roles.len() == 2 || crew)
-            .then(|| {
-                roles
-                    .iter()
-                    .take(2)
-                    .find(|(_, m)| *m == 1)
-                    .map(|(n, _)| n.clone())
-            })
-            .flatten();
+        // Offered (`activity:offer`) only as the engine takes an offer (#6373): its first role takes one place, and
+        // the offerer takes it; any other is proposed at its thing, and has no offerer.
+        let offerer = a.offerer().map(|r| r.name.as_str().to_owned());
         let asks: i128 = roles
             .iter()
             .filter(|(n, _)| Some(n) != offerer.as_ref())
@@ -5420,6 +5421,84 @@ mod tests {
             Some("eden:harvest_together"),
             "a harvest is played at its basket"
         );
+    }
+
+    /// #6373: what a role needs, whether it turns and who may offer are read from the entry, never from its shape. The
+    /// carry offers in its front, needs none at its side and turns nobody; the hall panel (three roles, 125 members, as
+    /// the carry's shape was) is not offered, its first role taking four places; frisbee's three one each take is.
+    #[test]
+    fn roles_least_turns_and_offerer_come_from_the_entry() {
+        let read = |t: &str| json::parse(t).unwrap();
+        let entries = [
+            (
+                "mars:carry".to_owned(),
+                read(include_str!(
+                    "../../../../content/kinds/construction/carry.json"
+                )),
+            ),
+            (
+                "eden:hall_panel".to_owned(),
+                read(include_str!("../../../../content/kinds/hall/panel.json")),
+            ),
+            (
+                "eden:frisbee".to_owned(),
+                read(include_str!("../../../../content/kinds/play/frisbee.json")),
+            ),
+        ];
+        let kinds = activity_kinds(&entries).unwrap();
+        let of = |k: &str| {
+            kinds
+                .iter()
+                .find(|a| a.name.as_str().starts_with(&format!("{k}_activity@")))
+                .unwrap()
+        };
+        let facts = |k: &ActivityKind| -> Vec<(String, usize, usize, bool)> {
+            k.roles
+                .iter()
+                .map(|r| (r.name.as_str().to_owned(), k.places(r), r.least, r.turns))
+                .collect()
+        };
+        let row = |n: &str, p, l, t| (n.to_owned(), p, l, t);
+        let carry = of("mars:carry");
+        assert_eq!(
+            facts(carry),
+            [
+                row("mars:front", 1, 1, false),
+                row("mars:back", 1, 1, false),
+                row("mars:side", 4, 0, false)
+            ]
+        );
+        let offerer = |k: &ActivityKind| k.offerer().map(|r| r.name.as_str().to_owned());
+        assert_eq!(offerer(carry).as_deref(), Some("mars:front"));
+        let panel = of("eden:hall_panel");
+        assert_eq!(
+            facts(panel),
+            [
+                row("eden:speaker", 4, 1, true),
+                row("eden:listener", 120, 0, true),
+                row("eden:moderator", 1, 1, true)
+            ]
+        );
+        assert_eq!((panel.most, offerer(panel)), (125, None));
+        let frisbee = of("eden:frisbee");
+        assert_eq!(offerer(frisbee).as_deref(), Some("eden:end_a"));
+        assert_eq!(
+            frisbee.roles.iter().map(|r| r.least).collect::<Vec<_>>(),
+            [1, 1, 0]
+        );
+        // The served facts say the same: the panel has no offerer.
+        let served = served_activities(&entries, &kinds, &worldd::moves::library().unwrap());
+        let list = served.get("activities").and_then(Json::arr).unwrap();
+        let said = |k: &str| {
+            list.iter()
+                .find(|a| a.get("kind").and_then(Json::str) == Some(k))
+                .and_then(|a| a.get("offerer"))
+                .and_then(Json::str)
+                .map(str::to_owned)
+        };
+        assert_eq!(said("mars:carry").as_deref(), Some("mars:front"));
+        assert_eq!(said("eden:hall_panel"), None);
+        assert_eq!(said("eden:frisbee").as_deref(), Some("eden:end_a"));
     }
 
     #[test]
