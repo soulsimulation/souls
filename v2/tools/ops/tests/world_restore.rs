@@ -444,8 +444,9 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let before = (files(&bucket_dir), files(&backup_dir));
     let b = d.join("b");
     let said = restore(&ops, &instance, &b, &support, &spec, &backup);
-    // Kept from where the archive's closed objects reach (none closed here: a world day has not ended), never after
-    // the checkpoint; cut there, as the compactor leaves a log, when that is past record 0.
+    // Kept from where the archive's closed objects reach, never after the checkpoint; cut there, as the compactor
+    // leaves a log. The seed's part closes the first object (the served world's first part falls in a later world day),
+    // so that is past part 0 and the restarts below take on a log cut past it (#6761).
     let kept: u64 = said
         .lines()
         .find_map(|l| l.strip_prefix("log: kept from record "))
@@ -458,6 +459,7 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         .and_then(|l| l.split(';').next()?.parse().ok())
         .unwrap_or_else(|| panic!("{said}"));
     println!("kept from record {kept}, part {note}");
+    assert!(kept > 0 && note > 0, "a log cut past part 0: {said}");
     assert!(kept <= checkpoint, "{said}");
     assert!(
         said.contains(&format!(
