@@ -151,7 +151,10 @@
   "text": {
     "card": "A white bathtub with chrome taps: run a bath, lie in it, and let the water out.",
     "bath": "bath",
-    "tub": "tub"
+    "tub": "tub",
+    "taps": "taps",
+    "tap": "tap",
+    "faucet": "faucet"
   },
   "card": {
     "text": "card",
@@ -159,6 +162,9 @@
     "synonyms": [
       "bath",
       "tub"
+    ],
+    "parts": [
+      { "name": "taps", "aka": ["tap", "faucet"], "at": "taps" }
     ]
   }
 }

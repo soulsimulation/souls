@@ -82,7 +82,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 19 | `loose` | How long it lasts once nobody holds or owns it: `{"ever": true}` or `{"us": <microseconds>}` (below) |
 | 20 | `looks` | How it looks: `model` (a look id), `table`, the looks table, and `shape`: the parts of the thing, whole millimetres and millidegrees (below) |
 | 21 | `text` | The words, by key |
-| 22 | `card` | `text` (one line of purpose; `check` refuses one over 80 characters), optional `category` (one word) and `synonyms` (a list of words), each a key of the text table, never the words |
+| 22 | `card` | `text` (one line of purpose; `check` refuses one over 80 characters), optional `category` (one word), `synonyms` (a list of words) and `parts` (at most 12 named parts, `{name, aka, at}`: `name` and each of `aka` one to three words, `at` a point or slot of the entry; words for that part, never a node, #6449), each word a key of the text table, never the words |
 | 23 | `howtos` | A short chain of this kind's forms, with its words by key |
 | 24 | `building` | A building kind's rooms, as a template's building of it has them at its def's defaults (written by `v2/tools/import-eden/export/buildings.ts`, never by hand): its walls (`solids`), `slots`, `floors`, `rooms` (each name a key of the text table), `openings` (doorways and windows), `stairs` and `doors`, in its frame, mm and millidegrees. A place of the kind gets them in the same edit (`worldd`'s `with_buildings`, #5006) |
 

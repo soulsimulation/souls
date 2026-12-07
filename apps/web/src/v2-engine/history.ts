@@ -10,6 +10,7 @@ import type { CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
+import { once } from './history-keep.ts';
 
 /** The world's history export, from the page's config: the route's `v2History`, else beside the stream's `views/`. */
 export function historyBase(stream: string, config: unknown): string | null {
@@ -48,12 +49,25 @@ export class V2History {
   private headerAsked = false;
   private post(m: { seq: number; at: number; now: number; ahead?: true; floor?: number }): void {
     if (!this.worker) {
-      this.worker = this.make();
-      this.worker.onmessage = (e: MessageEvent<HistoryMsg>) => {
+      const w = (this.worker = this.make());
+      w.onmessage = (e: MessageEvent<HistoryMsg>) => {
         const m = e.data, seq = m.t === 'seeked' ? m.s.seq : m.seq, done = this.waiting.get(seq);
         this.waiting.delete(seq);
         done?.(m.t === 'seeked' ? m.s : new Error(m.message));
       };
+      // #6357: a worker whose script failed to load, or that threw while starting, answers nothing: every waiting seek
+      // is rejected (the page says the moment could not be loaded) and the next one starts a fresh worker
+      const failed = (e: Event) => {
+        e.preventDefault?.();
+        if (this.worker !== w) return;
+        this.worker = null;
+        w.terminate();
+        const waiting = [...this.waiting.values()];
+        this.waiting.clear();
+        for (const done of waiting) done(new Error('history: the reader stopped'));
+      };
+      w.onerror = failed;
+      w.onmessageerror = failed;
     }
     this.worker.postMessage({ base: new URL(this.base, location.href).href, ...m, floor: m.floor ?? this.floor });
   }
@@ -140,15 +154,17 @@ export class V2History {
    *  back only while they might hold more: a year whose first day with events is not its day 0 began the world's
    *  record, so the year before it is not asked for (the origin would answer 404); a world stopped across a new year
    *  therefore plays from the later year. */
-  async first(nowUs: number): Promise<number | null> {
-    return (this.firstAt ??= this.findFirst(nowUs));
-  }
-  private firstAt: Promise<number | null> | undefined;
+  first(nowUs: number): Promise<number | null> { return this.firstAt(nowUs); }
+  /** #6357: kept, but not once it failed: the next ask reads it again. */
+  private readonly firstAt = once((nowUs: number) => this.findFirst(nowUs));
   private async findFirst(nowUs: number): Promise<number | null> {
     const base = new URL(this.base, location.href);
+    // #6357: only a 404 is "none"; any other answer that is not ok, a network error or a read over 30 s fails
     const read = async (path: string) => {
-      const r = await fetch(new URL(path, base));
-      return r.ok ? (decode(new Uint8Array(await r.arrayBuffer()), { useMaps: true }) as Map<number, unknown>) : null;
+      const r = await fetch(new URL(path, base), { signal: AbortSignal.timeout(30_000) });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`history: ${r.status} reading ${path}`);
+      return decode(new Uint8Array(await r.arrayBuffer()), { useMaps: true }) as Map<number, unknown>;
     };
     const top = Math.floor(Math.floor(nowUs / DAY_US) / 365);
     const daysOf = (c: Map<number, unknown>) => ((c.get(5) ?? []) as number[][]).filter((r) => r[2] > 0).map((r) => r[0]);

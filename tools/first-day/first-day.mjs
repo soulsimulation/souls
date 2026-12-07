@@ -49,7 +49,9 @@ const def = (id) => ({ ...PLAYBOOK.find((s) => s.id === id) });
  *  worlds on the new engine (old-page.mjs --create); it has no Eden, so a local run starts one of each. */
 export function startStack({ repo, template, dir, log, create = false }) {
   mkdirSync(dir, { recursive: true });
-  const p = spawn(process.execPath, [join(repo, 'tools/playtest/arena/new-engine/old-page.mjs'), '--template', template, '--dir', dir, ...(create ? ['--create'] : [])], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // the create stack's one world is made for the test person, as the page's dev sign-in names them (lower case), so
+  // the world they make is theirs to give God mode's line for (#6652)
+  const p = spawn(process.execPath, [join(repo, 'tools/playtest/arena/new-engine/old-page.mjs'), '--template', template, '--dir', dir, ...(create ? ['--create', '--maker', TEST_PERSON.toLowerCase()] : [])], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = '';
   const keep = (d) => { text += d; appendFileSync(join(dir, 'stack.log'), d); };
   p.stdout.on('data', keep); p.stderr.on('data', keep);
