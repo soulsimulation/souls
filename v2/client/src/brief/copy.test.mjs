@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { encode } from '../history/day.mjs';
-import { allFields, childrenOf, decode, posesOf, rememberPublicWords, rowsOf, shapesOf, takeRecords, wordsOf } from './copy.mjs';
+import { allFields, posesOf, rememberPublicWords, rowsOf, shapesOf, takeRecords, wordsOf } from './copy.mjs';
 
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc');
@@ -237,23 +237,4 @@ test('K09b: a row holds its fields and how many bodies are in it', () => {
   const after = rowsOf(copy).get('73636f7065-2');
   assert.notEqual(after, before);
   assert.equal(after.seated, 1);
-});
-
-// souls#6675: a node with more than 64 children lists chunk records' hashes (`{5: audience, 10: [hash, ...]}`, no id),
-// and chunks of chunks past 64 chunks. Its rows, poses and children are read through them; a chunk is never a row.
-test('souls#6675: a node\'s children are read through its chunks, which are never rows', () => {
-  const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return h; };
-  const audience = new Map([[1, 1]]), bytes = (h) => Buffer.from(h, 'hex');
-  const things = Array.from({ length: 130 }, (_, i) => put(new Map([[1, [scope, 10 + i]], [2, 'eden:chair'], [3, [scope, 1]], [7, new Map([[2, [i * 1000, 0, 0]]])], [10, []]])));
-  const chunk = (hs) => put(new Map([[5, audience], [10, hs.map(bytes)]]));
-  const runs = [things.slice(0, 64), things.slice(64, 128), things.slice(128)].map(chunk);
-  // Two levels: the place lists one chunk of chunks, as a node past 64 chunks would
-  const place = put(new Map([[1, [scope, 1]], [2, 'eden:place'], [5, audience], [10, [chunk(runs)].map(bytes)]]));
-  const copy = { roots: () => JSON.stringify({ 0: place }), record: (h) => held.get(h) };
-  const rows = rowsOf(copy);
-  assert.equal(rows.size, 131, 'the place and its 130 things, no chunk');
-  assert.equal(rows.get('73636f7065-1').children, 130);
-  assert.equal(rows.get('73636f7065-139').parent, '73636f7065-1');
-  assert.deepEqual(posesOf(copy).get('73636f7065-139').at, [129, 0, 0]);
-  assert.deepEqual(childrenOf(copy, decode(held.get(place))), things);
 });

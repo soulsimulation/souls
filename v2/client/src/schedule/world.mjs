@@ -1,6 +1,6 @@
 // R15b (#3517): resolve a client's occurrence from the calendar published on its copy's root (E6/E7), then invert
 // E7b's clock mapping for one real deadline. This reads no clock and keeps no world clock of its own.
-import { childrenOf, decode, publicWordsOf } from '../brief/copy.mjs';
+import { decode, publicWordsOf } from '../brief/copy.mjs';
 import { worldNow } from '../clock/clock.mjs';
 import { due } from './schedule.mjs';
 
@@ -163,7 +163,7 @@ export function calendarItems(copy, kinds) {
     const bytes = copy.record(todo.pop());
     if (!bytes) continue;
     const m = decode(bytes), id = idOf(m.get(1)), kind = plainKind(m.get(2)), entry = kinds[kind];
-    todo.push(...childrenOf(copy, m));
+    for (const c of m.get(10) ?? []) todo.push(hexOf(c));
     if (!id || !isCalendarEntry(entry)) continue;
     const fields = m.get(6) instanceof Map ? m.get(6) : new Map();
     const field = (name) => fields.get(entry.state[name].n) ?? fields.get(BigInt(entry.state[name].n));

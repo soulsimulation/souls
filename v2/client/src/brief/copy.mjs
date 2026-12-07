@@ -212,24 +212,6 @@ export function allFields(copy, m) {
   return f;
 }
 
-/** souls#6675 (replica `tree::CHUNK`): a node with more than 64 children lists in field 10 the hashes of chunk records
- *  `{5: audience, 10: [hash, ...]}`, each the next run of its children's hashes (and chunks of chunks past 64 chunks).
- *  A chunk is the record with no id (key 1). */
-export const isChunk = (m) => m instanceof Map && !m.has(1);
-/** A node's record's (`m`) children's hashes (hex), in id order, read through its chunks' records. A list is all
- *  chunks or none, so its first record tells which. `read(hash)` is a record decoded, or null (a walk passes its own,
- *  which keeps what it decoded: the first child is one it reads next anyway). */
-export function childrenOf(copy, m, read = (h) => { const b = copy.record(h); return b ? decode(b) : null; }) {
-  const out = [];
-  const walk = (list) => {
-    if (!Array.isArray(list) || list.length === 0) return;
-    if (!isChunk(read(hex(list[0])))) { for (const c of list) out.push(hex(c)); return; }
-    for (const c of list) { const r = read(hex(c)); if (r) walk(r.get(10)); }
-  };
-  walk(m.get(10));
-  return out;
-}
-
 /** An id `[scope, counter]` as text: `<scope hex>-<counter>`. */
 export const idText = (v) => `${hex(v[0])}-${v[1]}`;
 /** A field's words reference (`{21: [scope, counter]}`) as id text, else null: a map whose 21 holds other numbers is not one. */
@@ -310,8 +292,8 @@ export function definedNames(copy, read = (h) => { const bytes = copy.record(h);
   for (const h of Object.values(JSON.parse(copy.roots()))) {
     const root = read(h);
     if (!root) continue;
-    for (const c of childrenOf(copy, root, read)) {
-      const m = read(c);
+    for (const c of root.get(10) ?? []) {
+      const m = read(hex(c));
       if (!m) continue;
       const f = m.get(6) instanceof Map ? m.get(6) : new Map(), full = f.get(1) ?? f.get(1n);
       if (plainKind(m.get(2)) === 'souls:kind' && typeof full === 'string') out.add(full);
@@ -360,7 +342,7 @@ export function rowsOf(copy) {
     if (!n || !sameAt(n.at, at)) {
       const d = read(hash);
       if (!d) continue;
-      n = nodeOf(copy, d, at, own, (h) => read(h)?.m.get(2), (h) => { const c = read(h)?.m; return c ? isBodyRecord(c) : false; }, (h) => read(h)?.m ?? null);
+      n = nodeOf(copy, d, at, own, (h) => read(h)?.m.get(2), (h) => { const c = read(h)?.m; return c ? isBodyRecord(c) : false; });
     }
     taken?.delete(hash);
     nodes.set(hash, n);
@@ -407,7 +389,7 @@ const isBodyRecord = (m) => plainKind(m.get(2)) === 'souls:body' || (m.get(9) ??
 /** One node's row from its decoded record (`d`) and what is above it (`at`: names, named rows, storey), with its
  *  children's hashes and what is above them. `kindOf(hash)` is a child's kind, for a building's floor; `bodyAt(hash)`
  *  whether a child is a Soul's body, for the bodies sitting or lying in it (K09b). */
-function nodeOf(copy, d, at, own, kindOf, bodyAt = () => false, readM = undefined) {
+function nodeOf(copy, d, at, own, kindOf, bodyAt = () => false) {
   const path = at.path;
   const { m } = d, id = idText(m.get(1)), kind = plainKind(m.get(2));
   const fields = m.get(6) instanceof Map ? m.get(6) : new Map();
@@ -426,7 +408,7 @@ function nodeOf(copy, d, at, own, kindOf, bodyAt = () => false, readM = undefine
   const aliases = wordsAt(copy, fields, F_ALIASES)?.split('\n').map((a) => a.trim()).filter(Boolean) ?? [];
   // K17 (#6068): its description, a creator's words on any node (field 106), else a body's own line (field 31)
   const what = whatOf(wordsAt(copy, fields, F_WHAT) ?? (body ? wordsAt(copy, fields, F_BODY_LINE) : null));
-  const children = childrenOf(copy, m, readM);
+  const children = (m.get(10) ?? []).map(hex);
   // #3603: a thing on a course (replica's F_COURSE, field 80) moves by itself; a rider in it may steer it.
   const moving = fields.has(F_COURSE) || fields.has(BigInt(F_COURSE));
   // #3699: a place's opening hours (replica's F_HOURS, field 81), as its creator wrote them.
@@ -531,7 +513,7 @@ export function posesOf(copy) {
       ...(Array.isArray(p) ? { at: p.map((n) => Math.round(Number(n) / 1000)) } : {}),
       ...(m.has(4) ? { slot: Number(m.get(4)) } : {}),
     });
-    todo.push(...childrenOf(copy, m, (h) => walk.read(h)?.m ?? null));
+    todo.push(...(m.get(10) ?? []).map(hex));
   }
   walk.done();
   return out;
@@ -554,7 +536,7 @@ export function shapesOf(copy) {
     for (const [n, k] of [[11, 'outline'], [12, 'solids'], [13, 'slots'], [16, 'line']]) if (Array.isArray(get(n))) s[k] = nums(get(n));
     if (get(23) !== undefined) s.scale = Number(get(23));
     out.set(idText(m.get(1)), s);
-    todo.push(...childrenOf(copy, m, (h) => walk.read(h)?.m ?? null));
+    todo.push(...(m.get(10) ?? []).map(hex));
   }
   walk.done();
   return out;

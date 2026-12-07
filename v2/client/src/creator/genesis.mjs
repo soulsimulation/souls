@@ -14,7 +14,7 @@
 //
 // Bodies (a node owning a `souls:body-of` link) and what they hold are left out: a Soul is not content.
 
-import { allFields, childrenOf, decode, idText, plainKind, publicWordsOf } from '../brief/copy.mjs';
+import { allFields, decode, idText, plainKind, publicWordsOf } from '../brief/copy.mjs';
 
 export const FORMAT = 'souls-world/1';
 /** The most operations one edit carries (`replica::edit::OPS_MOST`). */
@@ -72,7 +72,7 @@ export function exportOf(copy, { names = new Map(), world = null, at = null } = 
       ...(pose ? { pose } : {}),
       ...(owned.length ? { links: owned.map(([id, l]) => ({ id: idText(id), type: String(l.get(1)), ends: l.get(2).map(idText), owner: Number(l.get(3)) })) } : {}),
     });
-    const children = childrenOf(copy, m);
+    const children = (m.get(10) ?? []).map(hex);
     for (let k = children.length - 1; k >= 0; k--) todo.push(children[k]);
   }
   return { format: FORMAT, world, at, nodes, bodies, names: Object.fromEntries(names), words };
