@@ -1456,7 +1456,7 @@ impl Spots {
                     at
                 }
             };
-            if at.saturating_sub(since) >= STUCK && flat(w, self.held[&who].world) <= LANE {
+            if at.saturating_sub(since) >= STUCK {
                 stuck.push((who, w));
             }
         }
@@ -1675,7 +1675,7 @@ impl Spots {
                         // only the places given in its stead must have a way in.
                         || walls
                             && (p.ring, p.k) != (0, 0)
-                            && match way_from.filter(|w| flat(*w, p.world) <= LANE) {
+                            && match way_from {
                                 Some(w) => way_shut(&rest_here, a.who, *size, w, p.world),
                                 None => walled(g, t.node, p, &rest_here, a.who, *size),
                             }
