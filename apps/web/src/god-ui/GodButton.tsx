@@ -16,6 +16,12 @@ export const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/
 export const godKeyLabel = () => (isMac() ? '⌘G' : 'Ctrl+G');
 export const isGodKey = (e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'key'>) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === GOD_KEY;
 
+/** #6420: a new world opens at `#god` (LauncherHome's Create): God Mode opens on its agent section, with the line to
+ *  copy, once the world says this person is its owner; anyone else gets nothing from the hash. Read when the page loads,
+ *  before the Shell rewrites the hash to its open tab. */
+export const opensGodOnArrival = (hash: string, owner: boolean) => owner && hash === '#god';
+let arrivalHash = typeof location === 'undefined' ? '' : location.hash;
+
 const BOLT = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.5 2 4.5 11.2h4.6L8 18l7.5-9.6h-4.7z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
 
 export function GodButton() {
@@ -43,6 +49,7 @@ export function GodButton() {
   useEffect(() => { if (owner) return watchInbox(); }, [owner]);
   // #godpair/<code> (the link a god agent prints) and a new pairing request open God on the agent section
   useEffect(() => { if (location.hash.startsWith('#godpair/')) openGod('agent'); }, []);
+  useEffect(() => { if (opensGodOnArrival(arrivalHash, owner)) { arrivalHash = ''; openGod('agent'); } }, [owner]);
   useEffect(() => { const n = status?.pending.length ?? 0; if (owner && n > pendingSeen.current) openGod('agent'); pendingSeen.current = n; }, [status, owner]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
