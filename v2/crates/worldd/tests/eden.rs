@@ -1807,7 +1807,21 @@ fn uses_by_class() {
                 .to_owned();
             *by_kind.entry((why, kind)).or_default() += 1;
             if size == Size::Medium && !area.is_empty() {
-                medium_showcase.push(format!("{why} {what} {fid} {name} {area}"));
+                // #6636: where it stands (m, its parent's frame) and the first named thing it is in, to place a move.
+                let node = |i: Id| tree.handle(i).and_then(|h| tree.node(h));
+                let at = node(id).and_then(|n| n.place()).map_or(String::new(), |p| {
+                    format!(
+                        " at ({:.2}, {:.2})",
+                        p.position.x as f64 / 1e6,
+                        p.position.z as f64 / 1e6
+                    )
+                });
+                let mut up = node(id).and_then(|n| n.parent());
+                while let Some(p) = up.filter(|p| !names.contains_key(p)) {
+                    up = node(p).and_then(|n| n.parent());
+                }
+                let within = up.map_or(String::new(), |p| format!(" in {}", names[&p].1));
+                medium_showcase.push(format!("{why} {what} {fid} {name} {area}{within}{at}"));
             }
         }
         for ((why, kind), n) in &by_kind {
