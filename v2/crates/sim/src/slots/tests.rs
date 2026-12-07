@@ -2533,7 +2533,7 @@ fn i6774_a_slot_taken_in_order_fills_its_lowest_place_turned_its_way() {
     // Each body stands short of place 2, nearest it of all.
     let d = rows.facing.rotate(rows.spot(2)).expect("turned");
     let near = Vec3::new(rows.point.x + d.x, 0, rows.point.z + d.z);
-    let mut take = |w: &mut World, short: i64| {
+    let take = |w: &mut World, short: i64| {
         let id = w.mint.mint().expect("id");
         let p = Vec3::new(near.x, 0, near.z - short);
         let placed = w.floors[&floor]
@@ -2569,7 +2569,7 @@ fn i6774_a_slot_taken_in_order_fills_its_lowest_place_turned_its_way() {
     let second = take(&mut w, 900_000);
     assert_eq!(w.slots.spot_of(first), Some((w.chair, 1, 0)), "the first");
     assert_eq!(w.slots.spot_of(second), Some((w.chair, 1, 1)), "the next");
-    w.run(i64::MAX);
+    run_near(&mut w, i64::MAX);
     let held = |w: &World, b: Id| {
         let p = w.c.body(b).expect("a body").pose;
         assert_eq!(p.support, Support::Slot, "in the slot");
@@ -2588,7 +2588,7 @@ fn i6774_a_slot_taken_in_order_fills_its_lowest_place_turned_its_way() {
     // A third, nearest place 2 still, takes it: the next in order.
     let third = take(&mut w, 300_000);
     assert_eq!(w.slots.spot_of(third), Some((w.chair, 1, 2)));
-    w.run(i64::MAX);
+    run_near(&mut w, i64::MAX);
     assert_eq!(
         held(&w, third),
         (rows.spot(2), Quat::from_yaw_mdeg(-45_000).expect("a turn"))

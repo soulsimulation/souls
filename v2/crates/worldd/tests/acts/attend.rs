@@ -19,8 +19,10 @@ const POOL: &str = "eden:pool_table";
 const PETANQUE: &str = "eden:petanque_piste";
 const DANCE_FLOOR: &str = "eden:dance_floor";
 const PIANO: &str = "eden:piano";
+const AUDIENCE: &str = "eden:hall_audience_floor";
+const QUEUE: &str = "test:queue";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 11] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -30,7 +32,57 @@ const KINDS: [&str; 9] = [
     PETANQUE,
     DANCE_FLOOR,
     PIANO,
+    AUDIENCE,
+    QUEUE,
 ];
+
+/// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
+/// the first walker, and a line of five (a queue, its head toward +z) 6 m west and 8 m north of it: each walker comes
+/// to them from behind, nearest their back places.
+fn audience_floor() -> Id {
+    id(52)
+}
+fn audience_floor_at() -> Vec3 {
+    Vec3::new(at1().x - 12_000_000, 0, at1().z - 6_000_000)
+}
+fn queue() -> Id {
+    id(53)
+}
+fn queue_at() -> Vec3 {
+    Vec3::new(at1().x - 6_000_000, 0, at1().z + 8_000_000)
+}
+
+/// A line of five, a body's step apart from its head, taken by `join_the_line`: an arrangement that is not the hall's.
+const QUEUE_ENTRY: &str = r#"{
+  "format": "souls-entry/1",
+  "kind": "test:queue",
+  "owner": "thing",
+  "links": { "waiting": { "n": 1, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+  "points": { "head": { "role": "stand", "at_mm": [0, 0, 2000], "yaw_mdeg": 0 } },
+  "slots": {
+    "in_line": {
+      "admits": "body",
+      "most": 5,
+      "at_mm": [0, 0, 2000],
+      "arrange": { "shape": "line", "apart_mm": 800 },
+      "stand": "head"
+    }
+  },
+  "geometry": { "bounds_mm": [1200, 200, 4800] },
+  "roles": { "waiting": { "need": "optional", "places": { "in": "this", "slots": ["in_line"] } } },
+  "forms": {
+    "join_the_line": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "unlinked", "link": "waiting", "end": "actor" }, { "need": "slot_free", "slot": "in_line" }],
+      "steps": [{ "step": "walk_to", "point": "in_line" }],
+      "effects": [
+        { "change": "link", "link": "waiting", "from": "actor", "event": "joined_the_line" },
+        { "change": "reparent", "what": "actor", "into": "in_line", "event": "stood_in_line" }
+      ]
+    }
+  }
+}"#;
 
 /// Eden's dance floor 10 m south of the first walker, away from the benches, the tables and the lectures: its
 /// `join_the_dance` hands a Soul into one of the `on_the_floor` places (slot 2) and links it `dancer`.
@@ -150,6 +202,8 @@ fn pinned(kind: &str) -> String {
         PETANQUE => 0x46,
         DANCE_FLOOR => 0x47,
         PIANO => 0x48,
+        AUDIENCE => 0x49,
+        QUEUE => 0x4a,
         _ => 0x42,
     };
     full(kind, n)
@@ -165,6 +219,8 @@ fn entry(kind: &str) -> Json {
         PETANQUE => include_str!("../../../../../content/kinds/play/petanque_piste.json"),
         DANCE_FLOOR => include_str!("../../../../../content/kinds/together/dance_floor.json"),
         PIANO => include_str!("../../../../../content/kinds/rest/piano.json"),
+        AUDIENCE => include_str!("../../../../../content/kinds/hall/audience_floor.json"),
+        QUEUE => QUEUE_ENTRY,
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -248,6 +304,13 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             BTreeMap::new(),
         ),
         (piano(), PIANO, piano_at(), BTreeMap::new()),
+        (
+            audience_floor(),
+            AUDIENCE,
+            audience_floor_at(),
+            BTreeMap::new(),
+        ),
+        (queue(), QUEUE, queue_at(), BTreeMap::new()),
     ]
 }
 
@@ -327,8 +390,16 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
     base.tree.apply(&header, &part)?;
     base.doors.header = header;
     base.doors.next = base.tree.next();
-    let town =
+    let mut town =
         Town::new(base.tree, ground, base.doors).expect("the town with the hall's furniture");
+    // #6774: the arranged places as a served world registers them from their entries (`worldd::places::register`).
+    let (arranged, ..) = worldd::places::register(
+        &mut town,
+        &[
+            (AUDIENCE.to_owned(), entry(AUDIENCE)),
+            (QUEUE.to_owned(), entry(QUEUE)),
+        ],
+    );
     let planner = town.copy().expect("an independent planner town");
     let frame = Frame {
         node: ground,
@@ -475,6 +546,11 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
             })?;
         }
     }
+    if standing {
+        for p in arranged {
+            b.add_place(p)?;
+        }
+    }
     Ok(b)
 }
 
@@ -521,7 +597,7 @@ fn hall_world(
         .unwrap();
     let mut rules = tree_rules();
     for kind in KINDS {
-        let slots = if kind == BENCH || kind == POOL || kind == DANCE_FLOOR {
+        let slots = if kind == BENCH || kind == POOL || kind == DANCE_FLOOR || kind == AUDIENCE {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
                 (2, BTreeSet::from(["body".to_owned()])),
@@ -1918,4 +1994,107 @@ fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_pla
     assert_eq!(linked(&r, piano(), "player"), 1, "one player, one link");
     assert_eq!(music(&r), "eden:calm");
     world.stop();
+}
+
+/// Where `body` is held: its thing, slot, and its pose in the slot's frame.
+fn held_at(r: &Replica, body: Id) -> (Option<Id>, Option<u64>, Option<replica::tree::Place>) {
+    let t = r.tree();
+    let n = t.node(t.handle(body).expect("the body")).expect("the body");
+    (n.parent(), n.slot(), n.place())
+}
+
+/// #6774: two Souls come from behind to the hall's audience floor (rows of eight facing its stage) and to a line of
+/// five (a queue: an arrangement that is not the hall's), each by its entry's own form. Each takes its places in the
+/// arrangement's fill order, not the nearest: the first the slot's point (the front row's middle, the line's head),
+/// the second the next (beside it in the front row, behind the head in the line), as the entries' places list them;
+/// each held turned to its place's facing, so every listener faces the stage within 5 degrees. The same steps in a
+/// second world give the same state digest.
+fn arranged_places(tag: &str) -> [u8; 32] {
+    let (world, store, initial, _) = hall_world(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let slots_of = |thing: Id, kind: &str| {
+        import_eden::body_slots_of(
+            thing,
+            &pinned(kind),
+            &BTreeMap::new(),
+            &[(kind.to_owned(), entry(kind))],
+        )
+    };
+    let audience = slots_of(audience_floor(), AUDIENCE)
+        .into_iter()
+        .find(|s| !s.more.is_empty())
+        .expect("the audience's slot");
+    let line = slots_of(queue(), QUEUE).remove(0);
+    let mut t = 0;
+    let mut n = 0;
+    for (thing, form, slot) in [
+        (audience_floor(), "eden:join_the_audience", &audience),
+        (queue(), "test:join_the_line", &line),
+    ] {
+        n += 1;
+        for soul in [w1(), w2()] {
+            let join = intent_bytes(soul, n, form, Some(thing), BTreeMap::new());
+            let (done, at, seated) = run_to(&world, t + 900, Some((t + 1, join)));
+            println!("{tag}: {form} by {soul:?}: {done:?} by tick {at}, seated {seated:?}");
+            assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
+            t = at;
+        }
+        let r = replay(&initial, &store);
+        for (k, soul) in [w1(), w2()].into_iter().enumerate() {
+            let (on, in_slot, place) = held_at(&r, soul);
+            let place = place.expect("a place");
+            assert_eq!(
+                (on, in_slot),
+                (Some(thing), Some(slot.slot)),
+                "{form}: held in its slot"
+            );
+            let want = if k == 0 { Vec3::ZERO } else { slot.more[0] };
+            assert_eq!(place.position, want, "{form}: place {k}, in the fill order");
+            let turn = match slot.turns[k] {
+                0 => Quat::IDENTITY,
+                t => Quat::from_yaw_mdeg(t).expect("a turn"),
+            };
+            assert_eq!(place.orientation, turn, "{form}: turned its place's way");
+        }
+        // Each one faces as its place does: the slot's front turned by its place's turn.
+        for (k, _) in [w1(), w2()].into_iter().enumerate() {
+            let facing = slot.facings[k];
+            if thing == audience_floor() {
+                let at = Vec3::new(
+                    slot.at.x + if k == 0 { 0 } else { slot.more[0].x },
+                    0,
+                    slot.at.z + if k == 0 { 0 } else { slot.more[0].z },
+                );
+                let (stage, _) = at_of(AUDIENCE, "points", "stage");
+                let way = Quat::from_yaw_mdeg(facing)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, 1_000_000)))
+                    .expect("a way");
+                let (dx, dz) = ((stage.x - at.x) as f64, (stage.z - at.z) as f64);
+                let cos = (way.x as f64 * dx + way.z as f64 * dz) / (1e6 * dx.hypot(dz));
+                assert!(
+                    cos > 5f64.to_radians().cos(),
+                    "place {k} faces the stage: cos {cos}"
+                );
+            } else {
+                assert_eq!(facing, 0, "the line faces its front");
+            }
+        }
+    }
+    let end = ran(&world, t + 20);
+    world.stop();
+    end.state
+}
+
+#[test]
+fn arranged_bodies_take_their_places_in_order_turned_their_way() {
+    let first = arranged_places("arranged-1");
+    let second = arranged_places("arranged-2");
+    assert_eq!(first, second, "the same steps, the same world");
 }
