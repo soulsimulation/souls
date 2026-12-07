@@ -4971,11 +4971,56 @@ impl Clock {
 
     /// E14b: the links [`acts::Acts::untie`] ends, one world entry at each link's node, in this tick.
     fn untie(&mut self, now: Micros) {
-        let ends = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
+        let acts::Untied {
+            links: ends,
+            leaves,
+        } = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
         if ends.is_empty() {
             return;
         }
         let tree = self.replica.tree();
+        // #6608: a thing whose last holder has gone is left as its own leave leaves it (a played thing falls silent):
+        // its fields set in the same tick, once none of the tie's links is left at it after these.
+        let gone: BTreeSet<Id> = ends.iter().map(|(_, l)| *l).collect();
+        let left: Vec<Effect> = leaves
+            .into_iter()
+            .filter(|q| {
+                !tree.links_at(q.node).iter().any(|e| {
+                    !gone.contains(&e.link) && q.links.iter().any(|t| t == tree.ty(e).as_str())
+                })
+            })
+            .filter_map(|q| {
+                // In the thing's own audience, as its own leave writes it (a set in another is refused).
+                let audience = tree.handle(q.node).and_then(|h| tree.node(h))?.audience();
+                Some((q, audience))
+            })
+            .map(|(q, audience)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node: q.node,
+                },
+                body: Body::Changes(
+                    q.sets
+                        .into_iter()
+                        .map(|(field, to)| ChangeRec {
+                            change: Change::Set {
+                                node: q.node,
+                                field,
+                                to,
+                                by: None,
+                            },
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect();
         let effects = ends
             .into_iter()
             .filter_map(|(node, link)| {
@@ -4999,6 +5044,10 @@ impl Clock {
             })
             .collect();
         self.write_own(effects, "links left with their place");
+        // Their own part, after the unlinks: a set refused never keeps a link alive.
+        if !left.is_empty() {
+            self.write_own(left, "things left as their own leave leaves them");
+        }
     }
 
     /// After step 4 (F10b, #3476): each thing the tick's acts made loose gets its end, each made kept loses it.

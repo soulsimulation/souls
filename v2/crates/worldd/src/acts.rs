@@ -1749,6 +1749,26 @@ struct Tie {
     /// #5774: it left the seat by a form of the tie's own thing (a pool player's `rack` walks it to the table's end),
     /// whose standing hold keeps its links.
     own: bool,
+    /// #6608: the fields the thing's own leave by rising sets (a piano's `stop`: `music` back to silent), each its
+    /// number and value: written when the body leaves the seat by another act and no holder of its links is left.
+    sets: Vec<(u64, replica::encode::Value)>,
+}
+
+/// What [`Acts::untie`] ends this tick (E14b, #6608).
+#[derive(Default)]
+pub struct Untied {
+    /// Each link to take down, `(node, link)`.
+    pub links: Vec<(Id, Id)>,
+    /// Each thing whose holder left by another act than its own leave by rising, with what that leave sets.
+    pub leaves: Vec<Leave>,
+}
+
+/// #6608: a thing a holder left by another act than its own leave by rising: `sets` are written at `node` once none of
+/// its `links` (their full types) is left there, as its own leave by the last holder leaves it.
+pub struct Leave {
+    pub node: Id,
+    pub links: Vec<String>,
+    pub sets: Vec<(u64, replica::encode::Value)>,
 }
 
 impl Tie {
@@ -1788,11 +1808,26 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
     }
     let steps = f.get("steps").and_then(Json::arr).unwrap_or(&[]);
     let effects = f.get("effects").and_then(Json::arr).unwrap_or(&[]);
-    let sat = steps
-        .iter()
-        .filter(|s| matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")))
-        .find_map(|s| arg(s.get("slot")));
-    let stand = sat.is_none();
+    let sits = || {
+        steps
+            .iter()
+            .filter(|s| matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")))
+    };
+    let sat = sits().find_map(|s| arg(s.get("slot")));
+    // #6608: a seat of the thing's own, named (a piano's `bench`): its number is its place among the entry's slots.
+    let own_seat = sat
+        .is_none()
+        .then(|| sits().find_map(|s| s.get("slot").and_then(Json::str)))
+        .flatten()
+        .and_then(|n| {
+            let i = entry
+                .get("slots")
+                .and_then(Json::obj)?
+                .iter()
+                .position(|(m, _)| m == n)?;
+            Some((node, u64::try_from(i).ok()? + 1))
+        });
+    let stand = sat.is_none() && own_seat.is_none();
     let seat_key = sat.or_else(|| {
         effects
             .iter()
@@ -1801,17 +1836,21 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
                     && e.get("what").and_then(Json::str) == Some("actor")
             })
             .find_map(|e| arg(e.get("into")))
-    })?;
-    let (on, slot) = match all.get(seat_key)? {
-        &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
-        // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
-        // its number is its place among the entry's slots, as the pick numbers them.
-        skills::form_runner::Arg::Name(n) if stand => {
-            let names = entry.get("slots").and_then(Json::obj)?;
-            let i = names.iter().position(|(m, _)| m == n)?;
-            (node, u64::try_from(i).ok()? + 1)
-        }
-        _ => return None,
+    });
+    let (on, slot) = match (seat_key, own_seat) {
+        (_, Some(at)) => at,
+        (Some(seat_key), None) => match all.get(seat_key)? {
+            &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
+            // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
+            // its number is its place among the entry's slots, as the pick numbers them.
+            skills::form_runner::Arg::Name(n) if stand => {
+                let names = entry.get("slots").and_then(Json::obj)?;
+                let i = names.iter().position(|(m, _)| m == n)?;
+                (node, u64::try_from(i).ok()? + 1)
+            }
+            _ => return None,
+        },
+        (None, None) => return None,
     };
     let kind = entry.get("kind").and_then(Json::str)?;
     let mine = |e: &&Json, change: &str| {
@@ -1851,6 +1890,7 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
             links.push(ty);
         }
     }
+    let sets = leave_sets(entry, &made);
     (!made.is_empty()).then_some(Tie {
         node,
         on,
@@ -1859,7 +1899,41 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         seated: false,
         stand,
         own: false,
+        sets,
     })
+}
+
+/// #6608: the fields the thing's own leave by rising sets, for links `made`: each form for one of them that only rises
+/// (every step a rise) and stands the actor `here` (a piano's `stop`, a drum kit's), its `set`s to plain values. Leaving
+/// the seat by another act (the body's own rise, a walk off, a form of another thing) leaves the thing as its own
+/// leave would, so a played thing falls silent when its player has gone.
+fn leave_sets(entry: &Json, made: &[&str]) -> Vec<(u64, replica::encode::Value)> {
+    let mut out: Vec<(u64, replica::encode::Value)> = Vec::new();
+    for (form, g) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+        let who = g.get("who").and_then(|w| w.get("link")).and_then(Json::str);
+        let steps = g.get("steps").and_then(Json::arr).unwrap_or(&[]);
+        let effects = g.get("effects").and_then(Json::arr).unwrap_or(&[]);
+        let rises = !steps.is_empty()
+            && steps
+                .iter()
+                .all(|s| s.get("step").and_then(Json::str) == Some("rise"));
+        let here = effects.iter().any(|e| {
+            e.get("change").and_then(Json::str) == Some("reparent")
+                && e.get("what").and_then(Json::str) == Some("actor")
+                && e.get("into").and_then(Json::str) == Some("here")
+        });
+        if !(rises && here && who.is_some_and(|w| made.contains(&w))) {
+            continue;
+        }
+        for e in skills::form_runner::bind_effects(entry, form).unwrap_or_default() {
+            if let skills::form_runner::Effect::Set { field, to } = e
+                && !out.iter().any(|(f, _)| *f == field)
+            {
+                out.push((field, to));
+            }
+        }
+    }
+    out
 }
 
 /// Every slot argument form `form` takes, as slot `slot` of `on`: what [`tie_of`] reads a restart's seat by.
@@ -2516,8 +2590,9 @@ impl Acts {
                 let Some(entry) = entry_in(&self.kinds, tree, &n) else {
                     continue;
                 };
-                // Each form's tie that holds the body here with this link: whether one is a standing hold.
-                let held: Vec<bool> = entry
+                // Each form's tie that holds the body here with this link: whether one is a standing hold, and
+                // what the thing's own leave by rising sets (#6608).
+                let held: Vec<Tie> = entry
                     .get("forms")
                     .and_then(Json::obj)
                     .unwrap_or(&[])
@@ -2526,15 +2601,14 @@ impl Acts {
                         let all = seat_args(&entry, form, on, slot);
                         tie_of(&entry, form, &all, node)
                             .filter(|t| t.links.iter().any(|x| x == ty.as_str()))
-                            .map(|t| t.stand)
                     })
                     .collect();
-                let stand = held.contains(&true);
-                // A seat of the form's own thing (a sleeper in its tent) is no tie; its standing slot (#5774: a
-                // speaker at its lectern) is.
-                if held.is_empty() || (node == on && !stand) {
+                let stand = held.iter().any(|t| t.stand);
+                // A seat of the form's own thing (a sleeper in its tent, a pianist at its bench) is a tie as another
+                // thing's is (#6608), never one it stands up from when away ([`Acts::stands_when_away`]).
+                let Some(sets) = held.into_iter().map(|t| t.sets).next() else {
                     continue;
-                }
+                };
                 let t = self.ties.entry(body).or_insert(Tie {
                     node,
                     on,
@@ -2543,6 +2617,7 @@ impl Acts {
                     seated: true,
                     stand,
                     own: false,
+                    sets,
                 });
                 if t.node == node && !t.links.iter().any(|x| x == ty.as_str()) {
                     t.links.push(ty.as_str().to_owned());
@@ -2558,27 +2633,39 @@ impl Acts {
     /// of the tie's own thing is left to end first, so its own unlink (the lecture's `leave`) is never written twice,
     /// and a standing hold it walks off keeps its links (#5774: a pool player's `rack`). A tie whose body never
     /// reached its seat is dropped once no run holds the body.
-    pub fn untie(&mut self, tree: &Tree, bodies: Option<&Bodies>) -> Vec<(Id, Id)> {
+    ///
+    /// #6608: with them, each tie ended so whose thing's own leave by rising sets fields ([`Untied::leaves`]): written
+    /// when none of its links is left at the thing.
+    pub fn untie(&mut self, tree: &Tree, bodies: Option<&Bodies>) -> Untied {
         let Some(b) = bodies else {
             self.ties.clear();
             self.displaced.clear();
-            return Vec::new();
+            return Untied::default();
         };
         if !self.tied {
             self.tied = true;
             self.tie_from_state(tree, b);
         }
-        let mut out = Vec::new();
+        let mut out = Untied::default();
         let forms = &self.forms;
         let away = &mut self.away_stood;
         let mut end = |body: Id, t: &Tie| {
+            let mut ended = false;
             for l in tree.links_at(body) {
                 if l.other == t.node
                     && let Some((ty, ..)) = tree.link(l.link)
                     && t.links.iter().any(|n| n == ty.as_str())
                 {
-                    out.push((t.node, l.link));
+                    out.links.push((t.node, l.link));
+                    ended = true;
                 }
+            }
+            if ended && !t.sets.is_empty() {
+                out.leaves.push(Leave {
+                    node: t.node,
+                    links: t.links.clone(),
+                    sets: t.sets.clone(),
+                });
             }
         };
         self.ties.retain(|body, t| {
@@ -2600,8 +2687,8 @@ impl Acts {
             }
             false
         });
-        out.sort();
-        out.dedup();
+        out.links.sort();
+        out.links.dedup();
         out
     }
 
