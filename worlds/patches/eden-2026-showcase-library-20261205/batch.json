@@ -9,6 +9,9 @@
     {"name": "reader", "from": [72.3, 1.6, -3.7], "at": [71.3, 0.9, -5.8], "fov": 55}
   ],
   "ops": [
+    {"op": "move", "node": "eden-library-1/library-corner-lamp", "room": "reading", "from": [3.1, 0, 3.25], "from_r": 0, "at": [4.6, 0, 3.5], "r": 0},
+    {"op": "move", "node": "eden-library-1/library-east-low-north", "room": "reading", "from": [4.6, 0, -1.8], "from_r": 4.7122, "at": [4.6, 0, -1.55], "r": 4.7122},
+    {"op": "move", "node": "eden-library-1/library-north-shelf-east", "room": "reading", "from": [3.7, 0, -3.6], "from_r": 0, "at": [3.5, 0, -3.6], "r": 0},
     {"op": "move", "node": "eden-library-1/library-desk-chair-west", "room": "reading", "from": [-2.5, 0, -1.4], "from_r": 3.142, "at": [-2.5, 0, -0.85], "r": 3.142},
     {"op": "move", "node": "eden-library-1/library-desk-chair-east", "room": "reading", "from": [2.5, 0, -1.4], "from_r": 3.142, "at": [2.5, 0, -1.0], "r": 3.142},
     {"op": "place", "name": "showcase-library-zoetrope", "kind": "eden:zoetrope", "in": "eden-library-1/Reading", "at": [-1.0, 0, -1.5], "yaw": -1.5708, "title": "Library zoetrope"},

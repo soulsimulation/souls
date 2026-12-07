@@ -12,6 +12,8 @@
     {"name": "stone-garden", "from": [57.0, 3.0, -3.6], "at": [57.0, 0.4, -10.0], "fov": 60}
   ],
   "ops": [
+    {"op": "move", "node": "greenhouse-bed-1", "from": [65.2, 0, 34.1], "from_r": 0, "at": [65.7, 0, 34.1], "r": 0},
+    {"op": "move", "node": "greenhouse-bed-4", "from": [65.2, 0, 36.0], "from_r": 0, "at": [65.7, 0, 36.0], "r": 0},
     {"op": "place", "name": "showcase-garden-pruning-shrub", "kind": "eden:pruning_shrub", "in": "eden-greenhouse/Greenhouse", "at": [4.4, 0, -1.5], "yaw": -1.5708, "title": "Pruning shrub"},
     {"op": "place", "name": "showcase-garden-cutting-donor", "kind": "eden:cutting_donor", "in": "eden-greenhouse/Greenhouse", "at": [4.5, 0, 0.0], "yaw": -1.5708, "title": "Cutting plant"},
     {"op": "place", "name": "showcase-garden-flower-press", "kind": "eden:flower_press", "in": "eden-greenhouse/Greenhouse", "at": [4.55, 0, 1.5], "yaw": -1.5708, "title": "Flower press"},
