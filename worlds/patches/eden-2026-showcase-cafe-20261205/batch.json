@@ -1,7 +1,7 @@
 {
   "schema": "souls-named-batch/1",
   "world": "eden-2026",
-  "about": "Eden showcase S07 (#6224, plan #6217): things to drink and eat that a Soul can take and use, in the cafe (int-cafe), on its terrace tables and in the tea house (eden-tea-house). Only adds things; small things stand on a table's or counter's top as the template's own do (in the table, at the top's height: 0.75 m a round table, 0.9 m a counter, 0.74 m a parasol table; a top's slot holds one thing, and the template's things already fill the cafe's); things taller than a top takes (water filter, bread board, flower vase, mats) stand on the room's floor. A small thing on a counter stands in its front half, where a body reaches it; the pitcher starts full (field 28, water, 1000 g) and each bowl with two portions of soup (field 28); the cup starts empty, for the pitcher to pour into.",
+  "about": "Eden showcase S07 (#6224, plan #6217): things to drink and eat that a Soul can take and use, in the cafe (int-cafe), on its terrace tables and in the tea house (eden-tea-house). Adds things, and moves the counter stools, the sofa, both tables with their chairs and pendants, a terrace table and a garden table clear of where a medium body stands to use them (#6636); small things stand on a table's or counter's top as the template's own do (in the table, at the top's height: 0.75 m a round table, 0.9 m a counter, 0.74 m a parasol table; a top's slot holds one thing, and the template's things already fill the cafe's); things taller than a top takes (water filter, bread board, flower vase, mats) stand on the room's floor. A small thing on a counter stands in its front half, where a body reaches it; the pitcher starts full (field 28, water, 1000 g) and each bowl with two portions of soup (field 28); the cup starts empty, for the pitcher to pour into.",
   "views": [
     {"name": "cafe-counter", "from": [99.4, 2.1, 25.4], "at": [103.25, 0.9, 23.4], "fov": 70},
     {"name": "cafe-table-1", "from": [101.9, 1.9, 24.6], "at": [100.2, 0.75, 22.3], "fov": 60},
@@ -10,6 +10,19 @@
     {"name": "tea-house", "from": [89.9, 2.0, 5.9], "at": [93.0, 0.5, 4.2], "fov": 70}
   ],
   "ops": [
+    {"op": "move", "node": "int-cafe/cafe-table-1", "room": "cafe", "from": [-2.7, 0, 1.3], "from_r": 0, "at": [-2.0, 0, 1.3], "r": 0},
+    {"op": "move", "node": "int-cafe/cafe-table-1-chair-w", "room": "cafe", "from": [-3.38, 0, 1.3], "from_r": 1.571, "at": [-2.68, 0, 1.3], "r": 1.571},
+    {"op": "move", "node": "int-cafe/cafe-table-1-chair-e", "room": "cafe", "from": [-2.02, 0, 1.3], "from_r": 4.7122, "at": [-1.32, 0, 1.3], "r": 4.7122},
+    {"op": "move", "node": "int-cafe/cafe-pendant-1", "room": "cafe", "from": [-2.7, 0, 1.3], "from_r": 0, "at": [-2.0, 0, 1.3], "r": 0},
+    {"op": "move", "node": "int-cafe/cafe-table-2", "room": "cafe", "from": [2.5, 0, 1.35], "from_r": 0, "at": [2.0, 0, 1.35], "r": 0},
+    {"op": "move", "node": "int-cafe/cafe-table-2-chair-w", "room": "cafe", "from": [1.82, 0, 1.35], "from_r": 1.571, "at": [1.32, 0, 1.35], "r": 1.571},
+    {"op": "move", "node": "int-cafe/cafe-table-2-chair-e", "room": "cafe", "from": [3.18, 0, 1.35], "from_r": 4.7122, "at": [2.68, 0, 1.35], "r": 4.7122},
+    {"op": "move", "node": "int-cafe/cafe-pendant-2", "room": "cafe", "from": [2.5, 0, 1.35], "from_r": 0, "at": [2.0, 0, 1.35], "r": 0},
+    {"op": "move", "node": "street-parasol-table-gardentable-2", "from": [97.35, 0, 7.17], "from_r": 0.8, "at": [97.35, 0, 3.4], "r": 3.9416},
+    {"op": "move", "node": "int-cafe/cafe-stool-1", "room": "cafe", "from": [-2.6, 0, -0.85], "from_r": 3.142, "at": [-2.6, 0, -0.85], "r": 0},
+    {"op": "move", "node": "int-cafe/cafe-stool-2", "room": "cafe", "from": [-1.6, 0, -0.85], "from_r": 3.142, "at": [-1.2, 0, -0.85], "r": 0},
+    {"op": "move", "node": "int-cafe/cafe-sofa", "room": "cafe", "from": [3.25, 0, -1.55], "from_r": 4.7122, "at": [3.25, 0, -1.3], "r": 4.7122},
+    {"op": "move", "node": "cafe-terrace-4", "from": [99.0, 0, 18.0], "from_r": 0, "at": [99.6, 0, 18.0], "r": 0},
     {"op": "place", "name": "showcase-cafe-mug-table-1", "kind": "eden:coffee_mug", "in": "int-cafe/cafe-table-1", "at": [0.28, 0.75, -0.15], "yaw": 3.1416, "title": "Coffee mug"},
     {"op": "place", "name": "showcase-cafe-sand-timer", "kind": "eden:sand_timer", "in": "int-cafe/cafe-table-1", "at": [-0.15, 0.75, 0.2], "title": "Sand timer"},
     {"op": "place", "name": "showcase-cafe-mug-table-2", "kind": "eden:coffee_mug", "in": "int-cafe/cafe-table-2", "at": [-0.3, 0.75, 0.12], "title": "Coffee mug"},

@@ -326,3 +326,40 @@ test('inferred-circle policy transitions: split/merge inherit only matching raw 
     d.choose(listenInput(35,listeners(['b','c','d'])));assert.equal(talkState(d)[policy].has(merged.id),false);assert.equal(aliases.size,0);
   }
 });
+
+// #5182: at night the first shot is the Souls or a view with a Soul near, never a dark empty view.
+const L3:Landmark[]=[...L,{id:'pond',label:'Pond',p:[-40,15,-40],target:[-60,1,-60]}];
+const nightTown=(daylight?:number|null)=>(t:number):DirectorInput=>({bodies:[body('m',72+t*.1,30,'walk'),body('w',-20,50+t,'walk')],speaking:new Map(),now:t,landmarks:L3,daylight});
+
+test('#5182 A1: at night the first choice is a subject or the view with a Soul near, never an empty landmarks[0]', () => {
+  for(let seed=1;seed<=20;seed++){
+    const d=new WorldDirector(seed),first=d.choose(nightTown(.05)(0))?.key??'none';
+    assert.ok(first==='landmark:market'||first.startsWith('soul:'),`seed ${seed}: ${first}`);
+    const keys=run(d,nightTown(.05),0,60);
+    assert.ok(!keys.includes('landmark:commons')&&!keys.includes('landmark:pond'),`seed ${seed}: at night only the view with a Soul near: ${keys.join()}`);
+  }
+  const busy=new WorldDirector(1),input=(t:number):DirectorInput=>({...nightTown(.1)(t),bodies:[body('m',72,30,'walk'),body('reader',-20,50,'read')]});
+  assert.equal(busy.choose(input(0))?.key,'soul:reader','no opening hold at night: a busy Soul at once');
+});
+
+test('#5182 A2: at night with walkers only and no view near a Soul, the first choice is a subject, then the ordinary rules', () => {
+  const far=(t:number):DirectorInput=>({bodies:[body('a',-20,50+t,'walk'),body('b',120,-90,'walk')],speaking:new Map(),now:t,landmarks:L3,daylight:.05});
+  for(let seed=1;seed<=10;seed++){
+    const d=new WorldDirector(seed);
+    assert.ok(d.choose(far(0))?.key.startsWith('soul:'),`seed ${seed}`);
+  }
+  const d=new WorldDirector(1);d.choose(far(0));
+  const keys=run(d,far,.25,60);
+  assert.ok(keys.some(k=>k.startsWith('landmark:')),'the first choice only: after it the town tour runs as before: '+keys.join());
+  const empty=new WorldDirector(1);
+  assert.equal(empty.choose({bodies:[],speaking:new Map(),now:0,landmarks:L3,daylight:.05})?.key,'landmark:commons','a world with no Souls is unchanged');
+  const none=new WorldDirector(1);
+  assert.ok(none.choose({...far(0),landmarks:[]})?.key.startsWith('soul:'),'a world with no views is unchanged');
+});
+
+test('#5182 A3: by day, and with daylight not given, the opening is landmarks[0] for 7 s as before', () => {
+  for(const daylight of [.8,.2,null,undefined]){
+    const d=new WorldDirector(1);
+    assert.deepEqual(run(d,nightTown(daylight),0,7),['landmark:commons'],`daylight ${daylight}`);
+  }
+});

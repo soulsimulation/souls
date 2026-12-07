@@ -102,7 +102,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
-      - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog and guard tests
+      - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog, guard and conference seat tests
         run: >-
           node --test --test-concurrency=1
           tools/assets/manifest.test.mjs
@@ -125,6 +125,7 @@ jobs:
           tools/proof/upload.test.mjs
           tools/coordinator/status.test.mjs
           tools/changelog/compile.test.mjs
+          tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
 
   # Codex's files (Gene, 26 Nov; #5068): a lane's PR (a commit with a `Co-Authored-By: Claude` trailer) fails when it

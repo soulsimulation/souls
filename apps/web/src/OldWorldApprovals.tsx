@@ -3,13 +3,14 @@
 // when the body is ready it closes itself and the Shell's camera follows the new Soul (follow-soul-request.ts). It opens
 // from the agent's link (#approve/<id>) or, with no navigation, for a request the person's agent addressed to this window.
 // GoatCounter "soul paired" is counted by the card itself (god-ui/ApprovalDialog.tsx -> visitor-counts.ts countPairing).
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { FloatRetry, lazyPart } from './optional-part.tsx';
 import { closeApproval, closedApprovals, pickWindowApproval, useWindowApprovals } from './god-ui/window-approvals.ts';
 import type { AuthCtx } from './Shell.tsx';
 import { v2MailboxPlace } from './v2-engine/owner-mailbox.ts';
 
-const ApprovalDialog = lazy(() => import('./god-ui/ApprovalDialog.tsx').then((m) => ({ default: m.ApprovalDialog })));
-const V2PairApprovals = lazy(() => import('./god-ui/V2PairDialog.tsx').then((m) => ({ default: m.V2PairApprovals })));
+const ApprovalDialog = lazyPart('Approval', () => import('./god-ui/ApprovalDialog.tsx').then((m) => m.ApprovalDialog), FloatRetry);
+const V2PairApprovals = lazyPart('Approval', () => import('./god-ui/V2PairDialog.tsx').then((m) => m.V2PairApprovals), FloatRetry);
 
 export function OldWorldApprovals({ linkId, auth, accountAuthRequired, onLinkDone }: { linkId: string | null; auth: AuthCtx; accountAuthRequired: boolean; onLinkDone: () => void }) {
   // A world the new engine runs: its Soul requests are the directory's (`eden.mjs pair`), not this world's own list

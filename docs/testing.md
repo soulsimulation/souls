@@ -319,6 +319,14 @@ sit, gesture, say and whisper, a malformed word, a restart) against the public s
 full-Eden served smoke on every release head, it is the gate for what no unit test reaches: a real body through the
 world loop to the public stream.
 
+<a id="object-state"></a>**Object state: the test of record.** `v2/crates/worldd/tests/visible_state.rs` (#5436, in the
+`v2-worldd` leg, about 45 s) is the test of record for a thing's state: on a served N2 world with the library's own
+entries, a Soul switches a desk lamp on, opens a door and switches a screen on; each field is read under the thing's id,
+kept over a restart from the log, and switched back by the restarted world (which its entry allows only from on). Then
+the lamp, lit, is carried into another room and set down, and is there and lit after a second restart. What the page
+draws of the same three (lit and unlit, open and shut, on and off, held while carried, again after a reload) is judged
+by looking, on a local Eden on the old page; the pull request names the stills.
+
 **Self-hosted runners.** The `qualify` legs that `ci-scope.mjs` marks `heavy: true` (the server shards and the legs
 whose hosted median is over about 8 minutes: `packages`, `launcher-*`, `soul-actions-*`) run on the runners named by the
 repository variable `CI_HEAVY_RUNNER` when it is set (one label, such as `souls-ci`, or a JSON array of labels). Every

@@ -111,6 +111,10 @@ const RESERVED: &[Reserved] = &[
     r(106, "catalog F_DESCRIPTION (#6051)", On::Thing),
     r(107, "catalog F_PLACE_IN (#6051)", On::Place),
     r(108, "catalog F_PART_BOX (#6051)", On::Thing),
+    // A creator's uses of any node, one a line (#6447), and the world's own words for a kind (#6449). Kept on things so
+    // no kind's state takes either; the engine reads neither.
+    r(109, "catalog F_USES (#6447)", On::Thing),
+    r(110, "catalog F_KIND_WORDS (#6449)", On::Thing),
     // E107: a thing whose kind's entry says `geometry.under: "open"`, given no box under its slots.
     r(
         crate::kinds::defined::F_UNDER_OPEN,

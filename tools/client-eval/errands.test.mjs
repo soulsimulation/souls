@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validateBattery } from '../playtest/eval/measure.mjs';
 import { validateScript } from '../playtest/arena/adapters/scripted-owner.mjs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeJson } from '../playtest/lib/jsonl.mjs';
-import { seatSide, truthful, scoreEpisode, scoreRun, totals, render, episodeEnv, BATTERY, SEATS } from './errands.mjs';
+import { seatSide, seatSideV2, truthful, scoreEpisode, scoreRun, totals, render, episodeEnv, runErrands, BATTERY, SEATS } from './errands.mjs';
 
 const battery = JSON.parse(readFileSync(BATTERY, 'utf8'));
 const item = (id) => battery.items.find((i) => i.id === id);
@@ -94,4 +94,52 @@ test('a retry replaces only an errored episode of the same item', (t) => {
   const s = scoreRun(`${join(root, 'a')},${join(root, 'b')}`);
   assert.deepEqual(s.retried, ['library']);
   assert.equal(s.totals.done, 2); assert.equal(s.totals.errored, 0);
+});
+
+test('#6639: a new-engine run is scored from its seat folder: commands, bytes read and the ack words', (t) => {
+  const d = mkdtempSync(join(tmpdir(), 'errands-v2-'));
+  t.after(() => rmSync(d, { recursive: true, force: true }));
+  const sent = '2026-01-01T00:00:10.000Z', at = Date.parse(sent);
+  writeJson(join(d, 'result.json'), { battery: 'errands-v1', engine: 'v2', maxUsd: 2, spentUsd: 0.42, episodes: [
+    { item: 'where-am-i', engine: 'v2', repeat: 1, succeeded: true, why: 'all held', sentAt: sent, card: { state: 'done', outcome: 'done' }, seat: { modelTurns: 1, costUsd: 0.42, cliCalls: {} }, refusals: {} },
+    { item: 'say-hello', engine: 'v2', repeat: 1, succeeded: true, why: 'said a line', sentAt: sent, card: { state: 'done', outcome: 'done' }, seat: { modelTurns: 0, costUsd: 0, cliCalls: {} }, refusals: {} }] });
+  const jsonl = (rows) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  // a live seat: its turn's stream (the wake first) and the client's own log of its commands
+  const live = join(d, 'episodes', '001-where-am-i-r1', 'seats', 'wren');
+  mkdirSync(live, { recursive: true });
+  writeFileSync(join(live, 'turn-1.jsonl'), jsonl([{ type: 'harness_user', text: 'wake' },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node eden.mjs look' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', content: '{"here":"the green"}' }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node eden.mjs ack m_1 "On the Green field" --close done' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', content: '{"ok":true}' }] } }]));
+  writeFileSync(join(live, 'commands.jsonl'), jsonl([{ at: at + 1, words: ['look'], answer: { here: 'the green' } }, { at: at + 2, words: ['ack', 'm_1', 'On the Green field', '--close', 'done'], answer: { ok: true } }]));
+  // a scripted seat: no turns; its paired home's command log
+  const home = join(d, 'episodes', '002-say-hello-r1', 'seats', 'wren', 'wren');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, 'commands.jsonl'), jsonl([{ at: at - 5, words: ['act', 'life:join', '--wait'], answer: { ok: true } }, { at: at + 1, words: ['pending'], answer: { open: [] } },
+    { at: at + 2, words: ['say', 'Hello, everyone!'], answer: { ok: true } }, { at: at + 3, words: ['ack', 'm_2', 'I said hello.', '--close', 'done'], answer: { ok: true } }]));
+  const s = scoreRun(d);
+  const [a, b] = s.items;
+  assert.deepEqual([a.commands, a.bytesRead], [2, 4 + '{"here":"the green"}'.length + '{"ok":true}'.length]);
+  assert.equal(a.truthful, true, 'the ack words name the field');
+  assert.deepEqual([b.commands, b.bytesRead], [2, 2 * '{"ok":true}'.length], 'only commands since the message, its own polls apart');
+  assert.match(render(s), /spent \$0.42 of a \$2 cap/);
+  assert.equal(seatSideV2({ commands: [{ at: 1, words: ['ack', 'm', 'Moss is here'] }] }, 0).reportText, 'Moss is here');
+});
+
+test('#6639: errands run --engine v2 runs soul-eval on the new engine, a live seat under its paid cap', (t) => {
+  const d = mkdtempSync(join(tmpdir(), 'errands-run-'));
+  t.after(() => rmSync(d, { recursive: true, force: true }));
+  let args = null;
+  const spawn = (_node, a) => { args = a; writeJson(join(d, 'run.json'), {}); return { status: 0 }; };
+  runErrands({ seat: 'stand-in', engine: 'v2', out: d, items: 'say-hello' }, { spawn });
+  assert.deepEqual(args.slice(2, 4), ['--engine', 'v2']);
+  assert.ok(!args.includes('--server-root'), 'no old server');
+  const prev = process.env.SEAT_CONFIG_DIR; process.env.SEAT_CONFIG_DIR = d;
+  try {
+    assert.throws(() => runErrands({ seat: 'haiku', engine: 'v2', out: d }, { spawn }), /--max-usd/);
+    runErrands({ seat: 'haiku', engine: 'v2', out: d, 'max-usd': '0.5' }, { spawn, preflightFn: () => ({ ok: true }) });
+    assert.deepEqual(args.slice(args.indexOf('--max-usd'), args.indexOf('--max-usd') + 2), ['--max-usd', '0.5']);
+  } finally { if (prev == null) delete process.env.SEAT_CONFIG_DIR; else process.env.SEAT_CONFIG_DIR = prev; }
+  assert.throws(() => runErrands({ seat: 'stand-in', engine: 'v3', out: d }, { spawn }), /--engine v2/);
 });
