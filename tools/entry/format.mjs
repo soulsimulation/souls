@@ -44,6 +44,8 @@ export const RECORD_TYPES = Object.freeze(['bool', 'enum', 'int', 'duration']);
 /** The largest bound a list may declare: it is set whole on every change, so it stays in tens (Engine v2 F11, #2774). */
 export const LIST_MOST = 100;
 export const RECORD_FIELDS_MOST = 8;
+/** A card names at most this many of its kind's parts (#6449). */
+export const CARD_PARTS_MOST = 12;
 /** Whole-number units for an `int` field; a rate is `<unit>/s`. Durations are their own type, in microseconds. */
 export const UNITS = Object.freeze(['count', 'mm', 'g', 'mg', 'mC', 'permille']);
 /** The audience rules a field may declare: the one closed list (SA-F8, #2849). A rule names a link type, never a Soul;
@@ -240,7 +242,7 @@ export function validateEntry(entry) {
   }
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
-  if (entry.card !== undefined) card(entry.card, text, err);
+  if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {
     const p = `howtos.${name}`;
     if (!isObj(h)) { err(p, 'a how-to is an object'); continue; }
@@ -275,11 +277,11 @@ function section(entry, key, err) {
   return v;
 }
 
-// A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word and
-// synonyms. All are words, so all are named by reference to the text table.
-function card(c, text, err) {
+// A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word,
+// synonyms, and its named parts (#6449). All are words, so all are named by reference to the text table.
+function card(c, text, points, slots, err) {
   if (!isObj(c)) { err('card', 'an object'); return; }
-  only(c, ['text', 'category', 'synonyms'], 'card', err);
+  only(c, ['text', 'category', 'synonyms', 'parts'], 'card', err);
   if (!(typeof c.text === 'string' && c.text in text)) err('card.text', 'names an entry of the text table');
   if (c.category !== undefined) {
     if (!(typeof c.category === 'string' && c.category in text)) err('card.category', 'names an entry of the text table (one word)');
@@ -288,6 +290,25 @@ function card(c, text, err) {
   if (c.synonyms !== undefined) {
     if (!Array.isArray(c.synonyms) || c.synonyms.length === 0) err('card.synonyms', 'a list of names of the text table');
     else c.synonyms.forEach((k, i) => { if (!(typeof k === 'string' && k in text)) err(`card.synonyms.${i}`, 'names an entry of the text table (the words themselves are not written here)'); });
+  }
+  // A named part ("the pool table's break end") is words for one point or slot of the kind, never a node.
+  if (c.parts !== undefined) {
+    if (!Array.isArray(c.parts) || c.parts.length === 0 || c.parts.length > CARD_PARTS_MOST) { err('card.parts', `a list of one to ${CARD_PARTS_MOST} named parts`); return; }
+    c.parts.forEach((part, i) => {
+      const p = `card.parts.${i}`;
+      if (!isObj(part)) { err(p, 'a part is an object, {"name", "aka", "at"}'); return; }
+      only(part, ['name', 'aka', 'at'], p, err);
+      const words = (k, at) => {
+        if (!(typeof k === 'string' && k in text)) err(at, 'names an entry of the text table (the words themselves are not written here)');
+        else { const n = text[k].trim().split(/\s+/).length; if (n > 3) err(at, `one to three words: its text entry has ${n}`); }
+      };
+      words(part.name, `${p}.name`);
+      if (part.aka !== undefined) {
+        if (!Array.isArray(part.aka) || part.aka.length === 0) err(`${p}.aka`, 'a list of names of the text table');
+        else part.aka.forEach((k, j) => words(k, `${p}.aka.${j}`));
+      }
+      if (!(typeof part.at === 'string' && (Object.hasOwn(points, part.at) || Object.hasOwn(slots, part.at)))) err(`${p}.at`, 'names a point or a slot of this entry');
+    });
   }
 }
 
