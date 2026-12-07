@@ -108,7 +108,7 @@ test('discovery rejects a client that hides a required argument, before sending 
   const calls = [];
   const seat = { label: 'Reader', cli: async (...words) => {
     calls.push(words);
-    if (words[0] === 'together') return { ok: true, activities: ['hall-lecture', 'speaker-introduction', 'round-of-applause'].map((word) => ({ word, card: word })) };
+    if (words[0] === 'together') return { ok: true, activities: ['screen-lecture', 'speaker-introduction', 'round-of-applause'].map((word) => ({ word, card: word })) };
     if (words[0] === 'inspect') return { ok: true, offers: words[1] === 'lectern' ? lecture : question, card: 'Post a question, then withdraw your request.' };
     return { ok: true };
   } };
