@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { FULL_EVENTS, GOD_SKILL_TESTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, windowFor, windowed } from './ci-scope.mjs';
+import { FULL_EVENTS, GOD_SKILL_TESTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 
@@ -355,8 +355,12 @@ test('ci-ok: a ready pull_request with only light legs green passes; a failed le
   const verdict = env => { try { execFileSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...env }, stdio: 'ignore' }); return 'pass'; } catch { return 'fail'; } };
   const pr = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
   assert.equal(pr.deferred, 'false', 'the deferral step does not run');
-  const needs = { SCOPE: 'success', REPO: 'success', QUALIFY: 'success', ANY: pr.any, SMOKE: 'success', SMOKE_SELECTED: pr.smoke };
+  const needs = { SCOPE: 'success', REPO: 'success', QUALIFY: 'success', ANY: pr.any, SMOKE: 'success', SMOKE_SELECTED: pr.smoke, BUNDLE: 'skipped', BUNDLE_SELECTED: pr.bundle };
+  assert.equal(pr.bundle, 'false', 'a server change does not move the release bundle');
   assert.equal(verdict(needs), 'pass');
+  assert.equal(verdict({ ...needs, BUNDLE_SELECTED: 'true', BUNDLE: 'success' }), 'pass');
+  assert.equal(verdict({ ...needs, BUNDLE_SELECTED: 'true', BUNDLE: 'failure' }), 'fail', 'the release bundle check failed (#6367)');
+  assert.equal(verdict({ ...needs, BUNDLE_SELECTED: 'true', BUNDLE: 'skipped' }), 'fail', 'a selected bundle check that did not run');
   assert.equal(verdict({ ...needs, QUALIFY: 'failure' }), 'fail', 'a light leg that failed');
   assert.equal(verdict({ ...needs, SMOKE: 'failure' }), 'fail');
   assert.equal(verdict({ ...needs, CODEX_FILES: 'failure' }), 'fail', 'a PR that changes Codex files (#5068)');
@@ -617,7 +621,8 @@ test('ci-ok: on a green head it passes with repo, qualify and smoke skipped; a s
   const script = ok.slice(ok.indexOf('        run: |\n', ok.indexOf('SCOPE:')) + 15).split('\n').filter(l => l.startsWith('          ')).map(l => l.slice(10)).join('\n');
   const verdict = env => { try { execFileSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...env }, stdio: 'ignore' }); return 'pass'; } catch { return 'fail'; } };
   const g = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["merge:ready"]', '--green-at-head', 'true');
-  const skipped = { SCOPE: 'success', REPO: 'skipped', QUALIFY: 'skipped', ANY: g.any, SMOKE: 'skipped', SMOKE_SELECTED: g.smoke, GREEN: g.green };
+  const skipped = { SCOPE: 'success', REPO: 'skipped', QUALIFY: 'skipped', ANY: g.any, SMOKE: 'skipped', SMOKE_SELECTED: g.smoke, GREEN: g.green, BUNDLE: 'skipped', BUNDLE_SELECTED: g.bundle };
+  assert.equal(g.bundle, 'false', 'a green head runs no bundle check');
   assert.equal(verdict(skipped), 'pass');
   assert.equal(verdict({ ...skipped, GREEN: 'false' }), 'fail', 'repo skipped without a green head');
   assert.equal(verdict({ ...skipped, SCOPE: 'failure' }), 'fail');
@@ -647,7 +652,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, codex-files, client-moved, qualify, smoke, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, codex-files, client-moved, qualify, smoke, release-bundle, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
 });
 
@@ -681,4 +686,14 @@ test('every tools/playtest test file is in exactly one of the playtest sets or l
   for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
   assert.deepEqual([...ci, ...nightly, ...out].sort(), all);
   assert.ok(ci.length > 100, `${ci.length} files in the playtest job`);
+});
+
+test('the release bundle check runs on what the release bundle reads or installs, and with no diff (#6367)', () => {
+  for (const f of ['packages/ground/src/forms.ts', 'v2/client/release.json', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/install.sh',
+    'v2/tools/import-body/prepare.mjs', 'v2/web/package-lock.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
+    'pnpm-lock.yaml', 'package.json']) assert.equal(bundleFor([f]), true, f);
+  for (const f of ['apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'docs/testing.md', 'v2/web/src/main.ts', 'changes/x.md'])
+    assert.equal(bundleFor([f]), false, f);
+  assert.equal(bundleFor(null), true);
+  assert.equal(bundleFor([]), true);
 });

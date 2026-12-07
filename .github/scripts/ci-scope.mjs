@@ -12,6 +12,8 @@
 // fragment beside other files selects nothing itself. The v2 legs each run on their own inputs (V2_PATHS).
 // No diff, an unreadable one or an empty one runs every job. Writes `matrix`, `any`, `scope` and `smoke` to $GITHUB_OUTPUT.
 // `smoke` (the browser local smoke, e2e/local-smoke.mjs) runs when apps/web, apps/server or e2e change, or with no diff.
+// `bundle` (the release bundle check, v2/tools/ops/release/bundle-check.sh) runs when BUNDLE_PATHS change, or with no
+// diff; it is light, so the CI window does not defer it, and a head already green skips it.
 //
 // The CI window (docs/testing.md#ci-window): a pull request run does its heavy jobs (the qualify matrix and the smoke)
 // whenever the PR is not a draft (--draft from the event), with no label, or when CI was requested for it by hand (--event request: `gh workflow run ci.yml --ref <branch> -f pr=<n>`, scoped by the PR's paths
@@ -174,6 +176,11 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
 /** The local smoke job: changes under apps/web, apps/server or e2e; no diff or an empty one runs it too. */
 export const SMOKE_PATHS = /^(apps\/web|apps\/server|e2e)\//;
 export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.test(f));
+
+/** The release bundle check (#6367: release.sh bundle with the release's own install, no cargo): changes to what the
+ *  bundle reads or installs, the release scripts and workflows; no diff or an empty one runs it too. */
+export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/import-body\/|v2\/web\/package(?:-lock)?\.json$|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
+export const bundleFor = files => !files?.length || files.some(f => BUNDLE_PATHS.test(f));
 
 /** Events whose runs check everything regardless of the changed paths. */
 export const FULL_EVENTS = ['schedule', 'workflow_dispatch'];
@@ -348,11 +355,11 @@ async function main(argv) {
   const win = windowFor({ event, draft: opt('--draft') === 'true' });
   const own = lightOnly(fullOnly(full.include, event), event);
   const plan = { ...full, ...windowed({ include: own.include, smoke: smokeFor(files) }, win, { greenAtHead: opt('--green-at-head') === 'true' }) };
-  const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why };
+  const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why, bundle: String(plan.green !== true && bundleFor(files)) };
   console.log(JSON.stringify({ ...out, matrix: plan.include.map(j => j.name), selected: own.include.map(j => j.name), daily: own.daily, diff: plan.diff }, null, 2));
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(out).map(([k, v]) => `${k}=${v}\n`).join(''));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-    `### CI scope: ${plan.scope}\n\nJobs: ${plan.include.map(j => '`' + j.name + '`').join(', ') || 'none (docs/tools only)'}; local smoke: ${out.smoke}\n` +
+    `### CI scope: ${plan.scope}\n\nJobs: ${plan.include.map(j => '`' + j.name + '`').join(', ') || 'none (docs/tools only)'}; local smoke: ${out.smoke}; release bundle: ${out.bundle}\n` +
     (own.daily.length ? `\nLeft to the daily full run on main (06:23 UTC) and the release gate: ${own.daily.map(n => '`' + n + '`').join(', ')}\n` : '') +
     (plan.deferred ? `\n**Full CI deferred** (${plan.why}): ${own.include.length} job(s) selected, none run. Mark the PR ready for review to run them (docs/testing.md#ci-window).\n` : ''));
 }
