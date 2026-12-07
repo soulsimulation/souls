@@ -844,29 +844,34 @@ fn the_exact_lookup_holds_where_the_mover_holds() {
     let t = w.town();
     let s = &t.surfaces[&w.ground];
     let side = crate::ground::SQUARE * MM;
-    let (mut held, mut lines) = (0, 0);
+    let exact = |x: i64, z: i64| {
+        let mover = s.holds([x, z]);
+        let found = t.map.spot_exact(w.ground, Vec3::new(x, 0, z)).is_some();
+        assert_eq!(found, mover, "({x}, {z}) µm");
+        mover
+    };
+    let (mut held, mut lines, mut outer) = (0, 0, 0);
     for i in -8..=8 {
         for j in -8..=8 {
-            for (dx, dz) in [
-                (0, 0),
-                (1, 0),
-                (-1, 0),
-                (0, -1),
-                (-1, -1),
-                (side / 2, side / 3),
-            ] {
-                let (x, z) = (i * side + dx, j * side + dz);
-                let mover = s.holds([x, z]);
-                let exact = t.map.spot_exact(w.ground, Vec3::new(x, 0, z)).is_some();
-                assert_eq!(exact, mover, "({x}, {z}) µm");
-                held += usize::from(mover);
-                lines += usize::from(mover && (dx == 0 || dz == 0));
+            let (x, z) = (i * side, j * side + side / 3);
+            for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, -1), (-1, -1), (side / 2, 0)] {
+                held += usize::from(exact(x + dx, z + dz));
             }
+            // On a square's line across x: held, and an outer line where only one side is ground.
+            if exact(x, z) {
+                lines += 1;
+                outer += usize::from(exact(x - 1, z) != exact(x + 1, z));
+            }
+            held += usize::from(exact(i * side, j * side));
         }
     }
     assert!(
         held > 0 && lines > 0,
         "the sample reaches the ground and its lines"
+    );
+    assert!(
+        outer > 0,
+        "the sample reaches the open ground's outer lines"
     );
 }
 
