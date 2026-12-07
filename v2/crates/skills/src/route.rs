@@ -39,7 +39,7 @@
 //!   counted only once it leaves the edge's line (held there, it is at the edge still, #6185), the part of a step
 //!   pressing into that edge that slides along it keeps within the guard's bounds too (#4215, A2-2).
 //! - **Giving way** (#6775). Held by a body standing ahead with no way round it (a passage narrower than two
-//!   bodies' room), the higher id gives way: it stands and names the other on its own body
+//!   bodies' room) and no third body in reach, the higher id gives way: it stands and names the other on its own body
 //!   ([`F_GIVES_WAY`]). The one named passes it one radius and slack off, as it passes a still body the world named.
 //!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk);
 //!   it does not give way to that body again while it stands there.
@@ -1024,10 +1024,12 @@ impl Skill for Route {
                     if self.blocked >= DETOUR_AFTER {
                         self.blocked = 0;
                         let way = self.way_round(host, (p, aim), b.position, &near, wait);
-                        // No way round it from here: the higher id gives way, the lower steps back if it can
-                        // (#6775). Two that both stepped back would meet again where they stood.
+                        // No way round it from here, and the two are alone (no third body in reach: a crowd is
+                        // the ladder's): the higher id gives way, the lower steps back if it can (#6775). Two that
+                        // both stepped back would meet again where they stood.
                         let gives = !matches!(way, Some((_, false)))
                             && b.id < body
+                            && near.iter().all(|n| n.id == b.id || dist(n) > 2 * room)
                             && self.giving.is_none()
                             && !self.vain.contains(&(b.id, b.position));
                         if gives {

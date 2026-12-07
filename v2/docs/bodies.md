@@ -103,7 +103,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
    (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
    taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Giving way (#6775).**
-   Two walkers that hold each other where neither has a way round (a passage narrower than two bodies' room): the
+   Two walkers that hold each other where neither has a way round (a passage narrower than two bodies' room) and no third body
+   is within two rooms of them: the
    higher id stands and sets field 51 on its own body, the id of the one it gives way to (`[]` when it stops); the one
    named passes it one radius and 15 mm off, and the one standing walks on once that one is past, or has stood 20
    ticks without passing. A walk held near its goal by a body at rest nearer it sets field 49 (1)
