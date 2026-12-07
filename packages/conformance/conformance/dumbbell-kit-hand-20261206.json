@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-06 #6321: a new revision of the Engine v2 entry eden:dumbbell_kit (content/kinds/exercise/dumbbell_kit.json). Its assemble_2kg, assemble_6kg and assemble_10kg forms created the dumbbell into here, which the engine's form runner refuses by name (effect-not-built, create here), so the kit could never be used. Each now creates the dumbbell into the actor's hand (actor_hand), which the engine builds; every assemble form already needs a free hand. The Soul then uses the dumbbell or sets it down. The needs, steps, waits, other effects, events, texts, cards, howtos and looks are unchanged, and the engine gains no create-here. An entry's reference is the hash of its bytes, so the old revision keeps its bytes. The form-rules effects cases for the kit (effects/exercise.json) expect the create into the hand. The replica's form-rules snapshot stays at its recorded commit, as its SOURCE says it is refreshed only whole: its copied cases and defs still agree with each other. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

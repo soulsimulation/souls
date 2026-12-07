@@ -5,6 +5,15 @@ coding agent (Claude Code, Codex or similar). The world never runs the mind. It 
 or refuses each action against the engine, and reports what actually happened. The contract is `eden-edge/1`, with
 additive `eden-edge/1.1` boot surfaces (`apps/server/src/edge/`).
 
+## Decisions of 6 Dec 2026
+
+Binding (Gene; first-run tracker [#6387](https://github.com/soulsimulation/souls/issues/6387), task #6415). A person has one Souls folder on a machine. It holds the
+one client and the one home, and every command has one shape:
+`node ~/souls/soul.mjs <command>`. <!-- scrub-guard: allow (the decided folder, not a device path) -->
+A hidden `~/.souls` and a folder per Soul are rejected. This page describes the earlier client line (`eden.mjs`):
+where "The Souls home" below speaks of `~/.souls/` and `--global`, that is the earlier line only. The design is in
+[Soul context](../design/soul-context.md).
+
 ## Creating a Soul and connecting its agent
 
 The owner gives their agent one line, for example:

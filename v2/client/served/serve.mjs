@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Answers the served client's addresses from a folder build.mjs wrote (Engine v2 R17, #2818), under any world's
-// address: `<world>/eden.mjs`, `/eden.mjs.sha256`, `/skill.md`, `/creator.md`, `/instructions.md`, `/safety.md`, `/replica.js`, `/replica_bg.wasm`, and
+// address: `<world>/soul.mjs` and `/eden.mjs` (the same bytes, K37 #6088), `/soul.mjs.sha256`, `/eden.mjs.sha256`, `/skill.md`, `/creator.md`, `/instructions.md`, `/safety.md`, `/replica.js`, `/replica_bg.wasm`, and
 // `<world>/v1/config` as `{soulClient}`. Plain 200s with no redirect and no sign-in (docs/architecture/api.md,
 // "Soul client upgrade", frozen). Whatever answers a world's address mounts `answer` (R18 #2821); on a machine the
 // release puts the folder at /usr/local/lib/souls/client (v2/tools/ops/release/release.sh `move`).
@@ -14,11 +14,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TYPES = {
-  'eden.mjs': 'text/javascript; charset=utf-8', 'replica.js': 'text/javascript; charset=utf-8',
+  'soul.mjs': 'text/javascript; charset=utf-8', 'eden.mjs': 'text/javascript; charset=utf-8', 'replica.js': 'text/javascript; charset=utf-8',
   'replica_bg.wasm': 'application/wasm', 'skill.md': 'text/markdown; charset=utf-8',
   'creator.md': 'text/markdown; charset=utf-8', 'instructions.md': 'text/markdown; charset=utf-8',
-  'safety.md': 'text/markdown; charset=utf-8', 'eden.mjs.sha256': 'text/plain; charset=utf-8',
+  'safety.md': 'text/markdown; charset=utf-8', 'soul.mjs.sha256': 'text/plain; charset=utf-8', 'eden.mjs.sha256': 'text/plain; charset=utf-8',
 };
+/** K37 (#6088): the client's name and its first one are the same bytes; a release that has only one answers for both. */
+const OTHER = { 'soul.mjs': 'eden.mjs', 'eden.mjs': 'soul.mjs' };
 
 /** The answer for `path` (no query), or null when it is not one of the served addresses. */
 export function answer(dir, path) {
@@ -27,9 +29,20 @@ export function answer(dir, path) {
   if (!config && !TYPES[name]) return null;
   try {
     if (config) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient: JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8')) })) };
-    return { status: 200, type: TYPES[name], body: readFileSync(join(dir, name)) };
+    return { status: 200, type: TYPES[name], body: fileOf(dir, name) };
   } catch {
     return null;
+  }
+}
+
+/** A served file's bytes; the client, or its check line, under the other name when the release has only that one. */
+function fileOf(dir, name) {
+  try { return readFileSync(join(dir, name)); } catch (e) {
+    const [client, check] = name.split(/(?=\.sha256$)/), other = OTHER[client];
+    if (e.code !== 'ENOENT' || !other) throw e;
+    const bytes = readFileSync(join(dir, `${other}${check ?? ''}`));
+    // A check line names the file it checks: `<hex>  <name>`, so `shasum -c` checks the file fetched under this name.
+    return check ? Buffer.from(bytes.toString('utf8').replace(new RegExp(` ${other.replace('.', '\\.')}$`, 'm'), ` ${client}`)) : bytes;
   }
 }
 

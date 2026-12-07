@@ -9,13 +9,14 @@ import { BARE, bareAct } from '../check/bare.mjs';
 import { sitByKind } from '../check/by-kind.mjs';
 import { isGesture, repeatsOf } from '../check/offers.mjs';
 import { pointOf } from '../carry/carry.mjs';
+import { CODES as WRONG, isActWord, missingColon, needsAnId, notOffered } from '../check/wrong-form.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
 // functions as they are, and through `daemon` the values it changes (signedIn).
-let ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
+let ageNow, answer, awayControl, copy, findRows, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
   requestAuthority, save, scope, seat, send, state, unhex, wire, daemon;
 export function bind(d) {
-  ({ ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
+  ({ ageNow, answer, awayControl, copy, findRows, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
     requestAuthority, save, scope, seat, send, state, unhex, wire, daemon } = d);
 }
 
@@ -85,6 +86,10 @@ const MOVES = new Set(['walk', 'sit', 'lie', 'rise']); // worldd's bodies take t
 /** Q1: everyday words for the body's hand acts, read only where the thing itself offers no act by that word. */
 const HANDS = { take: 'pick_up', pick: 'pick_up', grab: 'pick_up', pickup: 'pick_up', 'pick-up': 'pick_up' };
 
+/** K49 (#6191, `check/wrong-form.mjs`): the act words no kind names, and what a wrong form's help reads. */
+const EXTRA = new Set([...MOVES, ...Object.keys(HANDS)]);
+const wrongCtx = () => { const rows = rowsOf(copy); return { rows, kinds: heldKinds(), me: [...rows.values()].find((r) => r.soul === ME) ?? rows.get(ME) ?? null, find: findRows, extra: EXTRA }; };
+
 /**
  * C10 (#3414): the thin command's act words as candidates, best first. A word is an offered act, `<verb>:<id>` (a
  * verb with no namespace is the world's form: `sit:<id>` is `<ns>:sit` on that thing), a bare id (walk to it), or a
@@ -147,7 +152,10 @@ export function actsOf(words) {
     }
     // #3178: `sit:<kind>` (sit:bench, sit:chair) is any free one of that kind where the Soul is, nearest it
     else if (/^sit:/.test(w) && by(w)) out.push(by(w));
-    else if (k > 0 && ID.test(tail) && CARRIER.test(w.slice(0, k))) out.push({ verb: w.slice(0, k), this: tail, carrier: true });
+    // K49: an act's word and then words that are not an id (`walk:pond`, `sit:the bench near the pond`)
+    else if (w.indexOf(':') > 0 && !ID.test(w.slice(w.indexOf(':') + 1).trim()) && isActWord(w.slice(0, w.indexOf(':')), wrongCtx())) {
+      throw needsAnId(w.slice(0, w.indexOf(':')), w.slice(w.indexOf(':') + 1).trim(), wrongCtx());
+    } else if (k > 0 && ID.test(tail) && CARRIER.test(w.slice(0, k))) out.push({ verb: w.slice(0, k), this: tail, carrier: true });
     else if (k > 0 && ID.test(tail)) {
       const verb = w.slice(0, k), form = verb.replace(/^.*:/, '');
       // Q1: `<verb>:<thing>` where the thing offers no such act and the Soul's own body does, with a thing to take
@@ -156,6 +164,11 @@ export function actsOf(words) {
       const snake = form.replace(/-/g, '_'), f = HANDS[form] ?? snake, mine = theirs && !theirs[snake] && tail !== own().id ? own().forms[f] : null;
       const take = mine ? Object.entries(mine.takes ?? {}).find(([, t]) => t?.type === 'thing' && !t.select)?.[0] : null;
       if (take && own().id) { out.push({ verb: `${NS}:${f}`, this: own().id, form: f, args: { [take]: tail } }); continue; }
+      // K49: the thing's kind is here and offers no act by that word: the world would refuse it with no detail. A
+      // creator's kind (a row with an `entry`, #3697) is the world's to refuse, as a built-in kind's unknown form is
+      // (`refused bad_input`): its receipt then carries this help (`formHelp`), so only that path checks it here.
+      const checked = helping || !(rows ??= rowsOf(copy)).get(tail)?.entry;
+      if (checked && theirs && !theirs[snake] && !theirs[form] && !(HANDS[form] && theirs[HANDS[form]])) throw notOffered(form, tail, wrongCtx());
       out.push({ verb: verb.includes(':') ? verb : `${NS}:${verb}`, this: tail, ...(MOVES.has(form) ? {} : { form }) });
     } else {
       // Q1: a bare word that names an act of the Soul's own body (`wave`, `clap`, `lie_down`, `pick_up`): that act on
@@ -165,13 +178,34 @@ export function actsOf(words) {
       else if (BARE.test(w)) {
         // A bare word the body does not offer (`rise`, a thing's `exercise`): the one act here by that word, read in
         // its place with its defaults (`check/bare.mjs`); several or none are refused with the choices named
-        const b = bareAct(w, { rows: rows ??= rowsOf(copy), kinds: kinds ??= heldKinds(), me: own().row, ns: NS });
+        let b;
+        // K49: refused as a word alone and followed by a thing (`walk pond`, `sit <id>`): a missing `:`
+        try { b = bareAct(w, { rows: rows ??= rowsOf(copy), kinds: kinds ??= heldKinds(), me: own().row, ns: NS }); } catch (e) {
+          const m = isActWord(w, wrongCtx()) ? missingColon(w, list.slice(i + 1), wrongCtx()) : null;
+          throw m ? Object.assign(m, { was: e.code ?? 'refused' }) : e;
+        }
         if (b.words) { list.splice(i, 1, ...b.words); i--; } else out.push({ verb: b.verb, ...(b.this ? { this: b.this } : {}) });
       } else out.push({ verb: w });
     }
   }
   return out;
 }
+
+/**
+ * K49: for receipt `r` the world refused with a code and no detail, the help `actsOf` gives the same act as words
+ * (`<verb>:<target>`): `{detail, try}`, or null when the client finds nothing wrong with it.
+ */
+export function formHelp(r) {
+  const verb = String(r.verbs?.[0] ?? ''), target = String(r.target ?? '').split(' ')[0];
+  const word = target ? `${verb.replace(/^[^:]*:(?=[^:]+$)/, '')}:${target}` : verb;
+  helping = true;
+  try { actsOf([word]); } catch (e) {
+    if (WRONG.includes(e.code)) return { detail: e.message, ...(e.try ? { try: e.try } : {}) };
+  } finally { helping = false; }
+  return null;
+}
+/** Whether `actsOf` runs for `formHelp`: then a creator's kind's missing form is named too. */
+let helping = false;
 
 /** Continuous activities: how long candidate `c`'s form keeps its moves up, s (`repeatsOf`), from its target's kind. */
 export function repeatsFor(c) {

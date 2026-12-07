@@ -11,6 +11,22 @@ Souls independently agree to a bounded activity, then the world executes its con
 A manager can organize work but cannot commandeer another owner's Soul. The first two-person carry and first
 six-volunteer rack bay are useful milestones; neither completes this program.
 
+## Decisions of 6 Dec 2026
+
+Binding, from the rack lane's tracker [#6392](https://github.com/soulsimulation/souls/issues/6392) and the activities lane's [#6391](https://github.com/soulsimulation/souls/issues/6391).
+
+- The gate for joined building is one demo: four ordinary Souls, each driven by its owner's agent through the
+  released client, build a 13-place rack bay on soul.game, twice, on two fresh sites, with one uncut clip of the
+  second pass taken from the page. A timber shade, which is not a rack, is built the same way once.
+- It replaces the earlier acceptance of six builds with two runs each (#5879). Larger builds are nightly tests,
+  not gates.
+- The rack bay is the most ambitious instance of a group activity made from general blocks: nothing in the engine
+  names a rack.
+- The work lands as a short train of pull requests, each green by itself, engine first and switched off by data.
+  Proof is `ci` on the pull request and the named test's line in its log.
+- "Delivery order and work boundaries" below is history. The order of work is the two trackers', and several lanes
+  run at once ([coordinator](../process/development-coordinator.md)).
+
 ## Scope and existing foundations
 
 Required outcomes are the coordination lifecycle, authentic construction recovery, working examples across all
@@ -313,7 +329,8 @@ retirement #387 must preserve required capabilities and evidence first.
 
 The combined default order is basic telemetry, the local inspector, core control and expressive composition,
 then physical inventory/contract, safe carry, first bay, other families, extended Lab and final qualification.
-One coordinator and one serial implementation worker serve the combined agenda; ordinary component proof and
+~~One coordinator and one serial implementation worker serve the combined agenda;~~ (6 Dec 2026: one coordinator,
+several lanes; see the decisions above.) Ordinary component proof and
 review happen throughout. Shared persistence/claim/controller paths have one writer at a time.
 Use separate issue workspaces/data/ports and early PRs. Do not start a parallel implementation over active
 performance #556 renderer/audio work; adopt its final source or coordinate the exact surfaces at a checkpoint.

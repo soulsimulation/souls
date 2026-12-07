@@ -1,0 +1,31 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "note": "Eden showcase S13 (#6230, plan #6217): the greenhouse, the garden and the waterside. In the village greenhouse, beside its five planter beds: a cutting plant, a pruning shrub and a flower press along the east wall, three nursery pots and a harvest basket of six tomatoes along the south wall, and three ripe tomatoes on the bed by the door. By the park pond, east of its jetty: an angling pool with a creel on its bank and a bench facing it. In the village stone garden: a stone cairn and a sand garden. Only adds things; names never change, so a second run sends nothing.",
+  "views": [
+    {"name": "greenhouse-east", "from": [67.6, 2.0, 36.9], "at": [73.4, 0.6, 34.6], "fov": 70},
+    {"name": "greenhouse-south", "from": [72.4, 2.0, 33.0], "at": [67.2, 0.4, 36.6], "fov": 70},
+    {"name": "greenhouse-basket", "from": [69.6, 1.5, 35.1], "at": [67.6, 0.3, 37.0], "fov": 60},
+    {"name": "greenhouse-tomatoes", "from": [69.4, 1.3, 37.0], "at": [70.8, 0.5, 36.2], "fov": 55},
+    {"name": "greenhouse-east-wall", "from": [70.6, 1.6, 35.2], "at": [73.6, 0.7, 35.0], "fov": 65},
+    {"name": "angling-pool", "from": [5.5, 2.8, 120.5], "at": [12.5, 0.3, 116.5], "fov": 60},
+    {"name": "stone-garden", "from": [57.0, 3.0, -3.6], "at": [57.0, 0.4, -10.0], "fov": 60}
+  ],
+  "ops": [
+    {"op": "place", "name": "showcase-garden-pruning-shrub", "kind": "eden:pruning_shrub", "in": "eden-greenhouse/Greenhouse", "at": [4.4, 0, -1.5], "yaw": -1.5708, "title": "Pruning shrub"},
+    {"op": "place", "name": "showcase-garden-cutting-donor", "kind": "eden:cutting_donor", "in": "eden-greenhouse/Greenhouse", "at": [4.5, 0, 0.0], "yaw": -1.5708, "title": "Cutting plant"},
+    {"op": "place", "name": "showcase-garden-flower-press", "kind": "eden:flower_press", "in": "eden-greenhouse/Greenhouse", "at": [4.55, 0, 1.5], "yaw": -1.5708, "title": "Flower press"},
+    {"op": "place", "name": "showcase-garden-nursery-pot-1", "kind": "eden:nursery_pot", "in": "eden-greenhouse/Greenhouse", "at": [3.7, 0, 0.45], "title": "Nursery pot"},
+    {"op": "place", "name": "showcase-garden-nursery-pot-2", "kind": "eden:nursery_pot", "in": "eden-greenhouse/Greenhouse", "at": [-2.15, 0, 2.0], "yaw": 3.1416, "title": "Nursery pot"},
+    {"op": "place", "name": "showcase-garden-nursery-pot-3", "kind": "eden:nursery_pot", "in": "eden-greenhouse/Greenhouse", "at": [-2.7, 0, 2.0], "yaw": 3.1416, "title": "Nursery pot"},
+    {"op": "place", "name": "showcase-garden-harvest-basket", "kind": "eden:harvest_basket", "in": "eden-greenhouse/Greenhouse", "at": [-1.0, 0, 1.95], "yaw": 3.1416, "title": "Harvest basket", "fields": {"28": 6}},
+    {"op": "place", "name": "showcase-garden-tomato-1", "kind": "eden:tomato", "in": "greenhouse-bed-5", "at": [-0.45, 0.5, 0.22], "title": "Tomato"},
+    {"op": "place", "name": "showcase-garden-tomato-2", "kind": "eden:tomato", "in": "greenhouse-bed-5", "at": [0.0, 0.5, 0.24], "title": "Tomato"},
+    {"op": "place", "name": "showcase-garden-tomato-3", "kind": "eden:tomato", "in": "greenhouse-bed-5", "at": [0.45, 0.5, 0.22], "title": "Tomato"},
+    {"op": "place", "name": "showcase-garden-angling-pool", "kind": "eden:angling_pool", "in": "ground", "at": [12.5, 0, 115.5], "yaw": -1.5708, "title": "Angling pool"},
+    {"op": "place", "name": "showcase-garden-creel", "kind": "eden:creel", "in": "ground", "at": [10.9, 0, 117.4], "title": "Creel"},
+    {"op": "place", "name": "showcase-garden-angling-bench", "kind": "eden:bench", "in": "ground", "at": [12.5, 0, 118.6], "yaw": 3.1416, "title": "Bench by the angling pool"},
+    {"op": "place", "name": "showcase-garden-stone-cairn", "kind": "eden:stone_cairn", "in": "ground", "at": [55.5, 0, -10.0], "title": "Stone cairn"},
+    {"op": "place", "name": "showcase-garden-sand-garden", "kind": "eden:sand_garden", "in": "ground", "at": [58.8, 0, -10.5], "title": "Sand garden"}
+  ]
+}

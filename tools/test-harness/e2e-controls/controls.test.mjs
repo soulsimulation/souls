@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, followSoul, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, followSoul, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -30,6 +30,17 @@ test('steps skipped after a failed load fail the world, named in one line after 
   assert.deepEqual(v.failures, ['load: no moment drawn in 60 s', '2 step(s) skipped-after-load-failure: Live, Pause']);
   // a skipped step is never a pass, even alone
   assert.equal(verdict('eden', [{ name: 'load', ok: true, errors: [] }, { ...skip('Live'), ok: true }]).ok, false);
+});
+
+test('a lost WebGL context fails the world with one line naming the runner fault and the world, not the timeouts', () => {
+  const skip = (name) => ({ name, ok: false, skipped: SKIPPED_AFTER_GL_LOST, detail: SKIPPED_AFTER_GL_LOST, errors: [] });
+  const steps = [{ name: 'load', ok: true, errors: [] }, { name: 'Search (Explore)', ok: false, detail: 'locator.waitFor: Timeout 5000ms exceeded', errors: [] }, skip('Follow a Soul')];
+  const v = verdict('little-martians-arium', steps, { glLost: 'Search (Explore)' });
+  assert.equal(v.ok, false);
+  assert.deepEqual(v.failures, [`${GL_LOST} (little-martians-arium, during "Search (Explore)")`]);
+  assert.equal(GL_LOST, 'the GPU runner lost the WebGL context');
+  // no loss: the steps decide, as before
+  assert.deepEqual(verdict('eden', steps.slice(0, 2)).failures, ['Search (Explore): locator.waitFor: Timeout 5000ms exceeded']);
 });
 
 test('release.yml: the controls job runs on the GPU runner with a hardware SHIP_GPU', () => {

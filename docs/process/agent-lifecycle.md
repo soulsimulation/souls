@@ -14,18 +14,22 @@ tier, tries a reproduction on a fake-mind world, and marks it ready for an agent
 Plans for individual tasks, briefs and status notes live in the issue and its comments, never in the tree.
 Durable product direction belongs in design docs; see [planning and intake](planning.md).
 
-Apply [bounded execution](planning.md#bounded-execution): prefer single-digit-hour slices, finish the authorized
-outcome without routine milestone pauses, and get Gene's approval for substantial scope expansion. Use a supported
+Apply [bounded execution](planning.md#bounded-execution): keep a task within its ceiling (at most 4 hours; larger
+work is split), finish the authorized outcome without routine milestone pauses, and get the coordinator's yes for
+substantial scope expansion. Use a supported
 goal for sustained execution or a durable checkpoint when unavailable; neither changes proof or approval requirements.
 
-Under a coordinator's agenda, work is cut into **task issues** ([template](../../.github/ISSUE_TEMPLATE/task.yml)).
-The coordinator writes each one before dispatch: at most five acceptance items, the files it expects to touch (not a
-permission list), what is not in it, an estimate in agent-hours and a stop rule. One lane works one task and stops.
-The estimate is not a limit: the lane reports when stuck or about 2× over and continues unless told to stop. A defect found on the way is fixed in the same pull request, listed under "Also fixed", when the fix is
+Under the plan ([#6385](https://github.com/soulsimulation/souls/issues/6385)), work is cut into **task issues**
+([template](../../.github/ISSUE_TEMPLATE/task.yml)), listed in order on each lane's tracker.
+Each is written before dispatch: what is decided (binding), acceptance items, the files it expects to touch,
+what is not in it, and a ceiling in agent-hours. One lane works one task and stops.
+The ceiling is the hour at which the task stops and reports on its issue, finished or not; it comes from the
+measured ladder in the plan, and the work usually takes about half
+([ceilings](development-coordinator.md#ceilings)). A defect found on the way is fixed in the same pull request, listed under "Also fixed", when the fix is
 small (about 30 minutes or 50 lines), keeps the tier and stays in the area; otherwise it gets its own small pull
 request, with no issue. An issue is filed only for work that will not start today, needs Gene's decision or is larger
 than about 2 hours. With each release the coordinator posts a table of the
-tasks merged since the last one: estimate, hours taken, and how each ended (done, reported over the estimate,
+tasks merged since the last one: ceiling, hours taken, and how each ended (done, stopped at the ceiling,
 stopped on scope).
 
 ## 2. Branch
@@ -53,7 +57,7 @@ model locally; never point a test at production data.
 | T0 | docs, tools, process, CI | lint |
 | T1 | server or package logic, nothing visible | focused tests and typecheck |
 | T2 | visible UI or behaviour | T1 plus one uncut, real-speed clip of the changed journey on a fake-mind world (phone too when layout changed) |
-| T3 | Soul behaviour, navigation, engines, shared or brittle code | T2 plus a scenario playtest with two repeats per arm, a reviewer agent pass and maintainer sign-off |
+| T3 | Soul behaviour, navigation, engines, shared or brittle code | T2 plus a scenario playtest with two repeats per arm and one independent read (a second model's where the task says so) |
 | T4 | the release head | the remote gate, live walks, cdn-walk, changelog |
 
 **Proof levels are not equal.** A unit test proves the code does what the test says. A scripted e2e proves a script
@@ -92,24 +96,24 @@ walks and the full gate stay with the release. Server and launcher test files ta
 `tools/lib/test-port.ts`, so they can run beside other jobs and local processes on one host. Server discovery includes every nested `.test.ts` under
 `apps/server/src`; two deterministic shards plus the dedicated latency job cover that inventory exactly once.
 The `proof-check` bot keeps one comment
-up to date with the tier, the CI run at the head, and its advice on the journal entry; `proof-ok` itself fails only
-on the [required minimum](agent-workflow.md#pr-body). The `claude-review`
+up to date with the tier, the CI run at the head, and its advice on the journal entry; `proof-ok` itself never
+fails ([PR body](agent-workflow.md#pr-body)). The `claude-review`
 workflow is the default reviewer on every push, including whether the evidence supports each acceptance claim.
 An independent provider fallback follows the same [review contract and required checks](agent-workflow.md#review),
 with its source, reviewer and findings recorded explicitly. `@claude` in a PR review answers
-follow-ups, and the author answers each comment with a fix or a reason. The maintainer reviews T3 and above and
-anything labelled for them. See [review](review.md).
+follow-ups, and the author answers each comment with a fix or a reason. A T3 change gets one independent read
+before it merges; the coordinator signs it under the [approval matrix](agent-workflow.md#the-merge-train). Gene
+signs T4 and the reserved decisions only. See [review](review.md).
 
-The maintainer gate is part of `proof-ok`: at T3 and T4 it fails until the maintainer approves (or, on their own PR,
-adds `approved:maintainer`), so no merge path, the train or `gh pr merge --auto`, lands a gated PR without them
-([agent workflow](agent-workflow.md#the-merge-train)). `proof-ok` is skipped on drafts and runs when the PR is marked
-ready for review; check a draft locally with `node tools/proof/acceptance.mjs check`.
+Since 0.132 `proof-ok` always passes and no check asks for a sign-off
+([agent workflow](agent-workflow.md#the-merge-train)); check a PR body locally with
+`node tools/proof/acceptance.mjs check`.
 
 ## 7. Merge
 
 Label the PR `merge:ready`. The merge train merges it: T0–T2 automatically on green (as is when it merges cleanly and
 touches no engine or other strict path, otherwise rebased onto `main` and re-checked first), T3–T4 rebased,
-re-checked and after the maintainer approves (enforced by `proof-ok`). A conflict it cannot resolve gets
+re-checked and after the sign-off the approval matrix names (the coordinator for T3, Gene for T4). A conflict it cannot resolve gets
 `needs:rebase`. See [the merge train](agent-workflow.md#the-merge-train). `main` is always releasable.
 
 ## 8. Release

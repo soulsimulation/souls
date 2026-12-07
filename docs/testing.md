@@ -115,7 +115,11 @@ the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when 
 day it read below it with every day between read, the day is not after the world's own today, and the world had no
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
 events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
-are reported as `skipped-after-load-failure`, which fails the world as a failed step does. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
+are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
+context (`webglcontextlost` on a connected canvas) fails its world with one line, "the GPU runner lost the WebGL
+context (<slug>, during "<step>")", in place of the step timeouts that follow (the rest are
+`skipped-after-webgl-context-lost`): a runner fault, not a code fault; in the release it is also the job's error
+annotation. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
 401, `/mars-assets/static-manifest.json` is 200. It only clicks: it never submits a form or signs in, so run it against
 production any time:
 

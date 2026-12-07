@@ -592,7 +592,8 @@
                 "node": "db2a.0",
                 "kind": "eden:dumbbell_2kg",
                 "to": {
-                  "node": "room"
+                  "node": "b1",
+                  "hand": "left"
                 }
               },
               {
@@ -778,7 +779,8 @@
                 "node": "db6a.0",
                 "kind": "eden:dumbbell_6kg",
                 "to": {
-                  "node": "room"
+                  "node": "b1",
+                  "hand": "left"
                 }
               },
               {
@@ -986,7 +988,8 @@
                 "node": "db10a.0",
                 "kind": "eden:dumbbell_10kg",
                 "to": {
-                  "node": "room"
+                  "node": "b1",
+                  "hand": "left"
                 }
               },
               {

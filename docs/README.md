@@ -42,6 +42,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | I want to… | Read |
 |---|---|
 | oversee work, review proof or change worker capacity | [owner playbook](process/owner-playbook.md) |
+| run the plan as its coordinator, or see what is being built now | [development coordinator](process/development-coordinator.md), [plan #6385](https://github.com/soulsimulation/souls/issues/6385) and its lane trackers |
 | set direction or turn a request into work | [vision](design/vision.md), [roadmap](design/roadmap.md), [planning and intake](process/planning.md) |
 | improve agent control, diagnose delays and plan expressive collaboration | [agency quality design](design/agency-quality.md), [umbrella #623](https://github.com/soulsimulation/souls/issues/623) |
 | run Soul locally | [development](development.md) |
