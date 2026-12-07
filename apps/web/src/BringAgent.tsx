@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {pendingNewSoul,requestNewSoul,resumeNewSoul,dismissNewSoul} from './new-soul-entry.ts';
-import {agentOnboarding} from './auth-ui.ts';
+import {agentOnboarding,soulNameOk,SOUL_NAME_MAX} from './auth-ui.ts';
 import {windowCode} from './god-ui/join-api.ts';
 import './BringAgent.css';
 import {copyText,manualCopyHint} from './clipboard.ts';
@@ -10,12 +10,15 @@ const NEW_SOUL_ICON=<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" 
 export function BringAgent({auth,requireAuth=false,showButton=true,worldName,renderEntry}:{auth:{ready:boolean;authed:boolean;login():void;signInUrl?:string};requireAuth?:boolean;showButton?:boolean;worldName?:string;renderEntry?:(entry:ReactNode)=>ReactNode}){
  // lane PUX (LAP: every world): when signed in the prompt carries this window's code; the agent's request then comes up right here
  const [code,setCode]=useState<string|null>(null);
- const worldUrl=location.origin+location.pathname.replace(/\/+$/,''),{world,instructionsUrl,text}=agentOnboarding(worldUrl,worldName,code);
+ // #6565: the Soul's name, optional; the line carries it when the directory's rule accepts it
+ const [soulName,setSoulName]=useState('');
+ const worldUrl=location.origin+location.pathname.replace(/\/+$/,''),{world,instructionsUrl,name,text}=agentOnboarding(worldUrl,worldName,code,soulName);
+ const nameRefused=!!soulName.trim()&&!soulNameOk(soulName);
  const port={location,history:{replaceState:(data:unknown,title:string,url?:string|URL|null)=>history.replaceState(data,title,url)},storage:()=>sessionStorage};
  const [pending,setPending]=useState(()=>pendingNewSoul(worldUrl,location.hash,port.storage)),[open,setOpen]=useState(()=>location.hash==='#join'&&(!requireAuth||auth.authed)),[note,setNote]=useState(''),prompt=useRef<HTMLParagraphElement>(null),modal=useRef<HTMLElement>(null);
  useEffect(()=>{const h=()=>{if(location.hash==='#join'){setPending(true);if(!requireAuth||auth.authed)setOpen(true);}};addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h);},[auth.authed,requireAuth]);
  useEffect(()=>{if(resumeNewSoul(pending,requireAuth,auth.authed,worldUrl,port.storage)){setOpen(true);setPending(false);}},[pending,auth.authed,requireAuth]);
- useEffect(()=>{if(!open)return;const prior=document.activeElement as HTMLElement|null;modal.current?.querySelector<HTMLButtonElement>('.primary')?.focus();const k=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();close();}if(e.key==='Tab'){const nodes=[...modal.current?.querySelectorAll<HTMLElement>('button,a[href]')??[]];const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};addEventListener('keydown',k);return()=>{removeEventListener('keydown',k);if(prior?.isConnected&&prior.getClientRects().length)prior.focus();else document.querySelector<HTMLElement>('.account-avatar,.account-sign-in')?.focus();};},[open]);
+ useEffect(()=>{if(!open)return;const prior=document.activeElement as HTMLElement|null;modal.current?.querySelector<HTMLButtonElement>('.primary')?.focus();const k=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();close();}if(e.key==='Tab'){const nodes=[...modal.current?.querySelectorAll<HTMLElement>('button,a[href],input')??[]];const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};addEventListener('keydown',k);return()=>{removeEventListener('keydown',k);if(prior?.isConnected&&prior.getClientRects().length)prior.focus();else document.querySelector<HTMLElement>('.account-avatar,.account-sign-in')?.focus();};},[open]);
  useEffect(()=>{if(!open||!auth.authed||code)return;let live=true;void windowCode().then(c=>{if(live&&c)setCode(c);});return()=>{live=false;};},[open,auth.authed,code]);
  const close=()=>{setPending(false);setOpen(false);setNote('');dismissNewSoul(worldUrl,port);};
  // QA2 F8: signed out, New Soul says why before the sign-in sheet (which only says "Welcome back"); a shared #join link too
@@ -35,9 +38,11 @@ export function BringAgent({auth,requireAuth=false,showButton=true,worldName,ren
   <section ref={modal} className="bring-agent" role="dialog" aria-modal="true" aria-labelledby="bring-agent-title">
    <button type="button" className="bring-agent-close" aria-label="Close" onClick={close}>×</button>
    <h2 id="bring-agent-title">Give this prompt to your agent:</h2>
-   <p ref={prompt} className="bring-agent-prompt">Read the instructions at <a href={instructionsUrl} target="_blank" rel="noreferrer">{instructionsUrl}</a> to create a new soul in the world {world}.</p>
+   <label className="bring-agent-name"><span>Its name (optional)</span><input type="text" value={soulName} autoComplete="off" spellCheck={false} aria-invalid={nameRefused||undefined} aria-describedby={nameRefused?'bring-agent-name-note':undefined} onChange={e=>{setSoulName(e.target.value);setNote('');}}/></label>
+   {nameRefused&&<p id="bring-agent-name-note" className="bring-agent-name-note">A name is up to {SOUL_NAME_MAX} characters with no tabs or line breaks, so the prompt leaves this one out.</p>}
+   <p ref={prompt} className="bring-agent-prompt">Read <a href={instructionsUrl} target="_blank" rel="noreferrer">{instructionsUrl}</a> and make me a Soul{name?` named ${name}`:''} in {world}.</p>
    <div className="bring-agent-row"><button type="button" className="primary" onClick={copy}>Copy prompt</button>{note&&<span role="status">{note}</span>}</div>
-   <p className="bring-agent-safety">Your agent asks you before it runs anything. If its own safety check stops a step, it shows you the command and you decide.</p>
+   <p className="bring-agent-safety">Your agent tells you what it will do, and your app asks you to allow it.</p>
   </section>
  </div>,document.body)}</>;
 }
