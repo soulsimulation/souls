@@ -40,7 +40,7 @@ test('configured binding damage refuses startup; an absent binding is disabled u
   assert.throws(() => live.inspect({ worlds: [] }), /cutover.binding-world-missing/, 'written: the binding is in force');
   writeFileSync(file, '{damaged'); clock = 2000;
   assert.throws(() => live.inspect({ worlds: [] }), /cutover.binding-world-missing/, 'damaged later: the last valid binding stays');
-  assert.equal(logged.length, 1);
+  assert.equal(logged.length, 2); // A2 probe (#6362): broken on purpose, never merged
   assert.throws(() => cutoverFence({ file }), /cutover.binding-invalid/, 'damaged at startup: refused');
   rmSync(file); clock = 3000;
   assert.equal(live.inspect(), undefined, 'removed: an ordinary launcher again');
