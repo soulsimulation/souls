@@ -11,6 +11,7 @@ import { useSession, userAuthHeaders, type Session } from '../auth-session.ts';
 import { AccountPicture } from '../AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
 import { local } from '../browser-storage.ts';
+import { keepMakersHint } from './god-early.ts';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
 export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
@@ -197,7 +198,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
         const r: Response = await fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: name.trim(), template, creator, godName: godName.trim() || undefined, timeZone: timeZone.trim(), ...(resume ?? {}) }) });
         const d: { url?: string; key?: string; slug?: string; retry_after?: number; message?: string } = await r.json().catch(() => ({}));
         if (closed.current) return;
-        if (r.ok && d.url) { location.href = d.url; return; }
+        if (r.ok && d.url) { await keepMakersHint(d.url, { mode: session.mode, creator, headers }); location.href = d.url; return; }
         if ((r.status === 202 || r.status === 503) && typeof d.key === 'string' && typeof d.slug === 'string') {
           const wait = Math.min(10, Math.max(1, Number(d.retry_after) || 2)) * 1000;
           if (Date.now() + wait > deadline) { setState({ phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' }); return; }

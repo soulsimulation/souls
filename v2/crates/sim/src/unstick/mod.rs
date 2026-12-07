@@ -76,6 +76,7 @@ use replica::effects::Refusal;
 use replica::encode::Value;
 use replica::host::{F_HELD, F_SHOULDER, Progress};
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
 use replica::time::Micros;
 use std::collections::{BTreeMap, BTreeSet};
@@ -130,24 +131,26 @@ fn across(at: Vec3, line: (Vec3, Vec3)) -> (i64, i64, i64, i64) {
     (nx, nz, lat, len(Vec3::ZERO, Vec3::new(nx, 0, nz)))
 }
 
-/// How far from `at` a place in `taken` can be and still change what [`way_aside`] answers for `at` and `line`: a
-/// place farther than this is two radii or more from every spot it tries, so leaving it out gives the same answer. A
-/// step is under four [`CLEAR`]s across, after a first leg of at most [`LEG_MAX`], but its direction's length is
-/// rounded down (a short line's is a few µm), so a spot can be up to `1 + 1/n` times as far; one µm more for the
-/// rounding of `len`, and a millimetre to spare.
-pub fn away(at: Vec3, line: (Vec3, Vec3)) -> i64 {
+/// How far from `at` a place in `taken` that keeps `apart` µm from the stepping body ([`Size::apart_mm`], the pair's
+/// least distance) can be and still change what [`way_aside`] answers for `at` and `line`: a place farther than this
+/// is that far or more from every spot it tries, so leaving it out gives the same answer. A step is under four
+/// [`CLEAR`]s across, after a first leg of at most [`LEG_MAX`], but its direction's length is rounded down (a short
+/// line's is a few µm), so a spot can be up to `1 + 1/n` times as far; one µm more for the rounding of `len`, and a
+/// millimetre to spare. 0 for a line `aside` steps nothing off.
+pub fn away(at: Vec3, line: (Vec3, Vec3), apart: i64) -> i64 {
     let (_, _, _, n) = across(at, line);
     if n == 0 {
         return 0;
     }
     let far = 4 * CLEAR + LEG_MAX;
-    far + (far + n - 1) / n + 1 + 2 * crate::ground::HUMAN_RADIUS * 1000 + 1_000
+    far + (far + n - 1) / n + 1 + apart + 1_000
 }
 
 /// The smallest step that takes a still body at `at` on `node` out of the walker's `line` (from, to), when it is on
 /// that line (within [`CLEAR`] across it, between the walker and the line's end): across the line to [`CLEAR`] from
 /// it, the nearer side first, then each side a [`CLEAR`] further, up to three; a point whose straight way from `at`
-/// stays on legal ground ([`legal_way`], #6187), at least two standard radii from every body in `taken`, whose
+/// stays on legal ground ([`legal_way`], #6187), at least the pair's both radii from every body in `taken` (each place
+/// with its body's class, the stepping body of class `size`: [`Size::apart_mm`], #6376), whose
 /// straight way there passes none nearer than [`APART`] or than it stands (#6182), and one `walks` says the body could
 /// walk to from where it stands (#5628: never across a fence or a wall into ground no walk leaves,
 /// `Town::may_walk_to`). None when no such point is found: the body is not moved, and the walker waits or goes round
@@ -155,14 +158,17 @@ pub fn away(at: Vec3, line: (Vec3, Vec3)) -> i64 {
 pub fn aside(
     world: &impl Unstick,
     node: Id,
-    at: Vec3,
+    (at, size): (Vec3, Size),
     line: (Vec3, Vec3),
-    taken: &[Vec3],
+    taken: &[(Vec3, Size)],
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let (nx, nz, lat, n) = on_the_way(at, line)?;
     spots(at, (nx, nz, lat, n)).find(|&to| {
-        free(to, taken) && passes(at, to, at, taken) && legal_way(world, node, at, to) && walks(to)
+        free(to, size, taken)
+            && passes(at, to, at, taken)
+            && legal_way(world, node, at, to)
+            && walks(to)
     })
 }
 
@@ -179,18 +185,18 @@ pub const LEG_MAX: i64 = 3 * CLEAR / 2;
 /// on along it, away from the end). Each leg stays on legal ground
 /// ([`legal_way`]), passes no place in `taken` nearer than [`APART`] or than the body stands at `at`, never closes on
 /// one faster than the guard lets a step aside close ([`guarded`], #6178), and `walks` says the body could walk it
-/// (from, to); its end is two standard radii from every place in `taken`. With neither, a body at a wide step's end
+/// (from, to); its end is the pair's both radii from every place in `taken` ([`free`]). With neither, a body at a wide step's end
 /// steps through it to the next tread ([`through`], #6179). The points to walk through in order, None when none is
 /// found.
 pub fn way_aside(
     world: &impl Unstick,
     node: Id,
-    at: Vec3,
+    (at, size): (Vec3, Size),
     line: (Vec3, Vec3),
-    taken: &[Vec3],
+    taken: &[(Vec3, Size)],
     walks: impl Fn(Vec3, Vec3) -> bool,
 ) -> Option<Vec<Vec3>> {
-    if let Some(to) = aside(world, node, at, line, taken, |to| walks(at, to)) {
+    if let Some(to) = aside(world, node, (at, size), line, taken, |to| walks(at, to)) {
         return Some(vec![to]);
     }
     let (nx, nz, lat, n) = on_the_way(at, line)?;
@@ -218,7 +224,7 @@ pub fn way_aside(
             }
             // The first leg alone, where it ends out of the walker's whole way (a body at a link's far end steps on
             // along its own ground, away from the end).
-            if free(mid, taken) && to_segment(line.0, line.1, mid) >= CLEAR {
+            if free(mid, size, taken) && to_segment(line.0, line.1, mid) >= CLEAR {
                 return Some(vec![mid]);
             }
             // How far across the line the first leg's end is.
@@ -227,13 +233,13 @@ pub fn way_aside(
                     + i128::from(mid.z - at.z) * i128::from(nz))
                     / n128) as i64;
             if let Some(to) =
-                spots(mid, (nx, nz, lat, n)).find(|&to| free(to, taken) && leg(mid, to))
+                spots(mid, (nx, nz, lat, n)).find(|&to| free(to, size, taken) && leg(mid, to))
             {
                 return Some(vec![mid, to]);
             }
         }
     }
-    through(world, node, at, line, taken, &walks)
+    through(world, node, (at, size), line, taken, &walks)
 }
 
 /// The way through a wide step a still body stands at the end of, when no way aside stays on its own tread (#6179): a
@@ -241,17 +247,17 @@ pub fn way_aside(
 /// ([`Unstick::steps`]), and a tread crowded along its length has no free spot. Within [`turns::ROOM`] of the link's
 /// end (where it blocks that end's room), the body walks to the end at its own place across it (a radius in from
 /// either side), steps across to the far end's same place, as a crossing of that link would carry it, and from there
-/// stands at that place or a [`CLEAR`], two or three along the far tread: the first spot two standard radii from every
-/// place in `taken`, a [`CLEAR`] from the walker's whole line, and [`turns::ROOM`] from the far end's middle (it keeps
+/// stands at that place or a [`CLEAR`], two or three along the far tread: the first spot the pair's both radii from
+/// every place in `taken` ([`free`]), a [`CLEAR`] from the walker's whole line, and [`turns::ROOM`] from the far end's middle (it keeps
 /// the room of the end it lands by). Each leg passes no place in `taken` nearer than [`APART`] or than the body stands,
 /// and closes on none faster than the guard allows ([`guarded`]); the legs on a tread stay on legal ground and `walks`
 /// says the body could walk them. The whole way stays within [`away`]'s reach. None when no such way is found.
 fn through(
     world: &impl Unstick,
     node: Id,
-    at: Vec3,
+    (at, size): (Vec3, Size),
     line: (Vec3, Vec3),
-    taken: &[Vec3],
+    taken: &[(Vec3, Size)],
     walks: &impl Fn(Vec3, Vec3) -> bool,
 ) -> Option<Vec<Vec3>> {
     use crate::links::turns;
@@ -307,7 +313,7 @@ fn through(
             )
         });
         let found = ends.into_iter().find(|&to| {
-            free(to, taken)
+            free(to, size, taken)
                 && len(at, to) <= reach
                 && to_segment(line.0, line.1, to) >= CLEAR
                 && len(to, fm) >= turns::ROOM
@@ -366,19 +372,21 @@ fn spots(at: Vec3, (nx, nz, lat, n): (i64, i64, i64, i64)) -> impl Iterator<Item
     })
 }
 
-/// Whether `to` is two standard radii from every place in `taken`. Checked first: in a crowd most spots are taken, and
+/// Whether `to` is far enough from every place in `taken` for a body of class `size` to stand there: each pair's both
+/// radii, by each body's own class ([`Size::apart_mm`], #6376). Checked first: in a crowd most spots are taken, and
 /// the ground is the dearer question.
-fn free(to: Vec3, taken: &[Vec3]) -> bool {
-    let apart = 2 * crate::ground::HUMAN_RADIUS * 1000;
-    taken.iter().all(|&t| len(t, to) >= apart)
+fn free(to: Vec3, size: Size, taken: &[(Vec3, Size)]) -> bool {
+    taken
+        .iter()
+        .all(|&(t, other)| len(t, to) >= size.apart_mm(other) * 1000)
 }
 
 /// Whether the straight way from `a` to `b` passes no place in `taken` nearer than [`APART`], or than the body stood
 /// from it at `at`, where its step aside began (#6182).
-fn passes(a: Vec3, b: Vec3, at: Vec3, taken: &[Vec3]) -> bool {
+fn passes(a: Vec3, b: Vec3, at: Vec3, taken: &[(Vec3, Size)]) -> bool {
     taken
         .iter()
-        .all(|&t| to_segment(a, b, t) >= len(t, at).min(APART))
+        .all(|&(t, _)| to_segment(a, b, t) >= len(t, at).min(APART))
 }
 
 /// A way aside is checked against the guard in steps of this, µm ([`guarded`]): longer than a walking step aside's
@@ -388,7 +396,7 @@ pub const GUARD_STEP: i64 = 100_000;
 /// Whether the guard would let a step aside walk the straight way from `a` to `b` past the places in `taken` (#6178,
 /// [`Ladder::stepping_aside`]): in steps of [`GUARD_STEP`], none closes on a place by more than half the gap beyond
 /// [`APART`], nor at all inside it. A way the guard would cut short leaves the body on the walker's way.
-fn guarded(a: Vec3, b: Vec3, taken: &[Vec3]) -> bool {
+fn guarded(a: Vec3, b: Vec3, taken: &[(Vec3, Size)]) -> bool {
     let n = (len(a, b) + GUARD_STEP - 1) / GUARD_STEP;
     let at = |i: i64| {
         Vec3::new(
@@ -399,7 +407,7 @@ fn guarded(a: Vec3, b: Vec3, taken: &[Vec3]) -> bool {
     };
     (0..n).all(|i| {
         let (p, next) = (at(i), at(i + 1));
-        taken.iter().all(|&t| {
+        taken.iter().all(|&(t, _)| {
             let (was, will) = (len(t, p), len(t, next));
             will >= was || was - will <= ((was - APART) / 2).max(0)
         })
@@ -468,8 +476,9 @@ fn to_segment(a: Vec3, b: Vec3, p: Vec3) -> i64 {
     len(q, p)
 }
 
-/// Where a walker whose walk was refused `goal-unreachable` at `at` on `node` steps back to (#5711), so that it stands
-/// with a standard body's room (both radii, as a spot place keeps from another's, #5605) from every place in `taken`,
+/// Where a walker of class `size` whose walk was refused `goal-unreachable` at `at` on `node` steps back to (#5711), so
+/// that it stands with both bodies' room (both radii, as a spot place keeps from another's, #5605; each by its own
+/// class, [`Size::apart_mm`], #6376) from every place in `taken`,
 /// as a walk answered done does: the smallest step, up to [`BACK_MAX`] by [`BACK_STEP`]s, away from `goal` (the end
 /// it could not reach) first and then turned each side ([`BACK_TURNS`]); a point on legal ground that `walks` says it
 /// could walk to (#5628), whose straight way there never comes nearer a place in `taken` than it is now, or than
@@ -478,16 +487,17 @@ fn to_segment(a: Vec3, b: Vec3, p: Vec3) -> i64 {
 pub fn back_out(
     world: &impl Unstick,
     node: Id,
-    at: Vec3,
+    (at, size): (Vec3, Size),
     goal: Vec3,
-    taken: &[Vec3],
+    taken: &[(Vec3, Size)],
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    let apart = 2 * crate::ground::HUMAN_RADIUS * 1000;
-    let nearest = *taken
+    let apart = |other: Size| size.apart_mm(other) * 1000;
+    let nearest = taken
         .iter()
-        .filter(|&&t| len(t, at) < apart)
-        .min_by_key(|&&t| len(t, at))?;
+        .filter(|&&(t, other)| len(t, at) < apart(other))
+        .min_by_key(|&&(t, _)| len(t, at))?
+        .0;
     // Straight back: away from the goal, or (standing on it) away from the nearest body it is inside.
     let from = if len(at, goal) > 0 { goal } else { nearest };
     let (ux, uz) = (i128::from(at.x - from.x), i128::from(at.z - from.z));
@@ -501,8 +511,8 @@ pub fn back_out(
             let (c, s) = (i128::from(c), i128::from(s));
             let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
             let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
-            if taken.iter().all(|&t| {
-                len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
+            if taken.iter().all(|&(t, other)| {
+                len(t, to) >= apart(other) && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
             }) && world.legal(node, to)
                 && walks(to)
             {
@@ -511,6 +521,17 @@ pub fn back_out(
         }
     }
     None
+}
+
+/// Each body's place and class (body, point, class), by node.
+type PlacesByNode = BTreeMap<Id, Vec<(Id, Vec3, Size)>>;
+
+/// A body's size class, as its controller slot holds it (standard for one it does not hold).
+fn size_of(runner: &Runner, body: Id) -> Size {
+    runner
+        .controller
+        .build(body)
+        .map_or(Size::Standard, |b| b.size)
 }
 
 /// Whether two pieces touch: a corner of either lies on an edge of the other, within [`exits::ON`].
@@ -831,8 +852,9 @@ pub struct Ladder {
     pub replans: Vec<(Id, Micros, Option<&'static str>)>,
     /// Plans a tick for the stale walks of the ground change under way (0: none under way).
     spread: usize,
-    /// Where still bodies stepped aside this tick are going (node and point), so two are not sent to one place.
-    aside: Vec<(Id, Vec3)>,
+    /// Where still bodies stepped aside this tick are going (node, point and the body's class), so two are not sent to
+    /// one place.
+    aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside, each one's speed, the last legal point it stood on, and whether it is
     /// going back to it: each tick's step is guarded (#6178), and cut only on legal ground (#6187), or where it stands
     /// on its way back (#6196).
@@ -990,8 +1012,7 @@ impl Ladder {
             return None;
         }
         let body = *runner.controller.body(who)?;
-        let (node, at) = (node_of(&body), body.pose.position);
-        let reach = BACK_MAX + 2 * crate::ground::HUMAN_RADIUS * 1000;
+        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
         let keeps = |id: Id| {
             id != who && !runner.in_crew(id) && (thing.is_none() || runner.thing_of(id) != thing)
         };
@@ -1000,13 +1021,14 @@ impl Ladder {
             .bodies()
             .filter(|b| keeps(b.id))
             .map(|b| {
-                runner
+                let (n, p) = runner
                     .controller
                     .lands_at(b.id)
-                    .unwrap_or((node_of(b), b.pose.position))
+                    .unwrap_or((node_of(b), b.pose.position));
+                (n, p, size_of(runner, b.id))
             })
-            .filter(|&(n, _)| n == node)
-            .map(|(_, p)| p);
+            .filter(|&(n, _, _)| n == node)
+            .map(|(_, p, s)| (p, s));
         let granted = runner
             .granted
             .iter()
@@ -1015,18 +1037,18 @@ impl Ladder {
                     && keeps(id)
                     && runner.asks.get(&id).is_some_and(|(t, _)| t.node == node)
             })
-            .map(|(_, &p)| p);
+            .map(|(&id, &p)| (p, size_of(runner, id)));
         let aside = self
             .aside
             .iter()
-            .filter(|&&(n, _)| n == node)
-            .map(|&(_, p)| p);
-        let taken: Vec<Vec3> = bodies
+            .filter(|&&(n, _, _)| n == node)
+            .map(|&(_, p, s)| (p, s));
+        let taken: Vec<(Vec3, Size)> = bodies
             .chain(granted)
             .chain(aside)
-            .filter(|&p| len(p, at) <= reach)
+            .filter(|&(p, s)| len(p, at) <= BACK_MAX + size.apart_mm(s) * 1000)
             .collect();
-        let to = back_out(town, node, at, goal, &taken, |to| {
+        let to = back_out(town, node, (at, size), goal, &taken, |to| {
             town.may_walk_to(&body, to) && town.walks_straight(&body, to)
         })?;
         let track = Track {
@@ -1038,7 +1060,7 @@ impl Ladder {
             hold: false,
         };
         runner.controller.carry(who, track).ok()?;
-        self.aside.push((node, to));
+        self.aside.push((node, to, size));
         self.record(
             runner.now,
             who,
@@ -1275,8 +1297,8 @@ impl Ladder {
         // Still bodies, as they stand now: no order (arrived, or ended by name), not staying, not walking out. Read
         // the first time a walker asks (N17b): nothing below moves a body, starts a run or changes the walk-outs.
         let mut still: Option<Vec<(Id, Id, Vec3)>> = None;
-        // Every body's place by node, read once the same way: what a step aside keeps apart from.
-        let mut placed: Option<BTreeMap<Id, Vec<(Id, Vec3)>>> = None;
+        // Every body's place and class by node, read once the same way: what a step aside keeps apart from.
+        let mut placed: Option<PlacesByNode> = None;
         let mut asked: BTreeSet<(Id, Id)> = BTreeSet::new();
         let ids: Vec<Id> = self.walkers.keys().copied().collect();
         // Each walker's own reads, on the runner's threads (N17b): nothing below changes another walker's.
@@ -1449,7 +1471,7 @@ impl Ladder {
                             _ => (p, leg.to),
                         };
                         let placed = placed.get_or_insert_with(|| {
-                            let mut by: BTreeMap<Id, Vec<(Id, Vec3)>> = BTreeMap::new();
+                            let mut by = PlacesByNode::new();
                             // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.
                             for b in runner.controller.bodies() {
                                 // A crossing under way too, by where it lands (#6263).
@@ -1457,24 +1479,28 @@ impl Ladder {
                                     .controller
                                     .lands_at(b.id)
                                     .unwrap_or((node_of(b), b.pose.position));
-                                by.entry(n).or_default().push((b.id, at));
+                                by.entry(n)
+                                    .or_default()
+                                    .push((b.id, at, size_of(runner, b.id)));
                             }
                             by
                         });
-                        // Only the places `aside` could find too near ([`away`]): with 1,000 bodies on a node, a
-                        // crowd's step asides each read every one, and a tick ran over its budget.
-                        let reach = away(sp, line);
+                        // Only the places `aside` could find too near ([`away`], by each pair's least distance): with
+                        // 1,000 bodies on a node, a crowd's step asides each read every one, and a tick ran over its
+                        // budget.
+                        let size = size_of(runner, s);
+                        let far = away(sp, line, 0);
                         let taken = placed
                             .get(&sn)
                             .into_iter()
                             .flatten()
-                            .filter(|&&(id, _)| id != s)
-                            .map(|&(_, at)| at)
+                            .filter(|&&(id, _, _)| id != s)
+                            .map(|&(_, at, z)| (at, z))
                             .chain(
                                 self.aside
                                     .iter()
-                                    .filter(|&&(n, _)| n == sn)
-                                    .map(|&(_, at)| at),
+                                    .filter(|&&(n, _, _)| n == sn)
+                                    .map(|&(_, at, z)| (at, z)),
                             )
                             // A place granted to a walker still on its way is its own until its walk ends (#6040):
                             // a body stepped aside never lands in it, as a step back never does.
@@ -1490,9 +1516,11 @@ impl Ladder {
                                                 .get(&id)
                                                 .is_some_and(|(t, _)| t.node == sn)
                                     })
-                                    .map(|(_, &at)| at),
+                                    .map(|(&id, &at)| (at, size_of(runner, id))),
                             )
-                            .filter(|&at| len(at, sp) <= reach)
+                            .filter(|&(at, z)| {
+                                far > 0 && len(at, sp) <= far + size.apart_mm(z) * 1000
+                            })
                             .collect::<Vec<_>>();
                         // Each leg straight on its own walkable surface too, by the controller's own rule, as a step
                         // back walks (never across a wall or a fence, #5628, #6187). None found: it is not moved, as
@@ -1504,7 +1532,7 @@ impl Ladder {
                                 town.may_walk_to(&b, to) && town.walks_straight(&b, to)
                             })
                         };
-                        if let Some(way) = way_aside(town, sn, sp, line, &taken, straight) {
+                        if let Some(way) = way_aside(town, sn, (sp, size), line, &taken, straight) {
                             let to = *way.last().expect("a way aside has an end");
                             let track = Track {
                                 link: None,
@@ -1515,7 +1543,7 @@ impl Ladder {
                                 hold: false,
                             };
                             if runner.controller.carry(s, track).is_ok() {
-                                self.aside.push((sn, to));
+                                self.aside.push((sn, to, size));
                                 self.stepping.insert(s, (speed, sp, false));
                                 self.record(
                                     now,
@@ -1858,9 +1886,9 @@ mod tests {
         let node = Id::new(replica::ids::Scope([7; 16]), 4).unwrap();
         let line = (Vec3::ZERO, Vec3::new(4_000_000, 0, 0));
         let at = Vec3::new(2_000_000, 0, 100_000);
-        let open = aside(&Open, node, at, line, &[], |_| true).expect("a spot");
+        let open = aside(&Open, node, (at, Size::Standard), line, &[], |_| true).expect("a spot");
         assert!(open.z > 0 && Pillar.legal(node, open), "{open:?}");
-        let to = aside(&Pillar, node, at, line, &[], |_| true).expect("a spot");
+        let to = aside(&Pillar, node, (at, Size::Standard), line, &[], |_| true).expect("a spot");
         assert!(to.z < 0, "{to:?}");
         assert!(legal_way(&Pillar, node, at, to));
         assert!(!legal_way(&Pillar, node, at, open));
@@ -1874,11 +1902,19 @@ mod tests {
         }
     }
 
+    /// Two standard bodies' least distance, µm: the tests below are all standard bodies.
+    const STANDARD: i64 = Size::Standard.apart_mm(Size::Standard) * 1000;
+
+    /// Places of standard bodies.
+    fn standard(at: &[Vec3]) -> Vec<(Vec3, Size)> {
+        at.iter().map(|&p| (p, Size::Standard)).collect()
+    }
+
     /// The spots [`aside`] tries for a body at `at` off `line`, in its order, among those `walks` allows: each found
     /// one ruled out by `walks` for the next (as a body there would also rule out the way past it, #6182).
     fn spots_of(node: Id, at: Vec3, line: (Vec3, Vec3), walks: impl Fn(Vec3) -> bool) -> Vec<Vec3> {
         let mut out: Vec<Vec3> = Vec::new();
-        while let Some(to) = aside(&Open, node, at, line, &[], |to| {
+        while let Some(to) = aside(&Open, node, (at, Size::Standard), line, &[], |to| {
             walks(to) && !out.contains(&to)
         }) {
             out.push(to);
@@ -1901,7 +1937,7 @@ mod tests {
         let spots = spots_of(node, at, line, |_| true);
         assert_eq!(spots.len(), 6, "{spots:?}");
         for to in &spots {
-            assert!(len(*to, at) <= away(at, line), "{to:?} past away");
+            assert!(len(*to, at) <= away(at, line, STANDARD), "{to:?} past away");
         }
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         let mut next = |m: i64| {
@@ -1917,7 +1953,7 @@ mod tests {
             let reach = [3_000_000, 3_000, 2][case % 3];
             let line = (a, Vec3::new(a.x + next(reach), 0, a.z + next(reach)));
             let at = Vec3::new(a.x + next(700_000), 0, a.z + next(700_000));
-            let bound = away(at, line);
+            let bound = away(at, line, STANDARD);
             // Every spot it would try is taken, then places in a ring just inside and just past the bound.
             let mut taken = spots_of(node, at, line, |_| true);
             for _ in 0..1 + next(30).unsigned_abs() {
@@ -1933,9 +1969,23 @@ mod tests {
                 .copied()
                 .filter(|&t| len(t, at) <= bound)
                 .collect();
-            let whole = aside(&Open, node, at, line, &taken, |_| true);
+            let whole = aside(
+                &Open,
+                node,
+                (at, Size::Standard),
+                line,
+                &standard(&taken),
+                |_| true,
+            );
             assert_eq!(
-                aside(&Open, node, at, line, &near, |_| true),
+                aside(
+                    &Open,
+                    node,
+                    (at, Size::Standard),
+                    line,
+                    &standard(&near),
+                    |_| true
+                ),
                 whole,
                 "case {case}"
             );
@@ -1971,8 +2021,18 @@ mod tests {
     #[test]
     fn a_refused_walker_steps_back_out_of_a_crowds_room() {
         let node = Id::new(replica::ids::Scope([7; 16]), 4).unwrap();
-        let apart = 2 * crate::ground::HUMAN_RADIUS * 1000;
+        let apart = STANDARD;
         let goal = Vec3::new(0, 0, 0);
+        let out = |at: Vec3, goal: Vec3, taken: &[Vec3], walks: fn(Vec3) -> bool| {
+            back_out(
+                &Open,
+                node,
+                (at, Size::Standard),
+                goal,
+                &standard(taken),
+                walks,
+            )
+        };
         let at = Vec3::new(0, 0, 1_325_000);
         let front = [
             Vec3::new(0, 0, 1_000_000),
@@ -1985,7 +2045,7 @@ mod tests {
             })
         };
         let ok = |to: Vec3, taken: &[Vec3]| ok_from(at, to, taken);
-        let to = back_out(&Open, node, at, goal, &front, |_| true).expect("a step back");
+        let to = out(at, goal, &front, |_| true).expect("a step back");
         assert_eq!(
             (to.x, to.z),
             (0, 1_575_000),
@@ -1995,7 +2055,7 @@ mod tests {
         // A body behind it as well: it turns aside, still out of every body's room.
         let mut hemmed = front.to_vec();
         hemmed.push(Vec3::new(0, 0, 2_000_000));
-        let to = back_out(&Open, node, at, goal, &hemmed, |_| true).expect("a step aside");
+        let to = out(at, goal, &hemmed, |_| true).expect("a step aside");
         assert!(ok(to, &hemmed) && to.z > at.z - 100_000, "{to:?}");
         // Ringed by six bodies 400 mm round it (the probe's refused walkers stood so): it squeezes out between two.
         let ring: Vec<Vec3> = [
@@ -2009,20 +2069,12 @@ mod tests {
         .map(|(x, z)| Vec3::new(x * 1000, 0, z * 1000))
         .to_vec();
         let centre = Vec3::new(0, 0, 0);
-        let to = back_out(
-            &Open,
-            node,
-            centre,
-            Vec3::new(1_000_000, 0, 0),
-            &ring,
-            |_| true,
-        )
-        .expect("out of the ring");
+        let to = out(centre, Vec3::new(1_000_000, 0, 0), &ring, |_| true).expect("out of the ring");
         assert!(ok_from(centre, to, &ring), "{to:?}");
         // Room already: it stays. Nowhere it may walk to: it stays.
         let far = [Vec3::new(0, 0, 1_000_000 - apart)];
-        assert_eq!(back_out(&Open, node, at, goal, &far, |_| true), None);
-        assert_eq!(back_out(&Open, node, at, goal, &front, |_| false), None);
+        assert_eq!(out(at, goal, &far, |_| true), None);
+        assert_eq!(out(at, goal, &front, |_| false), None);
     }
 
     /// A surface's `holds` (its cells, then its triangles) says a point is on the ground exactly when

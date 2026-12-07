@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use replica::effects::Actor;
@@ -311,8 +312,18 @@ fn read_file(path: &Path) -> Result<Tokens, String> {
 /// were.
 pub struct Source {
     path: PathBuf,
+    /// The stamp [`Source::refresh`] last read the tokens at.
     seen: Mutex<Option<Stamp>>,
+    /// The creator's marker with the stamp it was read at (#6379), so a god's frame reads the file only when it
+    /// changed. Its own lock, never held across a read, so a frame never waits on [`Source::refresh`]'s read; taken
+    /// after `seen` when both are held.
+    held: Mutex<(Option<Stamp>, Option<CreatorMark>)>,
+    reads: AtomicU64,
 }
+
+/// How many times [`Source::creator`] reads the file when its stamp moves: a read that lands in the middle of a
+/// replace is tried again, and after this many it answers the mark it last held.
+const STEADY_READS: usize = 3;
 
 impl Source {
     /// Reads the file at `path`, remembering which version it read.
@@ -322,37 +333,86 @@ impl Source {
         let source = Source {
             path: path.to_owned(),
             seen: Mutex::new(seen),
+            held: Mutex::new((seen, tokens.creator)),
+            reads: AtomicU64::new(0),
         };
         Ok((source, tokens))
     }
 
+    /// How many times the file was read after [`Source::open`] (for tests).
+    pub fn reads(&self) -> u64 {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    fn read_bytes(&self) -> std::io::Result<Vec<u8>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        std::fs::read(&self.path)
+    }
+
+    fn read(&self) -> Result<Tokens, String> {
+        self.read_bytes()
+            .map_err(|e| e.to_string())
+            .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))
+            .and_then(|t| Tokens::read(&t))
+    }
+
     /// Revalidate creator authority on a creator frame. Unrelated Soul-file churn keeps browser credentials.
+    ///
+    /// The file is read only when its stamp moved since the mark was last read (#6379); an unchanged file answers the
+    /// kept mark with no read and no lock on the tokens. A read in the middle of a replace is tried again; one that
+    /// still cannot settle, or a file that cannot be read, answers the mark last held, so a pairing elsewhere never
+    /// refuses a god. A steady file that does not parse, or lacks a required marker, still refuses. The tokens are
+    /// written only when the creator's marker really changed.
     pub fn creator(
         &self,
         tokens: &RwLock<Tokens>,
         fallback: Id,
         required: bool,
     ) -> Result<CreatorMark, String> {
-        let now = stamp(&self.path);
-        let read = read_file(&self.path).map_err(|_| "creator-authority-unavailable")?;
-        if now.is_none() || now != stamp(&self.path) {
-            return Err("creator-authority-changing".into());
+        let answer = |marker: Option<CreatorMark>| -> Result<CreatorMark, String> {
+            if marker.is_none() && required {
+                return Err("creator-authority-required".into());
+            }
+            Ok(marker.unwrap_or(CreatorMark {
+                generation: 0,
+                owner: Some(fallback),
+            }))
+        };
+        let (at, last) = *self.held.lock().unwrap_or_else(|e| e.into_inner());
+        for _ in 0..STEADY_READS {
+            let now = stamp(&self.path);
+            if now.is_some() && now == at {
+                return answer(last);
+            }
+            let Ok(bytes) = self.read_bytes() else {
+                return answer(last);
+            };
+            if now.is_none() || now != stamp(&self.path) {
+                continue;
+            }
+            // A whole, steady file that does not parse is damaged, not mid-replace: it refuses, as before.
+            let read = String::from_utf8(bytes)
+                .ok()
+                .and_then(|t| Tokens::read(&t).ok())
+                .ok_or("creator-authority-unavailable")?;
+            let marker = read.creator;
+            if marker.is_none() && required {
+                return Err("creator-authority-required".into());
+            }
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = tokens.read().unwrap_or_else(|e| e.into_inner()).creator != marker;
+            if changed {
+                let mut current = tokens.write().unwrap_or_else(|e| e.into_inner());
+                if current.creator != marker {
+                    // Generation changes revoke old in-memory browser tokens as well as persisted agents.
+                    *current = read;
+                    *seen = now;
+                }
+            }
+            *self.held.lock().unwrap_or_else(|e| e.into_inner()) = (now, marker);
+            return answer(marker);
         }
-        let marker = read.creator;
-        if marker.is_none() && required {
-            return Err("creator-authority-required".into());
-        }
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let mut current = tokens.write().unwrap_or_else(|e| e.into_inner());
-        if current.creator != marker {
-            // Generation changes revoke old in-memory browser tokens as well as persisted agents.
-            *current = read;
-            *seen = now;
-        }
-        Ok(marker.unwrap_or(CreatorMark {
-            generation: 0,
-            owner: Some(fallback),
-        }))
+        answer(last)
     }
 
     /// Reads the file again into `tokens` if it changed since it was last read; true when it did.
@@ -362,7 +422,7 @@ impl Source {
         if now.is_none() || *seen == now {
             return false;
         }
-        let Ok(mut read) = read_file(&self.path) else {
+        let Ok(mut read) = self.read() else {
             return false;
         };
         let mut current = tokens.write().unwrap_or_else(|e| e.into_inner());
@@ -491,6 +551,146 @@ mod tests {
         assert!(source.refresh(&tokens));
         assert_eq!(check(&tb), Some(b), "the new token works at once");
         assert_eq!(check(&ta), Some(a));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tokens file naming creator `owner` at `generation`, with `souls` Soul tokens, written whole and renamed into
+    /// place as the directory writes it.
+    fn write_creator_file(dir: &Path, generation: u64, owner: Id, souls: u64) {
+        let mut text = format!(
+            "# souls-creator/1 {generation} {}:{}\n",
+            to_hex(&owner.scope().0),
+            owner.counter()
+        );
+        for n in 1..=souls {
+            let (g, t) = token(n);
+            text += &Tokens::line(g, &sha256(t.as_bytes()));
+        }
+        let next = dir.join(format!("tokens.next.{generation}.{souls}"));
+        std::fs::write(&next, text).unwrap();
+        std::fs::rename(&next, dir.join("tokens")).unwrap();
+    }
+
+    fn creator_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gatewayd-6379-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn god(n: u64) -> Id {
+        Id::new(Scope([0x9a; 16]), n).unwrap()
+    }
+
+    /// #6379 A1: an unchanged file is not read again on a god's frames.
+    #[test]
+    fn a1_an_unchanged_tokens_file_is_not_read_per_frame() {
+        let dir = creator_dir("a1");
+        write_creator_file(&dir, 4, god(1), 2);
+        let (source, read) = Source::open(&dir.join("tokens")).unwrap();
+        let tokens = RwLock::new(read);
+        let mark = CreatorMark {
+            generation: 4,
+            owner: Some(god(1)),
+        };
+        for _ in 0..1000 {
+            assert_eq!(source.creator(&tokens, god(7), true), Ok(mark));
+        }
+        assert_eq!(
+            source.reads(),
+            0,
+            "no read after open while the file is unchanged"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6379 A2: someone else's pairing (the file replaced, same marker) never refuses the god.
+    #[test]
+    fn a2_a_file_replaced_in_a_loop_never_refuses_the_god() {
+        let dir = creator_dir("a2");
+        write_creator_file(&dir, 4, god(1), 1);
+        let (source, read) = Source::open(&dir.join("tokens")).unwrap();
+        let tokens = RwLock::new(read);
+        let mark = CreatorMark {
+            generation: 4,
+            owner: Some(god(1)),
+        };
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut n = 0;
+                while !stop.load(Ordering::Relaxed) {
+                    n = n % 50 + 1;
+                    write_creator_file(&dir, 4, god(1), n);
+                }
+            });
+            let bad = (0..10_000)
+                .map(|_| source.creator(&tokens, god(7), true))
+                .find(|got| *got != Ok(mark));
+            stop.store(true, Ordering::Relaxed);
+            assert_eq!(bad, None, "a replace in progress never refuses");
+        });
+        assert!(source.reads() > 0, "the replaces were seen");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6379: a real handoff (a new marker) is read at the next call, and the tokens are replaced.
+    #[test]
+    fn a_new_marker_is_answered_at_the_next_call_and_replaces_the_tokens() {
+        let dir = creator_dir("handoff");
+        write_creator_file(&dir, 4, god(1), 1);
+        let (source, read) = Source::open(&dir.join("tokens")).unwrap();
+        let tokens = RwLock::new(read);
+        let old = CreatorMark {
+            generation: 4,
+            owner: Some(god(1)),
+        };
+        assert_eq!(source.creator(&tokens, god(7), true), Ok(old));
+        write_creator_file(&dir, 5, god(2), 2);
+        let new = CreatorMark {
+            generation: 5,
+            owner: Some(god(2)),
+        };
+        assert_eq!(source.creator(&tokens, god(7), true), Ok(new));
+        assert_eq!(tokens.read().unwrap().creator, Some(new), "tokens replaced");
+        assert_eq!(tokens.read().unwrap().stored().count(), 2);
+        assert_eq!(source.reads(), 1);
+        assert_eq!(source.creator(&tokens, god(7), true), Ok(new));
+        assert_eq!(source.reads(), 1, "kept after the read");
+        // The file gone: the mark last held stands, as refresh leaves the tokens as they were.
+        std::fs::remove_file(dir.join("tokens")).unwrap();
+        assert_eq!(source.creator(&tokens, god(7), true), Ok(new));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6379 A4: a replaced file with the same marker takes no write lock on the tokens.
+    #[test]
+    fn a4_an_unchanged_marker_takes_no_write_lock() {
+        let dir = creator_dir("a4");
+        write_creator_file(&dir, 4, god(1), 1);
+        let (source, read) = Source::open(&dir.join("tokens")).unwrap();
+        let shared = std::sync::Arc::new((source, RwLock::new(read)));
+        write_creator_file(&dir, 4, god(1), 3);
+        let held = shared.1.read().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call = std::sync::Arc::clone(&shared);
+        let worker = std::thread::spawn(move || {
+            let got = call.0.creator(&call.1, god(7), true);
+            let _ = tx.send((got, call.0.reads()));
+        });
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(10));
+        drop(held);
+        worker.join().unwrap();
+        let (got, reads) =
+            answered.expect("answered while a read lock is held: no write lock taken");
+        assert_eq!(
+            got,
+            Ok(CreatorMark {
+                generation: 4,
+                owner: Some(god(1)),
+            })
+        );
+        assert_eq!(reads, 1, "the replaced file was read");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

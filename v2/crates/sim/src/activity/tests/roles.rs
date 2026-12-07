@@ -17,7 +17,7 @@ use crate::activity::ENDED;
 use crate::timers::DueList;
 
 /// A game board: the fixture's book, on the ground, taking the pair as its child, the pair's roles' links on it.
-fn board(w: &mut World) -> Id {
+pub(super) fn board(w: &mut World) -> Id {
     board_of(w, [Some(1), Some(1)])
 }
 
@@ -92,7 +92,7 @@ fn board_of(w: &mut World, most: [Option<u64>; 2]) -> Id {
 }
 
 /// The bodies `thing` is linked to by type `ty`.
-fn linked(w: &World, thing: Id, ty: &str) -> BTreeSet<Id> {
+pub(super) fn linked(w: &World, thing: Id, ty: &str) -> BTreeSet<Id> {
     w.tree
         .links_at(thing)
         .iter()

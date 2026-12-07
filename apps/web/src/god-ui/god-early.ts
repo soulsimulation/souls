@@ -4,17 +4,40 @@
 // for this world, and the panel mounts the moment God is opened. The world's answer still decides: a hint is only
 // shown until the sign-in or the answer says otherwise, and never opens anything by itself.
 import { worldKey } from '../world-path.ts';
+import { BASE } from '../base-path.ts';
+import { worldKeyFrom } from '../snapshot-prefetch.ts';
+import { local } from '../browser-storage.ts';
 
 /** The page's sign-in as far as the hint needs it (auth-session.ts Session). */
 export type HintSession = { ready: boolean; authed: boolean; scope?: string | null; label: string | null };
 
-const KEY = `sim.godHint:${worldKey}`;
+const PREFIX = 'sim.godHint:';
+const KEY = PREFIX + worldKey;
 /** The account a hint is for: the stable scope (an account id, a dev name), else what the page shows. */
 export const hintAccount = (s: HintSession): string | null => s.scope ?? s.label ?? null;
 
 /** The account this browser last saw as this world's god, or null. */
 export function godHint(): string | null { try { return localStorage.getItem(KEY); } catch { return null; } }
 export function keepGodHint(account: string) { try { if (localStorage.getItem(KEY) !== account) localStorage.setItem(KEY, account); } catch { /* storage disabled */ } }
+/** #6461: the browser that makes a world keeps its maker's hint for it, so the new world's page draws God from its first
+ *  paint as for a returning owner. `account` is what `hintAccount` will give on that world's page. */
+export function keepGodHintFor(world: string, account: string) { try { local()?.setItem(PREFIX + world, account); } catch { /* storage full */ } }
+/** #6461: after "New world" is made (LauncherHome), before the browser goes to it: keep the maker's hint under the account
+ *  the world's page will name them by (`hintAccount` there): a local sign-in is `dev:<name>`; a provider sign-in is the
+ *  account the world's own sign-in check answers (ClerkBridge asks the same `/v1/account/session`). An address off this
+ *  origin or not a world, or an account not known, writes nothing; the world's answer then brings God as before. */
+export async function keepMakersHint(url: string, made: { mode: string; creator?: string; headers: Record<string, string> }) {
+  const to = new URL(url, location.href), world = worldKeyFrom(to.pathname, BASE);
+  if (to.origin !== location.origin || !to.pathname.startsWith(`${BASE}/w/${world}`)) return;
+  if (made.mode === 'dev') { if (made.creator) keepGodHintFor(world, `dev:${made.creator}`); return; }
+  if (!made.headers.authorization) return;
+  try {
+    const r = await fetch(`${BASE}/w/${world}/v1/account/session`, { headers: made.headers, cache: 'no-store', signal: AbortSignal.timeout(1500) });
+    const d: unknown = await r.json();
+    const account = d !== null && typeof d === 'object' ? (d as { accountId?: unknown }).accountId : null;
+    if (r.ok && typeof account === 'string' && account.startsWith('acct_')) keepGodHintFor(world, account);
+  } catch { /* not known in time: nothing kept */ }
+}
 export function dropGodHint() { try { localStorage.removeItem(KEY); } catch { /* storage disabled */ } }
 
 /** Whether the hint draws the God button now: there is one, the page is not known to be signed out, and a known
