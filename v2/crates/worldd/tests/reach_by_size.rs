@@ -423,41 +423,57 @@ fn act(
 /// One class's row of the table: each act's ending, in [`ACTS`]' order.
 fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
     let (served, mut s, souls, lineage, things) = world(class, height);
-    let mut out = Vec::new();
-    for (a, &body) in ACTS.iter().zip(&souls) {
-        let [x, z] = a.start;
-        let to = BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
-        let walked = act(&mut s, lineage, body, 1, "eden:walk", Some(things["ground"]), to);
-        if let Err(e) = walked {
-            out.push(Err(format!("never at its start: {e}")));
-            continue;
-        }
-        if class != "standard" {
+    // Each Soul walks to its start, all first: no Soul stands until it acts (C3).
+    let mut out: Vec<Result<(), String>> = ACTS
+        .iter()
+        .zip(&souls)
+        .map(|(a, &body)| {
+            let [x, z] = a.start;
+            let to = BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
+            act(&mut s, lineage, body, 1, "eden:walk", Some(things["ground"]), to)
+                .map_err(|e| format!("never at its start: {e}"))
+        })
+        .collect();
+    // Then each puts on its body, once every body stands still; a body still settling from its walk is asked again.
+    std::thread::sleep(Duration::from_secs(2));
+    if class != "standard" {
+        for (k, &body) in souls.iter().enumerate() {
+            if out[k].is_err() {
+                continue;
+            }
             let words = BTreeMap::from([(
                 worldd::words::WORDS,
                 Value::Bytes(class.as_bytes().to_vec()),
             )]);
-            let worn = act(
-                &mut s,
-                lineage,
-                body,
-                2,
-                skills::wear::VERB,
-                None,
-                BTreeMap::from([(1, Value::Map(words))]),
-            );
-            if let Err(e) = worn {
-                out.push(Err(format!("never in its body: {e}")));
-                continue;
+            let mut worn = Err(String::new());
+            for n in 0..5 {
+                worn = act(
+                    &mut s,
+                    lineage,
+                    body,
+                    2 + n,
+                    skills::wear::VERB,
+                    None,
+                    BTreeMap::from([(1, Value::Map(words.clone()))]),
+                );
+                if !worn.as_ref().is_err_and(|e| e.starts_with("body-change-stale")) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
             }
+            out[k] = worn.map_err(|e| format!("never in its body: {e}"));
         }
-        let mut ended = Ok(());
+    }
+    for ((a, &body), ended) in ACTS.iter().zip(&souls).zip(out.iter_mut()) {
+        if ended.is_err() {
+            continue;
+        }
         for (k, (verb, thing)) in a.acts.iter().enumerate() {
-            ended = act(
+            *ended = act(
                 &mut s,
                 lineage,
                 body,
-                3 + k as u64,
+                10 + k as u64,
                 verb,
                 Some(things[*thing]),
                 BTreeMap::new(),
@@ -466,7 +482,6 @@ fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
                 break;
             }
         }
-        out.push(ended);
     }
     drop(served);
     out
