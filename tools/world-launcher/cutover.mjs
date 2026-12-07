@@ -208,6 +208,7 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
     inspect: (registry) => load()?.inspect(registry),
     v2Stream: (w) => load()?.v2Stream(w) ?? null,
     v2World: (w) => load()?.v2World(w) ?? null,
+    gatewayPort: (w) => load()?.gatewayPort(w) ?? null,
     v2Bodies: (w) => load()?.v2Bodies(w) ?? null,
     v2Fields: (w) => load()?.v2Fields(w) ?? null,
     publish: (w, read) => load()?.publish(w, read) ?? Promise.resolve(null),
@@ -269,6 +270,7 @@ function withRouteOnly(fence, bindings, edge) {
     inspect: (registry) => ({ ...fence.inspect(registry), routeOnly: routeOnly() }),
     v2Stream: (w) => (of(w) ?? fence).v2Stream(w),
     v2World: (w) => (of(w) ?? fence).v2World(w),
+    gatewayPort: (w) => (of(w) ?? fence).gatewayPort(w),
     v2Bodies: (w) => (of(w) ?? fence).v2Bodies(w),
     v2Fields: (w) => (of(w) ?? fence).v2Fields(w),
     publish: (w, read) => (of(w) ? Promise.resolve(null) : fence.publish(w, read)),
@@ -291,6 +293,7 @@ function fenceOf(binding, edge) {
     inspect: (registry) => ({ configured: true, worlds: fences.map((f) => f.inspect(registry)) }),
     v2Stream: (w) => of(w)?.v2Stream(w) ?? null,
     v2World: (w) => of(w)?.v2World(w) ?? null,
+    gatewayPort: (w) => of(w)?.gatewayPort(w) ?? null,
     v2Bodies: (w) => of(w)?.v2Bodies(w) ?? null,
     v2Fields: (w) => of(w)?.v2Fields(w) ?? null,
     publish: (w, read) => of(w)?.publish(w, read) ?? Promise.resolve(null),
@@ -389,6 +392,12 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
     /** The world's name in the new engine (its routes key, the `world` its Souls are paired for), under the same rule as
      *  `v2Stream` (routed, else null): the home page's My Souls reads a moved world's Souls from the directory by it. */
     v2World(w) { return this.v2Stream(w) ? canonicalSlug : null; },
+    /** #6381: the loopback port of the world's gatewayd (its route's `gateway`), under the same rule as `v2Stream`
+     *  (routed, else null): the world list asks it whether the world answers (launcher.mjs `lookGateways`). */
+    gatewayPort(w) {
+      if (!this.v2Stream(w)) return null;
+      try { return loopbackPort(route().gateway); } catch { return null; }
+    },
     /** #4177: the body catalogue's directory for the page, under the same rule as `v2Stream` (routed, else null). */
     v2Bodies(w) { return v2Bodies && this.v2Stream(w) ? v2Bodies : null; },
     /** B3-2b: every v2 field the routed page's inline config carries beside `v2Stream` (null when not routed): the body
