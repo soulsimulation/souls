@@ -157,15 +157,17 @@ time and what is late. A task added later gets its document in the same wave as 
 | Collection | One document is | Fields |
 |---|---|---|
 | `inbox` | a message | `from` (coordinator or gene), `kind` (decision, action, update, handoff, note), `title`, `body`, `options`, `status` (open, answered, done), `answer`, `reply`, `part`, `lane`, `links`, `createdAt` |
-| `tasks` (id `t<issue>`) | a task | `title`, `issue`, `lane`, `part`, `release` (`r1` for Horizon 1, `r2` for Horizon 2), `place`, `leverage`, `ceiling`, `usual`, `after` (issue numbers), `contracts` (the ids it changes), `crossLane` (those another lane owns), `status` (todo, doing, review, done, blocked, held), `pr`, `note`, `order`, `updatedAt` |
-| `lanes` (id the lane's key) | a lane | `name`, `tracker`, `tier`, `release`, `status`, `summary`, `latest`, `next`, `worker`, `ceiling`, `spent`, `h1` and `h2` (`tasks`, `ceiling`, `usual`), `owns` (contract ids), `order`, `updatedAt` |
+| `tasks` (id `t<issue>`) | a task | `plan`, `title`, `issue`, `lane`, `part`, `release` (`r1` for Horizon 1, `r2` for Horizon 2), `place`, `leverage`, `ceiling`, `usual`, `after` (issue numbers), `contracts` (the ids it changes), `crossLane` (those another lane owns), `status` (todo, doing, review, done, blocked, held), `pr`, `note`, `order`, `updatedAt` |
+| `lanes` (id the lane's key) | a lane | `plan`, `name`, `tracker`, `tier`, `release`, `status`, `summary`, `latest`, `next`, `worker`, `ceiling`, `spent`, `h1` and `h2` (`tasks`, `ceiling`, `usual`), `owns` (contract ids), `order`, `updatedAt` |
 | `parts` | a part of the system | `name`, `group`, `direction`, `summary`, `gaps`, `order` |
-| `contracts` (id `C1` to `C16`) | a contract between lanes | `name`, `what`, `owner`, `users`, `where`, `test`, `grow`, `h1` and `h2` (issues that change it), `crossLanes`, `status` (held, gap), `note`, `order` |
-| `milestones` (id `m1`…) | a date of the plan | `name`, `hour`, `range`, `status` (todo, done, late), `at`, `note`, `order` |
+| `contracts` (id `C1` to `C16`) | a contract between lanes | `plan`, `name`, `what`, `owner`, `users`, `where`, `test`, `grow`, `h1` and `h2` (issues that change it), `crossLanes`, `status` (held, gap), `note`, `order` |
+| `milestones` (id `m1`…) | a date of the plan | `plan`, `name`, `hour`, `range`, `status` (todo, done, late), `at`, `note`, `order` |
 | `releases` | a horizon | `version`, `summary` |
 | `meta` | `plan` and `status` | `plan`: `startedAt`, `aim`, `issue`; `status`: `line`, `updatedAt` |
 
-Documents from before the plan carry `era` and stay out of every view except the Lanes tab's "Earlier" filter.
+Every task, lane, contract and milestone the plan wrote carries `plan: 6385`, and the board's views show only tasks
+and lanes that carry it, so give a task or lane added later the same field. Documents from before the plan lack it;
+they stay out of every view except the Lanes tab's "Earlier" filter, which shows the old lanes and their tasks.
 
 ## Release cadence
 
