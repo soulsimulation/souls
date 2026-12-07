@@ -1,4 +1,5 @@
-//! The sign-in requests over HTTP (W1), on a plain listener: a thread per connection, one request each.
+//! The sign-in requests over HTTP (W1), on a plain listener: a thread per connection, one request each, at most
+//! [`SERVING_MOST`] at once (#6585); one over that is answered `503 {"refused":"busy"}` at once.
 //!
 //! - `POST /v1/account/session` with `Authorization: Bearer <session token>`: the token checked
 //!   ([`super::session`]), then the account and principal for its (issuer, subject), made on the first sign-in.
@@ -144,8 +145,14 @@ fn serve(listener: TcpListener, app: &Arc<App>, most: usize) {
         refused += 1;
         if now() >= said + 60 {
             said = now();
-            let line = format!("directoryd: busy: {refused} connections refused, at most {most} at once\n");
-            let _ = app.log.lock().unwrap_or_else(|e| e.into_inner()).write_all(line.as_bytes());
+            let line = format!(
+                "directoryd: busy: {refused} connections refused, at most {most} at once\n"
+            );
+            let _ = app
+                .log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .write_all(line.as_bytes());
         }
     }
 }

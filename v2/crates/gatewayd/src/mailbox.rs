@@ -92,7 +92,12 @@ impl Slots {
         let held = (self.passed.len() < SOCKET_PER_MINUTE)
             .then(|| self.calls.clone().try_acquire_owned().ok())
             .flatten()
-            .and_then(|mine| Some((mine, gw.mailbox_calls.open.clone().try_acquire_owned().ok()?)));
+            .and_then(|mine| {
+                Some((
+                    mine,
+                    gw.mailbox_calls.open.clone().try_acquire_owned().ok()?,
+                ))
+            });
         match held {
             Some(_) => self.passed.push_back(now),
             None => {

@@ -355,7 +355,9 @@ async fn slow_directory(slow: Duration) -> (String, Arc<Mutex<Seen>>) {
                 let mut got = Vec::new();
                 let mut buf = vec![0u8; 1 << 16];
                 let head = loop {
-                    let Ok(n) = s.read(&mut buf).await else { break None };
+                    let Ok(n) = s.read(&mut buf).await else {
+                        break None;
+                    };
                     if n == 0 {
                         break None;
                     }
@@ -373,10 +375,15 @@ async fn slow_directory(slow: Duration) -> (String, Arc<Mutex<Seen>>) {
                         .to_owned();
                     {
                         let mut seen = seen.lock().unwrap();
-                        let open = *seen.open.entry(soul.clone()).and_modify(|n| *n += 1).or_insert(1);
+                        let open = *seen
+                            .open
+                            .entry(soul.clone())
+                            .and_modify(|n| *n += 1)
+                            .or_insert(1);
                         let most = seen.most.entry(soul.clone()).or_default();
                         *most = (*most).max(open);
-                        seen.calls.push((path.clone(), soul.clone(), tokio::time::Instant::now()));
+                        seen.calls
+                            .push((path.clone(), soul.clone(), tokio::time::Instant::now()));
                     }
                     tokio::time::sleep(slow).await;
                     let body = if path.ends_with("/put") {
@@ -433,9 +440,11 @@ async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
     };
     let sent = 1000;
     for n in 0..sent {
-        f.send(Message::Text(format!(r#"{{"now":{{"n":{n},"text":"x"}}}}"#).into()))
-            .await
-            .unwrap();
+        f.send(Message::Text(
+            format!(r#"{{"now":{{"n":{n},"text":"x"}}}}"#).into(),
+        ))
+        .await
+        .unwrap();
         if n == sent / 2 {
             h.send(Message::Text(
                 r#"{"close":{"id":"m_7","state":"done","outcome":"ok"}}"#.into(),
@@ -466,14 +475,19 @@ async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
     assert_eq!(busy, sent - calls, "the rest answered busy");
     assert_eq!(gw.mailbox_calls.refused(), (sent - calls) as u64);
     let line = gw.mailbox_calls.minute_line().unwrap();
-    assert!(line.contains(&format!("{} frames refused", sent - calls)), "{line}");
+    assert!(
+        line.contains(&format!("{} frames refused", sent - calls)),
+        "{line}"
+    );
     assert_eq!(gw.mailbox_calls.minute_line(), None, "said once");
     let close = theirs(soul(2));
     assert!(
         close.len() == 1 && close[0].0 == "/v1/mailbox/close" && close[0].2 < flood_ended,
         "the other Soul's close is taken while the first floods"
     );
-    println!("#6585 A1: {sent} frames, {calls} calls, at most {most} at once, {busy} answered busy");
+    println!(
+        "#6585 A1: {sent} frames, {calls} calls, at most {most} at once, {busy} answered busy"
+    );
 }
 
 /// #6585 A3: a page's 100 `put` frames within a second, to a directory that answers each after 300 ms, make at most
@@ -485,11 +499,7 @@ async fn a6585_a_pages_put_flood_makes_at_most_two_calls_at_once() {
     let _ = gw.view_key.set(ViewKey::new(KEY));
     let (addr, seen) = slow_directory(Duration::from_millis(300)).await;
     set_mailbox(&gw, addr);
-    let body = format!(
-        "view.{}.{}",
-        gatewayd::unix_now() + 60,
-        soul(1).to_text()
-    );
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
     let token = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
     let mut page = connect(&url, &token).await;
     let (mut busy, mut taken) = (0, 0);
@@ -513,6 +523,9 @@ async fn a6585_a_pages_put_flood_makes_at_most_two_calls_at_once() {
     let most = seen.most("");
     assert!(most <= mailbox::SOCKET_CALLS, "{most} at once");
     assert_eq!(taken, seen.calls.len(), "each call answered");
-    assert!(busy > 0 && busy + taken == sent, "{busy} busy, {taken} taken");
+    assert!(
+        busy > 0 && busy + taken == sent,
+        "{busy} busy, {taken} taken"
+    );
     println!("#6585 A3: {sent} puts, {taken} calls, at most {most} at once, {busy} answered busy");
 }
