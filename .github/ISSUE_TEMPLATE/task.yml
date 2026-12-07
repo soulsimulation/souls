@@ -1,13 +1,13 @@
 name: Bounded task
-description: One lane, one issue. Written by the coordinator before dispatch, with an estimate, the expected files and a stop rule.
+description: One lane, one issue. Written by the coordinator before dispatch, with a ceiling, the expected files and a stop rule.
 labels: ["type:task"]
 body:
   - type: markdown
     attributes:
       value: |
         A task is what one lane does in one session. The coordinator writes every section **before** dispatch. The
-        lane does what the acceptance asks and stops; it never edits the Acceptance. The estimate is not a limit:
-        the lane reports when stuck or about 2x over and continues unless told to stop. How lanes run it:
+        lane does what the acceptance asks and stops; it never edits the Acceptance. The ceiling is a limit:
+        at that hour the lane stops and reports, finished or not, and the coordinator decides what happens next. How lanes run it:
         `.claude/agents/lane.md`.
   - type: textarea
     id: problem
@@ -57,8 +57,8 @@ body:
   - type: input
     id: ceiling
     attributes:
-      label: Estimate
-      description: Agent-hours of implementation, not counting CI, review or merge. Not a limit - the lane reports at about 2x.
+      label: Ceiling
+      description: Agent-hours of implementation, not counting CI, review or merge, from the plan's measured ladder; at most 4. The lane stops and reports at this hour. The work usually takes about half.
       placeholder: "2 agent-hours"
     validations: { required: true }
   - type: input

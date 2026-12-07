@@ -219,7 +219,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   // P1 phones (F12): the page that will show the old Eden town asks for its chunk before the welcome (it came ~1.3 s late)
   const edenExpected=edenExperienceEnabled(location.hostname,worldPath,cfg.worldId,cfg.worldId,qualifiedEdenWorlds);
   const tourHandle=viewerHandle;
-  const exploreSeen=useRef(false),exploreOn=exploreAvailable(exploreSeen.current,viewerState);exploreSeen.current=exploreOn;  // V1: a viewer blip no longer unmounts Explore
+  const exploreSeen=useRef(false),exploreOn=exploreAvailable(exploreSeen.current,viewerState);exploreSeen.current=!!viewerState&&(exploreSeen.current||exploreOn);  // V1: a viewer blip no longer unmounts Explore; once seen, it returns with live after history
   const explorePage=viewerHandle?.locationPage?.()??null;
   const exploreLocations=arrivalOver()?viewerHandle?.locations?.()??[]:[];  // P7b: the first scan of the world's views (~0.12 s on a 4x phone) waits for the card
   const exploreName=worldName;
@@ -241,7 +241,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
         <span className={st.state === 'open' ? 'ok' : 'dim'}>{st.state === 'open' ? '● Connected' : 'Connecting…'}</span>
         </>}
         {!advanced&&<div className="hud-left"><EdenMark/><div className="hud-status" ref={setStatusSlot}/><div className="hud-camera-row"><div className="hud-camera-slot" ref={setCameraSlot}/></div>
-        {/* #1392: live, camera, sound, then search, god mode, Souls */}<AudioMenu/><div className="hud-explore-group">{exploreOn&&tourHandle?.frameLocation&&<EdenTour bodies={soulBodies} worldName={exploreName} locations={exploreLocations} locationPage={explorePage??undefined} onSearch={explorePage?(query=>viewerHandle?.searchLocations?.(query)):undefined} onMore={explorePage?(()=>viewerHandle?.moreLocations?.()):undefined} onClose={()=>viewerHandle?.cancelLocationPictures?.()} presence={explorePresence(sim.edge??[],r.souls.keys())} room={viewerState?.room} souls={r.souls} present={new Set([...r.souls.values()].filter(s=>r.entities[s.entityId]).map(s=>s.id))} onOpen={()=>{if(!explorePage)viewerHandle?.refreshLocations?.();viewerHandle?.releaseInput?.();setNavigationOpen(false);}} onSoul={id=>requestFollowSoul(id)} preview={placePreview} onView={place=>{const viewed=tourHandle.frameLocation?.(place)??false;if(viewed){setPanelOpen(false);setNavigationOpen(false);}return viewed;}}/>}{launcherWorld&&<GodButton/>}{newSoulAvailable?<BringAgent key={JSON.stringify([cfg.worldId??location.pathname,authIdentity(auth)])} renderEntry={accountSouls} auth={auth} requireAuth={cfg.accountAuthRequired===true} worldName={worldName}/>:accountSouls(null)}</div><HudMore/></div>}
+        {/* #1392: live, camera, sound, then search, god mode, Souls */}<AudioMenu/><div className="hud-explore-group">{exploreOn&&tourHandle?.frameLocation&&<EdenTour bodies={soulBodies} worldName={exploreName} locations={exploreLocations} locationPage={explorePage??undefined} onSearch={explorePage?(query=>viewerHandle?.searchLocations?.(query)):undefined} onMore={explorePage?(()=>viewerHandle?.moreLocations?.()):undefined} onClose={()=>viewerHandle?.cancelLocationPictures?.()} presence={explorePresence(sim.edge??[],r.souls.keys())} room={viewerState?.room} souls={r.souls} present={new Set([...r.souls.values()].filter(s=>r.entities[s.entityId]).map(s=>s.id))} onOpen={()=>{if(!explorePage)viewerHandle?.refreshLocations?.();viewerHandle?.releaseInput?.();setNavigationOpen(false);}} onSoul={id=>requestFollowSoul(id)} preview={placePreview} onView={place=>{const viewed=tourHandle.frameLocation?.(place)??false;if(viewed){setPanelOpen(false);setNavigationOpen(false);}return viewed;}}/>}{!(exploreOn&&tourHandle?.frameLocation)&&viewerState?.presentation!=='history'&&<ExplorePending worldName={exploreName}/>}{launcherWorld&&<GodButton/>}{newSoulAvailable?<BringAgent key={JSON.stringify([cfg.worldId??location.pathname,authIdentity(auth)])} renderEntry={accountSouls} auth={auth} requireAuth={cfg.accountAuthRequired===true} worldName={worldName}/>:accountSouls(null)}</div><HudMore/></div>}
         {!launcherWorld&&<LocalIntegrationNotice source={cfg.localIntegrationMetadataPath}/>}{AUTH_UI&&!launcherWorld&&<LocalConnectionHelp devAuth={cfg.devAuth}/>}
         <div className="hud-actions">
           {advanced&&<a className="world-back" href="#watch" onClick={e => { e.preventDefault(); setAdvanced(false); setPairCode(null); setTab('watch'); history.replaceState(null, '', '#watch'); }}>← Back to the world</a>}
@@ -296,6 +296,12 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
 }
 
 // ------------------------------------------------------------------ arrival
+/** #6333: Explore's place in the top bar from the first paint: the same button, disabled until the world is drawn, so the
+ *  real control takes its place at live and nothing after it moves. */
+function ExplorePending({worldName}:{worldName:string}){
+  return <span className="eden-tour explore-control" data-explore-pending="true"><button type="button" className="explore-open" disabled aria-label={`Explore ${worldName}: opens when the world is drawn`} title="Explore opens when the world is drawn"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="m12.5 12.5 4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg></button></span>;
+}
+
 function Intro({ authed, login, go, souls }: { authed: boolean; login(): void; go(): void; souls: number }) {
   return (
     <section className="wide">

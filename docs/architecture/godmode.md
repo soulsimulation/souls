@@ -4,6 +4,21 @@ A world made on the launcher has exactly one **god**: its owner. The god builds 
 agent, which edits it in validated batches. There are no co-builders. God mode is on for every entity world
 (`ENABLE_WORLD_ENGINE=1`, any `WORLD_KEY` other than the authored ones); the code is in `apps/server/src/god/`.
 
+## Decisions of 6 Dec 2026
+
+Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/souls/issues/6390). This page still describes the earlier path (`eden-god.mjs`,
+`/v1/god/*`), which a world on the new engine does not serve; #6467 rewrites it.
+
+- God mode is judged by capability, and it is separate from making a Soul: nothing in it pairs, casts or wakes a
+  Soul.
+- Placement is solved in the creator's own live copy. The client picks the spot, the facing and the state number;
+  the world still decides. No new wire message.
+- One scene is one edit (at most 256 operations, all or none), so one `undo` takes it back. A scene holds relative
+  poses, never world coordinates.
+- A model becomes a kind by borrowing a real kind's forms (`--like`) and measuring its own geometry (SEATDEF).
+- An edit near a Soul is never forced: a god waits (`--when-clear`) or sees it coming.
+- Every speed claim is a before and after on the god speed battery (#6462).
+
 ## Becoming the god
 
 - **Ownership.** The owner is stored in the world (`world_meta_v1`). The launcher starts a new world with its creator as

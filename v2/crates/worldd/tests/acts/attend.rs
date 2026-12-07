@@ -17,8 +17,9 @@ const TENT: &str = "eden:tent";
 const CARD_GAME: &str = "eden:card_game";
 const POOL: &str = "eden:pool_table";
 const PETANQUE: &str = "eden:petanque_piste";
+const DANCE_FLOOR: &str = "eden:dance_floor";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 8] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -26,7 +27,17 @@ const KINDS: [&str; 7] = [
     CARD_GAME,
     POOL,
     PETANQUE,
+    DANCE_FLOOR,
 ];
+
+/// Eden's dance floor 10 m south of the first walker, away from the benches, the tables and the lectures: its
+/// `join_the_dance` hands a Soul into one of the `on_the_floor` places (slot 2) and links it `dancer`.
+fn dance_floor() -> Id {
+    id(50)
+}
+fn dance_floor_at() -> Vec3 {
+    Vec3::new(at1().x, 0, at1().z - 10_000_000)
+}
 
 /// #5774 review: a pool table 4 m south of the second walker, its `side` nearest it, and a pétanque piste whose
 /// circle (one slot of six places) is 4.5 m north-west of the first walker.
@@ -124,6 +135,7 @@ fn pinned(kind: &str) -> String {
         CARD_GAME => 0x44,
         POOL => 0x45,
         PETANQUE => 0x46,
+        DANCE_FLOOR => 0x47,
         _ => 0x42,
     };
     full(kind, n)
@@ -137,6 +149,7 @@ fn entry(kind: &str) -> Json {
         CARD_GAME => include_str!("../../../../../content/kinds/games/card_game.json"),
         POOL => include_str!("../../../../../content/kinds/play/pool_table.json"),
         PETANQUE => include_str!("../../../../../content/kinds/play/petanque_piste.json"),
+        DANCE_FLOOR => include_str!("../../../../../content/kinds/together/dance_floor.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -181,6 +194,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
         (card_game(), CARD_GAME, card_game_at(), BTreeMap::new()),
         (pool(), POOL, pool_at(), BTreeMap::new()),
         (piste(), PETANQUE, piste_at(), BTreeMap::new()),
+        (
+            dance_floor(),
+            DANCE_FLOOR,
+            dance_floor_at(),
+            BTreeMap::new(),
+        ),
     ]
 }
 
@@ -358,6 +377,20 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 Vec::new(),
             ),
             (piste(), 1, "[0, 400]", c, circle.to_vec()),
+            // The dance floor's `on_the_floor` (its second slot), stood on its own point, and four more places 900 mm
+            // apart round it.
+            (
+                dance_floor(),
+                2,
+                "[0, 0]",
+                dance_floor_at(),
+                vec![
+                    Vec3::new(900_000, 0, 0),
+                    Vec3::new(-900_000, 0, 0),
+                    Vec3::new(0, 0, 900_000),
+                    Vec3::new(0, 0, -900_000),
+                ],
+            ),
         ] {
             let place = replica::moves::Place::from_value(
                 &decode(&replica::effects::fixture_bytes(&format!(
@@ -422,7 +455,7 @@ fn hall_world(
         .unwrap();
     let mut rules = tree_rules();
     for kind in KINDS {
-        let slots = if kind == BENCH || kind == POOL {
+        let slots = if kind == BENCH || kind == POOL || kind == DANCE_FLOOR {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
                 (2, BTreeSet::from(["body".to_owned()])),
@@ -1061,6 +1094,46 @@ fn linked(r: &Replica, of: Id, ty: &str) -> usize {
         .count()
 }
 
+/// The log replayed part by part: the world time of the first part after which `body`, once in `thing`, is out of it,
+/// and of the first after which its `ty` link to `thing`, once made, is gone.
+fn left_when(
+    initial: &Replica,
+    store: &Mem,
+    body: Id,
+    thing: Id,
+    ty: &str,
+) -> (Option<replica::time::Micros>, Option<replica::time::Micros>) {
+    let mut r = initial.frozen();
+    let (mut was_in, mut was_linked) = (false, false);
+    let (mut off, mut unlinked) = (None, None);
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if p.effects.is_empty() {
+            continue;
+        }
+        r.apply(&p).expect("the log replays");
+        let at = p.effects.iter().map(|e| e.envelope.at).max();
+        let is_in = parent(&r, body).0 == Some(thing);
+        let is_linked = r
+            .tree()
+            .links_at(body)
+            .iter()
+            .any(|l| l.other == thing && r.tree().ty(l).as_str().ends_with(ty));
+        if off.is_none() && was_in && !is_in {
+            off = at;
+        }
+        if unlinked.is_none() && was_linked && !is_linked {
+            unlinked = at;
+        }
+        was_in |= is_in;
+        was_linked |= is_linked;
+    }
+    (off, unlinked)
+}
+
 /// A presence report (#5378) to lockstep `world`: each Soul's client here or away; `whole` when it names them all.
 fn tell(world: &answers::World, rows: Vec<(Id, bool)>, whole: bool) {
     world
@@ -1347,12 +1420,13 @@ fn a5774_a_dealer_held_across_a_restart_and_away_too_long_frees_the_deck() {
     world.stop();
 }
 
-/// #5774 review: a pool player held in the table's `side` by `play`, present throughout, steps off it by its own rise:
-/// leaving a standing slot by any way but the away step off drops the hold alone, so its `player` link stays and the
-/// table's `leave` (which needs it) is answered Ok. (The table's `rack` is refused `out-of-reach` from the side: its
-/// slide at the cue ball is beyond reach, so it cannot stand in for the walk off here.)
+/// A pool player held in the table's `side` by `play`, present throughout, steps off it by its own rise, an act that
+/// is not the table's: its `player` link ends with its place, in the same tick, so the table's `leave` (which needs
+/// the link) has nothing to take down and is refused. It plays again, one player once more (never two links for one
+/// body), and leaves by the table's own `leave`. (#5774 had a rise keep the link; a form of the table's own, such as
+/// its `rack`, still keeps it: `Acts::untie`.)
 #[test]
-fn a5774_a_present_pool_player_off_its_place_keeps_its_link() {
+fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     let (world, store, initial, _) = hall_world(
         "pool",
         true,
@@ -1385,13 +1459,36 @@ fn a5774_a_present_pool_player_off_its_place_keeps_its_link() {
     assert!(matches!(done, Some(Ok(_))), "risen: {done:?}");
     assert!(seated.is_empty(), "off its place: {seated:?}");
     assert_eq!(parent(&r, w2()), (Some(ground()), None), "standing");
-    assert_eq!(linked(&r, pool(), "player"), 1, "still the table's player");
+    assert_eq!(
+        linked(&r, pool(), "player"),
+        0,
+        "no longer the table's player"
+    );
+    let (off, unlinked) = left_when(&initial, &store, w2(), pool(), "player");
+    println!("pool rise: off its place at {off:?}, its link ended at {unlinked:?}");
+    assert!(off.is_some() && off == unlinked, "in the same tick");
 
     let leave = intent_bytes(w2(), 3, "eden:leave", Some(pool()), BTreeMap::new());
     let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
+    println!("pool leave after the rise: {done:?} by tick {t}");
+    assert!(matches!(done, Some(Err(_))), "nothing to leave: {done:?}");
+
+    let play = intent_bytes(w2(), 4, "eden:play", Some(pool()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 400, Some((t + 1, play)));
     let r = replay(&initial, &store);
     println!(
-        "#5774 pool leave {done:?} by tick {t}, players {}",
+        "pool play again {done:?} by tick {t}, seated {seated:?}, players {}",
+        linked(&r, pool(), "player")
+    );
+    assert!(matches!(done, Some(Ok(_))), "playing again: {done:?}");
+    assert_eq!(seated, vec![(w2(), pool())]);
+    assert_eq!(linked(&r, pool(), "player"), 1, "one player, one link");
+
+    let leave = intent_bytes(w2(), 5, "eden:leave", Some(pool()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
+    let r = replay(&initial, &store);
+    println!(
+        "pool leave {done:?} by tick {t}, players {}",
         linked(&r, pool(), "player")
     );
     assert!(
@@ -1520,6 +1617,143 @@ fn a5774_a_player_back_during_its_step_off_keeps_control() {
         "where it asked, never walked back: {} µm",
         level(ended, target)
     );
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
+    world.stop();
+}
+
+/// The dance floor's dancers: its `dancer` links.
+fn dancers(r: &Replica) -> usize {
+    linked(r, dance_floor(), "dancer")
+}
+
+/// `soul`'s `join_the_dance` (intent `n`) sent at the tick after `t` and run to `t + 900`: its answer, the tick reached
+/// and the bodies seated then.
+fn join_the_dance(world: &answers::World, soul: Id, n: u64, t: i64) -> Ran {
+    let join = intent_bytes(
+        soul,
+        n,
+        "eden:join_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    run_to(world, t + 900, Some((t + 1, join)))
+}
+
+/// The first walker dances on Eden's dance floor, steps off its place by its own rise and walks away, and joins
+/// again; the second joins too. Leaving its place ends its `dancer` link in that tick, so the floor counts only the
+/// bodies on it, and it joins again as a new dancer, not refused `already_linked`. The world's state digest at the end.
+fn walk_off_and_join_again(tag: &str) -> [u8; 32] {
+    let (world, store, initial, _) = hall_world(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let (done, t, seated) = join_the_dance(&world, w1(), 1, 0);
+    let r = replay(&initial, &store);
+    println!(
+        "{tag}: join {done:?} by tick {t}, seated {seated:?}, dancers {}",
+        dancers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "dancing: {done:?}");
+    assert_eq!(seated, vec![(w1(), dance_floor())]);
+    assert_eq!(dancers(&r), 1);
+
+    // A held body steps off its place before it walks (a walk from it is refused `resource-held`): its own rise.
+    let rise = intent_bytes(w1(), 2, "eden:rise", None, BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
+    let r = replay(&initial, &store);
+    let (off, unlinked) = left_when(&initial, &store, w1(), dance_floor(), "dancer");
+    println!(
+        "{tag}: step off {done:?} by tick {t}, seated {seated:?}, dancers {}, off the floor at {off:?}, its link \
+         ended at {unlinked:?}",
+        dancers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "stepped off: {done:?}");
+    assert!(seated.is_empty(), "off its place: {seated:?}");
+    assert_eq!(dancers(&r), 0, "no longer a dancer");
+    assert!(off.is_some() && off == unlinked, "in the same tick");
+    let walk = intent_bytes(w1(), 3, "eden:walk", Some(ground()), point(at1()));
+    let (done, t, _) = run_to(&world, t + 400, Some((t + 1, walk)));
+    let r = replay(&initial, &store);
+    println!(
+        "{tag}: walk away {done:?} by tick {t}, dancers {}",
+        dancers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "walked away: {done:?}");
+    assert_eq!(dancers(&r), 0, "still no dancer");
+
+    let (done, t, seated) = join_the_dance(&world, w1(), 4, t);
+    let r = replay(&initial, &store);
+    println!(
+        "{tag}: join again {done:?} by tick {t}, seated {seated:?}, dancers {}",
+        dancers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "dancing again: {done:?}");
+    assert_eq!(seated, vec![(w1(), dance_floor())]);
+    assert_eq!(dancers(&r), 1, "one dancer, one link");
+
+    let (done, t, seated) = join_the_dance(&world, w2(), 1, t);
+    let r = replay(&initial, &store);
+    println!(
+        "{tag}: the second joins {done:?} by tick {t}, seated {seated:?}, dancers {}",
+        dancers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "the second dances: {done:?}");
+    assert_eq!(seated, vec![(w1(), dance_floor()), (w2(), dance_floor())]);
+    assert_eq!(dancers(&r), 2, "the floor counts the bodies on it");
+    let end = ran(&world, t + 20);
+    assert!(end.still, "the world reads still");
+    world.stop();
+    end.state
+}
+
+/// A dancer who steps off the dance floor and walks away is no longer one of its dancers, from the tick it leaves its
+/// place; it joins again, and the floor counts the bodies on it. The same steps in a second world give the same state
+/// digest.
+#[test]
+fn dance_a_dancer_who_walks_off_the_floor_leaves_the_dance_and_joins_again() {
+    let first = walk_off_and_join_again("dance-walk-1");
+    let second = walk_off_and_join_again("dance-walk-2");
+    println!("dance walk off: digests {first:02x?} {second:02x?}");
+    assert_eq!(first, second, "the same steps, the same world");
+}
+
+/// A dancer who leaves the floor by another act, here the pool table's `play` (a form of another thing), is no
+/// longer one of the floor's dancers, from the tick it leaves its place; it is the table's player.
+#[test]
+fn dance_a_dancer_who_goes_to_play_pool_leaves_the_dance() {
+    let (world, store, initial, _) = hall_world(
+        "dance-pool",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let (done, t, seated) = join_the_dance(&world, w1(), 1, 0);
+    assert!(matches!(done, Some(Ok(_))), "dancing: {done:?}");
+    assert_eq!(seated, vec![(w1(), dance_floor())]);
+    let play = intent_bytes(w1(), 2, "eden:play", Some(pool()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 600, Some((t + 1, play)));
+    let r = replay(&initial, &store);
+    let (off, unlinked) = left_when(&initial, &store, w1(), dance_floor(), "dancer");
+    println!(
+        "dance then pool: play {done:?} by tick {t}, seated {seated:?}, dancers {}, players {}, off the floor at \
+         {off:?}, its link ended at {unlinked:?}",
+        dancers(&r),
+        linked(&r, pool(), "player")
+    );
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    assert_eq!(seated, vec![(w1(), pool())]);
+    assert_eq!(dancers(&r), 0, "no longer a dancer");
+    assert_eq!(linked(&r, pool(), "player"), 1);
+    assert!(off.is_some() && off == unlinked, "in the same tick");
     let still = ran(&world, t + 20).still;
     assert!(still, "the world reads still");
     world.stop();

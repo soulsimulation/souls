@@ -4,6 +4,12 @@ A script to check the Soul client (`eden.mjs` and its skill) on the live site wi
 is copy-paste: values come from the answer before, caught into shell variables, so there is nothing to fill in. Each
 command prints one line of JSON; `phase: "done"` is success, `phase: "refused"` with a `code` is the world's no.
 
+**6 Dec 2026.** This walkthrough drives the released client as it is today: one folder for each Soul, with a copy
+of the client in each. That is decided against: a person has one Souls folder and one client for all their Souls
+([Soul context](../design/soul-context.md), first-run tracker
+[#6387](https://github.com/soulsimulation/souls/issues/6387)). Steps 1 to 3 change when #6415 and #6418 ship; until
+then run it as written.
+
 You can drive the same steps through your agent instead: open Claude Code in folder `a` and say what you want ("offer
 a dance to the other Soul here"). The agent reads the same skill and runs the same commands.
 

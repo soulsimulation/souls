@@ -137,6 +137,8 @@ import {cameraGround,cameraGroundSampler,clearShotEye} from './WorldCameraGround
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import { godFeature } from './god-ui/features.ts';
+import { useGod } from './god-ui/god-store.ts';
+import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
 import { WorldBroadcast, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
 import { LiveClock } from './live-clock.ts';
@@ -283,6 +285,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
   const [flagMode, setFlagMode] = useState(false); const flagModeRef = useRef(false); flagModeRef.current = flagMode;
   const [entityWorld, setEntityWorld] = useState(false);
   const [godUi, setGodUi] = useState(godUiAtOnce);
+  const godOpen = useGod().open;   // #6303: God opened during the arrival mounts the panel at once, not after the card
   useEffect(() => { if (godUi) return; const abort = new AbortController(); void whenArrivalCardGone({ timeoutMs: 20_000, fadeMs: 0, signal: abort.signal }).then(() => { if (!abort.signal.aborted) setGodUi(true); }); return () => abort.abort(); }, [godUi]);
   // lane L3h: GodPanel reads its flags from this page's entity layer (no second snapshot download per edit)
   const entityLayerRef = useRef<WorldEntityLayer | null>(null);
@@ -1642,7 +1645,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
   const cards = cardsAt(sim.plays, s.tick);
   return (
     <section className="wide world-viewer" data-world-viewer="1" style={embedded ? { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, ...(entityWorld ? { position: 'relative' as const } : {}) } : (entityWorld ? { position: 'relative' } : undefined)}>
-      {entityWorld && godUi && <Suspense fallback={null}><GodPanel flagMode={flagMode} onFlagMode={setFlagMode} entitiesAt={entitiesAt} soulName={(id) => context.current.sim.conn.replica.souls.get(id)?.name ?? null} /></Suspense>}
+      {godPanelNow({ newWorld, entityWorld, afterCard: godUi, open: godOpen }) && <Suspense fallback={null}><GodPanel flagMode={flagMode} onFlagMode={setFlagMode} entitiesAt={entitiesAt} soulName={(id) => context.current.sim.conn.replica.souls.get(id)?.name ?? null} /></Suspense>}
       {!hideControls && <div className="row">
         <h2 style={{ margin: 0 }}>World</h2>
         {mode === 'live' && !status ? <span className="ok"><b>● Live</b></span> : null}

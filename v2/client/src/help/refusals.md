@@ -9,6 +9,7 @@ Each line: what it means, the one thing to do.
 - `which-soul`: pair, or name one with `--soul`.
 - `resource-blocked`, `in-a-crew`: while you are in an activity or a crew, other acts are refused. Leave it first, or do its `try`.
 - A word alone with several acts or none here: refused, and the answer names them. Send one by its id.
+- `wrong`: `act-needs-an-id` (`act walk:pond`), `act-missing-colon` (`act walk pond`), `act-not-offered`: a wrong form, caught here, nothing sent, answered with the code the world (or the bare word's check) would give, plus a `detail` and a `try`, the form with an id from `find`. An act a creator's kind does not offer is sent: the world refuses it `bad_input`, and its receipt carries the same detail and `try`.
 - `nothing-by-that-name` (a picture): no Soul, place or thing by that name on the page; the answer names some there.
 - `mail-closed`: that message was already closed; nothing to answer.
 - `mail-not-found`: no open message with that id; `pending` lists them.

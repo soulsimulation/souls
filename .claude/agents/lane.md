@@ -15,6 +15,7 @@ You build one task issue on its own branch and stop.
 5. Open a pull request: the issue, one line on what changed, how you checked it. Push and stop.
 
 A small defect found on the way (about 30 minutes) goes in the same pull request. Anything larger: say so in the
-pull request and leave it. At about twice the ceiling, say so on the issue and carry on. Never widen the task,
+pull request and leave it. At the ceiling, stop and report on the issue, finished or not: what is done, what is left, and why it ran long. The
+coordinator decides what happens next. Never widen the task,
 re-make a working thing, or write migration code. The project has zero users: do not add safety work nobody asked
 for.

@@ -4,6 +4,15 @@ Design for [#581](https://github.com/soulsimulation/souls/issues/581). The priva
 [bounded owner-overview implementation](../operations/owner-overview.md) documents its collector and access boundary.
 Keep it read-only and small. Conversation remains the place to change priorities or give feedback.
 
+## Decisions of 6 Dec 2026
+
+Binding, from Gene's standing rules for the coordinator (plan [#6385](https://github.com/soulsimulation/souls/issues/6385);
+[coordinator contract](../process/development-coordinator.md#the-board)). The coordinator's board, the master
+view, is kept and is used: the coordinator brings its Messages, Lanes and Summary tabs up to date after every
+wave. That is the one exception to "rather than asking workers to keep a second project tracker current" below:
+workers keep only their issue and pull request, and the read-only overview this page designs is still not
+deployed.
+
 ## One record, two audiences
 
 Issues own work and dependencies; PRs are the implementation journals with acceptance and proof; release tags and

@@ -4,6 +4,22 @@ Design note for [#2194](https://github.com/soulsimulation/souls/issues/2194), fr
 12 Nov 2026. Nothing here is built yet. Everything runs on the client from state it already has: cheap geometry, no
 model. Cameras observe state and never move a body ([engine contract](../architecture/engine-contract.md)).
 
+## Decisions of 6 Dec 2026
+
+Binding, from the page lane's tracker [#6393](https://github.com/soulsimulation/souls/issues/6393). The parts of this note are built (`shot-score.ts`,
+`camera-spring.ts`, the seeded `WorldDirector`); what follows is the design they came from.
+
+- Broadcast is directed in each page. There is no shared broadcast and no shared seed: two people watching one
+  world see different cuts, by design. A fixed seed exists only for tests and for a recorded take (#6515).
+- It leans toward the viewer's own Souls: a lean, never a lock, and never above a live social or eventful story
+  (#6508 has the numbers). An anonymous viewer, one with no Soul in the world and the clean feed get the plain
+  programme.
+- The world publishes nothing new for the director. The page works its stories out from the public stream it
+  already holds.
+- Interest, in order: social and group activities, then eventful Souls, then views and aerials, then the rest.
+  Where the tracker's tables (stories, scheduler, variety, shots) differ from section 4, the tracker wins.
+- Section 6's tasks are done or replaced: Broadcast's tasks are the tracker's.
+
 ## What exists, and why it goes wrong
 
 **Follow** (`apps/web/src/WorldFollow.ts`). Every 0.2 s it scores 26 candidate viewpoints on a sphere round the
@@ -135,7 +151,8 @@ on a quiet machine, two repeats per arm (base vs head), as the playtest rule ask
 
 ## 6. Tasks
 
-Each task gets its own task issue on agenda #1960. Ceilings are limits, in observed wall-clock hours. Each web task
+Each task ~~gets its own task issue on agenda #1960~~ was a task issue of an earlier agenda; what is left for
+Broadcast is on the page lane's tracker (#6393). Ceilings are limits, in observed wall-clock hours. Each web task
 is T2: an uncut, real-speed clip of the journey on a local fake-mind world, plus the camtrace cost summary of base
 vs head.
 
@@ -157,4 +174,5 @@ or RTS controls, and the decoupling rules of #1316.
 
 ---
 
-**Maintainer: dispatch T1–T6 as written, starting with T1 and T2 (yes/no)?**
+~~**Maintainer: dispatch T1–T6 as written, starting with T1 and T2 (yes/no)?**~~ Answered, and the tasks ran;
+nothing here waits for Gene.

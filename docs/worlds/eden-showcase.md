@@ -1,8 +1,8 @@
 # The Eden showcase: what a visitor can do where
 
-Eight plans in `worlds/patches/eden-2026-showcase-*-20261205/` add things to Eden for the showcase (plan #6217,
+Nine plans in `worlds/patches/eden-2026-showcase-*-20261205/` add things to Eden for the showcase (plan #6217,
 brought together in #6234). Each only adds or moves things, keeps Eden's look, and sends nothing when applied a
-second time. Apply them in folder order (cafe, dance hall, games, gatherings, library, makers, music, usable) with
+second time. Apply them in folder order (cafe, dance hall, games, garden, gatherings, library, makers, music, usable) with
 `souls-god.mjs apply-batch`; `--dry-run` shows what a run would send.
 
 | Area | Where in Eden | What a Soul can do there |
@@ -10,6 +10,7 @@ second time. Apply them in folder order (cafe, dance hall, games, gatherings, li
 | Cafe | the cafe (`int-cafe`), its terrace tables, the tea house | take a mug, bowl, roll, apple or loaf and drink or eat; use the grinder, carafe, pitcher and tea caddy; sit at a terrace table; play the arcade cabinet on the cafe's east wall |
 | Dance hall | Eden's glass dome | dance on the 6 x 6 m floor (24 places) while the DJ deck plays and the mirror ball turns; play the jukebox; string lights outside the south door |
 | Games | the games room, the hex pavilion, the lawn | sit at the long table's benches; sit in at the card table on the lawn east of the pavilion; throw darts; solve the jigsaw, the Towers of Hanoi and the labyrinth; count on the abacus; play cards on the four benches around the card game; play chess; throw a frisbee, juggle, draw with chalk |
+| Garden | the village greenhouse, the park pond east of its jetty, the stone garden | take a cutting from the cutting plant into a nursery pot and plant it; prune the shrub; close the flower press; take a tomato from the harvest basket or the bed by the door and eat it; catch a fish at the angling pool into the creel and sit on its bench; lay the cairn's stones; rake the sand garden |
 | Gatherings | the pergola court, the outdoor dining table, the commons fire circle, the classroom | host or join a party (12 chairs); cook or sit down to a shared meal (12 chairs); light the marshmallow fire, grill a fish, take soup; give or attend a lecture with slides; vote on the poll board; sign the sign-up sheet |
 | Library | the library | look through the zoetrope, kaleidoscope, stereoscope, flipbook and thaumatrope; read the zine; turn the sand timer; write in the notebook and the guestbook; read the poetry folio |
 | Makers | the barn and the market pavilion | make paper, pots, cloth, candles, a bound book, a braid, a mosaic, embroidery and spun yarn; carve a wooden blank at the vice or the carving bench; work leather; fold at the folding desk |
