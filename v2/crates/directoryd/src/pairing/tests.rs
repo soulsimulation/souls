@@ -227,11 +227,16 @@ fn an_old_approval_never_takes_the_seat_from_a_newer_one_and_one_token_stands() 
     let (late, late_code) = ask(&p, "garage mini", Some(free), false, T0);
     assert!(p.approve("acct_owner", &late_code, T0).is_ok());
     // ...then the owner approves another device, which collects first.
-    let Poll::Token { token, .. } = pair(&p, "acct_owner", "studio laptop", Some(free), false, T0 + 1) else {
+    let Poll::Token { token, .. } =
+        pair(&p, "acct_owner", "studio laptop", Some(free), false, T0 + 1)
+    else {
         panic!("the newer approval collects")
     };
     // #6304 G2: the older approval is superseded; the device that comes back later does not take the seat.
-    assert_eq!(p.poll(&late, T0 + 10), Poll::Refused("superseded".into(), None));
+    assert_eq!(
+        p.poll(&late, T0 + 10),
+        Poll::Refused("superseded".into(), None)
+    );
     assert_eq!(
         p.stored_hashes(),
         vec![(free.to_string(), to_hex(&sha256(token.as_bytes())))]
@@ -2525,10 +2530,17 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
         panic!("the new device holds the creator's seat")
     };
     let moved = format!("{grant} {}", to_hex(&sha256(token.as_bytes())));
-    assert!(tokens().contains(&moved) && !before.contains(&moved), "{}", tokens());
+    assert!(
+        tokens().contains(&moved) && !before.contains(&moved),
+        "{}",
+        tokens()
+    );
     // Someone else still cannot take it.
     let (_, asked, _) = ask_raw(24, false, None);
-    assert_eq!(approve("Bea", asked["code"].as_str().unwrap()).1["refused"], "not-the-creator");
+    assert_eq!(
+        approve("Bea", asked["code"].as_str().unwrap()).1["refused"],
+        "not-the-creator"
+    );
     // Forced, the same (a request's force no longer matters).
     let (status, first, old) = ask_raw(21, true, None);
     assert_eq!(status, 200, "{first}");
@@ -2546,10 +2558,14 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
         approve("Ada", first["code"].as_str().unwrap()).1["refused"],
         "already-refused"
     );
-    let Ok(Shown::Answered(tomb)) = p.shown("acct_x", first["code"].as_str().unwrap(), now()) else {
+    let Ok(Shown::Answered(tomb)) = p.shown("acct_x", first["code"].as_str().unwrap(), now())
+    else {
         panic!("the old card says it was answered")
     };
-    assert_eq!((tomb.state, tomb.refusal.as_deref()), ("refused", Some("superseded")));
+    assert_eq!(
+        (tomb.state, tomb.refusal.as_deref()),
+        ("refused", Some("superseded"))
+    );
     // A secret that names no pending request supersedes nothing.
     let (status, third, _) = ask_raw(23, true, Some(&to_hex(&[99; 32])));
     assert_eq!((status, third["replaced"].clone()), (200, Value::Null));
