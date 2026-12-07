@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-A checked, one-command reinstall of soul.game's front door for release 0.157: the chat-app connector's routes and a moved world's kinds route.
+soul.game's front door is one file with no world named in it, its world lines made from the routes table, installed by one checked command with an undo.
