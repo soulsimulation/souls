@@ -403,10 +403,13 @@ export class WorldDirector {
   /** #6506: seconds a choice was on screen since `from`. */
   private aired(key: string, from: number) { let a = 0; for (const x of this.ledger) if (x.key === key && x.t > from) a += x.dt; return a; }
   /** #6506: a story's focus is the member who spoke or began a gesture (an activity other than standing, walking,
-   *  sitting or lying) last; else the one its candidate named. */
+   *  sitting or lying) last; else the one its candidate named. Of the members who stay: one walking at CAST_SPEED or
+   *  more is leaving (it is out of the story a moment later, and the planner would cut to a new lead), unless they all
+   *  move, together. */
   private storyFocus(c: SubjectChoice, input: DirectorInput): string {
-    let best = c.focus, at = -Infinity;
-    for (const id of c.members) {
+    const still = c.members.filter(id => (this.motion.get(id)?.speed ?? 0) < CAST_SPEED), from = still.length ? still : c.members;
+    let best = from.includes(c.focus) ? c.focus : from[0], at = -Infinity;
+    for (const id of from) {
       const m = this.motion.get(id), began = m && Number.isFinite(m.changed) && !PLAIN.test(m.activity.replace(/^mars:/, '')) ? m.changed : -Infinity;
       const t = Math.max(input.speaking.get(id)?.at ?? -Infinity, began);
       if (t > at) { at = t; best = id; }

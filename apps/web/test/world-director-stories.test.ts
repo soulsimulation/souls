@@ -42,6 +42,18 @@ test('#6506 a held story keeps its focus while its members speak in turn (the pl
   assert.equal(focus.size,1,'one lead while a, b and c speak in turn: '+[...focus].join());
 });
 
+test('#6506 a story\'s focus is never a member walking off, even the last to speak', () => {
+  // the activity starts at 10 s; c spoke last (at 9 s) and, in one run, walks round in a circle from 10 s (leaving, as far as the director can tell), within its reach
+  const run=(jogs:boolean)=>{
+    const scene:Scene=t=>({input:{bodies:[body('a',0,0,'idle'),body('b',1,0,'idle'),body('c',jogs&&t>=10?2*Math.cos(t-10):2,jogs&&t>=10?1+2*Math.sin(t-10):1,jogs&&t>=10?'walk':'idle')],speaking:t>=9?new Map([['c',{thread:'x',at:9}]]):new Map(),now:t,landmarks:[]},
+      activities:[{id:'talk',started:t>=10,members:[{body:'a'},{body:'b'},{body:'c'}]}]});
+    const c=film(new WorldDirector(4,{cast:true}),scene,0,25).find(x=>x.c?.key==='activity:talk')?.c;
+    return c?.kind==='subjects'?c.focus:null;
+  };
+  assert.equal(run(false),'c','the last to speak');
+  assert.ok(!['c',null].includes(run(true)),'not when it is walking: '+run(true));
+});
+
 test('#6506 A2: a started activity of two sitters beats a walker; a member joining makes it fresh once, for 6 s', () => {
   // two talking at the far side score 12 (the conversation stays as it is); the story of two sitters 9.6, of three 9.9
   const speaking=(t:number)=>new Map([['x',{thread:'t1',at:Math.floor(t/5)*5}],['y',{thread:'t1',at:Math.floor(t/5)*5-2}]]);
