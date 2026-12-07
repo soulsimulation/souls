@@ -3868,6 +3868,8 @@ fn off_machine(
         // It writes nothing before the world's claim is held. As with the claim, only a store that does not answer
         // is waited for; any other refusal ends the process by name, as before R17.
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
+        // A log cut past part 0 (#6761) feeds parts from the cut's note: the public history is first brought there
+        // from the archive's closed objects. A refusal there stops the archiver by name; the world goes on.
         let open = move || {
             held(&claimed);
             let opened = (|| -> Result<Archiver<Again>, Refusal> {
@@ -3876,10 +3878,19 @@ fn off_machine(
                 again.restore_public()?;
                 Ok(a)
             })();
-            match opened {
+            let mut a = match opened {
                 Err(e) if e.name != "store-unreachable" => refused_at_start(e),
-                opened => opened,
+                opened => opened?,
+            };
+            if parts_from > 0 {
+                a.resume_public(parts_from)?;
+                // Written so that a closed stdout cannot panic the archiver's thread (R18).
+                let _ = writeln!(
+                    std::io::stdout(),
+                    "archive: the public history resumes at part {parts_from}, from the archive's closed objects"
+                );
             }
+            Ok(a)
         };
         let (tx, rx) = channel();
         let parts = Arc::new(crate::compactor::Parts::new(parts_from));

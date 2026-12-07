@@ -41,6 +41,103 @@ fn recorded() -> (Memory, String) {
     (store, state_hash(&mut w.tree).expect("hash"))
 }
 
+/// An archiver of the world `root` (of `kind`) on `store`, with small objects.
+fn opened<'a>(
+    store: &'a Memory,
+    header: &Header,
+    root: replica::ids::Id,
+    kind: &Name,
+) -> Archiver<&'a Memory> {
+    let mut a = Archiver::open(store, PREFIX, header, root, kind.clone()).expect("opens");
+    a.packer.set_target(20_000);
+    a
+}
+
+/// #6761: a placed world whose log the compactor cut past its first closed object. Its archive, reopened and fed from
+/// the cut's first part (one its closed objects already hold), first brings its public history there from them: the
+/// store ends byte for byte as that of a world archived in one run. Without that, the bundler would meet the cut's
+/// first part with no state before it, and stop.
+#[test]
+fn i6761_an_archive_fed_from_a_cut_log_publishes_as_one_never_reopened() {
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        3,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    for t in (0..720u64).chain(86_400..86_430) {
+        script::tick(&mut w, t * 20, 5, 7 * 20);
+    }
+    let parts = queue.borrow_mut().drain(..).collect::<Vec<_>>();
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let open = |store| opened(store, &w.header, root, &kind);
+    let whole = Memory::default();
+    let mut a = open(&whole);
+    for (n, p) in parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives");
+    }
+    a.flush().expect("flushes");
+    let contents = |store: &Memory| {
+        store
+            .keys()
+            .into_iter()
+            .map(|k| {
+                let bytes = store.get(&k).expect("get").expect("there").bytes;
+                (k, bytes)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // The first run's objects: it stops unflushed (killed) partway, after several closed; its open object is lost.
+    // Its public writes are left out: the resumed run must make the whole public history from the objects alone.
+    let cut = Memory::default();
+    let mut packer =
+        archive::Packer::open(&cut, PREFIX, w.header.stored(), root, kind.clone()).expect("opens");
+    packer.set_target(20_000);
+    for (n, p) in parts.iter().enumerate().take(parts.len() / 2) {
+        packer.push(n as u64, p.clone()).expect("archives");
+    }
+    drop(packer);
+    let reach = open(&cut).durable_cursor();
+    // The log was cut where an object closed after the first: the cut's note, a part its closed objects hold.
+    let f = fetch(&cut, PREFIX).expect("fetched");
+    assert!(f.segments.len() > 2, "several closed objects");
+    let from = f.segments[1].first + f.segments[1].records.len() as u64;
+    assert!(from > 0 && from <= reach, "{from} {reach}");
+
+    // Fed from the cut with no resume: the bundler has no state before it.
+    let mut a = open(&cut);
+    let refused = (from..parts.len() as u64)
+        .try_for_each(|n| a.push(n, parts[n as usize].clone()))
+        .expect_err("no state before the cut");
+    assert_eq!(refused.name, "sequence-gap", "{refused:?}");
+    drop(a);
+
+    // A cut past the closed objects' reach is a gap, refused by name before anything is published.
+    let mut a = open(&cut);
+    let gap = a.resume_public(reach + 1).expect_err("past the reach");
+    assert_eq!(gap.name, "archive-gap");
+
+    // Resumed: brought to the cut from the closed objects, then fed on from the log.
+    let mut a = open(&cut);
+    a.resume_public(from).expect("resumes");
+    for n in from..parts.len() as u64 {
+        a.push(n, parts[n as usize].clone()).expect("archives");
+    }
+    a.flush().expect("flushes");
+    let (want, got) = (contents(&whole), contents(&cut));
+    assert!(want.iter().any(|(k, _)| k.contains("bundles/")));
+    assert_eq!(
+        got.iter().map(|(k, _)| k).collect::<Vec<_>>(),
+        want.iter().map(|(k, _)| k).collect::<Vec<_>>()
+    );
+    for ((k, a), (_, b)) in got.iter().zip(&want) {
+        assert!(a == b, "{k} differs from the one run's");
+    }
+}
+
 #[test]
 fn a1_a_world_rebuilt_from_archive_objects_alone_reaches_the_recorded_hash() {
     let (store, live) = recorded();
