@@ -428,7 +428,10 @@ fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
         let [x, z] = a.start;
         let to = BTreeMap::from([(1, Value::Array(vec![int(x * 1000), int(0), int(z * 1000)]))]);
         let walked = act(&mut s, lineage, body, 1, "eden:walk", Some(things["ground"]), to);
-        assert!(walked.is_ok(), "{class}: to the start of {:?}: {walked:?}", a.ask);
+        if let Err(e) = walked {
+            out.push(Err(format!("never at its start: {e}")));
+            continue;
+        }
         if class != "standard" {
             let words = BTreeMap::from([(
                 worldd::words::WORDS,
@@ -443,7 +446,10 @@ fn row(class: &str, height: i64) -> Vec<Result<(), String>> {
                 None,
                 BTreeMap::from([(1, Value::Map(words))]),
             );
-            assert!(worn.is_ok(), "{class}: puts on its body: {worn:?}");
+            if let Err(e) = worn {
+                out.push(Err(format!("never in its body: {e}")));
+                continue;
+            }
         }
         let mut ended = Ok(());
         for (k, (verb, thing)) in a.acts.iter().enumerate() {
