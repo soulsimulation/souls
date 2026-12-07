@@ -8,6 +8,8 @@ import {historyTakePath,historyTakePage} from './WorldTakeTransport.ts';
 import { playSpeed, v2History } from './v2-engine/history.ts';
 import { LINK_NOTES, linkNote, linkPlace, onLinkNote, pointPose, sayLinkNote } from './place-link.ts';
 import { CABIN, entityOf, soulIdOf } from './v2-engine/bridge.ts';
+import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
+import { TICK_US } from './v2-engine/takes.ts';
 import { installCapture } from './v2-engine/capture.ts';
 import { momentTick, seekTick } from './v2-engine/moment-link.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
@@ -1107,6 +1109,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       {const framed=new Set<string>([...(expansion?['eden-balloon']:[]),...(entityLayer.active&&!expansion?rideNames??[]:[])]),more=carrierPoses([...new Set([...carrierIds,...rideCars])],at.entities as Record<string,{p?:readonly number[];yaw?:number}|undefined>,framed);
        rideCarriers.push(...more);const cars=new Set(rideCars),ownCars=new Set(rideWheels.values());for(const id of carrierIds)if(records[id]?.def===CABIN&&!ownCars.has(id.split('#')[0]))cars.add(id);/* N14: a seat that moves with its cabin gets a car, unless its ride has its own (a big wheel's gondolas) */rideCarsDrawn.update(more.filter(c=>cars.has(c.id)).map(c=>({...c,wheel:rideCarWheels.get(c.id)})));  // #1976: a wheel's car is drawn fixed to its rim
        // #2198: a big wheel's ride goes round in one of its own gondolas: the wheel turns that gondola to it once it leaves home
+       // #6812: a thing whose seats the world moves round is drawn turned where the world has its seats, at the time shown
+       if(entityLayer.active&&!expansion)for(const id of seatTurnEntities())entityLayer.seatTurn(id,seatTurnAt(id,at.tick*TICK_US));
        for(const [cid,thing] of rideWheels){const c=more.find(x=>x.id===cid),home=(records[cid] as {carrier?:{home?:readonly number[]}}|undefined)?.carrier?.home;entityLayer.wheelRide(thing,c?{p:c.p,aloft:!!home&&Math.hypot(c.p[0]-home[0],c.p[1]-home[1],c.p[2]-home[2])>0.05}:null);}}
       const cards = refresh ? cardsAt(s.plays, at.tick) : null;
       const alive = new Set<string>();
