@@ -5,15 +5,15 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-edit, worldd-nightly,
-# wasm or client (ci-scope.mjs JOBS, the v2-* names; worldd-nightly only in the daily full run). No argument (or `all`)
-# runs every leg in turn, the same checks as the legs together.
+# wasm, client, facts-sim or facts-worldd (ci-scope.mjs JOBS, the v2-* names; worldd-nightly and the two facts legs only
+# in the daily full run). No argument (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
 # A leg builds what its own steps read: the WASM package (wasm_pkg) where a step loads it, the binaries the client
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-edit | worldd-nightly | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-edit | worldd-nightly | wasm | client | facts-sim | facts-worldd | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -111,6 +111,63 @@ tests_worldd_nightly() {
 # Daily full run only, on the worldd leg (about 23 minutes on 2 Dec), not the nightly leg, which nears its 45 minutes.
 tests_worldd_slots() {
   step tests-worldd-slots cargo test -p worldd --locked --test slot_exits -- --ignored --test-threads=1
+}
+
+# The tests that read a world's exported facts file (#6365): every test ignored with a reason starting `needs ... facts`,
+# chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only, a leg per crate
+# (facts-sim, facts-worldd). A measure or a timing over the same files starts its reason "a measure:" and is left out;
+# a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
+# The three files the tests read by default, made by the repository's own export from the committed templates
+# (v2/tools/import-eden/README.md); it imports the workspace's packages, so these legs run the pnpm install.
+export_facts() {
+  (cd .. &&
+    node v2/tools/import-eden/export/export.ts &&
+    node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json \
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json &&
+    node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json \
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json)
+}
+# The test names under crates/<crate>: the first `fn` after each matching attribute (the attribute can sit above
+# `#[tokio::test]` or a doc line), one per attribute.
+facts_names() {
+  find "crates/$1" -name '*.rs' | sort | xargs awk '
+    FNR == 1 { want = 0 }
+    /#\[ignore = "needs [^"]*facts/ { want = 1; next }
+    want && match($0, /fn [a-z0-9_]+\(/) { print substr($0, RSTART + 3, RLENGTH - 4); want = 0 }'
+}
+# A name is a substring filter (`eden` would pick every ignored test with eden in its name), so the tests run by their
+# full paths, `--exact`: the crate's ignored tests as cargo lists them, those whose last segment is a chosen name. The
+# attributes, the names, the paths and the tests cargo ran must all be the same count, or the step fails.
+tests_facts() {
+  local crate=$1 attrs names n paths p log ran failing= dir set_aside aside line
+  attrs=$(grep -rE '#\[ignore = "needs [^"]*facts' "crates/$crate" | wc -l | tr -d ' ')
+  names=$(facts_names "$crate")
+  n=$(printf '%s\n' "$names" | grep -c . || true)
+  step export-facts export_facts
+  paths=$(cargo test -p "$crate" --locked -- --ignored --list --format terse |
+    sed -n 's/: test$//p' | awk 'NR == FNR { want[$0] = 1; next } { k = $0; sub(/.*::/, "", k) } want[k]' \
+      <(printf '%s\n' "$names") -)
+  p=$(printf '%s\n' "$paths" | grep -c . || true)
+  echo "v2: facts-$crate: $attrs attributes, $n test names, $p tests listed by them"
+  [[ $attrs == "$n" && $n == "$p" && $n -gt 0 ]] || { echo "v2: facts-$crate: the counts differ" >&2; return 1; }
+  # The tests with no default path read these (absolute: a test runs in its crate's folder): Eden, and the Mars campus.
+  dir=$(cd .. && pwd)/.local/import-eden
+  export COVER_FACTS=$dir/eden-2026.facts.json,$dir/mars-two.facts.json FACTS=$dir/eden-2026.facts.json
+  log=$(mktemp)
+  # shellcheck disable=SC2086 # one filter per test
+  step "tests-facts-$crate" bash -c 'set -o pipefail
+    cargo test -p "$1" --locked --no-fail-fast -- --ignored --exact ${@:3} 2>&1 | tee "$2"' _ "$crate" "$log" $paths ||
+    failing=1
+  ran=$(sed -n 's/^test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed;.*/\1 \2/p' "$log" |
+    awk '{ s += $1 + $2 } END { print s + 0 }')
+  rm -f "$log"
+  aside=$(grep -rhE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | wc -l | tr -d ' ')
+  set_aside=$(grep -rhoE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
+  line="facts tests ($crate): $ran ran, $aside set aside as failing${set_aside:+ (issues $set_aside)}"
+  echo "v2: $line"
+  [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
+  [[ -z $failing ]] || return 1
+  [[ $ran == "$n" ]] || { echo "v2: facts-$crate: $n tests chosen, $ran ran" >&2; return 1; }
 }
 
 small_node() {
@@ -428,6 +485,8 @@ if on worldd; then
 fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
+if on facts-sim && [[ -n $full ]]; then tests_facts sim; fi
+if on facts-worldd && [[ -n $full ]]; then tests_facts worldd; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

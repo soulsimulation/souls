@@ -305,7 +305,12 @@ worldd's tests came within minutes of the 45-minute limit). A test over about 5 
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
 on a seventh leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
 to 23 minutes, and the real-grips step-out, about 15 (on 2 Dec, after edit_served's 23 minutes in one job, they ran
-into its 45-minute limit). On those runs only, `v2-worldd` also runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+into its 45-minute limit). Two more legs only those runs have, `v2-facts-sim` and `v2-facts-worldd` (`ci.sh facts-sim`,
+`facts-worldd`; #6365), export Eden's, the Mars camp's and the Mars campus's facts files with
+`v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
+`needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
+a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
+to the job summary. On those runs only, `v2-worldd` also runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
 for their own world each, one at a time (about 14 minutes; #5695); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that

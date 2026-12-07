@@ -204,9 +204,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install.
+      # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
+      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: matrix.kind != 'v2'
+        if: matrix.kind != 'v2' || matrix.pnpm
         # Instances on one host share a user and home, so the default dest would collide between concurrent jobs (#1162).
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       # The v2 job too: its web steps run TypeScript, which needs Node 22.18 or later.
@@ -218,7 +219,7 @@ jobs:
       # registry; a PR or merge-queue ref restores main's entry.
       - name: Locate the pnpm store
         id: pnpm-store
-        if: matrix.kind != 'v2' && runner.environment == 'github-hosted'
+        if: (matrix.kind != 'v2' || matrix.pnpm) && runner.environment == 'github-hosted'
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - name: Restore pnpm store
         id: pnpm-cache
@@ -227,7 +228,7 @@ jobs:
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - if: matrix.kind != 'v2'
+      - if: matrix.kind != 'v2' || matrix.pnpm
         run: pnpm install --frozen-lockfile
       - name: Save pnpm store
         if: steps.pnpm-store.outputs.path && github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
