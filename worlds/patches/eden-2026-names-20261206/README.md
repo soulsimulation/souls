@@ -18,11 +18,11 @@ node soul.mjs god apply-batch worlds/patches/eden-2026-names-20261206/<file>
 | File | Ops | Labels copied from the place's zone | With other names | With a description | With uses | Bytes of words |
 | --- | --- | --- | --- | --- | --- | --- |
 | `commons-places.json` | 56 | 11 | 21 | 9 | 0 | 1,938 |
-| `quarters-places.json` | 145 | 46 | 75 | 43 | 0 | 6,140 |
+| `quarters-places.json` | 145 | 46 | 74 | 43 | 0 | 6,133 |
 | `countryside-places.json` | 233 | 5 | 61 | 21 | 0 | 5,661 |
 | `commons-things.json` | 253 | 0 | 207 | 0 | 0 | 5,908 |
-| `east-crossroads-things.json` | 10 | 0 | 10 | 0 | 0 | 212 |
-| **All** | **697** | **62** | **374** | **73** | **0** | **19,859** |
+| `east-crossroads-things.json` | 10 | 0 | 10 | 0 | 0 | 244 |
+| **All** | **697** | **62** | **373** | **73** | **0** | **19,884** |
 
 Bytes are a label, its other names, uses and description, without the import name every op keeps among its other
 names (so batches and later passes still find the row by it). No node passes 150 bytes; none is marked `long`.
@@ -35,7 +35,8 @@ names (so batches and later passes still find the row by it). No node passes 150
   label (62 rows; rule 7 counts places, and a zone is not one). Where the about batch's title belongs to a thing that
   stands on the area (a pier, a deck, a court, a beach), the area has its own label instead.
 - **Things** (263): `names todo --in <place> --scale thing` in Commons Field and Eden Village, and in the Crossroads
-  Pub (the one building of the yardstick's "by use" group outside them). Left as they are, as #6458 decides: scenery
+  Pub (the one building of the yardstick's "by use" group outside them). Four of them lie outside both: the two canal
+  bridges, the Botanic Garden's red bridge and the river's stone bridge. Left as they are, as #6458 decides: scenery
   (woods, hedges, lawns, beds), doors, lamps, rugs, plain repeated furniture (chairs, stools, armchairs, sofas, pews)
   and stock (sacks, crates, barrels, pots of plants).
 
@@ -62,26 +63,27 @@ The 62 labels copied from a zone were copied, not written.
 
 ## Measured
 
-The yardstick of souls#6445 (`tools/client-eval/names/run.mjs --world eden` in the client), before and after, one
-local run each, back to back on a busy laptop (load 13 to 15 on 16 cores; times are an upper bound):
+The yardstick of souls#6445 (`tools/client-eval/names/run.mjs --world eden` in the client), one local run each on a
+busy laptop (times are an upper bound). Before and the first after ran back to back (load 13 to 15 on 16 cores). The
+second after ran with the review's renames (the copse by the pub, the two oak stands above the orchard, the pub's two
+arcade machines), on souls main `88c84d0` and client main `383a067` (load 11 to 17):
 
-| | Before (about batch only) | After (and these five files) |
-| --- | --- | --- |
-| Right at the first row, of 40 | 30 (name 10, use 5, place 8, incidental 7) | 31 (name 9, use 6, place 9, incidental 7) |
-| find, median / 95th percentile | 4.05 / 15.78 ms | 5.75 / 15.73 ms |
-| Regions (rows: title, slug) | 444: 8, 434 | 444: 442, 0 |
-| Things (rows: title, slug) | 5,249: 86, 5,163 | 5,249: 273, 4,976 |
-| Rows with words of their own | 1,349 | 2,035 |
-| Bytes of words in a Soul's copy | 56,323 | 90,790 |
-| The copy on disk | 11,365,007 bytes | 11,530,013 bytes |
+| | Before (about batch only) | After, first sitting | After, with the review's renames |
+| --- | --- | --- | --- |
+| Right at the first row, of 40 | 30 (name 10, use 5, place 8, incidental 7) | 31 (name 9, use 6, place 9, incidental 7) | **32** (name 10, use 6, place 9, incidental 7) |
+| find, median / 95th percentile | 4.05 / 15.78 ms | 5.75 / 15.73 ms | 4.2 / 14.55 ms |
+| Regions (rows: title, slug) | 444: 8, 434 | 444: 442, 0 | 444: 442, 0 |
+| Things (rows: title, slug) | 5,249: 86, 5,163 | 5,249: 273, 4,976 | 5,249: 275, 4,974 |
+| Rows with words of their own | 1,349 | 2,035 | 2,035 |
+| Bytes of words in a Soul's copy | 56,323 | 90,790 | 90,830 |
+| The copy on disk | 11,365,007 bytes | 11,530,013 bytes | 11,530,042 bytes |
 
 The words in the copy grow by more than the table above because each op keeps the row's import name among its other
-names. Of the nine misses left, five want a word on the kind's card (a bath, a swing, a bike rack, something to
-read, fairy lights), which a world's names cannot give; one ("the pub") is new: a copse named after the pub now
-comes before the pub.
+names. Of the eight misses left, five want a word on the kind's card (a bath, a swing, a bike rack, something to
+read, fairy lights), which a world's names cannot give. The bar of #6458 is 34: this sitting does not reach it.
 
 Its name guard compares an accepted row's name with the set's, so a pass that labels an accepted row (the café's
-counters, the pub's pool tables) trips it; the run above reported those 18 rows and scored them by id.
+counters, the pub's pool tables) trips it; both after runs reported those 18 rows and scored them by id.
 
 ## Not here
 
