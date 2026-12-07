@@ -36,8 +36,9 @@
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
 //!   the part of its step along that edge keeps within the guard's bounds too (#4215, A2-2).
-//! - **Giving way** (#6775). Held by a body standing ahead that came head-on (toward this one, since it was first seen near), with
-//!   no way round it (a passage narrower than two bodies' room) and no third body in reach, the higher id gives way:
+//! - **Giving way** (#6775). Held by a body standing ahead that came head-on (toward this one, since it was first
+//!   seen near), with no way round it (a passage narrower than two bodies' room) and no third body in reach, and
+//!   neither in a link's queue, the higher id gives way:
 //!   it stands and names the other on its own body
 //!   ([`F_GIVES_WAY`]). The one named passes it one radius and slack off, as it passes a still body the world named.
 //!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk),
