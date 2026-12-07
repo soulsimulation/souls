@@ -2,13 +2,14 @@
 // Build the MARS_WEB_DIR asset overlay from production URLs, for a machine without the laptop's root-worlds mars-web
 // (the cloud box). Without it a dev world proxies /modular and /browser to sim.mars.college, which the cloud cannot reach.
 //
-//   node tools/playtest/arena/assets-overlay.mjs <dir> [--only manifests,draco,browser,kit,environment]
+//   node tools/playtest/arena/assets-overlay.mjs <dir> [--only draco,browser,kit,environment]
 //        [--origin https://soul.game] [--server-root <root>] [--concurrency 6] [--probe]
-//   --probe: no downloads; a 1-byte GET of every URL the plan holds (kit parts and the Draco list need the kit.json
-//   and static-manifest.json already in <dir>, e.g. from a previous `--only manifests,kit`).
+//   --probe: no downloads; a 1-byte GET of every URL the plan holds (kit parts need the kit.json already in <dir>, e.g.
+//   from a previous `--only kit`).
 //
 // Layout (what apps/server/src/mars-static.ts serves from MARS_WEB_DIR):
-//   static-manifest.json, campus-manifest.json  ← <origin>/mars-assets/<name>   (metadata; static lists the Draco files)
+//   static-manifest.json, campus-manifest.json  ← copied from this commit's tools/assets/mars-web/ (MANIFESTS); never
+//                                                  fetched (#6555): they are the pins the downloads are checked against
 //   draco/<file>                                 ← <origin>/mars-assets/draco/<file>   (served at /mars-assets/draco/)
 //   browser/campus.glb                           ← <origin>/browser/campus.glb (sha256 checked against campus-manifest)
 //   modular/humanoid/kit.json + every .glb it names (parts/*, rig-*.glb) ← <origin>/modular/humanoid/<path>
@@ -18,12 +19,16 @@
 // url, bytes and sha256 of every file and what was missing. Exit 1 when a required file could not be fetched.
 import { isMain } from '../../lib/is-main.mjs';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, createReadStream } from 'node:fs';
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, createReadStream } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 
-export const GROUPS = ['manifests', 'draco', 'browser', 'kit', 'environment'];
+export const GROUPS = ['draco', 'browser', 'kit', 'environment'];
+/** The committed, path-free static and campus manifests (#6555), copied into <dir> before the draco and browser groups. */
+export const MANIFESTS = fileURLToPath(new URL('../../assets/mars-web/', import.meta.url));
+export const MANIFEST_NAMES = ['static-manifest.json', 'campus-manifest.json'];
 export const DEFAULT_DRACO = ['draco_decoder.js', 'draco_decoder.wasm', 'draco_wasm_wrapper.js'];
 export const DEFAULT_ENVIRONMENT = ['animated-casual.glb', 'animated-casual.mesh.glb', 'animated-punk.glb', 'animated-punk.mesh.glb', 'animated-woman.glb', 'animated-woman.mesh.glb', 'clips-ual.glb', 'clips-ual-woman.glb', 'eden-animals.glb', 'eden-boats-bikes.glb', 'eden-crops.glb', 'eden-food.glb', 'eden-interior.glb', 'eden-nature.glb'];
 const BROWSER = ['campus.glb'];
@@ -53,13 +58,12 @@ export function scanEnvironment(serverRoot) {
   return [...names].sort();
 }
 
-/** The download list for the chosen groups. Reads already-fetched manifests/kit from dir for the dependent lists.
+/** The download list for the chosen groups. Reads the manifests and an already-fetched kit from dir for the dependent lists.
  *  → [{rel, url, group, required, sha256?}] */
 export function planOverlay(dir, { origin = 'https://soul.game', only = GROUPS, serverRoot = null } = {}) {
   const o = origin.replace(/\/+$/, '');
   const items = [];
   const add = (group, rel, url, required = true, sha256 = null) => items.push({ group, rel, url, required, ...(sha256 ? { sha256 } : {}) });
-  if (only.includes('manifests')) for (const n of ['static-manifest.json', 'campus-manifest.json']) add('manifests', n, `${o}/mars-assets/${n}`);
   if (only.includes('draco')) {
     const sm = readJsonFile(join(dir, 'static-manifest.json'));
     const files = Array.isArray(sm?.files) && sm.files.length ? sm.files.filter((f) => /^[\w.-]+$/.test(f?.name ?? '')) : DEFAULT_DRACO.map((name) => ({ name }));
@@ -114,14 +118,16 @@ export async function fetchItem(dir, it, { fetchImpl = fetch, tries = 4 } = {}) 
 
 async function pool(items, n, fn) { const out = []; let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; }
 
-/** Build (or resume) the overlay. Groups run in dependency order: manifests before draco/browser, kit.json before parts. */
-export async function buildOverlay(dir, { origin = 'https://soul.game', only = GROUPS, serverRoot = null, concurrency = 6, fetchImpl = fetch, log = () => {} } = {}) {
+/** Build (or resume) the overlay. The manifests are copied in first from `manifests` (the committed pins; a copy already
+ *  in dir is replaced), then the groups run in dependency order: kit.json before parts. */
+export async function buildOverlay(dir, { origin = 'https://soul.game', only = GROUPS, serverRoot = null, concurrency = 6, fetchImpl = fetch, manifests = MANIFESTS, log = () => {} } = {}) {
   dir = resolve(dir); mkdirSync(dir, { recursive: true });
   const manFile = join(dir, 'overlay-manifest.json');
   const prev = readJsonFile(manFile);
   const files = new Map((prev?.files ?? []).map((f) => [f.rel, f]));
   const missing = new Map();
-  const phases = [['manifests', 'kit'], ['draco', 'browser', 'kit', 'environment']].map((p) => p.filter((g) => only.includes(g)));
+  if (only.includes('draco') || only.includes('browser')) for (const n of MANIFEST_NAMES) copyFileSync(join(manifests, n), join(dir, n));
+  const phases = [['kit'], ['draco', 'browser', 'kit', 'environment']].map((p) => p.filter((g) => only.includes(g)));
   const done = new Set();
   for (const groups of phases) {
     if (!groups.length) continue;
@@ -148,7 +154,7 @@ export async function probeOverlay(dir, opts = {}) {
 async function main() {
   const argv = process.argv.slice(2); const flag = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
   const dir = argv.find((x, i) => !x.startsWith('--') && !argv[i - 1]?.startsWith('--'));
-  if (!dir) { console.error('usage: assets-overlay.mjs <dir> [--only manifests,draco,browser,kit,environment] [--origin url] [--server-root dir] [--concurrency n]'); process.exit(1); }
+  if (!dir) { console.error('usage: assets-overlay.mjs <dir> [--only draco,browser,kit,environment] [--origin url] [--server-root dir] [--concurrency n]'); process.exit(1); }
   const only = String(flag('only', GROUPS.join(','))).split(',').filter((g) => GROUPS.includes(g));
   const t0 = Date.now();
   if (argv.includes('--probe')) {
