@@ -358,6 +358,8 @@ pub(crate) struct Cx<'a> {
     pub now: Micros,
     /// The world's stocked containers (#4837): a make of a stock's kind at one carries its pile's top row.
     pub stocks: &'a super::Stocks,
+    /// Every kind's timed fields' defaults (#6371): a made thing has each set at the make.
+    pub timed: &'a crate::timed::Defaults,
 }
 
 fn set(node: Id, field: u64, to: i64, by: Option<i64>) -> Entry {
@@ -658,6 +660,8 @@ impl Cx<'_> {
                     fields.extend(s.carried(self.view.amount(self.node, s.count)));
                 }
                 fields.extend(inits);
+                // Its kind's timed fields, set now (#6371), where the make writes none itself.
+                self.timed.fill(kind.as_str(), &mut fields, self.now);
                 Ok(vec![(
                     frame.node,
                     Audience::Everyone,
