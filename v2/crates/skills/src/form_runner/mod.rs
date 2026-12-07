@@ -2209,12 +2209,14 @@ impl Runner {
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
                 // the nearest place within reach (C15), else to the point itself, on the ground the body stands on.
+                // Each counted from the body's edge: a larger body reaches further by its class (#6521).
                 let reach = match self.steps.get(self.at + 1) {
                     Some(Step::Sit { .. }) => SIT_REACH,
                     Some(Step::Hand) if approach => HAND_REACH,
                     _ if approach => APPROACH_REACH,
                     _ => REACH,
-                };
+                }
+                .saturating_add(host.reach_more().max(0));
                 let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });

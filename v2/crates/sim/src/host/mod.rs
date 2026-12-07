@@ -110,6 +110,10 @@ pub trait Geometry {
     fn position(&self, node: Id) -> Option<Vec3> {
         self.read(node).map(|s| s.position)
     }
+    /// How much further than a standard body `body` reaches, µm ([`Host::reach_more`], #6521); 0 by default.
+    fn reach_more(&self, _body: Id) -> i64 {
+        0
+    }
     /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086); `None` by default.
     fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
         None
@@ -344,6 +348,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn within_reach(&self, node: Id) -> Option<bool> {
         self.count();
         self.geometry.within_reach(self.body, node)
+    }
+
+    fn reach_more(&self) -> i64 {
+        self.count();
+        self.geometry.reach_more(self.body)
     }
 
     fn set_timer(&mut self, after: Micros, name: Name) -> Id {
