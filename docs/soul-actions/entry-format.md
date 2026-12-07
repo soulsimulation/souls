@@ -736,6 +736,14 @@ not prove visible contact.
 - A **role** is one of the kind's link types; membership is that link to the body, and the link's `most` is how many
   the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
   may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below.
+- **least** (a whole number, zero or more, #6373) is how many members the role needs before the activity starts. Left
+  out, it is 0 for an `optional` role and 1 otherwise.
+- **turns** (`false`, or left out, #6373) says that the role's members are never turned to face the others, as when
+  their hands are on a load. Left out, they are turned as the activity starts and as others join.
+- **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the world's
+  served activities name that role as the offerer's; any other kind is proposed. An offer may be made in another role
+  of an offered kind. An accept, or a join that names no role, takes the role with a free place and the fewest
+  members, then the first in the entry's order.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
 - **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat"}`. `act` is a form of

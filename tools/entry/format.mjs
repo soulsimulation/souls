@@ -763,7 +763,12 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'places', 'move', 'on_beat', 'follows', 'open', 'part'], p, err);
+    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part'], p, err);
+    // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
+    // `turns: false` when its members are never turned to face the others (hands on a load).
+    if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
+    else if (isInt(r.least) && r.least > (isInt(links[name]?.most) ? links[name].most : 1)) err(`${p}.least`, 'at most the role\'s places (its link\'s most)');
+    if (r.turns !== undefined && r.turns !== false) err(`${p}.turns`, 'false, or left out');
     // #6592: a plain join may take this role (left out: only when the role is optional).
     if (r.open !== undefined && typeof r.open !== 'boolean') err(`${p}.open`, 'true or false, or left out');
     rolePart(entry, r.part, `${p}.part`, err);
