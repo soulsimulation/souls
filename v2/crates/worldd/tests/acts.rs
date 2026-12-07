@@ -1769,6 +1769,8 @@ mod borrowed;
 mod crank_lamp;
 #[path = "acts/crowd_5605.rs"]
 mod crowd_5605;
+#[path = "acts/crowd_gate.rs"]
+mod crowd_gate;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
 #[path = "acts/held_by_another.rs"]

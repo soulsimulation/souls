@@ -42,16 +42,16 @@ fn walker(k: usize) -> Id {
     id(500 + k as u64)
 }
 
-struct Mix(u64);
+pub(super) struct Mix(pub(super) u64);
 impl Mix {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 }
@@ -148,7 +148,7 @@ fn crowd_run(at: Vec<Vec3>) -> Run {
     Run { world, store, path }
 }
 
-fn run_to(run: &Run, tick: i64) -> answers::Ran {
+pub(super) fn run_to(run: &Run, tick: i64) -> answers::Ran {
     let (done, ran) = std::sync::mpsc::channel();
     run.world
         .events
@@ -158,7 +158,7 @@ fn run_to(run: &Run, tick: i64) -> answers::Ran {
 }
 
 /// Each walker's last body row, reading every record of the log (no record left out for having no effects).
-fn last_rows(run: &Run) -> BTreeMap<Id, (Vec3, i64)> {
+pub(super) fn last_rows(run: &Run) -> BTreeMap<Id, (Vec3, i64)> {
     let log = run.store.0.lock().unwrap().bytes.clone();
     let mut at = BTreeMap::new();
     for rec in recover(&log).unwrap().records {
@@ -226,15 +226,15 @@ fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
 }
 
 #[derive(Default, Debug, Clone)]
-struct Ladder {
-    reroute: u32,
-    make_way: u32,
-    shoulder: u32,
-    moved_aside: u32,
-    asked_aside: u32,
-    order_ended: Vec<String>,
-    walk_out: u32,
-    ended: Vec<(i64, String, Option<i64>, String)>,
+pub(super) struct Ladder {
+    pub(super) reroute: u32,
+    pub(super) make_way: u32,
+    pub(super) shoulder: u32,
+    pub(super) moved_aside: u32,
+    pub(super) asked_aside: u32,
+    pub(super) order_ended: Vec<String>,
+    pub(super) walk_out: u32,
+    pub(super) ended: Vec<(i64, String, Option<i64>, String)>,
 }
 
 fn text_of(v: Option<&Value>) -> String {
@@ -249,7 +249,7 @@ fn text_of(v: Option<&Value>) -> String {
 
 /// The world's ladder entries and move-ends for each walker, from tick `from` on. A step-aside counts on field 3 (the
 /// body moved), never field 1.
-fn ladders(run: &Run, from_us: i64) -> BTreeMap<Id, Ladder> {
+pub(super) fn ladders(run: &Run, from_us: i64) -> BTreeMap<Id, Ladder> {
     let log = run.store.0.lock().unwrap().bytes.clone();
     let mut out: BTreeMap<Id, Ladder> = BTreeMap::new();
     for rec in recover(&log).unwrap().records {
@@ -358,8 +358,8 @@ fn intent_until(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>, expir
 }
 
 /// A walk's final answer, if any: its sequence, done or refused by name, and the tick.
-type Answer = Option<(u64, Result<Vec<u64>, String>, Option<i64>)>;
-type Answers = Vec<Answer>;
+pub(super) type Answer = Option<(u64, Result<Vec<u64>, String>, Option<i64>)>;
+pub(super) type Answers = Vec<Answer>;
 
 /// Sends walker k's walk (sequence `seq`) to `to[k]` at `tick`, runs to `until`, and collects each final answer.
 fn walks(
@@ -758,7 +758,7 @@ fn closest_at_rest(
 }
 
 /// The refusals among `answers`, by name, and how many of each.
-fn refusals(got: &Answers) -> BTreeMap<String, usize> {
+pub(super) fn refusals(got: &Answers) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for a in got.iter().flatten() {
         if let (_, Err(e), _) = a {
