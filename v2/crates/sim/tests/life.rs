@@ -106,6 +106,8 @@ fn world() -> World {
             facing: Quat::IDENTITY,
             floor,
             more: Vec::new(),
+            turns: Vec::new(),
+            in_order: false,
         })
         .expect("a slot");
     World {

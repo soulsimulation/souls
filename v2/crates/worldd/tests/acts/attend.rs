@@ -360,6 +360,8 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
+                in_order: false,
             })?;
         }
     }
@@ -379,6 +381,8 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
+        in_order: false,
     })?;
     // #6608: the piano's `bench`, slot 1, a seat as a bench's.
     let place = replica::moves::Place::from_value(
@@ -396,6 +400,8 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
+        in_order: false,
     })?;
     // #5774: the standing slots, only where a test takes them (the gathering lecture's pick of the nearest free seat
     // in its parent is left as the other tests have it): the hall lecture's `lectern` 520 mm and the card game's
@@ -414,6 +420,8 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
+                in_order: false,
             })?;
         }
         // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
@@ -456,6 +464,8 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 .value,
             )?;
             b.add_place(sim::slots::PlaceAt {
+                turns: Vec::new(),
+                in_order: false,
                 thing,
                 place,
                 point,

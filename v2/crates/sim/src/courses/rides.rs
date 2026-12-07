@@ -368,6 +368,8 @@ pub fn seat_runs(
                 Some((
                     i,
                     PlaceAt {
+                        turns: base.turns.clone(),
+                        in_order: base.in_order,
                         thing: base.thing,
                         place: Place {
                             slot: base.place.slot,
@@ -503,6 +505,8 @@ mod tests {
                         facing: replica::pose::Quat::IDENTITY,
                         floor: thing,
                         more: Vec::new(),
+                        turns: Vec::new(),
+                        in_order: false,
                     },
                 )
             })

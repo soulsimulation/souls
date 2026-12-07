@@ -43,6 +43,8 @@ pub fn register(
             continue;
         };
         let mut place = PlaceAt {
+            turns: s.turns.clone(),
+            in_order: s.in_order,
             thing: s.thing,
             place: replica::moves::Place {
                 slot: s.slot,

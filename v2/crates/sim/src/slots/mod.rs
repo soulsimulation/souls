@@ -541,6 +541,14 @@ pub struct PlaceAt {
     /// The slot's other places when it holds more than one body (E16, its `most`): each one's offset from the slot's
     /// point in the slot's own frame, µm. Empty for a slot of one body, held at its point.
     pub more: Vec<Vec3>,
+    /// Each place's turn from the slot's front, millidegrees about +y (#6774): its arrangement's facing less the slot's
+    /// own yaw (`replica::arrange`), place 0's first. A body handed into place k is held turned by it in the slot's
+    /// frame, so it faces the way its place does (rows toward a stage, pairs each other); unturned (the slot's front, as
+    /// before) for a place it does not name. Empty for a slot of one body.
+    pub turns: Vec<i64>,
+    /// Whether a body handed in standing takes the lowest free place, its arrangement's fill order (#6774: the front
+    /// row first, a line from its head), rather than the free place nearest it (a grid's: a dance floor, #5883).
+    pub in_order: bool,
 }
 
 impl PlaceAt {
@@ -554,6 +562,17 @@ impl PlaceAt {
         match k.checked_sub(1) {
             Some(i) => self.more.get(i as usize).copied().unwrap_or(Vec3::ZERO),
             None => Vec3::ZERO,
+        }
+    }
+
+    /// How a body held in place `k` is turned in the slot's frame ([`PlaceAt::turns`]): unturned when it names none.
+    pub fn turn(&self, k: u32) -> R<Quat> {
+        match self.turns.get(k as usize) {
+            Some(&t) if t != 0 => Quat::from_yaw_mdeg(t).map_err(|e| Refusal {
+                name: e.name(),
+                detail: "a place's turn".into(),
+            }),
+            _ => Ok(Quat::IDENTITY),
         }
     }
 
@@ -1090,11 +1109,16 @@ impl Slots {
             .collect()
     }
 
-    /// The free place of seat `key` (at `at`) nearest where `body` stands on its floor, x and z, ties by place number
-    /// (#5883): a body handed into a standing slot of several places (a dance floor's) takes the place it walked to,
-    /// not the lowest, measured from each place's stand point (where a walk to it ends, [`spot_stand`]). The lowest
-    /// free place when the body stands on no floor of the seat's.
-    fn nearest_free_spot(&self, key: Key, at: &PlaceAt, c: &Controller, body: Id) -> Option<u32> {
+    /// The free place of seat `key` (at `at`) a body handed in standing takes: in a seat whose places are taken in
+    /// order ([`PlaceAt::in_order`], #6774: rows, a line, pairs) the lowest, its arrangement's fill order; else the
+    /// one nearest where `body` stands on its floor, x and z, ties by place number (#5883): a body handed into a
+    /// standing slot of several places (a dance floor's) takes the place it walked to, not the lowest, measured from
+    /// each place's stand point (where a walk to it ends, [`spot_stand`]). The lowest free place when the body stands
+    /// on no floor of the seat's.
+    fn standing_spot(&self, key: Key, at: &PlaceAt, c: &Controller, body: Id) -> Option<u32> {
+        if at.in_order {
+            return self.free_spot(key);
+        }
         let Some(me) = c
             .body(body)
             .map(|b| b.pose)
@@ -1115,11 +1139,11 @@ impl Slots {
     }
 
     /// Where `body` stands to be handed standing into the seat of `thing` in `slot` when it has several places (#5883):
-    /// the stand point of the free place it would take ([`Slots::take`]: the one nearest it), the seat's stand point
+    /// the stand point of the free place it would take ([`Slots::take`]: the next in order, or the one nearest it), the seat's stand point
     /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free.
     pub fn place_stand(&self, c: &Controller, body: Id, thing: Id, slot: u64) -> Option<Vec3> {
         let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
-        spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body)?)
+        spot_stand(at, self.standing_spot((thing, slot), at, c, body)?)
     }
 
     /// The stand point of the place `body` holds standing in a seat of several places (#5883): the seat's stand point
@@ -1294,10 +1318,10 @@ impl Slots {
         let Some(at) = self.places.get(&key) else {
             return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
         };
-        // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
-        // walk aimed at; every other the lowest free place, as before.
+        // A body handed in standing into a slot of several places takes the next in its arrangement's order (#6774),
+        // else the free one nearest it (#5883), the place its walk aimed at; every other the lowest free place.
         let spot = if r.stance == Stance::Stand && at.most() > 1 {
-            self.nearest_free_spot(key, at, c, r.body)
+            self.standing_spot(key, at, c, r.body)
         } else {
             self.free_spot(key)
         };
@@ -1492,8 +1516,9 @@ impl Slots {
             node: thing,
             slot: Some(n),
         };
+        let turn = place.turn(spot)?;
         let d = c.claim(body, &seated_shape())?;
-        c.slot_in_at(body, d, frame, position, at)?;
+        c.slot_in_turned(body, d, frame, position, turn, at)?;
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,
@@ -1768,8 +1793,9 @@ impl Slots {
                     slot: Some(key.1),
                 };
                 let d = moves.driver(instance).unwrap_or(0);
-                let h = c
-                    .slot_in_at(body, d, frame, at.spot(key.2), now)
+                let h = at
+                    .turn(key.2)
+                    .and_then(|turn| c.slot_in_turned(body, d, frame, at.spot(key.2), turn, now))
                     .and_then(|h| c.set(body, d, Part::Stance(hold.stance)).map(|()| h));
                 match &h {
                     Ok(_) => self.set(

@@ -2553,6 +2553,12 @@ pub struct BodySlot {
     /// Each place's facing when it has several (#6479): millidegrees in the thing's axes, a slot's `yaw_mdeg` sense
     /// (its +z turned by it), `at`'s first, then each of `more`'s. Empty for a slot of one body.
     pub facings: Vec<i64>,
+    /// Each place's turn from the slot's front (#6774): its facing less the slot's own `yaw_mdeg`, millidegrees in
+    /// `(-180000, 180000]`, as `sim::slots::PlaceAt::turns` turns a body handed into it. Empty for a slot of one body.
+    pub turns: Vec<i64>,
+    /// Whether a body takes the slot's places in their order, its arrangement's fill order (rows, a line, pairs), not
+    /// the free one nearest it (a grid's, [`replica::arrange::Shape::fills_in_order`]).
+    pub in_order: bool,
 }
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
@@ -2631,8 +2637,7 @@ pub fn body_slots_of(
     out
 }
 
-/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, other places, their facings,
-/// [`BodySlot::facings`]); with whether
+/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, its places); with whether
 /// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`), and its footprint
 /// across x and z, µm, when its geometry gives bounds.
 type ByKind<'a> = BTreeMap<
@@ -2640,9 +2645,19 @@ type ByKind<'a> = BTreeMap<
     (
         bool,
         Option<[i64; 2]>,
-        Vec<(u64, bool, Vec3, Vec3, i64, Vec<Vec3>, Vec<i64>)>,
+        Vec<(u64, bool, Vec3, Vec3, i64, Laid)>,
     ),
 >;
+
+/// A slot's places past its point as its arrangement lays them: [`BodySlot::more`], [`BodySlot::facings`],
+/// [`BodySlot::turns`] and [`BodySlot::in_order`]. Empty for a slot of one body.
+#[derive(Clone, Debug, Default)]
+struct Laid {
+    more: Vec<Vec3>,
+    facings: Vec<i64>,
+    turns: Vec<i64>,
+    in_order: bool,
+}
 
 fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKind<'_> {
     use replica::rules::json::Value as J;
@@ -2700,7 +2715,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => None,
                 };
                 let Some((size, origin)) = space else {
-                    return Some((n, lie, at, stand, board, Vec::new(), Vec::new()));
+                    return Some((n, lie, at, stand, board, Laid::default()));
                 };
                 // Its arrangement (#6479); one the entry gets wrong leaves the slot out, as a slot with no stand does.
                 let a =
@@ -2721,12 +2736,24 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                 );
                 // The first place is the slot's own point (a seat's place 0); the others are offsets from it.
                 let more = all.iter().skip(1).map(|(o, _)| *o).collect();
-                let facings = if all.len() > 1 {
+                let facings: Vec<i64> = if all.len() > 1 {
                     all.iter().map(|p| p.1).collect()
                 } else {
                     Vec::new()
                 };
-                Some((n, lie, at, stand, board, more, facings))
+                // Each place's turn from the slot's front, the shortest way round (#6774).
+                let turns = facings
+                    .iter()
+                    .map(|f| 180_000 - (180_000 - (f - yaw)).rem_euclid(360_000))
+                    .collect();
+                let in_order = all.len() > 1 && a.shape.fills_in_order();
+                let laid = Laid {
+                    more,
+                    facings,
+                    turns,
+                    in_order,
+                };
+                Some((n, lie, at, stand, board, laid))
             })
             .collect();
         if !found.is_empty() {
@@ -2792,7 +2819,7 @@ fn slots_on(
     out.extend(
         found
             .iter()
-            .filter_map(|(slot, lie, at, stand, board, more, facings)| {
+            .filter_map(|(slot, lie, at, stand, board, places)| {
                 let (slot, lie, at, stand, board) = (*slot, *lie, *at, *stand, *board);
                 let (at, stand) = if borrowed {
                     let own = slot_point(fields, slot)?;
@@ -2805,6 +2832,17 @@ fn slots_on(
                 } else {
                     (at, stand)
                 };
+                // A borrowed entry's places were fitted to the entry's shape, not this thing's: one body.
+                let Laid {
+                    more,
+                    facings,
+                    turns,
+                    in_order,
+                } = if borrowed {
+                    Laid::default()
+                } else {
+                    places.clone()
+                };
                 Some(BodySlot {
                     thing: id,
                     slot,
@@ -2812,13 +2850,10 @@ fn slots_on(
                     at,
                     stand,
                     board,
-                    // A borrowed entry's places were fitted to the entry's shape, not this thing's: one body.
-                    more: if borrowed { Vec::new() } else { more.clone() },
-                    facings: if borrowed {
-                        Vec::new()
-                    } else {
-                        facings.clone()
-                    },
+                    more,
+                    facings,
+                    turns,
+                    in_order,
                 })
             }),
     );

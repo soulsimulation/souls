@@ -716,6 +716,8 @@ fn circle_place(ground: Id) -> sim::slots::PlaceAt {
         facing: Quat::IDENTITY,
         floor: ground,
         more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000]), None),
+        turns: Vec::new(),
+        in_order: false,
     }
 }
 
@@ -759,6 +761,8 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
+            in_order: false,
         })
         .collect()
 }
@@ -3460,6 +3464,8 @@ fn lift_place(ground: Id) -> (sim::slots::PlaceAt, sim::courses::rides::SeatRun)
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
+        in_order: false,
     };
     let seats = BTreeMap::from([(1, place.clone())]);
     let at = lift_at();
@@ -3723,6 +3729,8 @@ fn wheel_places(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::Se
                     facing: Quat::IDENTITY,
                     floor: ground,
                     more: Vec::new(),
+                    turns: Vec::new(),
+                    in_order: false,
                 },
             )
         })

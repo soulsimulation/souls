@@ -144,6 +144,8 @@ pub fn bodies() -> Result<Bodies, Refusal> {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
+            in_order: false,
         })?;
     }
     Ok(b)

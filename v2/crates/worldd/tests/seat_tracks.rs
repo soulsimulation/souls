@@ -142,6 +142,8 @@ fn world_of(
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
+        in_order: false,
     })?;
     if bench {
         for (slot, point) in [(1, bench_seat(1)), (2, bench_seat(2))] {
@@ -155,6 +157,8 @@ fn world_of(
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
+                in_order: false,
             })?;
         }
     }

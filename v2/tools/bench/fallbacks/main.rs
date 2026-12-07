@@ -140,6 +140,8 @@ fn hall(place: &Place, rows: std::ops::Range<i64>, points: &[Vec3]) -> Hall {
                     facing: Quat::IDENTITY,
                     floor: floor_id(),
                     more: Vec::new(),
+                    turns: Vec::new(),
+                    in_order: false,
                 })
                 .expect("a place");
             chairs.push(thing);

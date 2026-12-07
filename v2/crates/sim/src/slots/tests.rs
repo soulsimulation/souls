@@ -145,6 +145,8 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
             facing: Quat::IDENTITY,
             floor,
             more: Vec::new(),
+            turns: Vec::new(),
+            in_order: false,
         })
         .expect("a place");
     World {
@@ -613,6 +615,8 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
                     facing: Quat::IDENTITY,
                     floor: fixture(1),
                     more: Vec::new(),
+                    turns: Vec::new(),
+                    in_order: false,
                 })
                 .expect("a place");
         }
@@ -1208,6 +1212,8 @@ fn e11d_the_things_other_stand_point_comes_first() {
     let at = w.slots.place(w.chair).unwrap().clone();
     w.slots
         .add(PlaceAt {
+            turns: Vec::new(),
+            in_order: false,
             point: Vec3::new(2_000_000, at.point.y, 0),
             place: Place {
                 slot: 2,
@@ -1717,6 +1723,8 @@ fn cabin(w: &mut World) -> crate::courses::Table {
     };
     let _ = Shape::Loop;
     let there = PlaceAt {
+        turns: Vec::new(),
+        in_order: false,
         point: far,
         ..at.clone()
     };
@@ -1936,6 +1944,8 @@ fn n14_a_big_wheel_is_boarded_at_whichever_gondola_waits_at_the_platform() {
             facing: Quat::IDENTITY,
             floor,
             more: Vec::new(),
+            turns: Vec::new(),
+            in_order: false,
         };
         w.slots.add(p.clone()).expect("a place");
         registered.insert(n, p);
@@ -2491,6 +2501,103 @@ fn i5883_a_standing_slot_of_several_places_is_taken_at_the_place_nearest_the_bod
             "{stance:?}, one before: {before}"
         );
     }
+}
+
+/// #6774: a slot whose places are taken in order (an arrangement's fill order: rows from the front, a line from its
+/// head) hands a body in standing into its lowest free place, though it stands nearest another (where a grid's would
+/// take that one, #5883), and holds it there turned by its place's turn from the slot's front; a place with no turn
+/// holds its body unturned, the slot's front, as before. A body already in its place keeps it and its turn.
+#[test]
+fn i6774_a_slot_taken_in_order_fills_its_lowest_place_turned_its_way() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    for b in std::mem::take(&mut w.bodies) {
+        assert!(w.c.remove(b), "the fixture's bodies leave");
+    }
+    let mut rows = w.slots.place(w.chair).expect("the chair").clone();
+    rows.more = vec![
+        Vec3::new(900_000, 0, 0),
+        Vec3::new(1_800_000, 0, 0),
+        Vec3::new(-900_000, 0, 0),
+    ];
+    rows.turns = vec![90_000, 0, -45_000, 180_000];
+    rows.in_order = true;
+    w.slots
+        .replace(w.chair, vec![rows.clone()])
+        .expect("unoccupied");
+    let floor = fixture(1);
+    let frame = Frame {
+        node: floor,
+        slot: None,
+    };
+    // Each body stands short of place 2, nearest it of all.
+    let d = rows.facing.rotate(rows.spot(2)).expect("turned");
+    let near = Vec3::new(rows.point.x + d.x, 0, rows.point.z + d.z);
+    let mut take = |w: &mut World, short: i64| {
+        let id = w.mint.mint().expect("id");
+        let p = Vec3::new(near.x, 0, near.z - short);
+        let placed = w.floors[&floor]
+            .place(id, frame, p, Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+        let req = Request {
+            body: id,
+            thing: w.chair,
+            slot: None,
+            mv: &sit,
+            stance: Stance::Stand,
+        };
+        let w = &mut *w;
+        w.slots
+            .commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &[req],
+                0,
+            )
+            .remove(0)
+            .1
+            .expect("taken");
+        id
+    };
+    let first = take(&mut w, 300_000);
+    let second = take(&mut w, 900_000);
+    assert_eq!(w.slots.spot_of(first), Some((w.chair, 1, 0)), "the first");
+    assert_eq!(w.slots.spot_of(second), Some((w.chair, 1, 1)), "the next");
+    w.run(i64::MAX);
+    let held = |w: &World, b: Id| {
+        let p = w.c.body(b).expect("a body").pose;
+        assert_eq!(p.support, Support::Slot, "in the slot");
+        (p.position, p.orientation)
+    };
+    assert_eq!(
+        held(&w, first),
+        (Vec3::ZERO, Quat::from_yaw_mdeg(90_000).expect("a turn")),
+        "place 0, turned its way"
+    );
+    assert_eq!(
+        held(&w, second),
+        (rows.spot(1), Quat::IDENTITY),
+        "place 1, the slot's front"
+    );
+    // A third, nearest place 2 still, takes it: the next in order.
+    let third = take(&mut w, 300_000);
+    assert_eq!(w.slots.spot_of(third), Some((w.chair, 1, 2)));
+    w.run(i64::MAX);
+    assert_eq!(
+        held(&w, third),
+        (rows.spot(2), Quat::from_yaw_mdeg(-45_000).expect("a turn"))
+    );
+    assert_eq!(
+        held(&w, first).1,
+        Quat::from_yaw_mdeg(90_000).expect("a turn"),
+        "kept"
+    );
 }
 
 /// #5883 review: a dancer standing on an outer place of a floor's one slot of several places (E16) rises from its own
