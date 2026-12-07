@@ -27,6 +27,7 @@ import {createApiRequest} from './api-request.ts';
 import {VisitorWelcome} from './VisitorWelcome.tsx';
 import { LiveWorld } from './LiveWorld.tsx';
 import { SoulFocus } from './SoulFocus.tsx';
+import {StrangerLine,awakeCount} from './StrangerLine.tsx';
 import {approvedMe,authIdentity} from './auth-projection.ts';
 import { useViewerInsets, ViewerFrame } from './ViewerFrame.tsx';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
@@ -234,6 +235,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
       <VisitorWelcome key={privatePanelKey} api={api} siteApi={siteApi} worldPath={worldPath} ownerId={currentMe?.userId??null} worldId={cfg.worldId} worldName={worldName} build={cfg.build} handle={viewerHandle} state={viewerState}/>
       <WorldSpeechOverlay root={frame} sim={sim} state={viewerState} active={!advanced} handle={viewerHandle}/>
       {!advanced && <ViewerFrame handle={viewerHandle} state={viewerState} dt={sim.conn.welcome?.dt ?? 0.05} navigationOpen={navigationOpen} onNavigationChange={setNavigationOpen} onNavigationOpen={openNavigation} worldTime={worldTimeText(worldClock)} worldMinutes={worldMinutes(worldClock)} connected={!connectionLost(sim.conn)} connecting={!sim.conn.welcome} worldName={worldName} followName={viewerState?.cameraMode === 'follow' || viewerState?.flyingTo ? r.souls.get(viewerState.flyingTo ?? viewerState.selection.soulId ?? '')?.name ?? null : null} selectedName={r.souls.get(viewerState?.selection.soulId ?? '')?.name ?? null} slots={{ status: statusSlot, camera: cameraSlot }} initial={initialProgress} />}
+      {!advanced && <StrangerLine worldName={worldName} awake={awakeCount(r.souls.keys(),soulBodies)} signedOut={auth.ready&&!auth.authed} following={viewerState?.cameraMode==='follow'} drawn={viewerState?.shownTick!=null&&!viewerState.unavailableReason}/>}
       <header className={`world-hud${advanced ? '' : ' slim'}`}>
         {advanced && <>
         <a href="/" className="world-home">SIM</a>
