@@ -233,12 +233,14 @@ mod tests {
         assert!(expired(100, 100) && !expired(101, 100));
     }
 
-    #[test]
-    fn an_ended_intents_entries_are_dropped_ten_minutes_after_it_ends() {
-        use replica::effects::{Actor, Body, Cause, Effect, Envelope};
+    fn id(n: u64) -> Id {
+        Id::new(Scope([3; 16]), n).unwrap()
+    }
+
+    fn effect(sequence: u64, intent: Id) -> Effect {
+        use replica::effects::{Actor, Body, Envelope};
         use replica::world_model::Audience;
-        let id = |n| Id::new(Scope([3; 16]), n).unwrap();
-        let effect = |sequence, intent| Effect {
+        Effect {
             envelope: Envelope {
                 sequence,
                 at: 0,
@@ -250,7 +252,11 @@ mod tests {
             body: Body::Changes(Vec::new()),
             events: None,
             rest: replica::effects::Rest::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn an_ended_intents_entries_are_dropped_ten_minutes_after_it_ends() {
         let (done, open) = (id(1), id(2));
         let mut r = Receipts::default();
         r.index(&[effect(1, done), effect(2, open), effect(3, done)]);
@@ -266,5 +272,22 @@ mod tests {
         assert_eq!(r.entries(done), &[] as &[u64], "dropped after ten minutes");
         assert_eq!(r.entries(open), &[2], "an open intent's entries stay");
         assert_eq!(r.len(), 1);
+    }
+
+    /// #5755: a long order is answered at its start and its effects go on naming it (a follow's steps, a join's member
+    /// steps). One committed after its entries were dropped makes a new entry, which the next sweep drops.
+    #[test]
+    fn a_late_effect_of_an_ended_intent_is_dropped_at_the_next_sweep() {
+        let order = id(1);
+        let mut r = Receipts::default();
+        r.index(&[effect(1, order)]);
+        r.ended(order);
+        r.trim(0);
+        r.trim(KEEP_ENDED);
+        assert_eq!(r.len(), 0, "its entries dropped ten minutes after it ended");
+        r.index(&[effect(2, order)]);
+        assert_eq!(r.entries(order), &[2], "a late effect is indexed by its cause");
+        r.trim(3 * KEEP_ENDED);
+        assert_eq!(r.len(), 0, "the late entry is swept: the intent is neither open nor ending");
     }
 }
