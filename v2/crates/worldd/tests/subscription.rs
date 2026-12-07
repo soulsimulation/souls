@@ -822,6 +822,51 @@ fn h3_seated_listeners_hear_both_lines_from_the_lectern() {
     );
 }
 
+/// #6851: a floor holds a room, a frame with no support of its own, offset in the floor (as Eden's import builds a hall:
+/// `placed.rs` `spot`); a bench stands on the room, and a body rests in its slot. A body standing on the floor 1 m
+/// from it, holding a thing in its hand, and the seated body hear each other: the seated one is carried up through
+/// its bench and the room to the floor the standing one stands on, not left on the room's node, where no standing
+/// body is.
+#[test]
+fn a_standing_holder_and_a_body_seated_in_a_room_hear_each_other() {
+    let (floor, room, bench, held) = (id(1), id(2), id(3), id(4));
+    let (seated_body, holder) = (id(10), id(11));
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let line = |w: &str, by: Id| store.write(w.as_bytes(), Audience::Everyone, by).expect("kept");
+    let (from_holder, from_seat) = (line("two bars, then the chorus", holder), line("ready", seated_body));
+    let mut w = w();
+    let room_in_floor = Pose {
+        frame: Frame { node: floor, slot: None },
+        position: Vec3::new(3_000_000, 0, 900_000),
+        orientation: Quat::IDENTITY,
+        support: Support::None,
+    };
+    let built = vec![
+        w.create(room, "hall:room", room_in_floor),
+        w.create(bench, "hall:bench", stand(room, 0, 0, 0)),
+        w.create(seated_body, BODY, seated(bench, 0)),
+        // 1 m from the bench over the floor: the room's offset plus the bench's place, and a step.
+        w.create(holder, BODY, stand(floor, 4_000_000, 900_000, 0)),
+        w.create(held, "hall:guitar", seated(holder, 1)),
+    ];
+    let first = w.part(built);
+    let (a, b) = (w.say(holder, from_holder), w.say(seated_body, from_seat));
+    let spoken = w.part(vec![a, b]);
+    let mut hub = Hub::with_words(store.clone());
+    hub.tick(&first).expect("a tick");
+    let subs = follow_all(&mut hub, &[seated_body, holder]);
+    hub.tick(&spoken).expect("a tick");
+    let got = heard_by(&mut hub, &subs);
+    assert!(
+        got[&seated_body].iter().any(|l| l == "two bars, then the chorus"),
+        "the seated body hears the standing holder 1 m away: {got:?}"
+    );
+    assert!(
+        got[&holder].iter().any(|l| l == "ready"),
+        "the standing holder hears the seated body 1 m away: {got:?}"
+    );
+}
+
 /// #5788: a body seated on a ride that moves hears by where the ride is now: 10 m away it hears nothing, once the ride
 /// has come to 3 m it hears, and once it has gone to 7 m it hears nothing again.
 #[test]
