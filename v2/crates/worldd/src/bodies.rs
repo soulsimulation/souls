@@ -3939,3 +3939,104 @@ mod taken_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod class_reach_tests {
+    use super::*;
+
+    const M: i64 = 1_000_000;
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([0x66; 16]), n).expect("a small counter")
+    }
+
+    fn humanoid() -> Family {
+        let leg = |n: &str| replica::bodies::Resource {
+            name: Name::new(n).expect("a fixed name"),
+            class: Class::Locomotion,
+            slot: None,
+        };
+        Family {
+            name: Name::new("souls:humanoid").expect("a fixed name"),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        }
+    }
+
+    fn gap(a: Vec3, b: Vec3) -> i64 {
+        (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
+    }
+
+    /// #6607: a body of class `size` at rest on N2's open ground at `from`, sent to the open point `to`: how its walk
+    /// ended, how far from `to` it stands (mm), and what it said if it stopped short.
+    fn walk_open(size: Size, from: Vec3, to: Vec3) -> (Result<(), String>, i64, Option<(u64, bool)>) {
+        let (mut town, ground) = crate::testbodies::town().expect("the test world");
+        town.prepare_classes([size]).expect("its class's ground");
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let body = id(1);
+        let placed = town.surfaces_for(size).expect("its ground")[&ground]
+            .place_built(
+                body,
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                from,
+                Quat::IDENTITY,
+                build,
+            )
+            .expect("placed");
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        b.add_body_built(humanoid(), placed, build).expect("added");
+        let act = id(90);
+        let ask = Asked {
+            body,
+            actor: Actor::Soul(body),
+            ask: move_check::Ask::Walk {
+                node: ground,
+                point: Some(to),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let mut out = b.start(vec![(act, ask)]);
+        let mut ended = None;
+        for _ in 0..1_200 {
+            if let Some((_, r)) = out.iter().find(|(i, _)| *i == act)
+                && r.is_err()
+            {
+                ended = Some(r.clone().map_err(|e| e.name.to_owned()));
+                break;
+            }
+            let now = b.runner.now + b.runner.tick;
+            if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == act) {
+                ended = Some(r);
+                break;
+            }
+            out = b.start(Vec::new());
+        }
+        let at = b.pose(body).map(|(_, p)| p).expect("its pose");
+        (
+            ended.expect("the walk ends within 60 s"),
+            gap(at, to) / 1000,
+            b.stopped_short.get(&act).copied(),
+        )
+    }
+
+    #[test]
+    fn a6607_probe() {
+        let from = Vec3::new(-40 * M, 0, 30 * M);
+        for size in Size::ALL {
+            for to in [
+                Vec3::new(-40 * M, 0, 24 * M),
+                Vec3::new(-46 * M, 0, 30 * M),
+                Vec3::new(-40 * M, 0, 36 * M),
+            ] {
+                let got = walk_open(size, from, to);
+                println!("6607 {} to ({}, {}): {:?}", size.name(), to.x / M, to.z / M, got);
+            }
+        }
+    }
+}
