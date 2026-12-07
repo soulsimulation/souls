@@ -489,6 +489,9 @@ pub fn with_buildings(
 /// for a node the batch did not place, before the batch) and still after it: a later set of field 12 never switches
 /// the judgement off for a place whose floors and ways were added from its fields. A place's own kind's bounds are always judged, as
 /// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
+///
+/// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
