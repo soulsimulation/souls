@@ -376,11 +376,16 @@ fn create_with(
 /// The world as built: a vessel 300 mm east of the first birth's spot, a rack 400 mm south of it, a boxed crate 700 mm
 /// west, a bench whose slot is 600 mm north of it ([`bench_at`]). No body.
 fn world() -> Replica {
+    world_with(&tree_rules())
+}
+
+/// [`world`], its header pinning `rules`' kinds.
+fn world_with(rules: &TreeRules) -> Replica {
     // N2's test world as imported (its open ground and buildings), so the edit checker's town has ground to plan on;
     // its header pins the imported kinds and this test's.
     let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
         .expect("the test world loads");
-    let h = import_eden::header(im.nodes["world"], &tree_rules()).expect("a header");
+    let h = import_eden::header(im.nodes["world"], rules).expect("a header");
     let mut r = Replica::start(h.stored()).expect("a replica");
     let g = ground();
     let s = first_spot();
@@ -999,6 +1004,7 @@ mod makes {
     struct Here {
         copy: Replica,
         town: Town,
+        rules: TreeRules,
         kinds: Kinds,
         names: BTreeMap<&'static str, Name>,
         mint: Minter,
@@ -1007,7 +1013,24 @@ mod makes {
     /// The world as built, the maker's body at [`spot`], and, with `cover`, a low sheet 8 m square under it (10 mm
     /// high: walked over, but no piece may overlap it), so no place within the planner's 3 m rings is free.
     fn here(cover: bool) -> Here {
-        let mut copy = world();
+        let mut kinds = Kinds::default();
+        let loaded = kinds.load(&MAKES);
+        assert_eq!(loaded.len(), MAKES.len(), "{:?}", kinds.refused());
+        // The world's header pins the kinds it makes, as a world's pins its forms' kinds.
+        let mut rules = tree_rules();
+        for k in &loaded {
+            rules.kinds.insert(
+                k.as_str().to_owned(),
+                Kind {
+                    owner: "thing".into(),
+                    children: BTreeSet::new(),
+                    slots: BTreeMap::new(),
+                    hands: Some(1),
+                    fields: Default::default(),
+                },
+            );
+        }
+        let mut copy = world_with(&rules);
         let g = ground();
         let next = copy.tree().to_state().next;
         let mut effects = vec![create(next, maker(), BODY, g, spot())];
@@ -1034,17 +1057,15 @@ mod makes {
             .expect("the maker stands");
         let doors = Doors::new(
             copy.header().clone(),
-            tree_rules(),
+            rules.clone(),
             copy.tree().to_state().next,
         );
         let town = Town::new(copy.tree().frozen(), g, doors).expect("the town");
-        let mut kinds = Kinds::default();
-        let loaded = kinds.load(&MAKES);
-        assert_eq!(loaded.len(), MAKES.len(), "{:?}", kinds.refused());
         let names = MAKES.iter().map(|(k, _)| *k).zip(loaded).collect();
         Here {
             copy,
             town,
+            rules,
             kinds,
             names,
             mint: Minter::new(Scope([0x6b; 16])),
@@ -1089,7 +1110,7 @@ mod makes {
                 &a,
                 &self.copy,
                 Some(&mut self.town),
-                &tree_rules(),
+                &self.rules,
                 &self.kinds,
                 &mut self.mint,
                 &bodies,
