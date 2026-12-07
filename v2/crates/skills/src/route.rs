@@ -862,6 +862,43 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
+        if host.now() % 500_000 == 0
+            && std::env::var("DBG6185").is_ok_and(|v| {
+                v.split(',').any(|c| c.parse() == Ok(body.counter()))
+            })
+        {
+            let ns: Vec<_> = near
+                .iter()
+                .filter(|n| dist(n) <= 900_000)
+                .map(|n| {
+                    (
+                        n.id.counter(),
+                        (n.position.x - p.x) / 1000,
+                        (n.position.z - p.z) / 1000,
+                        dist(n) / 1000,
+                        n.velocity.x == 0 && n.velocity.z == 0,
+                        mark_of(host, n.id).is_some(),
+                    )
+                })
+                .collect();
+            eprintln!(
+                "DBG6185 {} t {} at ({}, {}, {}) leg {} to ({}, {}) aim ({}, {}) wait {wait} gap {} step {:?} want {:?} shoulder {shoulder} slide {:?} near(id, dx, dz, mm, rest, mark) {ns:?}",
+                body.counter(),
+                host.now() / 1000,
+                p.x / 1000,
+                p.y / 1000,
+                p.z / 1000,
+                self.leg,
+                leg.to.x / 1000,
+                leg.to.z / 1000,
+                aim.x / 1000,
+                aim.z / 1000,
+                gap / 1000,
+                step,
+                want,
+                self.slide,
+            );
+        }
         if last && !in_mouth && gap <= CROWDED && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
