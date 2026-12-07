@@ -22,8 +22,10 @@
 #
 # The world is at <url>/w/dev/ and, signed in as the test person Ada, its creator, at <url>/w/dev/?as=Ada (any other
 # name is a test person who owns nothing). V2_SEED_SOULS=<n> seeds n test Souls on its open ground (a viewer bench's
-# bodies; default 0). Otherwise no Soul stands in it until one joins: a client pairs against the directory
-# (port + 1) and a test person approves, as client/served/e2e/world.test.mjs does.
+# bodies; default 0). V2_CREATOR=<name> makes another test person the creator in Ada's place, read only when the folder
+# holds no world yet (the old page's dev sign-in gives lower-case names: old-page.mjs --create --maker). Otherwise no
+# Soul stands in it until one joins: a client pairs against the directory (port + 1) and a test person approves, as
+# client/served/e2e/world.test.mjs does.
 #
 # What it needs: `caddy` and `node` on PATH (CADDY names another caddy). Its programs (release) and replica's WASM
 # package are this engine version's shared build (`engine-build.mjs`: built once per v2/ version on this machine, and
@@ -35,6 +37,7 @@
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
 PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES=
+CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT=$2; shift 2 ;;
@@ -128,11 +131,12 @@ if [ ! -f world/world.json ]; then
   start directoryd "$BIN/directoryd" --listen "$DIRECTORY" --public-url "$PUBLIC" --store "$DIR/accounts.sqlite" \
     --pairing "$DIR/pairing.sqlite" --gateway-tokens "$DIR/seed/tokens" --view-key "$DIR/view.key" --test-sign-in
   until_ready directoryd grep -q '^listening' logs/directoryd.log
-  node -e 'fetch(process.argv[1], { method: "POST", headers: { "content-type": "application/json" }, body: "{\"name\":\"Ada\"}" })
-    .then((r) => r.json()).then((b) => console.log(b.principal.replace(":", "-")))' "http://$DIRECTORY/v1/account/test-sign-in" > creator
+  node -e 'fetch(process.argv[1], { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: process.argv[2] }) })
+    .then((r) => r.json()).then((b) => console.log(b.principal.replace(":", "-")))' "http://$DIRECTORY/v1/account/test-sign-in" "$CREATOR_NAME" > creator
+  printf '%s\n' "$CREATOR_NAME" > creator-name
   kill "${PIDS[0]}" && wait "${PIDS[0]}" 2> /dev/null || true
   PIDS=() NAMES=()
-  grep -Eq '^[0-9a-f]{32}-[0-9]+$' creator || die "the directory gave Ada no principal: $(tail -n 3 logs/directoryd.log)"
+  grep -Eq '^[0-9a-f]{32}-[0-9]+$' creator || die "the directory gave $CREATOR_NAME no principal: $(tail -n 3 logs/directoryd.log)"
   if [ -n "$FACTS" ]; then
     cp -R "$V2/../content/kinds/." seed/entries/ && cp "$FACTS" seed/world.facts.json
   else
@@ -144,13 +148,15 @@ if [ ! -f world/world.json ]; then
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"
 CREATOR=$(cat creator)
+# the folder's creator stays the one it was seeded with (a folder seeded before creator-name was Ada's)
+CREATOR_NAME=$(cat creator-name 2> /dev/null || echo Ada)
 # The owner's messages (R13): the directory keeps them, the gateway gives them to the Souls' sockets, sharing a key.
 [ -f mailbox.key ] || od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > mailbox.key
 
 # The directory first: with the dev sign-in it refuses a page address that is not loopback, and nothing else starts.
 start directoryd "$BIN/directoryd" --listen "$DIRECTORY" --public-url "$PUBLIC" --store "$DIR/accounts.sqlite" \
   --pairing "$DIR/pairing.sqlite" --gateway-tokens "$DIR/world/tokens" --view-key "$DIR/view.key" \
-  --test-sign-in --test-own "Ada=creator-$CREATOR" --mailbox-key "$DIR/mailbox.key"
+  --test-sign-in --test-own "$CREATOR_NAME=creator-$CREATOR" --mailbox-key "$DIR/mailbox.key"
 until_ready directoryd grep -q '^listening' logs/directoryd.log
 
 # The world's folder and socket by their full paths: a `pkill -f` aimed at another run's world then cannot match this
@@ -209,7 +215,7 @@ restart_world() {
 }
 trap restart_world USR1
 echo "ready $BASE"
-echo "world $BASE/w/dev/   signed in as Ada: $BASE/w/dev/?as=Ada   logs: $DIR/logs"
+echo "world $BASE/w/dev/   signed in as $CREATOR_NAME: $BASE/w/dev/?as=$CREATOR_NAME   logs: $DIR/logs"
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a
 # SIGTERM from outside this run, which a world server answers with no line of its own).
 while sleep 1; do
