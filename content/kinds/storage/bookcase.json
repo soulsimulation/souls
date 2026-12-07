@@ -181,6 +181,11 @@
         {
           "need": "hand",
           "holds": "eden:book"
+        },
+        {
+          "need": "state",
+          "field": "books",
+          "at_most": 119
         }
       ],
       "steps": [
@@ -201,6 +206,12 @@
             "arg": "book"
           },
           "event": "put_back"
+        },
+        {
+          "change": "set",
+          "field": "books",
+          "by": 1,
+          "event": "shelved"
         }
       ]
     }

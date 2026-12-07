@@ -73,6 +73,26 @@
           "kind": "eden:apple",
           "into": "actor_hand",
           "event": "taken"
+        },
+        {
+          "change": "timer",
+          "form": "restock",
+          "after_us": 600000000,
+          "event": "restock_due"
+        }
+      ]
+    },
+    "restock": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "apples",
+          "to": 6,
+          "event": "restocked"
         }
       ]
     }

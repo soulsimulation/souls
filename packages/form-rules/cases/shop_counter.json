@@ -144,6 +144,38 @@
           "step": "put"
         }
       }
+    },
+    {
+      "name": "restock_when_its_time_comes",
+      "act": {
+        "this": "x1",
+        "form": "restock"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:shop_counter",
+            "fields": {
+              "apples": 0
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
     }
   ]
 }

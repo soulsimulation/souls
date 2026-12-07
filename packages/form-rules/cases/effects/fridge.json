@@ -144,6 +144,410 @@
      }
     }
    ]
+  },
+  {
+   "name": "fridge_three_pies_then_none_then_restocked_shut_three_again",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     },
+     "consume": {
+      "reach_mm": 600
+     },
+     "pour": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    },
+    "nodes": {
+     "t1": {
+      "kind": "eden:fridge",
+      "fields": {
+       "pies": 3
+      }
+     },
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "open"
+     },
+     "actor": "b1",
+     "now_us": 0,
+     "receipt": "rfo1",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take"
+     },
+     "actor": "b1",
+     "now_us": 10000000,
+     "receipt": "rfp1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "create",
+        "node": "rfp1.0",
+        "kind": "eden:pie",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        },
+        "stock": "pies"
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pies",
+        "n": 29,
+        "to": 2,
+        "by": -1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_a_pie",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:restock_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "restock",
+        "after_us": 600000000,
+        "event": 1
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take"
+     },
+     "actor": "b1",
+     "now_us": 20000000,
+     "receipt": "rfp2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "create",
+        "node": "rfp2.0",
+        "kind": "eden:pie",
+        "to": {
+         "node": "b1",
+         "hand": "right"
+        },
+        "stock": "pies"
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pies",
+        "n": 29,
+        "to": 1,
+        "by": -1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_a_pie",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:restock_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "restock",
+        "after_us": 600000000,
+        "event": 1
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "close"
+     },
+     "actor": "b1",
+     "now_us": 30000000,
+     "receipt": "rfc1",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "open"
+     },
+     "actor": "b2",
+     "now_us": 40000000,
+     "receipt": "rfo2",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take"
+     },
+     "actor": "b2",
+     "now_us": 50000000,
+     "receipt": "rfp3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "create",
+        "node": "rfp3.0",
+        "kind": "eden:pie",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        },
+        "stock": "pies"
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pies",
+        "n": 29,
+        "to": 0,
+        "by": -1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_a_pie",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:restock_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "restock",
+        "after_us": 600000000,
+        "event": 1
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take"
+     },
+     "actor": "b2",
+     "now_us": 60000000,
+     "receipt": "rfp4",
+     "expect": {
+      "verdict": "no",
+      "reason": "empty",
+      "detail": {
+       "kind": "eden:fridge",
+       "stock": "pies"
+      }
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "close"
+     },
+     "actor": "b2",
+     "now_us": 70000000,
+     "receipt": "rfc2",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "restock"
+     },
+     "now_us": 650000000,
+     "receipt": "rfr",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pies",
+        "n": 29,
+        "to": 3
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:restocked",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "open"
+     },
+     "actor": "b2",
+     "now_us": 660000000,
+     "receipt": "rfo3",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take"
+     },
+     "actor": "b2",
+     "now_us": 670000000,
+     "receipt": "rfp5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "create",
+        "node": "rfp5.0",
+        "kind": "eden:pie",
+        "to": {
+         "node": "b2",
+         "hand": "right"
+        },
+        "stock": "pies"
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pies",
+        "n": 29,
+        "to": 2,
+        "by": -1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_a_pie",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:restock_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "restock",
+        "after_us": 600000000,
+        "event": 1
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:fridge",
+     "fields": {
+      "pies": 2,
+      "open": 1
+     },
+     "links": {
+      "opener": [
+       "b2"
+      ]
+     }
+    }
+   }
   }
  ]
 }

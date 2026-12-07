@@ -15,9 +15,7 @@
  "room": {
   "label": "the pond hall",
   "match": [
-   "waterside",
-   "pond-hall",
-   "pond hall"
+   "pond-hall"
   ]
  },
  "order": [
