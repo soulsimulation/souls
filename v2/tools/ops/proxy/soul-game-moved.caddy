@@ -73,8 +73,11 @@ https://soul.game {
   handle @pairing {
     header X-Souls-System v2
     header X-Robots-Tag "noindex, nofollow"
+    # The directory counts its rate limits per visitor (#6584): X-Forwarded-For is replaced with the visitor's address,
+    # never appended (a list of two is no visitor, and the directory would not count it).
     reverse_proxy localhost:7310 {
       trusted_proxies @@TRUSTED_PROXIES@@
+      header_up X-Forwarded-For {client_ip}
     }
   }
   @card path /pair /pair/

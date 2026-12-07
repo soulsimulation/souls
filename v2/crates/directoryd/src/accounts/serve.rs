@@ -300,37 +300,63 @@ fn rate_identity(peer: std::net::IpAddr, forwarded: Option<std::net::IpAddr>) ->
     }
 }
 
+type Hits = std::collections::BTreeMap<(std::net::IpAddr, u8), Vec<u64>>;
+
+/// The most addresses (per kind) each of the limiter's tables remembers.
+const RATE_ADDRESSES: usize = 4096;
+
+/// Per address and kind, the times of its POSTs in the last minute.
 #[derive(Default)]
-struct AccountRates(std::collections::BTreeMap<(std::net::IpAddr, u8), Vec<u64>>);
+struct AccountRates {
+    /// The account paths: full, a new address is refused.
+    account: Hits,
+    /// #6584: the pairing request and its poll, which take no sign-in. Their own table, so a flood of them never fills
+    /// the account paths'; full, it forgets the address heard from longest ago, so a person's first pairing is never
+    /// refused and every address is still counted.
+    pairing: Hits,
+}
 impl AccountRates {
-    /// Whether a POST to `path` from `peer` at `at` is taken. #6584: a pairing request and its poll take no sign-in,
-    /// so they are counted too: 60 requests a minute (a whole class asking within one minute) and 3,000 polls (fifty
-    /// clients polling once a second). A `direct` caller (the machine's own loopback, no forwarding header: the
-    /// operator's `test-soul`, a local world) is not counted for those two.
-    fn allow(&mut self, peer: std::net::IpAddr, path: &str, at: u64, direct: bool) -> bool {
+    /// Whether a POST to `path` from `peer` at `at` is taken. #6584: 60 pairing requests a minute (a whole class asking
+    /// within one minute) and 3,000 polls (fifty clients polling once a second). A caller known by no outside address
+    /// is not counted for those two: a direct one (the operator's `test-soul`, a local world), and one whose proxy did
+    /// not name exactly one visitor's address, for whom one shared count would refuse every person at once.
+    fn allow(&mut self, peer: std::net::IpAddr, path: &str, at: u64) -> bool {
         let (kind, most) = match path {
             "/v1/agent/account/login" => (0, 6),
             "/v1/agent/account/requests/poll" => (1, 60),
             "/v1/agent/account/pair" => (2, 10),
             p if p.starts_with("/v1/account/requests/") && p.ends_with("/approve") => (3, 10),
-            "/v1/pair/request" | "/v1/pair/poll" if direct => return true,
+            "/v1/pair/request" | "/v1/pair/poll" if peer.is_loopback() => return true,
             "/v1/pair/request" => (4, 60),
             "/v1/pair/poll" => (5, 3000),
             _ => return true,
         };
+        let pairing = kind >= 4;
+        let table = if pairing {
+            &mut self.pairing
+        } else {
+            &mut self.account
+        };
         // Hits are kept in the order they came: the expired ones are a prefix.
-        self.0.retain(|_, hits| {
+        table.retain(|_, hits| {
             let expired = hits.partition_point(|t| at.saturating_sub(*t) >= 60);
             hits.drain(..expired);
             !hits.is_empty()
         });
-        // Only security-rate metadata is capped; no live sessions, accounts or Souls are capped. A person's first
-        // pairing is never refused for other addresses' counts: past the cap it is taken, uncounted (the pairing
-        // store bounds its own rows, `PENDING_MOST`).
-        if self.0.len() >= 4096 && !self.0.contains_key(&(peer, kind)) {
-            return kind >= 4;
+        // Only security-rate metadata is capped; no live sessions, accounts or Souls are capped.
+        if table.len() >= RATE_ADDRESSES && !table.contains_key(&(peer, kind)) {
+            if !pairing {
+                return false;
+            }
+            let stalest = table
+                .iter()
+                .min_by_key(|(_, hits)| hits.last().copied().unwrap_or(0))
+                .map(|(key, _)| *key);
+            if let Some(key) = stalest {
+                table.remove(&key);
+            }
         }
-        let hits = self.0.entry((peer, kind)).or_default();
+        let hits = table.entry((peer, kind)).or_default();
         if hits.len() >= most {
             return false;
         }
@@ -369,12 +395,7 @@ fn handle(mut stream: TcpStream, app: &App) {
                 .get_or_init(Mutex::default)
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .allow(
-                    rate_identity(peer.ip(), forwarded),
-                    &req.path,
-                    now(),
-                    direct,
-                )
+                .allow(rate_identity(peer.ip(), forwarded), &req.path, now())
         });
         if !allowed {
             let _ = respond(
@@ -1182,34 +1203,24 @@ mod account_transport_tests {
         }
         let mut rates = AccountRates::default();
         for _ in 0..6 {
-            assert!(rates.allow(
-                rate_identity(local, a),
-                "/v1/agent/account/login",
-                100,
-                false
-            ));
+            assert!(rates.allow(rate_identity(local, a), "/v1/agent/account/login", 100));
         }
-        assert!(!rates.allow(one, "/v1/agent/account/login", 100, false));
-        assert!(rates.allow(
-            rate_identity(local, b),
-            "/v1/agent/account/login",
-            100,
-            false
-        ));
+        assert!(!rates.allow(one, "/v1/agent/account/login", 100));
+        assert!(rates.allow(rate_identity(local, b), "/v1/agent/account/login", 100));
         for _ in 0..60 {
-            assert!(rates.allow(one, "/v1/agent/account/requests/poll", 100, false));
+            assert!(rates.allow(one, "/v1/agent/account/requests/poll", 100));
         }
-        assert!(!rates.allow(one, "/v1/agent/account/requests/poll", 100, false));
+        assert!(!rates.allow(one, "/v1/agent/account/requests/poll", 100));
         for path in [
             "/v1/agent/account/pair",
             "/v1/account/requests/aq_test/approve",
         ] {
             for _ in 0..10 {
-                assert!(rates.allow(one, path, 100, false));
+                assert!(rates.allow(one, path, 100));
             }
-            assert!(!rates.allow(one, path, 100, false));
+            assert!(!rates.allow(one, path, 100));
         }
-        assert!(rates.allow(one, "/v1/agent/account/login", 160, false));
+        assert!(rates.allow(one, "/v1/agent/account/login", 160));
     }
 }
 
@@ -1298,45 +1309,49 @@ mod pairing_rate_tests {
         }
     }
 
-    /// #6584: polls are limited at 3,000 a minute per address and not for a direct caller; and a person's first
-    /// pairing request and poll are never refused for other addresses' counts, even with the limiter's table full,
-    /// where the account paths are.
+    /// #6584: polls are limited at 3,000 a minute per address and not for a caller known by no outside address; a
+    /// person's first pairing request and poll are never refused for other addresses' counts, even with the pairing
+    /// table full, and a new address is still counted then; a pairing flood never fills the account paths' table.
     #[test]
     fn a4_6584_polls_are_limited_and_a_persons_first_pairing_is_never_refused() {
         let one = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
         let mut rates = AccountRates::default();
         for _ in 0..3000 {
-            assert!(rates.allow(one, "/v1/pair/poll", 100, false));
+            assert!(rates.allow(one, "/v1/pair/poll", 100));
         }
-        assert!(!rates.allow(one, "/v1/pair/poll", 159, false));
-        assert!(
-            rates.allow(one, "/v1/pair/poll", 160, false),
-            "a minute later"
-        );
+        assert!(!rates.allow(one, "/v1/pair/poll", 159));
+        assert!(rates.allow(one, "/v1/pair/poll", 160), "a minute later");
+        // Direct, or through a proxy that named no single visitor: never one count for everyone.
         let local = IpAddr::V4(Ipv4Addr::LOCALHOST);
         for _ in 0..5000 {
-            assert!(rates.allow(local, "/v1/pair/poll", 200, true));
-            assert!(rates.allow(local, "/v1/pair/request", 200, true));
+            assert!(rates.allow(local, "/v1/pair/poll", 200));
+            assert!(rates.allow(local, "/v1/pair/request", 200));
         }
-        // A flood from 4,096 addresses fills the limiter's table within one minute.
+        // A flood from 4,096 addresses fills the pairing table within one minute.
         let mut rates = AccountRates::default();
-        for n in 0..4096u32 {
+        for n in 0..RATE_ADDRESSES as u32 {
             let flood = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n));
-            assert!(rates.allow(flood, "/v1/pair/request", 300, false));
+            assert!(rates.allow(flood, "/v1/pair/request", 300 + u64::from(n % 30)));
         }
         let person = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5));
         assert!(
-            rates.allow(person, "/v1/pair/request", 301, false),
+            rates.allow(person, "/v1/pair/request", 340),
             "a person's first request"
         );
         assert!(
-            rates.allow(person, "/v1/pair/poll", 302, false),
+            rates.allow(person, "/v1/pair/poll", 341),
             "and its first poll"
         );
-        assert!(
-            !rates.allow(person, "/v1/agent/account/login", 302, false),
-            "the account paths keep their cap"
-        );
+        // A new address is still counted with the table full.
+        let other = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 6));
+        let taken = (0..61)
+            .filter(|_| rates.allow(other, "/v1/pair/request", 342))
+            .count();
+        assert_eq!(taken, 60);
+        assert_eq!(rates.pairing.len(), RATE_ADDRESSES);
+        // The account paths keep their own table and its cap.
+        assert!(rates.account.is_empty());
+        assert!(rates.allow(person, "/v1/agent/account/login", 342));
     }
 }
 

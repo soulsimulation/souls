@@ -484,9 +484,17 @@ impl Pairing {
         select: &str,
         param: i64,
     ) -> rusqlite::Result<Vec<(String, String)>> {
-        let select = format!(
-            "SELECT code FROM pair_requests_v1 WHERE state IN ('pending', 'refused') AND code IN ({select})"
-        );
+        // The chosen codes are read once into a scratch table, each checked pending or refused by its key.
+        db.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS pair_gone(code TEXT PRIMARY KEY); DELETE FROM temp.pair_gone;",
+        )?;
+        db.execute(
+            &format!(
+                "INSERT INTO temp.pair_gone SELECT r.code FROM ({select}) g
+                   JOIN pair_requests_v1 r ON r.code = g.code WHERE r.state IN ('pending', 'refused')"
+            ),
+            params![param],
+        )?;
         for side in [
             "pair_request_worlds_v1",
             "pair_request_formers_v1",
@@ -494,15 +502,18 @@ impl Pairing {
             "pair_answered_v1",
         ] {
             db.execute(
-                &format!("DELETE FROM {side} WHERE code IN ({select})"),
-                params![param],
+                &format!("DELETE FROM {side} WHERE code IN temp.pair_gone"),
+                [],
             )?;
         }
-        let mut q = db.prepare(&format!(
-            "DELETE FROM pair_requests_v1 WHERE code IN ({select}) RETURNING code, secret_hash"
-        ))?;
-        let rows = q.query_map(params![param], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect()
+        let gone = db
+            .prepare(
+                "DELETE FROM pair_requests_v1 WHERE code IN temp.pair_gone RETURNING code, secret_hash",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect();
+        db.execute("DELETE FROM temp.pair_gone", [])?;
+        gone
     }
 
     /// Drops deleted requests' entries from the poll and asker tables.
