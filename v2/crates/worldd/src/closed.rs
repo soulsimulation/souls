@@ -255,12 +255,18 @@ impl Withhold {
         if self.closed.is_empty() {
             return false;
         }
-        let id = match decode(record).map(|d| d.value) {
-            Ok(Value::Map(m)) => m.get(&1).and_then(|v| read_id(v).ok()),
-            _ => None,
+        let (id, chunk) = match decode(record).map(|d| d.value) {
+            Ok(Value::Map(m)) => (
+                m.get(&1).and_then(|v| read_id(v).ok()),
+                !m.contains_key(&1) && m.contains_key(&10),
+            ),
+            _ => (None, false),
         };
         match id {
-            None => true,
+            // A chunk of a node's children (#6675, `tree::CHUNK`) holds only their hashes: each child is withheld or
+            // not when it is asked for, and a closed container's chunks are rewritten for an asker it withholds from
+            // (`rewritten`), the real ones never served to it.
+            None => !chunk,
             Some(id) if tree.handle(id).is_none() => true,
             Some(id) => self.withheld(tree, asker, id),
         }
