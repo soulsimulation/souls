@@ -453,7 +453,9 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         .unwrap_or_else(|| panic!("{said}"));
     assert!(kept <= checkpoint, "{said}");
     assert!(
-        said.contains(&format!("world-restore: {instance} records {kept} to {end}, checkpoint {checkpoint}")),
+        said.contains(&format!(
+            "world-restore: {instance} records {kept} to {end}, checkpoint {checkpoint}"
+        )),
         "{said}"
     );
     assert_eq!(
@@ -461,7 +463,11 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         before,
         "the tool wrote nothing to either store"
     );
-    assert_eq!(b.join("log.cut").is_file(), kept > 0, "a cut where the log is kept from");
+    assert_eq!(
+        b.join("log.cut").is_file(),
+        kept > 0,
+        "a cut where the log is kept from"
+    );
     assert_eq!(
         std::fs::read(b.join("tokens")).unwrap(),
         original_tokens,
