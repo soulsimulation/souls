@@ -37,9 +37,16 @@ fn programs() -> (PathBuf, PathBuf) {
     let bin = ops.parent().expect("a folder").to_path_buf();
     let profile = bin.file_name().and_then(|n| n.to_str()).unwrap_or("debug");
     let mut c = Command::new(option_env!("CARGO").unwrap_or("cargo"));
-    c.args(["build", "-p", "worldd", "--locked", "--quiet", "--target-dir"])
-        .arg(bin.parent().expect("the target folder"))
-        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    c.args([
+        "build",
+        "-p",
+        "worldd",
+        "--locked",
+        "--quiet",
+        "--target-dir",
+    ])
+    .arg(bin.parent().expect("the target folder"))
+    .current_dir(env!("CARGO_MANIFEST_DIR"));
     if profile == "release" {
         c.arg("--release");
     }
@@ -59,7 +66,11 @@ fn scratch(tag: &str) -> PathBuf {
 /// N2's test world seeded with one Soul: its folder, the Soul's body, the world's root and its ground.
 fn seeded(worldd: &Path, d: &Path) -> (PathBuf, Id, Id, Id) {
     let facts = d.join("facts.json");
-    std::fs::write(&facts, testworld::generate(1, 0).expect("the test world").text).expect("facts");
+    std::fs::write(
+        &facts,
+        testworld::generate(1, 0).expect("the test world").text,
+    )
+    .expect("facts");
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("loads");
     let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
     let dir = d.join("seed");
@@ -74,7 +85,11 @@ fn seeded(worldd: &Path, d: &Path) -> (PathBuf, Id, Id, Id) {
         .args(["--souls", "1", "--at", "-40,30"])
         .output()
         .expect("seed runs");
-    assert!(out.status.success(), "seed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "seed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
     let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
         .unwrap()
@@ -125,7 +140,13 @@ impl Drop for Served {
 }
 
 impl Served {
-    fn start(worldd: &Path, dir: &Path, socket: &Path, more: &[&str], env: &[(&str, String)]) -> Served {
+    fn start(
+        worldd: &Path,
+        dir: &Path,
+        socket: &Path,
+        more: &[&str],
+        env: &[(&str, String)],
+    ) -> Served {
         let mut c = Command::new(worldd);
         c.args(["serve", "--dir"])
             .arg(dir)
@@ -201,13 +222,17 @@ fn connect(socket: &Path) -> UnixStream {
 
 /// The Soul walks to `x_m`, `z_m` on the ground; the world's answer: 1 a receipt, 2 a refusal.
 fn walk(s: &mut UnixStream, body: Id, ground: Id, sequence: u64, x_m: i64, z_m: i64) -> u64 {
-    let i = |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let i =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
     let lineage = body.scope();
     let intent = Intent {
         actor: Actor::Soul(body),
         verb: Name::new("eden:walk").expect("a name"),
         target: Some(Target::Node(ground)),
-        parameters: BTreeMap::from([(1, Value::Array(vec![i(x_m * 1_000_000), i(0), i(z_m * 1_000_000)]))]),
+        parameters: BTreeMap::from([(
+            1,
+            Value::Array(vec![i(x_m * 1_000_000), i(0), i(z_m * 1_000_000)]),
+        )]),
         sequence,
         basis: Version {
             lineage,
@@ -224,7 +249,8 @@ fn walk(s: &mut UnixStream, body: Id, ground: Id, sequence: u64, x_m: i64, z_m: 
         reflex: false,
     };
     let bytes = encode(&intent.to_value()).expect("bytes");
-    s.write_all(&(bytes.len() as u32).to_be_bytes()).expect("sent");
+    s.write_all(&(bytes.len() as u32).to_be_bytes())
+        .expect("sent");
     s.write_all(&bytes).expect("sent");
     // A progress answer (C20) is read past.
     let frame = loop {
@@ -268,7 +294,10 @@ fn shipped(bucket: &impl Store, root: Id) -> (Option<u64>, u64, Option<String>) 
     let Ok(f) = worldd::shipping::fetch(bucket, &root.scope().0, root) else {
         return (None, 0, None);
     };
-    let end = f.pieces.last().map_or(0, |p| p.first + p.records.len() as u64);
+    let end = f
+        .pieces
+        .last()
+        .map_or(0, |p| p.first + p.records.len() as u64);
     let state = f
         .pieces
         .iter()
@@ -278,7 +307,14 @@ fn shipped(bucket: &impl Store, root: Id) -> (Option<u64>, u64, Option<String>) 
     (f.checkpoint.map(|c| c.0), end, state)
 }
 
-fn restore(ops: &Path, instance: &str, to: &Path, support: &Path, spec: &str, backup: &[(&str, String)]) -> String {
+fn restore(
+    ops: &Path,
+    instance: &str,
+    to: &Path,
+    support: &Path,
+    spec: &str,
+    backup: &[(&str, String)],
+) -> String {
     let mut c = Command::new(ops);
     c.args(["world-restore", instance, "--to"])
         .arg(to)
@@ -318,7 +354,10 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let key = d.join("backup.key");
     std::fs::write(&key, "a test passphrase, never production's\n").unwrap();
     let backup = [
-        ("SOULS_BACKUP_URL", format!("folder:{}", backup_dir.display())),
+        (
+            "SOULS_BACKUP_URL",
+            format!("folder:{}", backup_dir.display()),
+        ),
         ("SOULS_BACKUP_KEY_FILE", key.display().to_string()),
     ];
     let socket = d.join("s");
@@ -335,10 +374,17 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let mut seq = 0;
     let end = Instant::now() + Duration::from_secs(90);
     while shipped(&bucket, root).0.is_none_or(|c| c == 0) {
-        assert!(Instant::now() < end, "no checkpoint past record 0 shipped in 90 s");
+        assert!(
+            Instant::now() < end,
+            "no checkpoint past record 0 shipped in 90 s"
+        );
         seq += 1;
         let x = if seq % 2 == 0 { -38 } else { -34 };
-        assert_eq!(walk(&mut s, body, ground, seq, x, 30), 1, "the walk ends in a receipt");
+        assert_eq!(
+            walk(&mut s, body, ground, seq, x, 30),
+            1,
+            "the walk ends in a receipt"
+        );
         std::thread::sleep(Duration::from_millis(2_000));
     }
     // Still: the records on the disk all landed, twice over a second apart, and the world's stores shipped.
@@ -346,7 +392,10 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let mut last = (0, 0);
     let end = Instant::now() + Duration::from_secs(60);
     loop {
-        let now = (on_disk(&lost.join("log")).len() as u64, shipped(&bucket, root).1);
+        let now = (
+            on_disk(&lost.join("log")).len() as u64,
+            shipped(&bucket, root).1,
+        );
         if now.0 == now.1 && now == last && backup_dir.join(&tokens).is_file() {
             break;
         }
@@ -358,7 +407,11 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let records = on_disk(&lost.join("log"));
     let (checkpoint, end, want) = shipped(&bucket, root);
     let want = want.expect("a shipped tick's state");
-    assert_eq!(end, records.len() as u64, "every record on the disk was shipped");
+    assert_eq!(
+        end,
+        records.len() as u64,
+        "every record on the disk was shipped"
+    );
     assert_eq!(
         records.iter().rev().find_map(|r| state_of(r)).as_deref(),
         Some(want.as_str()),
@@ -378,22 +431,53 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let before = (files(&bucket_dir), files(&backup_dir));
     let b = d.join("b");
     let said = restore(&ops, &instance, &b, &support, &spec, &backup);
-    assert!(said.contains(&format!("world-restore: {instance} records {}", checkpoint.unwrap())), "{said}");
-    assert_eq!((files(&bucket_dir), files(&backup_dir)), before, "the tool wrote nothing to either store");
-    assert!(b.join("log.cut").is_file(), "the log is cut at the checkpoint, as the compactor leaves it");
-    assert_eq!(std::fs::read(b.join("tokens")).unwrap(), original_tokens, "the world's tokens came back");
+    assert!(
+        said.contains(&format!(
+            "world-restore: {instance} records {}",
+            checkpoint.unwrap()
+        )),
+        "{said}"
+    );
+    assert_eq!(
+        (files(&bucket_dir), files(&backup_dir)),
+        before,
+        "the tool wrote nothing to either store"
+    );
+    assert!(
+        b.join("log.cut").is_file(),
+        "the log is cut at the checkpoint, as the compactor leaves it"
+    );
+    assert_eq!(
+        std::fs::read(b.join("tokens")).unwrap(),
+        original_tokens,
+        "the world's tokens came back"
+    );
     assert!(b.join("log.text").is_dir(), "the world's words came back");
     let mut w = Served::start(&worldd, &b, &socket, &[], &[]);
     let started = w.line("worldd: started at tick");
     println!("A2: {started}");
-    assert!(started.ends_with(&format!("state {want}")), "{started}, not {want}");
+    assert!(
+        started.ends_with(&format!("state {want}")),
+        "{started}, not {want}"
+    );
     w.line("listening");
     let mut s = connect(&socket);
     seq += 1;
-    assert_eq!(walk(&mut s, body, ground, seq, -36, 30), 1, "the Soul's next act gets a receipt");
-    assert!(w.seen.iter().all(|l| !l.starts_with("shipping: ")), "a drill copy ships nothing");
+    assert_eq!(
+        walk(&mut s, body, ground, seq, -36, 30),
+        1,
+        "the Soul's next act gets a receipt"
+    );
+    assert!(
+        w.seen.iter().all(|l| !l.starts_with("shipping: ")),
+        "a drill copy ships nothing"
+    );
     w.kill();
-    assert_eq!(files(&bucket_dir), before.0, "the drill copy wrote nothing to the store");
+    assert_eq!(
+        files(&bucket_dir),
+        before.0,
+        "the drill copy wrote nothing to the store"
+    );
 
     // A3: restored again and started with the store: it takes the next epoch, and the lost writer is refused.
     let c = d.join("c");
@@ -401,19 +485,27 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let store_c = ["--store", spec.as_str(), "--machine", "machine-c"];
     let mut w = Served::start(&worldd, &c, &socket, &store_c, &[]);
     let started = w.line("worldd: started at tick");
-    assert!(started.ends_with(&format!("state {want}")), "{started}, not {want}");
+    assert!(
+        started.ends_with(&format!("state {want}")),
+        "{started}, not {want}"
+    );
     let shipping = w.line("shipping: ");
     println!("A3: {shipping}");
     assert!(
         shipping.starts_with(&format!("shipping: epoch {} from record ", lost_epoch + 1)),
         "{shipping}"
     );
-    let refused = Directory::new(store(), Name::new("machine-a").unwrap()).ship(&mut stale, end - 1);
+    let refused =
+        Directory::new(store(), Name::new("machine-a").unwrap()).ship(&mut stale, end - 1);
     assert_eq!(refused.err().map(|e| e.name), Some("claim-taken"));
     w.line("listening");
     let mut s = connect(&socket);
     seq += 1;
-    assert_eq!(walk(&mut s, body, ground, seq, -34, 30), 1, "the restored world answers");
+    assert_eq!(
+        walk(&mut s, body, ground, seq, -34, 30),
+        1,
+        "the restored world answers"
+    );
     w.kill();
     let _ = std::fs::remove_dir_all(&d);
 }

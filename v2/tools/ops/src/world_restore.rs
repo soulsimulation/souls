@@ -169,7 +169,12 @@ pub fn run(args: &[String]) -> R<()> {
             } else {
                 parts_before(&store, &f.record, *record)?
             };
-            write_cut_log(&to.join("log"), place, note, &records_from(&f.pieces, *record, end)?)?;
+            write_cut_log(
+                &to.join("log"),
+                place,
+                note,
+                &records_from(&f.pieces, *record, end)?,
+            )?;
             *record
         }
         None => {
@@ -179,7 +184,10 @@ pub fn run(args: &[String]) -> R<()> {
     };
     io(&to, std::fs::write(to.join("header"), &header))?;
     if let Some(g) = &generation {
-        io(&to, std::fs::write(to.join(supervisor::GENERATION_FILE), format!("{g}\n")))?;
+        io(
+            &to,
+            std::fs::write(to.join(supervisor::GENERATION_FILE), format!("{g}\n")),
+        )?;
     }
     // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
     let lineage = to_hex(&world.lineage);
@@ -188,12 +196,17 @@ pub fn run(args: &[String]) -> R<()> {
         None => backup::restore_world(&store, &lineage, &to)?,
     };
     for r in &restored {
-        say(&format!("store {}: {} files, {} bytes", r.name, r.files, r.bytes));
+        say(&format!(
+            "store {}: {} files, {} bytes",
+            r.name, r.files, r.bytes
+        ));
     }
     if let Some(f) = &from {
         copy_support(f, &to)?;
     } else {
-        say("support: none copied (no --from): the folder needs world.json and the rest the release's bundle gives");
+        say(
+            "support: none copied (no --from): the folder needs world.json and the rest the release's bundle gives",
+        );
     }
     let hash = replica::effects::Header::read(&header)?.hash().to_bytes();
     say(&format!(
@@ -212,7 +225,8 @@ pub fn run(args: &[String]) -> R<()> {
 fn support_world(from: &Path, instance: &str) -> R<bool> {
     let path = from.join("world.json");
     let text = io(&path, std::fs::read_to_string(&path))?;
-    let meta = replica::rules::json::parse(&text).map_err(|e| err("restore-support-invalid", &e))?;
+    let meta =
+        replica::rules::json::parse(&text).map_err(|e| err("restore-support-invalid", &e))?;
     if meta.get("name").and_then(|v| v.str()) != Some(instance) {
         return refuse(
             "restore-support-mismatch",
@@ -255,12 +269,7 @@ fn records_from(pieces: &[Piece], from: u64, end: u64) -> R<Vec<Vec<u8>>> {
 
 /// Writes the shipped checkpoint to `<to>/checkpoints/` and reads it as a served world's start does: it must verify,
 /// be this world's, hold `record` records and name its place in the log.
-fn checked_checkpoint(
-    to: &Path,
-    world: &supervisor::World,
-    record: u64,
-    bytes: &[u8],
-) -> R<At> {
+fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: &[u8]) -> R<At> {
     let dir = to.join("checkpoints");
     io(&dir, std::fs::create_dir_all(&dir))?;
     let path = dir.join(format!("ckpt-{record:020}"));
@@ -275,7 +284,10 @@ fn checked_checkpoint(
         );
     }
     if r.root.version.lineage.0 != world.lineage || r.root.version.zone != world.zone {
-        return refuse("restore-checkpoint-world", "the checkpoint is another world's");
+        return refuse(
+            "restore-checkpoint-world",
+            "the checkpoint is another world's",
+        );
     }
     match r.root.log {
         Some(at) if at.record == record => Ok(at),
@@ -320,15 +332,18 @@ fn write_cut_log(path: &Path, place: At, note: u64, records: &[Vec<u8>]) -> R<()
         prev = sim::log::encode_record(&mut bytes, header.salt, prev, r)?;
     }
     let file = io(path, std::fs::File::create_new(path))?;
-    io(path, (|| {
-        let mut f = &file;
-        f.write_all(&header.to_bytes())?;
-        // The hole: no blocks on the disk, the same offsets after it.
-        file.set_len(place.offset)?;
-        f.seek(SeekFrom::Start(place.offset))?;
-        f.write_all(&bytes)?;
-        file.sync_all()
-    })())?;
+    io(
+        path,
+        (|| {
+            let mut f = &file;
+            f.write_all(&header.to_bytes())?;
+            // The hole: no blocks on the disk, the same offsets after it.
+            file.set_len(place.offset)?;
+            f.seek(SeekFrom::Start(place.offset))?;
+            f.write_all(&bytes)?;
+            file.sync_all()
+        })(),
+    )?;
     let cut = sim::log::compact::cut_path(path);
     io(&cut, std::fs::write(&cut, cut_bytes(place, note)))?;
     if sim::log::compact::read_cut(path)?.map(|c| (c.at, c.note)) != Some((place, note)) {
@@ -442,8 +457,11 @@ mod tests {
             offset: 4096,
             crc: 0xdead_beef,
         };
-        std::fs::write(sim::log::compact::cut_path(&d.join("log")), cut_bytes(at, 5))
-            .expect("written");
+        std::fs::write(
+            sim::log::compact::cut_path(&d.join("log")),
+            cut_bytes(at, 5),
+        )
+        .expect("written");
         let cut = sim::log::compact::read_cut(&d.join("log"))
             .expect("reads")
             .expect("a cut");
@@ -469,10 +487,13 @@ mod tests {
             Some("restore-gap")
         );
         assert_eq!(
-            header_of(&[piece(0, 1), Piece {
-                header: vec![2],
-                ..piece(1, 1)
-            }])
+            header_of(&[
+                piece(0, 1),
+                Piece {
+                    header: vec![2],
+                    ..piece(1, 1)
+                }
+            ])
             .err()
             .map(|e| e.name),
             Some("restore-header-differs")
