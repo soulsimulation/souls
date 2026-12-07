@@ -14,11 +14,12 @@
 // `join <id> [<role>]`; a refusal with a `try` gets that command once; an act-shaped thing (`act <form>:<id>`) after its
 // join is refused. Taking part: PART_S seconds of `wait`, each `next` command an event names run once. To leave: the
 // join's own `to_go`, or the kind's leave act. Every command, its answer and the bytes it printed go to
-// `<run>/commands.jsonl`; the counts per scenario to `<run>/table.json` and `<run>/table.md`; the reads that confirm
+// `<run>/commands.jsonl`; the counts per scenario to `<run>/run.json` and `<run>/table.md`; the reads that confirm
 // the issue's four facts (`probe` rows) are not counted as an agent's. With shots (default) one browser holds a fixed
 // camera on each scenario and saves two stills while it runs (`<run>/shots/<kind>-<scenario>-<n>.png`), with the audio
-// the page fetched. `--hold` keeps the world up after the run. Fake minds only, loopback only; the run folder is
-// `.local/activities/<time>/` (private: local addresses). Needs what showcase.mjs needs, and `gh` for the pinned client.
+// the page fetched. `--plain`: the bodies keep the default body (no preset). `--hold` keeps the world up after the run.
+// Fake minds only, loopback only; the run folder is `.local/activities/<time>/` (private: local addresses). Needs what
+// showcase.mjs needs, and `gh` for the pinned client.
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -276,7 +277,7 @@ async function runScenario(sc, { seats, page, browser, shotsDir, probes, log }) 
     const thing = p.thing ?? sc.thing;
     // a to_join line naming the thing is taken as it is; otherwise the seat finds it by its words
     let found = null;
-    for (const l of look.to_join ?? []) { const id = /\(([0-9a-f]{32}-\d+)[,)]/.exec(l)?.[1]; if (id && l.toLowerCase().includes(thing.words.split(' ')[0])) { found = { id }; break; } }
+    for (const l of look.to_join ?? []) { const id = /\(([0-9a-f]{32}-\d+)[,)]/.exec(l)?.[1]; if (id && l.toLowerCase().includes(thing.words)) { found = { id }; break; } }
     found ??= await findThing(seat, thing);
     m.id = found?.id ?? null;
     if (!m.id) { m.joinedBy = 'not found'; return m; }
@@ -286,7 +287,9 @@ async function runScenario(sc, { seats, page, browser, shotsDir, probes, log }) 
     seat.phase = 'join';
     const tryOnce = async (words) => {
       let a = await seat.cli(...words);
-      const fix = codeOf(a) && commandsIn(a.try ?? a.detail).find((c) => !/^(look|find|help|join )/.test(c));
+      // a refusal's `try`: a command in backticks, or `{act: "<form> <id>"}` (the client's `act <form>:<id>`)
+      const tried = a.try?.act ? `act ${a.try.act.split(' ').join(':')}` : null;
+      const fix = codeOf(a) && (tried ?? commandsIn(a.try ?? a.detail).find((c) => !/^(look|find|help|join )/.test(c)));
       if (fix) { await seat.cli(...wordsOf(fix)); a = await seat.cli(...words); }
       return a;
     };
