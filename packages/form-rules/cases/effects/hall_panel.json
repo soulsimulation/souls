@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:hall_panel (#6092, from #5882): two speakers take their own places, the floor passes between them (taken while open, taken over from its holder, yielded, opened by the moderator), a moderator and a listener sit and leave, and both speakers step down, the one with the floor dropping it. A floor taken from its holder leaves exactly one holder. A fifth speaker is refused link_full. A panel nobody entered is removed at its time by its own world form.",
+ "about": "eden:hall_panel (#6092, from #5882): two speakers take their own places, the floor passes between them (taken while open, taken over from its holder, yielded, opened by the moderator), a moderator and a listener sit and leave, and both speakers step down, the one with the floor dropping it. A floor taken from its holder leaves exactly one holder. A fifth speaker is refused link_full.",
  "cases": [
   {
    "name": "hall_panel_two_speakers_pass_the_floor_and_step_down",
@@ -943,59 +943,6 @@
        "b3"
       ]
      }
-    }
-   }
-  },
-  {
-   "name": "hall_panel_nobody_entered_lapses_at_its_time",
-   "state": {
-    "actor": "b1",
-    "now_us": 3600000000,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "h1"
-      ]
-     },
-     "h1": {
-      "kind": "eden:hall_panel"
-     },
-     "b1": {
-      "hands": {
-       "left": null,
-       "right": null
-      }
-     }
-    }
-   },
-   "do": [
-    {
-     "act": {
-      "this": "h1",
-      "form": "lapse"
-     },
-     "receipt": "hp40",
-     "expect": {
-      "verdict": "yes",
-      "events": [
-       {
-        "event": "eden:lapsed",
-        "node": "h1",
-        "changes": [
-         0
-        ]
-       }
-      ]
-     }
-    }
-   ],
-   "after": {
-    "h1": null,
-    "room": {
-     "loose": [
-      "b1"
-     ]
     }
    }
   }

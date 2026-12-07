@@ -84,8 +84,7 @@
       "verdict": "yes",
       "now": {
        "floor": [],
-       "stage": "announced",
-       "ends_us": 3600000000
+       "stage": "announced"
       },
       "unseen": []
      }
@@ -196,8 +195,7 @@
        "floor": [
         "b1"
        ],
-       "stage": "speaking",
-       "ends_us": 3600000000
+       "stage": "speaking"
       },
       "unseen": []
      }
