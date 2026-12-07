@@ -1760,12 +1760,12 @@ pub struct Untied {
     /// Each link to take down, `(node, link)`.
     pub links: Vec<(Id, Id)>,
     /// Each thing whose holder left by another act than its own leave by rising, with what that leave sets.
-    pub quiet: Vec<Quiet>,
+    pub leaves: Vec<Leave>,
 }
 
 /// #6608: a thing a holder left by another act than its own leave by rising: `sets` are written at `node` once none of
 /// its `links` (their full types) is left there, as its own leave by the last holder leaves it.
-pub struct Quiet {
+pub struct Leave {
     pub node: Id,
     pub links: Vec<String>,
     pub sets: Vec<(u64, replica::encode::Value)>,
@@ -2634,7 +2634,7 @@ impl Acts {
     /// and a standing hold it walks off keeps its links (#5774: a pool player's `rack`). A tie whose body never
     /// reached its seat is dropped once no run holds the body.
     ///
-    /// #6608: with them, each tie ended so whose thing's own leave by rising sets fields ([`Untied::quiet`]): written
+    /// #6608: with them, each tie ended so whose thing's own leave by rising sets fields ([`Untied::leaves`]): written
     /// when none of its links is left at the thing.
     pub fn untie(&mut self, tree: &Tree, bodies: Option<&Bodies>) -> Untied {
         let Some(b) = bodies else {
@@ -2661,7 +2661,7 @@ impl Acts {
                 }
             }
             if ended && !t.sets.is_empty() {
-                out.quiet.push(Quiet {
+                out.leaves.push(Leave {
                     node: t.node,
                     links: t.links.clone(),
                     sets: t.sets.clone(),
