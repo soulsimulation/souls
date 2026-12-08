@@ -509,14 +509,7 @@ impl Node {
     /// place, and each member in no pair, in joining order, takes the first free place of a pair with one member, else
     /// the first empty pair, else opens a pair. Trailing empty pairs are dropped.
     pub fn pair_members(&mut self) {
-        let here: BTreeSet<Id> = self.members.iter().map(|m| m.body).collect();
-        for p in &mut self.pairs {
-            for b in p.iter_mut() {
-                if b.is_some_and(|b| !here.contains(&b)) {
-                    *b = None;
-                }
-            }
-        }
+        self.free_places();
         let paired: BTreeSet<Id> = self.pairs.iter().flatten().flatten().copied().collect();
         for body in self.members.iter().map(|m| m.body) {
             if paired.contains(&body) {
@@ -547,6 +540,41 @@ impl Node {
         {
             self.pairs.pop();
         }
+    }
+
+    /// The places of bodies no longer members are free.
+    fn free_places(&mut self) {
+        let here: BTreeSet<Id> = self.members.iter().map(|m| m.body).collect();
+        for p in &mut self.pairs {
+            for b in p.iter_mut() {
+                if b.is_some_and(|b| !here.contains(&b)) {
+                    *b = None;
+                }
+            }
+        }
+    }
+
+    /// After a leave (#6491): pairs left with one member each close up, the last such pair's member taking the free
+    /// place of the first, until at most one member waits alone. Returns the members that changed place, in order;
+    /// [`Node::pair_members`] then seats anyone unpaired.
+    pub fn close_pairs(&mut self) -> Vec<Id> {
+        self.free_places();
+        let mut moved = Vec::new();
+        loop {
+            let halves: Vec<usize> = (0..self.pairs.len())
+                .filter(|k| self.pairs[*k].iter().flatten().count() == 1)
+                .collect();
+            let [first, .., last] = halves[..] else {
+                break;
+            };
+            let Some(body) = self.pairs[last].iter_mut().find_map(Option::take) else {
+                break;
+            };
+            let p = &mut self.pairs[first];
+            p[usize::from(p[0].is_some())] = Some(body);
+            moved.push(body);
+        }
+        moved
     }
 
     /// `body`'s partner (#6491): the other member of its pair, if that place is held.

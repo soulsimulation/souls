@@ -2156,6 +2156,12 @@ impl Activities {
         };
         let mut node = l.node.clone();
         let member = node.members.remove(i);
+        // #6491: two left alone pair up; the one that changes place walks to it.
+        let closed = if self.kinds[&l.kind].paired().is_some() {
+            node.close_pairs()
+        } else {
+            Vec::new()
+        };
         let audience = l.audience;
         let within = self.kinds[&l.kind].leave_within;
         // B10: the role's link on the activity's thing goes with the membership.
@@ -2212,6 +2218,15 @@ impl Activities {
             // #6481: a shape sized by its count closes up: every member left takes its place again. In pairs (#6491)
             // each pair keeps its place, and one whose partner left waits on its own for the next to join.
             self.mark_places(activity, None);
+        } else if self.started(activity) {
+            // #6491: one alone that took the free place of another alone walks to it; the two hold on the next beat.
+            for b in closed {
+                let partner = self.live.get(&activity).and_then(|l| l.node.partner(b));
+                for x in std::iter::once(b).chain(partner) {
+                    self.stalled.remove(&(activity, x));
+                }
+                self.mark_places(activity, Some(b));
+            }
         }
         if self.holding.get(&body) == Some(&activity) {
             self.holding.remove(&body);
@@ -2566,6 +2581,8 @@ impl Activities {
             };
             let links: BTreeSet<Id> = tree.links_at(*id).iter().map(|e| e.link).collect();
             node.members.retain(|m| links.contains(&m.link));
+            // #6491: a member gone with its link is no one's partner (its place is free; nobody else moves).
+            a.pair(&n.kind, &mut node);
             let mut drivers = BTreeMap::new();
             let under = parent(tree, *id).unwrap_or(*id);
             let bound = a.binds(tree, &n.kind, under);

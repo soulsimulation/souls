@@ -10,12 +10,14 @@ use std::collections::BTreeMap;
 use replica::activity::{F_PAIRS, Node, RoleLink};
 use replica::arrange::{Arrange, Facing, Shape};
 use replica::bodies::{Class, Want};
+use replica::effects::{Actor, Body, Cause, Change, Effect, Envelope, Rest};
 use replica::ids::Id;
 use replica::moves::Move;
 use replica::pose::{Quat, Vec3};
 use replica::time::{Mapping, Micros, Tempo, TickRate, Timeline};
+use replica::world_model::Audience;
 
-use super::{Near, PAIR, World, moves, n, world};
+use super::{Near, PAIR, World, moves, n, part, world};
 
 /// How far apart a pair's places stand, and its columns, µm.
 const APART: i64 = 800_000;
@@ -140,6 +142,35 @@ impl World {
             .iter()
             .filter_map(|(b, i)| self.moves.record(*i).map(|r| (*b, (r.target, r.start))))
             .collect()
+    }
+
+    /// `who`'s membership link of `act` goes from the tree and nothing else changes, as a log that lost it would
+    /// leave it: the node still names it a member and a partner.
+    fn drop_membership(&mut self, who: usize, act: Id, at: Micros) {
+        let link = self.acts.live[&act]
+            .node
+            .members
+            .iter()
+            .find(|m| m.body == self.bodies[who])
+            .expect("a member")
+            .link;
+        let header = self.acts.header.clone();
+        let e = Effect {
+            envelope: Envelope {
+                sequence: self.tree.to_state().next,
+                at,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: self.root,
+            },
+            body: Body::Changes(vec![Change::Unlink { link }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.tree
+            .commit(&header, &part(&header, &[e]), &self.acts.rules)
+            .expect("unlinked");
     }
 
     /// The activity's node as the tree holds it.
@@ -302,4 +333,71 @@ fn i6491_a_bow_in_pairs_is_aimed_at_each_partner_and_an_odd_member_waits() {
     println!(
         "i6491: a bow in pairs, aimed at each partner, again on a later beat; the odd one waited"
     );
+}
+
+
+/// Two left alone pair up: of three pairs, one member of the first and one of the third leave. The third's member
+/// takes the free place facing the first's, walks to it (nobody else moves), and on the next beat the two hold hands.
+#[test]
+fn i6491_two_left_alone_pair_up_and_the_later_walks_to_the_earlier() {
+    let mut w = world(6, 0x93);
+    paired(&mut w, "souls:hold_hand", 11);
+    let hold = [one_hand("souls:hold_hand", true)];
+    let b = w.bodies.clone();
+    let mut at: At = b
+        .iter()
+        .map(|x| (*x, w.c.body(*x).expect("a body").pose.position))
+        .collect();
+    let act = w.group_of(6, 1_000);
+    assert_eq!(w.take_pairs(&mut at).len(), 6);
+    w.on_beat(&hold, 2_000);
+    assert_eq!(w.aimed(act).len(), 6);
+    let place_of_1 = at[&b[1]];
+    w.leave(1, act, 3_000_000);
+    w.leave(4, act, 3_500_000);
+    assert_eq!(
+        w.node_of(act).pairs,
+        vec![[Some(b[0]), Some(b[5])], [Some(b[2]), Some(b[3])]],
+        "the third's member takes the first's free place"
+    );
+    let moved = w.take_pairs(&mut at);
+    assert_eq!(moved.keys().copied().collect::<Vec<_>>(), vec![b[5]], "only it walks");
+    assert_eq!(at[&b[5]], place_of_1, "to the free place");
+    assert!(faces(at[&b[5]], moved[&b[5]], at[&b[0]]));
+    w.on_beat(&hold, 4_000_000);
+    let aimed = w.aimed(act);
+    assert_eq!(aimed.len(), 4, "{aimed:?}");
+    assert_eq!((aimed[&b[0]].0, aimed[&b[5]].0), (b[5], b[0]));
+    assert_eq!(aimed[&b[0]].1, aimed[&b[5]].1, "on one beat");
+    println!("i6491: two left alone paired up; the later walked to the earlier and they held hands");
+}
+
+/// A restart reads the node back: a member whose membership did not come back is no one's partner. Its partner waits
+/// with a free place, holding nothing, and the other pair holds on as before.
+#[test]
+fn i6491_a_restart_frees_the_place_of_a_member_not_restored() {
+    let mut w = world(4, 0x94);
+    paired(&mut w, "souls:hold_hand", 11);
+    let hold = [one_hand("souls:hold_hand", true)];
+    let b = w.bodies.clone();
+    let mut at: At = b
+        .iter()
+        .map(|x| (*x, w.c.body(*x).expect("a body").pose.position))
+        .collect();
+    let act = w.group_of(4, 1_000);
+    assert_eq!(w.take_pairs(&mut at).len(), 4);
+    w.on_beat(&hold, 2_000);
+    w.drop_membership(3, act, 3_000_000);
+    assert_eq!(w.node_of(act).partner(b[2]), Some(b[3]), "the node as written");
+    w.restart();
+    let node = &w.acts.live[&act].node;
+    assert_eq!(node.members.len(), 3);
+    assert_eq!(node.pairs, vec![[Some(b[0]), Some(b[1])], [Some(b[2]), None]]);
+    assert_eq!(node.partner(b[2]), None, "not the one gone");
+    w.on_beat(&hold, 4_000_000);
+    let aimed = w.aimed(act);
+    assert_eq!(aimed.len(), 2, "{aimed:?}");
+    assert_eq!((aimed[&b[0]].0, aimed[&b[1]].0), (b[1], b[0]));
+    assert!(!aimed.contains_key(&b[2]), "it waits");
+    println!("i6491: after a restart the one whose partner did not come back waits; the other pair holds on");
 }
