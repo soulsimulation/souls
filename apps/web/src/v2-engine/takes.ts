@@ -470,6 +470,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let on: string | null | undefined, way = 1;
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
+      // #5585: the body's last chunk says so: the page beams it up from where it was last drawn (WorldFading's
+      // leavingBeams). Only a body that leaves the stream has `until`; one that walks away, sits or sleeps has none.
+      if (k === 0 && b.until !== undefined && b.until <= endUs) changes.push([0, b.entity, 'leaving', true]);
       p = positionAt(b.samples, t)!;
       const m = motionAt(b.samples, t, heading, b.turns, carryHeading(b.entity, t), b.seatMoves);
       const seatHere = seatNow(b, t);

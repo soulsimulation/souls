@@ -51,6 +51,23 @@ test('a body with no sample by the chunk end is not in it; chunks end on whole c
   assert.equal(chunkEnd((FROM + TICKS + 7) * TICK_US), FROM + TICKS);
 });
 
+/** #5585: the `leaving` changes of a chunk, as [tick, entity]. */
+const leavingIn = (c: ReturnType<typeof chunkOf>) => ((c.take as unknown as { changes: [number, string, string, unknown][] }).changes ?? []).filter((x) => x[2] === 'leaving').map((x) => [x[0], x[1], x[3]]);
+
+test('#5585 A1: the last chunk of a body with `until` marks it leaving at its first tick; the next does not draw it', () => {
+  const gone: Body = { ...stander, until: (FROM + TICKS / 2) * TICK_US };
+  const before = chunkOf([gone], FROM - TICKS, frame), last = chunkOf([gone], FROM, frame), after = chunkOf([gone], FROM + TICKS, frame);
+  assert.deepEqual(leavingIn(before), [], 'not before its last chunk');
+  assert.deepEqual(leavingIn(last), [[0, 'v2_a_2', true]]);
+  assert.ok(recordedTakeChunkSchema.safeParse(last).success);
+  assert.ok(!('v2_a_2' in (after.take as { tracks: object }).tracks), 'absent from the next');
+  // `until` on the chunk's end is still this chunk's
+  assert.deepEqual(leavingIn(chunkOf([{ ...stander, until: (FROM + TICKS) * TICK_US }], FROM, frame)), [[0, 'v2_a_2', true]]);
+});
+
+test('#5585 A4: a body that only walks away, sits or stands has no `until`, and no chunk marks it leaving', () => {
+  for (const from of [FROM - TICKS, FROM, FROM + TICKS, FROM + TICKS * 3]) assert.deepEqual(leavingIn(chunkOf([walker, stander], from, frame)), []);
+});
 
 test('posture base changes preserve one-shot age and seated wave release in actual take history',()=>{
   const take=chunkOf([stander],FROM,frame).take as unknown as Take,id=stander.entity;
