@@ -81,16 +81,12 @@ fn a6480_a1_one_entry_s_floor_fits_a_small_box_and_a_large_one() {
         120,
         "with no outline: the entry's own grid, as before"
     );
-    for (side, least, most) in [(4_000, 2, 30), (16_000, 120, 120)] {
+    for (side, count) in [(4_000, 13), (16_000, 120)] {
         let fields = outline(side, side);
         let s = slots(&fields);
         let floor = places(&s, FLOOR);
         println!("{side} mm: {} places on the floor", floor.len());
-        assert!(
-            (least..=most).contains(&floor.len()),
-            "{side} mm: {} places",
-            floor.len()
-        );
+        assert_eq!(floor.len(), count, "{side} mm: the places that fit");
         let half = side * 1000 / 2;
         for p in &floor {
             assert!(
@@ -165,4 +161,30 @@ fn a6480_a_turned_floor_s_dancers_face_its_deck() {
         Value::Uint(u64::try_from(floor.facings[0]).unwrap()),
         "the row turns with its places"
     );
+}
+
+#[test]
+fn a6480_an_outline_too_large_for_whole_micrometres_is_never_laid_out() {
+    // A point of i64::MAX mm overflows µm; a box from the least to the greatest millimetre µm holds overflows its size.
+    let most = i64::MAX / 1000;
+    for (what, fields) in [
+        ("a point", outline(i64::MAX, 4_000)),
+        ("the box", outline(2 * most, 4_000)),
+    ] {
+        assert!(
+            import_eden::outline_out_of_range(&fields),
+            "{what}: out of range"
+        );
+        assert!(
+            import_eden::slot_rows_on_outline(KIND, &entry(), &fields).is_none(),
+            "{what}: no rows laid on it"
+        );
+        let s = slots(&fields);
+        assert_eq!(
+            places(&s, FLOOR).len(),
+            120,
+            "{what}: the entry's own grid, as with no outline"
+        );
+    }
+    assert!(!import_eden::outline_out_of_range(&outline(16_000, 16_000)));
 }

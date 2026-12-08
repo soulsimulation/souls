@@ -2737,7 +2737,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     most,
                     arrange::Space {
                         size,
-                        at: Vec3::new(at.x - origin.x, 0, at.z - origin.z),
+                        at: Vec3::new(at.x.checked_sub(origin.x)?, 0, at.z.checked_sub(origin.z)?),
                         yaw,
                     },
                 );
@@ -2860,6 +2860,58 @@ fn slots_on(
     found.len()
 }
 
+/// The box an outline (field 11, mm) spans, µm.
+enum OutlineBox {
+    /// No outline of three points or more.
+    Absent,
+    /// A point, or the box's size or middle, does not fit in whole µm.
+    OutOfRange,
+    /// Its least and greatest x and z.
+    Spans([i64; 2], [i64; 2]),
+}
+
+fn outline_box(fields: &BTreeMap<u64, Value>) -> OutlineBox {
+    let Some(Value::Array(rows)) = fields.get(&F_OUTLINE) else {
+        return OutlineBox::Absent;
+    };
+    // A coordinate in µm: `None` when it is not a number, `Some(None)` when µm cannot hold it.
+    let um = |v: Option<&Value>| match v? {
+        Value::Uint(u) => Some(i64::try_from(*u).ok().and_then(|u| u.checked_mul(1000))),
+        Value::Nint(u) => Some(
+            i64::try_from(*u)
+                .ok()
+                .and_then(|u| (-u - 1).checked_mul(1000)),
+        ),
+        _ => None,
+    };
+    let mut points = Vec::with_capacity(rows.len());
+    for r in rows {
+        let Value::Array(c) = r else {
+            return OutlineBox::Absent;
+        };
+        match (um(c.first()), um(c.get(1))) {
+            (Some(Some(x)), Some(Some(z))) => points.push([x, z]),
+            (Some(_), Some(_)) => return OutlineBox::OutOfRange,
+            _ => return OutlineBox::Absent,
+        }
+    }
+    if points.len() < 3 {
+        return OutlineBox::Absent;
+    }
+    let lo = [0, 1].map(|k| points.iter().map(|p| p[k]).min().unwrap_or(0));
+    let hi = [0, 1].map(|k| points.iter().map(|p| p[k]).max().unwrap_or(0));
+    if (0..2).any(|k| hi[k].checked_sub(lo[k]).is_none() || lo[k].checked_add(hi[k]).is_none()) {
+        return OutlineBox::OutOfRange;
+    }
+    OutlineBox::Spans(lo, hi)
+}
+
+/// Whether `fields` carry an outline whose points, or the box they span, do not fit in whole µm (#6480). A god's edit
+/// placing a thing with one is refused by name (`edit.outline-out-of-range`, worldd `buildsafe::stand_as_kinds`).
+pub fn outline_out_of_range(fields: &BTreeMap<u64, Value>) -> bool {
+    matches!(outline_box(fields), OutlineBox::OutOfRange)
+}
+
 /// An entry's places laid on a thing's own outline (field 11, `[x, z]` mm, as an area placed at its parent's origin
 /// carries it): the entry's footprint (its bounds across x and z) fitted to the outline's box. Unlike
 /// `worldd::acts::on_drawn_shape`'s points, which are never turned, the entry's long side goes along the box's long
@@ -2878,29 +2930,13 @@ struct OnOutline {
 }
 
 impl OnOutline {
-    /// The outline of `fields`, for an entry of footprint `bounds`; `None` with no outline of three points or more, or
-    /// a box or footprint of no width.
+    /// The outline of `fields`, for an entry of footprint `bounds`; `None` with no outline of three points or more, a
+    /// box or footprint of no width, or an outline whose points or box do not fit in whole µm ([`outline_box`]).
     fn of(fields: &BTreeMap<u64, Value>, bounds: [i64; 2]) -> Option<OnOutline> {
-        let num = |v: &Value| match v {
-            Value::Uint(u) => i64::try_from(*u).ok(),
-            Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),
-            _ => None,
-        };
-        let Value::Array(rows) = fields.get(&F_OUTLINE)? else {
+        let OutlineBox::Spans(lo, hi) = outline_box(fields) else {
             return None;
         };
-        let points: Vec<[i64; 2]> = rows
-            .iter()
-            .map(|r| match r {
-                Value::Array(c) => Some([num(c.first()?)? * 1000, num(c.get(1)?)? * 1000]),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
-        if points.len() < 3 {
-            return None;
-        }
-        let lo = [0, 1].map(|k| points.iter().map(|p| p[k]).min().unwrap_or(0));
-        let hi = [0, 1].map(|k| points.iter().map(|p| p[k]).max().unwrap_or(0));
+        // `outline_box` checked that both fit.
         let size = [hi[0] - lo[0], hi[1] - lo[1]];
         if size.iter().chain(&bounds).any(|&v| v <= 0) {
             return None;
@@ -2925,7 +2961,11 @@ impl OnOutline {
         } else {
             (stretch(p.x, bx, sx)?, stretch(p.z, bz, sz)?)
         };
-        Some(Vec3::new(self.middle[0] + x, p.y, self.middle[1] + z))
+        Some(Vec3::new(
+            self.middle[0].checked_add(x)?,
+            p.y,
+            self.middle[1].checked_add(z)?,
+        ))
     }
 
     /// A slot of several places whose point is `at` (the entry's frame, µm) laid out again on the outline (#6480): its
@@ -2951,7 +2991,7 @@ impl OnOutline {
         let at = self.lay(at)?;
         let a = arrange::Arrange::of(f.slot, f.points, &|p| {
             let q = self.lay(p).unwrap_or(p);
-            [q.x - origin.x, q.z - origin.z]
+            [q.x.saturating_sub(origin.x), q.z.saturating_sub(origin.z)]
         })
         .ok()?;
         let all = arrange::places(
@@ -2959,7 +2999,7 @@ impl OnOutline {
             f.most,
             arrange::Space {
                 size,
-                at: Vec3::new(at.x - origin.x, 0, at.z - origin.z),
+                at: Vec3::new(at.x.checked_sub(origin.x)?, 0, at.z.checked_sub(origin.z)?),
                 yaw,
             },
         );
