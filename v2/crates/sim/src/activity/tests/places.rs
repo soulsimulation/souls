@@ -637,10 +637,7 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
         .moves
         .remove(&w.bodies[2]);
     let moved = take(&mut w, &mut at);
-    assert!(
-        moved.contains(&w.bodies[0]) && moved.contains(&w.bodies[2]),
-        "{moved:?}"
-    );
+    assert!(moved.contains(&w.bodies[0]) && moved.contains(&w.bodies[2]), "{moved:?}");
     println!("i6481: one far off kept where it stood; the rest walked together once a move ended");
 }
 
