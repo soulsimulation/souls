@@ -9,6 +9,7 @@ import { playSpeed, v2History } from './v2-engine/history.ts';
 import { LINK_NOTES, linkNote, linkPlace, onLinkNote, pointPose, sayLinkNote } from './place-link.ts';
 import { CABIN, entityOf, soulIdOf } from './v2-engine/bridge.ts';
 import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
+import { carry, carryPoint } from './v2-engine/drawn-frame.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { installCapture } from './v2-engine/capture.ts';
 import { momentTick, seekTick } from './v2-engine/moment-link.ts';
@@ -445,8 +446,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     let cameraLog:import('./camera/log.ts').CameraLog|null=null;
     if(new URLSearchParams(location.search).get('camera-log')==='1')void import('./camera/log.ts').then(m=>{if(abort.signal.aborted)return;const soul=(id:string|null)=>id?context.current.sim.conn.replica.souls.get(id)?.entityId??null:null;cameraLog=m.startCameraLog({camera,canvas:renderer.domElement,look:()=>controls.target,tick:()=>shown.current.tick,mode:()=>context.current.cameraMode,held:()=>context.current.cameraMode==='follow'&&followView.held,shot:()=>{const k=renderer.domElement.dataset.cameraShot??'',i=k.indexOf(':');return context.current.cameraMode==='follow'?{shot:'follow',reason:followView.rule.name}:{shot:i<0?k:k.slice(i+1),reason:i<0?'':k.slice(0,i)};},primary:()=>context.current.cameraMode==='broadcast'?broadcast.subject:soul(context.current.selected),bodies:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),position:id=>shown.current.entities[id]?.p??null,object:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,riding:(id,p)=>shown.current.entities[id]?.activity==='ride'||ridingCarrier(p,rideCarriers)?1:0,roots:()=>visualObstructionRoots()});abort.signal.addEventListener('abort',()=>cameraLog?.dispose());});
     // C08 #5348, C13 #5353: by default (not ?camera=old) Follow goes to the planner (camera/follow-page.ts, its own chunk) while the viewer's hand is off
-    let newFollow:import('./camera/follow-page.ts').NewFollow|null=null,newFollowOwns=false,followInputAt=-Infinity;
-    if(newCamera())void retryImport('Follow camera',()=>import('./camera/follow-page.ts')).then(m=>{if(!abort.signal.aborted)newFollow=new m.NewFollow();}).catch(()=>{});
+    let newFollow:import('./camera/follow-page.ts').NewFollow|null=null,plannerFilms:typeof import('./camera/follow-page.ts').plannerFilms|null=null,newFollowOwns=false,followInputAt=-Infinity;
+    if(newCamera())void retryImport('Follow camera',()=>import('./camera/follow-page.ts')).then(m=>{if(!abort.signal.aborted){newFollow=new m.NewFollow();plannerFilms=m.plannerFilms;}}).catch(()=>{});
     if(new URLSearchParams(location.search).has('camtrace'))void import('./camera-trace.ts').then(m=>{if(abort.signal.aborted)return;const t=m.startCameraTrace(renderer.domElement);camTrace=t.trace;abort.signal.addEventListener('abort',()=>t.stop());});
     let down: { x: number; y: number } | null = null;
     const newControls = (target?: THREE.Vector3) => createWorldOrbitControls(camera,renderer.domElement,target,{
@@ -577,7 +578,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const broadcast = new WorldBroadcast();if(earlyWanted)broadcast.openingShown();  // phone arrival: the card lifted over the opening view seconds ago; the live world opens on its Souls
     let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
     const soulEntity=(id:string)=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,mineStandIn=broadcastMineStandIn();
-    broadcast.hints=()=>({chunks:broadcastChunks,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
+    broadcast.hints=()=>({chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
     const followMotion=new WorldFollowMotion();
     let followTick:number|null=null,followEpoch:string|null=null;
     let previousCameraMode: WorldCameraMode = 'broadcast';
@@ -1043,6 +1044,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
           groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
+          // #6812: a body in a thing's slot is drawn in that thing's drawn frame (a boat's bob and roll; v2-engine/drawn-frame.ts)
+          {const ins=new Set<string>();for(const [id,e] of Object.entries(sampled.entities)){const th=e.state?.seatIn;if(typeof th!=='string')continue;ins.add(th);const m=entityLayer.drawnMoveOf(th);if(!m)continue;carryPoint(e.p as number[],m);const h=people.group.getObjectByName(id);if(h)carry(h,m);}entityLayer.carrying(ins);}
           games.update(sampled.entities,depictedTick);entityLayer.setJuggled(games.juggledSets);
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));
@@ -1205,10 +1208,10 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       }
       ring.visible = !!focus;
       if (!following) {followed = null;followView.reset();followMotion.reset();followTick=null;followEpoch=null;}
-      // C08: the planner has the camera in a live Follow of a Soul until the viewer's hand touches it. A drag or a zoom
+      // C08: the planner has the camera in a Follow of a Soul, live or past (#5365: in the past it films the Soul alone), until the viewer's hand touches it. A drag or a zoom
       // takes the camera at once and the old Follow carries the viewer's view, as today; the planner has it again when
       // Follow starts afresh (Follow pressed again, another Soul, a seek), which is where today's Follow couples again.
-      const newOwned=newFollowOwns,newWanted=!!newFollow&&following&&viewing==='follow'&&!!focus&&!!soulId&&!past.current&&!soulFlight&&!shotTrack&&!shotMode&&!eyes;newFollowOwns=false;
+      const newOwned=newFollowOwns,newWanted=!!newFollow&&!!plannerFilms&&plannerFilms({following,viewing,focus:!!focus,soul:!!soulId,flight:!!soulFlight,shot:!!shotTrack||shotMode,eyes:!!eyes});newFollowOwns=false;
       if (focus) {
         ring.position.set(focus.x, markHeight(waterDetail.regions, focus.x, thingId?.startsWith('kin:') ? 0 : focus.y, focus.z) + 0.03, focus.z);  // on the water around a swimmer
         if (following) {
@@ -1287,8 +1290,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(controls.enabled)controls.update();
       rts.afterControls();  // B2: the head offset over the pivot (controls.update aims at the pivot)
       let newFollowed=false;
-      if(newFollowOwns&&newFollow&&soulId){const id=s.conn.replica.souls.get(soulId)?.entityId??'';newFollowed=newFollow.frame({id,entities:at.entities,chunks,tick,dt,step:Math.min(.5,real),camera,target:controls.target,fov:logicalFov,aspect:camera.aspect,box:{width:host.clientWidth,height:host.clientHeight,insets:entityLayer.active?context.current.viewportInsets:undefined},roots:visualObstructionRoots()});
-        if(newFollowed){renderer.domElement.dataset.cameraShot='follow:'+id;const p=newFollow.pose;if(p)cameraLog?.mark({shot:p.shot,reason:p.reason,high:p.high,cut:p.cut});}}
+      if(newFollowOwns&&newFollow&&soulId){const id=s.conn.replica.souls.get(soulId)?.entityId??'';newFollowed=newFollow.frame({id,entities:at.entities,chunks,tick,dt,step:Math.min(.5,real),camera,target:controls.target,fov:logicalFov,aspect:camera.aspect,box:{width:host.clientWidth,height:host.clientHeight,insets:entityLayer.active?context.current.viewportInsets:undefined},roots:visualObstructionRoots(),past:!!past.current});
+        if(newFollowed){renderer.domElement.dataset.cameraShot='follow:'+id;const p=newFollow.pose;if(p)cameraLog?.mark({shot:p.shot,reason:p.reason,high:p.high,cut:p.cut,past:!!past.current});}}
       if(newFollowed){/* the planner set the camera */}
       else if(context.current.cameraMode==='follow'&&focus){renderer.domElement.dataset.cameraShot='follow:'+(soulId?s.conn.replica.souls.get(soulId)?.entityId??'':thingId??'');followView.riding=focusRiding;followView.view={sun:light.sun.position.clone().sub(light.sun.target.position).normalize(),daylight:light.daylight,fov:camera.fov};const metered=camTrace?performance.now():0;const offset=followView.resolve(controls.target,camera.position.clone().sub(controls.target),visualObstructionRoots(),step);camTrace?.cost(performance.now()-metered,followView.rays);camera.position.copy(controls.target).add(offset);camera.lookAt(controls.target);}
       if(camTrace){const tracing=context.current.cameraMode==='follow'&&!!focus;camTrace.frame({mode:context.current.cameraMode,target:controls.target.toArray(),eye:camera.position.toArray(),desired:tracing?followView.desired?.toArray()??null:null,rule:tracing?followView.rule:null,dt:Math.round(step*1e5)/1e5});}  // #1317
@@ -1314,7 +1317,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           logicalFov = shot.pose.fov;
           camera.lookAt(controls.target);
           renderer.domElement.dataset.cameraShot = shot.shot ?? '';
-          if('planned' in shot&&shot.planned)cameraLog?.mark(shot.planned);  // C21: the planner's shot, reason and cut
+          if('planned' in shot&&shot.planned)cameraLog?.mark({...shot.planned,past:!!past.current});  // C21: the planner's shot, reason and cut
         }
       }
       if(shotTrack&&shotPoseNow){const pose=shotPoseNow(shotTrack,past.current?.tick??null,now);if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot='track:'+shotTrack.move;}}  // #1963: a planned camera

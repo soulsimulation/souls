@@ -81,7 +81,8 @@ ordinary edit.
 ## BUILDSAFE
 
 An edit that would bury a Soul, cut it off from the open ground, or change what it stands on, sits or lies in, holds
-or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`. It is
+or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`.
+Setting a thing's words (its title, other names, description or uses) is not an edit of a thing in use (#6905). It is
 never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
 the edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused

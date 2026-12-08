@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {WorldDirector,candidates,landmarkPose,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
+import {fakeStage,loaded} from './broadcast-stage-fake.ts';
 
 const L:Landmark[]=[{id:'commons',label:'Commons',p:[35,20,35],target:[8,1,0]},{id:'market',label:'Market',p:[83,12,42],target:[70,1,29]}];
 const body=(id:string,x:number,z:number,activity='idle',y=0)=>({id,p:[x,y,z],activity});
@@ -264,16 +265,16 @@ test('inferred circles: activity loss expires identity and retired noise; curren
   }
 });
 
-test('inferred-circle continuity reaches the unchanged live Broadcast consumer without resetting Tracker',()=>{
-  const w=new WorldBroadcast(1),scene={bounds:[-100,-100,100,100],levels:[{id:0,y:0,label:'ground'}],surfaces:[],obstacles:[],links:[]};
-  const state=w as unknown as {choice:{key:string;members:string[]};cutAt:number;picker:WorldDirector;tracker:{move:unknown;last:unknown;key:string}};
-  let key='',move:unknown=null;
+test('inferred-circle continuity reaches the unchanged live Broadcast consumer',async()=>{
+  const w=new WorldBroadcast(fakeStage());await loaded();const scene={bounds:[-100,-100,100,100],levels:[{id:0,y:0,label:'ground'}],surfaces:[],obstacles:[],links:[]};
+  const state=w as unknown as {choice:{key:string;members:string[]};picker:WorldDirector};
+  let key='';
   for(let i=0;i<=495;i++){
     const t=i/60,bs=listeners(t<8?['a','b','c']:['b','c']);
     const frame=Object.fromEntries(bs.map(b=>[b.id,{...b,yaw:0,state:{}}])),records=Object.fromEntries(bs.map(b=>[b.id,{id:b.id,kind:'human'}]));
     w.sample(frame as never,records as never,scene as never,i,1/60,390/844,t,1/60,[]);
-    if(i===479){key=state.choice.key;move=state.tracker.move;assert.ok(move);assert.ok(state.tracker.last);}
-    if(i>=480){assert.equal(state.choice.key,key);assert.equal(state.cutAt,0);assert.equal(state.picker.since,0);assert.equal(state.tracker.move,move);assert.ok(state.tracker.last);assert.deepEqual(state.choice.members,['b','c']);}
+    if(i===479)key=state.choice.key;
+    if(i>=480){assert.equal(state.choice.key,key);assert.equal(state.picker.since,0);assert.deepEqual(state.choice.members,['b','c']);}
   }
   w.reset();assert.equal(talkState(state.picker).talkScenes.length,0,'existing seek/epoch reset also clears continuity');
 });

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { KEPT_LINES, look, report, serve, services } from './look.mjs';
-import { TEST_LINE, facts, factsMarkdown, publicNames, reportSince, room, run, sinceMarkdown, sink } from './watch.mjs';
+import { TEST_LINE, facts, factsMarkdown, publicNames, reportSince, room, run, sinceMarkdown, sink, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
@@ -26,6 +26,7 @@ function machine() {
     writeFileSync(join(root, 'worlds', w, 'health.json'), JSON.stringify({
       at_unix_ms: Date.now() - (s.ageMs ?? 0), written: s.written, budget_us: 50_000, ticks: { count: s.ticks },
       queues: { arrivals: { items: s.oldestUs ? 1 : 0, oldest_us: s.oldestUs ?? 0 } },
+      ...(s.memory ? { memory: s.memory } : {}),
     }));
   };
   return {
@@ -43,6 +44,16 @@ function machine() {
     worldKills(w, n) {
       mkdirSync(join(root, 'cgroup', `worldd@${w}.service`), { recursive: true });
       writeFileSync(join(root, 'cgroup', `worldd@${w}.service`, 'memory.events'), `oom 0\noom_kill ${n}\n`);
+    },
+    /** A unit's own folder under the slice, as the kernel writes it (#6526): `peak` null leaves `memory.peak` out (an older kernel). */
+    unitFiles(unit, { anon, current, peak = null, tasks, usec }) {
+      const dir = join(root, 'cgroup', `${unit}.service`);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'memory.stat'), `anon ${anon}\nfile 4096\n`);
+      writeFileSync(join(dir, 'memory.current'), `${current}\n`);
+      if (peak != null) writeFileSync(join(dir, 'memory.peak'), `${peak}\n`);
+      writeFileSync(join(dir, 'pids.current'), `${tasks}\n`);
+      writeFileSync(join(dir, 'cpu.stat'), `usage_usec ${usec}\nuser_usec ${usec - 1}\nsystem_usec 1\n`);
     },
     /** A line of the supervisor's restart record, as O1 writes it. */
     log(w, line) { writeFileSync(join(root, 'health', `${w}.log`), `${line}\n`, { flag: 'a' }); },
@@ -703,4 +714,52 @@ test('#6378 a look with services null tells no service; facts print the services
   assert.ok(!sent.join('\n').includes('service'), 'services null: nothing told');
   assert.match(factsMarkdown('m1', facts({ ...body, services: null }, publicNames(body, null))), /services: not read \(no systemctl\)/);
   none.close();
+});
+
+// #6526: what each world and its gateway hold, per world, in the look and in the facts.
+test('#6526 a running world\'s row carries its unit, its gateway, held and in-use bytes; a stopped world\'s are null, never 0', async () => {
+  const m = machine(), t = Date.now(), MiB = 2 ** 20;
+  m.set(W(1), { state: 'running', memory: { in_use_bytes: 300 * MiB, held_bytes: 410 * MiB } });
+  m.set(W(2), { state: 'stopped', frozen: true, ageMs: 600_000, memory: { in_use_bytes: 9, held_bytes: 9 } });   // a stale file
+  m.set(W(3), { state: 'running' });
+  m.worldKills(W(2), 0);   // the kill counter's folder alone: no numbers
+  write(m, W(1), t - 90 * MIN, ['start', 'ready', 'stop', 'start', 'ready']);
+  m.unitFiles(`worldd@${W(1)}`, { anon: 400 * MiB, current: 450 * MiB, peak: 700 * MiB, tasks: 31, usec: 12_000_000 });
+  m.unitFiles(`souls-gateway@${W(1)}`, { anon: 14 * MiB, current: 20 * MiB, peak: 22 * MiB, tasks: 9, usec: 800_000 });
+  m.unitFiles(`worldd@${W(3)}`, { anon: 60 * MiB, current: 80 * MiB, tasks: 30, usec: 1_000_000 });   // no memory.peak here
+  m.slice({ anon: 2 * GiB, max: 24 * GiB }); m.pids(80, 4096);
+  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` }, plain: { stream: `/s/w/${W(3)}/views/x/` } } }));
+  const body = await look(m.root, { ...fresh(m), now: () => t });
+  const row = (w) => body.worlds.find((r) => r.world === w);
+  assert.deepEqual(row(W(1)).unit, { anon_bytes: 400 * MiB, current_bytes: 450 * MiB, peak_bytes: 700 * MiB, tasks: 31, cpu_usec: 12_000_000 });
+  assert.deepEqual(row(W(1)).gateway, { anon_bytes: 14 * MiB, current_bytes: 20 * MiB, peak_bytes: 22 * MiB, tasks: 9, cpu_usec: 800_000 });
+  assert.deepEqual([row(W(1)).held_bytes, row(W(1)).in_use_bytes, row(W(1)).last_start_ms], [410 * MiB, 300 * MiB, t - 90 * MIN + 3000]);
+  assert.deepEqual([row(W(2)).unit, row(W(2)).gateway, row(W(2)).held_bytes, row(W(2)).in_use_bytes], [null, null, null, null], 'stopped: no folder, no live health');
+  assert.equal(row(W(3)).unit.peak_bytes, null, 'no memory.peak: that field is null');
+  assert.deepEqual([row(W(3)).gateway, row(W(3)).held_bytes], [null, null], 'no gateway folder, no memory in the health file');
+
+  const list = new Map([['eden', { template: 'eden-village', souls: 4 }]]);
+  const f = facts(body, publicNames(body, list), { list });
+  assert.deepEqual(f.worlds.map((w) => [w.world, w.template, w.souls]), [['eden', 'eden-village', 4], ['unlisted-1', null, null], ['unlisted-2', null, null]]);
+  const text = factsMarkdown('m1', f);
+  assert.match(text, /\| eden \| eden-village \| 4 \| running \| \d{4}-\d\d-\d\d \d\d:\d\d \| 400 MB \| 700 MB \| 31 \| 12\.0 s \| 14 MB \| 9 \| 410 MB \| 300 MB \|/);
+  assert.match(text, /\| unlisted-1 \| - \| - \| stopped \| - \| - \| - \| - \| - \| - \| - \| - \| - \|/);
+  assert.match(text, /\| 60 MB \| 80 MB now \(no peak\) \| 30 \|/);
+  assert.match(text, /all worlds: 460 MB anon in 61 tasks; their gateways: 14 MB in 9 tasks; the slice: 2\.0 GB in 80 tasks/);
+  assert.match(text, /room for \d+ more worlds/);
+  for (const n of [1, 2, 3]) assert.ok(!text.includes(W(n)), 'no world id in the public text');
+
+  const old = structuredClone(body);   // a look from before #6526: the table prints `-`
+  for (const w of old.worlds) for (const k of ['unit', 'gateway', 'held_bytes', 'in_use_bytes', 'last_start_ms']) delete w[k];
+  const before = facts(old, publicNames(old, list), { list });
+  assert.deepEqual(before.worlds.map((w) => [w.unit, w.gateway, w.held_bytes]), [[null, null, null], [null, null, null], [null, null, null]]);
+  assert.match(factsMarkdown('m1', before), /\| eden \| eden-village \| 4 \| running \| - \| - \| - \| - \| - \| - \| - \| - \| - \|/);
+  assert.match(factsMarkdown('m1', before), /all worlds: - anon in - tasks/);
+});
+
+test('#6526 the public world list gives each listed world its template and Souls; an unlisted row is left out', async () => {
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ worlds: [{ slug: 'eden', template: 'eden-village', souls: 3 }, { slug: 'quiet', template: 'plain', souls: 1, unlisted: true }, { slug: 'bare' }] }) });
+  const list = await worldList('https://list.invalid/__sim/worlds.json', { fetchImpl });
+  assert.deepEqual([...list.entries()], [['eden', { template: 'eden-village', souls: 3 }], ['bare', { template: null, souls: null }]]);
+  assert.equal(await worldList('https://list.invalid/x', { fetchImpl: async () => ({ ok: false }) }), null);
 });

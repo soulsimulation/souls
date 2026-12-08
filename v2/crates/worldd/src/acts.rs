@@ -61,7 +61,7 @@
 //! Not here: a form's reservation (F3's link needs both ends in the tree, so a form reserves nothing until bodies are
 //! nodes); resuming a run mid-way after a restart.
 
-use replica::host::WalkPlan;
+use replica::host::{MakePlan, WalkPlan};
 use sim::ground::Versions;
 use sim::planner::{FormAnswer, FormKey, FormKind, FormQuery, FormQuestion, FormResult};
 use std::cell::RefCell;
@@ -264,6 +264,10 @@ fn timer_refused(t: &Timer, node: Id, form: &str, e: &Refusal) -> Effect {
     }
 }
 
+fn name(t: &'static str) -> Name {
+    Name::new(t).unwrap_or_else(|| unreachable!("a literal name"))
+}
+
 fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     Refusal {
         name,
@@ -384,6 +388,91 @@ fn same_asker(query: &FormQuery, asked: &Moved, now: &Moved) -> bool {
     }
 }
 
+/// The run's cursor its things made where its body stands are asked for (#6520): the body, its intent, its stage and
+/// its step (the one past its last: its steps are done).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MakeKey {
+    pub body: Id,
+    pub intent: Id,
+    pub stage: usize,
+    pub step: usize,
+}
+
+/// One cursor's ask for its places: the pose its body stood in when it was planned, the kinds in order, whether it is
+/// the second ask (the body was moved off the first), and whether it is on its way to the checker.
+struct MakeAsked {
+    pose: replica::pose::Pose,
+    kinds: Vec<Name>,
+    again: bool,
+    sent: bool,
+}
+
+/// Forms' things made where the body stands (#6520), between a runner's ask and the tick its answer is judged at:
+/// asked (each sent once to the edit checker's thread by the clock, `crate::answers`), back from the checker, and
+/// judged, kept for the runner's next ask.
+#[derive(Default)]
+struct Makes {
+    asked: BTreeMap<MakeKey, MakeAsked>,
+    back: Vec<(MakeKey, R<crate::setdown::CheckedMakes>)>,
+    ready: BTreeMap<MakeKey, MakePlan>,
+}
+
+/// What a plan back from the edit checker comes to at the tick (#6520): ask again from this pose, or the runner's
+/// answer.
+#[derive(Debug, PartialEq)]
+pub enum Judged {
+    Again(replica::pose::Pose),
+    Plan(MakePlan),
+}
+
+/// Judges a plan made with the body at `asked` (the second ask's when `again`) as the bodies stand now: the body
+/// `now` (`None`: gone, `intent.no-body`), and `moving`, the bodies the controller holds (`None` in a world without
+/// them). Moved off its pose by more than a walk's [`skills::route::AT_GOAL`], or onto another node, the body is asked
+/// for once more, and a second miss is `setdown.no-room`. Else the checker's refusal, or G2's kept guard judging the
+/// bodies now (lookups only), is the answer by name; safe, the places in the order asked.
+pub fn judge_made(
+    asked: replica::pose::Pose,
+    again: bool,
+    now: Option<replica::pose::Pose>,
+    checked: R<crate::setdown::CheckedMakes>,
+    moving: Option<&[sim::edit::safety::Who]>,
+) -> Judged {
+    let Some(now) = now else {
+        return Judged::Plan(MakePlan::Refused(name("intent.no-body")));
+    };
+    let (a, b) = (asked.position, now.position);
+    let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+    let tol = i128::from(skills::route::AT_GOAL);
+    if now.frame != asked.frame || dx * dx + dz * dz > tol * tol {
+        return match again {
+            false => Judged::Again(now),
+            true => Judged::Plan(MakePlan::Refused(name("setdown.no-room"))),
+        };
+    }
+    let placed = checked.and_then(|c| {
+        let judged = match moving {
+            Some(m) => crate::buildsafe::judged(c.souls, m),
+            None => c.souls,
+        };
+        crate::setdown::verdict(&c.guard.judge(&judged))?;
+        Ok(c.made)
+    });
+    Judged::Plan(match placed {
+        Ok(made) => MakePlan::Places(
+            made.into_iter()
+                .map(|m| replica::host::Made {
+                    node: m.node,
+                    kind: m.kind,
+                    parent: m.parent,
+                    pose: m.pose,
+                    fields: m.fields,
+                })
+                .collect(),
+        ),
+        Err(r) => MakePlan::Refused(Name::new(r.name).unwrap_or_else(|| name("setdown.no-room"))),
+    })
+}
+
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
     bodies: Arc<BTreeMap<Id, Moved>>,
@@ -414,6 +503,8 @@ struct Sight<'a> {
     walk_moves: BTreeMap<Id, i64>,
     planning: &'a RefCell<Planning>,
     map: Arc<Versions>,
+    /// The forms' things made where the body stands, asked and answered (#6520).
+    makes: &'a RefCell<Makes>,
 }
 
 impl Sight<'_> {
@@ -1079,6 +1170,44 @@ impl Geometry for Sight<'_> {
         }
     }
 
+    /// #6520: the first ask of a cursor is kept with the body's pose now, for the clock to send to the edit checker's
+    /// thread ([`Acts::make_asks`]); the answer, judged at a later tick ([`Acts::tick`]), is handed to the next ask.
+    fn plan_makes(&self, body: Id, step: usize, kinds: &[Name]) -> MakePlan {
+        if self.split.is_none() {
+            return MakePlan::Refused(name("setdown.no-ground"));
+        }
+        let Some(&(intent, stage, _)) = self.context.get(&body) else {
+            return MakePlan::Pending;
+        };
+        let key = MakeKey {
+            body,
+            intent,
+            stage,
+            step,
+        };
+        let mut makes = self.makes.borrow_mut();
+        if let Some(plan) = makes.ready.remove(&key) {
+            makes.asked.remove(&key);
+            return plan;
+        }
+        if makes.asked.contains_key(&key) {
+            return MakePlan::Pending;
+        }
+        let Some(me) = self.bodies.get(&body) else {
+            return MakePlan::Refused(name("intent.no-body"));
+        };
+        makes.asked.insert(
+            key,
+            MakeAsked {
+                pose: me.pose,
+                kinds: kinds.to_vec(),
+                again: false,
+                sent: false,
+            },
+        );
+        MakePlan::Pending
+    }
+
     fn plan_walk(&self, body: Id, step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
         if self.split.is_none() {
             return WalkPlan::Unplanned;
@@ -1725,6 +1854,8 @@ pub struct Acts {
     /// a walk sent after the run leaves it (intents rule 10); the walk it started beside goes on with it.
     beside: BTreeMap<Id, Driver>,
     planning: RefCell<Planning>,
+    /// The forms' things made where the body stands, asked and answered (#6520).
+    makes: RefCell<Makes>,
     /// #5883 review: the place of a standing slot of several places each walker to it is given ([`aim_places`]), by
     /// the walker and its run's step: the seat (thing, slot) and the place, kept for the whole walk.
     aims: BTreeMap<(Id, usize), (Id, u64, u32)>,
@@ -1974,7 +2105,7 @@ fn seat_args(entry: &Json, form: &str, on: Id, slot: u64) -> skills::form_runner
 /// The entries' amounts as F4 reads them (`Forms::kinds`): each entry without its forms and roles, a timed field left
 /// out. An activity's roles are not part of its kind (`Structure::from_entries` leaves them out too): kept, the kind
 /// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`.
-fn loaded(kinds: &Json) -> replica::kinds::Kinds {
+pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
     let mut loaded = replica::kinds::Kinds::default();
     for (_, entry) in kinds.obj().unwrap_or(&[]) {
         let mut e = entry.clone();
@@ -2582,6 +2713,7 @@ impl Acts {
             beside: BTreeMap::new(),
             blocked: BTreeMap::new(),
             planning: RefCell::new(Planning::default()),
+            makes: RefCell::new(Makes::default()),
             aims: BTreeMap::new(),
             hatches: BTreeMap::new(),
             zone: header,
@@ -2959,6 +3091,7 @@ impl Acts {
                 .collect(),
             planning: &self.planning,
             map,
+            makes: &self.makes,
         };
         let mut w = World {
             tree,
@@ -3472,6 +3605,7 @@ impl Acts {
     /// every timer of theirs due by `now`.
     pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
         self.fired.clear();
+        self.judge_makes(bodies.as_deref());
         if !self.timed {
             self.timed = true;
             self.timers_from_state(tree);
@@ -3607,6 +3741,60 @@ impl Acts {
             };
             if self.due.set(timer).is_ok() {
                 self.timers.insert(*id, (t.node, t.name.clone()));
+            }
+        }
+    }
+
+    /// The forms' things made where the body stands asked since the clock last sent them (#6520): each cursor's, once
+    /// (twice when its body was moved off the first plan), with the pose it is planned from and its kinds in order.
+    pub fn make_asks(&mut self) -> Vec<(MakeKey, replica::pose::Pose, Vec<Name>)> {
+        let mut makes = self.makes.borrow_mut();
+        makes
+            .asked
+            .iter_mut()
+            .filter(|(_, a)| !a.sent)
+            .map(|(k, a)| {
+                a.sent = true;
+                (*k, a.pose, a.kinds.clone())
+            })
+            .collect()
+    }
+
+    /// A cursor's places back from the edit checker's thread, or its refusal (#6520): judged at the next tick.
+    pub fn made(&mut self, key: MakeKey, checked: R<crate::setdown::CheckedMakes>) {
+        self.makes.borrow_mut().back.push((key, checked));
+    }
+
+    /// At the tick's start (#6520), each plan back from the checker is judged for the run that asked, as the bodies
+    /// stand now. A run no longer at that cursor (ended, a restart) has its ask and its plan dropped. A body moved off
+    /// the pose it was planned from (more than a walk's [`skills::route::AT_GOAL`], or onto another node) is asked for
+    /// once more; a second miss is `setdown.no-room`. Else G2's kept guard judges the bodies (lookups only): unsafe, or
+    /// the checker's refusal, is the run's ending by name, and nothing is written; safe, its places are kept for its
+    /// next ask.
+    fn judge_makes(&mut self, bodies: Option<&Bodies>) {
+        let context = self.forms.planning_context();
+        let mut makes = self.makes.borrow_mut();
+        let current = |k: &MakeKey| context.get(&k.body) == Some(&(k.intent, k.stage, k.step));
+        makes.asked.retain(|k, _| current(k));
+        makes.ready.retain(|k, _| current(k));
+        // The bodies as they stand now, read only when a plan came back.
+        let moving = (!makes.back.is_empty())
+            .then(|| bodies.map(crate::buildsafe::moving))
+            .flatten();
+        for (key, checked) in std::mem::take(&mut makes.back) {
+            let now = bodies.and_then(|b| b.runner.controller.body(key.body).map(|m| m.pose));
+            let Some(asked) = makes.asked.get_mut(&key).filter(|a| a.sent) else {
+                continue;
+            };
+            match judge_made(asked.pose, asked.again, now, checked, moving.as_deref()) {
+                Judged::Again(pose) => {
+                    asked.again = true;
+                    asked.sent = false;
+                    asked.pose = pose;
+                }
+                Judged::Plan(plan) => {
+                    makes.ready.insert(key, plan);
+                }
             }
         }
     }
