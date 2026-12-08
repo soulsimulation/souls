@@ -153,23 +153,26 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
         panic!("one body stepped aside")
     };
     assert_eq!((s, from), (still(), gap()), "the still body steps aside");
-    // The second body stands a metre on past where that step ends, still: the step aside is planned round it. As the
-    // step begins, it walks back toward the gap through where the step ends.
+    // The second body stands a metre on past where that step ends and walks back toward the gap, through where the
+    // step ends: the step aside is planned as it sets off, round where it stands then.
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let d = gap_of(from, to).max(1);
     let third = Vec3::new(to.x + dx * 1_000_000 / d, 0, to.z + dz * 1_000_000 / d);
+    let through = Vec3::new(to.x - dx * 3_000_000 / d, 0, to.z - dz * 3_000_000 / d);
     let (mut b, mut ended, mut entries) = stalled(third);
+    send(&mut b, w2(), id(6189), through);
+    while place(&b, w2()) == third {
+        tick(&mut b, &mut ended, &mut entries);
+        assert!(b.runner.now < 4_000_000, "the second body walks");
+    }
     let [(s, from, to)] = b.make_way(w1())[..] else {
-        panic!("one body stepped aside, the second body standing by")
+        panic!("one body stepped aside, the second body setting off")
     };
     assert_eq!((s, from), (still(), gap()), "the still body steps aside");
-    let (dx, dz) = (to.x - third.x, to.z - third.z);
-    let d = gap_of(third, to).max(1);
-    let through = Vec3::new(to.x + dx * 3_000_000 / d, 0, to.z + dz * 3_000_000 / d);
-    send(&mut b, w2(), id(6189), through);
     println!(
-        "A1 #6188: the still body steps aside from {from:?} to {to:?}; the second body walks from {third:?} through \
-         it to {through:?}"
+        "A1 #6188: the still body steps aside from {from:?} to {to:?}; the second body walks from {third:?}, at {:?} \
+         now, through it to {through:?}",
+        place(&b, w2())
     );
     let ids: Vec<Id> = [w1(), w2(), still()]
         .into_iter()
