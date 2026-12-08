@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul stepping off a bridge or a porch onto a raised path follows the step's published line to where it lands, on the path's top, instead of a line that ends on the ground under it.
+A Soul stepping off a bridge onto a raised path keeps to the step's line and lands on the path's top, and walks onto a low path at its walking speed.

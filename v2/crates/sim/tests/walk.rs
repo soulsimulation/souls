@@ -762,8 +762,6 @@ fn walk_on_ground(t: &mut Town, c: &mut Runner, who: Id) -> i64 {
         if c.runs.is_empty() {
             break;
         }
-        let before_carry = c.controller.carrying(who).map(show);
-        let before_track = c.controller.track_line(who).map(|l| l.to_vec());
         c.tick(t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         let b = *c.controller.body(who).unwrap();
@@ -793,13 +791,8 @@ fn walk_on_ground(t: &mut Town, c: &mut Runner, who: Id) -> i64 {
                 .unwrap();
             assert!(
                 off <= 2_000,
-                "on link {}: {off} um off its line: at {now:?}, was {was:?}, line {line:?}; DBG track {:?} lands {:?} ends {:?} pos {:?} node {}",
-                show(link),
-                c.controller.track_line(who),
-                c.controller.lands_at(who),
-                bl.link(link).unwrap().ends,
-                b.pose.position,
-                show(node_of(&b))
+                "on link {}: {off} um off its line: at {now:?}, was {was:?}, line {line:?}",
+                show(link)
             );
         } else {
             let node = node_of(&b);
@@ -807,16 +800,6 @@ fn walk_on_ground(t: &mut Town, c: &mut Runner, who: Id) -> i64 {
                 t.map.spot_near(node, b.pose.position, 2).is_some(),
                 "off {}'s patch at {:?}",
                 show(node),
-                b.pose.position
-            );
-        }
-        if dist(now, was) > 70_100 {
-            println!(
-                "PROBE big step {} from {was:?} to {now:?} before {before_carry:?} {before_track:?} carrying {:?} track {:?} node {} pos {:?}",
-                dist(now, was),
-                c.controller.carrying(who).map(show),
-                c.controller.track_line(who),
-                show(node_of(&b)),
                 b.pose.position
             );
         }
