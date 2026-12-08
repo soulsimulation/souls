@@ -223,8 +223,10 @@ answered 34,000 requests and 333 MB a second at 5,000 viewers, and 215 reads tim
 `https://stream.soul.game` is a proxied record in the `soul.game` zone whose only paths are the stream's. Its cache
 rule keeps each file at the edge for as long as the origin's header says, so a location sends the host about one
 pointer read and two parts a second however many viewers it serves (with Tiered Cache, about that many in all). The
-page reads there only when the world's cutover binding names it (`v2StreamOrigin`, read again within a second, no
-restart); a visitor can add `?streamcdn=0` to read from `soul.game` itself. The history (`v2History`) stays on
+page reads there when the binding file says so (read again within a second, no restart): the site-wide
+`streamOriginDefault` reaches every routed world, bound or created (#6530), and a world's own `v2StreamOrigin` wins over
+it (`false`: its own origin; a created world's is kept in the file's `routeOnlyWorlds`). A visitor can add
+`?streamcdn=0` to read from `soul.game` itself. The history (`v2History`) stays on
 `soul.game`.
 
 | Part | Where |
@@ -269,10 +271,12 @@ first; until then the binding field is ignored.
    `access-control-allow-origin: *`, the second with `cf-cache-status: HIT` (the first `MISS`, `HIT` or `EXPIRED`) even
    though it asked `no-cache`, as a browser's stream reader does. The last is `HTTP/2 404`, `cache-control: no-store`,
    never `HIT`. `DYNAMIC` means the rule is missing; a `403` means a challenge is in the way.
-5. Release owner: turn it on for a world, on the production host:
-   `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs eden on`. Open
-   `https://soul.game/w/eden/` in a browser: in DevTools, Network, filtered on `stream.soul.game`, the pointer and the
-   parts answer `200` with `cf-cache-status: HIT` once warm, and the world moves.
+5. Release owner: turn it on for every world, on the production host:
+   `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default on` (one world alone:
+   `… stream-cdn-switch.mjs <slug> on`; one world back to the host: `… <slug> off`, bound or created). Open
+   `https://soul.game/w/eden/` and one created world in a browser: in DevTools, Network, filtered on
+   `stream.soul.game`, the pointer and the parts answer `200` with `cf-cache-status: HIT` once warm, and the world
+   moves. `node tools/release/cdn-state.mjs https://soul.game` then prints `stream: cdn` for every listed world.
 
 **Measured through the real CDN (#4985, 27 Nov 2026).** Remote readers (the page's stream worker without the
 drawing, asking `br, gzip` as a browser does) on Modal machines of 250 readers each, which Cloudflare's anycast spread
@@ -289,7 +293,8 @@ The rerun: `REMOTE_PKG=<the world's replica package> modal run tools/bench/capac
 --base https://stream.soul.game --stream <v2Stream> --viewers 5000 --arm uneven --per-share 250 --slow 100 --out
 <file>`, then `node tools/bench/capacity/viewers/v2-remote-report.mjs <file>`. The per-arm table is on #4985.
 
-**Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs eden off` (pages loaded
+**Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default off`, and
+`… eden off` for a world named on by itself (pages loaded
 after it read `soul.game/s/` again; an open page reads the CDN until it reloads). If the CDN itself is wrong, also set
 the record to DNS only. The site file can stay.
 

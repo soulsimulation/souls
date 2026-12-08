@@ -339,6 +339,8 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
   const { v2Switch } = await import('./v2-switch.mjs');
   v2Switch({ binding: file, slug: 'eden', stream: '/s/eden/', routes, client, staticDir: join(dir, 'static-eden'), bodies });
+  // #6530: the site-wide stream CDN, as stream-cdn-switch.mjs --default on writes it
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), streamOriginDefault: 'https://stream.soul.game' }));
   // four more routes, none bound and none in the registry: two routed to the new engine, one only previewed, one archived
   const table = JSON.parse(readFileSync(routes, 'utf8'));
   const route = (stream, more = {}) => ({ gateway: 'http://127.0.0.1:1', stream, history: stream.replace('/s/', '/s/h-'), ...more });
@@ -372,6 +374,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.ok(sent && Math.abs(Date.parse(`${sent}Z`) - Date.parse(`${newEngineClock()}Z`)) < 60_000, `the page's world clock: ${sent}`);
   assert.deepEqual([c.worldKey, c.worldPath, c.worldId, c.worldName, c.worldEngine, c.authProvider, c.devAuth], ['fresh', '/w/fresh', 'v2:fresh', 'Fresh Fields', true, 'dev', true]);
   assert.deepEqual([c.v2Stream, c.v2History, c.v2Bodies, c.v2Gateway, c.v2Directory], ['/s/fresh/', '/s/h-fresh/', '/w/fresh/v2/bodies/', '/w/fresh/v2/ws', '/']);
+  assert.equal(c.v2StreamOrigin, 'https://stream.soul.game', '#6530 A2: a world placed in the routes table reads its stream through the CDN from its first page, no hand step');
   const { soulClient, world, ...routed } = await (await get('/w/fresh/v1/config', { accept: 'application/json' })).json();
   assert.equal(soulClient?.version, '3.0.0'); assert.deepEqual(routed, c, 'its /v1/config is the page\'s config, beside its client');
   // #6398 A1: the world's window over the client's own soul-client.json (which names none), and the world itself
@@ -635,6 +638,33 @@ test('#4159: a binding naming the stream CDN gives the routed page v2StreamOrigi
     assert.equal(named.v2Fields(w).v2StreamOrigin, 'https://stream.soul.game');
     assert.match(withV2Stream('<script>window.__simConfig={"worldKey":"eden"}</script>', named.v2Stream(w), named.v2Fields(w)), /"v2StreamOrigin":"https:\/\/stream\.soul\.game"/, 'written into the page');
     assert.equal(named.v2Fields({ slug: 'other' }), null, 'another world is never given it');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#6530: with the site-wide default, every routed world reads its stream from the CDN, bound or not; false turns one off', () => {
+  const dir = mkdtempSync(new URL('stream-cdn-default-', scratch).pathname);
+  try {
+    const routesFile = join(dir, 'worlds.json'), CDN = 'https://stream.soul.game';
+    writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: '/s/eden/', canonical: true }, mars: { stream: '/s/mars/', canonical: true },
+      fresh: { stream: '/s/fresh/', canonical: true }, quiet: { stream: '/s/quiet/', canonical: true } } }));
+    const eden = { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir: join(dir, 'client') }, mars = { ...eden, oldWorldId: 'mars-1', canonicalSlug: 'mars' };
+    const list = { schema: 'souls/cutover-binding/2', worlds: [eden, mars] };
+    const origin = (fence, w) => fence.v2Fields(w)?.v2StreamOrigin ?? null;
+    const W = { eden: { slug: 'eden' }, mars: { slug: 'mars' }, fresh: { worldId: 'v2:fresh' }, quiet: { worldId: 'v2:quiet' } };
+    // today: only a world named in its own binding; a created world never
+    const none = cutoverFence({ binding: list });
+    assert.deepEqual(Object.values(W).map((w) => origin(none, w)), [null, null, null, null]);
+    assert.equal(none.v2Fields(W.fresh).v2World, 'fresh', 'a created world is routed: only the stream origin is missing');
+    const on = cutoverFence({ binding: { ...list, streamOriginDefault: CDN } });
+    assert.deepEqual(Object.values(W).map((w) => origin(on, w)), [CDN, CDN, CDN, CDN], 'A1: the default reaches bound and created worlds');
+    assert.match(withV2Stream('<script>window.__simConfig={"worldKey":"fresh"}</script>', on.v2Stream(W.fresh), on.v2Fields(W.fresh)), /"v2StreamOrigin":"https:\/\/stream\.soul\.game"/, 'written into the created world\'s page');
+    const off = cutoverFence({ binding: { ...list, worlds: [eden, { ...mars, v2StreamOrigin: false }], streamOriginDefault: CDN, routeOnlyWorlds: { quiet: { v2StreamOrigin: false } } } });
+    assert.deepEqual(Object.values(W).map((w) => origin(off, w)), [CDN, null, CDN, null], 'false, by binding or by name, keeps that world on its own origin');
+    // the one world's binding, as installed, carries the site setting on itself
+    assert.deepEqual([origin(cutoverFence({ binding: { ...eden, streamOriginDefault: CDN } }), W.fresh), origin(cutoverFence({ binding: { ...eden, v2StreamOrigin: false, streamOriginDefault: CDN } }), W.eden)], [CDN, null]);
+    for (const bad of [{ streamOriginDefault: 'http://stream.soul.game' }, { streamOriginDefault: false }, { routeOnlyWorlds: [] }, { routeOnlyWorlds: { fresh: { v2StreamOrigin: 'stream.soul.game' } } },
+      { routeOnlyWorlds: { fresh: { firstLoadOrigin: 'https://cdn.soul.game' } } }, { routeOnlyWorlds: { 'Not A Slug': {} } }, { worlds: [{ ...eden, v2StreamOrigin: true }] }])
+      assert.throws(() => cutoverFence({ binding: { ...list, ...bad } }), /cutover.binding-invalid/, JSON.stringify(bad));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
