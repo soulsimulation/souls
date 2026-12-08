@@ -211,6 +211,14 @@ chunk missing; a world page and the homepage; desktop and the two-phase phone lo
 watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
 script failing still opens with no message. The CI `smoke` job runs it after the local smoke.
 
+The check scripts in `apps/web/test` that are not `node --test` files (`*.cpu.mjs`, `*.browser.mjs`, `*.fake0.mjs`)
+are listed in `tools/test-harness/web-checks.json` (#6363): `cpu` is run by the web leg (`tools/test-harness/web-suite.sh`,
+after the unit tests, one at a time with the web loader; a non-zero exit or a line starting `skip:` fails it), `browser`
+by the `smoke` job, and `unrun` names, for each script no job runs yet, the issue that will run or delete it. A new
+script goes in one of the three in the same pull request: `tools/test-harness/web-checks.test.mjs` fails on a script
+in that folder that is in none of them. Run one by hand with `node --import=./tools/test-harness/web-loader.mjs
+apps/web/test/<file>`.
+
 ### Browser channel
 
 Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';imp
 import*as THREE from 'three';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';import {clone} from 'three/addons/utils/SkeletonUtils.js';
 const M=new URL('../../../mars/viewer/',import.meta.url).pathname;
 // mars/viewer TypeScript uses parameter properties (not strip-only): transform those files with the repo's esbuild.
-{const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(import.meta.url)(new URL('../../../node_modules/.pnpm/esbuild@0.28.1/node_modules/esbuild/lib/main.js',import.meta.url).pathname);
+{const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const {collectTemplateAppearance,transferActorAppearance,HumanActorAppearance}=await import(M+'app/engine-view/human-appearance.ts');
 const {SOCIAL_PUBLIC_ASSIGNMENTS,SOCIAL_HUMAN_PRESETS}=await import(M+'app/engine-view/content/details/human-presets/presets.mjs');
