@@ -343,6 +343,10 @@ pub struct Activities {
     /// Members still taking their places, by activity (0.135 G3); each activity's frame once set, with the node its
     /// members stand on (None: they stand where they are); and each member's stand, its index in its role.
     placing: BTreeMap<Id, BTreeSet<Id>>,
+    /// Members marked to take their places again while still taking an earlier one (#6481: a shape changed under a
+    /// walk on its way), by (activity, body): the walk on its way ends at its old place, so its end does not place
+    /// them; they are given the new one.
+    again: BTreeSet<(Id, Id)>,
     frames: BTreeMap<Id, Option<(Id, places::Frame)>>,
     stands: BTreeMap<Id, BTreeMap<Id, usize>>,
     /// The member leading each hold that walks hand in hand (0.135 R1), by activity.
@@ -377,6 +381,7 @@ impl Activities {
             stalled: BTreeSet::new(),
             ending: BTreeSet::new(),
             placing: BTreeMap::new(),
+            again: BTreeSet::new(),
             frames: BTreeMap::new(),
             stands: BTreeMap::new(),
             leaders: BTreeMap::new(),
@@ -1490,6 +1495,7 @@ impl Activities {
         self.talking.retain(|_, a| *a != activity);
         self.stalled.retain(|(a, _)| *a != activity);
         self.placing.remove(&activity);
+        self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
         self.stands.remove(&activity);
         self.leaders.remove(&activity);
@@ -1880,7 +1886,11 @@ impl Activities {
             .map(|m| m.body)
             .collect();
         if !bodies.is_empty() {
-            self.placing.entry(activity).or_default().extend(bodies);
+            let placing = self.placing.entry(activity).or_default();
+            // #6481: one still on its way to an earlier place is given the new one when that walk ends.
+            self.again
+                .extend(bodies.iter().filter(|b| placing.contains(b)).map(|b| (activity, *b)));
+            placing.extend(bodies);
         }
     }
 
@@ -1999,8 +2009,12 @@ impl Activities {
         out
     }
 
-    /// `body` has taken its place in `activity` (0.135 G3).
+    /// `body` has taken its place in `activity` (0.135 G3). One marked again on its way there (#6481) has taken an
+    /// earlier place: it is still to take the one it was given since.
     pub fn placed(&mut self, activity: Id, body: Id) {
+        if self.again.remove(&(activity, body)) {
+            return;
+        }
         if let Some(p) = self.placing.get_mut(&activity) {
             p.remove(&body);
         }
@@ -2111,6 +2125,7 @@ impl Activities {
             self.beats.remove(&activity);
         }
         self.stalled.remove(&(activity, body));
+        self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
             p.remove(&body);
         }
@@ -2122,6 +2137,7 @@ impl Activities {
         }
         if !self.live.contains_key(&activity) {
             self.placing.remove(&activity);
+            self.again.retain(|(a, _)| *a != activity);
             self.frames.remove(&activity);
             self.stands.remove(&activity);
         } else if self.started(activity)

@@ -548,3 +548,34 @@ fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
     }
     println!("i6481: after a restart each of six is given the place it stands on");
 }
+
+/// A member still on its way to its place when another joins (#6481): its walk ends at the old place, and it is then
+/// given the new one, never left where the shape no longer has a place.
+#[test]
+fn i6481_one_on_its_way_when_the_ring_changes_takes_the_new_place() {
+    let mut w = world(4, 0x65);
+    shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
+    let mut at = standing(&w);
+    let act = w.propose(0, 1_000);
+    w.join_at(0, act, "test:first", 1_000).expect("the lead");
+    for who in [1, 2] {
+        w.join_at(who, act, "souls:any", 1_000).expect("a listener");
+    }
+    let ask = w.ask(0, 2_000);
+    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    let root = w.root;
+    // Each is sent toward its place in a ring of three (a walk on its way: not yet placed).
+    let old = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    assert_eq!(old.len(), 3);
+    // A fourth joins while they walk; then their walks end at the old places.
+    w.join_at(3, act, "souls:any", 3_000).expect("the fourth");
+    for t in &old {
+        at.insert(t.1, t.4);
+        w.acts.placed(t.0, t.1);
+    }
+    let new = take(&mut w, &mut at);
+    assert_eq!(new.len(), 4, "each is given its place in the ring of four");
+    assert!(take(&mut w, &mut at).is_empty(), "and then has taken it");
+    let mut middle = None;
+    on_ring(&w, act, &at, &mut middle);
+}
