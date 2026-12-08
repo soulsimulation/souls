@@ -1084,11 +1084,16 @@ impl Skill for Route {
                             self.detour = Some((m, self.leg, DETOUR_TICKS));
                             self.yielding = None;
                             self.rounded.push(b.id);
+                            eprintln!("P GAP body={} p=({},{}) b={}@({},{}) m=({},{}) aim=({},{}) leg={}/{} spot={} gap={gap}", body.counter(), p.x / 1000, p.z / 1000, b.id.counter(), b.position.x / 1000, b.position.z / 1000, m.x / 1000, m.z / 1000, aim.x / 1000, aim.z / 1000, self.leg, self.legs.len(), self.spot);
                         }
                     }
                 }
                 _ => self.blocked = 0,
             }
+        }
+        if std::env::var("PROBE6185").ok().is_some_and(|v| v.split(',').any(|x| x.parse::<u64>().ok() == Some(body.counter()))) {
+            let nr: Vec<_> = near.iter().filter(|n| dist(n) < 900_000).map(|n| (n.id.counter(), (n.position.x - p.x) / 1000, (n.position.z - p.z) / 1000, dist(n) / 1000, n.velocity.x == 0 && n.velocity.z == 0)).collect();
+            eprintln!("P GO {} p=({},{}) gap={gap} aim=({},{}) want={want:?} step={step:?} slide={:?} blocked={} detour={:?} retry={} crowd={} rounded={} near={nr:?}", body.counter(), p.x / 1000, p.z / 1000, (aim.x - p.x) / 1000, (aim.z - p.z) / 1000, self.slide.is_some(), self.blocked, self.detour.map(|(s, _, k)| ((s.x - p.x) / 1000, (s.z - p.z) / 1000, k)), self.retry.is_some(), self.crowd, self.rounded.len());
         }
         self.last = Some((p, step, turn));
         walk(host, step);
