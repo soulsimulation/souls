@@ -2955,17 +2955,22 @@ fn i6481_read_a_world_log() {
             continue;
         }
         let p = Part::read(&r).unwrap();
+        let at = p.effects.first().map(|e| e.envelope.at);
         if let Some(Value::Array(rows)) = p.rest.get(&BODIES) {
             for v in rows {
                 if let Some((b, pose, _)) = read_row(v) {
-                    last.insert(b, pose.position);
+                    let q = pose.position;
+                    if last.get(&b).is_none_or(|l| (l.x - q.x).abs() + (l.z - q.z).abs() > 250_000) {
+                        println!("i6481: {at:?} body {} at ({}, {})", b.counter(), q.x, q.z);
+                        last.insert(b, q);
+                    }
                 }
             }
         }
         for e in p.effects {
             for ev in e.events.into_iter().flatten() {
                 let n = ev.name.as_str().to_owned();
-                if n.contains("activit") || n.contains("place") || n.contains("refus") || n.contains("walk") {
+                if n.contains("activit") || n.contains("move-") || n.contains("refus") || n.contains("deadline") {
                     println!("i6481: {} {} {:?}", e.envelope.at, n, ev.fields);
                 }
                 *names.entry(n).or_default() += 1;
