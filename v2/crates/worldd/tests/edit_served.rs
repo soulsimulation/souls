@@ -2792,6 +2792,20 @@ async fn a6877_a_soul_sits_on_a_creators_own_chair() {
         (2, "place-out-of-reach"),
         "a place above a standing reach is refused by its height: {high:?}"
     );
+    // After a restart the world reads the chair's seat from its definition again, as start-up reads a boot chair's.
+    drop(soul);
+    drop(creator);
+    drop(served);
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor, Actor::Soul(w.souls[0])]).await;
+    let mut soul = sign_in(&url, &tokens[1]).await;
+    let again = send_ended(&mut soul, ask(4, "eden:sit", Some(chair_id))).await;
+    println!("a6877 after a restart: {:?}", again.entries);
+    assert_eq!(
+        again.kind, 1,
+        "after a restart the Soul sits on the creator's chair again: {again:?}"
+    );
 }
 
 /// #4143 (review of #4902): a Soul seated by the gateway's `eden:sit` stretches and slumps from its seat (moves made
