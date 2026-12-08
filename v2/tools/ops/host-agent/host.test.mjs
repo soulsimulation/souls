@@ -4,7 +4,8 @@
 //   node --test v2/tools/ops/host-agent/host.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { privateAddress, server, sliceNumbers, verbs } from './host.mjs';
@@ -26,7 +27,7 @@ async function fixture(options = {}) {
     place: async (c, request) => { placed.push(['place', request]); },
     facts: async () => 'machine-facts/1 cores=8 mem_gb=31.3\n', slice: join(dir, 'slice'), ...options });
   // A caller's address comes from a header only in this test, so one loopback server can stand for any source.
-  const http = server(agent, { key: KEY, directory: '10.0.0.1', source: req => req.headers['x-test-source'] ?? req.socket.remoteAddress, log: line => logs.push(line) });
+  const http = server(agent, { key: KEY, directory: '10.0.0.1', source: req => req.headers['x-test-source'] ?? req.socket.remoteAddress, log: line => logs.push(line), sendMs: 500 }); // scrub-guard: allow (made-up private address)
   await new Promise(yes => http.listen(0, '127.0.0.1', yes));
   const url = `http://127.0.0.1:${http.address().port}`;
   const call = async (verb, body = {}, { key = KEY, from, raw } = {}) => {
@@ -35,7 +36,13 @@ async function fixture(options = {}) {
     return { status: res.status, body: await res.json() };
   };
   const close = async () => { http.close(); await rm(dir, { recursive: true, force: true }); };
-  return Object.assign(f, { dir, config, agent, call, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
+  // One raw exchange: the bytes sent, the server's whole answer (it ends the connection).
+  const raw = (bytes, wait) => new Promise((yes, no) => {
+    const socket = connect(http.address().port, '127.0.0.1'), got = [], started = Date.now();
+    socket.on('data', d => got.push(d)).on('error', no).on('close', () => yes({ text: Buffer.concat(got).toString('utf8'), ms: Date.now() - started }));
+    socket.write(bytes); if (!wait) socket.end();
+  });
+  return Object.assign(f, { dir, config, agent, call, raw, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
 }
 
 test('A1 request: a placement or an archive request is run, once at a time, and a repeat while waiting is the same one', async () => {
@@ -66,6 +73,9 @@ test('A1 status: by name and lineage, as directoryd reads it: placed, still plac
     assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body,
       { state: 'placed', request: phase.request, instance: WORLD, creator: phase.creator, port: 7500 });
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'none' });
+    // A status that cannot be parsed makes it not known, as directoryd's `placed` says.
+    await writeFile(join(status, 'b'.repeat(64)), 'null');
+    assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'unknown', why: 'unreadable' });
   } finally { await f.close(); }
 });
 
@@ -112,6 +122,9 @@ test('A1 souls: what health.json counts, with its age; none when there is no fil
     assert.deepEqual((await f.call('souls', { world: WORLD })).body, { world: WORLD, souls: null, activities: null, at_unix_ms: null, age_ms: null });
     await writeFile(join(f.folder, 'health.json'), JSON.stringify({ at_unix_ms: NOW - 4000, souls: 3, activities: 1, ticks: { count: 9 } }));
     assert.deepEqual((await f.call('souls', { world: WORLD })).body, { world: WORLD, souls: 3, activities: 1, at_unix_ms: NOW - 4000, age_ms: 4000 });
+    // A FIFO in the file's place is never opened (it would hold the read).
+    await rm(join(f.folder, 'health.json')); execFileSync('mkfifo', [join(f.folder, 'health.json')]);
+    assert.equal((await f.call('souls', { world: WORLD })).body.souls, null);
   } finally { await f.close(); }
 });
 
@@ -160,7 +173,19 @@ test('A2 refusals by name, and nothing written: key, verb, world, size, source',
 });
 
 test('it listens only on a private address, and needs a key of the right form', () => {
-  for (const a of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.2', '100.64.0.1']) assert.ok(privateAddress(a), a);
-  for (const a of ['8.8.8.8', '172.32.0.1', '100.128.0.1', '0.0.0.0']) assert.ok(!privateAddress(a), a);
+  for (const a of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.2', '100.64.0.1']) assert.ok(privateAddress(a), a); // scrub-guard: allow (made-up private-range fixtures)
+  for (const a of ['198.51.100.7', '172.32.0.1', '100.128.0.1', '0.0.0.0']) assert.ok(!privateAddress(a), a); // scrub-guard: allow (documentation-range fixtures)
   assert.throws(() => server({}, { key: 'short' }), /host-key-invalid/);
+});
+
+test('a malformed request line is refused and the agent keeps answering; a stalled body ends at the time to send', async () => {
+  const f = await fixture();
+  try {
+    assert.match((await f.raw('POST //[ HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n')).text, /^HTTP\/1\.1 (400|401|404) /);
+    assert.equal((await f.call('facts')).status, 200, 'still answering');
+    // Headers and part of a body, then nothing: the server ends it after the time to send (500 ms here), not 30 s.
+    const stalled = await f.raw(`POST /v1/souls HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${KEY}\r\nContent-Length: 100\r\n\r\n{"wor`, true);
+    assert.match(stalled.text, /^HTTP\/1\.1 408 /);
+    assert.ok(stalled.ms < 2500, `ended after ${stalled.ms} ms`);
+  } finally { await f.close(); }
 });
