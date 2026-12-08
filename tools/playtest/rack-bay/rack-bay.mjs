@@ -263,7 +263,7 @@ export async function findIds(seat) {
 
 /** Build the bay from the stand's frames and two loose beams, and take it down to where each part was. An unbraced
  *  frame stands only while two hold it: each frame's carriers stay on it until both low beams brace it. */
-export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, fb, beams }, homes = AT.beams.map((b) => b.join(','))) {
+export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, fb, beams }, homes = AT.beams.map((b) => b.join(',')), round = roundTheBay(AT.bay)) {
   const crew = async (a, b, on = null) => { const { crew: c } = await run(a, 'carry', 'offer', bodies[b], ...(on ? ['--on', on] : [])); await run(b, 'carry', 'accept', c); return c; };
   const carryTo = carryAround({ run, both });
   // Two hold each frame standing, either side of it and off its line (`--out`), clear of the beam carriers. While the
@@ -277,7 +277,7 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
     await both(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
     const c = await crew('ada', 'bo');
     await run('ada', 'part', 'take', c, f);
-    await both(['ada', 'carry', 'to', c, bay, slot], ['bo', 'carry', 'to', c, bay, slot]);
+    await carryTo(c, ['ada', 'bo'], bay, slot);
     await run('ada', 'part', 'put', c, bay, slot);
     const h = await hold(f, ...holders, ['--from', HOLD_WIDE]);
     await both(['ada', 'carry', 'leave', c], ['bo', 'carry', 'leave', c]);
@@ -285,11 +285,14 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   };
   const holdA = await frameIn(fa, 'upright_a', ['ed', 'fy']);
   const holdB = await frameIn(fb, 'upright_b', ['cy', 'di']);
-  // The two low beams by Ada and Bo, each joined to both frames.
+  // The two low beams by Ada and Bo, each joined to both frames. Both lie west of the bay; a beam is longer than the
+  // gap between the frames' posts, so the east one is carried round the bay's south end to its east side first.
+  const legs = (slot) => (slot === 'beam_low_r' ? round.east : []);
   const crewC = await crew('ada', 'bo');
   for (const [beam, slot] of [[beams[0], 'beam_low_l'], [beams[1], 'beam_low_r']]) {
     await both(['ada', 'carry', 'grip', beam, 'back'], ['bo', 'carry', 'grip', beam, 'front']);
     await run('ada', 'part', 'take', crewC, beam);
+    for (const p of legs(slot)) await carryTo(crewC, ['ada', 'bo'], p);
     await carryTo(crewC, ['ada', 'bo'], bay, slot);
     await run('ada', 'part', 'put', crewC, bay, slot);
   }
@@ -299,13 +302,15 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   await both(['cy', 'carry', 'leave', holdB], ['di', 'carry', 'leave', holdB]);
   const built = Date.now();
 
-  // Take-down. Two hold each frame again; Ada and Bo lift the beams out, the right one first, and lay each where it lay.
+  // Take-down. Two hold each frame again; Ada and Bo lift the beams out and lay each where it lay, the east one round
+  // the bay's south end.
   const downA = await hold(fa, 'ed', 'fy');
   const downB = await hold(fb, 'cy', 'di');
   const crewD = await crew('ada', 'bo');
-  for (const [k, beam] of [[1, beams[1]], [0, beams[0]]]) {
+  for (const [k, beam, slot] of [[1, beams[1], 'beam_low_r'], [0, beams[0], 'beam_low_l']]) {
     await both(['ada', 'carry', 'grip', beam, 'back', '--from', BEAM_FROM, '--out', BEAM_OUT], ['bo', 'carry', 'grip', beam, 'front', '--from', BEAM_FROM, '--out', BEAM_OUT]);
     await run('ada', 'part', 'unseat', crewD, beam);
+    for (const p of [...legs(slot)].reverse()) await carryTo(crewD, ['ada', 'bo'], p);
     await carryTo(crewD, ['ada', 'bo'], homes[k]);
     await run('ada', 'part', 'put', crewD, homes[k]);
   }
@@ -316,29 +321,37 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
     const out = await crew('ada', 'bo', f);
     for (const holder of holders) await run(holder, 'carry', 'leave', h);
     await run('ada', 'part', 'unseat', out, f);
-    await both(['ada', 'carry', 'to', out, stand, slot], ['bo', 'carry', 'to', out, stand, slot]);
+    await carryTo(out, ['ada', 'bo'], stand, slot);
     await run('ada', 'part', 'put', out, stand, slot);
     await both(['ada', 'carry', 'leave', out], ['bo', 'carry', 'leave', out]);
   }
   return { built };
 }
 
+/** The points (`x,z`, metres) a beam is carried by from the bay's west side round its south end to its east side, clear
+ *  of the frames' holders: 4 m south of the bay's middle, then 2.4 m east of it. */
+export function roundTheBay([x, z]) {
+  const p = (a, b) => `${+(a).toFixed(2)},${+(b).toFixed(2)}`;
+  return { east: [p(x - 4.5, z - 4), p(x + 2.4, z - 4), p(x + 2.4, z)] };
+}
+
 /**
  * A crew's `carry to` (`carry to <crew> <where…>`, all its carriers at once), going round what the world says is in
  * the way, as an agent reading its refusals does. Held up (`souls:crew-held-up`: a carrier would walk into a part
- * already seated): the refusal names clear points (`next: carry to <crew> x,z or x,z, then on`), and the crew goes
+ * already seated): the refusal names one or two clear points (`next: carry to <crew> x,z [or x,z], then on`), and the crew goes
  * again by the first (`--via x,z`). Blocked (`souls:carry-blocked`: the load met something and was set down): its
  * `next` says take it again (`part take <crew> <part>`, by `taker`), then go by a clear point the same way. At most
- * three tries; any other refusal stops the run.
+ * six tries (each goes on from where the last stopped); any other refusal stops the run.
  */
+const TRIES = 6;
 export const carryAround = ({ run, both }) => async (c, carriers, ...where) => {
   const go = (via) => both(...carriers.map((s) => [s, 'carry', 'to', c, ...where, ...via]));
   let via = [];
   for (let n = 0; ; n++) {
     try { return await go(via); } catch (e) {
       const code = e.answer?.code, detail = String(e.answer?.detail ?? '');
-      const m = /then carry to .*? (-?[\d.]+,-?[\d.]+) or |next: carry to .*? (-?[\d.]+,-?[\d.]+) or /.exec(detail);
-      if (n >= 2 || !m || !['souls:crew-held-up', 'souls:carry-blocked'].includes(code)) throw e;
+      const m = /then carry to .*? (-?[\d.]+,-?[\d.]+)(?: or |, then)|next: carry to .*? (-?[\d.]+,-?[\d.]+)(?: or |, then)/.exec(detail);
+      if (n >= TRIES - 1 || !m || !['souls:crew-held-up', 'souls:carry-blocked'].includes(code)) throw e;
       await new Promise((r) => setTimeout(r, 2000));   // the other carriers' answers to the refused walk
       if (code === 'souls:carry-blocked') {
         const t = /next: part take .*?\) \S+ \((\S+)\)/.exec(detail);   // the part, by its id
@@ -395,45 +408,50 @@ const takeAfter = ({ run, both }) => async (who, verb, c, part, grips) => {
     return run(who, 'part', verb, c, part);
   }
 };
-/** Who does what in each of the six's bays: its frames' carriers (back, front: both hold it until the low beams brace
- *  it), and its beams' (front, back). */
+/** Who does what in each of the six's bays: each frame's two holders (left, right: from when it is seated until its
+ *  low beams brace it, and again in the take-down), and the two who carry its frames and beams (back, front). */
 const TEAMS = [
-  { a: ['ada', 'bo'], b: ['cy', 'di'], beams: ['ed', 'fy'] },
-  { a: ['ada', 'bo'], b: ['cy', 'di'], beams: ['ed', 'fy'] },
+  { a: ['ed', 'fy'], b: ['cy', 'di'], beams: ['bo', 'ada'] },
+  { a: ['ed', 'fy'], b: ['cy', 'di'], beams: ['bo', 'ada'] },
 ];
 
 /**
  * Six Souls build two bays beside each other, each Soul by its own commands, then all six carry the 6.1 m frame. Each
- * bay: its first frame by two into upright_a, both holding it; its second by two into upright_b, both holding it; its
- * four beams by the other two (a front and a back), low before high on each side, each from its own side of the bay: the crew stops it lined up outside the bay and its put sets it in, so no
- * beam is carried between the frames' posts; then the holders let go and the bay stands. The 6.1 m frame: its front,
+ * bay: its first frame by Ada and Bo into upright_a, where two take it over (`carry grip <frame> left|right --from
+ * --out`, wide of the beam carriers) and they let go; its second the same; its four beams by Ada and Bo, low before
+ * high on each side, each from its own side of the bay: the crew stops it lined up outside the bay and its put sets it
+ * in, so no beam is carried between the frames' posts; then the holders let go and the bay stands. The 6.1 m frame: its front,
  * its back and four sides each at a grip, offered by the front to the other five, lifted, carried `to` and set down.
  */
 export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = AT6.tall.to) {
   const all = both;
   const crew = crewOf({ run }, bodies);
-  const take = takeAfter({ run, both });
-  const frame = async (f, back, front, bay, slot) => {
+  const take = takeAfter({ run, both }), carryTo = carryAround({ run, both });
+  const frame = async (f, [back, front], bay, slot, [left, right]) => {
     await both([back, 'carry', 'grip', f, 'back'], [front, 'carry', 'grip', f, 'front']);
     const c = await crew(front, [back]);
     await take(front, 'take', c, f, [[back, 'carry', 'grip', f, 'back'], [front, 'carry', 'grip', f, 'front']]);
-    await both([back, 'carry', 'to', c, bay, slot], [front, 'carry', 'to', c, bay, slot]);
+    await carryTo(c, [back, front], bay, slot);
     await run(front, 'part', 'put', c, bay, slot);
-    return c;   // both hold it standing in its slot
+    // two take it over where it stands, wide of the beam carriers, and the carriers let go
+    await both([left, 'carry', 'grip', f, 'left', '--from', HOLD_WIDE, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--from', HOLD_WIDE, '--out', HOLD_OUT]);
+    const h = await crew(left, [right], f);
+    await both([back, 'carry', 'leave', c], [front, 'carry', 'leave', c]);
+    return h;
   };
   const built = [];
   for (const [k, { bay, fa, fb, beams }] of bays.entries()) {
     const t = TEAMS[k];
-    const holdA = await frame(fa, t.a[0], t.a[1], bay, 'upright_a');
-    const holdB = await frame(fb, t.b[0], t.b[1], bay, 'upright_b');
-    const [front, back] = t.beams;
+    const holdA = await frame(fa, t.beams, bay, 'upright_a', t.a);
+    const holdB = await frame(fb, t.beams, bay, 'upright_b', t.b);
+    const [back, front] = t.beams;
     const c = await crew(front, [back]);
     for (const k of [0, 2, 1, 3]) {   // low left, low right, high left, high right
       const [beam, slot] = [beams[k], BEAM_SLOTS[k]];
       const grips = [[back, 'carry', 'grip', beam, 'back', '--from', BEAM_FROM], [front, 'carry', 'grip', beam, 'front', '--from', BEAM_FROM]];
       await all(...grips);
       await take(front, 'take', c, beam, grips);
-      await all([back, 'carry', 'to', c, bay, slot], [front, 'carry', 'to', c, bay, slot]);
+      await carryTo(c, [back, front], bay, slot);
       await run(front, 'part', 'put', c, bay, slot);
     }
     await all([front, 'carry', 'leave', c], [back, 'carry', 'leave', c]);
@@ -460,7 +478,7 @@ export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = A
  */
 export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, stands) {
   const all = both;
-  const crew = crewOf({ run }, bodies), take = takeAfter({ run, both });
+  const crew = crewOf({ run }, bodies), take = takeAfter({ run, both }), carryTo = carryAround({ run, both });
   const down = [];
   for (const k of [1, 0]) {
     const { bay, fa, fb, beams } = bays[k], t = TEAMS[k];
@@ -470,13 +488,13 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
       return crew(left, [right], f);
     };
     const holdA = await hold(fa, t.a), holdB = await hold(fb, t.b);
-    const [front, back] = t.beams, c = await crew(front, [back]);
+    const [back, front] = t.beams, c = await crew(front, [back]);
     for (const j of [1, 3, 0, 2]) {   // high left, high right, low left, low right
       const beam = beams[j], home = homes[beam];
       const grips = [[back, 'carry', 'grip', beam, 'back', '--from', BEAM_FROM], [front, 'carry', 'grip', beam, 'front', '--from', BEAM_FROM]];
       await all(...grips);
       await take(front, 'unseat', c, beam, grips);
-      await all([back, 'carry', 'to', c, home], [front, 'carry', 'to', c, home]);
+      await carryTo(c, [back, front], home);
       await run(front, 'part', 'put', c, home);
     }
     await all([front, 'carry', 'leave', c], [back, 'carry', 'leave', c]);
@@ -487,7 +505,7 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
       const out = await crew(front2, [back2], f);
       for (const holder of holders) await run(holder, 'carry', 'leave', h);
       await take(front2, 'unseat', out, f, [[back2, 'carry', 'grip', f, 'back'], [front2, 'carry', 'grip', f, 'front']]);
-      await both([back2, 'carry', 'to', out, stand, slot], [front2, 'carry', 'to', out, stand, slot]);
+      await carryTo(out, [back2, front2], stand, slot);
       await run(front2, 'part', 'put', out, stand, slot);
       await both([back2, 'carry', 'leave', out], [front2, 'carry', 'leave', out]);
     }
@@ -577,7 +595,7 @@ async function main() {
       out.ms = Date.now() - t0; save();
     } : async () => {
       const t0 = Date.now(), r = runner(seats, log, t0); out.steps = r.lines;
-      try { const v = await buildAndTakeDown(r, bodies, out.ids, at.beams.map((b) => b.join(','))); out.builtAtS = (v.built - t0) / 1000; out.ok = true; } catch (e) { out.ok = false; out.failed = e.message; }
+      try { const v = await buildAndTakeDown(r, bodies, out.ids, at.beams.map((b) => b.join(',')), roundTheBay(at.bay)); out.builtAtS = (v.built - t0) / 1000; out.ok = true; } catch (e) { out.ok = false; out.failed = e.message; }
       out.ms = Date.now() - t0; save();
       // a frame the creator places live, titled, which Ada and Bo name only by its title
       const n = r.lines.length;
@@ -598,7 +616,8 @@ async function main() {
     } else await play();
     if (!six) out.after = await partsWhere(seats.ada, out.ids);
     save();
-    log(out.ok ? `done: ${out.steps.length} commands, 0 refused, ${(out.ms / 1000).toFixed(0)} s` : `stopped: ${out.failed}`);
+    const refused = out.steps.filter((x) => !x.ok).length;   // each a hold-up the crew went round (carryAround)
+    log(out.ok ? `done: ${out.steps.length} commands, ${refused} refused and gone round, ${(out.ms / 1000).toFixed(0)} s` : `stopped: ${out.failed}`);
     if (!six) log(out.spare?.ok ? `spare frame: ${out.spare.steps.length} commands by its title, 0 refused` : `spare frame stopped: ${out.spare?.failed}`);
   } finally {
     // every daemon this run started ends with it, the creator's too
