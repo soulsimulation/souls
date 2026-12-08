@@ -24,7 +24,8 @@
 //! - **Along the surface** (N11a, #2735). A speed is along the surface: where the walked line climbs or falls, the move
 //!   is walked again from the start, its length on the plan times the line's cosine, so the distance covered on a
 //!   slope is the speed's. Across a top's edge (a step onto ground cover) the rise is the edge's whatever the length,
-//!   so the move is walked a third time, across what the tick's reach leaves after the rise (#6817). The height part of
+//!   so a move still longer than the reach (by more than 0.1 %) is walked a third time, across what the tick's reach
+//!   leaves after the rise (#6817). The height part of
 //!   the velocity stored is the climb.
 //!
 //! Not here: other people (N7), the gaits' table (`crate::gaits`), the controller's resources (B1), facing (B1's
@@ -805,8 +806,9 @@ impl Surface {
                 y = i128::from(self.height(q, t, e)) + offset;
                 // At a top's edge (a step onto ground cover, not a slope) the walk again still climbs the whole rise,
                 // so the move on the surface would be longer than the speed allows (#6817: 73 mm a tick onto a path
-                // 40 mm up): it is walked a third time, across what the tick's reach leaves after the rise. On a slope
-                // the second walk is within the reach and this never runs. A rise past the reach is still climbed in
+                // 40 mm up): it is walked a third time, across what the tick's reach leaves after the rise. On an even
+                // slope the second walk is within the reach and this never runs; where a slope eases within the tick
+                // (a crest) it may, and keeps that tick within the speed too. A rise past the reach is still climbed in
                 // the tick (#6816).
                 let reach = (want[0] * want[0] + want[1] * want[1]).isqrt();
                 let rise = y - i128::from(body.pose.position.y);

@@ -1591,7 +1591,8 @@ impl Town {
             let now: BTreeSet<Id> = b.links.iter().map(|l| l.id).collect();
             now != *basis.known.get(&b.thing).unwrap_or(&none)
         });
-        if gates_moved || changed_links || unowned.iter().any(|l| !held(l)) {
+        // New tops move the gates' ends on the open ground too (#6817): they are read again on them.
+        if gates_moved || changed_links || tops_moved || unowned.iter().any(|l| !held(l)) {
             let mut known = (*basis.known).clone();
             for (b, _) in &buildings {
                 known.insert(b.thing, b.links.iter().map(|l| l.id).collect());
@@ -4668,10 +4669,14 @@ impl Town {
                     },
                     (false, true) => stand,
                 };
-                // Followed to the link's own end, then onto where the far surface stands the body (#6817): the body
-                // keeps to the line the link publishes, and a landing off its end by the grid's rounding is the
-                // crossing's last short move.
-                if line.last().is_some_and(|p| *p != last) {
+                // Onto the open ground, followed to the link's own end, then onto where the ground stands the body
+                // (#6817): the body keeps to the line the link publishes, and a landing off its end by the grid's
+                // rounding is the crossing's last short move. Onto a floor, the line ends where the body stands.
+                if to != self.ground {
+                    if let Some(p) = line.last_mut() {
+                        *p = last;
+                    }
+                } else if line.last().is_some_and(|p| *p != last) {
                     line.push(last);
                 }
                 arrive = Some(stand);
