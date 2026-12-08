@@ -102,7 +102,7 @@ test('#6509 A2: each sequence breaks off when its facts stop holding', () => {
   assert.ok(late.spent !== undefined && late.spent <= 40.25 && !late.some((x) => x.why === 'closing'), late.map((x) => `${x.why}@${x.t}`).join());
 });
 
-test('#6509: the event sequence: a medium on the Soul, a close when it acts, then the Soul with its thing, wide (#6977)', () => {
+test('#6509: the event sequence: a medium on the Soul, a close when it acts, then the Soul with its thing', () => {
   const p = new Programme(6), c = choice('soul:a', 'a');
   const acting = (t: number): ProgrammeTalk => (t >= 12 ? { acting: new Map([['a', 12]]) } : {});
   const beats = film(p, c, null, 0, 40, -Infinity, acting);
