@@ -1159,10 +1159,6 @@ fn a2_5_walkers_beyond_a_full_place_end_done_on_overflow_points() {
         over.len(),
         c.runs.len()
     );
-    for run in &c.runs {
-        let p = c.controller.body(run.body).unwrap().pose.position;
-        println!("PROBE walking {} at ({},{}) granted {:?}", run.body.counter(), p.x / 1000, p.z / 1000, t.spots.granted(run.body, &target).map(|g| g.map(|g| (g.at.x / 1000, g.at.z / 1000, g.overflow)).ok()));
-    }
     assert_eq!(refused, 0, "none refused");
     assert!(over.len() >= 12, "the last sent overflow: {}", over.len());
     assert_eq!(
