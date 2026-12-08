@@ -726,7 +726,8 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   this thing: anyone takes down an out-of-date poster; it writes only this thing's own links, Engine v2 T6's rule that
   an entry writes its own node; an unlink of the actor's may add `"to": {"next": <role>}`, #6485: the link it held
   passes on to that role's next holder after it, and when it was the role's last holder the link is only taken down,
-  the round over),
+  the round over; it comes before the actor's own unlink of that role, or it finds no next holder, and the format
+  refuses it `pass-after-role-unlink`, #7028),
   `create` (a kind, `here`, in a slot or in the hand; `set`, a list of `{field, to}`, gives the made thing fields chosen at
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
   gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps

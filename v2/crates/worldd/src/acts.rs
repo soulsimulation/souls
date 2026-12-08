@@ -2944,7 +2944,8 @@ impl Acts {
     /// ([`sim::forms::leave_links`]): the turn it held goes to the next member, or, when it was the last, is only taken
     /// down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
     /// thing carries `souls:member-gone` (1 the thing, 2 the body, 3 the Soul, 4 since when it has been away, 5 `1` when a
-    /// link it passed on found nobody left to take it: the round is over), so the rest are told why. A member away
+    /// link it passed on found nobody left to take it: the round is over; 6, #7028, the refusal's name when a link could
+    /// not be passed on and was only taken down, the round over), so the rest are told why. A member away
     /// holds up no round: without this a turn whose holder's agent dropped would wait for it.
     pub fn away_leaves(
         &mut self,
@@ -2995,34 +2996,33 @@ impl Acts {
             let Some(effects) = leave else {
                 continue;
             };
-            let (entries, ended) = match sim::forms::leave_links(
-                tree,
-                node,
-                soul,
-                body,
-                &effects,
-                &mut self.mint,
-                now,
-            ) {
-                Ok(x) => x,
-                Err(r) => {
-                    eprintln!(
-                        "worldd: away {} not taken out of {}: {r}",
-                        replica::world_model::show(soul),
-                        replica::world_model::show(node)
-                    );
-                    continue;
+            let sim::forms::LeftLinks {
+                entries,
+                ended,
+                unpassed,
+            } = sim::forms::leave_links(tree, node, soul, body, &effects, &mut self.mint, now);
+            let mut fields = BTreeMap::from([
+                (1, node.to_value()),
+                (2, body.to_value()),
+                (3, soul.to_value()),
+                (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
+                (5, Value::Uint(u64::from(ended))),
+            ]);
+            // #7028: a link it held that could not be passed on was only taken down (the round over); the world says
+            // why, by the refusal's name.
+            if let Some(r) = &unpassed {
+                eprintln!(
+                    "worldd: away {} at {}: link taken down, not passed on: {r}",
+                    replica::world_model::show(soul),
+                    replica::world_model::show(node)
+                );
+                if let Ok(why) = Name::new(r.name) {
+                    fields.insert(6, Value::Text(why));
                 }
-            };
+            }
             let said = Event {
                 name: Name::new(replica::activity::MEMBER_GONE).expect("a name"),
-                fields: BTreeMap::from([
-                    (1, node.to_value()),
-                    (2, body.to_value()),
-                    (3, soul.to_value()),
-                    (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
-                    (5, Value::Uint(u64::from(ended))),
-                ]),
+                fields,
                 changes: Vec::new(),
                 rest: Rest::new(),
             };
