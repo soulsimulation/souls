@@ -8,7 +8,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Build;
 use replica::pose::{Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
-use skills::form_runner::{Arg, Args};
+use skills::form_runner::{Arg, Args, Step};
 
 /// `[x, z]` µm across x and z from `a` to `b`.
 pub fn flat(a: [i64; 2], b: [i64; 2]) -> i64 {
@@ -248,6 +248,32 @@ pub fn targets(entry: &Json, form: &str, args: &Args) -> Result<(Json, Option<Id
         ps.push((AT_ARG.into(), origin()));
     }
     Ok((e, thing))
+}
+
+/// The approach the binding puts before a first move at [`AT_ARG`] (`form_runner::approach`, #3688) walks to that
+/// thing argument, `thing` as [`targets`] returns it, not to the form's own thing (#6980): it is aimed at the argument's
+/// place, read when the walk starts, and ends within the move's reach of it, as a `walk_to` a thing argument does
+/// (F14). The move then judges its reach from there. A body the move already reaches from where it stands does not
+/// walk (sim's `forms`, #5796); one with no way to the argument makes the move from where it stands, which ends
+/// `out-of-reach`.
+pub fn approach_argument(steps: &mut [Step], thing: Id) {
+    for k in 1..steps.len() {
+        let at_arg =
+            matches!(&steps[k], Step::Move { at: Some(p), on: None, .. } if p.as_str() == AT_ARG);
+        if let Step::WalkTo {
+            point,
+            at,
+            on: on @ None,
+            approach: true,
+            ..
+        } = &mut steps[k - 1]
+            && at_arg
+            && point.as_str() == AT_ARG
+        {
+            *at = Vec3::ZERO;
+            *on = Some(thing);
+        }
+    }
 }
 
 #[cfg(test)]

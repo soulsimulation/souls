@@ -1677,28 +1677,23 @@ impl Forms {
                 Step::WalkTo {
                     on: None, approach, ..
                 } => !*approach && !stays,
+                // An approach to a thing argument (#6980) is the binding's, not the form's: dropped as the others.
+                Step::WalkTo { approach, .. } => !*approach,
                 _ => true,
             });
         }
-        // An approach the binding put before a move at a point of the thing (`form_runner::approach`) is not walked by a
-        // body that move already reaches from where it is, seated or standing (#5796): it is dropped here, so a seated
-        // body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
+        // An approach the binding put before a move at a point of the thing (`form_runner::approach`), or at a thing
+        // argument (#6980), is not walked by a body that move already reaches from where it is, seated or standing
+        // (#5796): it is dropped here, so a seated body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
         // world's distance from the body to the point against the move's reach. Unknown is not near: the walk stays.
         // A form with a rise, a sit or a settle of its own moves the body and keeps its steps (a sit on the sofa asked
         // from a stool walks to the sofa, Eden indoor audit).
         if !steps
             .iter()
             .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
-            && let Some(k) = steps.iter().position(|s| {
-                matches!(
-                    s,
-                    Step::WalkTo {
-                        approach: true,
-                        on: None,
-                        ..
-                    }
-                )
-            })
+            && let Some(k) = steps
+                .iter()
+                .position(|s| matches!(s, Step::WalkTo { approach: true, .. }))
             && let Some(Step::Move {
                 name: mv,
                 at: Some(p),
