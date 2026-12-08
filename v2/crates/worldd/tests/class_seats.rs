@@ -12,8 +12,9 @@
 //! - In process: every seat as `worldd serve` registers it ([`worldd::places::register`]), and whether a body of each
 //!   class rises from it, as the sit's own check asks before it seats anyone.
 //! - Served: one world per class, as `worldd serve` runs it; a Soul walks to a start west of the table, puts on a
-//!   body of its class (`life:wear`) and joins the party as a guest (`eden:join_the_party`, the form the client's
-//!   `join` sends): it ends seated, and then leaves (`eden:leave_the_party`): it rises.
+//!   body of its class (`life:wear`), walks in it to an open point on the grass, and joins the party as a guest
+//!   (`eden:join_the_party`, the form the client's `join` sends): it ends seated, and then leaves
+//!   (`eden:leave_the_party`): it rises.
 //!
 //! `cargo test -p worldd --test class_seats -- --nocapture` from `v2/` (the served test: four worlds at once, about
 //! half a minute).
@@ -183,6 +184,66 @@ fn a_giant_body_rises_from_every_party_seat() {
     every_seat_holds(Size::Giant);
 }
 
+/// The search's worst case (#6607 review): a giant at each seat with every point taken, so the rise looks along the
+/// exit and all the way round. How many points it tries (each looked up on the class's ground), and how long it takes
+/// here, printed; the count is the bound `sim::slots::rise_point_by` states.
+#[test]
+fn a_rise_that_finds_nothing_tries_a_bounded_number_of_points() {
+    let size = Size::Giant;
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = party_facts();
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&import_eden::load(&text).unwrap(), &mut found);
+    let texts: Vec<(String, String)> = found
+        .iter()
+        .map(|(k, e)| (k.clone(), e.to_json()))
+        .collect();
+    let im = import_eden::load_with(&text, &texts).unwrap();
+    let ground = im.nodes["ground"];
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .unwrap();
+    town.prepare_classes([Size::Standard, size]).unwrap();
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    let body = Id::new(Scope([0xc1; 16]), 1).unwrap();
+    let build = Build {
+        size,
+        ..Build::STANDARD
+    };
+    let steps = sim::slots::rise_bound(build) / sim::slots::RISE_STEP;
+    let most = steps + 1 + steps * (sim::slots::RISE_WAYS - 1);
+    for p in &places {
+        let floor = &town.surfaces_for(size).unwrap()[&p.floor];
+        let tried = std::cell::Cell::new(0i64);
+        let started = Instant::now();
+        let frame = replica::pose::Frame {
+            node: p.floor,
+            slot: None,
+        };
+        // Each point is looked up on the ground as an untaken one is, then called taken.
+        let r = sim::slots::rise_point(floor, p, body, build, &|q| {
+            tried.set(tried.get() + 1);
+            let _ = floor.place_built(body, frame, q, p.facing, build);
+            true
+        })
+        .unwrap();
+        println!(
+            "SEARCH giant | slot {} | {} points | {} µs",
+            p.place.slot,
+            tried.get(),
+            started.elapsed().as_micros()
+        );
+        assert_eq!(r, None);
+        assert_eq!(tried.get(), most, "every point within the bound, once");
+    }
+}
+
 // ---- Served ----
 
 fn scratch(tag: &str) -> PathBuf {
@@ -336,7 +397,8 @@ fn act(
     }
 }
 
-/// One world of `class`: its Soul walks to a start west of the table, puts on its body, joins as a guest and leaves.
+/// One world of `class`: its Soul walks to a start west of the table, puts on its body, walks to an open point in it,
+/// joins as a guest and leaves.
 fn joins(class: &str, height: i64) -> Result<(), String> {
     let text = party_facts();
     let im = import_eden::load(&text).expect("the scene loads");
@@ -385,6 +447,21 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
             }
             worn.map_err(|e| format!("never in its body: {e}"))?;
         }
+        // In its own body, a walk to an open point on the grass, 3.5 m on: it arrives (the walk is done, not refused).
+        let open = BTreeMap::from([(
+            1,
+            Value::Array(vec![int(-5_000_000), int(0), int(4_500_000)]),
+        )]);
+        act(
+            &mut s,
+            lineage,
+            body,
+            15,
+            "eden:walk",
+            Some(im.nodes["ground"]),
+            open,
+        )
+        .map_err(|e| format!("never at the open point: {e}"))?;
         act(
             &mut s,
             lineage,
