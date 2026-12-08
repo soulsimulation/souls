@@ -182,7 +182,8 @@ export class NewFollow {
   private t = 0;
   private live = false;
   /** The space map without the ride the subject is on, and that ride's bounds this frame (rides.ts). */
-  private readonly space: OwnSpace;
+  /** (#6511: Broadcast's found views ask its rose for an aerial's side, `space.backdrop`) */
+  readonly space: OwnSpace;
   private own: Own[] = [];
   /** What of the ride a look at the subject may pass through in the drawn scene: all of it, or at rest the rider's place. */
   private through: Own[] = [];
