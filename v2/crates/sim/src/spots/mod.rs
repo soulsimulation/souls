@@ -1929,8 +1929,9 @@ impl Spots {
                                 holders,
                                 places_of: &self.places_of,
                             };
-                            stand(stay, a.who, *size, p, &g, t.node)
-                                .map_or((p.at, p.world), |q| (if q == p.world { p.at } else { q }, q))
+                            stand(stay, a.who, *size, p, &g, t.node).map_or((p.at, p.world), |q| {
+                                (if q == p.world { p.at } else { q }, q)
+                            })
                         }
                     };
                     p.holder = Some(a.who);

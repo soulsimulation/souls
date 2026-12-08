@@ -345,7 +345,10 @@ fn a_stepped_place_is_tested_by_every_rule_that_keeps_a_place() {
     let a = spots.of(first.who, &first.target).unwrap().unwrap();
     let b = spots.of(second.who, &second.target).unwrap().unwrap();
     assert_eq!(a, Vec3::new(-100_001, 0, 0), "the first is stepped 100 mm");
-    assert!(flat(a, b) >= body, "the two stand a body's room apart: {a:?}, {b:?}");
+    assert!(
+        flat(a, b) >= body,
+        "the two stand a body's room apart: {a:?}, {b:?}"
+    );
     // Unstepped, the activity's own spacing stands: no member at rest, both on their places.
     let mut spots = Spots::new();
     spots.places_of = of(&[1, 4]);
