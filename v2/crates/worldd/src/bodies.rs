@@ -3132,13 +3132,14 @@ impl Bodies {
             if let Some(&(id, goal)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
                 if live || self.waiting.iter().any(|w| w.id == id) {
-                    // Granted another spot than its place: the walk ends here, where the member stands.
+                    // Granted a spot off its place and no nearer it than the member stands: the walk ends here. One
+                    // granted a nearer spot (its place kept by a wider body's room) walks to it, and ends off its place.
+                    let stands = flat(m.pose.position, goal);
                     let astray = self.runner.overflow.contains(&body)
-                        || self
-                            .runner
-                            .granted
-                            .get(&body)
-                            .is_some_and(|g| flat(*g, goal) > i128::from(ON_PLACE));
+                        || self.runner.granted.get(&body).is_some_and(|g| {
+                            let d = flat(*g, goal);
+                            d > i128::from(ON_PLACE) && d >= stands
+                        });
                     if !(live && astray) {
                         continue;
                     }
@@ -4178,12 +4179,100 @@ mod taken_tests {
         );
     }
 
-    /// #7044: a co-member at rest on a walker's very place, with no place of its own to take, keeps it. The walker is
-    /// not sent to another spot a ring out: each walk it is sent is ended where it stands, it has not taken its place
-    /// (`off`, never `placed`), it ends no farther from its place than it began and a body's room from the member,
-    /// and the member is not moved.
+    /// #7044: two members wider than standard whose places are nearer each other than the room the spot tables keep
+    /// between them (two medium bodies: 920 mm). Neither is left where it began: each walks nearer its place, the
+    /// taking ends, and a member is counted placed only on its place.
     #[test]
-    fn a_walker_whose_place_is_kept_is_left_where_it_stands_never_sent_a_ring_out() {
+    fn wider_members_with_places_nearer_than_their_room_walk_nearer_and_are_never_counted_placed_off_them()
+     {
+        let (one, two) = (id(1), id(2));
+        let at = [
+            (
+                one,
+                Vec3::new(-3 * M, 0, 30 * M),
+                Vec3::new(-300_000, 0, 30 * M),
+            ),
+            (
+                two,
+                Vec3::new(3 * M, 0, 30 * M),
+                Vec3::new(300_000, 0, 30 * M),
+            ),
+        ];
+        let (mut town, ground) = crate::testbodies::town().expect("the test world");
+        town.prepare_classes([Size::Medium]).expect("the class");
+        let build = Build {
+            size: Size::Medium,
+            ..Build::STANDARD
+        };
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed: Vec<Moved> = at
+            .iter()
+            .map(|(who, from, _)| {
+                town.surfaces_for(Size::Medium).expect("its surfaces")[&ground]
+                    .place_built(*who, frame, *from, Quat::IDENTITY, build)
+                    .expect("placed")
+            })
+            .collect();
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        for m in placed {
+            b.add_body_built(humanoid(), m, build).expect("added");
+        }
+        b.runner.activity_memberships(
+            at.iter()
+                .map(|(who, _, _)| (*who, BTreeSet::from([id(100)])))
+                .collect(),
+        );
+        let todo: Vec<_> = at
+            .iter()
+            .map(|(who, _, to)| (id(100), *who, *who, ground, *to, Quat::IDENTITY))
+            .collect();
+        let pos =
+            |b: &Bodies, who: Id| b.runner.controller.body(who).expect("a body").pose.position;
+        let mut left = todo.clone();
+        let mut now = b.runner.now;
+        let (mut placed, mut off) = (Vec::new(), Vec::new());
+        for _ in 0..2400 {
+            let taken = b.take_places(&left);
+            placed.extend(taken.placed.iter().map(|k| k.1));
+            off.extend(taken.off.iter().map(|k| k.1));
+            left.retain(|t| !placed.contains(&t.1) && !off.contains(&t.1));
+            if left.is_empty() {
+                break;
+            }
+            now += 50_000;
+            b.step(now);
+        }
+        let ends: Vec<i128> = at
+            .iter()
+            .map(|(who, _, to)| flat(pos(&b, *who), *to))
+            .collect();
+        let apart = flat(pos(&b, one), pos(&b, two));
+        println!("placed {placed:?}, off {off:?}; off their places {ends:?} µm; {apart} µm apart");
+        assert!(left.is_empty(), "takings never ended: {left:?}");
+        for ((who, from, to), end) in at.iter().zip(&ends) {
+            assert_eq!(
+                placed.contains(who),
+                *end <= i128::from(ON_PLACE),
+                "counted placed only on its place: {end} µm off"
+            );
+            assert!(
+                *end <= flat(*from, *to) - 1_000_000,
+                "left {end} µm from its place, of {} µm as it began",
+                flat(*from, *to)
+            );
+        }
+        assert!(apart <= 2_000_000, "the two ended {apart} µm apart");
+    }
+
+    /// #7044: a co-member at rest on a walker's very place, with no place of its own to take, keeps it. The walker is
+    /// never sent farther from its place: a walk granted a spot no nearer it than the walker stands is ended there,
+    /// it has not taken its place (`off`, never `placed`), it ends no farther from its place than it began and a
+    /// body's room from the member, and the member is not moved.
+    #[test]
+    fn a_walker_whose_place_is_kept_is_never_counted_placed_nor_sent_farther_from_it() {
         let (walker, member) = (id(1), id(2));
         let place = Vec3::new(0, 0, 30 * M);
         let from = Vec3::new(0, 0, 33 * M);
