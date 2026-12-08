@@ -2234,6 +2234,15 @@ impl Activities {
         }
     }
 
+    /// `body` is left off its place in `activity`, where it stands (#7044): something that stays keeps the place, and
+    /// no further walk would move the member onto it. Its taking is over, as [`Activities::placed`], but it has not
+    /// taken its place: it faces the activity's middle, as any member left where it stands ([`Activities::turns`]),
+    /// and takes its place when the members are next marked (a join, a leave).
+    pub fn left_off(&mut self, activity: Id, body: Id) {
+        self.placed(activity, body);
+        self.unplaced.push((activity, body));
+    }
+
     /// `ask.soul` takes `body` out of `activity`. Always accepted: membership ends now, in the log, and the activity
     /// ends when its last member has left. Returns when the body is let go: now, or, in a move, at the move's next
     /// phase end or the kind's `leave_within`, whichever is first ([`Activities::fire`]). A body that is not a member
