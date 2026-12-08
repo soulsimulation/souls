@@ -101,3 +101,15 @@ test('production\'s file names no world: one @@WORLD_LINES@@ line, filled at ins
     assert.match(t, /\?Content-Security-Policy "frame-ancestors 'self'"/, name);
   }
 });
+
+// #7079: production's front door serves files only from the live release, which each release writes; /mars-assets is
+// not its own rule: `import blobs` answers a name staged in the blobs folder (activate.sh's blobs-follow restages it from
+// the release), and today's launcher every other from the release's mars-web. A folder put by hand never serves it.
+test('production\'s file serves files only from the live release, and leaves /mars-assets to the blobs folder and the launcher', () => {
+  const code = FILES['soul-game-moved.caddy'].split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  const roots = [...code.matchAll(/^\s*root\s+(?:\*\s+)?(\/\S+)/gm)].map((m) => m[1]);
+  assert.ok(roots.length > 0, 'soul-game-moved.caddy serves no file: the test no longer reads it');
+  for (const r of roots) assert.match(r, /^\/srv\/sim-worlds\/production\//, `soul-game-moved.caddy serves files from ${r}, a folder no release writes`);
+  assert.doesNotMatch(code, /mars-assets/, 'soul-game-moved.caddy routes /mars-assets itself');
+  assert.match(code, /^\s*import blobs$/m, 'soul-game-moved.caddy no longer imports the blobs folder\'s rules');
+});

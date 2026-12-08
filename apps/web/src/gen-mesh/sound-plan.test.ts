@@ -251,3 +251,43 @@ test('a dance floor plays its track while a DJ plays, on the world\'s beat, and 
   assert.equal(danceAudible({ ...page, webdriver: true }), false);
   assert.equal(danceAudible({ ...page, webdriver: true, search: '?world=eden&sound=1' }), true);
 });
+
+// #6484 (#6832): a band's tune row names its `player` link; its piece is its `tune` field
+import { endsGain, givesWay, pieceOf, tuneEnds, type LinkEnds } from './sound-plan.ts';
+import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
+const tunesList = [{ id: 'tune:a', moods: ['calm'] }, { id: 'tune:b', moods: ['calm'] }];
+const stand = 'stand', linkRow: LookRow = { do: 'sound', sound: 'tune', field: 'playing', at: { true: 700, false: 0 }, tune_from: 'tune', link: 'player', reach_mm: 24000 };
+const ownRow: LookRow = { do: 'sound', sound: 'tune', field: 'music', at: { calm: 700 }, mood: 'calm', reach_mm: 18000 };
+const ensemble = (players: string[]): LinkEnds => ({
+  ends: (t, l) => (t === stand && l === 'player' ? players : t === stand ? [] : null),
+  holders: (t) => ({ piano: ['p1'], drums: ['p2'], harp: ['p9'] } as Record<string, string[]>)[t] ?? [],
+  at: (b) => ({ p1: [0, 0, 0], p2: [10, 0, 0] } as Record<string, [number, number, number]>)[b] ?? null,
+});
+
+test('#6484: a tune row plays its tune, its mood\'s pick, or the piece its field names (a tune id, or a place in the list)', () => {
+  const values = () => ['none', 'waltz', 'night_train'], pick = (m: string) => tunesList.find((t) => t.moods.includes(m));
+  assert.deepEqual(pieceOf({ tune: 'tune:b' }, {}, values, tunesList, pick), { tune: tunesList[1] });
+  assert.deepEqual(pieceOf({ mood: 'calm' }, {}, values, tunesList, pick), { tune: tunesList[0] });
+  assert.deepEqual(pieceOf({ tune_from: 'tune' }, { tune: 'night_train' }, values, tunesList, pick), { record: 'night_train', list: ['none', 'waltz', 'night_train'] });
+  assert.deepEqual(pieceOf({ tune_from: 'tune' }, { tune: 'tune:a' }, values, tunesList, pick), { tune: tunesList[0] });
+  assert.equal(pieceOf({ tune_from: 'tune' }, { tune: 'polka' }, values, tunesList, pick), null);
+  assert.equal(pieceOf({ tune_from: 'tune' }, {}, values, tunesList, pick), null);
+});
+
+test('#6484: instruments whose players are at a link row\'s ends give way to it; one played alone keeps its own tune', () => {
+  const E = ensemble(['p1', 'p2']), table = (t: string) => (t === stand ? [linkRow] : [ownRow]);
+  const ends = tuneEnds([stand, 'piano', 'drums', 'harp'], table, E);
+  assert.deepEqual([...ends].sort(), ['p1', 'p2']);
+  assert.equal(givesWay('piano', ends, E), true);
+  assert.equal(givesWay('drums', ends, E), true);
+  assert.equal(givesWay('harp', ends, E), false, 'its player is in no band');
+  assert.equal(givesWay('piano', tuneEnds([stand], table, ensemble([])), ensemble([])), false, 'nobody has joined');
+});
+
+test('#6484: a link row is heard at its ends, as loud as at the nearest; unknown ends leave it at its thing', () => {
+  const E = ensemble(['p1', 'p2']);
+  assert.equal(endsGain(['p1', 'p2'], E, 9, 0, 0, 24, 0.7), 0.7 * (1 - 1 / 24) ** 2, 'from p2, 1 m away');
+  assert.ok(endsGain(['p1', 'p2'], E, 9, 0, 0, 24, 0.7)! > endsGain(['p1'], E, 9, 0, 0, 24, 0.7)!);
+  assert.equal(endsGain([], E, 0, 0, 0, 24, 0.7), 0, 'no player: heard nowhere');
+  assert.equal(endsGain(null, E, 0, 0, 0, 24, 0.7), null);
+});

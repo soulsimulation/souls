@@ -145,7 +145,7 @@ test('answers are cached until something changes, and nothing changes when nothi
   assert.equal(f.of('nobody'), null);
 });
 
-test('publicLinks keeps public member and reserves links only', () => {
+test('publicLinks keeps public member and reserves links, and kinds\' own links (#6484)', () => {
   const id = (n: number) => [new Uint8Array(16).fill(1), n];
   const key = (v: unknown) => `k${(v as [Uint8Array, number])[1]}`;
   const everyone = new Map([[1, 1]]), some = new Map([[1, 2]]);
@@ -155,7 +155,9 @@ test('publicLinks keeps public member and reserves links only', () => {
     [id(3), 'souls:body-of', id(7), everyone],
     [id(4), 'souls:member', id(8), some],
     [id(9), 'souls:member', 'not an id', everyone],
-  ], (v) => { if (!Array.isArray(v)) throw Error('id'); return key(v); }), [['souls:member', 'k5'], ['souls:reserves', 'k6']]);
+    [id(10), 'eden:player', id(11), everyone],
+    [id(12), 'eden:player', id(13), some],
+  ], (v) => { if (!Array.isArray(v)) throw Error('id'); return key(v); }), [['souls:member', 'k5'], ['souls:reserves', 'k6'], ['eden:player', 'k11']]);
   assert.equal(publicLinks([], key), undefined);
   assert.equal(publicLinks(undefined, key), undefined);
 });
@@ -220,4 +222,29 @@ test('#6510: a change is placed when the world\'s root above the ground is not h
   f.snapshot({ removed: [], nodes: [node('ground', 'eden:ground@1', 'root', { pos: [1_000_000, 0, 0] })] });
   f.part(part(1, [node('shrub', 'core/shrub@1', 'ground', { pos: [4_000_000, 0, 6_000_000] })]));
   assert.deepEqual(f.changesSince(-1).map((c) => c.place), [[5, 0, 6]]);
+});
+
+test('#6484: a thing\'s link ends and holders, by the entity the page draws it as, read from either end', async () => {
+  const { entityId } = await import('../v2-engine/entity-id.ts');
+  const f = new WorldFacts();
+  f.snapshot({ removed: [], nodes: [
+    node('ground', 'eden:ground@1', null),
+    node('band', 'eden:band@9', 'ground', { pos: [2_000_000, 0, 0], links: [['eden:player', 'b1'], ['eden:leader', 'b3']] }),
+    node('piano', 'eden:piano@1', 'ground', { origin: 'e_piano1', links: [['eden:player', 'aa.7']] }),
+    node('b1', 'souls:body@1', 'ground', { soul: 'soul-aa-7', pos: [1_000_000, 0, 0] }),
+    node('b2', 'souls:body@1', 'ground', { soul: 'soul-b2', links: [['eden:player', 'band']] }),
+    node('b3', 'souls:body@1', 'ground', { soul: 'soul-b3' }),
+    node('guitar', 'eden:guitar@1', 'b2', { origin: 'e_guitar1' }),
+    node('harp', 'eden:harp@1', 'ground', { origin: 'e_harp1' }),
+  ] });
+  assert.deepEqual(f.ends(entityId('band'), 'player')?.sort(), ['b1', 'b2'], 'its own record and the body\'s');
+  assert.deepEqual(f.ends(entityId('band'), 'leader'), ['b3']);
+  assert.deepEqual(f.ends(entityId('band'), 'listener'), []);
+  assert.equal(f.ends('e_nothing', 'player'), null);
+  assert.deepEqual(f.holders('e_piano1'), ['b1'], 'a link from a Soul names its body');
+  assert.deepEqual(f.holders('e_guitar1'), ['b2'], 'held in the hand');
+  assert.deepEqual(f.holders('e_harp1'), []);
+  assert.deepEqual(f.at('b1'), [1, 0, 0]);
+  f.part(part(1, [], { removed: ['b2'] }));
+  assert.deepEqual(f.ends(entityId('band'), 'player'), ['b1']);
 });

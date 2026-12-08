@@ -45,8 +45,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use replica::activity::{
-    ActivityKind, F_EXPIRES, F_MEMBERS, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
-    State,
+    ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED, State,
 };
 use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
@@ -233,6 +232,7 @@ impl Activities {
             revision,
             state: State::Proposed,
             expires,
+            pairs: Vec::new(),
             members: vec![Member {
                 role: role.clone(),
                 body,
@@ -403,28 +403,22 @@ impl Activities {
             let mut node = self.live[&offer].node.clone();
             node.members.push(me);
             node.expires = expires;
-            let changes = vec![
-                joins(offer),
-                Change::Set {
-                    node: offer,
-                    field: F_MEMBERS,
-                    to: node.members_value(),
-                    by: None,
-                },
-                Change::Set {
-                    node: offer,
-                    field: F_EXPIRES,
-                    to: at(expires),
-                    by: None,
-                },
-            ];
+            let mut changes = vec![joins(offer)];
+            changes.extend(self.members_set(&o.kind, offer, &mut node));
+            changes.push(Change::Set {
+                node: offer,
+                field: F_EXPIRES,
+                to: at(expires),
+                by: None,
+            });
             (offer, node, changes)
         } else {
             let (pair, asker_link) = (minted(mint)?, minted(mint)?);
-            let node = Node {
+            let mut node = Node {
                 revision,
                 state: State::Proposed,
                 expires,
+                pairs: Vec::new(),
                 members: vec![
                     Member {
                         role: o.role.clone(),
@@ -436,6 +430,7 @@ impl Activities {
                     me,
                 ],
             };
+            self.pair(&o.kind, &mut node);
             let changes = vec![
                 create(&self.rules, pair, &o.kind, o.place, o.audience, &node),
                 Change::Link {
@@ -574,21 +569,14 @@ impl Activities {
         let mut node = l.node.clone();
         let driver = self.claim_joiner(c, offer, body, &me.role)?;
         node.members.push(me);
-        let mut changes = vec![
-            Change::Link {
-                link,
-                ty: name(MEMBER),
-                ends: [body, offer],
-                owner: End::Second,
-                audience: o.audience,
-            },
-            Change::Set {
-                node: offer,
-                field: F_MEMBERS,
-                to: node.members_value(),
-                by: None,
-            },
-        ];
+        let mut changes = vec![Change::Link {
+            link,
+            ty: name(MEMBER),
+            ends: [body, offer],
+            owner: End::Second,
+            audience: o.audience,
+        }];
+        changes.extend(self.members_set(&o.kind, offer, &mut node));
         let mut fields = BTreeMap::from([(1, offer.to_value())]);
         // The crew is still forming: its node, not started yet, holds the offer's renewed lapse as its expiry.
         let renewed = self.renewed(offer, o, body, ask.at);

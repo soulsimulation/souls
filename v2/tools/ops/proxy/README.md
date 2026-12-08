@@ -9,7 +9,7 @@ header; which public paths go where is [`front-paths.json`](front-paths.json), a
 
 | File | Installed as | What it is |
 |---|---|---|
-| `soul-game-moved.caddy` | `/etc/caddy/sites/soul-game.caddy` | **production's `soul.game`**: no world named; its lines come from the routes table at install |
+| `soul-game-moved.caddy` | `/etc/caddy/sites/soul-game.caddy` | **production's `soul.game`**: no world named; its lines come from the routes table at install; files only from the live release, `/mars-assets` left to the blobs folder and the launcher ([operations](../../../../docs/operations.md#the-mars-web-files-mars-assets)) |
 | `frontdoor-install.sh` | not installed | **the one command**: checks, renders, installs, checks through the front door, puts the file before back on a failure; `undo`; `render <out>` |
 | `moved-install.sh` | not installed | its steps (`lines`, `render`, `install`, `undo`), run by `frontdoor-install.sh` |
 | `front-paths.json`, `front-paths.test.mjs` | not installed | what goes where, and the test that holds both files, the launcher's `AGENT_PATH` and the origin's routes to it |

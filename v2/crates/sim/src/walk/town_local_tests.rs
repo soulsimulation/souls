@@ -774,6 +774,120 @@ fn a_building_edit_rebuilds_only_its_squares_and_building_and_equals_the_whole()
     println!("stairs taken away: {local} rebuilt locally");
 }
 
+/// A creator's building 2 m square inside its four walls, with its floor and one room, at (x + 8, z + 4) m: a giant
+/// body (1.3 m) fits nowhere on its floor, a standard one does.
+fn narrow_building(t: &Town, (x, z): (i64, i64)) -> Part {
+    let (bk, fk, rk) = building_kinds(t);
+    let (b, f, r) = (new_id(t, 1), new_id(t, 2), new_id(t, 3));
+    let solids = vec![
+        row(&[-1000, 0, 100, 1000, 0, 0, 2500, 1, 0]),
+        row(&[1000, 0, 100, 1000, 0, 0, 2500, 1, 0]),
+        row(&[0, -1000, 1000, 100, 0, 0, 2500, 1, 0]),
+        row(&[0, 1000, 1000, 100, 0, 0, 2500, 1, 0]),
+    ];
+    part(
+        t,
+        vec![
+            Change::Create {
+                node: b,
+                kind: bk,
+                pose: on_ground(t, Vec3::new((x + 8) * M, 0, (z + 4) * M)),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(F_SOLIDS, Value::Array(solids))]),
+            },
+            Change::Create {
+                node: f,
+                kind: fk,
+                pose: under(b),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([
+                    (F_LEVEL, int(0)),
+                    (
+                        F_SURFACES,
+                        Value::Array(vec![Value::Array(vec![
+                            int(0),
+                            polygon(-1000, 1000, -1000, 1000),
+                        ])]),
+                    ),
+                ]),
+            },
+            Change::Create {
+                node: r,
+                kind: rk,
+                pose: under(f),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([
+                    (F_LEVEL, int(0)),
+                    (F_HEIGHT, int(2500)),
+                    (F_OUTLINE, polygon(-900, 900, -900, 900)),
+                ]),
+            },
+        ],
+    )
+}
+
+/// #7076: a building a class has nothing to stand on in (`bare`) is read again alone, never a reason to build that
+/// class's whole ground, and the town equals the whole after it is placed (its squares cut again) and after a change
+/// under its floor alone (the building read again, no square cut).
+#[test]
+fn a_building_too_narrow_for_a_class_is_read_alone_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let at = clear_row(&t);
+    let (b, room) = (new_id(&t, 1), new_id(&t, 3));
+    let p = narrow_building(&t, at);
+    let (r, _) = rebuilt(&t, &p);
+    assert!(
+        !r.whole() && r.whole_classes().is_empty(),
+        "placed, it is cut again in every class, none built whole ({:?}, {:?})",
+        r.why,
+        r.whole_classes()
+    );
+    assert!(r.squares() > 0, "its squares are cut again");
+    t.install(r, &p)
+        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    let of = |bs: &[Building]| bs.iter().find(|x| x.thing == b).cloned();
+    let giant = of(&t.classes[&Size::Giant].buildings).expect("the giant class lists it");
+    assert!(bare(&giant), "a giant body has nothing of it to stand on");
+    assert!(reach(&giant).is_none(), "so it has no reach");
+    let standard = of(&t.buildings).expect("the standard class lists it");
+    assert!(!bare(&standard), "a standard body stands on its floor");
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 300);
+    assert!(d.is_empty(), "placed, the town equals the whole: {d:?}");
+    // Its room made narrower: a change under its floor alone, so no square is cut and the building is read again.
+    let change = Change::Set {
+        node: room,
+        field: F_OUTLINE,
+        to: polygon(-800, 800, -800, 800),
+        by: None,
+    };
+    let p = part_on(&t, room, vec![change]);
+    let (r, _) = rebuilt(&t, &p);
+    assert!(
+        !r.whole() && r.whole_classes().is_empty(),
+        "its floor changed, it is read again in every class, none built whole ({:?}, {:?})",
+        r.why,
+        r.whole_classes()
+    );
+    assert_eq!(
+        (r.squares(), r.buildings()),
+        (0, 1),
+        "no square cut, the one building read again"
+    );
+    t.install(r, &p)
+        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    let giant = of(&t.classes[&Size::Giant].buildings).expect("the giant class lists it");
+    assert!(bare(&giant), "still nothing for a giant body to stand on");
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 300);
+    assert!(
+        d.is_empty(),
+        "its floor changed, the town equals the whole: {d:?}"
+    );
+}
+
 #[test]
 fn a_building_with_front_doors_moved_removed_and_placed_equals_the_whole() {
     let w = testworld::generate(1, 0).expect("the test world");
