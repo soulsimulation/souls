@@ -18,6 +18,10 @@
 //!   activity as it holds it); `most`, how many such children at most, is part of the meaning, so the kind's hash
 //!   covers it, and a child with none is refused (`entry-value`), as the format bounds every child.
 //!
+//! A `closed` section (9, `{"audience": rule, "fields": [...]}`, the format's section 9) is read for its audience: a
+//! state field with no audience of its own takes the section's (the fields it names declare none, #6968), so every
+//! reader of an entry gets the same kind. The section itself is the view tier's rule and is in no section here.
+//!
 //! Any other meaning section (forms, areas, ...) is refused by name, `entry-section-not-read`, rather than
 //! dropped: a kind named without it would be named by less than its meaning. Sections 20 and up (looks, text, card,
 //! howtos, and a building kind's rooms, 24, which a place of it is given in its own edit) sit beside the meaning and
@@ -32,14 +36,17 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
     if e.get("format").and_then(Value::str) != Some("souls-entry/1") {
         return Err("entry-format: not a souls-entry/1 entry".into());
     }
+    let closed = e.get("closed").and_then(|c| c.get("audience"));
     let mut out: Vec<(u64, String)> = Vec::new();
     for (key, v) in e.obj().unwrap_or(&[]) {
         let section = match key.as_str() {
-            "from" | "format" | "looks" | "text" | "card" | "howtos" | "building" => continue,
+            "from" | "format" | "looks" | "text" | "card" | "howtos" | "building" | "closed" => {
+                continue;
+            }
             "kind" => (1, quoted(v)?),
             "owner" => (2, quoted(v)?),
-            "state" => (3, numbered_by_n(v, state_field)?),
-            "links" => (4, numbered_by_n(v, link_type)?),
+            "state" => (3, numbered_by_n(v, &|n, f| state_field(n, f, closed))?),
+            "links" => (4, numbered_by_n(v, &link_type)?),
             "points" => (5, in_order(v, point)?),
             "slots" => (6, in_order(v, slot)?),
             "children" => (11, children(v)?),
@@ -154,7 +161,7 @@ fn quoted(v: &Value) -> Result<String, String> {
 
 fn numbered_by_n(
     v: &Value,
-    each: fn(&str, &Value) -> Result<String, String>,
+    each: &dyn Fn(&str, &Value) -> Result<String, String>,
 ) -> Result<String, String> {
     let mut rows = Vec::new();
     for (name, x) in v.obj().unwrap_or(&[]) {
@@ -182,8 +189,9 @@ fn name(n: &str) -> Result<String, String> {
     quoted(&Value::s(n))
 }
 
-fn state_field(n: &str, f: &Value) -> Result<String, String> {
-    let rule = f.get("audience").and_then(|a| a.get("rule"));
+/// A state field, its audience its own, else the `closed` section's (`closed`, #6968).
+fn state_field(n: &str, f: &Value, closed: Option<&Value>) -> Result<String, String> {
+    let rule = f.get("audience").or(closed).and_then(|a| a.get("rule"));
     // A text field with no words yet has `null` for its default: no reference, `{}`.
     let default = match f.get("default") {
         Some(Value::Null) if f.get("type").and_then(Value::str) == Some("text") => {
@@ -308,5 +316,65 @@ mod tests {
         let other = entry_to_kind(r#"{"format": "souls-entry/1", "kind": "x:stand", "frm": 1}"#)
             .unwrap_err();
         assert_eq!(other, "entry-section-not-read: frm");
+    }
+
+    /// #6968: a state field with no audience of its own (a count a `closed` section names) takes the section's, where
+    /// the entry becomes a kind, for every reader: a wardrobe's `garments` (storage) and a fridge's `pies` (kitchen)
+    /// load with their sections' rule, and a field with its own audience keeps it. Without the section's, the kind
+    /// loader refused the whole entry (`kind-state`: no audience).
+    #[test]
+    fn i6968_a_field_with_no_audience_takes_the_closed_sections() {
+        use crate::rules::json::{Value, parse};
+        for (file, count) in [("storage/wardrobe", 29), ("kitchen/fridge", 29)] {
+            let path = format!(
+                "{}/../../../content/kinds/{file}.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let mut e = parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let closed = e.get("closed").and_then(|c| c.get("audience")).cloned();
+            let rule = closed
+                .as_ref()
+                .and_then(|a| a.get("rule"))
+                .and_then(Value::str)
+                .expect("a closed section's rule")
+                .to_owned();
+            // The meaning a kind loader reads: no forms, roles or stock (worldd's F4 loader).
+            if let Value::Obj(o) = &mut e {
+                o.retain(|(k, _)| !["forms", "roles", "stock"].contains(&k.as_str()));
+            }
+            let field = e
+                .get("state")
+                .and_then(Value::obj)
+                .and_then(|s| {
+                    s.iter()
+                        .find(|(_, f)| f.get("n") == Some(&Value::Int(count)))
+                })
+                .map(|(_, f)| f.clone())
+                .expect("the count");
+            assert!(
+                field.get("audience").is_none(),
+                "{file}: no audience of its own"
+            );
+            let text = entry_to_kind(&e.to_json()).expect("numbered");
+            let mut kinds = crate::kinds::Kinds::default();
+            let named = kinds.load(&[(file, text.as_str())]);
+            assert_eq!(named.len(), 1, "{file} loaded: {:?}", kinds.refused());
+            let def = kinds.get(named[0].as_str()).expect("its kind");
+            println!(
+                "{file}: field {count} {:?}, field 28 {:?}",
+                def.state[&(count as u64)].audience,
+                def.state[&28].audience
+            );
+            assert_eq!(
+                def.state[&(count as u64)].audience.as_str(),
+                rule,
+                "{file}: the section's rule"
+            );
+            assert_eq!(
+                def.state[&28].audience.as_str(),
+                "everyone",
+                "{file}: its own kept"
+            );
+        }
     }
 }
