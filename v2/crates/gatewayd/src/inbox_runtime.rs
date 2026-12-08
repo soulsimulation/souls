@@ -99,7 +99,7 @@ impl Runtime {
     pub fn gauge(&self) -> String {
         let w = &self.writing;
         format!(
-            "kept words: {} waiting for the writer, largest burst {}, slowest flush {} ms{}",
+            "kept words: {} writes waiting for the writer, largest burst {}, slowest flush {} ms{}",
             w.waiting.load(Ordering::SeqCst),
             w.largest.load(Ordering::SeqCst),
             w.slowest_us.load(Ordering::SeqCst) / 1000,
@@ -110,25 +110,32 @@ impl Runtime {
             },
         )
     }
-    /// #7045: how many words wait for the writer; a stopping gateway waits for none within its drain.
+    /// #7045: how many writes (kept words and changed states) wait for the writer; a stopping gateway waits for none
+    /// within its drain.
     pub fn waiting(&self) -> u64 {
         if self.writing.stopped.load(Ordering::SeqCst) {
             return 0;
         }
         self.writing.waiting.load(Ordering::SeqCst)
     }
+    /// Tests: waits until the writer has done every write handed to it, so a test's folder can be removed.
+    #[cfg(test)]
+    pub(crate) fn settled(&self) {
+        for _ in 0..10_000 {
+            if self.waiting() == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("the kept-words writer did not finish within ten seconds");
+    }
     /// Hands a job to the writer. A writer that has stopped is an error, logged each time: its words are gaps.
     fn hand(&self, gw: &Gateway, job: Job) -> bool {
-        let word = matches!(job, Job::Word(..));
-        if word {
-            self.writing.waiting.fetch_add(1, Ordering::SeqCst);
-        }
+        self.writing.waiting.fetch_add(1, Ordering::SeqCst);
         if self.writer.send(job).is_ok() {
             return true;
         }
-        if word {
-            self.writing.waiting.fetch_sub(1, Ordering::SeqCst);
-        }
+        self.writing.waiting.fetch_sub(1, Ordering::SeqCst);
         (gw.log)(
             "error: the kept-words writer has stopped; a kept word is lost and counted as a gap",
         );
@@ -710,6 +717,7 @@ fn write_kept(
         let Some(runtime) = runtime.upgrade() else {
             return;
         };
+        let jobs_in_burst = burst.len() as u64;
         let (mut kept, mut to) = (Vec::new(), Vec::new());
         for job in burst {
             if let Job::Word(gw, grant, item, handle) = job {
@@ -722,7 +730,6 @@ fn write_kept(
         let started = crate::times::stamp();
         let (stored, flush) = runtime.store().put_burst(kept, now());
         let failed = flush.write();
-        writing.waiting.fetch_sub(words, Ordering::SeqCst);
         let took = crate::times::stamp().saturating_sub(started);
         writing.slowest_us.fetch_max(took, Ordering::SeqCst);
         if !failed.is_empty() {
@@ -739,6 +746,7 @@ fn write_kept(
         if words > 0 {
             runtime.notify();
         }
+        writing.waiting.fetch_sub(jobs_in_burst, Ordering::SeqCst);
     }
 }
 
@@ -859,6 +867,7 @@ mod retention_tests {
         assert!(!runtime.store().entries().contains_key(&grant.to_text()));
         gw.closing.send_replace(true);
         tokio::task::yield_now().await;
+        runtime.settled();
         std::fs::remove_dir_all(path).unwrap();
     }
     #[tokio::test]
@@ -902,6 +911,7 @@ mod retention_tests {
         assert!(runtime.frame(&gw, grant).is_none());
         runtime.capture(&gw, grant).await;
         assert!(!runtime.store().entries().contains_key(&grant.to_text()));
+        runtime.settled();
         std::fs::remove_dir_all(path).unwrap();
     }
     #[tokio::test]
@@ -969,6 +979,7 @@ mod retention_tests {
         assert_eq!((after.1, after.2), (before.1, before.2));
         let theirs = contents(&runtime.frame(&gw, other).unwrap());
         assert_eq!(ids(&theirs.0), vec![Json::s("other")]);
+        runtime.settled();
         std::fs::remove_dir_all(path).unwrap();
     }
 }
