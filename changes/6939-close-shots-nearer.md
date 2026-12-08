@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-Broadcast now films its close shots from near a Soul, head and shoulders, and covers Souls together as sequences of wide, medium and close shots by default.
+Broadcast's close shots with `?shots=sequences` now come from a camera near the Soul, so they show it head and shoulders.
