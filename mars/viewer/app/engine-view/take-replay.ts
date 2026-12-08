@@ -34,7 +34,7 @@ import { ComponentViews } from './components.ts';
 import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
-import { GAIT_ACTS, GESTURE_FADE, HumanViews, REST_ACTS, pointAimOf, type Hands, type SampledHuman , type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { GAIT_ACTS, GESTURE_FADE, HumanViews, REST_ACTS, pointAimOf, type Hands, type SampledHuman , type SeatGlide, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
 import { walkCum } from './take-walk.ts';
@@ -201,6 +201,13 @@ function seatTiming(moves: { t: number[]; v: (SeatMoveRec | null)[] }, tick: num
     return { start: s(r.cut), contact: s(r.cut), land: s(r.cut + Math.max(r.cut - r.start, one)) };
   if ((leaving ? r.kind === 'rise' : r.kind === 'sit') && at > r.start - one && at < r.contact + one) return { start: s(r.start), contact: s(r.contact), land: s(r.land) };
   return undefined;
+}
+
+/** #6871: a seat move's start origin walks as the body was drawn walking the moment before it (the posture change's
+ *  `fromWalk`: the walk's weight and distance there), so the seat clip blends in from the stride on screen, not from a
+ *  standing pose swapped in on the move's first frame. Any other origin stands (weight 0), as before. */
+function originWalk(phase: number, pc: PostureChange, current: SampledHuman): { walk: number; walkDist: number } {
+  return phase === 0 && pc.fromWalk ? { walk: pc.fromWalk.weight, walkDist: pc.fromWalk.distance } : { walk: 0, walkDist: current.walkDist };
 }
 
 export class TakePeople {
@@ -444,7 +451,7 @@ export class TakePeople {
         const take = before >= 0 ? this.take : this.history.find(t => { const offset = t.startTick - this.take.startTick; return before >= offset && before < offset + t.ticks; });
         const body = take && recordedBody(recordOf(take,id)?.body,e.state), nativeHands = nativeHandsOf(body);
         const heldEntries = recordedHeldSet(e.state.heldEntries), consumeMove = recordedConsumeMove(e.state.consumeMove);
-        sample = { id, p: [...current.p], yaw: current.yaw, walk: 0, walkDist: current.walkDist, activity: e.activity, hands: e.hands, ...(Array.isArray(e.state.formPress) ? { formPress: e.state.formPress as SampledHuman['formPress'] } : {}), ...(heldEntries?.entries.length !== 0 && typeof e.state.prop === 'string' ? { prop: e.state.prop } : {}),
+        sample = { id, p: [...current.p], yaw: current.yaw, ...originWalk(phase, pc, current), activity: e.activity, hands: e.hands, ...(Array.isArray(e.state.formPress) ? { formPress: e.state.formPress as SampledHuman['formPress'] } : {}), ...(heldEntries?.entries.length !== 0 && typeof e.state.prop === 'string' ? { prop: e.state.prop } : {}),
           ...(body?.modelUrl ? { bodyModel: admittedBodyUrl(body.modelUrl) ?? body.modelUrl } : body?.params && typeof body.model === 'string' ? { bodyModel: body.model } : {}),
           ...(nativeHands ? { nativeHands } : {}), ...(heldEntries ? { heldEntries } : {}), ...(consumeMove ? { consumeMove } : {}),
           ...(pointAim ? { pointAim, pointAimTime: (this.take.startTick + before) * this.take.dt * 1e6 } : {}), ...gestureHandOf(e.state),
@@ -462,6 +469,28 @@ export class TakePeople {
       }
     }
     return result;
+  }
+
+  /** #6871: the glide of the recorded sit or rise `current` is in (or within ACT_BLEND past its end): the world's point
+   *  and heading at its start and end, read from this window or a retained neighbour (none when one is not here yet: the
+   *  feet are then drawn as the clip has them), and for a sit the body as drawn the moment before it. */
+  private seatGlide(id: string, tick: number, current: SampledHuman): SeatGlide | undefined {
+    const pc = current.postureChange, tm = pc?.timing, plan = seatTransition(pc, current.activity ?? 'idle', current.baseActivity);
+    if (!pc || !tm || !plan) return undefined;
+    const kind = plan.activity === 'sit-down' ? 'sit' : 'rise', [g0, g1] = kind === 'sit' ? [tm.start, tm.contact] : [tm.contact, tm.land];
+    if (!(g1 > g0) || pc.age < g0 || pc.age > g1 + ACT_BLEND) return undefined;
+    const at = (age: number) => {
+      const k = tick - (pc.age - age) / this.take.dt;
+      const take = [this.take, ...this.history].find(t => { const o = t.startTick - this.take.startTick; return k >= o && k <= o + t.ticks; });
+      const e = take && sampleTake(take, (k + this.take.startTick - take.startTick) * take.dt).entities[id];
+      return e ? { p: [...e.p] as [number, number, number], yaw: e.yaw } : undefined;
+    };
+    const from = at(g0), to = at(g1);
+    if (!from || !to) return undefined;
+    const change = tick - pc.age / this.take.dt, start = kind === 'sit' ? this.seatOrigin(id, change + 1e-4, { ...current, postureChange: { ...pc, age: 1e-4 * this.take.dt } })?.sample : undefined;
+    const seatHeight = kind === 'sit' ? current.seatHeight : current.seatOrigin?.height;
+    return { kind, key: `${id}@${(this.take.startTick + change) * this.take.dt}`, u: Math.min(1, (pc.age - g0) / (g1 - g0)), after: Math.max(0, pc.age - g1), ages: [g0, g1], from, to,
+      ...(typeof seatHeight === 'number' ? { seatHeight } : {}), ...(start ? { startSample: start } : {}) };
   }
 
   /** Actual immutable predecessor context. Only the current native anchor is reused for cosmetic arm origins. */
@@ -739,6 +768,12 @@ export class TakePeople {
     // each record as last written (a later chunk may carry its cut), keyed by its kind and start
     const newest = new Map<string, SeatMoveRec>();
     for (const r of this.seatMoves.get(id)?.v ?? []) if (r) newest.set(r.kind + '@' + r.start, r);
+    // #6871: and those the next adjacent window begins (a sit started at this window's end): its glide is no walk here
+    // either, so the walk eases out to the stop as it does when the sit starts inside a window
+    const next = this.neighbours.next;
+    if (next && adjacentTakes(this.take, next)) for (const [, who, field, value] of next.changes) if (who === id && field === 'seatMove') {
+      const r = seatMoveRecOf(value); if (r && !newest.has(r.kind + '@' + r.start)) newest.set(r.kind + '@' + r.start, r);
+    }
     for (const r of newest.values()) {
       if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(r.land)]); }
       // a sit cut before its contact glides back for as long as it had run (D1b)
@@ -858,7 +893,7 @@ export class TakePeople {
         e.state.nativeCarry=true;
         if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
       }
-      person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);people.push(person);
+      person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);const glide=this.seatGlide(id,frame.tick,person);if(glide)person.seatGlide=glide;people.push(person);
     }
     this.stairs(comps);
     // PC03 (#682): a recorded loose-material transport is drawn by the entity layer's authored mesh at this same recorded

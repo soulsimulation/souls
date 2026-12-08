@@ -217,9 +217,17 @@ pub(crate) fn unfit(kind: &str, old: &Json, new: &Json) -> Vec<String> {
     out
 }
 
-/// How slot `now` admits less than `was` did, if it does: what it admits, which kinds, how many, how large.
+/// How slot `now` admits less than `was` did, if it does: what it admits, which kinds, how many, how large, or how
+/// its places are arranged (#6479: a body held in one would be at a place the slot no longer has).
 fn slot_narrowed(was: &Json, now: &Json) -> Option<String> {
     let text = |v: &Json, key: &str| v.get(key).map(Json::to_json);
+    if text(was, "arrange") != text(now, "arrange") {
+        return Some(format!(
+            "arranged {}, now {}",
+            text(was, "arrange").unwrap_or_else(|| "as a grid".into()),
+            text(now, "arrange").unwrap_or_else(|| "as a grid".into())
+        ));
+    }
     if text(was, "admits") != text(now, "admits") {
         return Some(format!(
             "admits {}, now {}",
@@ -532,5 +540,32 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("worldd entries: {world}: not staged: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #6479: a slot arranged otherwise, or arranged where it was a grid, moves its places under whoever holds them.
+    #[test]
+    fn a_slot_arranged_otherwise_is_narrowed() {
+        let slot = |arrange: &str| {
+            json::parse(&format!(
+                r#"{{"admits": "body", "most": 40, "at_mm": [0, 0, 0]{arrange}}}"#
+            ))
+            .unwrap()
+        };
+        let (grid, rows, line) = (
+            slot(""),
+            slot(r#", "arrange": {"shape": "rows"}"#),
+            slot(r#", "arrange": {"shape": "line"}"#),
+        );
+        assert_eq!(slot_narrowed(&rows, &rows), None);
+        assert_eq!(
+            slot_narrowed(&grid, &rows).as_deref(),
+            Some(r#"arranged as a grid, now {"shape":"rows"}"#)
+        );
+        assert!(slot_narrowed(&rows, &line).is_some());
     }
 }

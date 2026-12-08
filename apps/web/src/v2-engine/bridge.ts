@@ -70,6 +70,10 @@ export type V2View = {
   /** #4535: the stream's format this bundle cannot read, while the page shows its notice and reloads (stream-format.ts). */
   reloading?: number;
   parts: number;
+  /** #5566, counted, never sent: parts that came more than LATE_PART_MS after the one before them (the page's clock),
+   *  and samples whose time is inside a chunk already made (drawn in the next one instead). */
+  lateParts: number;
+  lateSamples: number;
   /** #4684: the reader is catching up: how many parts it was behind at its latest word, and how many words it has said
    *  (each one the stream alive); absent once a part or a snapshot has come since. */
   catching?: { behind: number; said: number };
@@ -136,6 +140,8 @@ export const CHUNK = 10;
  *  for a part that comes late, where the old socket's one-second chunks need 30. The least that holds no more frames
  *  (PL, measured: parts come 0.49 to 0.51 s apart nine times in ten; 11 ticks doubles the 0.1 s and longer holds). */
 export const PLAY_DELAY = 12;
+/** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
+export const LATE_PART_MS = 600;
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 const rotate = (q: Mat['q'], v: [number, number, number]): [number, number, number] => {
   const [w, x, y, z] = q, [vx, vy, vz] = v;
@@ -152,7 +158,7 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 const KEEP_CHUNKS_US = 12_000_000;
 
 export class V2Bridge {
-  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, speech: [], conversations: [], ticker: [], world: null };
+  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new Map<string, NodeRec>();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
@@ -168,6 +174,11 @@ export class V2Bridge {
   /** The v2 body catalogue by hash (`souls/bodies/1`), once given (`looks`): a body-kind hash's old-page look. */
   private catalogue: Map<string, CatalogueBody> | null = null;
   private readonly built = new Map<number, RecordedChunk>();
+  /** When the last part came (performance.now), for `lateParts`. */
+  private lastPartAt: number | null = null;
+  /** #5566: chunks made before a sample inside them came: made again at the next publish if the page has not begun
+   *  playing them, so the body is not held through one and jumped at the next. */
+  private readonly stale = new Set<number>();
   /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
   private said: Said[] = [];
   private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
@@ -222,6 +233,9 @@ export class V2Bridge {
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = new Map(bodies.map((b) => [b.hash, b])); }
 
   stop(): void { this.worker?.terminate(); this.worker = null; }
+
+  /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
+  hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
 
   /** #4535: reload the page for a stream format its bundle cannot read (stream-format.ts); a test replaces it. */
   reloadFor: (format: number) => boolean = (format) => reloadForFormat(format);
@@ -296,6 +310,9 @@ export class V2Bridge {
     for (const [k, at] of this.saidSeen) { if (at >= p.to - SAID_KEEP_US) break; this.saidSeen.delete(k); }
     this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
     this.view.parts++;
+    const now = performance.now();
+    if (this.lastPartAt !== null && now - this.lastPartAt > LATE_PART_MS) this.view.lateParts++;
+    this.lastPartAt = now;
     delete this.view.catching;
     this.publish();
   }
@@ -553,6 +570,8 @@ export class V2Bridge {
   /** One motion sample (µm, in `frame`'s frame) into the body's world track (mm); a sample in a frame the copy cannot
    *  place is not drawn. */
   private sample(id: string, frame: string, slot: number | null, at: number, pos: [number, number, number]): void {
+    const into = Math.floor(at / TICK_US / this.chunk) * this.chunk;
+    if (this.built.has(into)) { this.view.lateSamples++; this.stale.add(into); }
     // K4: in a frame on a course (a balloon's rider) the body is where the course has its frame at each time
     const moving = this.onCourseFrame(frame, slot);
     const placeAt = (t?: number): [number, number, number] | null => {
@@ -644,10 +663,19 @@ export class V2Bridge {
     if (JSON.stringify([...souls.values()]) !== JSON.stringify([...this.view.souls.values()])) this.view.souls = souls;
     // The page plays a little behind serverTick + the time since it came: it moves (and its time restarts) only when a
     // whole new chunk is in, so the page's estimate of the world's tick never steps back.
+    const ladders = end !== this.view.takes.serverTick || this.stale.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
+    // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
+    // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
+    if (this.stale.size) {
+      const t = this.view.takes, playing = t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay + 1;
+      let remade = false;
+      for (const from of this.stale) if (from > playing && this.built.has(from)) { this.built.set(from, chunkOf(bodies, from, { ...this.frame, datetime: this.datetime((from + this.chunk) * TICK_US) }, this.chunk, things, ladders)); remade = true; }
+      this.stale.clear();
+      if (remade && end === t.serverTick) this.view.takes = { ...t, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick) };
+    }
     if (end === this.view.takes.serverTick) return;
     this.speak(end);
     const datetime = this.datetime(end * TICK_US);
-    const ladders = laddersOf(this.nodes.values(), (id) => this.world(id)); // E205: the floors' ladder rows, world mm
     for (let from = first; from < end; from += this.chunk) if (from >= 0 && !this.built.has(from)) this.built.set(from, chunkOf(bodies, from, { ...this.frame, datetime }, this.chunk, things, ladders));
     for (const from of [...this.built.keys()]) if (from < first) this.built.delete(from);
     // samples kept a body: a minute of world time before the oldest chunk kept
