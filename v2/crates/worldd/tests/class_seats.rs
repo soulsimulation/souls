@@ -13,7 +13,7 @@
 //!   class rises from it, as the sit's own check asks before it seats anyone.
 //! - Served: one world per class, as `worldd serve` runs it; a Soul walks to a start west of the table, puts on a
 //!   body of its class (`life:wear`) and joins the party as a guest (`eden:join_the_party`, the form the client's
-//!   `join` sends): it ends seated.
+//!   `join` sends): it ends seated, and then leaves (`eden:leave_the_party`): it rises.
 //!
 //! `cargo test -p worldd --test class_seats -- --nocapture` from `v2/` (the served test: four worlds at once, about
 //! half a minute).
@@ -99,9 +99,12 @@ fn entries(dir: &Path, out: &mut Vec<(String, Json)>) {
     }
 }
 
+/// A seat (its thing's facts id and its slot) and where a body rises from it, mm, if anywhere.
+type Rise = (String, u64, Option<(i64, i64)>);
+
 /// Each seat of the party scene as `worldd serve` registers it (the thing's facts id and the slot), and whether a body
 /// of `size` rises from it (`sim::slots::rise_point` on the class's ground): where it would stand, mm, or `None`.
-fn rises(size: Size) -> Vec<(String, u64, Option<(i64, i64)>)> {
+fn rises(size: Size) -> Vec<Rise> {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = party_facts();
     let mut found = Vec::new();
@@ -333,7 +336,7 @@ fn act(
     }
 }
 
-/// One world of `class`: its Soul walks to a start west of the table, puts on its body, and joins as a guest.
+/// One world of `class`: its Soul walks to a start west of the table, puts on its body, joins as a guest and leaves.
 fn joins(class: &str, height: i64) -> Result<(), String> {
     let text = party_facts();
     let im = import_eden::load(&text).expect("the scene loads");
@@ -390,7 +393,18 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
             "eden:join_the_party",
             Some(im.nodes[TABLE]),
             BTreeMap::new(),
+        )?;
+        // And rises from its seat again, on its class's ground.
+        act(
+            &mut s,
+            lineage,
+            body,
+            21,
+            "eden:leave_the_party",
+            Some(im.nodes[TABLE]),
+            BTreeMap::new(),
         )
+        .map_err(|e| format!("seated, but never rose: {e}"))
     })();
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
@@ -399,7 +413,7 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
 
 /// Before the fix the medium, large and giant guests were refused `place-no-stand-point`, as in the rehearsal.
 #[test]
-fn a_guest_of_every_class_joins_the_party() {
+fn a_guest_of_every_class_joins_and_leaves_the_party() {
     let classes = [
         ("standard", 1_750),
         ("medium", 2_000),
