@@ -77,7 +77,7 @@ impl Hosts {
     }
 
     /// [`Hosts::call`] within `within` at most: a call cut shorter than its verb's limit that runs out leaves the
-    /// machine as it was (only a full limit unanswered marks it down).
+    /// machine as it was (only nearly a full limit unanswered marks it down: a pass's first call).
     pub fn call_within(
         &self,
         machine: Option<&str>,
@@ -101,7 +101,7 @@ impl Hosts {
             }
         }
         let answer = (self.call)(&machine, verb, body, within);
-        if within == limit(verb) && answer.as_ref().is_err_and(|e| e == UNREACHABLE) {
+        if within >= limit(verb) * 9 / 10 && answer.as_ref().is_err_and(|e| e == UNREACHABLE) {
             eprintln!(
                 "directoryd: degraded: machine {machine}: its host agent did not answer {verb}"
             );
