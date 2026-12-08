@@ -121,6 +121,41 @@ machine (`link_mbit=unknown`); with viewers served through the CDN the host carr
 viewer. Eden's content size on its own is still not recorded; the disk row
 bounds it by the whole worlds' data.
 
+## The machines list
+
+Worlds on more than one machine (#6537) start from one root-owned file beside the service's other settings,
+`/etc/souls/machines.json` (`SOULS_MACHINES` names another). Nothing else may add a machine.
+
+```json
+{ "schema": "souls/machines/1", "machines": {
+    "m1": { "address": "10.0.0.1", "memory_bytes": 68719476736, "accepts": false },
+    "m2": { "address": "10.0.0.2", "memory_bytes": 68719476736, "accepts": true, "origin_port": 7320 } } }
+```
+
+Each machine has a neutral name, its private IPv4 address (a literal, never a name; each address once), its memory,
+whether it accepts new worlds, and optionally the port of its own viewers' origin (default 7320). A machine knows its
+own name from `SOULS_MACHINE`, which must be a listed one wherever the list is present.
+
+A world's route (`souls/world-routes/1`) may name its machine: `"machine": "m2"`. A route that names none is on this
+machine, so a routes file from before the list is valid unchanged. One check, `gatewayOf` in
+`v2/tools/origin/world-routes.mjs`, decides which gateway each reader of the routes may dial (the viewers' origin and
+the agents' relay, the launcher's fence, the chat-app connector's worlds):
+
+- a world here: loopback, or this machine's own listed address;
+- a world on another machine: exactly the listed address of the machine its route names;
+- anything else is refused as before (`world-routing-unconfigured`): an unlisted address, an unlisted machine, a
+  route that names one machine and points at another, any scheme but `http`.
+
+A request never names an upstream: the host comes only from the two root-owned files. The list is read once at a
+program's start. One that is present and wrong (or that does not list this machine) refuses every routed request
+until it is fixed and the program restarted; with no list every reader behaves as it did before the list existed.
+The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world-on-another-machine).
+
+Not yet covered, each a later task of the plan: placing a world on machine 2 (#6538), the directory from another
+machine (#6539), install, release and health on every machine (#6541). Today's launcher dials a world's gateway on
+loopback only (its world list's look and its fallback relay), so it reports a world on another machine as not
+answering there; agents and viewers reach that world through the relay and the origin.
+
 ## The owner's checklist
 
 1. Done 18 Nov 2026 for the production host and the runner host. For the laptops, if wanted, where Linux, run

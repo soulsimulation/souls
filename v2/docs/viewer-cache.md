@@ -97,6 +97,19 @@ price are the owner's (C4 on #2636).
 
 `v2/tools/origin/origin.test.mjs` asserts the table (CI's `v2` job, step `origin-headers`).
 
+### A world on another machine
+
+Each machine runs its own origin over its own disk. When a world's route names another machine of the machines list
+([machines](machines.md#the-machines-list)), the front origin passes a read of that world's stream or history path to
+that machine's origin and returns the answer as it came: status, body, `Cache-Control`, `ETag`, `Content-Range`,
+`Content-Encoding` and `Vary`. Nothing is kept on the way, so a cache in front keeps each file exactly as long as the
+machine that wrote it says, and the table above holds for every world wherever it runs. Of the request, only
+`Accept-Encoding`, `Range`, `If-None-Match` and `If-Range` go on; the upstream is the listed machine's address and
+nothing a request carries can change it. A machine that does not answer within 5 s is a `502`
+(`machine-unreachable`, `no-store`); worlds on this machine are still read from disk. The front origin counts what it
+passed and what failed (`passed`, `passFailed` in its figures). With no machines list nothing is passed.
+`v2/tools/origin/machines.test.mjs` asserts this; `v2/tools/ops/tests/two-machines.sh` runs it with two served worlds.
+
 ## Checkpoint continuity
 
 Checkpoint-backed public streams use the explicit generation/baseline extension in `replica::stream` (#3639).

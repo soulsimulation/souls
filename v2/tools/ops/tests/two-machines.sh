@@ -73,7 +73,7 @@ machine 2 "$A2" two
 
 # Machine 2's own origin, over machine 2's folder alone: no routes, no machines list.
 O2=$(free "$A2")
-SOULS_WORLD_ROUTES=$R/m2/none.json SOULS_MACHINES=$R/m2/none.json node "$V2/tools/origin/origin.mjs" "$R/m2/public" "$O2" "$A2" > "$R/m2/origin.log" 2>&1 &
+ORIGIN_PROCESSES=1 SOULS_WORLD_ROUTES=$R/m2/none.json SOULS_MACHINES=$R/m2/none.json node "$V2/tools/origin/origin.mjs" "$R/m2/public" "$O2" "$A2" > "$R/m2/origin.log" 2>&1 &
 PIDS+=($!)
 until_ready "machine 2's origin" "$R/m2/origin.log" grep -q '^origin' "$R/m2/origin.log"
 
