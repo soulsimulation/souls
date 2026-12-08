@@ -206,6 +206,8 @@ pub struct Route {
     rounded: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
+    /// Ticks in a row it has been held to no step on a way round (#6185).
+    stalled: u32,
     /// Where it stood lately on this node, oldest first, [`TRAIL_STEP`] apart and at most [`TRAIL`]: the way it came
     /// (#6185).
     trail: Vec<Vec3>,
@@ -252,6 +254,7 @@ impl Route {
             vain: Vec::new(),
             rounded: Vec::new(),
             seen: Vec::new(),
+            stalled: 0,
             trail: Vec::new(),
             slide: None,
             short: false,
@@ -1026,6 +1029,29 @@ impl Skill for Route {
                 (n.id, k.saturating_add(1))
             })
             .collect();
+        // A way round it cannot take: held to no step DETOUR_AFTER ticks on it at a ground edge (the mover slides each
+        // step toward the body it goes round), it gives that way up for a step back the way it came, from the nearest
+        // body standing, and looks again from there (#6185).
+        let free = self.yielding.is_none() && self.giving.is_none();
+        self.stalled = if self.detour.is_some() && step == [0, 0] && free {
+            self.stalled + 1
+        } else {
+            0
+        };
+        if self.stalled >= DETOUR_AFTER && !wait && self.slide.is_some() {
+            self.stalled = 0;
+            self.detour = None;
+            let standing = |id: Id| self.resting.iter().any(|(i, k)| *i == id && *k >= STANDING);
+            if let Some(b) = near
+                .iter()
+                .filter(|n| standing(n.id))
+                .min_by_key(|n| (dist(n), n.id))
+                && let Some(q) = self.came_back(host, p, b.position, &near)
+            {
+                self.detour = Some((q, self.leg, DETOUR_TICKS));
+                self.retry = Some(b.position);
+            }
+        }
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
