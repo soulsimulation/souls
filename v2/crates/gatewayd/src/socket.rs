@@ -17,9 +17,10 @@ use axum::routing::{get, post};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode, from_hex};
 use replica::intent_decode::{LIMITS, decode as decode_intent};
-use replica::intents::{Answer, PROTOCOL, answer_hello};
+use replica::intents::{Answer, Hello, PROTOCOL, answer_hello};
 
 use crate::Gateway;
+use crate::floor;
 use crate::receipts::{Outcome, Who};
 use crate::resume::Cursor;
 use crate::times;
@@ -142,11 +143,17 @@ async fn upgrade(
         .get("souls-seen")
         .and_then(|v| v.to_str().ok())
         .and_then(|n| n.parse().ok());
-    // Which client, for the receipts file: its own header, else the browser's.
+    // Which client, for the receipts file: its own header, else the browser's. Its own alone says its version (#6544).
     let client = ["souls-client", "user-agent"]
         .iter()
         .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()))
         .map(str::to_owned);
+    let too_old = gw.floor.get().is_some_and(|f| {
+        f.refuses(
+            headers.get("souls-client").and_then(|v| v.to_str().ok()),
+            &gw.log,
+        )
+    });
     // A client another took the Soul from asks only if it is free (`?free=1`): it never takes it from a live socket.
     let free = uri
         .query()
@@ -165,6 +172,7 @@ async fn upgrade(
                 (header_cursor, header_seen),
                 client,
                 free,
+                too_old,
             )
             .await;
         });
@@ -380,6 +388,7 @@ async fn serve(
     header_from: ResumeFrom,
     client: Option<String>,
     free: bool,
+    too_old: bool,
 ) {
     // 1. The first frame each way (T10 rule 12): the client's, then the gateway's for its world.
     let Ok(Some(first)) = tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket)).await
@@ -391,6 +400,26 @@ async fn serve(
     };
     let refused_version =
         replica::intents::Hello::read(&first).is_ok_and(|h| h.protocol != PROTOCOL);
+    // A client under the world's floor (#6544) is refused by name in the gateway's first frame, then closed: nothing
+    // after it is sent or acted on. The close reads on for the client's own, so a reset never takes the refusal.
+    if too_old && !refused_version {
+        let refusal = Hello {
+            protocol: PROTOCOL,
+            build: gw.build.clone(),
+            refused: None,
+            other: Name::new(floor::CLIENT_TOO_OLD),
+        };
+        if let Ok(bytes) = refusal.to_bytes()
+            && send(&mut socket, bytes).await
+        {
+            let close = CloseFrame {
+                code: floor::TOO_OLD,
+                reason: floor::CLIENT_TOO_OLD.into(),
+            };
+            close_by_name(&mut socket, None, close, SIGN_IN_WITHIN).await;
+        }
+        return;
+    }
     if !send(&mut socket, hello).await || refused_version {
         return;
     }
