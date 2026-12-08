@@ -1059,3 +1059,47 @@ fn the_planner_keeps_clear_exactly_what_the_cut_leaves() {
         );
     }
 }
+
+/// #6575: two flat things made `here` by one Soul on N2's small built world, which CI runs, the second planned on the
+/// tree that already holds the first. A flat thing has no boxes, so the first's footprint is met through its kind's
+/// outline (`World::outlines`): the second is put beside it, never on it, and neither under the Soul.
+#[test]
+fn two_things_made_here_on_one_tree_take_two_places() {
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let mut e = built();
+    let maker = e.on_ground(spot);
+    let hop = e.names[1].clone();
+    let mut feet = Vec::new();
+    for n in 0..2 {
+        let (sd, p) = e
+            .plan(
+                maker,
+                What::Make(hop.clone()),
+                Word::Here,
+                None,
+                Facing::AsItWas,
+            )
+            .unwrap_or_else(|r| panic!("make {n}: {}: {}", r.name, r.detail));
+        assert!(!sd.walk, "a flat mark is walked over");
+        let (whos, _) = e.bodies();
+        judge_on(&e.town.tree, &e.header(), &p, &whos, &Known::of(&e.town))
+            .unwrap_or_else(|r| panic!("make {n} judged: {}: {}", r.name, r.detail));
+        e.commit(p);
+        let at = e.pos(sd.chosen.thing);
+        // The hopscotch is 1 m by 3 m, made square to the Soul (which faces +z): half 0.5 m in x, 1.5 m in z.
+        feet.push((
+            [at.x - 500_000, at.z - 1_500_000],
+            [at.x + 500_000, at.z + 1_500_000],
+        ));
+        assert_eq!(sd.chosen.parent, e.ground);
+    }
+    let ((lo0, hi0), (lo1, hi1)) = (feet[0], feet[1]);
+    let overlap = lo0[0] < hi1[0] && lo1[0] < hi0[0] && lo0[1] < hi1[1] && lo1[1] < hi0[1];
+    assert!(!overlap, "two pieces on one spot: {feet:?}");
+    for (lo, hi) in feet {
+        assert!(
+            super::keeps_clear(lo, hi, e.pos(maker), Size::Standard),
+            "a piece under its maker"
+        );
+    }
+}
