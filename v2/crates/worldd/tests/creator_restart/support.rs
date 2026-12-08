@@ -500,17 +500,6 @@ fn creator(n: u8) -> (Id, Actor) {
     (id, Actor::Creator(id))
 }
 
-fn logged(w: &Seeded) -> Vec<replica::effects::Part> {
-    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
-        .unwrap()
-        .records
-        .into_iter()
-        .filter(|r| !sim::recorder::is_input(r))
-        .map(|r| replica::effects::Part::read(&r).unwrap())
-        .filter(|p| !p.effects.is_empty())
-        .collect()
-}
-
 fn v3(x: i64, y: i64, z: i64) -> Vec3 {
     Vec3::new(x, y, z)
 }
