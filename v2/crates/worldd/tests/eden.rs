@@ -8450,35 +8450,34 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// TEMP diagnostic for #6820 (removed before merge).
+/// TEMP diagnostic for #6821 (removed before merge).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn diag_6820_lavender() {
+fn diag_6821_stage_down() {
     let facts = facts_path();
-    let text = std::fs::read_to_string(&facts).unwrap();
-    let im = import_eden::load(&text).expect("Eden loads");
-    let (garden, ground) = (im.nodes["e_71c560a7"], im.nodes["ground"]);
-    let (served, mut soul, dir) = serve(&facts, "-190.0,55.0", "diag6820", im.nodes["world"].scope());
-    let pt = |x: i64, z: i64| {
-        BTreeMap::from([(
-            1,
-            Value::Array(
-                [x * 1000, 0, z * 1000]
-                    .map(|v: i64| {
-                        u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
-                    })
-                    .to_vec(),
-            ),
-        )])
-    };
-    let at = |dir: &Path| track(dir).last().map(|b| (b.2, b.3));
-    println!("born at {:?}", at(&dir));
-    for (x, z) in [(-190_000, 52_000), (-190_000, 58_000), (-190_000, 62_000), (-190_000, 77_000), (-170_000, 70_000)] {
-        let w = soul.act("eden:walk", Some(ground), pt(x, z));
-        println!("walk to ({x}, {z}) mm: {w:?}, at {:?}", at(&dir));
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let (stage, lineage) = (im.nodes["e_569eb676"], im.nodes["world"].scope());
+    let (served, first, dir) = serve(&facts, "265,46", "diag6821", lineage);
+    let mut souls = vec![first];
+    let at = |dir: &Path| track(dir).last().map(|b| (b.1, b.2, b.3));
+    let up = souls[0].act("eden:step_up", Some(stage), BTreeMap::new());
+    println!("alone: up {up:?} at {:?}", at(&dir));
+    let down = souls[0].act("eden:step_down", Some(stage), BTreeMap::new());
+    println!("alone: down {down:?} at {:?}", at(&dir));
+    let up = souls[0].act("eden:step_up", Some(stage), BTreeMap::new());
+    println!("alone: up again {up:?}");
+    for n in 2..=40 {
+        let mut s = join(&dir, n, lineage);
+        let up = s.act("eden:step_up", Some(stage), BTreeMap::new());
+        if up.is_err() {
+            println!("Soul {n}: up {up:?}");
+        }
+        souls.push(s);
     }
-    let w = soul.act("eden:wander", Some(garden), BTreeMap::new());
-    println!("wander from there: {w:?}, at {:?}", at(&dir));
+    let down = souls[0].act("eden:step_down", Some(stage), BTreeMap::new());
+    println!("full: Soul 1 down {down:?} at {:?}", at(&dir));
+    let down = souls[39].act("eden:step_down", Some(stage), BTreeMap::new());
+    println!("full: Soul 40 down {down:?} at {:?}", at(&dir));
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
 }
