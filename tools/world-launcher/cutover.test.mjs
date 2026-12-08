@@ -764,7 +764,7 @@ test('#6341: a new-engine world serves every file its release lists, and a newly
   const gone = await get('/later.md'); assert.equal(gone.status, 503); assert.equal((await gone.json()).code, 'cutover.client-unavailable');
 });
 
-test('#6537: the fence dials a gateway only where the one check (world-routes.mjs gatewayOf) accepts it here; a world on another listed machine is the relay\'s', t => {
+test('#6537: the fence dials a gateway only where the one check (world-machines.mjs gatewayOf) accepts it here; a world on another listed machine is the relay\'s', t => {
   const dir = mkdtempSync(new URL('machines-', scratch)), routesFile = join(dir, 'routes.json'), machines = join(dir, 'machines.json');
   const env = { SOULS_MACHINES: process.env.SOULS_MACHINES, SOULS_MACHINE: process.env.SOULS_MACHINE };
   t.after(() => { rmSync(dir, { recursive: true, force: true }); for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });

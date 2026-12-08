@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { worldIdOf } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
-import { gatewayOf, readMachines } from '../../v2/tools/origin/world-routes.mjs';
+import { gatewayOf, readMachines } from './world-machines.mjs';
 
 // #6341: the client files a world serves are the ones its release's soul-client.json lists (`files[].name`), beside two
 // fixed addresses, /v1/config and /llms.txt (the instructions). No list of names is kept here; a file's type comes from
@@ -85,7 +85,7 @@ const machines = () => {
   if (machineListFor !== key) { machineListFor = key; try { machineList = readMachines(); } catch { machineList = false; } }
   return machineList;
 };
-// A route's gateway as every reader of the routes accepts it (world-routes.mjs `gatewayOf`), when it is here: the port
+// A route's gateway as every reader of the routes accepts it (world-machines.mjs `gatewayOf`), when it is here: the port
 // the launcher dials on loopback, else null. A world on another listed machine has no port here: its agents reach it
 // through the relay (v2/tools/origin/agents.mjs), which dials that machine's address.
 const loopbackPort = (route) => {

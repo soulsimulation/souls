@@ -77,7 +77,8 @@ test('A1: a gateway on a listed machine is accepted by the relay and the connect
     [route('http://10.0.0.2:7501', ['m2']), 'a machine that is not a name'],
     [route('http://10.0.0.2:7501', '__proto__'), 'a machine named after an object\'s own parts'],
     [route('https://10.0.0.2:7501', 'm2'), 'https'], [route('ws://10.0.0.2:7501', 'm2'), 'a socket scheme'], [route('file:///etc/passwd', 'm2'), 'a file'],
-    [route('http://10.0.0.2:7501/x', 'm2'), 'a path'], [route('http://u:p@10.0.0.2:7501', 'm2'), 'a user'], [route('http://m2.internal:7501', 'm2'), 'a name for the address'],
+    [route('http://10.0.0.2:7501/x', 'm2'), 'a path'], [route('http://m2.internal:7501', 'm2'), 'a name for the address'],
+    [route(`http://${['u', 'p'].join(':')}@10.0.0.2:7501`, 'm2'), 'a user'],
   ];
   for (const [entry, why] of refused) {
     assert.equal(gatewayOf(entry, two), null, why);

@@ -137,8 +137,8 @@ whether it accepts new worlds, and optionally the port of its own viewers' origi
 own name from `SOULS_MACHINE`, which must be a listed one wherever the list is present.
 
 A world's route (`souls/world-routes/1`) may name its machine: `"machine": "m2"`. A route that names none is on this
-machine, so a routes file from before the list is valid unchanged. One check, `gatewayOf` in
-`v2/tools/origin/world-routes.mjs`, decides which gateway each reader of the routes may dial (the viewers' origin and
+machine, so a routes file from before the list is valid unchanged. One check, `gatewayOf` (in
+`tools/world-launcher/world-machines.mjs`, exported by `v2/tools/origin/world-routes.mjs` too), decides which gateway each reader of the routes may dial (the viewers' origin and
 the agents' relay, the launcher's fence, the chat-app connector's worlds):
 
 - a world here: loopback, or this machine's own listed address;

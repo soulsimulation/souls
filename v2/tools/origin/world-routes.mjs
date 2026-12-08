@@ -10,66 +10,22 @@
 //
 // This machine's own name is SOULS_MACHINE (the name the supervisor's alarm record already uses); with a list it must
 // be a listed one. A route may name its machine (`"machine": "m2"`); one that names none is on this machine. One check,
-// `gatewayOf`, decides what every reader of the routes may dial (this relay, the launcher's fence, the connector's
-// worlds): loopback for a world here, the listed address of the machine the route names for a world elsewhere, and
-// nothing else. An address is an IPv4 literal, never a name, so no resolver stands between the two files and a dial.
+// `gatewayOf` (tools/world-launcher/world-machines.mjs), decides what every reader of the routes may dial (this relay,
+// the launcher's fence, the connector's worlds): loopback for a world here, the listed address of the machine the
+// route names for a world elsewhere, and nothing else. An address is an IPv4 literal, never a name, so no resolver
+// stands between the two files and a dial.
 // With no machines list every reader behaves as before it existed: loopback only, and a route naming a machine refuses.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
 
 export const WORLD_ROUTES = '/var/lib/souls/routes/worlds.json';
-export const MACHINES = '/etc/souls/machines.json';
 const WORLD = /^\/(preview\/)?w\/([a-z0-9][a-z0-9-]{0,62})(\/.*)?$/;
-const local = (host) => host === 'localhost' || host === '[::1]' || /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host);
-const MACHINE = /^[a-z][a-z0-9-]{0,31}$/;
-const ipv4 = (s) => typeof s === 'string' && /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(s) && s.split('.').every(n => Number(n) <= 255);
-const port = (n) => Number.isSafeInteger(n) && n >= 1 && n <= 65535;
-
-/**
- * The machines list: `{ here, machines: { <name>: { address, origin, memory_bytes, accepts } } }` (`origin` is that
- * machine's own viewers' origin, `http://<address>:<origin_port>`), or null when there is no list (the file is
- * absent): one machine, as before. A list that is present and wrong, or that does not list this machine's own name
- * (`here`, SOULS_MACHINE), throws `machines-unconfigured`: the readers then refuse closed.
- */
-export function readMachines(file = process.env.SOULS_MACHINES || MACHINES, here = process.env.SOULS_MACHINE) {
-  let text;
-  try { text = readFileSync(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw Error('machines-unconfigured'); }
-  let value;
-  try { value = JSON.parse(text); } catch { throw Error('machines-unconfigured'); }
-  if (!value || value.schema !== 'souls/machines/1' || !value.machines || typeof value.machines !== 'object' || Array.isArray(value.machines)) throw Error('machines-unconfigured');
-  const machines = Object.create(null), seen = new Set();
-  for (const [name, m] of Object.entries(value.machines)) {
-    if (!MACHINE.test(name) || !m || typeof m !== 'object' || !ipv4(m.address) || seen.has(m.address) || !Number.isSafeInteger(m.memory_bytes) || m.memory_bytes <= 0
-      || typeof m.accepts !== 'boolean' || (m.origin_port !== undefined && !port(m.origin_port))) throw Error('machines-unconfigured');
-    seen.add(m.address);
-    machines[name] = { address: m.address, origin: `http://${m.address}:${m.origin_port ?? 7320}`, memory_bytes: m.memory_bytes, accepts: m.accepts };
-  }
-  if (typeof here !== 'string' || !machines[here]) throw Error('machines-unconfigured');
-  return { here, machines };
-}
-
-/**
- * The one check of a route's gateway, for every reader: `{ host, port, origin, machine, here }` when it may be dialled,
- * else null. `machine` is the route's machine (null with no list); `here` is whether that is this machine. Accepted:
- * `http://<host>[:<port>]` and nothing after it, where the host is loopback (or this machine's own listed address) for
- * a world here, and exactly the listed address of the machine the route names for a world on another. `machines` is
- * readMachines' value (null: no list, so loopback only and no route may name a machine).
- */
-export function gatewayOf(entry, machines = null) {
-  if (!entry || typeof entry !== 'object' || typeof entry.gateway !== 'string') return null;
-  let u;
-  try { u = new URL(entry.gateway); } catch { return null; }
-  if (u.protocol !== 'http:' || u.username || u.password || u.search || u.hash || u.pathname !== '/' || entry.gateway !== u.origin) return null;
-  let machine = null, here = true;
-  if (entry.machine !== undefined) {
-    if (typeof entry.machine !== 'string' || !machines || !Object.hasOwn(machines.machines, entry.machine)) return null;
-    machine = entry.machine; here = machine === machines.here;
-  } else if (machines) machine = machines.here;
-  const listed = machine === null ? null : machines.machines[machine].address;
-  if (here ? !local(u.hostname) && u.hostname !== listed : u.hostname !== listed) return null;
-  return { host: u.hostname, port: u.port ? Number(u.port) : null, origin: u.origin, machine, here };
-}
-
+// The machines list and the one check are one copy for every reader, kept beside today's launcher because nothing
+// outside v2/ may import from v2/ (K14): in a checkout it is the launcher's file, installed it is beside this one
+// (install.sh `origin`), as ops.mjs reads the launcher's overview data.
+const { MACHINES, gatewayOf, local, readMachines } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
+  ? './world-machines.mjs' : '../../../tools/world-launcher/world-machines.mjs');
+export { MACHINES, gatewayOf, readMachines };
 /** K3 (0.133): an allowed upload a creator's kind names (gatewayd's `GET /v2/uploads/<hash>`, immutable by hash). */
 const UPLOAD = /^\/v2\/uploads\/1220[0-9a-f]{64}$/;
 /** #6471: the creator's list of the world's uploads (GET), beside its removal of one (DELETE on UPLOAD). */
