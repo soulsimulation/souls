@@ -5153,6 +5153,11 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
+            // Two walking hand in hand hold each other: a follow with a place beside its leader.
+            let beside = e.following().into_iter();
+            b.runner.holding_each_other(
+                beside.filter_map(|(_, leader, follower, _, w)| w.map(|_| (leader, follower))),
+            );
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
             for (activity, members) in e.activity_groups() {
                 for body in members {

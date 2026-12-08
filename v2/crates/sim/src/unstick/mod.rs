@@ -38,7 +38,7 @@
 //!   once, through [`Ladder::make_way_for`]: one make-way (#6188). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, nor is a body holding a running claim (a hand on its crew's
 //!   load, or on a part it keeps standing, #6940: a step aside would take it off its hold; the spot tables give no
-//!   walk a place on it, `spots::HOLDER_ROOM`), except for a walker of its own activity. The walker passes one staying (other bodies are a preference, not
+//!   walk a place on it, `spots::HOLDER_ROOM`), except for a walker that shares its claim. The walker passes one staying (other bodies are a preference, not
 //!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
 //!   (#6263).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
@@ -1576,10 +1576,11 @@ impl Ladder {
     /// walker on its node, or (a walker waiting at a link, or a held carry) within [`ROOM`] of the far end it waits at.
     /// A still body has no walk, no move (none the host keeps in place, [`Runner::in_place`]), no seat, no order to stay,
     /// is not carried and is not walking out. One that holds a running claim (#6940: a hand on what it holds) is never
-    /// stepped aside for a walker that shares no activity with it, which would take it off its hold; a walk whose
+    /// stepped aside for a walker that does not share that claim, which would take it off its hold; a walk whose
     /// place is where it stands is given another by the spot tables (`spots::HOLDER_ROOM`), or ends by name. For a
-    /// walker of its own activity (two walking hand in hand, a crew's member) it is stepped aside as any still body:
-    /// they hold each other or one load, and the activity arranges its own members. Its way aside keeps clear
+    /// walker that shares it ([`Runner::shares_claim`]: the one it holds, hand in hand, or a carrier of the same load)
+    /// it is stepped aside as any still body: the hold is between the two and moves with them. A member of the same
+    /// activity that holds something else (a build's carrier beside its holder) does not move it. Its way aside keeps clear
     /// of every body (one the world is carrying, where it lands), of the places bodies stepped aside this tick go to,
     /// and of every place granted to a walker still on its way (#6040). Each body moved is kept in `stepping`, so each
     /// of its steps is guarded ([`Ladder::guard_steps`], #6178). Returns each body asked, in order, and its step if it
@@ -1624,9 +1625,9 @@ impl Ladder {
             if s == who || !(near || blocks) {
                 continue;
             }
-            // A body holding a running claim is never stepped aside for another's walk (#6940). For a walker of its own
-            // activity it is: the two hold each other or one load, and the activity arranges its own members.
-            if holds && !runner.shares_activity(who, s) {
+            // A body holding a running claim is never stepped aside for another's walk (#6940). For a walker sharing
+            // that claim it is: the two hold each other or one load. One shared activity is not enough.
+            if holds && !runner.shares_claim(who, s) {
                 continue;
             }
             // The line it blocks: the walker's to where it must get, or the link's far end it waits at.
