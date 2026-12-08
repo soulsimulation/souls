@@ -66,7 +66,7 @@ use replica::host::{
     F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
-use replica::pose::{ControllerInput, Vec3};
+use replica::pose::{ControllerInput, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
@@ -1171,7 +1171,7 @@ fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> 
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
-fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius: i64) -> Vec<Near> {
+pub(crate) fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius: i64) -> Vec<Near> {
     let found = controller.near().bodies_within(node, p, radius);
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
@@ -1180,9 +1180,15 @@ fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius:
             continue;
         }
         if let Some(b) = controller.body(id) {
+            // A body held in a slot (seated) has its position in the slot's frame: it is near where the index holds
+            // it, its place's point on the floor (#6995), not at that frame's origin read in the walker's (#6185).
+            let position = match (b.pose.support, controller.near().body(id)) {
+                (Support::Slot, Some((_, at))) => Vec3::new(at[0], b.pose.position.y, at[1]),
+                _ => b.pose.position,
+            };
             out.push(Near {
                 id: b.id,
-                position: b.pose.position,
+                position,
                 velocity: b.linear,
             });
         }
