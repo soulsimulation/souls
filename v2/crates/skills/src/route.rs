@@ -38,6 +38,13 @@
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
 //!   counted only once it leaves the edge's line (held there, it is at the edge still, #6185), the part of a step
 //!   pressing into that edge that slides along it keeps within the guard's bounds too (#4215, A2-2).
+//! - **Giving way** (#6775). Held by a body standing ahead that came head-on (toward this one, since it was first
+//!   seen near), with no way round it (a passage narrower than two bodies' room) and no third body in reach, and
+//!   neither in a link's queue, the higher id gives way:
+//!   it stands and names the other on its own body
+//!   ([`F_GIVES_WAY`]). The one named passes it one radius and slack off, as it passes a still body the world named.
+//!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk),
+//!   or after [`GIVE_MOST`] ticks in all; it does not give way to that body again while it stays near.
 //! - **N10's ladder** (T9c #3127) reaches the walk by fields the world sets on its body: [`F_SHOULDER`] (no body
 //!   pushes it, and it may squeeze past the still bodies it names), [`F_ROUTE`] (a new route, walked from its first
 //!   leg) and [`F_HELD`] (the world walks it out to legal ground: it stands and clears its mark). Ending the walk by
@@ -54,8 +61,8 @@ use replica::bodies::{Class, SkillShape, Want};
 use replica::effects::{Change, read_id};
 use replica::encode::{Name, Value};
 use replica::host::{
-    Answer, Ask, F_CROSSING, F_GRANTED, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER, F_TURNS,
-    F_WAITING, Host, Near, Progress, Skill,
+    Answer, Ask, F_CROSSING, F_GIVES_WAY, F_GRANTED, F_HELD, F_ROUTE, F_SETTLED, F_SHORT,
+    F_SHOULDER, F_TURNS, F_WAITING, Host, Near, Progress, Skill,
 };
 use replica::ids::Id;
 use replica::pose::{ControllerInput, Mode, Vec3};
@@ -120,6 +127,10 @@ pub const AT_DETOUR: i64 = 100_000;
 pub const PASS: i64 = 100_000;
 /// A walker the mover slid along a ground edge is taken to walk along it this many ticks off the edge's line.
 pub const SLID: u32 = 10;
+/// A walker giving way stands until the one it named has stood this many ticks in a row without passing (#6775).
+pub const GIVE: u32 = 20;
+/// The most ticks in all a walker gives way to one body, however that one moves meanwhile (#6775): nobody is frozen.
+pub const GIVE_MOST: u32 = 100;
 /// A yielding walker stands this many ticks while the lower id holding it is near.
 pub const BACK: u32 = 10;
 
@@ -176,6 +187,14 @@ pub struct Route {
     resting: Vec<(Id, u32)>,
     /// A body it stepped back from, to find a way round once back.
     retry: Option<Vec3>,
+    /// Giving way (#6775): the body it stands for, the ticks in a row that one has stood since, and the ticks in all.
+    giving: Option<(Id, u32, u32)>,
+    /// The body its mark names now ([`F_GIVES_WAY`]).
+    names: Option<Id>,
+    /// The bodies it gave way to that did not pass: not given way to again while they stay near.
+    vain: Vec<Id>,
+    /// Each body near, where it was first seen since it came near.
+    seen: Vec<(Id, Vec3)>,
     /// The line of the ground edge it slid along lately, the way into the edge (the part of its step the mover took
     /// off), and the ticks it is still taken to be there.
     slide: Option<([i64; 2], [i64; 2], u32)>,
@@ -214,6 +233,10 @@ impl Route {
             detour: None,
             resting: Vec::new(),
             retry: None,
+            giving: None,
+            names: None,
+            vain: Vec::new(),
+            seen: Vec::new(),
             slide: None,
             short: false,
             landed: None,
@@ -470,6 +493,22 @@ impl Route {
         }];
         if host.emit(set, None).is_ok() {
             self.waiting = m;
+        }
+    }
+
+    /// Sets the body it gives way to on its own body when that changes ([`F_GIVES_WAY`]; empty for none).
+    fn name_way(&mut self, host: &mut dyn Host, body: Id, to: Option<Id>) {
+        if to == self.names {
+            return;
+        }
+        let set = vec![Change::Set {
+            node: body,
+            field: F_GIVES_WAY,
+            to: to.map_or(Value::Array(Vec::new()), |id| id.to_value()),
+            by: None,
+        }];
+        if host.emit(set, None).is_ok() {
+            self.names = to;
         }
     }
 }
@@ -774,6 +813,50 @@ impl Skill for Route {
                 self.yielding = None;
             }
         }
+        // Giving way (#6775): it stands, named on its body, while the one it gives way to is ahead and has not stood
+        // GIVE ticks in a row, for GIVE_MOST ticks at most; that one past (or gone), it walks on. One that stood so
+        // long took no way (a body with no walk), and one still ahead after GIVE_MOST is not passing: either is left
+        // to the way round and the world's ladder as before, and not given way to again while it stays near.
+        if let Some((to, stood, all)) = self.giving {
+            let ahead = near.iter().find(|n| {
+                n.id == to
+                    && (n.position.x - p.x) * (aim.x - p.x) + (n.position.z - p.z) * (aim.z - p.z)
+                        > 0
+            });
+            self.giving = match ahead {
+                Some(n) if stood < GIVE && all < GIVE_MOST => {
+                    want = [0, 0];
+                    let still = n.velocity.x == 0 && n.velocity.z == 0;
+                    Some((to, if still { stood + 1 } else { 0 }, all + 1))
+                }
+                Some(_) => {
+                    self.vain.push(to);
+                    None
+                }
+                None => None,
+            };
+        }
+        self.vain.retain(|id| near.iter().any(|n| n.id == *id));
+        let was = std::mem::take(&mut self.seen);
+        self.seen = near
+            .iter()
+            .map(|n| {
+                let first = was.iter().find(|(i, _)| *i == n.id);
+                (n.id, first.map_or(n.position, |(_, at)| *at))
+            })
+            .collect();
+        self.name_way(host, body, self.giving.map(|(to, ..)| to));
+        // The bodies at rest that give way to this one: each keeps one radius and slack while it passes.
+        let given: Vec<Id> = near
+            .iter()
+            .filter(|n| {
+                n.velocity.x == 0
+                    && n.velocity.z == 0
+                    && dist(n) <= 2 * room
+                    && host.field(n.id, F_GIVES_WAY).and_then(|v| read_id(&v).ok()) == Some(body)
+            })
+            .map(|n| n.id)
+            .collect();
         // The edge it slid along lately: its move last tick when the mover turned it from the step asked. A walker
         // that has not left that edge's line since (it stood, or moved along it) is at that edge still: the line is
         // kept, not counted down, so a guard that holds it there never lets a step slide on after SLID ticks (#6185).
@@ -810,10 +893,11 @@ impl Skill for Route {
         // keep their whole space.
         let goal = (leg.link.is_none() && self.leg + 1 == self.legs.len()).then_some(leg.to);
         let squeezed = |n: &Near| {
-            past.as_ref().is_some_and(|ids| ids.contains(&n.id))
-                && n.velocity.x == 0
-                && n.velocity.z == 0
-                && goal.is_none_or(|g| len([n.position.x - g.x, n.position.z - g.z]) > CROWDED)
+            given.contains(&n.id)
+                || (past.as_ref().is_some_and(|ids| ids.contains(&n.id))
+                    && n.velocity.x == 0
+                    && n.velocity.z == 0
+                    && goal.is_none_or(|g| len([n.position.x - g.x, n.position.z - g.z]) > CROWDED))
         };
         let squeeze = self.room + SLACK;
         let step = guard_by(
@@ -928,8 +1012,9 @@ impl Skill for Route {
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
         }
-        // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2).
-        if self.detour.is_none() {
+        // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
+        // stands for the one it named, and a step back would end the giving uncounted (#6775).
+        if self.detour.is_none() && self.giving.is_none() {
             let close = room + 2 * self.speed * self.tick / 1_000_000;
             let standing = |id: Id| self.resting.iter().any(|(i, k)| *i == id && *k >= STANDING);
             let blocker = near
@@ -954,9 +1039,32 @@ impl Skill for Route {
                     self.blocked += 1;
                     if self.blocked >= DETOUR_AFTER {
                         self.blocked = 0;
-                        if let Some((s, back)) =
-                            self.way_round(host, (p, aim), b.position, &near, wait)
-                        {
+                        let way = self.way_round(host, (p, aim), b.position, &near, wait);
+                        // No way round it from here, it came head-on (it has come toward this one since it
+                        // was first seen near: one that never moved, or stands ahead going the same way, is not
+                        // coming through), and the two are alone (no third body in reach: a crowd is the
+                        // ladder's): the higher id gives way, the lower steps back if it can (#6775). Two that
+                        // both stepped back would meet again where they stood.
+                        let head_on = self.seen.iter().any(|(i, at)| {
+                            *i == b.id
+                                && i128::from(b.position.x - at.x) * i128::from(p.x - b.position.x)
+                                    + i128::from(b.position.z - at.z)
+                                        * i128::from(p.z - b.position.z)
+                                    > 0
+                        });
+                        let gives = !matches!(way, Some((_, false)))
+                            && b.id < body
+                            && head_on
+                            && near.iter().all(|n| n.id == b.id || dist(n) > 2 * room)
+                            // One waiting its turn at a link is the queue, not one coming through; nor does
+                            // one in the queue give way.
+                            && !wait
+                            && mark_of(host, b.id).is_none()
+                            && self.giving.is_none()
+                            && !self.vain.contains(&b.id);
+                        if gives {
+                            self.giving = Some((b.id, 0, 0));
+                        } else if let Some((s, back)) = way {
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
