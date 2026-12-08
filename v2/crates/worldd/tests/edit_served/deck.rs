@@ -881,7 +881,7 @@ impl Bay {
             (self.high[1], (1_072, 1_572, "beam_high_r")),
         ] {
             self.walk(
-                &[(0, Bay::at(from, -crate::bz())), (3, Bay::at(from, crate::bz()))],
+                &[(0, Bay::at(from, -crate::BAY_BEAM_END)), (3, Bay::at(from, crate::BAY_BEAM_END))],
                 "Souls 1 and 4 to a beam's ends",
             );
             let c = match crew {
@@ -893,7 +893,7 @@ impl Bay {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, Bay::at(dx, -crate::bz())), (3, Bay::at(dx, crate::bz()))],
+                    &[(0, Bay::at(dx, -crate::BAY_BEAM_END)), (3, Bay::at(dx, crate::BAY_BEAM_END))],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }

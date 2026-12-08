@@ -357,7 +357,7 @@ impl Bay {
             (self.high[1], (1_072, 1_572, "beam_high_r")),
         ] {
             self.walk(
-                &[(0, Bay::at(from, -crate::bz())), (3, Bay::at(from, crate::bz()))],
+                &[(0, Bay::at(from, -crate::BAY_BEAM_END)), (3, Bay::at(from, crate::BAY_BEAM_END))],
                 "Souls 1 and 4 to a beam's ends",
             );
             let c = match crew {
@@ -369,7 +369,7 @@ impl Bay {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, Bay::at(dx, -crate::bz())), (3, Bay::at(dx, crate::bz()))],
+                    &[(0, Bay::at(dx, -crate::BAY_BEAM_END)), (3, Bay::at(dx, crate::BAY_BEAM_END))],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -435,7 +435,7 @@ const SOULS: u64 = 7;
 /// line, the high ones 0.5 m further out); a beam's carriers stand at its ends, `BEAM_END` along z.
 const LOW_X: [i64; 2] = [-1_072, 1_072];
 const HIGH_X: [i64; 2] = [-1_572, 1_572];
-const BEAM_END: i64 = 1_547;
+const BEAM_END: i64 = crate::BAY_BEAM_END;
 /// The frames' places along z, mm from the bay's middle.
 const FRAME_Z: [i64; 2] = [-1_448, 1_448];
 /// Where a holder stands beside a frame, along its own x (the client's `carry grip <frame> left|right`, 1.2 m).
@@ -871,7 +871,7 @@ const KBEAM: [(&str, i64, i64); 4] = [
     ("beam_high_r", 1_072, 1_572),
 ];
 /// Where a beam's carriers stand along z, at its ends outside the frames.
-const KBEAM_END: i64 = 1_547;
+const KBEAM_END: i64 = crate::BAY_BEAM_END;
 /// Where a frame's holders stand beside its edges, mm along x from the bay's middle (`deck_kinds.rs`'s stance).
 const KBESIDE: i64 = 1_060;
 

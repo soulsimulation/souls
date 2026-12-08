@@ -36,7 +36,9 @@
 //!   step where the body stands (`Ladder::guard_steps`), and the step's record is written again where it stops. A
 //!   form's stalled walk (a sit's, a use's, a take's: a walk the ladder does not keep) makes way by the same rule,
 //!   once, through [`Ladder::make_way_for`]: one make-way (#6188). A body staying by its own order (E3;
-//!   `Runner::staying`) is sent nothing and never moved, and the walker passes it (other bodies are a preference, not
+//!   `Runner::staying`) is sent nothing and never moved, nor is a body holding a running claim (a hand on its crew's
+//!   load, or on a part it keeps standing, #6940: a step aside would take it off its hold; the spot tables give no
+//!   walk a place on it, `spots::HOLDER_ROOM`). The walker passes one staying (other bodies are a preference, not
 //!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
 //!   (#6263).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size

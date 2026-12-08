@@ -338,7 +338,7 @@ impl Yard {
             ("deck-beam-high-r", 1_072, 1_572, "beam_high_r"),
         ] {
             self.walk(
-                &[(0, (from, -crate::bz())), (5, (from, crate::bz()))],
+                &[(0, (from, -crate::BAY_BEAM_END)), (5, (from, crate::BAY_BEAM_END))],
                 "Souls 1 and 6 to a beam's ends",
             );
             let c = match beams {
@@ -349,7 +349,7 @@ impl Yard {
             self.ok(0, "part:take", c, Self::part(b), "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, (dx, -crate::bz())), (5, (dx, crate::bz()))],
+                    &[(0, (dx, -crate::BAY_BEAM_END)), (5, (dx, crate::BAY_BEAM_END))],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -915,7 +915,7 @@ impl Yard {
     /// Souls 1 and 6 at the left 0.5 m beam's ends take it where it lies. → their crew, holding it lifted
     fn low_beam_taken(&mut self) -> Id {
         self.walk(
-            &[(0, (-1_072, -crate::bz())), (5, (-1_072, crate::bz()))],
+            &[(0, (-1_072, -crate::BAY_BEAM_END)), (5, (-1_072, crate::BAY_BEAM_END))],
             "Souls 1 and 6 to the left 0.5 m beam's ends",
         );
         let c = self.crew(0, &[5]);

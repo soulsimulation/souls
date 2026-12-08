@@ -41,6 +41,11 @@
 //!   off the ring's grid, so it can block up to three places, more than a holder's one; in a full room with no
 //!   overflow that can leave none free. One seated or lying (the controller's rested bodies, which have no mark),
 //!   carried or on its way keeps none. Read from the marks the tables already take, at the first ask a pass answers.
+//! - **A crew's member holding a claim** (#6940). A crew's member keeps no rest room (#5605), but one at rest with a
+//!   hand on what it holds is never stepped aside by the world. No place within [`HOLDER_ROOM`] of where it stands,
+//!   the walk's own room for two bodies, is granted to an asker in no crew, the target's own spot neither: the walk
+//!   takes the nearest other place. An asker in a crew is placed by its load; held off by a holder, its walk ends by
+//!   name.
 //!
 //! - **A place to act from** (C15, #3447, [`within`]). A form's walk to a point a body cannot stand on goes to the
 //!   nearest place within the body's reach of it, by the same rule on finer rings ([`REACH_PITCH`]), held by no one:
