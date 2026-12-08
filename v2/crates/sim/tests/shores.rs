@@ -660,7 +660,8 @@ fn run(r: &mut Runner, t: &mut Town, who: Id, has: Mask, ticks: usize) -> Walked
         let d = common::dist(was, now);
         assert!(
             d <= most(g0).max(most(g1)) * tick / 1_000_000 * 102 / 100 + 1,
-            "no jump: {d} µm in a tick from {g0:?} to {g1:?}"
+            "no jump: {d} µm in a tick from {g0:?} to {g1:?}; DBG was {was:?} now {now:?} carrying {:?} crossing {:?} track {:?} lands {:?}",
+            r.controller.carrying(who), r.controller.crossing(who), r.controller.track_line(who), r.controller.lands_at(who)
         );
         assert!(sim::routes::may_stand(g1, has), "{g1:?} with {has}");
         w.grounds.push(g1);

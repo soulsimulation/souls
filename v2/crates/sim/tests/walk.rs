@@ -791,8 +791,8 @@ fn walk_on_ground(t: &mut Town, c: &mut Runner, who: Id) -> i64 {
                 .unwrap();
             assert!(
                 off <= 2_000,
-                "on link {}: {off} um off its line: at {now:?}, was {was:?}, line {line:?}",
-                show(link)
+                "on link {}: {off} um off its line: at {now:?}, was {was:?}, line {line:?}; DBG track {:?} lands {:?} ends {:?} pos {:?} node {}",
+                show(link), c.controller.track_line(who), c.controller.lands_at(who), bl.link(link).unwrap().ends, b.pose.position, show(node_of(&b))
             );
         } else {
             let node = node_of(&b);
