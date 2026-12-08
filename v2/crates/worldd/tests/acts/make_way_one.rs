@@ -413,3 +413,76 @@ fn c1_6188_a_step_asides_first_tick_is_guarded() {
         "a step aside is cut before its first tick"
     );
 }
+
+/// #6940: a body holding a claimed part is never stepped aside, and a walk sent to where it stands takes the nearest
+/// other place. Not a rack: a crew's member standing on the open ground with a hand on what its crew holds (a claim of
+/// one hand, as any carry or hold keeps its grip). The first walker is sent to the very point it stands on. Its walk
+/// ends done, at least two bodies' room ([`APART`]) from the holder, which never moves, and nobody is stepped aside.
+/// Before, the spot tables gave the walker the holder's own point (a crew's member kept no room), and the ladder
+/// stepped the holder aside, off its grip.
+#[test]
+fn a3_6940_a_walk_to_where_a_holder_stands_takes_another_place() {
+    use replica::bodies::{SkillShape, Want};
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let held_at = Vec3::new(at1().x + 3_000_000, 0, at1().z);
+    let p1 = town.surfaces[&ground]
+        .place(w1(), frame, at1(), Quat::IDENTITY)
+        .expect("on the ground");
+    let ph = town.surfaces[&ground]
+        .place(still(), frame, held_at, Quat::IDENTITY)
+        .expect("on the ground");
+    let mut b = Bodies::new(town, 50_000).expect("the bodies");
+    b.add_body(humanoid(), p1).expect("a body");
+    b.add_body(humanoid(), ph).expect("a body");
+    b.runner.crews(BTreeSet::from([still()]));
+    b.runner
+        .controller
+        .claim(
+            still(),
+            &SkillShape {
+                name: name("test:hold"),
+                claims: vec![Want::One(Class::Manipulator)],
+                blocks: Vec::new(),
+                cancelled_by: Vec::new(),
+            },
+        )
+        .expect("its hand holds");
+    let (mut ended, mut entries) = (Vec::new(), Vec::new());
+    send(&mut b, w1(), id(6940), held_at);
+    let mut moved = 0;
+    for _ in 0..400 {
+        tick(&mut b, &mut ended, &mut entries);
+        moved = moved.max(gap_of(place(&b, still()), held_at));
+        if ended.iter().any(|(i, _)| *i == id(6940)) {
+            break;
+        }
+    }
+    let end = place(&b, w1());
+    let aside = entries
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:step-aside")
+        .count();
+    println!(
+        "A3 #6940: the walk ended {ended:?} at {} us, {} um from the holder; the holder moved {moved} um; step asides \
+         {aside}",
+        b.runner.now,
+        gap_of(end, held_at)
+    );
+    assert_eq!(moved, 0, "the holder never moves");
+    assert_eq!(aside, 0, "nobody is stepped aside");
+    assert_eq!(
+        ended,
+        vec![(id(6940), Ok(()))],
+        "the walk ends done, at another place"
+    );
+    assert!(
+        gap_of(end, held_at) >= APART,
+        "it stands clear of the holder: {} um",
+        gap_of(end, held_at)
+    );
+}

@@ -56,6 +56,9 @@ pub struct Mark {
     /// It is a member of a crew (a carry's or a hold's): the world moves it with the crew's load or keeps it at its
     /// grip, so a place it holds keeps no rest room from another target's places (#5605).
     pub crew: bool,
+    /// A crew's member at rest that holds a claim (a hand on its crew's load or on a part it keeps standing). The world
+    /// never steps it aside (#6940), so no walk in no crew is given a place inside the walk's room of where it stands.
+    pub holds: bool,
     /// The thing whose place its walk is to (a loose load's stand place, as the world reads it), if any: two places of
     /// one thing keep no rest room from each other, as the thing's def spaced them (#5605).
     pub place_of: Option<Id>,

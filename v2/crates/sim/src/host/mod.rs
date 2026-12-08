@@ -1375,6 +1375,11 @@ impl Runner {
             rests: !running.contains(&b.id)
                 && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
             crew: crews.contains(&b.id),
+            holds: crews.contains(&b.id)
+                && !running.contains(&b.id)
+                && controller
+                    .claims(b.id)
+                    .is_some_and(|k| !k.running().is_empty()),
             place_of: asks
                 .get(&b.id)
                 .and_then(|(_, order)| places_of.get(order))

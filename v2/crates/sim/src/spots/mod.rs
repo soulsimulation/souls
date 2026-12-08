@@ -112,6 +112,10 @@ const LEVEL: i64 = 1_000_000;
 pub const LANE: i64 = 6_000_000;
 /// Kept on top of both radii along a way out of a place, µm: the walk's own slack (`skills::route::SLACK`) and a margin.
 pub const WAY_SLACK: i64 = 20_000;
+/// The room a crew's member holding a claim keeps where it stands from the places of walkers in no crew, µm (#6940):
+/// the walk's own room for two bodies (`unstick::APART`), nearer than which no walk ends beside a body that stays.
+/// Less than a body at rest keeps (both radii): a crew works within reach of others (#5605).
+pub const HOLDER_ROOM: i64 = crate::unstick::APART;
 /// A holder this near its place stands on it, µm: a body at rest for the others' places.
 pub const ARRIVED: i64 = 100_000;
 /// A holder on its way that has moved less than this, µm, for [`STUCK`] stands held (#6040).
@@ -469,6 +473,10 @@ pub struct Spots {
     /// The bodies in a crew, as the marks of this pass say (#5605): a place one holds keeps no room from another
     /// target's places, as the world moves it with its crew's load or keeps it at its grip.
     pub crews: BTreeSet<Id>,
+    /// The crew's members at rest that hold a claim, as the marks of this pass say (#6940): who, the node it stands on,
+    /// where (µm, that node's frame) and its class. The world never steps one aside, so a place within [`HOLDER_ROOM`] of one is
+    /// kept from an asker in no crew: its walk could end there only by moving the holder off what it holds.
+    pub holding: Vec<(Id, Id, Vec3, Size)>,
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
     /// keep no room from each other, as the thing's def spaced them.
     pub places_of: BTreeMap<Id, Id>,
@@ -1359,6 +1367,8 @@ impl Spots {
         // start keeps no place from anyone here (seated and lying bodies are not among `others`: they have no mark).
         // Read once, at the first ask to be answered.
         let mut still: Option<Vec<(Vec3, Size)>> = None;
+        // Where each crew's member holding a claim stands, in the ground's frame (#6940), read the same way.
+        let mut holders: Option<Vec<(Id, Vec3)>> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
             for (who, h) in holders {
@@ -1561,6 +1571,18 @@ impl Spots {
                     })
                     .collect()
             });
+            // An asker in a crew is placed by its crew's load, never by the room of another crew's holder (#5605).
+            let holders: &[(Id, Vec3)] = match self.crews.contains(&a.who) {
+                true => &[],
+                false => holders.get_or_insert_with(|| {
+                    self.holding
+                        .iter()
+                        .filter_map(|&(who, node, p, size)| {
+                            grounds.start(size, node, p).map(|(_, world)| (who, world))
+                        })
+                        .collect()
+                }),
+            };
             let t = a.target;
             let mut g = Selected {
                 ground: grounds,
@@ -1687,6 +1709,13 @@ impl Spots {
                                 })
                             })
                         }
+                        // A crew's member holding a claim is never stepped aside (#6940): no place inside the walk's
+                        // room of where it stands is granted to a walker in no crew, the target's own spot neither.
+                        || holders.iter().any(|&(who, w)| {
+                            who != a.who
+                                && (w.y - p.world.y).abs() < LEVEL
+                                && flat(w, p.world) < HOLDER_ROOM
+                        })
                         // A place bodies at rest have walled in is not granted (#6040): it goes to one who can walk in.
                         // The target's own spot is the asker's to reach, by the ladder's make-way if need be (A2-4);
                         // only the places given in its stead must have a way in.

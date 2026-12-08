@@ -1573,8 +1573,9 @@ impl Ladder {
     /// there by the world by [`way_aside`]'s way, at the walker's speed. A body is in the way within [`NEAR`] of the
     /// walker on its node, or (a walker waiting at a link, or a held carry) within [`ROOM`] of the far end it waits at.
     /// A still body has no walk, no move (none the host keeps in place, [`Runner::in_place`]), no seat, no order to stay,
-    /// is not carried and is not walking out. A body holding
-    /// a claimed part is still stepped aside here, as on main; never moving it is #6940. Its way aside keeps clear
+    /// is not carried, is not walking out, and holds no running claim (#6940): a body with a hand on what it holds is
+    /// never stepped aside, which would take it off its hold. A walk whose place is where such a body stands is given
+    /// another by the spot tables (`spots::HOLDER_ROOM`), or ends by name. Its way aside keeps clear
     /// of every body (one the world is carrying, where it lands), of the places bodies stepped aside this tick go to,
     /// and of every place granted to a walker still on its way (#6040). Each body moved is kept in `stepping`, so each
     /// of its steps is guarded ([`Ladder::guard_steps`], #6178). Returns each body asked, in order, and its step if it
@@ -1604,6 +1605,7 @@ impl Ladder {
                         && !runner.in_place.contains(&b.id)
                         && !outs.contains(&b.id)
                         && !c.carried(b.id)
+                        && c.claims(b.id).is_some_and(|k| k.running().is_empty())
                 })
                 .map(|b| (b.id, node_of(b), b.pose.position))
                 .collect()

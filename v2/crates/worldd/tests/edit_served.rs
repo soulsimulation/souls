@@ -12206,3 +12206,8 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
 
 #[path = "edit_served/outline_slots.rs"]
 mod outline_slots;
+
+/// PROBE (#6940): how far from the site's middle a beam's end carriers stand.
+fn bz() -> i64 {
+    std::env::var("BEAM_Z").ok().and_then(|v| v.parse().ok()).unwrap_or(1_547)
+}
