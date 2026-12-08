@@ -147,6 +147,9 @@ test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of th
   const closest = Math.min(SCALES.C, share(45 * SCALES.close, 6));
   assert.ok(Math.abs(share(C[0].fov, 6) - SCALES.Cfrom) < 0.02 && Math.abs(share(C.at(-1)!.fov, 6) - closest) < 0.01 && C.every((o) => o.fov >= 45 * SCALES.close - 1e-9), `C ${share(C[0].fov, 6)} to ${share(C.at(-1)!.fov, 6)}`);
   assert.ok(share(C[4].fov, 6) > 0.6, 'a close two seconds in measures C');
+  // (#7010: and from 7 m, where the planner holds when it has no near shot, the narrowest lens is clear of the line
+  // between M and C: at half the lens it filled 61%)
+  assert.ok(share(45 * SCALES.close, 7) >= 0.65, `7 m off: ${share(45 * SCALES.close, 7)}`);
   const W = run('W', 'pull-out', [[-2, 0, 0], [2, 0, 0]], 'scene');
   assert.equal(W[0].move, 'pull-out'); assert.equal(W[0].fov, 45);
   assert.ok(W.at(-1)!.fov >= 45 * SCALES.wide - 1e-9 && W.at(-1)!.fov <= 45 * SCALES.widest + 1e-9 && W.at(-1)!.move === null);
@@ -163,6 +166,17 @@ test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of th
   assert.ok(o.move === 'push-in' && Math.abs(o.fov - before) < 0.01, 'starts where it was');
   o = m.apply({ t: 1 + SCALES.reframe, pose: pose(false), aspect: 16 / 9, beat: b, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
   assert.ok(Math.abs(share(o.fov, 6) - closest) < 0.01 && o.move === null);
+});
+
+test('#7010: a push-in into a close keeps its Soul over 60% of the frame when the planner draws back during it', () => {
+  // (on main the push-in began from a lens fixed at the cut: the camera 3.2 m off drew back to 5.2 m within a second,
+  // and two seconds in the Soul filled under half the frame)
+  const share = (fov: number, z: number) => SCALES.body / (2 * z * Math.tan((fov * Math.PI) / 360));
+  const m = new Lens(), beat = {}, at = (t: number) => 3.2 + 2 * Math.min(1, Math.max(0, (t - 0.4) / 1.2));
+  for (let t = 0; t <= 6; t += 0.1) {
+    const z = at(t), o = m.apply({ t, pose: { eye: [0, 0.875, z], look: [0, 0.875, 0], fov: 48, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: { scale: 'C', move: 'push-in' } });
+    assert.ok(share(o.fov, z) > 0.6, `${t.toFixed(1)} s: ${share(o.fov, z).toFixed(2)} of the frame from ${z.toFixed(1)} m`);
+  }
 });
 
 test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of `SCALES.close` or more', async () => {

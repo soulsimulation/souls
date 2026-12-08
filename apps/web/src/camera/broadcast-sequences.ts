@@ -102,7 +102,8 @@ export const SEQUENCES = {
    *  the tracker has no clear move it is refused and the establish is the planner's wide with a pull-out. */
   round: { members: 3, width: 3, len: [6, 10] as const, moves: ['orbit', 'dolly', 'crane-up', 'push'] as readonly string[] },
   /** #6509: the event sequence (one Soul): a medium (the planner travels with a walker), a close when it acts, then the
-   *  Soul with the thing it uses, wide (#6977). The close is taken only on an act, `settle` seconds or more into a beat.
+   *  Soul with the thing it uses, wide (#6977). The close is taken only on an act, `settle` seconds or more into a beat
+   *  (#7010: a Soul acting already when it is chosen has it too, once, after its first medium's `settle`).
    *  #6510: a story of a Soul and a thing goes on to the thing after the medium, act or not, and ends on the place the
    *  change lit or opened (a still wide from another angle: the thing's beat is the pull-out), once. */
   event: [
@@ -246,7 +247,8 @@ export class Sequences {
       // (it stands for the sequence's medium: a choice whose own group it is goes on to its close)
       // (#7010: and it is that medium, across the group, once the group has had its wide: a wide each time was a fifth
       // of the wides while Souls act, most of them still)
-      this.cur = { ...this.held(t, choice, SEQUENCES.sequence[wide ? 0 : 1], 1, 0, 'scene', due.id, due.id, due.cast, 'scene'), wide, why: 'whole', until: t + this.length(SEQUENCES.scene, due.id, 0), group: true };
+      // (#7010, the bands: unless it would be the third medium in a row (#6507 bound 3): then it is the group's wide)
+      this.cur = { ...this.held(t, choice, SEQUENCES.sequence[wide || this.threes('M') ? 0 : 1], 1, 0, 'scene', due.id, due.id, due.cast, 'scene'), wide, why: 'whole', until: t + this.length(SEQUENCES.scene, due.id, 0), group: true };
       return this.shown(this.cur, t);
     }
     let want = this.want(t, choice, group, drawn);
@@ -278,8 +280,10 @@ export class Sequences {
     if (choice.tier !== 1 || !cur || cur.key !== choice.key || !drawn(cur.lead)) return null;
     // (#7010: a stay runs its length: asked again each frame, it went from close to angle and back, frame by frame)
     if (cur.why === 'stay' && t < cur.until) return this.shown(cur, t);
-    const [, medium, close, , angle] = SEQUENCES.sequence;
-    const step = cur.kind === 'scene' ? medium : cur.scale === 'C' ? angle : close;
+    const [establish, medium, close, , angle] = SEQUENCES.sequence;
+    // (#7010, the bands: a scene that stays is its medium again, or its wide where that would be the third medium in a
+    // row, #6507 bound 3)
+    const step = cur.kind === 'scene' ? (this.threes('M') ? establish : medium) : cur.scale === 'C' ? angle : close;
     this.cur = { ...this.held(t, choice, step, cur.step, cur.n + 1, cur.kind, cur.lead, cur.scene, cur.order, cur.seq), why: 'stay', ...(cur.kind === 'scene' || step.fresh ? { fresh: true as const } : {}) };
     return this.shown(this.cur, t);
   }
@@ -343,7 +347,10 @@ export class Sequences {
     const isScene = !!group && choice.members.length > 1 && group.age >= SEQUENCES.age && choice.members.filter((id) => group.members.includes(id)).length >= 2;
     if (!isScene || !group) {
       if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return this.event(t, cur, choice); }
-      return this.held(t, choice, SEQUENCES.event[0], 0, 0, 'soul', choice.focus, null, [], 'event');
+      // (#7010, the bands: a Soul acting when it is chosen opens on its close where its medium would be the third in a
+      // row (#6507 bound 3): each choice of one Soul began on a medium, six in a row on the reel)
+      const close = this.threes('M') && !this.threes('C') && this.talk.acting?.has(choice.focus);
+      return this.held(t, choice, SEQUENCES.event[close ? 1 : 0], close ? 1 : 0, 0, 'soul', choice.focus, null, [], 'event');
     }
     // (#7010: the scene on screen chosen under another key, the same Souls as another story of theirs, goes on with its
     // sequence, as one Soul's does: opened again, each change of key began its close anew, 30 s on one face)
@@ -365,7 +372,8 @@ export class Sequences {
       // (#7010: and where no face may be filmed, every member just on screen, it opens again on its medium across the
       // group: it has had its wide, and each return from one Soul's shot was one more wide while Souls act)
       return this.after(t, { ...opening, step: 1 }, choice, group, drawn)
-        ?? (step.move === 'round' ? opening : { ...this.held(t, choice, SEQUENCES.sequence[1], 1, 0, 'scene', group.id, group.id, order, 'scene'), why: 'establish-again' });
+        // (the bands: unless that medium would be the third in a row, #6507 bound 3: then its wide)
+        ?? (step.move === 'round' || this.threes('M') ? opening : { ...this.held(t, choice, SEQUENCES.sequence[1], 1, 0, 'scene', group.id, group.id, order, 'scene'), why: 'establish-again' });
     }
     // #6509: the story is over: a pull-out wide, then the choice is spent
     if (this.talk.ended) {
@@ -509,7 +517,9 @@ export class Lens extends Moves {
     const z = this.zoom;
     if (z) {
       const x = (t - z.at) / z.for;
-      if (x >= 1) this.zoom = null; else { k = z.from + (k - z.from) * ease(x); move = z.move; }
+      // (#7010: a push-in into a close starts where its Soul fills `Cfrom`, wherever the camera stands this frame: begun
+      // from a fixed lens, a planner that drew back during it left the Soul at half the frame, a medium, for seconds)
+      if (x >= 1) this.zoom = null; else { k = (z.share ? this.fill(m, z.share, look, SCALES.close) : z.from) * (1 - ease(x)) + k * ease(x); move = z.move; }
     }
     // a lens that would crop a Soul of the shot opens until it does not (gently, but on a cut at once)
     const most = pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02));
@@ -550,7 +560,7 @@ export class Lens extends Moves {
       if (from < k && this.seen(m, a, pose.look, from)) this.zoom = { from, at: t, for: MOVES.pull, move: 'pull-out' };
     } else if (move === 'push-in') {
       const from = a.scale === 'C' ? this.fill(m, SCALES.Cfrom, pose.look, SCALES.close) : k / 0.85;
-      if (from > k && from <= SCALES.max) this.zoom = { from, at: t, for: MOVES.push, move: 'push-in' };
+      if (from > k && from <= SCALES.max) this.zoom = { from, at: t, for: MOVES.push, move: 'push-in', ...(a.scale === 'C' ? { share: SCALES.Cfrom } : {}) };
     }
   }
 
