@@ -777,3 +777,119 @@ fn a_stored_worlds_load_is_read_from_its_entries_at_each_cut() {
         );
     }
 }
+
+#[test]
+fn posed_low_boxes_keep_collision_and_only_actual_horizontal_walking_tops() {
+    use replica::effects::{
+        Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
+    };
+    use replica::pose::Pose;
+    use replica::world_model::Audience;
+    let roll = |angle| {
+        let [w, _, y, _] = Quat::from_yaw_mdeg(angle).unwrap().parts();
+        Quat::new(w, 0, 0, y).unwrap()
+    };
+    for (label, entry, turn, lift, expected) in [
+        (
+            "oblique",
+            kit_box("fixed", [2000, 150, 2000]),
+            roll(2000),
+            0,
+            None,
+        ),
+        (
+            "level",
+            kit_box("fixed", [2000, 150, 2000]),
+            Quat::IDENTITY,
+            0,
+            Some(150_000),
+        ),
+        (
+            "carryable",
+            load_box("load", [2000, 200, 2000]),
+            Quat::IDENTITY,
+            0,
+            None,
+        ),
+        (
+            "quarter",
+            kit_box("fixed", [150, 2000, 2000]),
+            roll(90_000),
+            75_000,
+            Some(150_000),
+        ),
+    ] {
+        let p = Placed {
+            name: label.into(),
+            entry,
+            at: [0, 0],
+        };
+        let (t, ground, ids) = yard(&[p], [-8000, -8000, 8000, 8000]);
+        let mut tree = t.tree.frozen();
+        let n = tree.node(tree.handle(ids[0]).unwrap()).unwrap();
+        let old = n.place().unwrap();
+        let frame = Frame {
+            node: n.parent().unwrap(),
+            slot: n.slot(),
+        };
+        let part = Part::of_effects(
+            t.doors.header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 1,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ids[0],
+                },
+                body: EffectBody::Changes(vec![ChangeRec {
+                    change: Change::Reparent {
+                        node: ids[0],
+                        from: frame,
+                        pose: Pose {
+                            frame,
+                            position: Vec3::new(0, lift, 0),
+                            orientation: turn,
+                            support: old.support,
+                        },
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap();
+        tree.apply(&t.doors.header, &part).unwrap();
+        let scene = sim::ground::scene::Scene::of(&tree, ground).unwrap();
+        assert_eq!(scene.solids.len(), 1, "{label}: collision row retained");
+        let projected = replica::kinds::solid::now(
+            tree.node(tree.handle(ids[0]).unwrap()).unwrap().fields(),
+            Vec3::new(0, lift, 0),
+            turn,
+        )
+        .unwrap();
+        assert_eq!(
+            scene.solids[0].ring, projected[0].ring,
+            "{label}: exact collision ring"
+        );
+        assert_eq!(
+            (scene.solids[0].y0, scene.solids[0].y1),
+            (projected[0].y0, projected[0].y1),
+            "{label}: exact collision band"
+        );
+        assert_eq!(
+            scene.tops.first().map(|s| s.y),
+            expected,
+            "{label}: only real admitted faces"
+        );
+        let town = Town::new(tree, ground, t.doors).unwrap();
+        let x = if label == "quarter" { -1000 } else { 0 };
+        assert_eq!(
+            stood(&town, ground, id(3), x, 0).map(|b| b.pose.position.y),
+            expected,
+            "{label}: cut and standing height agree"
+        );
+    }
+}
