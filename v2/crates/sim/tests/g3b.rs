@@ -486,14 +486,63 @@ fn eden_changes_cut_only_their_squares() {
     }
 }
 
-/// A4 on Eden: the clock ticks every 50 ms with 20 walkers on the open ground while 50 creator's edits (a thing's
-/// box set to a crate) and 50 set-downs (a thing moved 1.5 m) are rebuilt one after another on a thread of their own
-/// and each installed on the next tick. No tick, its install and the walkers' re-plans included, takes 50 ms or more.
-/// The tree copy each rebuild starts from is K8's in the world (made off the clock); here it is made between ticks and
-/// its time is kept apart. Writes `.local/g3b-health.json`.
+/// What [`ground_changes`] counted: each tick's time (µs), how many changes were built whole, the most installs and
+/// route searches one tick made, and the ticks that searched more routes on the clock than the rule allows.
+struct Changed {
+    ticks: Vec<u128>,
+    whole: usize,
+    most_installs: usize,
+    most_searches: usize,
+    over_rule: Vec<String>,
+}
+
+/// A4 on Eden, by work (#6815): the clock ticks every 50 ms with 20 walkers on the open ground while 50 creator's edits
+/// (a thing's box set to a crate) and 50 set-downs (a thing moved 1.5 m) are rebuilt one after another on a thread of
+/// their own and each installed on the next tick. A tick's ground work is bounded, whatever the machine's load: it
+/// installs at most one change, no change builds the whole ground, and it searches routes again on the clock only for
+/// the walks the change reaches where they stand, plus one share of the rest ([`sim::unstick::REPLAN_WITHIN`]).
 #[test]
 #[ignore = "needs the exported Eden facts file"]
 fn eden_no_tick_stalls_while_the_ground_changes() {
+    let r = ground_changes();
+    assert_eq!(r.whole, 0, "A4: no change builds the whole ground");
+    assert!(
+        r.most_installs <= 1,
+        "A4: a tick installs at most one change"
+    );
+    assert!(
+        r.over_rule.is_empty(),
+        "A4: a tick searches again only the walks the change reaches where they stand, and one share: {:?}",
+        r.over_rule
+    );
+    println!(
+        "A4 work: {} ticks; at most {} install and {} route searches on the clock in one tick",
+        r.ticks.len(),
+        r.most_installs,
+        r.most_searches
+    );
+}
+
+/// [`eden_no_tick_stalls_while_the_ground_changes`] timed: no tick, its install and the walkers' re-plans included,
+/// takes 50 ms or more. A wall-clock bar holds only on a quiet machine (#6815: a shared one missed it by 0.9 ms).
+#[test]
+#[ignore = "a timing run: release build, quiet machine"]
+fn eden_no_tick_stalls_while_the_ground_changes_timed() {
+    let mut r = ground_changes();
+    let over = r.ticks.iter().filter(|&&us| us >= 50_000).count();
+    if !cfg!(debug_assertions) {
+        assert_eq!(
+            over,
+            0,
+            "A4: no tick takes 50 ms or more (max {:.2} ms)",
+            pct(&mut r.ticks, 100)
+        );
+    }
+}
+
+/// The run both A4 checks read. The tree copy each rebuild starts from is K8's in the world (made off the clock); here
+/// it is made between ticks and its time is kept apart. Writes `.local/g3b-health.json`.
+fn ground_changes() -> Changed {
     use replica::effects::Header;
     use replica::tree::Tree;
     use sim::ground::Versions;
@@ -526,14 +575,16 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
     let (mut ticks, mut installs, mut rebuilds, mut copies) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut sent, mut whole, mut busy) = (0usize, 0usize, false);
+    let (mut most_installs, mut most_searches, mut over_rule) = (0usize, 0usize, Vec::new());
     let start = Instant::now();
     let mut n = 0u32;
     // G3B_QUIET: the same walkers and ticks with no change made, for a baseline.
     let quiet = std::env::var_os("G3B_QUIET").is_some();
     while (installs.len() < things.len() && n < 20 * 600) && !(quiet && n >= 160) {
         let t0 = Instant::now();
-        let (mut inst, mut stale) = (0u128, 0usize);
+        let (mut inst, mut stale, mut installed) = (0u128, 0usize, 0usize);
         if let Ok((r, part, us)) = done.try_recv() {
+            installed += 1;
             let r: Result<sim::walk::town::Rebuilt, String> = r;
             let r = r.expect("the rebuild");
             whole += usize::from(r.whole());
@@ -541,47 +592,30 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
                 println!("  built whole: {w}");
             }
             rebuilds.push(us);
-            let kind = match &r.fresh {
-                sim::walk::town::Fresh::Whole(_) => "whole".to_string(),
-                sim::walk::town::Fresh::Squares(sq, _, bs) => {
-                    format!("squares {} buildings {}", sq.len(), bs.len())
-                }
-                sim::walk::town::Fresh::Buildings(bs) => format!("buildings {}", bs.len()),
-            };
-            let wc = r.whole_classes();
-            let before: std::collections::BTreeMap<Id, usize> = t.stale.clone();
             let t1 = Instant::now();
             t.install(r, &part)
                 .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
             installs.push(t1.elapsed().as_micros());
-            let fresh: Vec<usize> = t
-                .stale
-                .iter()
-                .filter(|(w, r)| before.get(w) != Some(r))
-                .map(|(_, r)| *r)
-                .collect();
-            println!("DIAG install at tick {n}: {kind}; whole classes {wc:?}; newly stale ranks {fresh:?}");
             (inst, stale) = (*installs.last().unwrap(), t.stale.len());
             busy = false;
         }
         let searched = t.spent.get().searches;
-        let (r0, stale0) = (ladder.replans.len(), t.stale.len());
-        let ts = Instant::now();
+        // The walks a change reaches where they stand are searched again at once; the rest a share a tick, all within
+        // REPLAN_WITHIN (at most one a tick for 20 walkers at a 50 ms tick).
+        let at_once = t.stale.values().filter(|&&rank| rank == 0).count();
+        let share = walkers.div_ceil((sim::unstick::REPLAN_WITHIN / TICK) as usize);
+        let replanned = ladder.replans.len();
         ladder
             .step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         ticks.push(t0.elapsed().as_micros());
-        // DIAG (lane 13, not for commit)
-        if inst > 0 || ladder.replans.len() > r0 {
-            println!(
-                "DIAG tick {n}: {:.2} ms; install {:.2}; step {:.2}; replans {}; stale {} -> {}",
-                *ticks.last().unwrap() as f64 / 1000.0,
-                inst as f64 / 1000.0,
-                ts.elapsed().as_micros() as f64 / 1000.0,
-                ladder.replans.len() - r0,
-                stale0,
-                t.stale.len()
-            );
+        let searches = ladder.replans.len() - replanned;
+        most_installs = most_installs.max(installed);
+        most_searches = most_searches.max(searches);
+        if searches > at_once + share {
+            over_rule.push(format!(
+                "tick {n}: {searches} searches, {at_once} walks reached where they stand"
+            ));
         }
         if *ticks.last().unwrap() >= 20_000 {
             println!(
@@ -623,6 +657,7 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
     drop(to_job);
     worker.join().unwrap();
     let over = ticks.iter().filter(|&&us| us >= 50_000).count();
+    let installed = installs.len();
     let ms = |v: &mut Vec<u128>| {
         format!(
             "{{\"p50\": {:.2}, \"p99\": {:.2}, \"max\": {:.2}}}",
@@ -646,12 +681,15 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
         "/../../../.local/g3b-health.json"
     );
     std::fs::write(out, &health).unwrap();
-    if quiet {
-        return;
+    if !quiet {
+        assert_eq!(installed, things.len(), "A4: every change installed");
     }
-    assert_eq!(installs.len(), things.len(), "A4: every change installed");
-    if !cfg!(debug_assertions) {
-        assert_eq!(over, 0, "A4: no tick takes 50 ms or more");
+    Changed {
+        ticks,
+        whole,
+        most_installs,
+        most_searches,
+        over_rule,
     }
 }
 
