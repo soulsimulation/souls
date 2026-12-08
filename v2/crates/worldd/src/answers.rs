@@ -6885,6 +6885,22 @@ impl Clock {
             }
         }
         self.answer_started(started, now);
+        // #6485: one holding a link its thing's own leave passes on (a turn) is taken out of that thing as the leave
+        // takes it out, the turn going to the next member ([`crate::acts::Acts::away_leaves`]): a dropped agent holds
+        // up no round.
+        for &(soul, since) in &gone {
+            let body = self
+                .life
+                .as_ref()
+                .map_or(Some(soul), |l| l.life.body_of(soul))
+                .unwrap_or(soul);
+            let out = self
+                .forms
+                .away_leaves(self.replica.tree(), soul, body, since, now);
+            if !out.is_empty() {
+                self.write_own(out, "an away member's leave");
+            }
+        }
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the

@@ -9,6 +9,11 @@
 //   --desktop: 1440x900 (or --size WxH) at --dpr (default 1), no touch, --cpu defaults to 1 and --mbps to 0 (unthrottled).
 //   --stranger: no local dev sign-in (default signs in as dev:admin on lane ports).
 //   --latency ms: added round trip with --mbps (default 40; ~150 is the laptop -> eden2 live path).
+//   --gpu swiftshader: software GL (default: the graphics card: Metal on macOS, ANGLE over EGL on a Linux card).
+//   summary.json also holds the page's GL renderer name, the longest task up to Live (or the card's end, if later) and
+//   window.__arrivalPrograms (programs linked at the card's end and 10 s later, #5957) and the frame interval (frameMs
+//   p50/p95) over the 10 s after the card, read then.
+//   --video: also record the page to a .webm in --out (for looking, not for timing: recording costs the page time).
 //   --warm: HTTP cache on; one untimed arrival first in the same context, then about:blank, then the timed load (the
 //          returning visitor; a fresh document even for #hash URLs).
 // Ports: lane ports only via SPEED_PORTS (the live 4930–4990 are always refused).
@@ -16,6 +21,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { findPlaywright } from '../god-skill/lib/look.mjs';
+import { launchArgs } from '../playtest/lib/platform.mjs';
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
 
 const require = createRequire(import.meta.url);
@@ -46,19 +52,23 @@ const INIT = `(() => {
     const st = window.__assetStages; if (st) { const n = {}; for (const v of Object.values(st)) n[v] = (n[v] ?? 0) + 1; const key = JSON.stringify(n); if (P.stages.at(-1)?.[1] !== key) P.stages.push([Math.round(performance.now()), key]); }
     const card = document.querySelector('.viewer-arrival'); if (card && P.marks.cardSeen === undefined) P.marks.cardSeen = performance.now();
     const ct = card ? (card.textContent || '').trim().slice(0, 48) : ''; if (ct && P.cardText !== ct) { P.cardText = ct; P.stages.push([Math.round(performance.now()), 'card ' + ct]); }
-    if (P.marks.cardSeen !== undefined && P.marks.cardDone === undefined && (!card || card.getAttribute('data-done') === 'true')) { P.marks.cardDone = performance.now(); clearInterval(poll); }
+    if (P.marks.cardSeen !== undefined && P.marks.cardDone === undefined && (!card || card.getAttribute('data-done') === 'true')) { P.marks.cardDone = performance.now();
+      const fr = [], t0 = performance.now(); let last = 0; const tick = (t) => { if (last) fr.push(Math.round((t - last) * 10) / 10); last = t; if (t - t0 < 10000) requestAnimationFrame(tick); else P.frames = fr; }; requestAnimationFrame(tick); }
+    if (P.marks.cardDone !== undefined && P.marks.live !== undefined) clearInterval(poll);
   }, 25);
 })();`;
 
 let wsFrames = [];
+let frames = null, arrivalPrograms = null, renderer = null, gpuArgs = null;
 let profile, marks, resources, longtasks, navStart, glbs = [], navAt = 0, stages = [], assetTimes = {}, assetWorker = null;
-if (args.includes('--analyze')) { profile = JSON.parse(readFileSync(resolve(out, 'arrival.cpuprofile'), 'utf8')); ({ marks, resources, longtasks, navStart, glbs = [], stages = [] } = JSON.parse(readFileSync(resolve(out, 'meta.json'), 'utf8'))); }
+if (args.includes('--analyze')) { profile = JSON.parse(readFileSync(resolve(out, 'arrival.cpuprofile'), 'utf8')); ({ marks, resources, longtasks, navStart, glbs = [], stages = [], arrivalPrograms = null, renderer = null, gpu: gpuArgs = null, frames = null } = JSON.parse(readFileSync(resolve(out, 'meta.json'), 'utf8'))); }
 else {
 console.log('Waiting for speed Chrome lease');
 const release = await chromeLease('speed', { waitMs: 2_700_000, staleMs: Infinity });
-const browser = await pw.chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });
+const gl = launchArgs({ gpu: opt('gpu', 'metal') }); gpuArgs = gl.gpu;
+const browser = await pw.chromium.launch({ channel: 'chromium', headless: true, args: [...new Set(['--ignore-gpu-blocklist', ...gl.args])] });
 try {
-  const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: dpr, isMobile: !desktop, hasTouch: !desktop });
+  const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: dpr, isMobile: !desktop, hasTouch: !desktop, ...(args.includes('--video') ? { recordVideo: { dir: out, size: { width: vw, height: vh } } } : {}) });
   if (!live && !args.includes('--stranger')) await ctx.addInitScript(() => { try { localStorage.setItem('sim.dev', 'admin'); } catch {} });
   await ctx.addInitScript(INIT);
   const page = await ctx.newPage();
@@ -79,12 +89,18 @@ try {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180_000 });
   await page.waitForFunction(() => window.__arr?.marks.cardDone !== undefined, null, { timeout: 180_000, polling: 100 });
   ({ profile } = await cdp.send('Profiler.stop'));
+  // #5957: a program linked after the card is counted 10 s later; Live may come after the card too
+  // and the frame intervals of the 10 s after the card (the steady frame)
+  await page.waitForFunction(() => window.__arr.frames && (!window.__arrivalPrograms || typeof window.__arrivalPrograms.later === 'number'), null, { timeout: 13_000, polling: 250 }).catch(() => {});
+  frames = await page.evaluate(() => window.__arr.frames ?? null);
+  arrivalPrograms = await page.evaluate(() => window.__arrivalPrograms ?? null);
+  renderer = await page.evaluate(() => { try { const g = document.createElement('canvas').getContext('webgl2') ?? document.createElement('canvas').getContext('webgl'); const x = g?.getExtension('WEBGL_debug_renderer_info'); return g ? String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)) : null; } catch { return null; } });
   ({ marks, resources, longtasks, stages, assetTimes, assetWorker, navStart } = await page.evaluate(() => ({ marks: { ...window.__arr.marks, ...Object.fromEntries(performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name, m.startTime])) }, longtasks: window.__arr.longtasks, stages: window.__arr.stages, assetTimes: window.__assetTimes ?? {}, assetWorker: window.__assetWorker ?? null, navStart: performance.timeOrigin,
     resources: performance.getEntriesByType('resource').map((e) => ({ name: e.name.replace(location.origin, ''), start: Math.round(e.startTime), end: Math.round(e.responseEnd), kb: Math.round((e.encodedBodySize || 0) / 1024) })) })));
 } finally { await browser.close(); release(); }
 writeFileSync(resolve(out, 'arrival.cpuprofile'), JSON.stringify(profile));
 for (const g of glbs) if (!resources.some((r) => r.name === g.url && Math.abs(r.start - g.start) < 50)) resources.push({ name: g.url, start: g.start, end: g.end, kb: null, via: 'context' });
-writeFileSync(resolve(out, 'meta.json'), JSON.stringify({ marks, resources, longtasks, navStart, glbs, stages, assetTimes, assetWorker, wsFrames }));
+writeFileSync(resolve(out, 'meta.json'), JSON.stringify({ marks, resources, longtasks, navStart, glbs, stages, assetTimes, assetWorker, wsFrames, arrivalPrograms, renderer, gpu: gpuArgs, frames }));
 }
 
 // ---- analysis: self time per node, mapped through source maps where the script has one
@@ -150,11 +166,16 @@ const timeline = [], bucketMs = Number(opt('bucket', '500'));  // --bucket <ms>:
 const timelineRows = timeline.filter(Boolean).map((r) => ({ atMs: r.atMs, busyPct: Math.round(100 * r.busy / r.samples), top: Object.entries(r.hits).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k.replace(/^.*\//, '')} ${Math.round(100 * v / r.samples)}%`) }));
 const top = (m, n) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => [k, Math.round(v / 1000)]);
 const ms = (v) => Math.round(v / 1000);
-const summary = { url, cpu, mbps, desktop, warm, viewport: `${vw}x${vh}@${dpr}`, marks: Object.fromEntries(Object.entries(marks).map(([k, v]) => [k, Math.round(v)])), totalsMs: Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, ms(v)])),
+const arrivalEnd = Math.max(marks.cardDone ?? 0, marks.live ?? 0);
+const longestTaskMs = longtasks.filter((l) => l[0] <= arrivalEnd).reduce((n, l) => Math.max(n, l[1]), 0);
+const arrivalLongtaskMs = longtasks.filter((l) => l[0] <= arrivalEnd).reduce((n, l) => n + l[1], 0);
+const pct = (a, q) => { const v = [...a].sort((x, y) => x - y); return v.length ? v[Math.min(v.length - 1, Math.floor(q * v.length))] : null; };
+const frameMs = frames?.length ? { n: frames.length, p50: pct(frames, 0.5), p95: pct(frames, 0.95) } : null;
+const summary = { url, cpu, mbps, desktop, warm, viewport: `${vw}x${vh}@${dpr}`, gpu: gpuArgs, renderer, arrivalPrograms, longestTaskMs, arrivalLongtaskMs, frameMs, marks: Object.fromEntries(Object.entries(marks).map(([k, v]) => [k, Math.round(v)])), totalsMs: Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, ms(v)])),
   longtaskMs: longtasks.reduce((n, l) => n + l[1], 0), longtasks, byFile: top(byFile, 40), byFunction: top(byFn, 60), inclusive: top(inc, 80), timeline: timelineRows,
   resources: resources.filter((r) => r.start <= (marks.cardDone ?? Infinity)).sort((a, b) => a.start - b.start) };
 writeFileSync(resolve(out, 'summary.json'), JSON.stringify(summary, null, 1));
-console.log(JSON.stringify({ marks: summary.marks, totalsMs: summary.totalsMs, longtaskMs: summary.longtaskMs }));
+console.log(JSON.stringify({ marks: summary.marks, totalsMs: summary.totalsMs, longtaskMs: summary.longtaskMs, longestTaskMs, arrivalLongtaskMs, frameMs, renderer, arrivalPrograms }));
 for (const [k, v] of summary.byFile.slice(0, 20)) console.log(String(v).padStart(6), 'ms', k);
 console.log('--');
 for (const [k, v] of summary.byFunction.slice(0, 30)) console.log(String(v).padStart(6), 'ms', k);

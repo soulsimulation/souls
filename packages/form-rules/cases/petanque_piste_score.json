@@ -1,0 +1,1164 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:petanque_piste's count (#6490): each form of the score, the end and a new game with every need met and each need unmet; a side's throw needs the game playing, its count below 13 and a free hand; a side's win needs the game playing and its count at 13; the jack's throw and gather as before.",
+  "cases": [
+    {
+      "name": "petanque_piste/score_side_a_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "score_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_a_score": 12
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_a_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "score_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_a_past_13",
+      "act": {
+        "this": "t1",
+        "form": "score_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_a_score": 13
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_a_once_the_other_side_has_13",
+      "act": {
+        "this": "t1",
+        "form": "score_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_b_score": 13
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 2
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_a_with_hands_full",
+      "act": {
+        "this": "t1",
+        "form": "score_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {},
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": "x2"
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "x1": {
+            "kind": "eden:toy_blocks"
+          },
+          "x2": {
+            "kind": "eden:toy_blocks"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 3,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
+      "name": "petanque_piste/side_a_wins_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "side_a_wins"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_a_score": 13
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/side_a_wins_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "side_a_wins"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over",
+              "side_a_score": 13
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/side_a_wins_below_13",
+      "act": {
+        "this": "t1",
+        "form": "side_a_wins"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_a_score": 12
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_b_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "score_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_b_score": 12
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_b_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "score_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over"
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_b_past_13",
+      "act": {
+        "this": "t1",
+        "form": "score_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_b_score": 13
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_b_once_the_other_side_has_13",
+      "act": {
+        "this": "t1",
+        "form": "score_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_a_score": 13
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 2
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_b_with_hands_full",
+      "act": {
+        "this": "t1",
+        "form": "score_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {},
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": "x2"
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "x1": {
+            "kind": "eden:toy_blocks"
+          },
+          "x2": {
+            "kind": "eden:toy_blocks"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 3,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
+      "name": "petanque_piste/side_b_wins_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "side_b_wins"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_b_score": 13
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/side_b_wins_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "side_b_wins"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over",
+              "side_b_score": 13
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/side_b_wins_below_13",
+      "act": {
+        "this": "t1",
+        "form": "side_b_wins"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_b_score": 12
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "petanque_piste/new_game_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "new_game"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over",
+              "winner": "side_a",
+              "side_a_score": 13,
+              "side_b_score": 3
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/throw_jack_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "throw_jack"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {},
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/throw_jack_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "throw_jack"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/throw_jack_when_it_is_out",
+      "act": {
+        "this": "t1",
+        "form": "throw_jack"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "jack_out": true
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "petanque_piste/throw_jack_with_hands_full",
+      "act": {
+        "this": "t1",
+        "form": "throw_jack"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {},
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": "x2"
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "x1": {
+            "kind": "eden:toy_blocks"
+          },
+          "x2": {
+            "kind": "eden:toy_blocks"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 2,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
+      "name": "petanque_piste/gather_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "gather"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "jack_out": true
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/gather_before_the_jack",
+      "act": {
+        "this": "t1",
+        "form": "gather"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {},
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    }
+  ]
+}
