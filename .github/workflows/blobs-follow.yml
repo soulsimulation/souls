@@ -5,6 +5,9 @@
 # which folders the proxy's own /mars-assets rules name. Then a staged name whose bytes differ from the committed file
 # is relinked to the committed bytes in the content-addressed store. The old bytes stay in the store, nothing else is
 # changed, and no service is restarted or reloaded.
+# The first dry run found no staged copy there: the proxy also serves /mars-assets/ from a folder no release writes. So
+# it then runs deploy/served-manifests.mjs, which replaces a copy of either manifest that carries a path key, in the
+# folders the proxy's /mars-assets rules name, with the committed file.
 #   gh workflow run blobs-follow.yml --ref main                    (dry run: names what is stale, changes nothing)
 #   gh workflow run blobs-follow.yml --ref main -f dry_run=false
 name: blobs-follow
@@ -71,6 +74,7 @@ jobs:
           ROOT: ${{ inputs.root }}
         run: |
           flags="--root $ROOT --only $NAMES"; [ "$DRY_RUN" != true ] || flags="$flags --dry-run"
+          sflags=""; [ "$DRY_RUN" != true ] || sflags="--dry-run"
           # the files go to a temporary folder on the host, laid out as in this repository, and are removed afterwards
           remote='set -eu; d="$(mktemp -d)"; trap '\''rm -rf "$d"'\'' EXIT; tar -xf - -C "$d"
             rel="$(readlink -f /srv/sim-worlds/production)"; echo "live release: $(cat "$rel/BUILD")"
@@ -78,9 +82,10 @@ jobs:
             for f in $(find '"$ROOT"' /srv/sim-worlds -maxdepth 4 \( -name static-manifest.json -o -name campus-manifest.json \) -not -path "/srv/sim-worlds/releases/*" 2>/dev/null) "$rel/mars-web/static-manifest.json" "$rel/mars-web/campus-manifest.json"; do
               if [ -f "$f" ]; then echo "$f: $(grep -cE "sourcePath|localPath" "$f" || true) lines with a path key, $(stat -c "%h links, changed %y" "$f")"; else echo "$f: absent"; fi
             done
-            node "$d/tools/world-launcher/deploy/blobs-follow.mjs" "$d/tools/assets/mars-web" '"$flags"
+            node "$d/tools/world-launcher/deploy/blobs-follow.mjs" "$d/tools/assets/mars-web" '"$flags"'
+            node "$d/tools/world-launcher/deploy/served-manifests.mjs" "$d/tools/assets/mars-web" '"$sflags"
           set +e
-          tar -cf - tools/world-launcher/deploy/blobs-follow.mjs tools/blobs/eden2-stage.mjs tools/assets/mars-web/static-manifest.json tools/assets/mars-web/campus-manifest.json \
+          tar -cf - tools/world-launcher/deploy/blobs-follow.mjs tools/world-launcher/deploy/served-manifests.mjs tools/blobs/eden2-stage.mjs tools/assets/mars-web/static-manifest.json tools/assets/mars-web/campus-manifest.json \
             | ssh -o BatchMode=yes -o ConnectTimeout=20 "$SIM_DEPLOY_HOST" "$remote" 2>&1 \
             | sed -u -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g' | tee "$RUNNER_TEMP/follow.txt"
           status=${PIPESTATUS[1]}

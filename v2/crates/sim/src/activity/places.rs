@@ -101,6 +101,22 @@ impl Frame {
     }
 }
 
+/// Where each member of an activity whose members stand in pairs stands (#6491): the place of its pair's index and its
+/// side in that pair ([`replica::activity::Node::pair_place`], [`replica::arrange::pair_places`]); none for one in no
+/// pair.
+pub fn in_pairs(
+    node: &replica::activity::Node,
+    a: &replica::arrange::Arrange,
+) -> Vec<Option<(Vec3, i64)>> {
+    node.members
+        .iter()
+        .map(|m| {
+            let (k, side) = node.pair_place(m.body)?;
+            Some(replica::arrange::pair_places(a, k)[side])
+        })
+        .collect()
+}
+
 /// The stands of the members of `members` that stand in a shape (#6481), in the order the activity holds them: each
 /// member's own role's name and the role whose shape it stands in ([`replica::activity::ActivityKind::arranged`]),
 /// none for a member that stands in none (then its stand here is none). The members of one shape stand in it in the
@@ -121,7 +137,14 @@ pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3
             .filter(|&i| members[i].1.is_some_and(|a| a.name == s.name))
             .collect();
         group.sort_by_key(|&i| (members[i].0 == Some(&s.name), i));
-        let all = replica::arrange::around(&shape, group.len() as u64);
+        // #6491: pairs stand pair by pair, two by two in this order, each pair's places its own whatever the count.
+        let all: Vec<(Vec3, i64)> = if shape.shape == replica::arrange::Shape::Pairs {
+            (0..group.len())
+                .map(|k| replica::arrange::pair_places(&shape, k / 2)[k % 2])
+                .collect()
+        } else {
+            replica::arrange::around(&shape, group.len() as u64)
+        };
         for (k, i) in group.into_iter().enumerate() {
             out[i] = all.get(k).copied();
         }
