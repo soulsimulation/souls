@@ -89,7 +89,9 @@ impl Hosts {
         }
         let answer = (self.call)(&machine, verb, body, limit(verb));
         if answer.as_ref().is_err_and(|e| e == UNREACHABLE) {
-            eprintln!("directoryd: degraded: machine {machine}: its host agent did not answer {verb}");
+            eprintln!(
+                "directoryd: degraded: machine {machine}: its host agent did not answer {verb}"
+            );
             self.down
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -108,7 +110,9 @@ impl Hosts {
                 if call(&machine, "status", &nothing, limit("status"))
                     .is_ok_and(|a| a.get("state").is_some())
                 {
-                    down.lock().unwrap_or_else(|e| e.into_inner()).remove(&machine);
+                    down.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&machine);
                     eprintln!("directoryd: machine {machine}: its host agent answers again");
                     return;
                 }
@@ -128,7 +132,8 @@ impl Hosts {
     /// The machines and keys the environment names, each reached over plain HTTP; `Err` with why the directory may
     /// not start (a list that is wrong, a listed machine with no key).
     pub fn from_env() -> Result<Hosts, String> {
-        let var = |k: &str, d: &str| std::env::var_os(k).map_or_else(|| PathBuf::from(d), PathBuf::from);
+        let var =
+            |k: &str, d: &str| std::env::var_os(k).map_or_else(|| PathBuf::from(d), PathBuf::from);
         let list = machines(
             &var("SOULS_MACHINES", "/etc/souls/machines.json"),
             std::env::var("SOULS_MACHINE").ok().as_deref(),
@@ -139,18 +144,27 @@ impl Hosts {
         )?;
         let port = std::env::var("DIRECTORYD_HOST_PORT")
             .ok()
-            .map(|p| p.parse::<u16>().map_err(|_| "DIRECTORYD_HOST_PORT is not a port".to_owned()))
+            .map(|p| {
+                p.parse::<u16>()
+                    .map_err(|_| "DIRECTORYD_HOST_PORT is not a port".to_owned())
+            })
             .transpose()?
             .unwrap_or(PORT);
         let (here, listed) = match list {
             Some((here, listed)) => (here, listed),
-            None => ("here".to_owned(), vec![("here".to_owned(), "127.0.0.1".to_owned(), true)]),
+            None => (
+                "here".to_owned(),
+                vec![("here".to_owned(), "127.0.0.1".to_owned(), true)],
+            ),
         };
         let mut reach = BTreeMap::new();
         let keys = var("DIRECTORYD_HOST_KEYS", "/etc/souls/hosts");
         for (name, address, _) in &listed {
             let (file, address) = if *name == here {
-                (var("DIRECTORYD_HOST_KEY", "/etc/souls/host.key"), "127.0.0.1".to_owned())
+                (
+                    var("DIRECTORYD_HOST_KEY", "/etc/souls/host.key"),
+                    "127.0.0.1".to_owned(),
+                )
             } else {
                 (keys.join(format!("{name}.key")), address.clone())
             };
@@ -170,7 +184,10 @@ impl Hosts {
 /// share one, and so one machine's down mark.
 pub fn configured() -> Result<&'static Hosts, String> {
     static HOSTS: std::sync::OnceLock<Result<Hosts, String>> = std::sync::OnceLock::new();
-    HOSTS.get_or_init(Hosts::from_env).as_ref().map_err(Clone::clone)
+    HOSTS
+        .get_or_init(Hosts::from_env)
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// The machines list: `(here, [(name, address, accepts)])` in the list's order, `None` with no list. Read as the
@@ -208,7 +225,9 @@ pub fn machines(file: &Path, here: Option<&str>, owner: u32) -> Result<Option<Li
             return refuse(&format!("machine {name}'s entry is wrong"));
         };
         if !(1..=32).contains(&name.len())
-            || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             || address.parse::<std::net::Ipv4Addr>().is_err()
         {
             return refuse(&format!("machine {name}'s entry is wrong"));
@@ -263,6 +282,9 @@ pub mod stand_in {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// One placement: (lineage, request, instance, creator).
+    pub type Placed = (String, String, String, String);
+
     #[derive(Default)]
     pub struct StandIn {
         /// Each machine's folder of world folders (`<root>/worlds/<instance>/`).
@@ -276,13 +298,19 @@ pub mod stand_in {
         /// Called with each presence call (a test checks no lock is held then).
         pub on_presence: Mutex<Option<Box<dyn Fn() + Send>>>,
         /// Each machine's placements: name → (lineage, request, instance, creator).
-        pub placed: Mutex<BTreeMap<(String, String), (String, String, String, String)>>,
+        pub placed: Mutex<BTreeMap<(String, String), Placed>>,
         /// The requests each machine was sent.
         pub requests: Mutex<Vec<(String, String)>>,
     }
 
     impl StandIn {
-        fn answer(&self, machine: &str, verb: &str, body: &Json, within: Duration) -> Result<Json, String> {
+        fn answer(
+            &self,
+            machine: &str,
+            verb: &str,
+            body: &Json,
+            within: Duration,
+        ) -> Result<Json, String> {
             // A stopped agent: the call waits out its limit, as an unanswered one does.
             if self.stopped.lock().unwrap().contains(machine) {
                 std::thread::sleep(within);
@@ -292,7 +320,11 @@ pub mod stand_in {
             let folder = || {
                 let world = body["world"].as_str().ok_or("host-world-invalid")?;
                 let folder = root.join("worlds").join(world);
-                if folder.is_dir() { Ok(folder) } else { Err("host-world-unknown".to_owned()) }
+                if folder.is_dir() {
+                    Ok(folder)
+                } else {
+                    Err("host-world-unknown".to_owned())
+                }
             };
             match verb {
                 "tokens" => {
@@ -301,11 +333,18 @@ pub mod stand_in {
                         return Err("host-tokens-failed".into());
                     }
                     let mut written = Vec::new();
-                    for (name, temporary) in [("tokens", "tokens.tmp"), ("tokens.souls", "tokens.souls-tmp")] {
+                    for (name, temporary) in [
+                        ("tokens", "tokens.tmp"),
+                        ("tokens.souls", "tokens.souls-tmp"),
+                    ] {
                         let key = if name == "tokens" { "tokens" } else { "souls" };
                         if let Some(text) = body[key].as_str() {
-                            crate::durable::replace(&folder.join(name), &folder.join(temporary), text.as_bytes())
-                                .map_err(|_| "host-tokens-failed")?;
+                            crate::durable::replace(
+                                &folder.join(name),
+                                &folder.join(temporary),
+                                text.as_bytes(),
+                            )
+                            .map_err(|_| "host-tokens-failed")?;
                             written.push(name);
                         }
                     }
@@ -317,7 +356,11 @@ pub mod stand_in {
                         hook();
                     }
                     let said = self.presence.lock().unwrap().clone();
-                    let said = if said.is_empty() { "unavailable".to_owned() } else { said };
+                    let said = if said.is_empty() {
+                        "unavailable".to_owned()
+                    } else {
+                        said
+                    };
                     Ok(json!({"world": body["world"], "presence": said}))
                 }
                 "souls" => {
@@ -328,18 +371,28 @@ pub mod stand_in {
                         .unwrap_or_default();
                     let at = health["at_unix_ms"].as_u64();
                     let now = crate::accounts::serve::now() * 1000;
-                    Ok(json!({"world": body["world"], "souls": health["souls"], "activities": health["activities"],
-                        "at_unix_ms": at, "age_ms": at.map(|a| now.saturating_sub(a))}))
+                    Ok(
+                        json!({"world": body["world"], "souls": health["souls"], "activities": health["activities"],
+                        "at_unix_ms": at, "age_ms": at.map(|a| now.saturating_sub(a))}),
+                    )
                 }
                 "request" => {
                     let request = body["request"].as_str().ok_or("host-request-invalid")?;
-                    self.requests.lock().unwrap().push((machine.to_owned(), request.to_owned()));
+                    self.requests
+                        .lock()
+                        .unwrap()
+                        .push((machine.to_owned(), request.to_owned()));
                     Ok(json!({"request": request, "accepted": true}))
                 }
                 "status" => {
-                    let key = (machine.to_owned(), body["name"].as_str().unwrap_or_default().to_owned());
+                    let key = (
+                        machine.to_owned(),
+                        body["name"].as_str().unwrap_or_default().to_owned(),
+                    );
                     Ok(match self.placed.lock().unwrap().get(&key) {
-                        Some((lineage, request, instance, creator)) if body["lineage"] == *lineage => {
+                        Some((lineage, request, instance, creator))
+                            if body["lineage"] == *lineage =>
+                        {
                             json!({"state": "placed", "request": request, "instance": instance, "creator": creator})
                         }
                         _ => json!({"state": "none"}),
@@ -350,11 +403,24 @@ pub mod stand_in {
         }
 
         /// Places `name` on `machine` as its placement would: its world folder made, its status ready.
-        pub fn place(&self, machine: &str, name: &str, lineage: &str, request: &str, instance: &str, creator: &str) {
+        pub fn place(
+            &self,
+            machine: &str,
+            name: &str,
+            lineage: &str,
+            request: &str,
+            instance: &str,
+            creator: &str,
+        ) {
             std::fs::create_dir_all(self.roots[machine].join("worlds").join(instance)).unwrap();
             self.placed.lock().unwrap().insert(
                 (machine.to_owned(), name.to_owned()),
-                (lineage.to_owned(), request.to_owned(), instance.to_owned(), creator.to_owned()),
+                (
+                    lineage.to_owned(),
+                    request.to_owned(),
+                    instance.to_owned(),
+                    creator.to_owned(),
+                ),
             );
         }
     }
@@ -362,12 +428,19 @@ pub mod stand_in {
     /// Hosts whose machines are `machines` (name, folder of world folders, accepts), this one the first.
     pub fn hosts(machines: &[(&str, &Path, bool)]) -> (Hosts, Arc<StandIn>) {
         let stand_in = Arc::new(StandIn {
-            roots: machines.iter().map(|(n, r, _)| ((*n).to_owned(), r.to_path_buf())).collect(),
+            roots: machines
+                .iter()
+                .map(|(n, r, _)| ((*n).to_owned(), r.to_path_buf()))
+                .collect(),
             ..StandIn::default()
         });
         let answer = stand_in.clone();
-        let call: Call = Arc::new(move |machine, verb, body, within| answer.answer(machine, verb, body, within));
-        let listed = machines.iter().map(|(n, _, a)| ((*n).to_owned(), *a)).collect();
+        let call: Call =
+            Arc::new(move |machine, verb, body, within| answer.answer(machine, verb, body, within));
+        let listed = machines
+            .iter()
+            .map(|(n, _, a)| ((*n).to_owned(), *a))
+            .collect();
         (Hosts::new(machines[0].0, listed, call), stand_in)
     }
 
@@ -383,15 +456,25 @@ mod tests {
 
     #[test]
     fn a_machine_that_does_not_answer_fails_at_once_until_it_answers_again() {
-        let root = std::env::temp_dir().join(format!("souls-host-{}", crate::accounts::serve::now()));
+        let root =
+            std::env::temp_dir().join(format!("souls-host-{}", crate::accounts::serve::now()));
         let (hosts, stand_in) = stand_in::hosts(&[("m1", &root, false), ("m2", &root, true)]);
         assert_eq!(hosts.accepting(), Some("m2"));
         stand_in.stopped.lock().unwrap().insert("m2".into());
         let body = json!({"name": "lab", "lineage": "0".repeat(32)});
-        assert_eq!(hosts.call(Some("m2"), "status", &body), Err(UNREACHABLE.into()));
+        assert_eq!(
+            hosts.call(Some("m2"), "status", &body),
+            Err(UNREACHABLE.into())
+        );
         assert!(hosts.down(Some("m2")) && !hosts.down(None));
-        assert_eq!(hosts.call(Some("m2"), "status", &body), Err(UNREACHABLE.into()));
-        assert!(hosts.call(None, "status", &body).is_ok(), "the other machine is served");
+        assert_eq!(
+            hosts.call(Some("m2"), "status", &body),
+            Err(UNREACHABLE.into())
+        );
+        assert!(
+            hosts.call(None, "status", &body).is_ok(),
+            "the other machine is served"
+        );
         stand_in.stopped.lock().unwrap().clear();
         let back = (0..100).any(|_| {
             std::thread::sleep(Duration::from_millis(20));
@@ -399,26 +482,40 @@ mod tests {
         });
         assert!(back, "the probe brings the machine back");
         assert!(hosts.call(Some("m2"), "status", &body).is_ok());
-        assert_eq!(hosts.call(Some("m3"), "status", &body), Err("host-machine-unlisted".into()));
+        assert_eq!(
+            hosts.call(Some("m3"), "status", &body),
+            Err("host-machine-unlisted".into())
+        );
     }
 
     #[test]
     fn the_machines_list_is_read_in_its_own_order_and_must_name_this_machine() {
-        let dir = std::env::temp_dir().join(format!("souls-machines-{}", crate::accounts::serve::now()));
+        let dir =
+            std::env::temp_dir().join(format!("souls-machines-{}", crate::accounts::serve::now()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("machines.json");
-        std::fs::write(&file, r#"{"schema":"souls/machines/1","machines":{
+        std::fs::write(
+            &file,
+            r#"{"schema":"souls/machines/1","machines":{
             "zeta":{"address":"10.0.0.1","memory_bytes":1,"accepts":false},
-            "alpha":{"address":"10.0.0.2","memory_bytes":1,"accepts":true}}}"#).unwrap();
+            "alpha":{"address":"10.0.0.2","memory_bytes":1,"accepts":true}}}"#,
+        )
+        .unwrap();
         use std::os::unix::fs::MetadataExt;
         let uid = std::fs::metadata(&file).unwrap().uid();
         let read = |here| machines(&file, here, uid);
         let (here, listed) = read(Some("zeta")).unwrap().unwrap();
         assert_eq!(here, "zeta");
-        assert_eq!(listed.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["zeta", "alpha"]);
+        assert_eq!(
+            listed.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+            ["zeta", "alpha"]
+        );
         assert!(read(Some("other")).is_err());
         assert_eq!(machines(&dir.join("none.json"), None, uid), Ok(None));
-        assert!(machines(&file, Some("zeta"), uid + 1).is_err(), "another's list is refused");
+        assert!(
+            machines(&file, Some("zeta"), uid + 1).is_err(),
+            "another's list is refused"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

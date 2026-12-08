@@ -174,9 +174,22 @@ of the machine's own listed address. Six verbs and no others: `request` (a place
 control socket), `souls` (what the world's `health.json` counts, and its age) and `facts` (the facts line and the
 slice's four numbers). Anything else is refused by name (`host-key-refused`, `host-verb-unknown`, `host-world-invalid`,
 `host-world-unknown`, `host-body-too-large`, `host-source-unlisted`, ...), logged without the key or the body. The
-install lays it and does not start it; the directory does not call it yet.
+install enables and starts it.
 
-Not yet covered, each a later task of the plan: the directory calling the host agent (#6591), the directory from
+**The directory calls only host agents** (#6591, `v2/crates/directoryd/src/host.rs`): for every machine, this one too
+(over loopback), it asks for a placement or an archive (`request`), whether a create was placed (`status`), writes a
+world's `tokens` and `tokens.souls` (`tokens`), asks a Soul's presence (`presence`) and the list's Souls (`souls`). It
+holds no world's folder and no placement folder: its unit may write only its own folders. A new world goes to the
+first machine of the list marked `accepts`, written in its row as `machine` (none: this machine); a placed one is
+recorded with its instance and machine in the directory's own copy of the map (`DIRECTORYD_PLACED`). Keys: this
+machine's `/etc/souls/host.key`, another's `/etc/souls/hosts/<name>.key`, read once at start; a listed machine with no
+key refuses the start. Limits: 2 s for `presence`, `souls` and `status`, 10 s for `tokens`, 300 s for `request`. A
+machine that does not answer is marked down: its calls fail at once until a probe hears it again, so it never holds
+another machine's worlds. Its worlds list no Souls, a pairing there is refused `world-starting`, and a revoke there is
+refused `tokens-file` and owed to the copier, which writes it once the agent answers. The owner a tokens file was last
+written with is kept in memory only: after a restart the first owner comes from the store.
+
+Not yet covered, each a later task of the plan: the directory from
 another machine (#6539), install, release and health on every machine (#6541). Today's launcher uses the same check: its world
 list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
 machine.

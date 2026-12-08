@@ -3297,14 +3297,33 @@ fn n7074_the_owners_page_keeps_its_souls_portrait_and_the_list_carries_it() {
 /// #6591: garden on this machine (`m1`, from the placement's map) and forest on `m2` (from the directory's own copy of
 /// the map, as the starter records it), each machine a stand-in host agent over its own folder. The two worlds' tokens
 /// files, and the stand-in.
-fn two_machines(p: &mut Pairing) -> (PathBuf, PathBuf, std::sync::Arc<crate::host::stand_in::StandIn>) {
+fn two_machines(
+    p: &mut Pairing,
+) -> (
+    PathBuf,
+    PathBuf,
+    std::sync::Arc<crate::host::stand_in::StandIn>,
+) {
     use replica::ids::{Id, Scope};
     use std::sync::Arc;
     let a = Id::new(Scope([1; 16]), 0).unwrap();
     let zone = Id::new(Scope([3; 16]), 1).unwrap();
-    let root = p.tokens_file.as_ref().unwrap().parent().unwrap().canonicalize().unwrap();
+    let root = p
+        .tokens_file
+        .as_ref()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap();
     let (m1, m2) = (root.join("m1"), root.join("m2"));
-    let instance = |l: u8| format!("{}-{}", to_hex(&[l; 16]), crate::accounts::principal_text(zone).replace(':', "-"));
+    let instance = |l: u8| {
+        format!(
+            "{}-{}",
+            to_hex(&[l; 16]),
+            crate::accounts::principal_text(zone).replace(':', "-")
+        )
+    };
     let founder = crate::accounts::principal_text(a);
     let file = |machine: &Path, l: u8| {
         let folder = machine.join("worlds").join(instance(l));
@@ -3340,24 +3359,36 @@ fn two_machines(p: &mut Pairing) -> (PathBuf, PathBuf, std::sync::Arc<crate::hos
 }
 
 #[test]
-fn t6591_worlds_on_two_machines_pair_and_revoke_through_their_own_host_agents_and_a_stopped_one_holds_no_other() {
+fn t6591_worlds_on_two_machines_pair_and_revoke_through_their_own_host_agents_and_a_stopped_one_holds_no_other()
+ {
     let (mut p, _) = store();
     let (garden, forest, stand_in) = two_machines(&mut p);
     p.reconcile_current_authority().unwrap();
     let here = pair_in(&p, "acct_owner", "garden");
     let there = pair_in(&p, "acct_owner", "forest");
     let read = |f: &PathBuf| std::fs::read_to_string(f).unwrap();
-    assert!(read(&garden).contains(&token_line(&here)) && !read(&garden).contains(&token_line(&there)));
-    assert!(read(&forest).contains(&token_line(&there)) && !read(&forest).contains(&token_line(&here)));
+    assert!(
+        read(&garden).contains(&token_line(&here)) && !read(&garden).contains(&token_line(&there))
+    );
+    assert!(
+        read(&forest).contains(&token_line(&there)) && !read(&forest).contains(&token_line(&here))
+    );
     // A revoke takes the token out of the second machine's file.
     p.revoke("acct_owner", &there.1).expect("revoked");
-    assert!(!read(&forest).contains(&token_line(&there)), "{}", read(&forest));
+    assert!(
+        !read(&forest).contains(&token_line(&there)),
+        "{}",
+        read(&forest)
+    );
     // The second machine's agent stopped: a pairing there is refused `world-starting` (and stays pending), one on
     // the first still pairs.
     stand_in.stopped.lock().unwrap().insert("m2".into());
     let (_, code) = ask(&p, "studio laptop", None, false, T0);
     p.ask_world(&code, "forest").unwrap();
-    assert_eq!(p.approve("acct_owner", &code, T0), Err(("world-starting", None)));
+    assert_eq!(
+        p.approve("acct_owner", &code, T0),
+        Err(("world-starting", None))
+    );
     let again = pair_in(&p, "acct_owner", "garden");
     assert!(read(&garden).contains(&token_line(&again)));
     stand_in.stopped.lock().unwrap().clear();
@@ -3369,34 +3400,53 @@ fn t6591_worlds_on_two_machines_pair_and_revoke_through_their_own_host_agents_an
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    assert!(approved.is_some(), "the same request is approved once the machine answers again");
+    assert!(
+        approved.is_some(),
+        "the same request is approved once the machine answers again"
+    );
 }
 
 #[test]
-fn t6591_a2_a_revoke_whose_host_agent_refuses_or_does_not_answer_is_refused_by_name_and_owed_until_it_answers() {
+#[allow(clippy::disallowed_methods)] // The revoke is held to a wall-time bound.
+fn t6591_a2_a_revoke_whose_host_agent_refuses_or_does_not_answer_is_refused_by_name_and_owed_until_it_answers()
+ {
     let (mut p, _) = store();
     let (_, forest, stand_in) = two_machines(&mut p);
     p.reconcile_current_authority().unwrap();
-    let souls: Vec<_> = (0..3).map(|_| pair_in(&p, "acct_owner", "forest")).collect();
+    let souls: Vec<_> = (0..3)
+        .map(|_| pair_in(&p, "acct_owner", "forest"))
+        .collect();
     let read = || std::fs::read_to_string(&forest).unwrap();
     // The agent refuses `tokens` (it could not write the file).
     stand_in.failing.lock().unwrap().insert("m2".into());
     assert_eq!(p.revoke("acct_owner", &souls[0].1), Err("tokens-file"));
-    assert!(read().contains(&token_line(&souls[0])), "not yet out of the file");
+    assert!(
+        read().contains(&token_line(&souls[0])),
+        "not yet out of the file"
+    );
     assert!(p.copy_owed(), "owed while the agent refuses");
     stand_in.failing.lock().unwrap().clear();
     assert!(copy_until_done(&p, std::time::Duration::from_secs(10)));
-    assert!(!read().contains(&token_line(&souls[0])), "written when the agent takes it");
+    assert!(
+        !read().contains(&token_line(&souls[0])),
+        "written when the agent takes it"
+    );
     assert!(read().contains(&token_line(&souls[1])));
     // The agent does not answer (its 10 s run out).
     stand_in.stopped.lock().unwrap().insert("m2".into());
     let started = std::time::Instant::now();
     assert_eq!(p.revoke("acct_owner", &souls[1].1), Err("tokens-file"));
-    assert!(started.elapsed() < std::time::Duration::from_secs(12), "one timeout, then at once");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(12),
+        "one timeout, then at once"
+    );
     assert!(read().contains(&token_line(&souls[1])));
     assert!(p.copy_owed(), "owed while the agent does not answer");
     stand_in.stopped.lock().unwrap().clear();
     assert!(copy_until_done(&p, std::time::Duration::from_secs(20)));
-    assert!(!read().contains(&token_line(&souls[1])), "written when the agent answers again");
+    assert!(
+        !read().contains(&token_line(&souls[1])),
+        "written when the agent answers again"
+    );
     assert!(read().contains(&token_line(&souls[2])));
 }

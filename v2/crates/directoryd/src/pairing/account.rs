@@ -723,10 +723,14 @@ mod tests {
         let weak = Arc::downgrade(&p);
         *gateway.on_presence.lock().unwrap() = Some(Box::new(move || {
             let p = weak.upgrade().unwrap();
-            assert!(p.db.try_lock().is_ok(), "presence I/O holds no database mutex");
+            assert!(
+                p.db.try_lock().is_ok(),
+                "presence I/O holds no database mutex"
+            );
         }));
         let connected = |on: bool| {
-            *gateway.presence.lock().unwrap() = if on { "connected" } else { "disconnected" }.into();
+            *gateway.presence.lock().unwrap() =
+                if on { "connected" } else { "disconnected" }.into();
         };
         let accounts = root.join("accounts");
         let imported = format!("{}:0", "04".repeat(16));

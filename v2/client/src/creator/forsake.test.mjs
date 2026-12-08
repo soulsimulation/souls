@@ -1,6 +1,7 @@
 // Forsake world on a world the new engine runs (#5006 rows 16 and 38): the requests God Mode's Forsake sends
 // (apps/web/src/god-ui/v2-forsake.ts) against the real directory (`directoryd` with its world list, the world-authority
-// map, an archive inbox and the test sign-in), the real gateway (`gatewayd --creator-authority-required`, reading the
+// map, the machine's host agent (host.mjs's own verbs and server, its archive standing in by queueing the request in an
+// inbox, #6591) and the test sign-in), the real gateway (`gatewayd --creator-authority-required`, reading the
 // world's tokens file the directory publishes) and the world's end of it (`worldd gateway-link`, a fake world with a
 // body). A creator hands the world on with a one-use link that a signed-in person accepts, and the gateway follows the
 // new creator; then the new creator archives it, which queues the stop and deletes nothing. Run from v2/ after
@@ -16,6 +17,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { stopThenRemove } from '../../../tools/teardown/stop.mjs';
+import { server, verbs } from '../../../tools/ops/host-agent/host.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const v2 = resolve(here, '../../..');
@@ -32,7 +34,7 @@ const instance = `${lineage}-${randomBytes(16).toString('hex')}-0`;
 const tokens = join(dir, 'worlds', instance, 'tokens');
 const inbox = join(dir, 'placement', 'requests');
 const procs = [];
-let directory, gateway, ada, bea;
+let directory, gateway, ada, bea, host;
 
 function run(path, args, ready, env) {
   const p = spawn(path, args, { stdio: ['ignore', 'pipe', 'pipe'], ...(env ? { env } : {}) });
@@ -101,8 +103,18 @@ before(async () => {
   const store = { ...env, DIRECTORYD_WORLD_STORE: join(dir, 'store') };
   await promisify(execFile)(bin('register-world'), [WORLD, '--instance', instance, '--creator', ada, '--label', 'Forsaken'], { env: store });
   writeFileSync(join(dir, 'authority.json'), JSON.stringify({ format: 'souls/world-authority/1', worldsRoot: dir, worlds: { [WORLD]: { instance, creator: ada } } }));
+  // The machine's host agent: the directory writes the world's files and asks for its archive only through it.
+  const key = randomBytes(32).toString('hex'), keyFile = join(dir, 'host.key');
+  writeFileSync(keyFile, key);
+  const config = { format: 'souls/placement/1', build: `1220${'ab'.repeat(32)}`, worldsRoot: dir, templates: join(dir, 'templates'), library: dir,
+    placement: join(dir, 'placement'), backup: dir, worldRoutes: join(dir, 'routes.json'), routesOut: dir, portFirst: 1, portLast: 1,
+    directory: 'http://localhost:1', originUpstream: 'http://localhost:1' };
+  const archive = async (_, request) => { writeFileSync(join(inbox, request), ''); return true; };
+  host = server(verbs(config, { archive, log: () => {} }), { key, log: () => {} });
+  await new Promise((ok) => host.listen(0, '127.0.0.1', ok));
   [, directory] = await run(bin('directoryd'), ['--listen', '127.0.0.1:0', ...accounts], /listening on (\S+)\n/, {
-    ...store, DIRECTORYD_TEMPLATES: join(dir, 'templates'), DIRECTORYD_AUTHORITY_MAP: join(dir, 'authority.json'), DIRECTORYD_PLACEMENT: join(dir, 'placement') });
+    ...store, DIRECTORYD_TEMPLATES: join(dir, 'templates'), DIRECTORYD_AUTHORITY_MAP: join(dir, 'authority.json'),
+    DIRECTORYD_HOST_KEY: keyFile, DIRECTORYD_HOST_PORT: String(host.address().port), SOULS_MACHINES: join(dir, 'no-machines.json') });
   await waitFor(() => readFileSync(tokens, 'utf8').includes(`# souls-creator/1 0 ${ada}`));
 
   const world = join(dir, 'w.sock');
@@ -114,7 +126,7 @@ before(async () => {
     '--receipts', join(dir, 'receipts'), '--creator', ada.replace(':', '-'), '--directory', directory, '--creator-authority-required'], /listening (\S+)\n/);
 });
 
-after(async () => { await stopThenRemove(procs, dir); });
+after(async () => { host?.close(); await stopThenRemove(procs, dir); });
 
 test('the creator hands the world on with a one-use link; a signed-in person accepts; the gateway follows', async () => {
   assert.equal(await exchange('Ada'), grantOf(ada));

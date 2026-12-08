@@ -1,8 +1,8 @@
 //! Request-only handoff to the installed finite initializer. The directory never launches a world under its limit.
 use super::{Start, Starter};
 use crate::directory::store::{R, refuse};
-use replica::ids::{Hash, Purpose};
 use crate::host::Hosts;
+use replica::ids::{Hash, Purpose};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -43,15 +43,21 @@ pub(super) fn build_pin() -> R<Vec<u8>> {
 pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>) -> Starter {
     Box::new(move |s: &Start| {
         let lineage = replica::encode::to_hex(&s.lineage);
-        let status = hosts.call(s.machine, "status", &json!({"name": s.name, "lineage": lineage}));
+        let status = hosts.call(
+            s.machine,
+            "status",
+            &json!({"name": s.name, "lineage": lineage}),
+        );
         let record = |a: &serde_json::Value| -> R<()> {
             let (Some(instance), Some(creator)) = (a["instance"].as_str(), a["creator"].as_str())
             else {
                 return refuse("start-failed", "a placement status names no instance");
             };
             match &placed {
-                Some(file) => crate::pairing::record_placed(file, s.name, instance, creator, s.machine)
-                    .or_else(|e| refuse("start-failed", e)),
+                Some(file) => {
+                    crate::pairing::record_placed(file, s.name, instance, creator, s.machine)
+                        .or_else(|e| refuse("start-failed", e))
+                }
                 None => Ok(()),
             }
         };
@@ -62,21 +68,34 @@ pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>) -> Starter {
                 Ok(a) if a["state"] == "none" => {
                     refuse("world-starting", "no placement of this world finished")
                 }
-                Ok(_) => refuse("start-failed", "a placement of this world may still be running"),
+                Ok(_) => refuse(
+                    "start-failed",
+                    "a placement of this world may still be running",
+                ),
                 Err(e) => refuse("start-failed", format!("the world's machine: {e}")),
             };
         }
         if let Ok(a) = &status
             && a["state"] == "placed"
         {
-            if a["request"] != s.request || a["creator"] != crate::accounts::principal_text(s.creator) {
-                return refuse("start-failed", "placement status does not match this request");
+            if a["request"] != s.request
+                || a["creator"] != crate::accounts::principal_text(s.creator)
+            {
+                return refuse(
+                    "start-failed",
+                    "placement status does not match this request",
+                );
             }
             return record(a);
         }
         hosts
             .call(s.machine, "request", &json!({"request": s.request}))
-            .or_else(|e| refuse("start-failed", format!("placement initializer is unavailable: {e}")))?;
+            .or_else(|e| {
+                refuse(
+                    "start-failed",
+                    format!("placement initializer is unavailable: {e}"),
+                )
+            })?;
         refuse(
             "world-starting",
             "this owned request is awaiting placement; retry the same click",
@@ -96,7 +115,8 @@ mod tests {
             replica::encode::to_hex(&crate::accounts::random::<8>())
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let (hosts, stand_in) = crate::host::stand_in::hosts(&[("m1", &root, false), ("m2", &root, true)]);
+        let (hosts, stand_in) =
+            crate::host::stand_in::hosts(&[("m1", &root, false), ("m2", &root, true)]);
         let placed = root.join("placed.json");
         let start = starter(hosts, Some(placed.clone()));
         let creator = Id::new(Scope([1; 16]), 0).unwrap();
@@ -116,16 +136,27 @@ mod tests {
         let lineage = replica::encode::to_hex(&[0x11; 16]);
         assert_eq!(ask("lab", true), Err("world-starting"), "never placed");
         assert_eq!(ask("lab", false), Err("world-starting"), "asked for");
-        assert_eq!(*stand_in.requests.lock().unwrap(), [("m2".to_owned(), "a".repeat(64))]);
+        assert_eq!(
+            *stand_in.requests.lock().unwrap(),
+            [("m2".to_owned(), "a".repeat(64))]
+        );
         let instance = format!("{lineage}-{}-0", "01".repeat(16));
         let founder = crate::accounts::principal_text(creator);
         stand_in.place("m2", "lab", &lineage, &"a".repeat(64), &instance, &founder);
         assert_eq!(ask("lab", false), Ok(()));
         assert_eq!(ask("lab", true), Ok(()));
-        let map: serde_json::Value = serde_json::from_slice(&std::fs::read(&placed).unwrap()).unwrap();
-        assert_eq!(map["worlds"]["lab"], json!({"instance": instance, "creator": founder, "machine": "m2"}));
+        let map: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&placed).unwrap()).unwrap();
+        assert_eq!(
+            map["worlds"]["lab"],
+            json!({"instance": instance, "creator": founder, "machine": "m2"})
+        );
         stand_in.stopped.lock().unwrap().insert("m2".into());
-        assert_eq!(ask("lab", true), Err("start-failed"), "a machine that does not answer is not known");
+        assert_eq!(
+            ask("lab", true),
+            Err("start-failed"),
+            "a machine that does not answer is not known"
+        );
         assert_eq!(ask("lab-2", false), Err("start-failed"));
         std::fs::remove_dir_all(&root).unwrap();
     }

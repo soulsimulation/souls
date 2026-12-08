@@ -304,7 +304,11 @@ pub(super) fn would_begin<S: Store>(store: &S, world: &str) -> bool {
 
 /// Asks the placement of the machine `row` names (its host agent's `request`, #6591) to run archive request
 /// `request`; `archive-unavailable` when there is no host agent or it does not take it.
-pub(super) fn enqueue(hosts: Option<&crate::host::Hosts>, row: Option<&Json>, request: &str) -> R<()> {
+pub(super) fn enqueue(
+    hosts: Option<&crate::host::Hosts>,
+    row: Option<&Json>,
+    request: &str,
+) -> R<()> {
     let hosts = hosts.ok_or_else(|| Refusal {
         name: "archive-unavailable",
         detail: "archive initializer is not configured".into(),
@@ -313,5 +317,10 @@ pub(super) fn enqueue(hosts: Option<&crate::host::Hosts>, row: Option<&Json>, re
     hosts
         .call(machine, "request", &serde_json::json!({"request": request}))
         .map(|_| ())
-        .or_else(|e| refuse("archive-unavailable", format!("archive initializer is unavailable: {e}")))
+        .or_else(|e| {
+            refuse(
+                "archive-unavailable",
+                format!("archive initializer is unavailable: {e}"),
+            )
+        })
 }

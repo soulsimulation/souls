@@ -1662,24 +1662,50 @@ fn t6591_a3_with_one_machines_agent_stopped_the_list_answers_within_3_s_with_the
         Arc::new(AtomicUsize::new(0)),
     );
     let mut w = worlds(&store, &gets, forks);
-    w.create(&ask("k1", "here", "Ann"), person(1), 0, 10 * DAY).expect("made");
+    w.create(&ask("k1", "here", "Ann"), person(1), 0, 10 * DAY)
+        .expect("made");
     let root = std::env::temp_dir().join(format!("directoryd-machines-{}", std::process::id()));
     let (m1, m2) = (root.join("m1"), root.join("m2"));
     let (hosts, stand_in) = crate::host::stand_in::hosts(&[("m1", &m1, false), ("m2", &m2, true)]);
     w.hosts = Some(hosts);
     for (key, name) in [("k2", "there"), ("k3", "there-too")] {
-        w.create(&ask(key, name, "Bo"), person(2), 0, 10 * DAY).expect("made");
+        w.create(&ask(key, name, "Bo"), person(2), 0, 10 * DAY)
+            .expect("made");
     }
-    let rows = || w.list().expect("a list")["worlds"].as_array().expect("rows").clone();
-    let row = |rows: &[Json], name: &str| rows.iter().find(|r| r["name"] == name).cloned().expect("listed");
+    let rows = || {
+        w.list().expect("a list")["worlds"]
+            .as_array()
+            .expect("rows")
+            .clone()
+    };
+    let row = |rows: &[Json], name: &str| {
+        rows.iter()
+            .find(|r| r["name"] == name)
+            .cloned()
+            .expect("listed")
+    };
     let now = rows();
-    assert_eq!(row(&now, "here").get("machine"), None, "a world made before names no machine: this one");
-    assert_eq!(row(&now, "there")["machine"], "m2", "the first machine marked accepting");
+    assert_eq!(
+        row(&now, "here").get("machine"),
+        None,
+        "a world made before names no machine: this one"
+    );
+    assert_eq!(
+        row(&now, "there")["machine"],
+        "m2",
+        "the first machine marked accepting"
+    );
     let health = |machine: &std::path::Path, name: &str, souls: u64| {
-        let folder = machine.join("worlds").join(folder_of(&row(&now, name)).unwrap());
+        let folder = machine
+            .join("worlds")
+            .join(folder_of(&row(&now, name)).unwrap());
         std::fs::create_dir_all(&folder).unwrap();
         let at = crate::accounts::serve::now() * 1000;
-        std::fs::write(folder.join("health.json"), format!("{{\"at_unix_ms\":{at},\"souls\":{souls},\"activities\":0}}")).unwrap();
+        std::fs::write(
+            folder.join("health.json"),
+            format!("{{\"at_unix_ms\":{at},\"souls\":{souls},\"activities\":0}}"),
+        )
+        .unwrap();
     };
     health(&m1, "here", 3);
     health(&m2, "there", 5);
@@ -1691,8 +1717,16 @@ fn t6591_a3_with_one_machines_agent_stopped_the_list_answers_within_3_s_with_the
     let listed = rows();
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(3), "{took:?}");
-    assert_eq!(row(&listed, "here")["souls"], 3, "the answering machine's world, with its Souls");
-    assert_eq!(row(&listed, "there")["souls"], Json::Null, "the stopped machine's: none");
+    assert_eq!(
+        row(&listed, "here")["souls"],
+        3,
+        "the answering machine's world, with its Souls"
+    );
+    assert_eq!(
+        row(&listed, "there")["souls"],
+        Json::Null,
+        "the stopped machine's: none"
+    );
     assert_eq!(row(&listed, "there-too")["souls"], Json::Null);
     let _ = std::fs::remove_dir_all(root);
 }

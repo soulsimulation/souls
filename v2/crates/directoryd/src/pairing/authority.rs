@@ -185,9 +185,16 @@ impl Pairing {
 
     /// Whether the gateway of `authority`'s world holds a session of `grant` now, asked of its machine's host agent
     /// outside the pairing store's lock. A machine that does not answer is `world-starting`.
-    pub(super) fn connected(&self, authority: &Authority, grant: &str) -> Result<bool, &'static str> {
+    pub(super) fn connected(
+        &self,
+        authority: &Authority,
+        grant: &str,
+    ) -> Result<bool, &'static str> {
         let body = serde_json::json!({"world": authority.instance, "grant": grant});
-        match self.hosts()?.call(authority.machine.as_deref(), "presence", &body) {
+        match self
+            .hosts()?
+            .call(authority.machine.as_deref(), "presence", &body)
+        {
             Ok(a) => match a["presence"].as_str() {
                 Some("connected") => Ok(true),
                 Some("disconnected") => Ok(false),

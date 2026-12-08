@@ -343,7 +343,10 @@ pub fn archive(req: &Request, app: &App) -> Answer {
             }
             let row = super::read_rows(&inner.dir.store)
                 .ok()
-                .and_then(|(_, rows)| rows.into_iter().find(|r| r.get("name").and_then(Value::as_str) == Some(world)));
+                .and_then(|(_, rows)| {
+                    rows.into_iter()
+                        .find(|r| r.get("name").and_then(Value::as_str) == Some(world))
+                });
             match super::archive::enqueue(worlds.hosts.as_ref(), row.as_ref(), &phase.request) {
                 Ok(()) => (
                     202,

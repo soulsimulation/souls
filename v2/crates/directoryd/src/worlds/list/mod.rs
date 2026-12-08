@@ -360,14 +360,21 @@ impl<S: Store> Worlds<S> {
                         folders
                             .into_iter()
                             .map(|folder| {
-                                let answer = hosts.call(Some(machine), "souls", &json!({"world": folder}));
-                                (folder.to_owned(), answer.map(|a| counts_of_answer(&a)).unwrap_or_default())
+                                let answer =
+                                    hosts.call(Some(machine), "souls", &json!({"world": folder}));
+                                (
+                                    folder.to_owned(),
+                                    answer.map(|a| counts_of_answer(&a)).unwrap_or_default(),
+                                )
                             })
                             .collect::<Vec<_>>()
                     })
                 })
                 .collect();
-            threads.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+            threads
+                .into_iter()
+                .flat_map(|t| t.join().unwrap_or_default())
+                .collect()
         });
         read.1.extend(asked);
         worlds
@@ -729,7 +736,8 @@ impl<S: Store> Worlds<S> {
                     let Some(machine) = hosts.accepting() else {
                         return Err(Refusal {
                             name: fit::MACHINE_FULL,
-                            detail: json!({"limit": fit::MACHINE_FULL_LINE, "retry_after": null}).to_string(),
+                            detail: json!({"limit": fit::MACHINE_FULL_LINE, "retry_after": null})
+                                .to_string(),
                         });
                     };
                     if machine != hosts.here {
