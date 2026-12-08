@@ -199,8 +199,6 @@ pub struct Route {
     /// The line of the ground edge it slid along lately, the way into the edge (the part of its step the mover took
     /// off), and the ticks it is still taken to be there.
     slide: Option<([i64; 2], [i64; 2], u32)>,
-    /// Where it stood when it last slid: a point of that edge's line.
-    slid_at: [i64; 2],
     /// The guard cut its last step to under half.
     short: bool,
     /// Where it last landed from a link.
@@ -243,7 +241,6 @@ impl Route {
             vain: Vec::new(),
             seen: Vec::new(),
             slide: None,
-            slid_at: [0, 0],
             short: false,
             landed: None,
             crowd: 0,
@@ -561,6 +558,8 @@ impl Skill for Route {
         // Held while the world walks it out: it stands, unmarked.
         if host.field(body, F_HELD).is_some() {
             self.mark(host, body, None);
+            // Its move while held is the world's, not a step of its own the mover slid.
+            (self.last, self.slide) = (None, None);
             return Progress::Going;
         }
         // The shoulder turn (N10's rung): the still bodies the world named as it began, to squeeze past (E16).
@@ -587,7 +586,7 @@ impl Skill for Route {
                 }
                 (Crossing::Carried, false) => {
                     self.crossing = None;
-                    self.last = None;
+                    (self.last, self.slide) = (None, None);
                     self.leg += 1;
                     self.landed = Some(p);
                     return Progress::Going;
@@ -887,15 +886,16 @@ impl Skill for Route {
             given
         };
         // The edge it slid along lately: its move last tick when the mover turned it from the step asked. A walker
-        // that stands on that edge's line still (within 1 mm of the line through the point it slid at: it stood, or
-        // moved along it) is at that edge: the line is kept, not counted down, so a guard that holds it there never
-        // lets a step slide on after SLID ticks (#6185). Off the line it is counted down as before.
-        let (slide, at) = (self.slide, self.slid_at);
-        let fade = || {
+        // that has not left that edge's line since (it stood, or moved along it) is at that edge still: the line is
+        // kept, not counted down, so a guard that holds it there never lets a step slide on after SLID ticks (#6185).
+        let slide = self.slide;
+        let fade = |moved: Option<[i64; 2]>| {
             slide.and_then(|(t, n, k)| {
-                let d = [p.x - at[0], p.z - at[1]];
-                let off = i128::from(d[0]) * i128::from(t[1]) - i128::from(d[1]) * i128::from(t[0]);
-                let along = off.abs() <= 1_000 * i128::from(len(t).max(1));
+                let along = moved.is_some_and(|m| {
+                    let off =
+                        i128::from(m[0]) * i128::from(t[1]) - i128::from(m[1]) * i128::from(t[0]);
+                    off.abs() <= 1_000 * i128::from(len(t).max(1))
+                });
                 (along || k > 1).then_some((t, n, if along { k } else { k - 1 }))
             })
         };
@@ -907,13 +907,12 @@ impl Skill for Route {
                     && moved != [0, 0]
                     && len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000
                 {
-                    self.slid_at = [p.x, p.z];
                     Some((moved, [asked[0] - moved[0], asked[1] - moved[1]], SLID))
                 } else {
-                    fade()
+                    fade(Some(moved))
                 }
             }
-            None => fade(),
+            None => fade(None),
         };
         // The shoulder turn (N10's rung, E16): a body the world named as it began keeps one radius and slack, not two,
         // so one standing still in the only way (a doorway, the one gap, by its own order to stay) never walls it in:
