@@ -62,8 +62,8 @@ use replica::bodies::Family;
 use replica::effects::{Change, Event, Refusal, read_id};
 use replica::encode::{Name, Value};
 use replica::host::{
-    Answer, Ask, F_CROSSING, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER, F_WAITING, Host,
-    Near, Progress, Seen, Skill, WalkPlan,
+    Answer, Ask, F_CROSSING, F_GIVES_WAY, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER,
+    F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
 use replica::pose::{ControllerInput, Vec3};
@@ -95,6 +95,11 @@ pub trait Geometry {
             .map_or(WalkPlan::Unplanned, |legs| {
                 WalkPlan::Legs(legs.into_iter().map(|l| (l.to, l.link)).collect())
             })
+    }
+    /// Places for the things of `kinds` `body`'s form step `step` makes where it stands ([`Host::plan_makes`], #6520);
+    /// refused by default.
+    fn plan_makes(&self, _body: Id, _step: usize, _kinds: &[Name]) -> MakePlan {
+        MakePlan::Refused(Name::new("effect-not-built").unwrap_or_else(|| unreachable!("a name")))
     }
     /// A node the world holds outside the tree for now (a body's pose in the controller, a link's turn state, T9b
     /// A3), as of the tick's start; `None` reads the tree.
@@ -343,6 +348,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn plan_walk(&self, step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
         self.count();
         self.geometry.plan_walk(self.body, step, node, at, reach)
+    }
+
+    fn plan_makes(&self, step: usize, kinds: &[Name]) -> MakePlan {
+        self.count();
+        self.geometry.plan_makes(self.body, step, kinds)
     }
 
     fn within_reach(&self, node: Id) -> Option<bool> {
@@ -721,6 +731,10 @@ pub struct Runner {
     pub runs: Vec<Run>,
     /// The bodies staying where they are by their own order (E3's order; a scripted marker here): no run moves them.
     pub staying: BTreeSet<Id>,
+    /// The bodies the host keeps where they are for a move of their own (a walk, a sit, a lie, a rise, a sitter on
+    /// the floor before contact) or a place they hold (a seat taken or being taken): a make-way never steps one aside
+    /// (#6188). The host sets it before the ladder runs and before it asks a make-way.
+    pub in_place: BTreeSet<Id>,
     pub tick: Micros,
     /// World time, µs: the end of the last tick.
     pub now: Micros,
@@ -770,6 +784,9 @@ pub struct Runner {
     crews: BTreeSet<Id>,
     /// All current activity memberships by body, supplied by the authoritative world each tick.
     activity_memberships: BTreeMap<Id, BTreeSet<Id>>,
+    /// The pairs of bodies that hold each other now (two walking hand in hand), lower id first, as the world last
+    /// read them. Set by the world each tick ([`Runner::holding_each_other`]).
+    held_pairs: BTreeSet<(Id, Id)>,
     /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
     /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
     places_of: BTreeMap<Id, Id>,
@@ -1181,6 +1198,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
+            in_place: BTreeSet::new(),
             tick,
             now: 0,
             ended: BTreeMap::new(),
@@ -1204,6 +1222,7 @@ impl Runner {
             carried: Vec::new(),
             crews: BTreeSet::new(),
             activity_memberships: BTreeMap::new(),
+            held_pairs: BTreeSet::new(),
             places_of: BTreeMap::new(),
         }
     }
@@ -1241,6 +1260,7 @@ impl Runner {
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_ROUTE);
             f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
             f.remove(&F_SHOULDER);
             f.remove(&F_SHORT);
         }
@@ -1327,7 +1347,7 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks, granted, crews, places_of) = (
+        let (controller, fields, staying, asks, granted, crews, places_of, memberships) = (
             &self.controller,
             &self.fields,
             &self.staying,
@@ -1335,34 +1355,59 @@ impl Runner {
             &self.granted,
             &self.crews,
             &self.places_of,
+            &self.activity_memberships,
         );
+        // The things and activities whose places live walks go to (#6950): a body that asks for no place and belongs
+        // to one of them stands among its co-members' places.
+        let walked_to: BTreeSet<Id> = asks
+            .values()
+            .filter_map(|(_, order)| places_of.get(order))
+            .copied()
+            .collect();
         let bodies: Vec<&Moved> = controller.bodies().collect();
         let running = self.running_bodies();
-        crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
-            who: b.id,
-            node: node_of(b),
-            at: b.pose.position,
-            waiting: waiting(fields.get(&b.id)),
-            crossing: controller.carrying(b.id),
-            carried: controller.carried(b.id),
-            staying: staying.contains(&b.id),
+        crate::par::map(&bodies, self.threads, CHUNK * 4, |b| {
             // An ask stands while its order lasts and the body is not held (walked out by the world), and only while its
             // walk runs or holds its granted place (#5760): a body at rest whose place a change of the ground took away
             // walks nowhere, so a place granted it afresh would keep others off a spot it never stands on. It keeps its
             // room where it stands, as any body at rest does.
-            spot: asks
+            let spot = asks
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
                 .filter(|_| running.contains(&b.id) || granted.contains_key(&b.id))
-                .copied(),
-            // Held off the ground or moved by a skill, it is not at rest.
-            rests: !running.contains(&b.id)
-                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
-            crew: crews.contains(&b.id),
-            place_of: asks
+                .copied();
+            // Asking for no place, a member of an activity whose places others walk to now (the first such in id
+            // order): its co-members' places keep no room from where it stands (#6950).
+            let place_of = asks
                 .get(&b.id)
                 .and_then(|(_, order)| places_of.get(order))
-                .copied(),
+                .or_else(|| {
+                    memberships
+                        .get(&b.id)
+                        .filter(|_| spot.is_none())
+                        .and_then(|of| of.iter().find(|a| walked_to.contains(a)))
+                })
+                .copied();
+            Mark {
+                who: b.id,
+                node: node_of(b),
+                at: b.pose.position,
+                waiting: waiting(fields.get(&b.id)),
+                crossing: controller.carrying(b.id),
+                carried: controller.carried(b.id),
+                staying: staying.contains(&b.id),
+                spot,
+                // Held off the ground or moved by a skill, it is not at rest.
+                rests: !running.contains(&b.id)
+                    && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
+                crew: crews.contains(&b.id),
+                holds: crews.contains(&b.id)
+                    && !running.contains(&b.id)
+                    && controller
+                        .claims(b.id)
+                        .is_some_and(|k| !k.running().is_empty()),
+                place_of,
+            }
         })
     }
 
@@ -1420,6 +1465,7 @@ impl Runner {
         let _ = self.controller.release(body, r.driver);
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
             f.remove(&F_SHOULDER);
         }
         self.asks.remove(&body);
@@ -1435,10 +1481,18 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
+        self.gives_way_no_more(body);
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
+    }
+
+    /// A body whose run is over gives way to nobody: its mark goes (`F_GIVES_WAY`, #6775).
+    fn gives_way_no_more(&mut self, body: Id) {
+        if let Some(f) = self.fields.get_mut(&body) {
+            f.remove(&F_GIVES_WAY);
+        }
     }
 
     /// `body` stays where it is by its own order: its run, if any, ends unrecorded.
@@ -1447,6 +1501,7 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
+        self.gives_way_no_more(body);
         self.route_metrics.remove(&body);
         self.staying.insert(body);
     }
@@ -1472,6 +1527,25 @@ impl Runner {
     /// join or leave; only a shared current activity exempts a pair from follower clearance.
     pub fn activity_memberships(&mut self, memberships: BTreeMap<Id, BTreeSet<Id>>) {
         self.activity_memberships = memberships;
+    }
+
+    /// The pairs of bodies that hold each other now, in either order.
+    pub fn holding_each_other(&mut self, pairs: impl IntoIterator<Item = (Id, Id)>) {
+        self.held_pairs = pairs
+            .into_iter()
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
+    }
+
+    /// Whether bodies `a` and `b` share one claim now, as the world last said: they hold each other
+    /// ([`Runner::holding_each_other`]) or carry the same load ([`Runner::carrying`]). Being members of one activity
+    /// is not enough: a build's holder and its carrier hold different things.
+    pub fn shares_claim(&self, a: Id, b: Id) -> bool {
+        self.held_pairs.contains(&(a.min(b), a.max(b)))
+            || self
+                .carried
+                .iter()
+                .any(|l| l.carriers.contains(&a) && l.carriers.contains(&b))
     }
 
     /// Guard standing Follow orders before their inputs are handed on and logged. These skills belong to
@@ -1791,6 +1865,7 @@ impl Runner {
                 let _ = self.controller.release(*who, d);
             }
             self.route_metrics.remove(who);
+            self.gives_way_no_more(*who);
             // A walk that ended short of its granted spot, as near as the crowd allows, never stood on it: the spot is
             // released (its ask goes), and the body is not settled (A2-4). One that arrived on an overflow point round
             // a crowded target keeps it, and ends as near as the crowd allows too (A2-5).

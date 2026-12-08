@@ -125,6 +125,17 @@ export const dance = {
   restToleranceM: 0.6,
 };
 
+/** souls#6929: the dance ends. The DJ stops the music (the entry's `ends`); the world tells each member it is over,
+ *  why and its leave, which each reads (`wait`) before it leaves. */
+export const danceOver = {
+  ...dance, name: 'dance-over', title: 'Dance floor, the music stops',
+  people: [
+    { ...dance.people[0], beforeLeave: ['act', 'stop_the_music:{thing}'] },
+    ...dance.people.slice(1, 4).map((p) => ({ ...p, beforeLeave: ['wait', '5'] })),
+  ],
+  clearedMs: 1500,
+};
+
 /** #5873 review: the dance, where the first dancer leaves as soon as its turn ends while the later ones still dance. */
 export const danceLeave = { ...dance, name: 'dance-leave', title: 'Dance floor, one leaves early', leavesEarly: 'Ash' };
 

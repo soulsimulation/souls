@@ -21,6 +21,7 @@ import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/worl
 import { TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
 import { placedOf } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
+import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
 import { offerScene } from './scene-offer.ts';
 
@@ -84,6 +85,10 @@ export function placedDef(kind: string, shape?: { line?: number[][]; outline?: n
   return undefined;
 }
 
+/** A thing's outline (field 11, mm) as its entity's `outline` param, `[x, z]` metres in its own frame (#6895). */
+export function outlineParam(n: { outline?: number[][] }): [number, number][] | undefined {
+  return n.outline && n.outline.length >= 3 ? n.outline.map(([x, z]) => [m(x), m(z)] as [number, number]) : undefined;
+}
 /** A shaped thing's shape as the layer's entity holds it (metres, world: a path's line and width, an area's outline),
  *  or null for a point def or a node without its shape. */
 export function shapeOf(def: StoredDef, n: { line?: number[][]; lineWidth?: number; outline?: number[][] }): Entity['shape'] | null {
@@ -94,10 +99,11 @@ export function shapeOf(def: StoredDef, n: { line?: number[][]; lineWidth?: numb
 
 /** The content kinds' entries as CarriedParts draws a part from its own shape (take-parts.ts): `souls-entry/1` with the
  *  kind's bounds (drawn as one box: the hatch), by plain kind name, for each kind no library def draws. `bounds`: each
- *  thing kind's `geometry.bounds_mm` (kind-bounds.ts, which the build fills). */
-export function entryLooks(bounds: Record<string, number[]>): Map<string, Uint8Array> {
+ *  thing kind's `geometry.bounds_mm` (kind-bounds.ts, which the build fills); `plans`: the places that say a kind is a
+ *  building plan (its KIND_PLANS). */
+export function entryLooks(bounds: Record<string, number[]>, plans: Record<string, PlanPlaces> = {}): Map<string, Uint8Array> {
   const out = new UnlessLibrary(), enc = new TextEncoder();
-  for (const [kind, b] of Object.entries(bounds)) out.set(kind, enc.encode(JSON.stringify({ format: 'souls-entry/1', kind, geometry: { bounds_mm: b } })));
+  for (const [kind, b] of Object.entries(bounds)) out.set(kind, enc.encode(JSON.stringify({ format: 'souls-entry/1', kind, geometry: { bounds_mm: b }, ...(plans[kind] ? { slots: plans[kind] } : {}) })));
   return out;
 }
 /** A map of entries that answers only for kinds the library does not draw (a library def looks like the thing). */
@@ -186,6 +192,9 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     // its recorded params (W3) by the def it was imported from; else, from an older import, a building's size from its floors
     if (n.params && !def.name.startsWith('v2-')) e.params = n.params as Entity['params'];
     else if (def.make.kind === 'gen' && def.make.gen === 'building/1') { const bp = buildingParams(o, nodes); if (bp) e.params = bp; }
+    // #6895: a point thing placed on an outline is drawn on it, as the world lays its places (vocab-look.ts `onOutlineOf`)
+    const outline = shape ? undefined : outlineParam(n);
+    if (outline) e.params = { ...e.params, outline };
     // a scatter's species named by def (a Mars camp's rock-fields: grass tufts, rocks, cacti) are drawn by those defs,
     // which the layer has only when the snapshot carries them: without, it draws each as an oak
     for (const ref of speciesDefs(e.params)) { const d = own.get(ref) ?? lib.get(ref); if (d) defs.set(d.ref, d); }

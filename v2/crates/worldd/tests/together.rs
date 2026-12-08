@@ -170,6 +170,23 @@ fn group_at() -> ActivityKind {
     k
 }
 
+/// [`dance`] (its move on the beat, as the story ring's and the jumping jacks' are) whose second role stands in a ring
+/// sized by its count (#6481), facing its middle, the first on it too.
+fn ring() -> ActivityKind {
+    let mut k = ActivityKind {
+        name: name(&full(RING)),
+        proposal_lasts: 180_000_000,
+        ..dance()
+    };
+    k.roles[1].shape = Some(replica::arrange::Arrange {
+        shape: replica::arrange::Shape::Ring,
+        apart: Some(900_000),
+        row: None,
+        facing: replica::arrange::Facing::Centre,
+    });
+    k
+}
+
 /// A conversation: two members and no moves, as content's.
 fn talk() -> ActivityKind {
     let mut k = touch(TALK, 60_000_000, "souls:none");
@@ -198,6 +215,8 @@ const TALK: &str = "souls:conversation";
 /// stand on [`dance_at`]'s 1 m ring, walked there only from within 0.5 m of its middle.
 const GROUP: &str = "test:group";
 const GROUP_AT: &str = "test:group_at";
+/// A group whose second role stands in a ring sized by its count, 0.9 m apart, the first role on it too (#6481).
+const RING: &str = "test:ring";
 /// Content's handshake, hug, high-five and holding hands, standing where their entries place them (0.134 item 5).
 const W_HANDSHAKE: &str = "test:w_handshake";
 const W_HUG: &str = "test:w_hug";
@@ -245,6 +264,7 @@ fn kinds() -> Vec<(&'static str, String)> {
         (TALK, pinned(TALK, 21)),
         (GROUP, pinned(GROUP, 22)),
         (GROUP_AT, pinned(GROUP_AT, 23)),
+        (RING, pinned(RING, 24)),
     ]
 }
 
@@ -266,6 +286,7 @@ fn touch(plain: &str, lasts: Micros, mv: &str) -> ActivityKind {
         claims: vec![Want::One(Class::Manipulator)],
         mv: Some(name(mv)),
         stands: Vec::new(),
+        shape: None,
         within: None,
         link: None,
         least: 1,
@@ -321,6 +342,7 @@ fn greeting(plain: &str, text: &str) -> ActivityKind {
                     v.get("move").and_then(Json::str).unwrap()
                 ))),
                 stands: vec![(Vec3::new(mm(a.first()), mm(a.get(1)), mm(a.get(2))), yaw)],
+                shape: None,
                 within: Some(mm(places.get("within_mm"))),
                 link: None,
                 least: 1,
@@ -497,6 +519,7 @@ fn tree_rules() -> TreeRules {
                         TALK,
                         GROUP,
                         GROUP_AT,
+                        RING,
                     ],
                 ),
             ),
@@ -522,6 +545,7 @@ fn tree_rules() -> TreeRules {
             (full(TALK), k("activity", &[])),
             (full(GROUP), k("activity", &[])),
             (full(GROUP_AT), k("activity", &[])),
+            (full(RING), k("activity", &[])),
         ]),
         souls: [soul(1), soul(2), soul(3), soul(4)].into(),
         audiences: BTreeMap::new(),
@@ -594,8 +618,12 @@ fn indoors(n: u64) -> Vec3 {
     Vec3::new(if n == 1 { 200_000 } else { 800_000 }, 0, -3_000_000)
 }
 
-/// The bodies; `indoor`, Souls 1 and 2 on the building's ground floor ([`indoors`]).
-fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
+/// The bodies; `indoor`, Souls 1 and 2 on the building's ground floor ([`indoors`]). Each is where the log last had
+/// it standing (`placed`, a restart), else at its start point.
+fn bodies_on(
+    indoor: bool,
+    placed: &worldd::bodies::Placed,
+) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
     let on = |n: u64| {
         let node = if indoor && n <= 2 { floor() } else { ground };
@@ -603,10 +631,10 @@ fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
         let frame = Frame { node, slot: None };
         town.surfaces[&node].place(soul(n), frame, p, Quat::IDENTITY)
     };
-    let placed = (1..=4).map(on).collect::<Result<Vec<_>, _>>()?;
+    let starts = (1..=4).map(on).collect::<Result<Vec<_>, _>>()?;
     let mut b = Bodies::new(town, 50_000)?;
-    for p in placed {
-        b.add_body(humanoid(), p)?;
+    for p in starts {
+        b.add_body_at(humanoid(), p, placed)?;
     }
     // 0.135 R1: a chair north-west of the Souls, out of every other test's way, facing +z.
     let place = Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?;
@@ -617,6 +645,7 @@ fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -758,8 +787,8 @@ fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
 fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.gone_after = gone_after;
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-        bodies_on(indoor)
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_on(indoor, placed)
     }));
     cfg.engine = Some((
         tree_rules(),
@@ -777,6 +806,7 @@ fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
             talk(),
             group(),
             group_at(),
+            ring(),
             content_touch(W_HANDSHAKE, "handshake", "souls:handshake"),
             content_touch(W_HUG, "hug", "souls:hug"),
             content_touch(W_HIGH_FIVE, "high_five", "souls:high_five"),
@@ -843,6 +873,7 @@ impl Run {
                             TALK,
                             GROUP,
                             GROUP_AT,
+                            RING,
                         ]
                         .iter()
                         .any(|k| kind.as_str() == full(k))
@@ -2798,6 +2829,172 @@ fn a_member_left_where_it_stands_faces_its_groups_middle() {
             "Soul {n} stays where it stands"
         );
         assert!(d <= 5.0, "Soul {n} faces the middle: {d:.1} degrees off");
+    }
+    run.stop();
+}
+
+/// #6481 A1 and A3 on a served world: a ring of three (a lead and two) stands round one middle facing it; a fourth
+/// joins after it started and all four take their places again on the ring for four; the world restarts and each keeps
+/// where it stands, the ring still on; then one leaves and the three left close up on the ring for three, its frame and
+/// order derived again where they stand. Each place is walked to (never more than 0.2 m a tick).
+#[test]
+fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart() {
+    let run = serve("ring");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    let asked = Value::Array((2..=4).map(|n| soul(n).to_value()).collect());
+    let offered = c[0]
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(RING)))),
+                (2, Value::Text(name(GIVER))),
+                (3, asked),
+            ],
+        )
+        .expect("offered to three");
+    let ring = run.created(&offered);
+    for cl in c.iter_mut().skip(1).take(2) {
+        cl.act("activity:accept", Some(ring), &[])
+            .expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(4_000));
+    // A ring of `who`, `radius` µm round `middle` (their middle, once known), each facing it, no two nearer than a
+    // body's clearance.
+    let check = |run: &Run, who: &[u64], radius: i64, middle: Option<Vec3>| -> Vec3 {
+        let ps: Vec<(Vec3, Quat)> = who.iter().map(|n| run.last(*n)).collect();
+        let k = ps.len() as i64;
+        let m = middle.unwrap_or_else(|| {
+            let s = ps.iter().fold((0, 0), |s, (p, _)| (s.0 + p.x, s.1 + p.z));
+            Vec3::new(s.0 / k, 0, s.1 / k)
+        });
+        for (n, (p, q)) in who.iter().zip(&ps) {
+            let r = apart(*p, m);
+            let f = ahead(*q);
+            let inward =
+                i128::from(f.0) * i128::from(m.x - p.x) + i128::from(f.1) * i128::from(m.z - p.z);
+            println!(
+                "i6481: {} of {k}: Soul {n} {r} µm from the middle, facing {f:?}",
+                who.len()
+            );
+            assert!(
+                (r - radius).abs() <= 60_000,
+                "Soul {n} on the ring of {radius}: {r} µm"
+            );
+            assert!(
+                inward > i128::from(r) * 900_000,
+                "Soul {n} faces the middle: {f:?}"
+            );
+        }
+        for (i, (a, _)) in ps.iter().enumerate() {
+            for (b, _) in &ps[i + 1..] {
+                assert!(apart(*a, *b) >= 500_000, "two {} µm apart", apart(*a, *b));
+            }
+        }
+        m
+    };
+    let middle = check(&run, &[1, 2, 3], 600_000, None);
+    // A fourth joins: all four take their places again.
+    c[3].act("activity:accept", Some(ring), &[])
+        .expect("the fourth");
+    let from = run.poses().len();
+    std::thread::sleep(Duration::from_millis(4_000));
+    check(&run, &[1, 2, 3, 4], 600_000, Some(middle));
+    let walked = |run: &Run, from: usize| {
+        let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+        let mut step = 0;
+        for (b, p) in run.poses().into_iter().skip(from) {
+            if let Some(l) = last.insert(b, p.position) {
+                step = step.max(apart(p.position, l));
+            }
+        }
+        assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    };
+    walked(&run, from);
+    // The restart: each is set down where it stood, and the activity moves nobody.
+    let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let lefts = run.lefts();
+    let store = run.store.clone();
+    drop(c);
+    run.stop();
+    let run = serve_on("ring-2", store);
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    // Each client's intents go on from past the ones the log already holds (as the other restart tests do).
+    for cl in &mut c {
+        cl.2 = 100;
+    }
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(run.lefts(), lefts, "the ring is still on after the restart");
+    for n in 1..=4u64 {
+        let d = apart(run.last(n).0, before[n as usize - 1]);
+        assert!(
+            d <= 20_000,
+            "Soul {n} kept its place over the restart: {d} µm off"
+        );
+    }
+    // One leaves: the three left close up on the ring for three, its frame and order derived again where they stand.
+    let from = run.poses().len();
+    c[1].act("activity:leave", Some(ring), &[]).expect("left");
+    std::thread::sleep(Duration::from_millis(4_000));
+    assert_eq!(run.lefts(), lefts + 1, "Soul 2 left");
+    check(&run, &[1, 3, 4], 600_000, None);
+    walked(&run, from);
+    run.stop();
+}
+
+/// #6481: a ring whose members stand clustered where they accepted. Four Souls stand on the corners of a 0.7 m square,
+/// then make a ring of four (0.6 m round their middle): every ring place lies within a body's clearance (560 mm) of a
+/// co-member still at rest on its corner, and each still walks to its place, the ring formed.
+#[test]
+fn i6481_a_ring_forms_from_members_clustered_where_they_accepted() {
+    let run = serve("ring-cluster");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    let corners = [
+        (-41_350_000, 29_650_000),
+        (-40_650_000, 29_650_000),
+        (-40_650_000, 30_350_000),
+        (-41_350_000, 30_350_000),
+    ];
+    for (cl, (x, z)) in c.iter_mut().zip(corners) {
+        cl.act("eden:walk", Some(ground()), &[(1, walk_to(x, z))])
+            .expect("walked to its corner");
+    }
+    std::thread::sleep(Duration::from_millis(6_000));
+    let stood: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    println!("i6481 cluster: stood {stood:?}");
+    let asked = Value::Array((2..=4).map(|n| soul(n).to_value()).collect());
+    let offered = c[0]
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(RING)))),
+                (2, Value::Text(name(GIVER))),
+                (3, asked),
+            ],
+        )
+        .expect("offered to three");
+    let ring = run.created(&offered);
+    for cl in c.iter_mut().skip(1) {
+        cl.act("activity:accept", Some(ring), &[])
+            .expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(6_000));
+    let ps: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let m = Vec3::new(
+        ps.iter().map(|p| p.x).sum::<i64>() / 4,
+        0,
+        ps.iter().map(|p| p.z).sum::<i64>() / 4,
+    );
+    let moved: Vec<i64> = ps.iter().zip(&stood).map(|(p, s)| apart(*p, *s)).collect();
+    let radii: Vec<i64> = ps.iter().map(|p| apart(*p, m)).collect();
+    println!("i6481 cluster: moved {moved:?} µm; from the middle {radii:?} µm");
+    for (n, r) in radii.iter().enumerate() {
+        assert!(
+            (r - 600_000).abs() <= 60_000,
+            "Soul {} on the ring of 600 mm: {r} µm (moved {moved:?})",
+            n + 1
+        );
     }
     run.stop();
 }

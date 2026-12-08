@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { worldIdOf } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
+import { dialOf, machinesOrProblem } from './world-machines.mjs';
 
 // #6341: the client files a world serves are the ones its release's soul-client.json lists (`files[].name`), beside two
 // fixed addresses, /v1/config and /llms.txt (the instructions). No list of names is kept here; a file's type comes from
@@ -43,28 +44,57 @@ function servedNames(dir) {
   } catch { return new Set(); }
 }
 const servedPath = (dir, path) => path === '/v1/config' || path === '/llms.txt' || (path.startsWith('/') && servedNames(dir).has(path.slice(1)));
+/**
+ * #6398: `/v1/config`'s client part: the set's soul-client.json as `soulClient`, and, when the set carries the pin's copy
+ * (release.json, v2/client/pin.mjs `served`), the world's window (minVersion, supported) laid over it and the world
+ * beside it, `{release, protocol, kit}`. As v2/client/served/serve.mjs `config` gives it; read here as data.
+ */
+function clientConfig(dir) {
+  const soulClient = JSON.parse(readBounded(join(dir, 'soul-client.json'), 64 * 1024));
+  let pin;
+  try { pin = JSON.parse(readBounded(join(dir, 'release.json'), 64 * 1024)); } catch { return { soulClient }; }
+  const window = {
+    ...(typeof pin?.minVersion === 'string' ? { minVersion: pin.minVersion } : {}),
+    ...(Array.isArray(pin?.supported) ? { supported: pin.supported.map((r) => r?.version).filter((v) => typeof v === 'string') } : {}),
+  };
+  const w = pin?.world;
+  return { soulClient: { ...soulClient, ...window }, ...(w && typeof w === 'object' ? { world: { release: w.release ?? null, protocol: w.protocol ?? null, kit: w.kit ?? null } } : {}) };
+}
 function answer(dir, path) {
   if (!servedPath(dir, path)) return null;
   try {
-    if (path === '/v1/config') {
-      const soulClient = JSON.parse(readBounded(join(dir, 'soul-client.json'), 64 * 1024));
-      return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient })) };
-    }
+    if (path === '/v1/config') return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify(clientConfig(dir))) };
     const name = path === '/llms.txt' ? 'instructions.md' : path.slice(1);
     return { status: 200, type: typeOf(name), body: readBounded(join(dir, name), 32 * 1024 * 1024) };
   } catch { return null; }
 }
 // The same public stream path the v2 origin's routes accept (v2/tools/origin/world-routes.mjs): `/s/…/`, no dot segments.
-const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
+export const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
 // A world's gateway paths its agents use (the front door's `moved-gateway`): the socket, a creator's posts, the entries,
 // the kinds text and allowed uploads, each at `/v2/<path>` on that world's gatewayd.
 const AGENT_PATH = /^\/v2\/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads\/1220[0-9a-f]{64})$/;
-// The routes file's gateway, `http://127.0.0.1:<port>` (or localhost), as the v2 origin accepts it: its port, else null.
-const loopbackPort = (s) => {
-  let u; try { u = new URL(s); } catch { return null; }
-  const ok = u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && u.port && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash && s === u.origin;
-  return ok ? Number(u.port) : null;
+// #6340: the directory's world routes a god and a creator's client post to at the site's root (God Mode's Forsake,
+// `souls-god welcome|visitors`). The front door sends them to the directory (its directory matcher); when a front-door
+// file lacks them, the launcher relays them there itself (launcher.mjs `relayDirectoryWorld`). Not `/v1/worlds` itself nor
+// `/v1/worlds/settings`: the launcher asks those on the page's behalf, with its own checks.
+export const DIRECTORY_WORLD_ROUTES = Object.freeze(['/v1/worlds/handoff/offer', '/v1/worlds/handoff/cancel', '/v1/worlds/handoff/accept', '/v1/worlds/archive', '/v1/worlds/welcome', '/v1/worlds/visitors']);
+// The machines list (#6537), read once for each file and name the environment gives. One that is present and wrong is
+// said once on stderr (`machines-unconfigured`); the worlds here are still dialled, a world that names a machine is not.
+let machineList, machineListFor;
+const machines = () => {
+  const key = `${process.env.SOULS_MACHINES ?? ''}\n${process.env.SOULS_MACHINE ?? ''}\n${process.env.SOULS_MACHINES_OWNER ?? ''}`;
+  if (machineListFor !== key) {
+    machineListFor = key;
+    const read = machinesOrProblem();
+    machineList = read.machines;
+    if (read.problem) console.error(`cutover: machines-unconfigured: the machines list is refused (${read.problem}): a world that names a machine is not dialled until it is fixed and the launcher restarted`);
+  }
+  return machineList;
 };
+// Where the launcher dials a route's gateway, `{ host, port }`, else null (world-machines.mjs `dialOf`): 127.0.0.1 for
+// a world here, exactly as before the list; its machine's listed address for a world on another listed machine. The
+// host comes from the two root-owned files alone.
+const gatewayDial = (route) => dialOf(route, machines());
 // B3-2b: the owner's box reaches the world's gateway (a same-origin WebSocket path) and the directory (this origin's
 // `/v1/account/*`, which the front door sends to it), as the v2 page does on soul.game (v2/tools/ops/proxy/soul-game.caddy)
 const samePath = (s) => typeof s === 'string' && /^\/[A-Za-z0-9._/-]*$/.test(s) && !s.startsWith('//') && !s.split('/').some(p => p === '.' || p === '..');
@@ -208,6 +238,7 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
     inspect: (registry) => load()?.inspect(registry),
     v2Stream: (w) => load()?.v2Stream(w) ?? null,
     v2World: (w) => load()?.v2World(w) ?? null,
+    gatewayAt: (w) => load()?.gatewayAt(w) ?? null,
     v2Bodies: (w) => load()?.v2Bodies(w) ?? null,
     v2Fields: (w) => load()?.v2Fields(w) ?? null,
     publish: (w, read) => load()?.publish(w, read) ?? Promise.resolve(null),
@@ -230,29 +261,34 @@ export const routeOnlyId = (slug) => `v2:${slug}`;
  *  `archived`, a public stream) that no binding binds is served as one: the launcher builds its page (the old page) and
  *  lists it, and the fence answers its client, body and refused-write reads as for a bound world. It takes the first
  *  binding's routes file, client and body folders; it has no static folder (no old views: the page draws from the stream). */
-function withRouteOnly(fence, bindings, edge) {
+function withRouteOnly(fence, bindings, edge, site) {
   const first = bindings[0], bound = new Set(bindings.map((b) => b.canonicalSlug)), fences = new Map();
   const table = () => {
     let value; try { value = JSON.parse(readBounded(first.routesFile, 32 * 1024 * 1024)); } catch { return {}; }
     if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) return {};
     return value.worlds;
   };
-  const routed = (slug, r) => !bound.has(slug) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
+  // #6553: a row the table routes to the new engine (canonical, not archived, a public stream), bound or not; `routed`
+  // is such a row no binding binds (a world with no old twin)
+  const routedAny = (slug, r) => /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
     && r.canonical === true && r.archived !== true && publicStream(r.stream);
+  const routed = (slug, r) => !bound.has(slug) && routedAny(slug, r);
   const routeOnly = () => Object.entries(table()).filter(([slug, r]) => routed(slug, r)).map(([slug]) => slug);
   // 26 Nov: a world with no old twin answers its agents here, as the front door's own routes answer a moved world's
   // (v2/tools/ops/proxy/soul-game-moved.caddy `moved-world`): the bootstrap (and world.json) the client pairs from,
   // built from the routes file as the v2 origin builds it (v2/tools/origin/world-routes.mjs), and its gateway's agent
   // paths, which the launcher passes to that world's gatewayd. A created world is in no caddy line, so without this its
   // bootstrap was this launcher's 404 and no agent could pair with it or reach its gateway.
+  // #6553: a bound world's too, by its canonical slug (its table row), so a front door that lacks one of its agent
+  // paths costs a hop here, never 404 world.new-engine.
   const agent = (slug, path) => {
     const bootstrap = path === '/v1/bootstrap' || path === '/views/world.json';
     if (!bootstrap && !AGENT_PATH.test(path)) return null;
     const worlds = table(), r = Object.hasOwn(worlds, slug) ? worlds[slug] : null;
-    if (!routed(slug, r)) return null;
+    if (!routedAny(slug, r)) return null;
     const base = `/w/${slug}`;
     if (bootstrap) return { bootstrap: { world: slug, stream: r.stream, ...(publicStream(r.history) ? { history: r.history } : {}), directory: '/', gateway: `${base}/v2/ws`, creatorToken: `${base}/v2/creator-token` } };
-    return { port: loopbackPort(r.gateway) };
+    return { port: null, ...gatewayDial(r) };
   };
   const of = (w) => {
     const slug = typeof w?.worldId === 'string' && w.worldId.startsWith('v2:') ? w.worldId.slice(3) : null;
@@ -260,7 +296,9 @@ function withRouteOnly(fence, bindings, edge) {
     let f = fences.get(slug);
     if (!f) fences.set(slug, f = oneFence({ oldWorldId: routeOnlyId(slug), canonicalSlug: slug, routesFile: first.routesFile, clientDir: first.clientDir,
       ...(first.bodiesDir ? { bodiesDir: first.bodiesDir } : first.v2Bodies ? { v2Bodies: first.v2Bodies } : {}), ...(first.v2Directory ? { v2Directory: first.v2Directory } : {}),
-      ...(first.firstLoadOrigin ? { firstLoadOrigin: first.firstLoadOrigin } : {}) }, edge));
+      ...(first.firstLoadOrigin ? { firstLoadOrigin: first.firstLoadOrigin } : {}),
+      // #6530: its own stream switch, if the binding file has one for it; else the site's default, as a bound world's
+      ...(site.routeOnlyWorlds[slug]?.v2StreamOrigin !== undefined ? { v2StreamOrigin: site.routeOnlyWorlds[slug].v2StreamOrigin } : {}) }, edge, site));
     return f;
   };
   return {
@@ -269,6 +307,7 @@ function withRouteOnly(fence, bindings, edge) {
     inspect: (registry) => ({ ...fence.inspect(registry), routeOnly: routeOnly() }),
     v2Stream: (w) => (of(w) ?? fence).v2Stream(w),
     v2World: (w) => (of(w) ?? fence).v2World(w),
+    gatewayAt: (w) => (of(w) ?? fence).gatewayAt(w),
     v2Bodies: (w) => (of(w) ?? fence).v2Bodies(w),
     v2Fields: (w) => (of(w) ?? fence).v2Fields(w),
     publish: (w, read) => (of(w) ? Promise.resolve(null) : fence.publish(w, read)),
@@ -279,10 +318,27 @@ function withRouteOnly(fence, bindings, edge) {
   };
 }
 
+/** #6530: the binding file's site-wide fields (siteOf): a tool that rewrites the file keeps them at its top level. */
+export const SITE_FIELDS = ['streamOriginDefault', 'routeOnlyWorlds'];
+/** #6530: the binding file's site-wide settings, at its top level (beside `worlds`, or on the one world's binding):
+ *  `streamOriginDefault`, the stream CDN every routed world's page reads from unless its own binding says otherwise
+ *  (`v2StreamOrigin`: another origin, or `false` for its own); and `routeOnlyWorlds`, `{ <slug>: { v2StreamOrigin } }`,
+ *  the same per-world switch for a world no binding binds (a created world). */
+function siteOf(binding) {
+  const { streamOriginDefault, routeOnlyWorlds } = binding ?? {};
+  const switchOk = (v) => v === undefined || v === false || httpsOrigin(v);
+  if (streamOriginDefault !== undefined && !httpsOrigin(streamOriginDefault)) throw Error('cutover.binding-invalid');
+  if (routeOnlyWorlds !== undefined && (!routeOnlyWorlds || typeof routeOnlyWorlds !== 'object' || Array.isArray(routeOnlyWorlds)
+      || Object.entries(routeOnlyWorlds).some(([slug, w]) => !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || !w || typeof w !== 'object' || Array.isArray(w)
+        || Object.keys(w).some((k) => k !== 'v2StreamOrigin') || !switchOk(w.v2StreamOrigin)))) throw Error('cutover.binding-invalid');
+  return { streamOriginDefault: streamOriginDefault ?? null, routeOnlyWorlds: routeOnlyWorlds ?? {} };
+}
+
 function fenceOf(binding, edge) {
-  if (!binding || typeof binding !== 'object' || (binding.worlds === undefined && binding.schema === undefined)) return withRouteOnly(oneFence(binding, edge), [binding], edge);
+  const site = siteOf(binding);
+  if (!binding || typeof binding !== 'object' || (binding.worlds === undefined && binding.schema === undefined)) return withRouteOnly(oneFence(binding, edge, site), [binding], edge, site);
   if (binding.schema !== BINDINGS || !Array.isArray(binding.worlds) || !binding.worlds.length) throw Error('cutover.binding-invalid');
-  const fences = binding.worlds.map((b) => oneFence(b, edge));
+  const fences = binding.worlds.map((b) => oneFence(b, edge, site));
   const distinct = (key) => { const v = binding.worlds.map((b) => b[key]).filter((x) => x !== undefined); return new Set(v).size === v.length; };
   // one entry per world, and never two worlds publishing into one static folder (each clears its own on rollback)
   if (!distinct('canonicalSlug') || !distinct('oldWorldId') || !distinct('staticDir')) throw Error('cutover.binding-invalid');
@@ -291,6 +347,7 @@ function fenceOf(binding, edge) {
     inspect: (registry) => ({ configured: true, worlds: fences.map((f) => f.inspect(registry)) }),
     v2Stream: (w) => of(w)?.v2Stream(w) ?? null,
     v2World: (w) => of(w)?.v2World(w) ?? null,
+    gatewayAt: (w) => of(w)?.gatewayAt(w) ?? null,
     v2Bodies: (w) => of(w)?.v2Bodies(w) ?? null,
     v2Fields: (w) => of(w)?.v2Fields(w) ?? null,
     publish: (w, read) => of(w)?.publish(w, read) ?? Promise.resolve(null),
@@ -298,15 +355,15 @@ function fenceOf(binding, edge) {
     publishedSeq: (w) => of(w)?.publishedSeq(w) ?? null,
     publishedPlaces: (w) => of(w)?.publishedPlaces(w) ?? null,
     handle: (req, res, w, url, o) => of(w)?.handle(req, res, w, url, o) ?? false,
-  }, binding.worlds, edge);
+  }, binding.worlds, edge, site);
 }
 
-function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
+function oneFence(binding, edge = { seen: () => false, appSet: () => null }, site = { streamOriginDefault: null }) {
   if (!binding || typeof binding.oldWorldId !== 'string' || !binding.oldWorldId.length || binding.oldWorldId.length > 256 || /[\x00-\x1f\x7f]/.test(binding.oldWorldId) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(binding.canonicalSlug)
       || !isAbsolute(binding.routesFile ?? '') || !isAbsolute(binding.clientDir ?? '') || (binding.staticDir !== undefined && !isAbsolute(binding.staticDir)) || (binding.v2Bodies !== undefined && !sameOriginDir(binding.v2Bodies)) || (binding.bodiesDir !== undefined && !isAbsolute(binding.bodiesDir))
       || (binding.appearance !== undefined && (!isAbsolute(binding.appearance.file ?? '') || !/^[a-f0-9]{64}$/.test(binding.appearance.sha256 ?? '') || binding.appearance.world !== binding.canonicalSlug || !publicStream(binding.appearance.stream)))
       || (binding.v2Gateway !== undefined && !samePath(binding.v2Gateway)) || (binding.v2Directory !== undefined && binding.v2Directory !== '/')
-      || (binding.v2StreamOrigin !== undefined && !httpsOrigin(binding.v2StreamOrigin))
+      || (binding.v2StreamOrigin !== undefined && binding.v2StreamOrigin !== false && !httpsOrigin(binding.v2StreamOrigin))
       || (binding.firstLoadOrigin !== undefined && !httpsOrigin(binding.firstLoadOrigin))) throw Error('cutover.binding-invalid');
   // v2Bodies: the same-origin directory serving the v2 body catalogue (bodies.json and its models), as the operator places it.
   // bodiesDir (B3-1): a built body-assets folder (V2_BODY_ASSETS) this launcher serves at the world's `v2/bodies/` while
@@ -389,6 +446,12 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
     /** The world's name in the new engine (its routes key, the `world` its Souls are paired for), under the same rule as
      *  `v2Stream` (routed, else null): the home page's My Souls reads a moved world's Souls from the directory by it. */
     v2World(w) { return this.v2Stream(w) ? canonicalSlug : null; },
+    /** #6381: where the world's gatewayd is dialled, `{ host, port }` (its route's `gateway`; #6537: on its machine), under the same rule as `v2Stream`
+     *  (routed, else null): the world list asks it whether the world answers (launcher.mjs `lookGateways`). */
+    gatewayAt(w) {
+      if (!this.v2Stream(w)) return null;
+      try { return gatewayDial(route()); } catch { return null; }
+    },
     /** #4177: the body catalogue's directory for the page, under the same rule as `v2Stream` (routed, else null). */
     v2Bodies(w) { return v2Bodies && this.v2Stream(w) ? v2Bodies : null; },
     /** B3-2b: every v2 field the routed page's inline config carries beside `v2Stream` (null when not routed): the body
@@ -406,8 +469,10 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
       // when they are not (apps/web scene-offer.ts oldViews), since each would answer 404
       // v2World: the world's name in the new engine, which the navbar's "your Souls" asks the directory by (the stream's
       // folder is the world's id, not its name)
-      // v2StreamOrigin (#4159): the CDN in front of the stream, when the binding names one (docs/operations/cdn.md)
-      return { ...(v2Bodies ? { v2Bodies } : {}), ...(binding.v2StreamOrigin ? { v2StreamOrigin: binding.v2StreamOrigin } : {}), v2World: canonicalSlug, v2Gateway: binding.v2Gateway ?? `/w/${canonicalSlug}/v2/ws`, v2Directory: binding.v2Directory ?? '/', ...(history ? { v2History: history } : {}),
+      // v2StreamOrigin (#4159): the CDN in front of the stream, when the binding names one (docs/operations/cdn.md);
+      // #6530: the world's own (`false`: none), else the binding file's site-wide `streamOriginDefault`
+      const streamOrigin = binding.v2StreamOrigin === false ? null : binding.v2StreamOrigin ?? site.streamOriginDefault;
+      return { ...(v2Bodies ? { v2Bodies } : {}), ...(streamOrigin ? { v2StreamOrigin: streamOrigin } : {}), v2World: canonicalSlug, v2Gateway: binding.v2Gateway ?? `/w/${canonicalSlug}/v2/ws`, v2Directory: binding.v2Directory ?? '/', ...(history ? { v2History: history } : {}),
         v2Views: this.published(w),
         ...(binding.appearance?.stream === this.v2Stream(w) ? {v2Appearance:{url:`/w/${canonicalSlug}/v2/appearance/${binding.appearance.sha256}.json`,sha256:binding.appearance.sha256,world:canonicalSlug,stream:binding.appearance.stream}} : {}),
         ...(version ? { v2Replica: `/w/${canonicalSlug}/v2/replica/${version}/replica.js` } : {}),
@@ -587,11 +652,12 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
         return true;
       }
       let a = answer(clientDir, path);
-      // the routed world's page config (launcher.mjs movedConfig, `o.config`) beside the client's `soulClient`, as an old
-      // world's /v1/config gives both: a page that reads the route gets what its inline config says
+      // the routed world's page config (launcher.mjs movedConfig, `o.config`) beside the client's `soulClient` and the
+      // world's `world` (#6398), as an old world's /v1/config gives both: a page that reads the route gets what its
+      // inline config says
       if (a && path === '/v1/config' && o?.config) {
         let page = null; try { page = o.config(); } catch { page = null; }
-        if (page) a = { ...a, body: Buffer.from(JSON.stringify({ ...page, soulClient: JSON.parse(a.body).soulClient })) };
+        if (page) a = { ...a, body: Buffer.from(JSON.stringify({ ...page, ...JSON.parse(a.body) })) };
       }
       if (!a) {
         res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });

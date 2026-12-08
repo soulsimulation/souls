@@ -1,4 +1,4 @@
-// #2201 A4 (docs/design/auto-camera.md §1): how good a camera position is for looking at a Soul, from positions alone.
+// #2201 A4 (the old Follow: docs/design/auto-camera.md): how good a camera position is for looking at a Soul, from positions alone.
 // One pure function, arithmetic only: the caller casts any rays (the sightline gate, the sky behind the head) and passes
 // what they found. Every part is 0..1; the total is their weighted mean. The follow camera scores its candidate views
 // with it; it never moves anything.

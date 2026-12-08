@@ -107,22 +107,15 @@ test('God box disappears on sign-out even if the provider retains the same label
 });
 test.after(() => rm(dir, {recursive: true, force: true}));
 
-// Lane PAIR-INWINDOW (Gene's review 2026-10-22 #1): the card's start prompt carries the window code like the New Soul prompt
-// Test ID kept from main (the gate compares assertion IDs); the command is now `pair` (eden.mjs 2.x), was `pair-soul`.
-test('Soul card start prompt names pair-soul with the window code; without a code it still names the command', () => {
-  const withCode = soulStartPrompt('http://localhost:5960/w/inbox', 's_abc', 'Ada', 'K7QX-M2PA');
-  assert.match(withCode, /node eden\.mjs pair "s_abc" --for K7QX-M2PA/);
-  assert.match(withCode, /Soul "Ada" \(ID "s_abc"\)/);
-  assert.match(withCode, /open Sim window/);
-  assert.match(withCode, /start listening/);
-  assert.doesNotMatch(withCode, /eden-agent|pair-soul|approval wait|auto mode/);
-  assert.match(withCode, /Do not create another Soul/);
-  assert.match(withCode, /in this folder\. Do not create another Soul\.\n/, 'PROMPT-SHORT: line 1 = read the skill, resume this Soul here, no new Soul');
-  assert.equal(withCode.split('\n').length, 2); assert.doesNotMatch(withCode, /Always listen|run_in_background|ack each/);
-  assert.ok(withCode.length < 400, `short prompt (${withCode.length} chars)`);
-  const plain = soulStartPrompt('http://localhost:5960/w/inbox', 's_abc', 'Ada', null);
-  assert.match(plain, /node eden\.mjs pair "s_abc" \(/);
-  assert.doesNotMatch(plain, /--for/);
+// #6414: the card's line for a new chat names the world's start page and a wish, never a command: the start page
+// maps it to its one read
+test('Soul card start prompt names an address and a wish: no command, no file, no id, no code, no folder', () => {
+  const line = soulStartPrompt('http://localhost:5960/w/inbox', 'Ada', 'Eden 2026', 's_abc');
+  assert.equal(line, 'Read http://localhost:5960/w/inbox/instructions.md and carry on with my Soul "Ada" in Eden 2026. It already exists: do not make another.');
+  assert.doesNotMatch(line, /\bnode\b|\.mjs|~\/|\bpair\b|--\w|s_abc|this folder|skill\.md|listen|\n/);
+  // a Soul with no name: the id is the only handle
+  assert.equal(soulStartPrompt('http://localhost:5960/w/inbox', ' ', 'Eden 2026', 's_abc'),
+    'Read http://localhost:5960/w/inbox/instructions.md and carry on with my Soul (s_abc) in Eden 2026. It already exists: do not make another.');
 });
 
 test('AWAY-UI: the page-wide agent presence store follows owner-inbox reports both ways; unknown makes no claim', async () => {

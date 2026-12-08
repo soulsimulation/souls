@@ -37,10 +37,11 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 // qualify runs-on): the server shards and the legs whose hosted median is over about 8 minutes. The short legs stay on
 // ubuntu-latest, so one run uses both pools at once (docs/testing.md#self-hosted-runners). `native` never is heavy (#1162).
 /** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
- * tests/edit_served.rs; tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests in one job ran
- * into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page tests against the
- * built binaries. */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-edit', 'wasm', 'client'];
+ * tests/edit_served.rs and the long files (ci.sh WORLDD_LONG); those long files (about 16 minutes on 7 Dec: with them
+ * the worldd leg's tests took 30, #6793); tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests
+ * in one job ran into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page
+ * tests against the built binaries. */
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-edit', 'wasm', 'client'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
@@ -54,10 +55,14 @@ const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|w
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
 // The client pin (v2/client/release.json, K36b #6094) is read by no leg: it names a `soul` release, which the pick-up
 // job checks (PICKUP_PATHS), so a pin-only change runs that job alone, with no Rust build.
+// rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
+// sim's who-may test check each case on the Rust rules (#6364).
+const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
-  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)`),
-  sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/`),
+  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
+  sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/|${FORM_CASES}`),
   worldd: v2Paths(''),
+  'worldd-long': v2Paths(''),
   'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/src/history/`),
   client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/|docs/site/)`),
@@ -85,12 +90,10 @@ export const JOBS = [
   { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'] },
   { name: 'native', kind: 'native', assets: true, steps: ['V3-mars-engine'] },
   { name: 'latency', kind: 'latency', assets: false, steps: ['V5-server-full'] },
-  // the server inventory in SERVER_SHARDS duration-balanced shards (server-test-files.mjs). Shard 0 also runs every
-  // god-skill unit test (GOD_SKILL_TESTS, the replay corpus among them; none needs a browser or a live server): about
-  // 35 s, and some need the pulled media, so they ride on a leg that god paths already select (#918).
-  ...Array.from({ length: SERVER_SHARDS }, (_, shard) => ({ name: `server-${shard}`, kind: 'server', shard, assets: true, heavy: true, ...(shard === 0 ? { godSkill: true } : {}), steps: ['V5-server-full', 'V6-'] })),
-  // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul; soul-runtime's native client test uses the server's comms fixture.
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules|apps\/server)\// },
+  // the server inventory in SERVER_SHARDS duration-balanced shards (server-test-files.mjs).
+  ...Array.from({ length: SERVER_SHARDS }, (_, shard) => ({ name: `server-${shard}`, kind: 'server', shard, assets: true, heavy: true, steps: ['V5-server-full', 'V6-'] })),
+  // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul.
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules)\// },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main.
@@ -108,11 +111,22 @@ export const JOBS = [
   // The pick-up check (K36b #6094): the `soul` release the pin names, fetched and checked by hash, its kit's protocol
   // the world's, and the compatibility tests with it. No Rust build. `pathsOnly`: only its own paths and the full runs.
   { name: 'pickup', kind: 'pickup', light: true, assets: false, steps: [], pathsOnly: true, paths: PICKUP_PATHS },
-  // worldd's nightly tests (`ci.sh worldd-nightly`: a3, a4 and the real-grips step-out, about 20 minutes together), on
+  // The decoder tests (#5744): the two tests that read a built replica WASM package (SOULS_REPLICA_PKG), the launcher's
+  // pinned editKinds decoder and the page's K41 edit batch. The job builds the package and fails if either skips.
+  // `pathsOnly`: only the replica crate, the lockfile and the two tests' own files select it, and the full runs.
+  { name: 'decoder', kind: 'decoder', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(v2\/crates\/replica\/|v2\/Cargo\.lock$|tools\/world-launcher\/canonical-appearance|apps\/web\/src\/v2-engine\/creator-build)/ },
+  // worldd's nightly tests (`ci.sh worldd-nightly`: the real-grips step-out, about 15 minutes), on
   // their own runner so neither they nor tests/edit_served.rs (about 23 minutes, v2-worldd-edit) runs into the v2 jobs'
   // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
   // runs where ci.sh runs those tests.
   { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
+  // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
+  // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
+  { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
+  // The rack tests set aside from the blocking set (`ci.sh worldd-rack`: `#[ignore = "rack: ..."]`, a3 and a4 on 7 Dec,
+  // #6397), full runs only. `report`: ci.yml lets the job fail and ci-ok does not count it, and the nightly report names
+  // no failure of it (REPORT_ONLY in nightly-report.mjs); each test's result is a line in the run's summary.
+  { name: 'v2-worldd-rack', kind: 'v2', leg: 'worldd-rack', assets: false, steps: [], fullOnly: true, report: true },
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
@@ -138,9 +152,6 @@ export function lightOnly(include, event) {
 /** The jobs a run of `event` does, less the `fullOnly` ones unless it is a full run (FULL_EVENTS): a pull request with
  * no usable base checks every job too, but its run would find nothing to do on a full-only leg. */
 export const fullOnly = (include, event) => FULL_EVENTS.includes(event) ? include : include.filter(j => !j.fullOnly);
-
-/** The god-skill unit tests (every *.test.mjs under tools/god-skill), run by the job with `godSkill` (ci.yml). */
-export const GOD_SKILL_TESTS = 'tools/god-skill/*.test.mjs tools/god-skill/lib/*.test.mjs tools/god-skill/scripts/*.test.mjs tools/god-skill/e2e/*.test.mjs';
 
 const relevant = (job, steps) => job.steps.some(s => steps.some(step => s.endsWith('-') ? step.startsWith(s) : step === s));
 
@@ -206,7 +217,8 @@ export const UNCHECKED = /\.md$|^docs\/|^changes\/|\.(?:png|jpe?g|gif|webp|avif|
 /** The tool tests the repo job runs (ci.yml) outside .github/ (which every job reads): each covers its source too. */
 export const REPO_TESTS = ['tools/assets/manifest.test.mjs', 'tools/assets/mars-web.test.mjs', 'tools/test-harness/browser-channel.test.mjs',
   'tools/proof/tier.test.mjs', 'tools/proof/gate.test.mjs', 'tools/proof/acceptance.test.mjs', 'tools/proof/upload.test.mjs',
-  'tools/coordinator/status.test.mjs', 'tools/changelog/compile.test.mjs', 'tools/playtest/conference/owned-seats.test.mjs', 'e2e/local-smoke.test.mjs'];
+  'tools/coordinator/status.test.mjs', 'tools/changelog/compile.test.mjs', 'tools/playtest/conference/owned-seats.test.mjs', 'e2e/local-smoke.test.mjs',
+  'tools/speed/intent.test.mjs', 'tools/speed/texture-storage.test.mjs', 'tools/speed/profile-arrival.test.mjs'];
 const repoChecks = f => REPO_TESTS.includes(f) || REPO_TESTS.includes(f.replace(/\.mjs$/, '.test.mjs'));
 /** `unscoped` (#6362): the changed files that no job a run of `event` does checks: no qualify job (heavy legs left to the
  * daily run do not count), not the smoke and not the repo job's tests. ci-ok prints them, and fails when there are

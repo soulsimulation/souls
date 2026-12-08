@@ -5,6 +5,47 @@ second (N) one world carried, the viewers (Q) it served, each limit's measured v
 Why and how to measure is in [scaling](scaling.md). These are measurements of one build on one machine. They are not
 promises.
 
+## Worlds per machine, 0.15x on production (#6526)
+
+**Status:** the reading is not taken yet. The look (`v2/tools/ops/watch/look.mjs`) carries each world's numbers from
+the release after 0.157; the two readings follow that release, at least an hour after it, and land here and on #6526.
+
+**How it is read.** Two `facts` runs of the watch workflow (`gh workflow run watch.yml --ref main -f mode=facts`), ten
+minutes apart. Each world's row has `unit` (`worldd@<world>`) and `gateway` (`souls-gateway@<world>`), each
+`{anon_bytes, current_bytes, peak_bytes, tasks, cpu_usec}` from that unit's own folder under the slice, and
+`held_bytes` and `in_use_bytes` from the world's health file. A stopped or sleeping world has no folder: its parts are
+`-`, never 0. `peak_bytes` and `cpu_usec` count from the world's last start, printed beside it. A world's processor is
+the difference of its `cpu_usec` between the two runs over the wall time between them. Its template and Souls come
+from the public world list; an unlisted world has neither. Where `memory.peak` is missing the table says `now (no
+peak)` and the decisions use the largest `current_bytes`.
+
+**By template** (both readings; the hour, and what the worlds were doing):
+
+| template | worlds | median anon | largest anon | largest peak | tasks | processor (% of a core) |
+|---|---|---|---|---|---|---|
+| (after the release) | | | | | | |
+
+**The decisions** (each with its number, from the readings above):
+
+1. The size of a new world for the machine-full guard (#5491): the largest `peak_bytes` among worlds made from the
+   page, rounded up to the next 256 MiB. Today the guard assumes 1 GiB (`DIRECTORYD_FIT_NEW_BYTES`).
+2. How many more worlds fit by the guard's own sum (`room for N more worlds` in the facts), and which wall comes first:
+   memory or tasks (the slice's task cap is 4,096; a world runs about 30 threads).
+3. Is a gateway over 20 MB of anon? If so, "start a gateway on its first connection" is proposed with its saving.
+4. Does a world with no Soul in it use over 2 % of a core? If so, "an empty world's clock is parked" is proposed.
+5. If fewer than 20 more worlds fit, one line for the owner: the trigger for the sleep tasks (#6377) or a larger
+   machine.
+
+**Earlier readings**, each with its date and where it was taken; none is of today's build on production:
+
+| reading | value | when and where |
+|---|---|---|
+| held by each Eden-village fork | 1.85 to 1.95 GB | 29 Nov 2026, production, before the memory fixes |
+| in use: an empty plain, a Mars camp, Eden's content | 52, 75 and 476 MB | a test machine, before the memory fixes |
+| held at 100 agents | 460 to 469 MB | 5 Dec 2026, a laptop, after the memory fixes and the new allocator (#6166) |
+
+An idle world's processor and a gateway's memory had never been measured before this section.
+
 ## 0.133, 23 Nov 2026: the planner asks each question once (S7, S8)
 
 **Builds:** before = main `9717c6ff2` (with C6, before S7); after = S8's head (#4355): S7's cheaper passages and

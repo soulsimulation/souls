@@ -20,7 +20,7 @@ StateDirectoryMode=0700
 Environment=MCP_ORIGIN=https://soul.game MCP_MAX_MB=1536 MCP_VERSION=0.0.0
 EnvironmentFile=-/usr/local/lib/souls/mcp/version.env
 EnvironmentFile=-/etc/souls/mcp.env
-ExecStartPre=/usr/bin/env node /usr/local/lib/souls/mcp/proxy/mcp-worlds.mjs /var/lib/souls/routes/worlds.json /var/lib/souls-mcp/worlds.json
+ExecStartPre=/usr/bin/env node /usr/local/lib/souls/mcp/ops/proxy/mcp-worlds.mjs /var/lib/souls/routes/worlds.json /var/lib/souls-mcp/worlds.json
 ExecStart=/usr/bin/env node /usr/local/lib/souls/mcp/app/v2/client/src/mcp/server.mjs --listen 127.0.0.1:7360 --worlds /var/lib/souls-mcp/worlds.json --root /var/lib/souls-mcp/sessions --pkg /usr/local/lib/souls/mcp/pkg --origin ${MCP_ORIGIN} --version ${MCP_VERSION} --max-mb ${MCP_MAX_MB}
 # Stop signals only the service, which closes every session (their daemons) itself; a daemon the kernel kills for
 # memory leaves the service and the other sessions serving (OOMPolicy=continue), as souls-origin does.

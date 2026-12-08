@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { Soup, distEdge, drapeArea, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
+import { Soup, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const areaOf = (ctx: MeshCtx) => (ctx.entity.shape && 'area' in ctx.entity.shape ? (ctx.entity.shape.area as [number, number][]) : null);
@@ -16,12 +16,12 @@ const G = (ctx: MeshCtx) => (x: number, z: number) => ctx.model.terrain.sample(x
 const PAVE: Record<string, string> = { cobble: '#a69d8e', stone: '#c2baa9', tile: '#c48a6a', brick: '#a65a43', gravel: '#b5ad9c', asphalt: '#55585c' };
 registerMesh({
   gen: 'plaza/1', world: true,
-  build(ctx) {
+  *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'cobble'), pattern = String(ctx.params.pattern ?? 'grid'), unit = num(ctx.params.size, mat === 'brick' ? 0.4 : 0.8);
     const base = rgb(typeof ctx.params.color === 'string' && ctx.params.color !== '#b9b2a4' ? ctx.params.color : PAVE[mat] ?? PAVE.cobble);
     const grout = scale(base, 0.62), g = G(ctx), soup = new Soup(), fr = areaFrame(poly);
-    drapeArea(soup, poly, 2, g, 0.05, () => grout);
+    yield* drapeAreaSteps(soup, poly, 2, g, 0.05, () => grout);
     const V = (x: number, z: number, lift = 0.075): V3 => [x, g(x, z) + lift, z];
     const L = (a: number, b: number): [number, number] => [fr.c[0] + fr.u[0] * a + fr.v[0] * b, fr.c[1] + fr.u[1] * a + fr.v[1] * b];
     const stone = (pts: [number, number][], k1: number, k2: number, f = 1) => {
@@ -75,12 +75,12 @@ registerMesh({
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
 registerMesh({
   gen: 'lawn/1', world: true,
-  build(ctx) {
+  *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
     const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup();
     const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, ground = rgb(groundBaseFor(pal));
-    drapeArea(soup, poly, 1.5, G(ctx), 0.02, (x, z, d) => {
+    yield* drapeAreaSteps(soup, poly, 1.5, G(ctx), 0.02, (x, z, d) => {
       let c = scale(base, 0.92 + hf(x, z) * 0.14);
       if (mat === 'rock') c = scale(c, 0.85 + h01(Math.floor(x / 1.5), Math.floor(z / 1.5), 3) * 0.3);
       // mown stripes read from a height like old Eden's commons: 3.5 m bands, light 1.2x / dark 0.9x
@@ -115,13 +115,13 @@ function meadowTurf(mown?: [number, number]) {
 const WHITE = rgb('#f2efe6');
 registerMesh({
   gen: 'pitch/1', world: true,
-  build(ctx) {
+  *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const sport = String(ctx.params.sport ?? 'football'), fr = areaFrame(poly), g = G(ctx), soup = new Soup();
     const surf: Record<string, string> = { football: '#4f8f3a', tennis: '#3f7a5a', basketball: '#b8693e', petanque: '#b7ab93', volleyball: '#dccb98' };
     const base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : surf[sport] ?? surf.football);
     const L = (a: number, b: number): [number, number] => [fr.c[0] + fr.u[0] * a + fr.v[0] * b, fr.c[1] + fr.u[1] * a + fr.v[1] * b];
-    drapeArea(soup, poly, 2, g, 0.035, (x, z) => {
+    yield* drapeAreaSteps(soup, poly, 2, g, 0.035, (x, z) => {
       const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1];
       if (sport === 'football') return scale(base, Math.floor((a + fr.hl) / 5) % 2 ? 1.1 : 0.96);
       if (sport === 'tennis') return base;
@@ -201,10 +201,10 @@ registerMesh({
 // ---------- parking, garden beds ----------
 registerMesh({
   gen: 'parking/1', world: true,
-  build(ctx) {
+  *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const fr = areaFrame(poly), g = G(ctx), soup = new Soup(), bay = num(ctx.params.bay, 2.5);
-    drapeArea(soup, poly, 2, g, 0.04, (x, z) => scale(rgb('#55585c'), 0.95 + hf(x, z) * 0.08));
+    yield* drapeAreaSteps(soup, poly, 2, g, 0.04, (x, z) => scale(rgb('#55585c'), 0.95 + hf(x, z) * 0.08));
     const L = (a: number, b: number): [number, number] => [fr.c[0] + fr.u[0] * a + fr.v[0] * b, fr.c[1] + fr.u[1] * a + fr.v[1] * b];
     for (const side of [-1, 1]) for (let a = -fr.hl + 0.5; a <= fr.hl - 0.5; a += bay) {
       const p0 = L(a, side * fr.hw * 0.98), p1 = L(a, side * (fr.hw - 5)), dx = p1[0] - p0[0], dz = p1[1] - p0[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * 0.06, nz = dx / l * 0.06;
@@ -216,10 +216,10 @@ registerMesh({
 });
 registerMesh({
   gen: 'garden-bed/1', world: true,
-  build(ctx) {
+  *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const fr = areaFrame(poly), g = G(ctx), soup = new Soup(), rows = num(ctx.params.rows, 0.7), crop = String(ctx.params.crop ?? 'mixed');
-    drapeArea(soup, poly, 1, g, 0.05, (x, z) => scale(rgb('#6a4b31'), 0.9 + hf(x, z) * 0.15));
+    yield* drapeAreaSteps(soup, poly, 1, g, 0.05, (x, z) => scale(rgb('#6a4b31'), 0.9 + hf(x, z) * 0.15));
     const L = (a: number, b: number): [number, number] => [fr.c[0] + fr.u[0] * a + fr.v[0] * b, fr.c[1] + fr.u[1] * a + fr.v[1] * b];
     const cols: Record<string, string[]> = { flowers: ['#d9534f', '#e8c547', '#f2f0e6', '#9b6cc0', '#e88aa8'], vegetables: ['#4f8a3e', '#6aa84f', '#3e7a35'], herbs: ['#7fa64a', '#5d8f3c'], wheat: ['#d8b85a', '#cfae4f'], pumpkins: ['#e07a2a', '#d0702a'], mixed: ['#4f8a3e', '#d9534f', '#e8c547', '#6aa84f', '#e07a2a'] };
     let i = 0;

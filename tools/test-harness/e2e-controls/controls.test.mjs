@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, followSoul, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -11,9 +11,21 @@ test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.equal(badResponse({ method: 'GET', path: '/x', status: 500 }, [{ method: 'GET', path: /^\/x$/, status: 404, why: 'test' }]), true);
 });
 
-test('site probes: view-token 401, manifest 200, each world /v1/me 401', () => {
+test('site probes: view-token 401, both asset manifests 200 with a body check, each world /v1/me 401', () => {
   const p = siteProbes(['eden', 'rna-studio']);
-  assert.deepEqual(p.map((x) => `${x.method} ${x.path} ${x.want}`), ['POST /v1/account/view-token 401', 'GET /mars-assets/static-manifest.json 200', 'GET /w/eden/v1/me 401', 'GET /w/rna-studio/v1/me 401']);
+  assert.deepEqual(p.map((x) => `${x.method} ${x.path} ${x.want}`), ['POST /v1/account/view-token 401', 'GET /mars-assets/static-manifest.json 200', 'GET /mars-assets/campus-manifest.json 200', 'GET /w/eden/v1/me 401', 'GET /w/rna-studio/v1/me 401']);
+  assert.deepEqual(p.filter((x) => x.body).map((x) => x.path), ['/mars-assets/static-manifest.json', '/mars-assets/campus-manifest.json']);
+});
+
+test('#6555: a served manifest fails on a sourcePath or localPath key or a string that starts with / or ~', () => {
+  const committed = (n) => JSON.parse(readFileSync(new URL(`../../assets/mars-web/${n}`, import.meta.url), 'utf8'));
+  assert.deepEqual(manifestPathFindings(committed('static-manifest.json')), []);
+  assert.deepEqual(manifestPathFindings(committed('campus-manifest.json')), []);
+  assert.deepEqual(manifestPathFindings({ sha256: 'ab', sourcePath: 'x' }), ['key sourcePath']);
+  assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', localPath: 'a' }] }), ['key localPath']);
+  assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', from: '/srv/a' }] }), ['a string value that is a folder path']);
+  assert.deepEqual(manifestPathFindings({ note: '~/example' }), ['a string value that is a folder path']);
+  assert.deepEqual(manifestPathFindings({ source: 'existing published campus derivative', renderAt: [40, 0.16, -30] }), []);
 });
 
 test('a world fails on any failed step and names it', () => {
@@ -146,4 +158,20 @@ test('a tick is 50 ms of world time', () => {
   assert.equal(dayOfTick(0), 0);
   assert.equal(dayOfTick(86_400 * 20 - 1), 0);
   assert.equal(dayOfTick(86_400 * 20), 1);
+});
+
+test('#6353: the feed check names each release item whose changelog link has no entry, following `next`', async () => {
+  const rel = (id, v) => ({ id, kind: 'release', title: `Soul ${v}`, url: `https://soul.test/changelog#v${v}` });
+  const html = '<h2 id="v0.157">0.157</h2><h3 id="v0.157-h">x</h3><h2 id="v0.156">0.156</h2>';
+  const pages = { '': { items: [rel('f1', '0.131'), { id: 'f2', kind: 'service', title: 'Hello', url: 'https://soul.test/changelog#v0.1' }], next: 'f2' },
+    f2: { items: [rel('f3', '0.156'), rel('f4', '0.157')], next: 'f4' }, f4: { items: [], next: 'f4' } };
+  const get = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/changelog') return { ok: true, text: async () => html };
+    return { ok: true, json: async () => pages[u.searchParams.get('after') ?? ''] };
+  };
+  const gaps = await readFeedGaps('https://soul.test', get);
+  assert.deepEqual(gaps, { releases: 3, missing: ['f1 Soul 0.131'] });
+  assert.equal(feedLine(gaps), 'feed: 3 release items, 1 without a changelog entry: f1 Soul 0.131');
+  assert.equal(feedLine(feedGaps([rel('f4', '0.157')], html)), 'feed: 1 release items, 0 without a changelog entry');
 });

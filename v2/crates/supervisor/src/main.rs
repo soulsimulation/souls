@@ -11,7 +11,8 @@
 //! supervisor hash <file>        a build's hash
 //! supervisor directory-get <key> print the directory store's object at <key> (exit 3 when there is none)
 //! supervisor alarms             the machine's alarm daemon (O2, #2731): wakes sleeping worlds, on $WORLDS_ROOT/alarms.sock
-//! supervisor wake <world>       asks the alarm daemon to wake a world now
+//! supervisor wake <world>       asks the alarm daemon to wake a world now (only one asleep is woken)
+//! supervisor stopped <world>    tells the alarm daemon an operator is stopping a world, so no intent starts it (#6377)
 //! ```
 //!
 //! The alarm daemon wakes a world with `systemctl start --no-block worldd@<world>.service`, or, with
@@ -218,12 +219,11 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         Some("exited") => {
             let var = |k| std::env::var(k).unwrap_or_default();
-            let event = health::exit_name(
+            let event = health::ended(
                 &var("SERVICE_RESULT"),
                 &var("EXIT_CODE"),
                 &var("EXIT_STATUS"),
-            )
-            .map_or(Event::Stop, Event::Exit);
+            );
             let h = health::record(&root, &world_arg(args)?.name(), now_ms(), event)
                 .map_err(|e| e.to_string())?;
             println!(
@@ -276,7 +276,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 Err(_) => Box::new(Systemd),
             };
             let (tx, rx) = std::sync::mpsc::channel();
-            supervisor::wake::listen(&socket, tx).map_err(|e| format!("alarms: {e}"))?;
+            supervisor::wake::listen(&socket, &root, tx).map_err(|e| format!("alarms: {e}"))?;
             with_store(&root, |s| {
                 let record = alarm::Record::load(s, &machine)?;
                 let armed = record.alarms.values().filter(|d| d.is_some()).count();
@@ -288,6 +288,10 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         Some("wake") => {
             sleep::wake(&root.join("alarms.sock"), &world_arg(args)?.name())?;
+            Ok(0)
+        }
+        Some("stopped") => {
+            sleep::stopped(&root.join("alarms.sock"), &world_arg(args)?.name())?;
             Ok(0)
         }
         Some("hash") => {
@@ -322,7 +326,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             }
         }
         _ => Err(
-            "usage: supervisor launch|ready|exited|health|pin|generation|hash|directory-get|alarms|wake ... (see the crate's docs)"
+            "usage: supervisor launch|ready|exited|health|pin|generation|hash|directory-get|alarms|wake|stopped ... (see the crate's docs)"
                 .into(),
         ),
     }

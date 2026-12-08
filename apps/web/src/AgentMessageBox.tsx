@@ -1,7 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useDraft, writeDraft} from './input-draft.ts';
 import type {Api} from './useSouls.ts';
-import {windowCode} from './god-ui/join-api.ts';
 import {clockAt,reportAgentPresence,withLink} from './agent-presence.ts';
 import {readLink} from './soul-state.ts';
 import {pollInbox} from './inbox-poll.ts';
@@ -184,25 +183,12 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
   </div>;
 }
 
-/** Lane PAIR-INWINDOW (Gene's review 2026-10-22 #1): the card's start prompt names the exact pair-soul command with this
- * window's code, like the New Soul prompt, so a fresh folder's request comes up in this window instead of only a link. */
-export function soulStartPrompt(base: string, soulId: string, name: string | undefined, code: string | null) {
-  const pair = `node eden.mjs pair ${JSON.stringify(soulId)}${code ? ` --for ${code}` : ''}`;
-  // PROMPT-SHORT (Gene 2026-10-23 #16): two lines; the listen mechanics live in the skill (lane LISTEN-LEAK)
-  return `Read ${base}/skill.md and resume my existing Soul ${name ? `${JSON.stringify(name)} (ID ${JSON.stringify(soulId)})` : JSON.stringify(soulId)} in this folder. Do not create another Soul.\n`
-    + `If this folder is not paired with it yet, run ${pair}${code ? ' (the request comes up in my open Sim window)' : ' (I approve it in my open Sim window or at the approval link)'}; then start listening as the skill says.`;
-}
-let codeOnce: Promise<string | null> | null = null;
-/** One window-code request per page (the server reuses a code while it has over an hour left); a failure is retried next mount. */
-export function useWindowCode() {
-  const [code, setCode] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    codeOnce ??= windowCode().then(c => { if (!c) codeOnce = null; return c; }, () => (codeOnce = null));
-    void codeOnce.then(c => { if (live && c) setCode(c); });
-    return () => { live = false; };
-  }, []);
-  return code;
+/** #6414: the card's line for a new chat names an address and a wish, never a command: the world's start page maps
+ * "carry on with my Soul" to its one read. The Soul is named as its owner knows it; one with no name is "my Soul" with
+ * its id in brackets, the one case where the id is the only handle. No code, no folder. */
+export function soulStartPrompt(base: string, name: string, worldName: string, id = '') {
+  const which = name.trim() ? ` ${JSON.stringify(name.trim())}` : id ? ` (${id})` : '';
+  return `Read ${base}/instructions.md and carry on with my Soul${which} in ${worldName}. It already exists: do not make another.`;
 }
 /** The owner card's inbox: read every 2 s while the page is shown (this also feeds the page's presence and link record), and send one message. */
 export function useSoulInbox(api: Api, soulId: string) {

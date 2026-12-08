@@ -67,7 +67,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
 | 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `joint` point's `connector`, `mates` and `brace` (below) |
-| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), and for a row of places `row`, `place`, `end` (below) |
+| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), `arrange` (a body's slot whose `most` is above one: how its places stand, `{"shape", "apart_mm", "row_mm", "facing"}`, below), and for a row of places `row`, `place`, `end` (below) |
 | 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `stairs` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); one with `floors` or `ladders` and no stair keeps its bounds box where its floors do not cover it from above; `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
 | 8 | `forms` | What can be done with it (below) |
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/souls/issues/2849)) |
@@ -583,6 +583,29 @@ say those), and a kind with more than four. It prints the number of hatches in t
 `waiting_for_engine`: until Engine v2 runs hatches, such an entry is validated, hashed and checked, never run. Cases for the
 two known uses are data (`tools/entry/cases/hatch.json`). No function is written.
 
+### A slot's arrangement (`arrange`, #6479)
+
+A body slot of several places says how its bodies stand. `shape` is one of `grid` (the default, and every slot with no
+`arrange`: a triangular grid round its point, ring by ring), `rows` (rows across the slot's front, its `yaw_mdeg`, as many in each as its space holds; the slot's
+point is the front row's first place, each row is filled from the slot point's column, then from its middle outward,
+and each next row is `row_mm` further back; a row of eight is centred when the slot's point is half a pitch off the
+space's middle), `line` (one behind another from the slot's point, its head) and `pairs` (two lines
+`row_mm` apart, filled two by two as a row is, the two of a pair face to face). `apart_mm` spaces places
+along a row or line (else the slot's own `apart_mm`, else a body's clearance diameter); `row_mm` spaces rows and the
+two of a pair (else `apart_mm`); neither is ever under 560 mm. `facing` is `front` (the default but for pairs: each
+faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's space), `partner` (pairs only, their
+default) or the name of one of the entry's points, which each place faces. Every shape is laid along the slot's front
+(`yaw_mdeg`), whatever its places face. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the
+fill order: a body seated into the slot takes the lowest free place, so 2 stand together in a 40-place audience's front
+row; a form's walk to a standing slot is sent to the lowest free place and the body is handed into the place it walked
+to (#5883), so standing bodies fill in the same order, wherever they come from. A body in a place is held turned by its
+place's facing less the slot's `yaw_mdeg` (`PlaceAt::turns`, #6774), so rows face their stage and pairs each other;
+the page draws that turn once its standing-slot rule reads it (a body in a slot is drawn facing the slot's way). Every place
+keeps its clearance inside the slot's space (`fits_mm`, else the thing's footprint), as a grid's do. The places come
+from one function, `replica::arrange::places`, which also gives each place's facing (millidegrees, a slot yaw's
+sense). Example: `content/kinds/hall/audience_floor.json`, 40 standing places in rows of eight facing its `stage`.
+A running world's entry whose slot is arranged otherwise is refused by `worldd entries` (`entries.slot-narrowed`).
+
 ## A form
 
 ```json
@@ -597,6 +620,12 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
 
 - **who** may: `anyone`, `holder`, `world` (a form a timer starts, and only such a form), or `{"link": <type>}`.
 - **starts**: `act` (a Soul's act) or `timer` (set by a `timer` change).
+- **ends** (#6929, optional): a key of the text table, why the thing's activity is over once this form's effects are
+  written (a dance floor's `stop_the_music`: `the_music_stopped`; a timer's world form: its time is up). The world
+  tells every holder of one of the entry's roles, each at its own body and caused by this form's act:
+  `souls:activity-ended {1: the thing, 2: <namespace>:<key>, 3: souls:leave}`, the reason and the one command each
+  sends next, its `leave` of the thing. It releases no one: each member leaves by its own leave, as ever. Only an
+  entry whose roles are its links may say it.
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, `in`: `this`,
@@ -666,7 +695,12 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
   stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
   A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
-  is (seated or standing: no walk and no rise, #5796); `"from": "here"` makes it only from where the body is, never
+  is (seated or standing: no walk and no rise, #5796). A first move `at` or `toward` a thing argument is walked to
+  that argument, not to the form's own thing: the walk is aimed at the argument's place and ends within the move's
+  reach of it, and the move then judges its reach from there (#6980). With no way to the argument the move is made
+  from where the body is and, out of reach, ends `out-of-reach`; a walk the planner refuses ends with the planner's
+  reason. It never walks anywhere else. A move on the body itself, or on
+  the thing whose seat the body is in, is never walked to. `"from": "here"` makes it only from where the body is, never
   walked to, and out of the move's reach it is refused `out-of-reach` (the question stand's `post_question`);
   the log holds a
   record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each
@@ -685,11 +719,20 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   timer's form still checks its own needs when it fires.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
-  parent), `link`, `unlink` (`from`: `actor`, or `all`, every end of the link on this thing: anyone takes down an
-  out-of-date poster; it writes only this thing's own links, Engine v2 T6's rule that an entry writes its own node),
+  parent), `link` (`from`: `actor`, or `{"next": <role>}`, #6485: the holder of that role who joined next after the
+  actor, wrapping to the first, a role of one giving the actor again; the role's link is from the same end as this
+  one. Joining order is the role's links' ids rising, which is joining order within one start of the world: a member
+  who joins after a restart keeps a fixed place in the round but may not come last), `unlink` (`from`: `actor`, which changes nothing when the actor holds none, or `all`, every end of the link on
+  this thing: anyone takes down an out-of-date poster; it writes only this thing's own links, Engine v2 T6's rule that
+  an entry writes its own node; an unlink of the actor's may add `"to": {"next": <role>}`, #6485: the link it held
+  passes on to that role's next holder after it, and when it was the role's last holder the link is only taken down,
+  the round over; it comes before the actor's own unlink of that role, or it finds no next holder, and the format
+  refuses it `pass-after-role-unlink`, #7028),
   `create` (a kind, `here`, in a slot or in the hand; `set`, a list of `{field, to}`, gives the made thing fields chosen at
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
-  gate checks them against the made kind), `remove` (the actor, this thing or a `thing` argument), `timer`, `transfer`,
+  gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
+  are done, not where the source thing lay: the world finds a clear place for every piece the form makes at once, or
+  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument), `timer`, `transfer`,
   `draw`. The body's `pick_up` and `push` reparent a thing argument into a free hand (a push holds the thing while it
   moves), and its `put` sets a held one down `here` by a placement word and an anchor described by a selector; another
   body has no `motion`, so it is never picked up or pushed. `packages/form-rules/README.md` ("What a form does")
@@ -771,6 +814,8 @@ not prove visible contact.
   rule for leaving. A `required` role leaving ends the activity. A `replaceable` one re-opens its place: its link
   and its slot are free for the next Soul. An `optional` one changes nothing. A one-off activity also ends when its
   last member leaves.
+- **Saying it is over** (#6929): a form that ends the activity says so by its `ends` (see a form, above), so a member is
+  told by the world when it is over and why, and never guesses it from silence.
 - **Ending** releases every member: each is unlinked from its role. A body seated in another thing's slot stays
   seated. A body still in the activity's own slots is moved out to the place the activity is in, so removing the
   activity removes no body. Then the activity is removed. The rules name the two events `released` and `ended`.
@@ -788,7 +833,15 @@ not prove visible contact.
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
   panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
   takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
-  at most one holder and never sticks.
+  at most one holder and never sticks. A turn that goes round is the same link passed on: the card table's
+  (`content/kinds/games/card_table.json`, #6485) `play_card` unlinks the actor's `turn` and links it `from:
+  {"next": "player"}`, so a round of any size plays in joining order; a player who left is not in it, and `leave`
+  passes the leaver's turn on (`unlink` with `to: {"next": "player"}`), if it holds it, before its role, so the table
+  never waits for one who has gone; the last player leaving with the turn ends the round. A member whose Soul's client
+  is away two minutes is taken out the same way by the world where its thing's own leave passes a link on (only its
+  unlinks, as `souls:member-gone` with field 5 saying whether the round ended and field 6, #7028, naming why when the
+  world could not pass the link on and only took it down: `id-counter-exhausted`, or `away-leave-unwritten` once its
+  write of the leave was refused six times; the body is not moved, `worldd` `Acts::away_leaves`).
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While
@@ -806,7 +859,11 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 (`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
-  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity.
+  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity;
+  `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
+  are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
+  or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
+  it is (a band's player at its instrument, #6484): its join is the link alone and its leave the unlink alone.
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
   `leave_<role>` (rise if seated; unlink; reparent into the place). `join` and `leave` (`{"events", "needs", "steps",
   "effects"}`) add needs, steps and effects after the written ones and name the link and place events (left out:
@@ -817,10 +874,20 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 file (a comment: in no section and no hash), and its rule and effect cases under `packages/form-rules/cases`: per role,
 joined, refused when its place is taken or the role is full, and left. `node tools/entry/activity.mjs --check` (run by
 the entry tests) fails when a written entry is not its short file's expansion. The party, shared meal, card game and
-hall lecture have short files beside their hand-written entries, which keep their bytes; for those the check compares
-apart from form names and key order. Not yet: the engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`)
-refuses a `from` key (`entry-section-not-read`), so it must skip it before the first written entry is published
-under `content/kinds`.
+hall lecture, and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
+hand-written entries, which keep their bytes; for those the check compares apart from form names and key order. The
+engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`) reads past `from`; `raise_a_toast` is the first entry
+published from a short file.
+
+Two sides and a score (#6490) are written with these blocks and nothing else: the pétanque piste
+(`content/activities/petanque_piste.json`) and the quiz (`content/activities/quiz.json`) each have two open roles of
+the same `most`, `side_a` and `side_b`, so a plain join fills them evenly (the open role with the fewest holders); an
+`int` field per side whose name ends in `_score`, raised by a form's `set` with `by: 1` while neither count has reached the target (two `state` needs `at_most`); a `winner` enum and a `phase`
+enum that `roles.now.stage` names; a form per side that anyone may send once a `state` need `at_least` the target is
+met, setting `winner` and `phase` `over`; and `new_game`, which sets them back. A form's `who` names one link, so
+"anyone on a side" is written as `anyone` for the end and the new game: the end is guarded by the count, and a new game
+by nobody, so a game a group walked away from can be started again. The result stays on the thing until the
+next game. The Soul client's `to_join` line says a thing's stage, its other enum fields and its `_score` counts.
 
 ### Unsupported top-level activity sections
 

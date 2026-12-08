@@ -76,9 +76,10 @@ export default function v2Transport({build = true} = {}) {
   return t;
 }
 
-/** An answer with its reason in the rules' terms: the world's who may refusal (`not-permitted`, sim::forms::may) is the
- *  rules' `not_permitted` (whoMay); its code stays the world's. */
-const named = a => a?.reason === 'not-permitted' ? {...a, reason: 'not_permitted'} : a;
+/** An answer with its reason in the rules' terms, by one rule for every reason: the world names a refusal in kebab case
+ *  (`link-full`, `not-permitted`: sim's named diagnostics), the rules and their cases in snake case (`link_full`,
+ *  `not_permitted`: form-rules' REASONS and whoMay), so the world's `-` is the rules' `_`. Its code stays the world's. */
+export const named = a => typeof a?.reason === 'string' ? {...a, reason: a.reason.replaceAll('-', '_')} : a;
 
 /** The case the world decides on: the gate's, or (with none) the thing alone and a body with free hands. */
 function sceneOf(id, form, args, {case: c, ids}) {
