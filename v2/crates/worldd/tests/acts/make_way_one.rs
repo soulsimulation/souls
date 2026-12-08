@@ -126,16 +126,6 @@ fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
         );
     }
     assert!(ended.is_empty(), "the walk is held, not ended: {ended:?}");
-    println!(
-        "#6188 stalled: the first walker at {:?}, running {}, its line's corner {:?}; the still body's claims {:?}",
-        place(&b, w1()),
-        b.runner.running(w1()),
-        b.town.next_corner_toward(w1()),
-        b.runner
-            .controller
-            .claims(still())
-            .map(|c| c.running().len())
-    );
     (b, ended, entries)
 }
 
@@ -234,8 +224,9 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
 
 /// A2 (#6188): a body stepped aside for a form's walk never lands on a place granted to a walker still on its way. The
 /// second body is sent from 10 m off to the very point the still body's step aside goes to with nobody granted it;
-/// while it is on its way, the make-way steps the still body aside elsewhere, both bodies' radii from that place. On
-/// main the form's make-way read the bodies where they stood, not the places granted, and put it there.
+/// while it is on its way, the make-way does not step the still body there: here every other way aside is shut, so it
+/// is not moved, and the walk waits or ends by name as for any blocked way. On main the form's make-way read the bodies
+/// where they stood, not the places granted, and put it on that place.
 #[test]
 fn a2_6188_a_step_aside_for_a_form_walk_never_lands_on_a_granted_place() {
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
