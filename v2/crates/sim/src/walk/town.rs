@@ -1702,17 +1702,13 @@ impl Town {
                 (Some(old), _) => old,
                 (None, Some(_)) => {
                     new_ones += 1;
-                    if new_ones > 1 {
-                        return None;
-                    }
+                    if new_ones > 1 { eprintln!("edit-prof read_again none: second new building {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
                     &none
                 }
-                (None, None) => return None,
+                (None, None) => { eprintln!("edit-prof read_again none: unknown building, no cut {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; },
             };
             // A building that shared a step with another's floor (#3227) before the edit: the whole.
-            if basis.joined.contains(&thing) {
-                return None;
-            }
+if basis.joined.contains(&thing) { eprintln!("edit-prof read_again none: joined before {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
             // A building removed with the squares it stood on cut again (S13): a building of nothing, whose floors
             // and links leave the map, when its links met the open ground on those squares only. So is a thing left
             // with no floor (#5216: a deck whose one floor was removed): a whole build lists it no longer.
@@ -1722,9 +1718,7 @@ impl Town {
                         .iter()
                         .any(|(sq, m)| m.link == *l && !cut.is_some_and(|c| c.contains(sq)))
                 };
-                if old.iter().any(elsewhere) {
-                    return None;
-                }
+if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone building meets elsewhere {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
                 let gone = Building {
                     thing,
                     links: Vec::new(),
@@ -1735,15 +1729,16 @@ impl Town {
                 out.push((gone, BTreeMap::new()));
                 continue;
             }
-            let b = read(thing)?;
+            let Some(b) = read(thing) else { eprintln!("edit-prof read_again none: unreadable {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; };
             // Or after it: the buildings within its reach are read again, and none may share a step with it.
-            let new = reach(&b)?;
+            let Some(new) = reach(&b) else { eprintln!("edit-prof read_again none: no reach {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; };
             let near = basis
                 .reach
                 .iter()
                 .filter(|(o, r)| **o != thing && overlap(new, **r))
                 .map(|(o, _)| read(*o))
-                .collect::<Option<Vec<_>>>()?;
+                .collect::<Option<Vec<_>>>();
+            let Some(near) = near else { eprintln!("edit-prof read_again none: near unreadable {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; };
             if !near.is_empty() {
                 let bs: Vec<&Building> = std::iter::once(&b).chain(&near).collect();
                 let joins = floor_joins(&bs);
@@ -1753,18 +1748,14 @@ impl Town {
                             .iter()
                             .flatten()
                             .any(|e| b.floors.contains_key(&e.floor))
-                }) {
-                    return None;
-                }
+                }) { eprintln!("edit-prof read_again none: joins after {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
             }
             let now: BTreeSet<Id> = b.links.iter().map(|l| l.id).collect();
             if old.symmetric_difference(&now).any(|l| {
                 open.meets
                     .iter()
                     .any(|(sq, m)| m.link == *l && !cut.is_some_and(|c| c.contains(sq)))
-            }) {
-                return None;
-            }
+            }) { eprintln!("edit-prof read_again none: links changed elsewhere {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
             let surfaces = b
                 .floors
                 .iter()

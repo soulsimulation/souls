@@ -108,6 +108,7 @@ test('every showcase plan applies in full to current Eden, in folder order, ever
   const refused = [];
   for (const folder of plans) {
     const lines = god('apply-batch', join(PATCHES, folder, 'batch.json'));
+    if (process.env.EDIT_PROF) for (let i = 0; i < 400; i++) { const h = JSON.parse(readFileSync(join(dir, 'world', 'health.json'), 'utf8')).edit_check; if (!h.waiting) break; spawnSync('sleep', ['0.5']); }
     const summary = lines.at(-1) ?? {};
     console.log(`${folder}: ${JSON.stringify(summary.counts ?? summary)}`);
     for (const l of lines.slice(0, -1)) if (!['applied', 'already'].includes(l.status)) refused.push(`${folder} op ${l.i} ${l.op} ${l.node ?? ''}: ${l.status} ${l.code ?? ''} ${l.detail ?? ''}`);
