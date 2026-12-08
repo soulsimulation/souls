@@ -1718,10 +1718,11 @@ impl Forms {
         // person gets up to go: its legs are the slot's, so the walk was refused `resource-held`. Not from a thing that
         // moves (a ride, a boat): its seats are left by its own forms. Asked while a sit or rise is still under way, it
         // waits behind that run and is decided when it starts (#4187): after a sit it rises first, after a rise it
-        // walks from where it stands. A form with a rise, a sit or a settle of its own keeps its steps (a sit at a seat
-        // walks there by itself), and a walk the runner would skip (an approach to a hand step's thing already within
-        // reach, a cup by the chair, #4086) needs no rise, so that take is made from the seat. Nor does a move the body
-        // reaches from its seat: its approach was dropped above (#5796).
+        // walks from where it stands. A form with a rise of its own keeps its steps. A sit, lie or settle of its own
+        // does not free the legs before its walk: a sit on the café's sofa asked from a stool rises, walks and sits
+        // (#6822). A walk the runner would skip (an approach to a hand step's thing already within reach, a cup by the
+        // chair, #4086) needs no rise, so that take is made from the seat. Nor does a move the body reaches from its
+        // seat: its approach was dropped above (#5796).
         let held_in = w.places.as_ref().and_then(|p| {
             p.slots
                 .held_by(body)
@@ -1730,9 +1731,7 @@ impl Forms {
         let rises_elsewhere = node != body
             && !in_its_slot
             && held_in.is_some()
-            && !steps
-                .iter()
-                .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
+            && !steps.iter().any(|s| matches!(s, Step::Rise))
             && steps.iter().enumerate().any(|(k, s)| match s {
                 Step::WalkTo { approach, .. } => {
                     !(*approach

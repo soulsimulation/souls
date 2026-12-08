@@ -97,13 +97,18 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 /// The step, µm, of the search out from a seat's stand point along its exit ([`rise_point`]).
 pub const RISE_STEP: i64 = 10_000;
 
+/// How many ways round its stand point a rise looks when its exit holds no point ([`rise_point`]): every 11.25
+/// degrees, 255 mm of arc at a giant's 1.3 m bound.
+pub const RISE_WAYS: i64 = 32;
+
 /// Where a body of `build` rising from the seat `at` stands on `floor` (#1960): the seat's stand point when the body
 /// stands there, else the first point out from it along the seat's exit (from the slot to the stand point), every
 /// [`RISE_STEP`], whose support and clearance hold, no farther from the stand point than the body's own clearance
-/// radius for its class ([`rise_bound`]: a rise is a step off the seat, never a move). A chair whose stand point lies
+/// radius for its class ([`rise_bound`]: a rise is a step off the seat, never a move); with none on the exit, the
+/// nearest such point round the stand point within the same bound ([`rise_point_by`]). A chair whose stand point lies
 /// in its own collider's clearance (Eden's `e_3403bec8`, 19 mm in) is risen from just past it. A point `taken` calls
-/// taken (a body stands there, P4e R2) is passed over for the next one out, within the same bound. Bounded (at most
-/// radius / step + 1 points), the same for the same inputs. `None`: nowhere within that bound.
+/// taken (a body stands there, P4e R2) is passed over for the next one out, within the same bound. `None`: nowhere
+/// within that bound.
 pub fn rise_point(
     floor: &Surface,
     at: &PlaceAt,
@@ -111,6 +116,22 @@ pub fn rise_point(
     build: Build,
     taken: &dyn Fn(Vec3) -> bool,
 ) -> R<Option<Vec3>> {
+    Ok(rise_point_by(floor, at, body, build, taken)?.map(|(p, _)| p))
+}
+
+/// [`rise_point`], and whether the point lies on the seat's exit. Off the exit (#6607): the stand point is placed for
+/// a standard body, and a larger class's ground lies its own clearance from each thing, which need not be along the
+/// exit (a bench's stand point moved clear past a table's corner exits toward the table). So, with no point on the
+/// exit, ring by ring out from the stand point every [`RISE_STEP`] to the same bound, [`RISE_WAYS`] ways round, each
+/// ring from the exit's way round both sides alternately. Bounded (at most bound / step + 1 points on the exit, then
+/// bound / step × (RISE_WAYS − 1) round it: 4,030 for a giant), the same for the same inputs.
+pub fn rise_point_by(
+    floor: &Surface,
+    at: &PlaceAt,
+    body: Id,
+    build: Build,
+    taken: &dyn Fn(Vec3) -> bool,
+) -> R<Option<(Vec3, bool)>> {
     let frame = Frame {
         node: at.floor,
         slot: None,
@@ -118,6 +139,10 @@ pub fn rise_point(
     let stand = at.stand()?;
     let (dx, dz) = (stand.x - at.point.x, stand.z - at.point.z);
     let len = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
+    let turned = |e: replica::pose::PoseRefusal| Refusal {
+        name: e.name(),
+        detail: "a slot's facing".into(),
+    };
     // The exit: away from the slot through the stand point; a stand point on the slot exits the way the seat faces.
     let dir = if len > 0 {
         [dx * 1_000_000 / len, dz * 1_000_000 / len]
@@ -125,28 +150,39 @@ pub fn rise_point(
         let f = at
             .facing
             .rotate(Vec3::new(0, 0, 1_000_000))
-            .map_err(|e| Refusal {
-                name: e.name(),
-                detail: "a slot's facing".into(),
-            })?;
+            .map_err(turned)?;
         [f.x, f.z]
     };
     let bound = rise_bound(build);
-    let mut k = 0;
-    loop {
-        if k * RISE_STEP > bound {
-            return Ok(None);
-        }
-        let p = Vec3::new(
-            stand.x + dir[0] * k * RISE_STEP / 1_000_000,
+    let holds = |p: Vec3| !taken(p) && floor.place_built(body, frame, p, at.facing, build).is_ok();
+    let out = |d: [i64; 2], k: i64| {
+        Vec3::new(
+            stand.x + d[0] * k * RISE_STEP / 1_000_000,
             0,
-            stand.z + dir[1] * k * RISE_STEP / 1_000_000,
-        );
-        if !taken(p) && floor.place_built(body, frame, p, at.facing, build).is_ok() {
-            return Ok(Some(p));
+            stand.z + d[1] * k * RISE_STEP / 1_000_000,
+        )
+    };
+    for k in 0..=bound / RISE_STEP {
+        if holds(out(dir, k)) {
+            return Ok(Some((out(dir, k), true)));
         }
-        k += 1;
     }
+    let ways = (1..RISE_WAYS)
+        .map(|i| {
+            let turn = if i % 2 == 1 { i / 2 + 1 } else { -(i / 2) };
+            let q = Quat::from_yaw_mdeg(turn * 360_000 / RISE_WAYS).map_err(turned)?;
+            let d = q.rotate(Vec3::new(dir[0], 0, dir[1])).map_err(turned)?;
+            Ok([d.x, d.z])
+        })
+        .collect::<R<Vec<[i64; 2]>>>()?;
+    for k in 1..=bound / RISE_STEP {
+        for &d in &ways {
+            if holds(out(d, k)) {
+                return Ok(Some((out(d, k), false)));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
@@ -1053,6 +1089,73 @@ impl Slots {
         self.places.get(&(thing, slot))
     }
 
+    /// Whether a body of `build` held in place `spot` of seat `at`, sitting or standing (`stance`), has somewhere to
+    /// rise to on `floor` (#1960), as [`Slots::stand`] will look: a rise point on the seat's exit; or one off it (#6607)
+    /// with a way out to it from the body's own place in the seat, else a climb out from there ([`climb_point`]). So no
+    /// body is seated where its rise would be refused. The rise point is the one [`Slots::stand`] takes: from the
+    /// place's own stand point for a body standing in a seat of several places (#5883), else the seat's.
+    #[allow(clippy::too_many_arguments)]
+    fn can_rise(
+        &self,
+        floors: &dyn Floors,
+        floor: &Surface,
+        at: &PlaceAt,
+        spot: u32,
+        stance: Stance,
+        body: Id,
+        build: Build,
+    ) -> R<bool> {
+        let place = at.facing.rotate(at.spot(spot)).map_err(|e| Refusal {
+            name: e.name(),
+            detail: "a slot's place".into(),
+        })?;
+        let mut from = at.clone();
+        if stance == Stance::Stand && at.most() > 1 {
+            from.point.x += place.x;
+            from.point.z += place.z;
+        }
+        let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &|_| false)? else {
+            return Ok(false);
+        };
+        if on_exit {
+            return Ok(true);
+        }
+        // Where the step or the climb starts: the body's own place in the seat (E16), as [`Slots::stand`] takes it.
+        let mut here = at.clone();
+        if !at.more.is_empty() {
+            here.point.x += place.x;
+            here.point.z += place.z;
+        }
+        let own = self
+            .footprints
+            .get(&at.thing)
+            .map_or(&[][..], Vec::as_slice);
+        let clear = Climb {
+            floor,
+            floors,
+            own,
+            taken: &|_| false,
+            body,
+            node: at.floor,
+            facing: at.facing,
+            from: Vec3::new(here.point.x, 0, here.point.z),
+            base: here.point.y - at.place.height,
+            build,
+        };
+        Ok(clear.way_out(p)
+            || climb_point(
+                floor,
+                floors,
+                &here,
+                self.places_of(at.thing),
+                own,
+                &|_| false,
+                body,
+                build,
+            )?
+            .is_some())
+    }
+
     /// Every seat of `thing`, by slot.
     pub fn places_of(&self, thing: Id) -> impl Iterator<Item = &PlaceAt> {
         self.places
@@ -1209,6 +1312,11 @@ impl Slots {
     /// The thing whose seat `body` holds, if any.
     pub fn held_by(&self, body: Id) -> Option<Id> {
         self.by_body.get(&body).map(|k| k.0)
+    }
+
+    /// Every body holding a place here (taken or being taken).
+    pub fn holding_bodies(&self) -> impl Iterator<Item = Id> + '_ {
+        self.by_body.keys().copied()
     }
 
     /// Whether `thing` moves (on a course, #3603) or has seats that move with their cabin (N14): a ride or a boat.
@@ -1372,7 +1480,7 @@ impl Slots {
             detail: show(r.body),
         })?;
         if let Some(floor) = floors.for_build(build).and_then(|f| f.get(&at.floor))
-            && rise_point(floor, at, r.body, build, &|_| false)?.is_none()
+            && !self.can_rise(floors, floor, at, spot, r.stance, r.body, build)?
         {
             return refuse(
                 "place-no-stand-point",
@@ -2017,7 +2125,7 @@ impl Slots {
                     dx * dx + dz * dz < room * room
                 })
         };
-        if let Some(p) = rise_point(floor, &from, body, build, &taken)? {
+        if let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
             // never through another cut (a table in front of the chair); else it stands at the stand point at once.
@@ -2054,8 +2162,9 @@ impl Slots {
                 return Ok(h);
             }
             // A body that stood, with no way out along its step, is never put at the stand point at once: it climbs
-            // out below, or stays.
-            if !stood {
+            // out below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to
+            // it: it is never set down beside its seat past a cut; it climbs out below instead.
+            if !stood && (on_exit || way) {
                 if !step_off || (dx * dx + dz * dz).isqrt() < i128::from(STEP_OFF_MIN) || !way {
                     let h = c.stand(body, driver, placed, now)?;
                     self.face_seat(c, at, body, driver)?;

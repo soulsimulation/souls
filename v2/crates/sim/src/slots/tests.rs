@@ -2727,3 +2727,117 @@ fn i5883_an_outer_dancer_rises_within_its_own_clearance() {
     );
     assert_eq!(w.slots.spot_of(outer), None, "the outer place is free");
 }
+
+/// A floor of the pieces `rects`, each from (x0, z0) to (x1, z1), mm.
+fn floor_rects(rects: &[[i32; 4]]) -> Surface {
+    Surface::new(
+        fixture(1),
+        rects
+            .iter()
+            .map(|&[x0, z0, x1, z1]| {
+                let corners = vec![[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
+                Piece {
+                    outline: vec![corners.clone()],
+                    vertices: corners,
+                    triangles: vec![[0, 2, 1], [0, 3, 2]],
+                    ground: crate::gaits::Ground::Dry,
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The floor only east of x 200 mm: nothing along the chair's exit (the stand point, 300 mm in front, and out along
+/// +z), a point beside the stand point 200 mm east (#6607).
+const EAST: [i32; 4] = [200, -5_000, 5_000, 5_000];
+
+/// #6607: a seated body whose rise point lies off the seat's exit, beside its stand point, with no way out to it (a
+/// strip of no floor, neither water nor the chair's own boxes, between the slot and that point) is never set down
+/// there at once: it climbs out, over the water west of the strip, to the bank behind the chair. Before the guard it
+/// was stood 200 mm east of its stand point at once, across the strip.
+#[test]
+fn a_rise_point_off_the_exit_with_no_way_out_climbs_out_instead() {
+    let water = [-5_000_000, -5_000_000, 100_000, 5_000_000];
+    let (mut w, b, contact, handed) = seated_then_rise(
+        floor_rects(&[EAST, [-5_000, -5_000, 100, -1_000]]),
+        &[water],
+    );
+    let at = w.slots.place(w.chair).unwrap().clone();
+    let floor = &w.floors[&fixture(1)];
+    let (p, on_exit) = super::rise_point_by(
+        floor,
+        &at,
+        b,
+        replica::kinds::sizes::Build::STANDARD,
+        &|_| false,
+    )
+    .unwrap()
+    .expect("a rise point beside the stand point");
+    assert!(!on_exit && p.x >= 200_000, "off the exit, east: {p:?}");
+    handed
+        .expect("a hand-off at contact")
+        .expect("the stand is not refused");
+    let climbs = w.slots.climbs();
+    let [cl] = climbs.as_slice() else {
+        panic!("one climb out, never a stand at the point beside: {climbs:?}")
+    };
+    assert_eq!((cl.body, cl.at), (b, contact));
+    assert_eq!(
+        (cl.to.x, cl.to.z),
+        (0, -1_000_000),
+        "the bank, over the water"
+    );
+    let path = step_until_landed(&mut w, b, contact);
+    assert!(path.len() > 10, "a climb over time, not a jump: {path:?}");
+    let pose = w.c.body(b).unwrap().pose;
+    assert_eq!((pose.position.x, pose.position.z), (0, -1_000_000));
+}
+
+/// #6607: a sit whose only rise point lies off the exit is admitted only when the rise can reach it or climb out: with
+/// no way out from the slot to it and no climb out (no water, none of the chair's own boxes to pass over), it is
+/// refused up front (`place-no-stand-point`) and nothing changes; with the chair's own boxes registered, the line
+/// from the slot passes over them to the floor, and the same sit is admitted.
+#[test]
+fn a_sit_whose_rise_point_is_off_the_exit_needs_a_way_out_or_a_climb() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    w.floors.insert(fixture(1), floor_rects(&[EAST]));
+    let b = w.bodies[0];
+    let before = w.c.body(b).unwrap().pose;
+    let e = w.sit(&[0], &sit).remove(0).1.expect_err("refused");
+    assert_eq!(e.name, "place-no-stand-point", "{e}");
+    assert!(w.moves.is_empty() && w.slots.is_empty() && w.due.is_empty());
+    assert_eq!(w.c.body(b).unwrap().pose, before);
+    w.slots.footprint(
+        w.chair,
+        vec![[
+            [-250_000, -250_000],
+            [250_000, -250_000],
+            [250_000, 228_000],
+            [-250_000, 228_000],
+        ]],
+    );
+    w.sit(&[0], &sit).remove(0).1.expect("admitted: a way out");
+}
+
+/// #6607 review: the way out a sit is checked for starts from the body's own place in the seat (a bench's second place,
+/// 1 m east of the slot's point, on the floor), as the rise steps from it; from the slot's own point (off the floor,
+/// no water, no boxes registered) there is none, so the check from there would refuse it.
+#[test]
+fn a_sit_in_a_second_place_is_checked_from_that_place() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let mut at = w.slots.place(w.chair).unwrap().clone();
+    at.more = vec![Vec3::new(1_000_000, 0, 0)];
+    w.slots = super::Slots::new();
+    w.slots.add(at).unwrap();
+    // The first body takes place 0 on the whole floor; then the floor is cut back east of x 200 mm.
+    w.sit(&[0], &sit).remove(0).1.expect("place 0");
+    w.run(i64::MAX);
+    w.floors.insert(fixture(1), floor_rects(&[EAST]));
+    w.sit(&[1], &sit)
+        .remove(0)
+        .1
+        .expect("place 1: a way out from it, along the floor");
+    assert_eq!(w.slots.spot_of(w.bodies[1]), Some((w.chair, 1, 1)));
+}
