@@ -561,8 +561,6 @@ impl Skill for Route {
         // Held while the world walks it out: it stands, unmarked.
         if host.field(body, F_HELD).is_some() {
             self.mark(host, body, None);
-            // Its move while held is the world's, not a step of its own the mover slid.
-            (self.last, self.slide) = (None, None);
             return Progress::Going;
         }
         // The shoulder turn (N10's rung): the still bodies the world named as it began, to squeeze past (E16).
@@ -589,7 +587,7 @@ impl Skill for Route {
                 }
                 (Crossing::Carried, false) => {
                     self.crossing = None;
-                    (self.last, self.slide) = (None, None);
+                    self.last = None;
                     self.leg += 1;
                     self.landed = Some(p);
                     return Progress::Going;
