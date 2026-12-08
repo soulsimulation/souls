@@ -96,7 +96,7 @@ struct Run {
     /// body on its level while it stepped, beyond how far inside it stood as it began, µm (0: never further).
     stepped: usize,
     intrudes: i64,
-    trace: Vec<(i64, Vec<(Id, Vec3)>)>,
+    trace: Vec<(i64, Vec<(Id, Vec3)>, BTreeMap<Id, i64>)>,
 }
 
 impl Run {
@@ -222,7 +222,8 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         let now = r.c.now;
         if std::env::var("PROBE6185").is_ok() && r.ticks % 20 == 0 {
             let snap = r.c.controller.bodies().map(|b| (b.id, b.pose.position)).collect();
-            r.trace.push((now, snap));
+            let marks = r.c.fields.iter().filter_map(|(w, f)| waiting(Some(f)).map(|m| (*w, m.1))).collect();
+            r.trace.push((now, snap, marks));
         }
         // Each still body the ladder steps aside (#6178), each tick while it steps: how far it stands inside the walk's
         // room of another body on its level beyond how far inside it stood as it began.
@@ -1238,8 +1239,8 @@ fn zz_probe_a5_stuck() {
     let ids: Vec<Id> = r.trace[0].1.iter().map(|x| x.0).filter(|i| i.counter() != 999).collect();
     for w in ids {
         let end = r.c.ended.get(&w).map_or(i64::MAX, |e| e.0);
-        let pos: Vec<(i64, Vec3)> = r.trace.iter().filter(|(t, _)| *t <= end)
-            .map(|(t, v)| (*t, v.iter().find(|x| x.0 == w).unwrap().1)).collect();
+        let pos: Vec<(i64, Vec3)> = r.trace.iter().filter(|(t, _, _)| *t <= end)
+            .map(|(t, v, _)| (*t, v.iter().find(|x| x.0 == w).unwrap().1)).collect();
         let mut i = 0;
         let mut best = (0i64, 0usize, 0usize);
         for j in 0..pos.len() {
@@ -1262,7 +1263,15 @@ fn zz_probe_a5_stuck() {
     let st = r.state();
     let n = st.timeline.iter().filter(|e| matches!(e, Turn::TakenBack { .. })).count();
     println!("PROBE taken back {n}");
-    for e in st.timeline.iter().filter(|e| matches!(e, Turn::TakenBack { .. })) {
-        println!("PROBE turn {e:?}");
+    for e in st.timeline.iter() {
+        let Turn::TakenBack { at, who, .. } = *e else { continue };
+        for back in [15_000_000, 1_000_000] {
+            let Some((_, snap, marks)) = r.trace.iter().rev().find(|x| x.0 <= at - back) else { continue };
+            let p = snap.iter().find(|x| x.0 == who).unwrap().1;
+            let near: Vec<_> = snap.iter().filter(|(o, q)| *o != who && (q.y - p.y).abs() < LEVEL && dist(*q, p) < 900_000)
+                .map(|(o, q)| (o.counter(), dist(*q, p) / 1000, ((q.x - p.x) / 1000, (q.z - p.z) / 1000), marks.get(o).map(|g| g / 1000), r.c.ended.get(o).map(|e| e.0 <= at))).collect();
+            println!("PROBE takenback {} at {} s, {} s before: at {:?} mark {:?} near(id,mm,dxz,mark mm,ended) {:?}",
+                who.counter(), at / 1_000_000, back / 1_000_000, mm(p), marks.get(&who).map(|g| g / 1000), near);
+        }
     }
 }
