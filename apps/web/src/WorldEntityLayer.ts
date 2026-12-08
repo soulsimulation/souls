@@ -1956,7 +1956,7 @@ function coarseHeights(g: Ground, x0: number, z0: number, nx: number, nz: number
 const FILL_SLICE_MS = 25;
 /** #7047: the fill's slices for the things in the arrival's view: longer, so they are drawn about as soon as when a big
  *  thing was built in one task, without that task's freeze. */
-const VIEW_FILL_SLICE_MS = 100;
+const VIEW_FILL_SLICE_MS = 300;
 /** Entities sorted by distance (xz) from the nearer of two points; things without a pose (world-wide: terrain kits, ...) first.
  *  `at` gives a point, or (P7) a shape's points: a path (polyline) or an area (polygon, distance 0 inside), measured to its
  *  nearest point, so a long footpath or a woodland that crosses the arrival is near even when its pose is far away.
