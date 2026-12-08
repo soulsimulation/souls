@@ -1,4 +1,4 @@
 ---
-type: internal
+type: fix
 ---
-The page counts stream parts that arrive late and motion samples that arrive after their half second was already drawn (`lateParts`, `lateSamples` on its stream view), so a stutter can be measured before anyone builds a fix.
+A walking Soul no longer stops and jumps ahead when part of the world's stream comes in after its half second was already drawn; the page also counts late stream parts and samples for checks.
