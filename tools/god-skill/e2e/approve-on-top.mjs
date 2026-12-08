@@ -57,7 +57,7 @@ async function call(url, { sub, body, method } = {}) {
   const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; } return { status: r.status, data };
 }
 
-// ---------- Clerk in the browser: the stand-in of tools/god-skill/e2e/fix-x-walkthrough.mjs, already signed in, and
+// ---------- Clerk in the browser: the shared stand-in (clerk-stand-in.mjs), already signed in, and
 // "loading" for a moment as the real clerk-js is (the page first renders as nobody, then the session arrives)
 const STUB = clerkStandIn({ loadMs: 1200, name: 'Gene' });
 

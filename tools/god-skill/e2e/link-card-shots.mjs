@@ -5,6 +5,7 @@
 // (page.route); Pairing is the real flow (the CLI asks, the window shows it: forced up with no card open, inside an open card).
 //   node tools/god-skill/e2e/link-card-shots.mjs --web <vite build --base /worlds/> [--port 6790] [--range 6791-6795] [--out <dir>]
 import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -70,7 +71,10 @@ async function openWorld(ctx, base, errors) {
 }
 
 async function windowCode(page) {
-  await page.locator('button.bring-agent-open').first().click();
+  // on a phone the top bar folds into the menu, whose New Soul row presses the hidden button
+  const open = page.locator('button.bring-agent-open').first();
+  if (await open.isVisible()) await open.click();
+  else { await page.locator('button.hud-menu').click(); await page.locator('#hud-menu-panel').getByText('New Soul', { exact: true }).click(); }
   const link = page.locator('.bring-agent-prompt a');
   await page.waitForFunction(() => /\?for=[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(document.querySelector('.bring-agent-prompt a')?.getAttribute('href') ?? ''), null, { timeout: 90_000 });
   const href = await link.getAttribute('href');
@@ -168,10 +172,13 @@ try {
       note(`${view} ${name}: card state`, !!state, { state });
       await shot(page, `${view}-${name}`); report2.shots.push(`${view}-${name}`);
     }
-    // Pairing inside an open card: a second session asks to take over while the card is open
+    // Pairing inside an open card: a second session asks to take over while the card is open. The first folder still
+    // holds the Soul, so the ask carries move (#1875: without it the world refuses soul.held-elsewhere before any request
+    // exists); this repository's eden-agent.mjs has no --move, so the request is the one the Soul client sends with it.
     cur.f = OWNER.connected; await openCard(page, sid);
-    const other = await newAgent(base, 'second');
-    const asked = agent(other, ['pair-soul', sid, '--for', code]).then(json, (e) => ({ error: e.message }));
+    const asked = fetch(`${base}/v1/agent/approval/start`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentLabel: 'second session', soulId: sid, for: code, move: true, idempotencyKey: randomBytes(16).toString('hex'), pollSecret: randomBytes(32).toString('base64url') }) })
+      .then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }), (e) => ({ error: e.message }));
     const inCard = await page.waitForFunction(() => !!document.querySelector('.human-panel [data-approval][data-approval-status="pending"]'), null, { timeout: 30_000, polling: 250 }).then(() => true, () => false);
     const dialogs = await page.evaluate(() => document.querySelectorAll('dialog[open] [data-approval]').length);
     note(`${view} pairing in the open card, no second dialog`, inCard && dialogs === 0, { inCard, dialogs, asked: JSON.stringify(await Promise.race([asked, sleep(10).then(() => 'pending')])).slice(0, 120) });
