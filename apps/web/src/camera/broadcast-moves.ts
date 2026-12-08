@@ -160,8 +160,9 @@ export class Moves {
       const x = (t - z.at) / z.for;
       if (x >= 1) this.zoom = null; else { k = z.from + (k - z.from) * ease(x); move = z.move; }
     }
-    // a lens that would crop a Soul of the shot opens until it does not
-    for (let i = 0; i < 20 && k < SCALES.max && !this.seen(m, a, look, k); i++) k += 0.025;
+    // a lens that would crop a Soul of the shot opens until it does not (gently, but on a cut at once)
+    const most = pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02));
+    for (let i = 0; i < 20 && k < most && !this.seen(m, a, look, k); i++) k = Math.min(most, k + 0.025);
     this.lens = k;
     return { eye, look, fov: pose.fov * k, move };
   }
