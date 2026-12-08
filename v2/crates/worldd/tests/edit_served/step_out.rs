@@ -184,7 +184,7 @@ pub(super) fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
             "not at rest, or the sources differ, after 30 s: live {seen:?}, last rows {rows:?}"
         );
         last = if good { still } else { None };
-        std::thread::sleep(Duration::from_millis(600));
+        pass(w, Duration::from_millis(600));
     }
 }
 
@@ -2098,7 +2098,7 @@ fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
     while !(asleep(&c.w, third) && lies(&c.w, third)) {
         let waited = t0.elapsed();
         assert!(waited < Duration::from_secs(90), "SETUP: it never slept");
-        std::thread::sleep(Duration::from_millis(500));
+        pass(&c.w, Duration::from_millis(500));
     }
     let node = rest(&c.w, &[third])[0];
     let rows = rows_of(&c.w, third);
