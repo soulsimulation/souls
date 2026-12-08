@@ -242,7 +242,9 @@ export class Sequences {
       const wide = this.lastShown(due, t) === -Infinity;
       this.sceneMembers.set(due.id, due.members);
       // (it stands for the sequence's medium: a choice whose own group it is goes on to its close)
-      this.cur = { ...this.held(t, choice, SEQUENCES.sequence[0], 1, 0, 'scene', due.id, due.id, due.cast, 'scene'), wide, why: 'whole', until: t + this.length(SEQUENCES.scene, due.id, 0), group: true };
+      // (#7010: and it is that medium, across the group, once the group has had its wide: a wide each time was a fifth
+      // of the wides while Souls act, most of them still)
+      this.cur = { ...this.held(t, choice, SEQUENCES.sequence[wide ? 0 : 1], 1, 0, 'scene', due.id, due.id, due.cast, 'scene'), wide, why: 'whole', until: t + this.length(SEQUENCES.scene, due.id, 0), group: true };
       return this.shown(this.cur, t);
     }
     let want = this.want(t, choice, group, drawn);
@@ -272,6 +274,8 @@ export class Sequences {
   private stay(t: number, choice: ProgrammeChoice, drawn: (id: string) => boolean): Held | null {
     const cur = this.cur;
     if (choice.tier !== 1 || !cur || cur.key !== choice.key || !drawn(cur.lead)) return null;
+    // (#7010: a stay runs its length: asked again each frame, it went from close to angle and back, frame by frame)
+    if (cur.why === 'stay' && t < cur.until) return this.shown(cur, t);
     const [, medium, close, , angle] = SEQUENCES.sequence;
     const step = cur.kind === 'scene' ? medium : cur.scale === 'C' ? angle : close;
     this.cur = { ...this.held(t, choice, step, cur.step, cur.n + 1, cur.kind, cur.lead, cur.scene, cur.order, cur.seq), why: 'stay', ...(cur.kind === 'scene' || step.fresh ? { fresh: true as const } : {}) };
@@ -339,6 +343,9 @@ export class Sequences {
       if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return this.event(t, cur, choice); }
       return this.held(t, choice, SEQUENCES.event[0], 0, 0, 'soul', choice.focus, null, [], 'event');
     }
+    // (#7010: the scene on screen chosen under another key, the same Souls as another story of theirs, goes on with its
+    // sequence, as one Soul's does: opened again, each change of key began its close anew, 30 s on one face)
+    if (cur && cur.key !== choice.key && cur.scene === group.id && cur.seq === 'scene' && cur.why !== 'whole' && cur.why !== 'closing') cur.key = choice.key;
     if (!cur || cur.key !== choice.key || cur.scene !== group.id || cur.seq !== 'scene') {
       // a new scene: its members in order, the choice's focus first (else the most active), then the rest of the cast
       // from a seeded place, so the order differs from session to session
@@ -352,7 +359,11 @@ export class Sequences {
       const opening: Held = { ...this.held(t, choice, step, 0, 0, 'scene', group.id, group.id, order, 'scene'), wide, why: wide ? 'establish' : 'establish-again' };
       // #6977: a scene shown within `rewide` is not established again (its wide and medium would be the ones shown):
       // the story goes on with its close on whoever speaks or acts now, where one may be filmed
-      return wide ? opening : this.after(t, { ...opening, step: 1 }, choice, group, drawn) ?? opening;
+      if (wide) return opening;
+      // (#7010: and where no face may be filmed, every member just on screen, it opens again on its medium across the
+      // group: it has had its wide, and each return from one Soul's shot was one more wide while Souls act)
+      return this.after(t, { ...opening, step: 1 }, choice, group, drawn)
+        ?? (step.move === 'round' ? opening : { ...this.held(t, choice, SEQUENCES.sequence[1], 1, 0, 'scene', group.id, group.id, order, 'scene'), why: 'establish-again' });
     }
     // #6509: the story is over: a pull-out wide, then the choice is spent
     if (this.talk.ended) {
@@ -408,8 +419,11 @@ export class Sequences {
         if (cur.kind !== 'scene' && this.back(souls(group.members), t)) continue;
         return this.held(t, choice, step, i, cur.n + 1, 'scene', group.id, group.id, cur.order, 'scene');
       }
-      const lead = step.on === 'speaker' ? this.speaker(cur, group, drawn, t) : step.on === 'listener' ? this.listener(cur, group, drawn, t) ?? this.onlooker(group, drawn, t)
-        : step.on === 'onlooker' ? this.onlooker(group, drawn, t) : cur.kind === 'scene' ? null : cur.lead;
+      // (#7010: an onlooker is cut to only when a member can be filmed after it: with every member just on screen (#6883)
+      // the story could not be returned to, and its sequence went on round the onlooker; and the angle is of a Soul of
+      // the story, never of the onlooker)
+      const lead = step.on === 'speaker' ? this.speaker(cur, group, drawn, t) : step.on === 'listener' ? this.listener(cur, group, drawn, t) ?? (this.free(cur, group, drawn, t) ? this.onlooker(group, drawn, t) : null)
+        : step.on === 'onlooker' ? this.onlooker(group, drawn, t) : cur.kind === 'scene' || !group.members.includes(cur.lead) ? null : cur.lead;
       // (a sequence moves between scales: never the Soul on screen again at its scale)
       if (!lead || !drawn(lead) || (lead !== cur.lead && this.back(lead, t)) || (lead === cur.lead && step.scale === cur.scale)) continue;
       return this.held(t, choice, step, i, cur.n + 1, 'member', lead, group.id, cur.order, 'scene');
@@ -434,6 +448,11 @@ export class Sequences {
   private listener(cur: Held, group: ProgrammeGroup, drawn: (id: string) => boolean, t: number): string | null {
     const ids = group.members.filter((id) => drawn(id) && id !== cur.lead && !this.talk.speaking?.has(id) && !this.back(id, t));
     return this.turn(cur, ids.length ? ids : group.members.filter((id) => drawn(id) && id !== cur.lead && !this.back(id, t)), cur.lead);
+  }
+
+  /** #7010: whether a member other than the Soul on screen may be filmed now (drawn, not on screen within `again`). */
+  private free(cur: Held, group: ProgrammeGroup, drawn: (id: string) => boolean, t: number): boolean {
+    return group.members.some((id) => id !== cur.lead && drawn(id) && !this.back(id, t));
   }
 
   /** #6509: an onlooker: a Soul within `near` m of the scene and not of it, not just left (the stage lists them). */

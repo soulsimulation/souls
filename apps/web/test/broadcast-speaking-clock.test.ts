@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
-import { speakingNow } from '../src/dialogue-speaking.ts';
+import { popupMs, speakingNow, speaksNow } from '../src/dialogue-speaking.ts';
 
 test('DIRECTOR2: a Soul speaking now is a conversation for the broadcast, whatever the clocks', () => {
   const g = globalThis as unknown as { __soulsBroadcastCuts?: { key: string }[] };
@@ -18,4 +18,11 @@ test('DIRECTOR2: a Soul speaking now is a conversation for the broadcast, whatev
   try { b.sample(frame as never, records as never, {} as never, 10, 0.1, 16 / 9, Date.now() / 1000, 0.016); } catch { /* framing needs a real scene; the choice is made first */ }
   speakingNow.clear();
   assert.match(g.__soulsBroadcastCuts.at(-1)?.key ?? '', /^conversation:c1$/);
+});
+
+test('#7010: a Soul speaks now while its line is up, not for good after its last line', () => {
+  const line = { colour: '#fff', since: 1000, thread: 'c1', text: 'Quiet until someone plays.' };
+  assert.ok(speaksNow(line, 1000) && speaksNow(line, 1000 + popupMs(line.text) - 1));
+  assert.ok(!speaksNow(line, 1000 + popupMs(line.text)), 'the line is over when its pop-up is');
+  assert.ok(!speaksNow({ ...line, text: undefined }, 1000 + 20_000));
 });
