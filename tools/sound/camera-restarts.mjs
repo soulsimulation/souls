@@ -94,7 +94,7 @@ try {
   server.stdout.on('data', (d) => { serverLog += d; }); server.stderr.on('data', (d) => { serverLog += d; });
   for (let i = 0; i < 3000; i++) { try { if ((await fetch(`${base}/healthz`)).ok) break; } catch { /* booting */ } await sleep(100); }
   log(`server ${(await fetch(`${base}/healthz`)).status}`);
-  const chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium;
   const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
   const release = await chromeLease('s3-camera');
   try {

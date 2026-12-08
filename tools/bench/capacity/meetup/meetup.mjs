@@ -257,7 +257,7 @@ function viewer(run, slug, hello) {   // one lightweight viewer subscription per
 }
 async function realBrowser(run) {   // the one real-browser path: world 0's page, held for the run, screenshots at phase marks
   try {
-    // the playtest harness's own resolver (a global playwright, else mars/viewer's) and Chromium args
+    // the playtest harness's own resolver (a global playwright, else apps/web's) and Chromium args
     const pf = await import(pathToFileURL(join(ROOT, 'tools/playtest/lib/platform.mjs')).href), pw = pf.resolvePlaywright(); pf.browsersPath();
     if (!pw) throw new Error('no Playwright found (tools/playtest/lib/platform.mjs resolvePlaywright)');
     const b = run.browser = await pw.chromium.launch({ headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, args: pf.launchArgs({ gpu: 'swiftshader' }).args }), page = await b.newPage({ viewport: { width: 1280, height: 800 } });

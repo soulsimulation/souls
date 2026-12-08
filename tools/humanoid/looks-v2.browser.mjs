@@ -67,7 +67,7 @@ try{
     }
     return got;
   });
-  const {chromium}=createRequire(resolve(root,'mars/viewer/package.json'))('@playwright/test');
+  const {chromium}=createRequire(resolve(root,'apps/web/package.json'))('@playwright/test');
   release=await chromeLease('r3d-looks');
   try{
     browser=await chromium.launch({channel:'chromium',headless:true,args:['--ignore-gpu-blocklist']});

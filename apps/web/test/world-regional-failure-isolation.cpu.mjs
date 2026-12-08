@@ -1,7 +1,7 @@
 // Renderer assembly has Vite JSON imports; bundle the actual production modules
 // with the qualified existing esbuild runtime instead of altering their source.
 import {createRequire} from 'node:module';import {mkdtemp,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,dirname} from 'node:path';import {fileURLToPath,pathToFileURL} from 'node:url';
-const here=dirname(fileURLToPath(import.meta.url)),require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),temp=await mkdtemp(join(tmpdir(),'eden-regional-isolation-'));
+const here=dirname(fileURLToPath(import.meta.url)),require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),temp=await mkdtemp(join(tmpdir(),'eden-regional-isolation-'));
 try{
  const result=await build({stdin:{contents:`import assert from 'node:assert/strict';import {Terrain} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/terrain.ts';import {createWorldEdenExpansion} from '../src/WorldEdenExpansion.ts';
 const original=Terrain.prototype.build,warn=console.warn;let owner;const errors=[];Terrain.prototype.build=function(){throw Error('synthetic regional terrain build failure');};console.warn=(...args)=>errors.push(String(args[0]));

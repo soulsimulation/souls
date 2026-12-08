@@ -1,7 +1,7 @@
 // W8 whole-map "sits on the ground" check, Chromium: loads a world with ?survey=seats and fails (exit 1) when any drawn
 // seat floats or is buried. Never point it at a live port (4930-4970).   node seat-survey.mjs <port> <out.json> [query]
 import {writeFileSync} from 'node:fs';import {createRequire} from 'node:module';import {chromeLease} from '../god-skill/lib/chrome-lease.mjs';
-const [port,out,extra='']=process.argv.slice(2);if(+port>=4930&&+port<=4970)throw Error('live port: refused');const {chromium}=createRequire(new URL('../../mars/viewer/package.json',import.meta.url).pathname)('@playwright/test');
+const [port,out,extra='']=process.argv.slice(2);if(+port>=4930&&+port<=4970)throw Error('live port: refused');const {chromium}=createRequire(new URL('../../apps/web/package.json',import.meta.url).pathname)('@playwright/test');
 const release=await chromeLease('waterold');try{const b=await chromium.launch({channel:'chromium',headless:true,args:['--ignore-gpu-blocklist']});try{
  const page=await (await b.newContext({viewport:{width:1280,height:760}})).newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e).slice(0,300)));
  await page.goto(`http://127.0.0.1:${port}/w/${process.env.WORLD??'eden'}?survey=seats${extra?'&'+extra:''}`,{waitUntil:'domcontentloaded',timeout:120000});

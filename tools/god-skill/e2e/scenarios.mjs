@@ -73,7 +73,7 @@ const find = (snap, name) => snap.entities.find((e) => e.name === name);
 
 // ---------- screenshots (Chrome via the viewer's Playwright)
 let chromium = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 let browser = null, page = null, releaseChrome = () => {};
 async function shot(name, { eye, at, wait = 6000 } = {}) {
   if (!chromium) return;

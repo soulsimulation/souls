@@ -45,7 +45,7 @@ async function step(name, fn, expect) {
   log(`${ok ? '✔' : '✖'} ${name} — ${ms} ms${ok ? '' : ' — ' + (error ?? JSON.stringify(result)).slice(0, 700)}`);
   return result;
 }
-const chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium;
+const chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium;
 async function snap(page, name) { const file = resolve(out, `${name}.png`); await page.screenshot({ path: file }); report.shots.push(file); log(`  📷 ${name}.png`); }
 async function until(page, fn, ms = 30000, every = 250) { const t0 = Date.now(); let last; while (Date.now() - t0 < ms) { last = await fn(); if (last?.ok) return last; await page.waitForTimeout(every); } return last; }
 const atmos = (page) => page.evaluate(() => ({ a: window.__soulsLiving?.atmosphere?.(), l: window.__soulsLiving?.lightning?.() }));

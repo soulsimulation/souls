@@ -61,7 +61,7 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2), flag = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args.splice(i, 2)[1] : d; };
   const dpr = Number(flag('dpr', 1)), out = flag('out', join(LANES, 'marsland-shots/compare')), extra = flag('q', '');
   const [url, ...names] = args; mkdirSync(out, { recursive: true });
-  const { chromium } = createRequire(join(ROOT, 'mars/viewer/package.json'))('@playwright/test');
+  const { chromium } = createRequire(join(ROOT, 'apps/web/package.json'))('@playwright/test');
   const release = await chromeLease('marsland drone');
   try {
     const b = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });

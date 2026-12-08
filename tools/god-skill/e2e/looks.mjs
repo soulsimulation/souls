@@ -60,7 +60,7 @@ async function agent(name) {
 
 // ---------- browser
 let chromium = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no Playwright; shots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no Playwright; shots skipped)'); }
 let browser = null, release = null;
 async function openPage(dpr) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: dpr });

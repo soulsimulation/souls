@@ -65,7 +65,7 @@ const mirror = async () => { const s = (await api('/v1/god/snapshot')).data; ret
 
 // ---------- screenshots (the viewer's Playwright, Chrome, swiftshader); generous timeouts under load
 let chromium = null, browser = null, page = null, lastUrl = '', releaseChrome = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 async function shot(name, { eye, at, q = {} }) {
   if (!chromium) return;
   const t0 = t();

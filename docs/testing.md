@@ -142,7 +142,7 @@ node tools/test-harness/e2e-controls/controls.mjs --slugs eden --origin https://
 ```
 
 It writes `<out>/<slug>/verdict.json`, one screenshot per step and `<out>/summary.json` (default out
-`.local/e2e-controls/<time>`), and exits 1 on any failure. Playwright comes from `mars/viewer` (`SHIP_PLAYWRIGHT_FROM`
+`.local/e2e-controls/<time>`), and exits 1 on any failure. Playwright comes from `apps/web` (`SHIP_PLAYWRIGHT_FROM`
 points elsewhere; `SHIP_GPU=<label>` launches with that hardware GL renderer). In a release it is the `controls` job of
 `release.yml`, on a `souls-timed` runner's GPU as the eyes job (a hardware renderer or nothing: on a hosted runner's
 SwiftShader the page draws at about 2 fps and the walk never finished), after the activation and the engine move,

@@ -82,7 +82,7 @@ async function placePrepared(def, name, shape, params = {}) {
 let chromium = null, browser = null, page = null, releaseLease = null;
 const glErrors = []; // WebGL shader/program errors from the page (a broken shader hides every mesh using it)
 const { chromeLease } = await import(resolve(root, 'tools/god-skill/lib/chrome-lease.mjs'));
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 async function shot(name, eye, at, wait = 5000) {
   if (!chromium) return;
   const t0 = t();

@@ -137,7 +137,7 @@ jobs:
       - name: Chromium for the bench's real browser
         if: inputs.browser
         working-directory: bench
-        run: pnpm --filter mars-campus-viewer exec playwright install --only-shell chromium
+        run: pnpm --filter @souls/web exec playwright install --only-shell chromium
       - name: Slice limits apply on this host
         working-directory: bench
         run: node "$CTL" slice-check

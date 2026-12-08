@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { ROOT } from './v3.mjs';
 import { chromeLease } from '../../lib/chrome-lease.mjs';
-const { chromium } = createRequire(join(ROOT, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(join(ROOT, 'apps/web/package.json'))('@playwright/test');
 // eye / at in mars-two coordinates (Mimos origin x 48, z 0; north is −z)
 export const VIEWS = {
   overview: { eye: [125, 70, 95], at: [30, 0, -10] },

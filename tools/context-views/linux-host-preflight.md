@@ -16,12 +16,12 @@ Environment/ReadWritePaths changes are separate operator steps. A daemon-reload 
    print environment or auth files.
 3. Check the candidate lockfile hash matches production's, then in the candidate directory run
    `COREPACK_ENABLE_NETWORK=0 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 corepack pnpm install --offline --frozen-lockfile
-   --store-dir <store> --filter @souls/server... --filter mars-campus-viewer`. A failure means missing prerequisites: keep
+   --store-dir <store> --filter @souls/server... --filter @souls/web`. A failure means missing prerequisites: keep
    the log and stop; never retry online or download browsers. As in `release.sh`, link only web's `@souls/world-compiler`
    to the candidate package if the server-filtered install omitted it. Never symlink production `node_modules`:
    workspace links can silently select old production source.
 4. Point both candidate units at the Chromium already installed under `/srv/sim-eyes/ms-playwright` (browser cache and
-   executable) and at the candidate viewer `package.json` for its Playwright module. The Playwright-selected Chromium
+   executable) and at the candidate `apps/web/package.json` for its Playwright module. The Playwright-selected Chromium
    revision must be that executable; a mismatch means unavailable, not permission to download.
 5. As root, create or validate `/srv/sim-render-locks` writable by `simworlds` without clearing another process's lock.
    Candidate code and web stay read-only to the units; `/srv/sim-preflight` must be traversable by `simworlds`.

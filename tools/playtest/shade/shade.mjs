@@ -254,7 +254,7 @@ async function main() {
       const { takeUrl } = await import('../../launch-video/capture.mjs');
       const { cameraShot } = await import('../../launch-video/scene.mjs');
       const { worldArrived } = await import('../lib/arrival.mjs');
-      const chromium = createRequire(join(REPO_ROOT, 'mars/viewer/package.json'))('@playwright/test').chromium;
+      const chromium = createRequire(join(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
       const browser = await chromium.launch({ headless: true, args: ['--ignore-gpu-blocklist'] });
       const frames = join(dir, 'frames');
       mkdirSync(frames, { recursive: true });

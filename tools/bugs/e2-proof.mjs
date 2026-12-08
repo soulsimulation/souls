@@ -65,7 +65,7 @@ const soul = (n, ...a) => run(CLI, soulDir(n), ...a);
 const godEnv = (body) => api('/v1/god/env', { body, token: godToken });
 
 let chromium = null;
-try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('(no @playwright/test)'); }
+try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('(no @playwright/test)'); }
 async function snap(page, name) { const f = resolve(out, `${name}.png`); await page.screenshot({ path: f }); report.shots.push(f); log(`  shot ${name}.png`); }
 async function waitFor(fn, ms = 30000, every = 500) { const t0 = Date.now(); let last; while (Date.now() - t0 < ms) { last = await fn(); if (last?.ok) return last; await sleep(every); } return last; }
 const rainNow = (page) => page.evaluate(() => { const a = window.__soulsLiving?.atmosphere?.(); return a ? { rain: a.state.rain, kind: a.kind, set: a.set } : null; });

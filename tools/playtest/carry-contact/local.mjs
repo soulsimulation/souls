@@ -13,7 +13,7 @@ mkdirSync(dir,{recursive:true});
 const save=(name,value)=>writeFileSync(join(dir,name),JSON.stringify(value,null,2));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const {chromium}=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url))('@playwright/test');
+const {chromium}=createRequire(new URL('../../../apps/web/package.json',import.meta.url))('@playwright/test');
 const artifactManifest=JSON.parse(readFileSync(process.env.CARRY_ARTIFACT_MANIFEST??join(root,'.local/carry-contact-5127/artifacts-private.json'),'utf8'));
 const seats={},out={source:artifactManifest.source,started:new Date().toISOString(),steps:[],resources:{operator:process.pid},pageErrors:[]};
 let world,browser,crew,page,reviewedSetup='setup-original.png';

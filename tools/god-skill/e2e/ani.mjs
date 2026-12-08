@@ -75,7 +75,7 @@ try {
     { op: 'place', def: 'core/animals@1', name: 'herd', shape: { area: [[sx - 6, sz - 6], [sx + 6, sz - 6], [sx + 6, sz + 6], [sx - 6, sz + 6]] }, params: { species: 'horse', count: 4, behavior: 'wander', speed: 1.3 } },
   ] } }), (r) => r.status === 200 && r.data?.accepted === true);
 
-  const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+  const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
   release = await chromeLease('t4-ani-e2e');
   browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });
   const eye = `${(sx - 8).toFixed(1)},4.5,${(sz - 8).toFixed(1)}`, at = `${sx.toFixed(1)},0.6,${sz.toFixed(1)}`;

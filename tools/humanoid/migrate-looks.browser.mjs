@@ -48,7 +48,7 @@ async function frame(page,name){
   await wait(1500);
 }
 async function shoot(stage,names){
-  const {chromium}=createRequire(resolve(root,'mars/viewer/package.json'))('@playwright/test');
+  const {chromium}=createRequire(resolve(root,'apps/web/package.json'))('@playwright/test');
   release=await chromeLease('r3d-legacy');
   try{
     browser=await chromium.launch({channel:'chromium',headless:true,args:['--ignore-gpu-blocklist']});

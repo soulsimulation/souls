@@ -55,7 +55,7 @@ for (let i = 0; i < defs.length; i += 40) {
 }
 const pose = async (name) => { const r = (await api(`/v1/world/entities/${name}`)).data; return r?.pose ? { ...r.pose, id: r.entity.id } : null; };
 
-const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const releaseChrome = await chromeLease('L5-thumbs');
 const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });
 const page = await (await browser.newContext({ viewport: { width: 768, height: 768 } })).newPage();

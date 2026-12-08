@@ -96,7 +96,7 @@ const walked = (s) => s.reduce((l, x, i) => (i ? l + Math.hypot(x.p[0] - s[i - 1
 
 // ---------- the browser (one Chrome machine-wide via the lease)
 let chromium = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 const shotUrl = ({ eye, at, wait = 1500 } = {}) => {
   const q = new URLSearchParams({ dev: '1', shot: '1', settle: String(wait) });
   if (eye) q.set('eye', eye.join(',')); if (at) q.set('at', at.join(','));

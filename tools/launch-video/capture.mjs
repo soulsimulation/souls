@@ -111,7 +111,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   seconds = takeSeconds(shot, seconds) / speed;
   const [width, height] = size.split('x').map(Number);
   mkdirSync(dirname(out), { recursive: true });
-  const chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium;
   const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
   const release = await chromeLease('launch-video');
   const raw = out.replace(/\.mp4$/, '') + '.webm';

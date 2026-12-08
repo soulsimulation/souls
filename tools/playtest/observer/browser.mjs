@@ -1,4 +1,4 @@
-// observer/browser.mjs — real-browser cameras on a world (DESIGN §4.2). Playwright comes from mars/viewer.
+// observer/browser.mjs — real-browser cameras on a world (DESIGN §4.2). Playwright comes from apps/web.
 //
 // How follow is achieved (verified 2026-10-24 on the pttest dev world, web build of the SOUL3 integration worktree):
 //  1. `#soul/<soulId>` only SELECTS the Soul (Shell.tsx hashTab → selected; card opens) — the camera stays 'broadcast'.
@@ -35,12 +35,12 @@ import { worldArrived, canScreencast, startScreencast } from '../lib/arrival.mjs
 import { writePlaytestRecordingMeta } from '../record/recording-meta.mjs';
 
 /** openBrowser({headless, gpu, serverRoot}) → {browser, gpu, playwright, openCamera(opts), close()}.
- *  Playwright: global `playwright` first (cloud), then <serverRoot>/mars/viewer, then this checkout's viewer (lib/platform.mjs).
+ *  Playwright: global `playwright` first (cloud), then <serverRoot>/apps/web, then this checkout's apps/web (lib/platform.mjs).
  *  On Linux the launch is SwiftShader headless with --no-sandbox whatever `gpu` says; `gpu` returned is what was used. */
 export async function openBrowser({ headless = true, gpu: wantGpu = 'metal', serverRoot = null } = {}) {
   browsersPath();
   const pw = resolvePlaywright({ serverRoot });
-  if (!pw) throw new Error("Playwright not found (global playwright, <server-root>/mars/viewer or this checkout's viewer)");
+  if (!pw) throw new Error("Playwright not found (global playwright, <server-root>/apps/web or this checkout's apps/web)");
   const { args, gpu } = launchArgs({ gpu: wantGpu });
   // The caller owns shutdown (a Soul Run releases the browser from its ledger on cancel). Playwright's default SIGINT,
   // SIGTERM and SIGHUP handlers kill the browser and exit the process mid-cleanup (exit 130), leaking the world and seats.

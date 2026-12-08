@@ -53,11 +53,11 @@ export function summarize(rows, { originHosts }) {
 }
 
 function findChromium() {
-  const bases = [process.env.EDEN_GOD_PLAYWRIGHT_FROM, process.cwd(), resolve(HERE, '../../mars/viewer'), resolve(HERE, '../..')].filter(Boolean);
+  const bases = [process.env.EDEN_GOD_PLAYWRIGHT_FROM, process.cwd(), resolve(HERE, '../../apps/web'), resolve(HERE, '../..')].filter(Boolean);
   for (const b of bases) for (const name of ['playwright-core', 'playwright', '@playwright/test']) {
     try { const m = createRequire(resolve(b, 'package.json'))(name); if (m?.chromium) return m.chromium; } catch { /* next */ }
   }
-  throw Error('Playwright not found: run from a checkout with mars/viewer installed, or set EDEN_GOD_PLAYWRIGHT_FROM');
+  throw Error('Playwright not found: run from a checkout with apps/web installed, or set EDEN_GOD_PLAYWRIGHT_FROM');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

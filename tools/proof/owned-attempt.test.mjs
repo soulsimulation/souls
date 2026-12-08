@@ -387,7 +387,7 @@ for (const signalName of ['SIGINT','SIGTERM','SIGHUP']) test(`production browser
   const f = setup(t), dependencyRoot=join(f.root,'controlled-dependency'), pkg=join(dependencyRoot,'node_modules/@playwright/test');
   mkdirSync(pkg,{recursive:true});writeFileSync(join(pkg,'package.json'),JSON.stringify({name:'@playwright/test',main:'index.cjs'}));
   writeFileSync(join(pkg,'index.cjs'),'module.exports={chromium:{}};\n');
-  const pw = createRequire(join(dependencyRoot,'mars/viewer/package.json'))('@playwright/test');
+  const pw = createRequire(join(dependencyRoot,'apps/web/package.json'))('@playwright/test');
   const original = pw.chromium.launchPersistentContext;
   let closed = false, launchOptions;
   const page = { on() {}, goto: async () => {}, url: () => 'https://example.com:19040/w/proof-fixture',

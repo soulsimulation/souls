@@ -12,7 +12,7 @@ const root=process.cwd(),explore=process.argv.includes('--explore'),webArg=proce
 const need=(k,what)=>{if(!process.env[k])throw new Error(`set ${k} to ${what}`);return process.env[k];};
 const PM=need('FIRST_USER_PM_DIR','the installed pm-preview checkout'),DESC=need('FIRST_USER_DESCRIPTOR','candidate-descriptor-p0a3.json'),MARS_STATIC=need('FIRST_USER_MARS_WEB','the Mars static asset dir');
 const run=root+'/.e2e/runs/first-user-fake0-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run+'/data',{recursive:true});
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{chromium,devices}=require('@playwright/test');
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{chromium,devices}=require('@playwright/test');
 const port=4965,base=`http://127.0.0.1:${port}/w/eden`,d=JSON.parse(readFileSync(DESC,'utf8'));
 // Retained-world installs (expansion/shore/social/commons) require the real retained DB, which is never copied here.
 const keep=['PREVIEW_INPUT','PREVIEW_INPUT_MANIFEST_SHA256','PREVIEW_SOUL_LIMIT','PREVIEW_HUMAN_REST','PREVIEW_INTENT_SEQUENCES','PREVIEW_INTENT_APPROACH_RETENTION','PREVIEW_CLOSED_HUMAN_GOALS'];

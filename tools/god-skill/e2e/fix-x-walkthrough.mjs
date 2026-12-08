@@ -23,7 +23,7 @@ const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.start
 const origin = args.origin ?? 'http://127.0.0.1:5114', BASE = (args.base ?? '/worlds').replace(/\/+$/, '');
 const out = args.out ?? `${root}/.lane/fixx/walk-${new Date().toISOString().replace(/[:.]/g, '-')}`;
 mkdirSync(out, { recursive: true });
-const { chromium } = createRequire(`${root}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${root}/apps/web/package.json`)('@playwright/test');
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = []; let failed = 0;

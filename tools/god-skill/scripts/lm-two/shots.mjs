@@ -27,7 +27,7 @@ export const VIEWS = [
   { name: 'scan-courts', eye: [0, 30, 70], at: [0, 0, 130] },
   { name: 'scan-courts-close', eye: [-20, 5, 100], at: [-36, 2, 84] },
 ];
-const chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium;
+const chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium;
 mkdirSync(outDir, { recursive: true });
 const release = await chromeLease('lane-lm-two shots');
 const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });

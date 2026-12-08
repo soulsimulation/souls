@@ -21,7 +21,7 @@ if (!origin) { console.error('usage: initial-assets.mjs <origin> [--worlds eden,
 const worlds = opt('worlds', 'eden,mars,littlemartians').split(',');
 const out = resolve(opt('out', resolve(root, 'apps/web/src/initial-assets.json')));
 const ASSET = /\.(glb|gltf|bin|ktx2|wasm|drc|hdr|exr|png|jpe?g|webp)$/i;
-const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const { chromeLease } = await import(resolve(root, 'tools/god-skill/lib/chrome-lease.mjs'));
 
 const manifest = { contract: 'initial-assets/1', origin, at: new Date().toISOString(), worlds: {} };

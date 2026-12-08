@@ -27,7 +27,7 @@ const origin = args.origin ?? 'http://127.0.0.1:5114', BASE = (args.base ?? '/wo
 const DPR = Number(args.dpr ?? 1), TEMPLATE = args.template ?? 'mars-two';
 const out = args.out ?? `${root}/.lane/mars-two-walk/dpr${DPR}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
 mkdirSync(out, { recursive: true });
-const { chromium } = createRequire(`${root}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${root}/apps/web/package.json`)('@playwright/test');
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = []; let failed = 0;

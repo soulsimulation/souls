@@ -85,7 +85,7 @@ const worldMinute = (c) => c ? Date.parse(c.day + 'T00:00:00Z') / 60000 + c.minu
 
 // ---------- screenshots (Chrome via the viewer's Playwright; one Chrome machine-wide via the lease)
 let chromium = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 const shotUrl = ({ eye, at, wait = 5000, hideRoofs = false }) => {
   const q = new URLSearchParams({ dev: '1', shot: '1', settle: String(wait), ...(hideRoofs ? { hideRoofs: '1' } : {}) });
   q.set('eye', eye.map((v) => v.toFixed(2)).join(',')); q.set('at', at.map((v) => v.toFixed(2)).join(','));

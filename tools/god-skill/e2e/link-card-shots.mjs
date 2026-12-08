@@ -16,7 +16,7 @@ import { scratchDir } from '../../lib/paths.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/chrome-lease.mjs');
-const { chromium } = createRequire(`${root}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${root}/apps/web/package.json`)('@playwright/test');
 const port = Number(args.port ?? 6790), range = typeof args.range === 'string' ? args.range : '6791-6795';
 const origin = `http://127.0.0.1:${port}`, BASE = '/worlds';
 const out = resolve(typeof args.out === 'string' ? args.out : scratchDir('link/card-shots'));

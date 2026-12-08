@@ -18,7 +18,7 @@ const [jobsFile, outDir] = process.argv.slice(2);
 const jobs = JSON.parse(readFileSync(jobsFile, 'utf8'));
 mkdirSync(outDir, { recursive: true });
 const { chromeLease } = await import(resolve(root, 'tools/god-skill/lib/chrome-lease.mjs'));
-const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const release = await chromeLease('L11-parity');
 let browser;
 try {

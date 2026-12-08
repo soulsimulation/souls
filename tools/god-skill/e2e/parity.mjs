@@ -47,7 +47,7 @@ const TEMPLATES = [
 ];
 const opsOf = (id) => JSON.parse(readFileSync(resolve(root, `worlds/templates/${id}.json`), 'utf8')).batches.reduce((n, b) => n + b.ops.filter((o) => o.op === 'place').length, 0);
 
-const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const release = await chromeLease('L11-parity-e2e');
 let browser;
 try {

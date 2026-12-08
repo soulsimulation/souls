@@ -83,7 +83,7 @@ function hugePngGlbFake() {
 
 // ---------- browser
 let chromium = null;
-try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 let browser = null, page = null, releaseChrome = null; const pageErrors = [];
 // One page load for the whole run (real GPU via Metal; the machine-wide Chrome lease is held only while it is open); views move the camera.
 async function look(name, { eye, at, settle = 6000, size = [1280, 800] } = {}) {

@@ -75,7 +75,7 @@ try {
   const listed = await step('GET /v1/art lists every piece with its maker', async () => (await api('/v1/art')).data.displays, (d) => d?.find((x) => x.name === 'gallery-north')?.art.length === 4);
   report.art = listed;
 
-  let chromium = null; try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('no @playwright/test'); }
+  let chromium = null; try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('no @playwright/test'); }
   if (chromium) {
     const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
     const release = await chromeLease('artsound');

@@ -37,7 +37,7 @@ if (cmd === 'start') {
   // the files, downloaded from the world as the welcome page tells an owner to
   for (const f of ['SKILL.md', 'eden-god.mjs']) { const r = await fetch(`${base}/god/${f}`); if (!r.ok) throw new Error(`GET /god/${f}: ${r.status}`); writeFileSync(resolve(work, f), await r.text()); }
   // what an owner's machine has after `npm i @playwright/test` (look needs Playwright + Google Chrome)
-  try { const pw = dirname(createRequire(resolve(root, 'mars/viewer/package.json')).resolve('@playwright/test/package.json')); mkdirSync(resolve(work, 'node_modules/@playwright'), { recursive: true }); symlinkSync(pw, resolve(work, 'node_modules/@playwright/test')); } catch (e) { console.error(`(no Playwright for look: ${e.message})`); }
+  try { const pw = dirname(createRequire(resolve(root, 'apps/web/package.json')).resolve('@playwright/test/package.json')); mkdirSync(resolve(work, 'node_modules/@playwright'), { recursive: true }); symlinkSync(pw, resolve(work, 'node_modules/@playwright/test')); } catch (e) { console.error(`(no Playwright for look: ${e.message})`); }
   writeFileSync(resolve(work, '.eden-god.json'), JSON.stringify({ transcript: resolve(dir, 'transcript.jsonl') }, null, 2));
   // the owner: approve any pairing request for the next 4 hours (what the panel's Approve button does)
   const approver = spawn(process.execPath, [fileURLToPath(import.meta.url), 'approve', base, '240', resolve(dir, 'approvals.log')], { detached: true, stdio: 'ignore' });

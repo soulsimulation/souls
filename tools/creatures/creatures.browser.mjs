@@ -100,7 +100,7 @@ try {
     assert.ok((await act('Shelly', { capability: snail.id, params: { seconds: 120 } })).value?.accepted);
     return { follow: follow.label, swim: swim.receipt?.label ?? swim, snail: snail.label };
   });
-  const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+  const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
   release = await chromeLease('creatures');
   browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });
   async function frame(page, name, wheel = 3) {

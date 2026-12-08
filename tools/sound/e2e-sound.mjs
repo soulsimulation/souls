@@ -64,7 +64,7 @@ try {
   await step('daytime', () => god('time', '11:00'), (r) => r.code === 0);
   await step('two residents arrive (fake minds)', async () => [await admin('/v1/souls', { name: 'Ana', description: 'probe resident' }), await admin('/v1/souls', { name: 'Ben', description: 'probe resident' })].map((r) => r.status), (s) => s.every((x) => x < 300));
 
-  const chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium;
   const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
   const release = await chromeLease('r31v-sound');
   try {

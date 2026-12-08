@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { boot, addSoul, follow, stop, ROOT } from './lib.mjs';
 import { scratchDir } from '../../lib/paths.mjs';
-const { chromium } = createRequire(`${ROOT}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${ROOT}/apps/web/package.json`)('@playwright/test');
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../../god-skill/lib/chrome-lease.mjs');
 const shots = scratchDir('t3-mars-shots'), S = scratchDir('mars/water'); mkdirSync(shots, { recursive: true }); mkdirSync(S, { recursive: true, mode: 0o700 });
 for (const f of ['field.receipt.json', 'water.receipt.json']) rmSync(`${S}/${f}`, { force: true });

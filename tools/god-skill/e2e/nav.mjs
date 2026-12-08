@@ -98,7 +98,7 @@ const near = (p, q, d) => Math.hypot(p[0] - q[0], p[2] - q[1]) <= d;
 
 // ---------- screenshots (Chrome via the viewer's Playwright; one Chrome machine-wide via the lease)
 let chromium = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 const shotUrl = ({ eye, at, wait = 4000, hideRoofs = false }) => {
   const q = new URLSearchParams({ dev: '1', shot: '1', settle: String(wait), ...(hideRoofs ? { hideRoofs: '1' } : {}) });
   if (eye) q.set('eye', eye.map((v) => v.toFixed(2)).join(',')); if (at) q.set('at', at.map((v) => v.toFixed(2)).join(','));

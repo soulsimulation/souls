@@ -87,7 +87,7 @@ const near = (p, q, d) => Math.hypot(p[0] - q[0], p[2] - q[1]) <= d;
 
 // ---------- screenshots (Chrome via the viewer's Playwright)
 let chromium = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test; screenshots skipped)'); }
 async function shot(name, opts = {}) { for (let attempt = 1; attempt <= 2; attempt++) if (await shotOnce(name, opts)) return; }
 async function shotOnce(name, { eye, at, wait = 4000 } = {}) {
   if (!chromium) return true;

@@ -82,8 +82,8 @@ test('playwright candidates: override, globals, server root, laptop; resolution 
   const c = playwrightCandidates({ serverRoot: '/srv', env: { PLAYTEST_PLAYWRIGHT_PKG: '/p/package.json', NODE_PATH: '/np' }, globalRoot: '/g' });
   assert.equal(c[0].from, 'PLAYTEST_PLAYWRIGHT_PKG');
   assert.deepEqual(c.filter((x) => x.kind === 'global').slice(0, 2).map((x) => x.dir), ['/np', '/g']);
-  assert.ok(c.findIndex((x) => x.from === 'server root mars/viewer') < c.findIndex((x) => x.from === 'checkout viewer'));
-  assert.ok(c.findIndex((x) => x.kind === 'global') < c.findIndex((x) => x.from === 'server root mars/viewer'));
+  assert.ok(c.findIndex((x) => x.from === 'server root apps/web') < c.findIndex((x) => x.from === 'checkout apps/web'));
+  assert.ok(c.findIndex((x) => x.kind === 'global') < c.findIndex((x) => x.from === 'server root apps/web'));
   const pw = resolvePlaywright();
   if (pw) assert.equal(typeof pw.chromium.launch, 'function');
 });

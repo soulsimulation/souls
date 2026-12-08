@@ -79,7 +79,7 @@ async function follow(who, r, { maxS = 120 } = {}) {
 
 // ---------- browser: the normal world page, driven with real input
 let chromium = null;
-if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no Playwright; shots skipped)'); }
+if (!args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no Playwright; shots skipped)'); }
 let browser = null, page = null, release = null;
 async function openPage() {
   if (!chromium) return null;

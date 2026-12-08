@@ -6,7 +6,7 @@ import {chromeLease} from '../../../tools/god-skill/lib/chrome-lease.mjs';
 import assert from 'node:assert/strict';
 import { scratchDir } from '../../../tools/lib/paths.mjs';
 const root=new URL('../../../',import.meta.url).pathname;
-const {chromium}=createRequire(root+'mars/viewer/package.json')('@playwright/test');
+const {chromium}=createRequire(root+'apps/web/package.json')('@playwright/test');
 const out=process.env.POLISH_OUT??scratchDir('polish/browser');
 mkdirSync(out,{recursive:true});
 const baseline=process.env.POLISH_BASELINE??'http://127.0.0.1:5972';

@@ -72,7 +72,7 @@ try {
   ] }), accepted);
 
   // ---- the viewer
-  const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+  const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
   release = await chromeLease('L4-creatures-e2e');
   browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });
   const page = await (await browser.newContext({ viewport: { width: 800, height: 500 } })).newPage(); page.setDefaultTimeout(600000);

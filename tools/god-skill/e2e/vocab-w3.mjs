@@ -33,7 +33,7 @@ const report = { slug, port, startedAt: new Date().toISOString(), steps: [], fai
 const log = (...a) => console.log(...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let chromium = null;
-try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test: viewer steps skipped)'); }
+try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test: viewer steps skipped)'); }
 const W3 = JSON.parse(readFileSync(resolve(root, 'packages/world-compiler/src/core-kit/vocab-w3.json'), 'utf8'));
 const defOf = (n) => W3.find((d) => d.name === `core-${n}`);
 

@@ -77,7 +77,7 @@ const near = (a, b, m) => Math.abs(((mins(a) - mins(b)) % 1440 + 1440 + 720) % 1
 
 // ---------- the viewer: Chromium (one lease for the whole visit), real input
 let chromium = null;
-try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test: viewer steps skipped)'); }
+try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('  (no @playwright/test: viewer steps skipped)'); }
 async function snap(page, name) { const file = resolve(out, `${name}.png`); await page.screenshot({ path: file }); report.shots.push(file); log(`  📷 ${name}.png`); }
 const canvasState = (page) => page.evaluate(() => { const c = document.querySelector('canvas'); const l = window.__soulsLiving; return { mode: c?.dataset.cameraMode, shot: c?.dataset.cameraShot, buffer: c ? [c.width, c.height] : null, css: c ? [c.clientWidth, c.clientHeight] : null, lights: l?.lights ?? null, views: l?.broadcastViews?.() ?? null, atmos: (() => { const a = l?.atmosphere?.(); return a ? { profile: a.profile, set: a.set, active: a.active, kind: a.kind, rain: +a.state.rain.toFixed(2), cloud: +a.state.cloud.toFixed(2) } : null; })() }; });
 async function waitFor(page, fn, ms = 30000, every = 500) { const t0 = Date.now(); let last; while (Date.now() - t0 < ms) { last = await fn(); if (last?.ok) return last; await page.waitForTimeout(every); } return last; }

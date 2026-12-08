@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,existsSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const root=process.cwd(),run=root+'/.e2e/runs/dialogue-dock-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const entry=`import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';import {DialogueDock} from './DialogueDock.tsx';import {paintSpeakingDot,requestSoulConversations} from './dialogue-speaking.ts';
 const ref=(soulId,name)=>({soulId,name});const T=ref('s_t','Tamsin Quill'),D=ref('s_d','His Duckness'),M=ref('s_m','Moss Arden'),I=ref('s_i','Ione Vale'),B=ref('s_b','Bram Holt'),P=ref('s_p','Pell Okafor'),J=ref('s_j','Juno Reyes'),W=ref('s_w','Wren Ashby');
 const now=Date.now();let tick=1000,n=0;

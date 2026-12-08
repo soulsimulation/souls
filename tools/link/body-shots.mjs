@@ -59,7 +59,7 @@ await join('Ben');
 await step('Ben turns zombie (no listen for SLEEP_GRACE); Ana stays awake', async () => waitFor(async () => { const b = await bodies(); return { ok: b.Ben?.body?.state === 'zombie' && b.Ana?.body?.state === 'awake', b: Object.fromEntries(names.map((n) => [n, b[n]?.body])) }; }, 60000), (r) => r?.ok);
 
 let chromium = null;
-try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { log('(no @playwright/test)'); }
+try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { log('(no @playwright/test)'); }
 async function frame(page, name) {
   await page.evaluate((nm) => { const el = [...document.querySelectorAll('.world-name-tag')].find((e) => e.querySelector('b')?.textContent === nm); el?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); }, name);
   await sleep(2500);

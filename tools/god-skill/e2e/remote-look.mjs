@@ -66,7 +66,7 @@ try {
   const local = await shoot({ worldUrl: base, eye: remote.eye, at: remote.at, out: join(out, 'local.png'), hour, weather: 'clear', width: 1024, height: 640, expect: snapshot.entities.length, timeoutMs: 60_000 }, { pw: guardedPw, lease: async () => () => {} });
   assert.equal(local.via, 'chrome'); assert.equal(local.state.ready, true); check('local reference captured with identical camera', { ms: local.ms, frames: local.frames });
   report.timings.localMs = local.ms;
-  const { PNG } = createRequire(resolve(root, 'mars/viewer/package.json'))('pngjs');
+  const { PNG } = createRequire(resolve(root, 'apps/web/package.json'))('pngjs');
   const a = PNG.sync.read(readFileSync(remote.file)), b = PNG.sync.read(readFileSync(local.file));
   assert.equal(a.width, 1024); assert.equal(a.height, 640); assert.equal(a.width, b.width); assert.equal(a.height, b.height);
   let sum = 0, squares = 0, different = 0, pixels = 0; const colors = new Set();

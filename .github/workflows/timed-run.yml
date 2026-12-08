@@ -187,7 +187,7 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$PER_RUN/pw-browsers"
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
           { echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH"; echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-}"; } >> "$GITHUB_ENV"
-          mars/viewer/node_modules/.bin/playwright install chromium 2>&1 | grep -v "%" | tail -20
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -20
       # clip (0.135 P6): the new engine under the old page, as the check-0132 job builds it: release builds and replica's
       # WASM in the per-run directory's toolchain, the new page (its pairing card) and caddy; run.sh reads them from V2_*.
       - name: New engine for a clip
@@ -356,7 +356,7 @@ jobs:
         working-directory: src
         run: |
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=$PLAYWRIGHT_HOST_PLATFORM_OVERRIDE" >> "$GITHUB_ENV"; fi
-          mars/viewer/node_modules/.bin/playwright install chromium 2>&1 | grep -v "%" | tail -20
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -20
       - name: Release builds and replica's WASM
         working-directory: src/v2
         run: |

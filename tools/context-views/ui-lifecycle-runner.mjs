@@ -114,7 +114,7 @@ export async function runUiLifecycleProof({ root, withFixtureSession, report, sa
     const onAbort = () => { void closeBrowser(); };
     signal.addEventListener('abort', onAbort, { once: true });
     try {
-      const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+      const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
       budget(); assert.ok(deadline - Date.now() >= 20000, 'enough work budget before browser launch');
       browserServer = await chromium.launchServer({ ...(process.env.GOD_LOOK_CHROME ? { executablePath: process.env.GOD_LOOK_CHROME } : { channel: 'chromium' }), headless: true, args: ['--ignore-gpu-blocklist'], timeout: 5000 });
       await session.registerProcess(browserServer.process().pid);

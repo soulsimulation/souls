@@ -71,7 +71,7 @@ function png(w = 64, h = 48) {
 
 // ---------- browser with a network log
 let chromium = null;
-try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { try { chromium = createRequire(resolve(root, 'package.json'))('playwright').chromium; } catch { log('  (no playwright; browser steps skipped)'); } }
+try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { try { chromium = createRequire(resolve(root, 'package.json'))('playwright').chromium; } catch { log('  (no playwright; browser steps skipped)'); } }
 const network = [], pageErrors = [];
 let browser = null, page = null, releaseChrome = null;
 const loopback = (url) => { try { const u = new URL(url); return !/^https?:$/.test(u.protocol) || ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname); } catch { return false; } };
