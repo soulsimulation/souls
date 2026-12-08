@@ -165,7 +165,7 @@ test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of th
   assert.ok(Math.abs(share(o.fov, 6) - closest) < 0.01 && o.move === null);
 });
 
-test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of 0.5 or more', async () => {
+test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of `SCALES.close` or more', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   const { SpaceMap } = await import('./space-map/space-map.ts');
   const share = (eye: readonly number[], fov: number) => SCALES.body / (2 * Math.hypot(eye[0], eye[2]) * Math.tan((fov * Math.PI) / 360));
@@ -186,7 +186,7 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
   // the C beat opens on the first frame, the camera standing 15 m off (a cut to it); and after the planner's own medium
   for (const cAt of [0, 6]) {
     const frames = film(cAt, cAt + 8), end = frames.at(-1)!;
-    assert.ok(frames.filter((f) => f.c).every((f) => f.fov >= FOV * 0.5 - 1e-9), 'the lens is never under 0.5 of the planner\'s');
+    assert.ok(frames.filter((f) => f.c).every((f) => f.fov >= FOV * SCALES.close - 1e-9), 'the lens is never under `SCALES.close` of the planner\'s');
     assert.ok(end.share > 0.6 && end.fov <= FOV + 1e-9, `the close measures C: ${end.share.toFixed(2)} at ${(end.fov / FOV).toFixed(2)} of the lens, ${end.d.toFixed(1)} m`);
     assert.ok(end.d < 4.5, `from near: ${end.d.toFixed(1)} m`);
   }

@@ -238,7 +238,9 @@ export class Sequences {
     // is cut to from a running shot once it has had `shot` seconds (a new choice is shown first)
     if (cur?.group && t < cur.until && drawn(cur.lead)) return this.shown(cur, t);
     const due = big.find((g) => g.age >= SEQUENCES.age && g.members.length >= SEQUENCES.big && t - this.lastWhole(g) >= SEQUENCES.whole && !this.back(souls(g.members), t));
-    if (due && cur && t - last >= SEQUENCES.shot) {
+    // (#7010: and never into a beat just begun: it waits for the beat's end, or `shot` seconds of it; a close or a thing
+    // begun by a move a moment before was left after a third of a second, one more shot that was no shot)
+    if (due && cur && t - last >= SEQUENCES.shot && (t >= cur.until || t - cur.at >= SEQUENCES.shot)) {
       const wide = this.lastShown(due, t) === -Infinity;
       this.sceneMembers.set(due.id, due.members);
       // (it stands for the sequence's medium: a choice whose own group it is goes on to its close)
@@ -387,8 +389,10 @@ export class Sequences {
       return this.held(t, choice, place, 3, cur.n + 1, 'soul', cur.lead, null, [], 'event');
     }
     if (cur.seq === 'event' && cur.step === 3) return cur;
+    // (#7010: a Soul already acting when it is chosen has its close too, once, after its medium's `settle`: the close
+    // waited for a gesture begun during the beat, so a Soul chosen while it danced or played was a medium throughout)
     const acted = this.talk.acting?.get(cur.lead);
-    if (acted !== undefined && acted >= cur.at && t - cur.at >= SEQUENCES.settle && !this.threes(act.scale)) return this.held(t, choice, act, 1, cur.n + 1, 'soul', cur.lead, null, [], 'event');
+    if (acted !== undefined && (acted >= cur.at || (cur.seq === 'event' && cur.step === 0)) && t - cur.at >= SEQUENCES.settle && !this.threes(act.scale)) return this.held(t, choice, act, 1, cur.n + 1, 'soul', cur.lead, null, [], 'event');
     return cur;
   }
 
@@ -473,7 +477,9 @@ export class Sequences {
 /** #6509: the share of the frame's height the shot's first Soul fills at W (at most), M and C (the rundown's measure: W
  *  under 25%, M 25 to 60%, C above), and where a push-in into a close starts; a wide's lens at least and at most (shares
  *  of the planner's: wider); the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres); a close's narrowest lens (#6939: nearer, not narrower). */
-export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75, close: 0.5 };
+// (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
+// frame, on the line between M and C, and such a close measured either by chance)
+export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75, close: 0.45 };
 
 /** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): the lens is set so the
  *  shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and the
