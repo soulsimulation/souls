@@ -617,9 +617,12 @@ fn indoors(n: u64) -> Vec3 {
     Vec3::new(if n == 1 { 200_000 } else { 800_000 }, 0, -3_000_000)
 }
 
-/// The bodies; `indoor`, Souls 1 and 2 on the building's ground floor ([`indoors`]).
-/// The test world's bodies, each where the log last had it standing (`placed`, a restart), else at its start point.
-fn bodies_on(indoor: bool, placed: &worldd::bodies::Placed) -> Result<Bodies, replica::effects::Refusal> {
+/// The bodies; `indoor`, Souls 1 and 2 on the building's ground floor ([`indoors`]). Each is where the log last had
+/// it standing (`placed`, a restart), else at its start point.
+fn bodies_on(
+    indoor: bool,
+    placed: &worldd::bodies::Placed,
+) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
     let on = |n: u64| {
         let node = if indoor && n <= 2 { floor() } else { ground };
@@ -2923,7 +2926,10 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
     assert_eq!(run.lefts(), lefts, "the ring is still on after the restart");
     for n in 1..=4u64 {
         let d = apart(run.last(n).0, before[n as usize - 1]);
-        assert!(d <= 20_000, "Soul {n} kept its place over the restart: {d} µm off");
+        assert!(
+            d <= 20_000,
+            "Soul {n} kept its place over the restart: {d} µm off"
+        );
     }
     // One leaves: the three left close up on the ring for three, its frame and order derived again where they stand.
     let from = run.poses().len();
