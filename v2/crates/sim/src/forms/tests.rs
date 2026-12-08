@@ -1983,12 +1983,12 @@ fn i6822_a_seated_body_asked_to_sit_elsewhere_rises_first() {
     assert_ne!(
         (to.x, to.z),
         (stand.x, stand.z),
-        "another seat's stand point"
+        "another place's stand point"
     );
-    b.slots.as_mut().expect("seats").add(at).expect("a place");
+    b.slots.as_mut().expect("places").add(at).expect("a place");
     b.snap.things.insert(other, (to, BTreeMap::new()));
     let walk = Step::WalkTo {
-        point: Name::new("seat").expect("a name"),
+        point: Name::new("to").expect("a name"),
         at: Vec3::ZERO,
         on: None,
         approach: false,
@@ -2012,7 +2012,7 @@ fn i6822_a_seated_body_asked_to_sit_elsewhere_rises_first() {
     assert_eq!(
         b.slots.as_ref().and_then(|s| s.held_by(body)),
         Some(other),
-        "in the other seat"
+        "in the other place"
     );
 }
 
