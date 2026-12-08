@@ -516,6 +516,7 @@ impl Runtime {
                         // One that names no sequence can never be proven: it alone is a gap, as before.
                         candidates.retain(|i| { let named = source_sequence(i).is_some(); if !named { self.gap(grant); } named });
                         let newest = candidates.iter().filter_map(|i| source_sequence(i)).max();
+                    eprintln!("DBG7045 frames={} candidates={} newest={newest:?}", frames.len(), candidates.len());
                         if let Some(sequence) = newest {
                             let fresh = self.resolve(gw,grant,&r.name,sequence).await;
                             if self.valid(gw,grant) {
@@ -562,7 +563,10 @@ impl Runtime {
         name: &str,
         minimum: u64,
     ) -> Option<(Recipient, Hash)> {
-        let walk = self.walk(gw, grant, minimum).await?;
+        let t = std::time::Instant::now();
+        let walk = self.walk(gw, grant, minimum).await;
+        eprintln!("DBG7045 walk min={minimum} took={:?} got={:?}", t.elapsed(), walk.as_ref().map(|w| (w.sequence, w.linked.len())));
+        let walk = walk?;
         let mut found = None;
         for record in &walk.linked {
             if let Some(r) = Recipient::from_record(grant, name, record) {
