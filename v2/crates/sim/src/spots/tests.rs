@@ -210,6 +210,52 @@ fn a_body_standing_with_no_place_keeps_its_room_from_an_asker() {
     assert_eq!(seated, Vec3::ZERO, "a seated body holds no ground place");
 }
 
+/// #6950: a member of the activity whose place is asked, at rest on that place, keeps no room from it, as a holder
+/// of one of its places keeps none; a stranger at rest there, or a member of another activity, still does (#5617).
+#[test]
+fn a_co_member_at_rest_keeps_no_room_from_its_activitys_place() {
+    let id = |n| Id::new(replica::ids::Scope([0x69; 16]), n).unwrap();
+    let (activity, other) = (id(100), id(200));
+    let ask = Ask {
+        who: id(1),
+        order: id(101),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: target(0),
+        carried: false,
+    };
+    let room = 2 * Size::Standard.radius_mm() * 1000;
+    let resting = [(id(2), node(), Vec3::new(300_000, 0, 0), Size::Standard)];
+    let at = |of: &[(Id, Id)]| {
+        let mut spots = Spots::new();
+        spots.places_of = of.iter().copied().collect();
+        spots
+            .write_sized(&mut Open6040, &[(ask, Size::Standard)], &resting, 0)
+            .unwrap();
+        spots.of(ask.who, &ask.target).unwrap().unwrap()
+    };
+    assert_eq!(
+        at(&[(id(1), activity), (id(2), activity)]),
+        Vec3::ZERO,
+        "a co-member"
+    );
+    for (of, why) in [
+        (vec![], "a stranger, asked by a stranger"),
+        (vec![(id(1), activity)], "a stranger"),
+        (
+            vec![(id(1), activity), (id(2), other)],
+            "a member of another activity",
+        ),
+        (
+            vec![(id(2), activity)],
+            "a member, asked by one of no activity",
+        ),
+    ] {
+        let p = at(&of);
+        assert!(flat(p, resting[0].2) >= room, "{why}: {p:?}");
+    }
+}
+
 /// #6040: open ground, every walk straight.
 struct Open6040;
 impl ClassGround for Open6040 {

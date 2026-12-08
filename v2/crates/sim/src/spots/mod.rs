@@ -470,7 +470,8 @@ pub struct Spots {
     /// target's places, as the world moves it with its crew's load or keeps it at its grip.
     pub crews: BTreeSet<Id>,
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
-    /// keep no room from each other, as the thing's def spaced them.
+    /// keep no room from each other, as the thing's def spaced them. Per body that asks for no place, the activity it
+    /// belongs to whose places others ask for (#6950): those places keep no room from where it stands.
     pub places_of: BTreeMap<Id, Id>,
     /// The world time the tables no one holds a place in were last dropped ([`SWEEP_EVERY`]).
     swept: Micros,
@@ -1358,7 +1359,7 @@ impl Spots {
         // Where each body that asks for no place stands, in the ground's frame, and its class; one the ground gives no
         // start keeps no place from anyone here (seated and lying bodies are not among `others`: they have no mark).
         // Read once, at the first ask to be answered.
-        let mut still: Option<Vec<(Vec3, Size)>> = None;
+        let mut still: Option<Vec<(Id, Vec3, Size)>> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
             for (who, h) in holders {
@@ -1553,11 +1554,13 @@ impl Spots {
             if a.carried {
                 continue;
             }
-            let still: &[(Vec3, Size)] = still.get_or_insert_with(|| {
+            let still: &[(Id, Vec3, Size)] = still.get_or_insert_with(|| {
                 others
                     .iter()
-                    .filter_map(|&(_, node, p, size)| {
-                        grounds.start(size, node, p).map(|(_, world)| (world, size))
+                    .filter_map(|&(who, node, p, size)| {
+                        grounds
+                            .start(size, node, p)
+                            .map(|(_, world)| (who, world, size))
                     })
                     .collect()
             });
@@ -1678,11 +1681,14 @@ impl Spots {
                             dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
                         })
                         // A body at rest there that asks for no place holds the place it stands on, by the same
-                        // room as a holder of another target (#5617); a crew's member is not among them.
+                        // room as a holder of another target (#5617); a crew's member is not among them, nor a
+                        // member of the activity whose place is asked (#6950), as a holder of one of its places is not.
                         || {
                             let fine = p.ring == 0 && p.k > 0;
-                            still.iter().any(|&(w, s)| {
-                                room(s, fine, false).is_some_and(|c| {
+                            let mine = self.places_of.get(&a.who);
+                            still.iter().any(|&(who, w, s)| {
+                                (mine.is_none() || self.places_of.get(&who) != mine)
+                                    && room(s, fine, false).is_some_and(|c| {
                                     (w.y - p.world.y).abs() < LEVEL && flat(w, p.world) < c
                                 })
                             })
@@ -1767,7 +1773,7 @@ impl Spots {
                             .held
                             .values()
                             .map(|h| (h.world, h.size))
-                            .chain(still.iter().copied())
+                            .chain(still.iter().map(|&(_, w, s)| (w, s)))
                             .filter(|(w, _)| flat(*w, round.centre_world) <= reach)
                             .map(|(w, s)| (w, (r + s.radius_mm() + 140) * 1000))
                             .collect();
