@@ -92,11 +92,12 @@ export const SEQUENCES = {
   /** #6509: the story ended while it is filmed: a pull-out wide, then the choice is spent. */
   closing: { why: 'closing', scale: 'W', move: 'pull-out', on: 'group', len: [6, 10] } as Step,
   /** #6509: the event sequence (one Soul): a medium (the planner travels with a walker), a close when it acts, then the
-   *  Soul with the thing it uses. The close is taken only on an act, `settle` seconds or more into a beat. */
+   *  Soul with the thing it uses, wide (#6977). The close is taken only on an act, `settle` seconds or more into a beat. */
   event: [
     { why: 'soul', scale: 'M', move: 'still', on: 'soul', len: [8, 14] },
     { why: 'act', scale: 'C', move: 'push-in', on: 'soul', len: [6, 10] },
-    { why: 'thing', scale: 'M', move: 'still', on: 'soul', len: [8, 14], fresh: true },
+    // (#6977: wide, the Soul in its place: at M it was the sequence's first shot again)
+    { why: 'thing', scale: 'W', move: 'pull-out', on: 'soul', len: [8, 14], fresh: true },
   ] as readonly Step[],
   settle: 2,
   /** #6509: a close held through a spoken line ends this long after it began, line or not (seconds; the owner: no

@@ -102,11 +102,11 @@ test('#6509 A2: each sequence breaks off when its facts stop holding', () => {
   assert.ok(late.spent !== undefined && late.spent <= 40.25 && !late.some((x) => x.why === 'closing'), late.map((x) => `${x.why}@${x.t}`).join());
 });
 
-test('#6509: the event sequence: a medium on the Soul, a close when it acts, then the Soul with its thing', () => {
+test('#6509: the event sequence: a medium on the Soul, a close when it acts, then the Soul with its thing, wide (#6977)', () => {
   const p = new Programme(6), c = choice('soul:a', 'a');
   const acting = (t: number): ProgrammeTalk => (t >= 12 ? { acting: new Map([['a', 12]]) } : {});
   const beats = film(p, c, null, 0, 40, -Infinity, acting);
-  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'act:C:push-in', 'thing:M:still']);
+  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'act:C:push-in', 'thing:W:pull-out']); // (#6977: the thing wide)
   assert.ok(beats[1].t >= 12 && beats[1].t <= 12.25, `the close at the act: ${beats[1].t}`);
   assert.ok(beats.every((b) => b.lead === 'a' && b.kind === 'soul'));
   const [lo, hi] = PROGRAMME.event[1].len, held = beats[2].t - beats[1].t;
