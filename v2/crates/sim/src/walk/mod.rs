@@ -59,8 +59,10 @@ pub struct Mark {
     /// A crew's member at rest that holds a claim (a hand on its crew's load or on a part it keeps standing). The world
     /// never steps it aside (#6940), so no walk in no crew is given a place inside the walk's room of where it stands.
     pub holds: bool,
-    /// The thing whose place its walk is to (a loose load's stand place, as the world reads it), if any: two places of
-    /// one thing keep no rest room from each other, as the thing's def spaced them (#5605).
+    /// The thing whose place its walk is to (a loose load's stand place, an activity's place, as the world reads it),
+    /// if any: two places of one thing keep no rest room from each other, as the thing's def spaced them (#5605). A
+    /// body that asks for no place has here the activity it belongs to whose places others walk to now: those places
+    /// keep no room from where it stands (#6950).
     pub place_of: Option<Id>,
 }
 

@@ -152,6 +152,77 @@ const WAYS: [(i64, i64); 16] = [
     (924, -383),
 ];
 
+/// How far a place may be stepped off a member at rest of the asker's own activity to clear it, µm (#6950).
+pub const NUDGE: i64 = 200_000;
+
+/// The bodies the world will not move for a walk, as one ask of the tables sees them: those at rest that ask for no
+/// place (who, where in the ground's frame, class), and the crew's members holding a claim (who, where), which are
+/// empty for an asker in a crew.
+#[derive(Clone, Copy)]
+struct Stay<'a> {
+    still: &'a [(Id, Vec3, Size)],
+    holders: &'a [(Id, Vec3)],
+    /// Per body, the thing or activity whose places it stands among ([`Spots::places_of`]).
+    places_of: &'a BTreeMap<Id, Id>,
+}
+
+/// Where `asker` (of class `size`) may stand for place `p` of a table on `node`, by every body the world will not move
+/// (`stay`); `None` when one keeps the place from the asker. One room for each, sized by what the body is to the asker:
+///
+/// - a body at rest keeps both radii (and 140 mm more for any pair but two standard bodies, or a fine place, #5617);
+/// - a crew's member holding a claim keeps the walk's room for two bodies ([`HOLDER_ROOM`], #6940);
+/// - a member at rest of the asker's own activity keeps a body's room too, but the place is stepped straight off it,
+///   by at most [`NUDGE`] in all, when that leaves the point clear of every room above and on ground the asker stands
+///   on (#6950): its shape's place, as near as the members allow, never inside one. A place on another node's frame
+///   than the ground's, or a member standing on the place itself, is kept.
+///
+/// The point returned is the place's own, or the stepped one: the one every other rule of the chooser tests, and the
+/// one granted.
+fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id) -> Option<Vec3> {
+    let fine = p.ring == 0 && p.k > 0;
+    let room = |s: Size| {
+        let both = size.radius_mm() + s.radius_mm();
+        let extra = if size == Size::Standard && s == Size::Standard && !fine {
+            0
+        } else {
+            140
+        };
+        (both + extra) * 1000
+    };
+    let level = |w: Vec3, q: Vec3| (w.y - q.y).abs() < LEVEL;
+    let within = |w: Vec3, s: Size, q: Vec3| level(w, q) && flat(w, q) < room(s);
+    // Clear of every body that stays, each by its own room.
+    let clear = |q: Vec3| {
+        !stay.still.iter().any(|&(_, w, s)| within(w, s, q))
+            && !stay
+                .holders
+                .iter()
+                .any(|&(who, w)| who != asker && level(w, q) && flat(w, q) < HOLDER_ROOM)
+    };
+    let mine = stay.places_of.get(&asker);
+    let mut q = p.world;
+    for &(who, w, s) in stay.still {
+        if !within(w, s, q) {
+            continue;
+        }
+        let d = flat(w, q);
+        if mine.is_none() || stay.places_of.get(&who) != mine || d == 0 || p.at != p.world {
+            return None;
+        }
+        let c = i128::from(room(s));
+        let (dx, dz) = (i128::from(q.x - w.x), i128::from(q.z - w.z));
+        let d = i128::from(d);
+        q = Vec3::new(
+            w.x + (dx * c / d) as i64 + dx.signum() as i64,
+            q.y,
+            w.z + (dz * c / d) as i64 + dz.signum() as i64,
+        );
+    }
+    let stepped = q != p.world;
+    (clear(q) && (!stepped || (flat(q, p.world) <= NUDGE && g.stand(node, q).is_some())))
+        .then_some(q)
+}
+
 /// Whether a body of class `size` walking straight from `from` to `to` (the ground's frame) passes within both radii
 /// and [`WAY_SLACK`] of a body at rest in `rest` ahead of it (#6040): `who` itself aside, and bodies on another level
 /// or behind it.
@@ -484,7 +555,8 @@ pub struct Spots {
     /// what it holds.
     pub holding: Vec<(Id, Id, Vec3, Size)>,
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
-    /// keep no room from each other, as the thing's def spaced them.
+    /// keep no room from each other, as the thing's def spaced them. Per body that asks for no place, the activity it
+    /// belongs to whose places others ask for (#6950): those places keep no room from where it stands.
     pub places_of: BTreeMap<Id, Id>,
     /// The world time the tables no one holds a place in were last dropped ([`SWEEP_EVERY`]).
     swept: Micros,
@@ -517,6 +589,9 @@ struct Held {
     /// The node it stands on, and the overflow table its place is in, if it is an overflow point (A2-5).
     node: Id,
     overflow: Option<usize>,
+    /// It was granted stepped off its table's place, clear of a member at rest of its activity ([`stand`], #6950): it
+    /// is no longer where its thing's def spaced it, so it keeps a body's room from every other place.
+    stepped: bool,
 }
 
 /// The straight distance in x and z, µm.
@@ -1372,7 +1447,7 @@ impl Spots {
         // Where each body that asks for no place stands, in the ground's frame, and its class; one the ground gives no
         // start keeps no place from anyone here (seated and lying bodies are not among `others`: they have no mark).
         // Read once, at the first ask to be answered.
-        let mut still: Option<Vec<(Vec3, Size)>> = None;
+        let mut still: Option<Vec<(Id, Vec3, Size)>> = None;
         // Where each crew's member holding a claim stands, in the ground's frame (#6940), read the same way.
         let mut holders: Option<Vec<(Id, Vec3)>> = None;
         if self.invalid_geometry {
@@ -1569,11 +1644,13 @@ impl Spots {
             if a.carried {
                 continue;
             }
-            let still: &[(Vec3, Size)] = still.get_or_insert_with(|| {
+            let still: &[(Id, Vec3, Size)] = still.get_or_insert_with(|| {
                 others
                     .iter()
-                    .filter_map(|&(_, node, p, size)| {
-                        grounds.start(size, node, p).map(|(_, world)| (world, size))
+                    .filter_map(|&(who, node, p, size)| {
+                        grounds
+                            .start(size, node, p)
+                            .map(|(_, world)| (who, world, size))
                     })
                     .collect()
             });
@@ -1669,75 +1746,84 @@ impl Spots {
             // Whether place `p` is kept from the asker, `held` being the places held now. The chooser asks it of a place
             // only when it comes to weigh that place, so the rules below run for the few places it weighs, not for
             // every place of the table on every ask.
+            let stay = Stay {
+                still,
+                holders,
+                places_of: &self.places_of,
+            };
             let kept = |held: &BTreeMap<Id, Held>, g: &dyn Ground, p: &Place| -> bool {
+                // Where the asker would stand for this place: the place itself, or stepped off a member at rest of
+                // its own activity (#6950). A body the world will not move keeps it (#5617, #6940): a body at rest
+                // that asks for no place, by the same room as a holder of another target; a crew's member holding a
+                // claim, by the walk's room. Every rule below tests that one point.
+                let Some(q) = stand(stay, a.who, *size, p, g, t.node) else {
+                    return true;
+                };
+                let stepped = q != p.world;
                 held.iter()
-                        .filter(|(who, _)| **who != a.who)
-                        .any(|(who, h)| {
-                            // A body on an overflow point keeps its space from every table's places (A2-5).
-                            if h.overflow.is_some() {
-                                let c = (size.radius_mm() + h.size.radius_mm() + 140) * 1000;
-                                return (h.world.y - p.world.y).abs() < LEVEL
-                                    && flat(h.world, p.world) < c;
-                            }
-                            // A fine place round a target in a passage or off its ground (ring 0 past the target,
-                            // #5254) lies nearer its neighbours than a pitch: it keeps a body's room from every holder,
-                            // and every place keeps it from a holder of one.
-                            let fine = |(ring, k): (u16, u16)| ring == 0 && k > 0;
-                            if h.target.node != t.node {
-                                return false;
-                            }
-                            // A holder of another target on the same node keeps the two bodies from overlapping
-                            // (both radii): two points sent to a step apart are never granted places inside each
-                            // other (#5605). A crew's member is not kept so: the world moves it with its load or
-                            // keeps it at its grip, and a crew works within reach of its own and other crews. Nor are
-                            // two places of one thing (a loose load's stand places): its def spaced them.
-                            let one_thing = self
-                                .places_of
-                                .get(who)
-                                .is_some_and(|w| self.places_of.get(&a.who) == Some(w));
-                            let free = h.target == t || self.crews.contains(who) || one_thing;
-                            let Some(clearance) =
-                                room(h.size, fine((p.ring, p.k)) || fine(h.place), free)
-                            else {
-                                return false;
-                            };
-                            let dx = i128::from(p.world.x - h.world.x);
-                            let dz = i128::from(p.world.z - h.world.z);
-                            dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
-                        })
-                        // A body at rest there that asks for no place holds the place it stands on, by the same
-                        // room as a holder of another target (#5617); a crew's member is not among them.
-                        || {
-                            let fine = p.ring == 0 && p.k > 0;
-                            still.iter().any(|&(w, s)| {
-                                room(s, fine, false).is_some_and(|c| {
-                                    (w.y - p.world.y).abs() < LEVEL && flat(w, p.world) < c
-                                })
-                            })
+                    .filter(|(who, _)| **who != a.who)
+                    .any(|(who, h)| {
+                        // A body on an overflow point keeps its space from every table's places (A2-5).
+                        if h.overflow.is_some() {
+                            let c = (size.radius_mm() + h.size.radius_mm() + 140) * 1000;
+                            return (h.world.y - q.y).abs() < LEVEL && flat(h.world, q) < c;
                         }
-                        // A crew's member holding a claim is never stepped aside (#6940): no place inside the walk's
-                        // room of where it stands is granted to a walker in no crew, the target's own spot neither.
-                        || holders.iter().any(|&(who, w)| {
-                            who != a.who
-                                && (w.y - p.world.y).abs() < LEVEL
-                                && flat(w, p.world) < HOLDER_ROOM
-                        })
-                        // A place bodies at rest have walled in is not granted (#6040): it goes to one who can walk in.
-                        // The target's own spot is the asker's to reach, by the ladder's make-way if need be (A2-4);
-                        // only the places given in its stead must have a way in.
-                        || walls
-                            && (p.ring, p.k) != (0, 0)
-                            && match way_from {
-                                Some(w) if flat(w, p.world) <= LANE => {
-                                    way_shut(&rest_here, a.who, *size, w, p.world)
-                                }
-                                // From afar: not walled in, nor across the crowd round the target (#6776).
-                                Some(w) => {
-                                    walled(g, t.node, p, &rest_here, a.who, *size)
-                                        || way_shut(&crowd, a.who, *size, w, p.world)
-                                }
-                                None => walled(g, t.node, p, &rest_here, a.who, *size),
+                        // A fine place round a target in a passage or off its ground (ring 0 past the target,
+                        // #5254) lies nearer its neighbours than a pitch: it keeps a body's room from every holder,
+                        // and every place keeps it from a holder of one.
+                        let fine = |(ring, k): (u16, u16)| ring == 0 && k > 0;
+                        if h.target.node != t.node {
+                            return false;
+                        }
+                        // A holder of another target on the same node keeps the two bodies from overlapping
+                        // (both radii): two points sent to a step apart are never granted places inside each
+                        // other (#5605). A crew's member is not kept so: the world moves it with its load or
+                        // keeps it at its grip, and a crew works within reach of its own and other crews. Nor are
+                        // two places of one target or of one thing (a loose load's stand places): its def spaced
+                        // them, unless either was stepped off where the def put it (#6950), which then keeps a
+                        // body's room as any other.
+                        let one_thing = self
+                            .places_of
+                            .get(who)
+                            .is_some_and(|w| self.places_of.get(&a.who) == Some(w));
+                        let spaced = (h.target == t || one_thing) && !stepped && !h.stepped;
+                        let free = spaced || self.crews.contains(who);
+                        let Some(clearance) = room(h.size, fine((p.ring, p.k)) || fine(h.place), free)
+                        else {
+                            return false;
+                        };
+                        let dx = i128::from(q.x - h.world.x);
+                        let dz = i128::from(q.z - h.world.z);
+                        dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
+                    })
+                    // A place bodies at rest have walled in is not granted (#6040): it goes to one who can walk in.
+                    // The target's own spot is the asker's to reach, by the ladder's make-way if need be (A2-4);
+                    // only the places given in its stead must have a way in.
+                    || walls && (p.ring, p.k) != (0, 0) && {
+                        // A stepped place's ways out are its own point's, read afresh (never the table's cache).
+                        let moved;
+                        let p = match stepped {
+                            false => p,
+                            true => {
+                                moved = Place {
+                                    at: q,
+                                    world: q,
+                                    ways: Default::default(),
+                                    ..p.clone()
+                                };
+                                &moved
                             }
+                        };
+                        match way_from {
+                            Some(w) if flat(w, q) <= LANE => way_shut(&rest_here, a.who, *size, w, q),
+                            // From afar: not walled in, nor across the crowd round the target (#6776).
+                            Some(w) => {
+                                walled(g, t.node, p, &rest_here, a.who, *size)
+                                    || way_shut(&crowd, a.who, *size, w, q)
+                            }
+                            None => walled(g, t.node, p, &rest_here, a.who, *size),
+                        }
+                    }
             };
             let moved = match moving {
                 true => {
@@ -1802,7 +1888,7 @@ impl Spots {
                             .held
                             .values()
                             .map(|h| (h.world, h.size))
-                            .chain(still.iter().copied())
+                            .chain(still.iter().map(|&(_, w, s)| (w, s)))
                             .filter(|(w, _)| flat(*w, round.centre_world) <= reach)
                             .map(|(w, s)| (w, (r + s.radius_mm() + 140) * 1000))
                             .collect();
@@ -1832,6 +1918,22 @@ impl Spots {
                             (t.node, &mut tb.expect("the table").places[i])
                         }
                     };
+                    // A place stepped off a member at rest of the asker's own activity is granted where the chooser
+                    // tested it (#6950): the same point, by the same rule ([`stand`]; on the ground's frame, so the
+                    // place's own frame too).
+                    let (to, world) = match overflow {
+                        Some(_) => (p.at, p.world),
+                        None => {
+                            let stay = Stay {
+                                still,
+                                holders,
+                                places_of: &self.places_of,
+                            };
+                            stand(stay, a.who, *size, p, &g, t.node).map_or((p.at, p.world), |q| {
+                                (if q == p.world { p.at } else { q }, q)
+                            })
+                        }
+                    };
                     p.holder = Some(a.who);
                     self.held.insert(
                         a.who,
@@ -1840,11 +1942,12 @@ impl Spots {
                             order: a.order,
                             index: i,
                             size: *size,
-                            at: p.at,
-                            world: p.world,
+                            at: to,
+                            world,
                             place: (p.ring, p.k),
                             node,
                             overflow,
+                            stepped: world != p.world,
                         },
                     );
                     if !self.unrecorded {
@@ -1853,7 +1956,7 @@ impl Spots {
                             who: a.who,
                             target: t,
                             place: (p.ring, p.k),
-                            to: p.at,
+                            to,
                             cost,
                             cause: Cause::Intent(a.order),
                             actor: Actor::World,
