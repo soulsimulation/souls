@@ -23,6 +23,13 @@ try {
   page.on('pageerror', (e) => console.error('page error', String(e).slice(0, 200)));
   await page.clock.install();
   await page.addInitScript(() => { const o = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, a) { if (/webgl/.test(String(t))) a = { ...(a || {}), preserveDrawingBuffer: true }; return o.call(this, t, a); }; });
+  // the page's workers (its stream's history playhead runs on the worker's Date.now) take the page's clock as each
+  // frame is stepped, by a channel of their own, so the history plays on the same stepped clock as the drawing
+  await page.route((u) => /worker[^/]*\.js$/.test(u.pathname), async (r) => {
+    const res = await r.fetch();
+    const shim = 'const __lvNow = Date.now; let __lvT = null; new BroadcastChannel("__lv-clock").onmessage = (e) => { __lvT = e.data; }; Date.now = () => (__lvT ?? __lvNow());\n';
+    await r.fulfill({ response: res, body: shim + (await res.text()) });
+  });
   await page.route((u) => u.pathname === '/__lv/shot.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(shot) }));
   await page.goto(takeUrl(url, { hour: '12:00', shot: true }), { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(worldArrived, null, { timeout: 180_000 });
@@ -34,10 +41,13 @@ try {
   if (!(await page.evaluate(() => window.__soulsShot.cue()))) throw Error('range not in history');
   await page.waitForTimeout(4000); // the range's first tick loaded, its people drawn
   await page.clock.pauseAt(Date.now() + 200);
+  await page.evaluate(() => { (window.__lvClock ??= new BroadcastChannel('__lv-clock')).postMessage(Date.now()); });
   await page.waitForTimeout(1500);
   const n = Math.round((toUs - fromUs) / 1e6 * 60), steps = [17, 16, 17];
   for (let i = 0; i < n; i++) {
     await page.clock.runFor(steps[i % 3]);
+    await page.evaluate(() => { (window.__lvClock ??= new BroadcastChannel('__lv-clock')).postMessage(Date.now()); });
+    await page.waitForTimeout(25); // the worker's frames for that moment reach the page before it draws the next
     const data = await page.evaluate((s) => document.querySelector(s).toDataURL('image/jpeg', 0.93), sel);
     writeFileSync(`${out}/f${String(i).padStart(5, '0')}.jpg`, Buffer.from(data.split(',')[1], 'base64'));
   }
