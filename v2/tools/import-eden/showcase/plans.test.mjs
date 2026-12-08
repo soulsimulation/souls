@@ -12,7 +12,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -106,5 +106,9 @@ test('every showcase plan applies in full to current Eden, in folder order, ever
     for (const l of lines.slice(0, -1)) if (!['applied', 'already'].includes(l.status)) refused.push(`${folder} op ${l.i} ${l.op} ${l.node ?? ''}: ${l.status} ${l.code ?? ''} ${l.detail ?? ''}`);
     if (summary.ok !== true && !lines.slice(0, -1).length) refused.push(`${folder}: ${JSON.stringify(summary)}`);
   }
+  // the world's edit checker as it ended (`edit_check` in health.json): how long its longest check took, and how many
+  // read the whole ground; an op whose check outlasts the edit's 8 s ends `act.timed-out`
+  const health = join(dir, 'world', 'health.json');
+  if (existsSync(health)) console.log(`edit_check ${JSON.stringify(JSON.parse(readFileSync(health, 'utf8')).edit_check)}`);
   assert.deepEqual(refused, []);
 });
