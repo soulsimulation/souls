@@ -53,11 +53,9 @@ struct Walk {
     sequence: u64,
     stream: Hash,
     made: tokio::time::Instant,
-    /// The public records with links, the only ones that can name a recipient.
+    /// The public records with links, the only ones that can name a recipient. What the walker could not see (a
+    /// closed container's contents) is not here: a Soul not found in the walk is looked for by a walk of its own.
     linked: Vec<Arc<[u8]>>,
-    /// False when the walker met a record only it may read: what is under it was not walked, and a Soul not found
-    /// in the walk is looked for by a walk of its own, as before.
-    whole: bool,
 }
 
 pub struct Runtime {
@@ -66,7 +64,9 @@ pub struct Runtime {
     running: Mutex<BTreeSet<String>>,
     reads: Semaphore,
     read: Mutex<Read>,
-    walk: tokio::sync::Mutex<Option<Arc<Walk>>>,
+    /// The newest shared [`Walk`], and the turn to make the next one: one walk at a time.
+    latest: Mutex<Option<Arc<Walk>>>,
+    walking: tokio::sync::Mutex<()>,
     changed: watch::Sender<u64>,
     bells: Mutex<Bells>,
     ringing: Mutex<BTreeSet<String>>,
@@ -82,7 +82,8 @@ impl Runtime {
             running: Mutex::new(BTreeSet::new()),
             reads: Semaphore::new(4),
             read: Mutex::new(Read::default()),
-            walk: tokio::sync::Mutex::new(None),
+            latest: Mutex::new(None),
+            walking: tokio::sync::Mutex::new(()),
             changed: watch::channel(0).0,
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
@@ -573,23 +574,36 @@ impl Runtime {
         }
         match found {
             Some(r) => Some((r, walk.stream)),
-            None if !walk.whole => self.descend(gw, grant, name, minimum).await,
-            None => None,
+            None => self.descend(gw, grant, name, minimum).await,
         }
     }
     /// The newest shared [`Walk`] if it is recent enough for this proof (at least `minimum`'s version; a recheck,
-    /// `minimum` 0, takes one made within [`RECHECK`]), else a new one, walked as `grant`. One walk at a time: those
-    /// asking meanwhile wait for it and take it.
+    /// `minimum` 0, takes one made within [`RECHECK`], or the newest while another walk is under way, which may be
+    /// waiting for a version still to come), else a new one, walked as `grant`. One walk at a time: those asking
+    /// meanwhile wait for it and take it.
     async fn walk(&self, gw: &Gateway, grant: Grant, minimum: u64) -> Option<Arc<Walk>> {
-        let mut latest = self.walk.lock().await;
-        if let Some(w) = latest.as_ref()
-            && (if minimum == 0 {
+        let newest = || {
+            self.latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        };
+        let fresh = |w: &Walk| {
+            if minimum == 0 {
                 w.made.elapsed() < RECHECK
             } else {
                 w.sequence >= minimum
-            })
+            }
+        };
+        let _turn = match self.walking.try_lock() {
+            Ok(turn) => turn,
+            Err(_) if minimum == 0 && newest().is_some() => return newest(),
+            Err(_) => self.walking.lock().await,
+        };
+        if let Some(w) = newest()
+            && fresh(&w)
         {
-            return Some(w.clone());
+            return Some(w);
         }
         let descent = self.descent();
         let (cursor, stream, hashes) = self.root(gw, grant, minimum).await?;
@@ -598,7 +612,6 @@ impl Runtime {
             stream,
             made: tokio::time::Instant::now(),
             linked: Vec::new(),
-            whole: true,
         };
         let mut queue: VecDeque<_> = hashes.into_iter().collect();
         let mut seen = BTreeSet::new();
@@ -626,7 +639,6 @@ impl Runtime {
                 let v = decode(&record).ok()?.value;
                 let m = map(&v)?;
                 if !public(m) {
-                    walk.whole = false;
                     continue;
                 }
                 if m.get(&9)
@@ -647,7 +659,7 @@ impl Runtime {
             }
         }
         let walk = Arc::new(walk);
-        *latest = Some(walk.clone());
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(walk.clone());
         Some(walk)
     }
     /// The world's version (at least `minimum`), its stream and its root hashes, asked as `grant`.
