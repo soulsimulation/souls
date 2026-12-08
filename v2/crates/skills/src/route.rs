@@ -1164,9 +1164,9 @@ impl Route {
                 );
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
                 if probe(body) {
-                    eprintln!("P WAY side={side} k={k} s=({},{}) b=({},{}) clear={} closer={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, (b.x - p.x) / 1000, (b.z - p.z) / 1000, self.clear_to(p, s, near), !(wait && len([aim.x - s.x, aim.z - s.z]) >= l));
+                    eprintln!("P WAY side={side} k={k} s=({},{}) b=({},{}) clear={} closer={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, (b.x - p.x) / 1000, (b.z - p.z) / 1000, self.clear_to(p, s, near, None), !(wait && len([aim.x - s.x, aim.z - s.z]) >= l));
                 }
-                if !self.clear_to(p, s, near) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
+                if !self.clear_to(p, s, near, None) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
@@ -1182,7 +1182,7 @@ impl Route {
         }
         // Against a row of bodies: sideways along it, a little back, to past its end on that side, from where the
         // way on is clear of it.
-        for side in [first, -first] {
+        let row = |side: i64| {
             let mut lat = 0;
             for n in near {
                 let o = [n.position.x - p.x, n.position.z - p.z];
@@ -1197,38 +1197,49 @@ impl Route {
                 }
             }
             let out = lat + pass;
-            let s = Vec3::new(
+            Vec3::new(
                 p.x + side * r[0] * out / l - d[0] * pass / 2 / l,
                 p.y,
                 p.z + side * r[1] * out / l - d[1] * pass / 2 / l,
-            );
+            )
+        };
+        let mut walks = |s: Vec3| matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z);
+        for side in [first, -first] {
+            let s = row(side);
             if probe(body) {
-                eprintln!("P ROW side={side} lat={lat} s=({},{}) clear={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, self.clear_to(p, s, near));
+                eprintln!("P ROW side={side} s=({},{}) clear={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, self.clear_to(p, s, near, None));
             }
-            if !wait
-                && self.clear_to(p, s, near)
-                && matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
-            {
+            if !wait && self.clear_to(p, s, near, None) && walks(s) {
                 return Some((s, false));
             }
         }
         // Hemmed in, no way round from here: a step back the way it came, to look again from there.
         let back = Vec3::new(p.x - d[0] * pass / l, p.y, p.z - d[1] * pass / l);
         if probe(body) {
-            eprintln!("P BACK s=({},{}) clear={} wait={wait}", (back.x - p.x) / 1000, (back.z - p.z) / 1000, self.clear_to(p, back, near));
+            eprintln!("P BACK s=({},{}) clear={} wait={wait}", (back.x - p.x) / 1000, (back.z - p.z) / 1000, self.clear_to(p, back, near, None));
         }
-        if !wait
-            && self.clear_to(p, back, near)
-            && matches!(host.ask(&Ask::Toward { from: body, to: back }), Some(Answer::Point(q)) if q.x == back.x && q.z == back.z)
-        {
+        if !wait && self.clear_to(p, back, near, None) && walks(back) {
             return Some((back, true));
+        }
+        // No step back either (held at that body's room with an edge behind or beside it): past the row's end
+        // again, this time round the body itself. The guard keeps its room, so the walk slides round it where the
+        // straight way would cut through; every other body is passed clear as before (#6185).
+        for side in [first, -first] {
+            let s = row(side);
+            if probe(body) {
+                eprintln!("P ROUND side={side} s=({},{}) clear={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, self.clear_to(p, s, near, Some(b)));
+            }
+            if !wait && self.clear_to(p, s, near, Some(b)) && walks(s) {
+                return Some((s, false));
+            }
         }
         None
     }
 
     /// Whether a straight walk from `p` to `s` keeps out of every near body's space: no point of it comes nearer a
-    /// body than two radii, or than the body is now when that is less (A2-2).
-    fn clear_to(&self, p: Vec3, s: Vec3, near: &[Near]) -> bool {
+    /// body than two radii, or than the body is now when that is less (A2-2). A body at `round` is one the walk slides
+    /// round, held at its room by the guard: only the walk's end keeps two radii from it (#6185).
+    fn clear_to(&self, p: Vec3, s: Vec3, near: &[Near], round: Option<Vec3>) -> bool {
         let room = i128::from(2 * self.room + SLACK);
         let d = [i128::from(s.x - p.x), i128::from(s.z - p.z)];
         let l2 = d[0] * d[0] + d[1] * d[1];
@@ -1238,6 +1249,9 @@ impl Route {
                 i128::from(n.position.z - p.z),
             ];
             let now2 = o[0] * o[0] + o[1] * o[1];
+            if round.is_some_and(|b| b.x == n.position.x && b.z == n.position.z) {
+                return (o[0] - d[0]).pow(2) + (o[1] - d[1]).pow(2) >= room * room;
+            }
             let along = if l2 == 0 {
                 0
             } else {
