@@ -2637,6 +2637,19 @@ impl Bodies {
                                 }));
                     if crowd {
                         self.short.insert(id);
+                        // Held off its place by a body standing off its own (one the world stepped aside), it ended
+                        // within that body's room: it is stepped back out of it, as a walk refused `goal-unreachable`
+                        // is (#5711), so no two bodies rest nearer than both their radii (#6185).
+                        let thing = self.runner.thing_of(body);
+                        let _ = self.unstuck.ladder.step_back(
+                            &mut self.runner,
+                            &self.town,
+                            body,
+                            id,
+                            WALK,
+                            p,
+                            thing,
+                        );
                     }
                     self.stopped_short.insert(id, (mm, crowd));
                 }
@@ -2729,13 +2742,6 @@ impl Bodies {
                 .filter(|b| b.id != s && sim::walk::node_of(b) == node)
                 .map(|b| (b.pose.position, size(b.id)))
                 .chain(moved.iter().map(|&(m, _, to)| (to, size(m))))
-                // The place each walker on this node is granted and has yet to reach: a body stepped aside onto
-                // it, or into its room, would stand there when the walker arrives (#6185).
-                .chain(
-                    c.bodies()
-                        .filter(|b| b.id != s && sim::walk::node_of(b) == node)
-                        .filter_map(|b| Some((*self.runner.granted.get(&b.id)?, size(b.id)))),
-                )
                 .collect();
             let walks = |_, to| {
                 self.runner
