@@ -505,7 +505,7 @@ async fn a_replaced_client_that_is_still_sending_gets_its_close_by_name() {
         let (mut sink, mut stream) = holder.split();
         let flood = tokio::spawn(async move {
             while sink
-                .send(Message::Ping(vec![round as u8; 4096].into()))
+                .send(Message::Ping(vec![round as u8; 125].into()))
                 .await
                 .is_ok()
             {}
