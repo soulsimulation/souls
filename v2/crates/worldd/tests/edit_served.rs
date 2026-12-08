@@ -11691,7 +11691,6 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
         // it was read depended on the runner's speed, not on the world.
         let seen: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
         let before = bodies_settled(&w, &crew_bodies, "before the set-in");
-        let beam_before = where_is(&w, beam).2;
         let moved = |a: &[Vec3], b: &[Vec3]| {
             a.iter()
                 .zip(b)
@@ -11710,24 +11709,6 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
         assert_eq!(got.kind, 1, "beam seated in {slot}");
         let seen: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
         let after = bodies_settled(&w, &crew_bodies, "after the set-in");
-        let beam_after = where_is(&w, beam).2;
-        for k in 0..crew_bodies.len() {
-            println!(
-                "crew of {n}: carrier {k} from the beam's middle before {:?} after {:?} mm; the beam went {:?} mm",
-                [
-                    (before[k].x - beam_before.x) / 1000,
-                    (before[k].z - beam_before.z) / 1000
-                ],
-                [
-                    (after[k].x - beam_after.x) / 1000,
-                    (after[k].z - beam_after.z) / 1000
-                ],
-                [
-                    (beam_after.x - beam_before.x) / 1000,
-                    (beam_after.z - beam_before.z) / 1000
-                ]
-            );
-        }
         println!(
             "crew of {n}: moved {:?} mm from the put's answer to rest",
             moved(&seen, &after)
