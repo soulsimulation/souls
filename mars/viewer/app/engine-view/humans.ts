@@ -84,6 +84,14 @@ import {PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
 import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './bicycle.ts';
 
 type Hands = { left?: Vec3; right?: Vec3 };
+/** #6912: a wave's samples (take-replay.ts `waveSamples`) with the newest one's missing age, or its missing length once it
+ *  has ended, taken from the take's record of that wave (`gestureSpan`, world µs) at world µs `now`; else as they are. */
+export function gestureWaves(samples: readonly WaveSample[] | undefined, span: GestureSpan, now: number): readonly WaveSample[] | undefined {
+  const last = samples?.at(-1);
+  if (!last || span.activity !== 'wave') return samples;
+  const filled = last.released === undefined ? { ...last, age: last.age ?? (now - span.start) / 1e6 } : { ...last, duration: last.duration ?? (span.end - span.start) / 1e6 };
+  return [...samples!.slice(0, -1), filled];
+}
 /** Cosmetic point bearing, never a native hand endpoint. Coordinates are world metres ([x, z] or [x, z, the height aimed
  *  at]; an older chunk's two numbers aim level); times are world µs. */
 /** #5624: a one-off gesture as v2's take records it (takes.ts `gestureSpanRec`): its activity, start and end, world µs. */
@@ -1096,7 +1104,14 @@ export class HumanViews {
       v.instrument=f.instrument;v.game=f.game;v.gameTick=f.gameTick;v.gameDt=f.gameDt;
       v.speed = typeof f.speed === 'number' ? f.speed : 0;
       v.gait = chooseGait(v.gait, v.speed, t, act === 'jog' || act === 'run'); v.running = v.gait.running;
-      v.since = seatMove?.activity ? seatMove.since : f.activityAge;
+      // #6912: a one-off gesture's age is the clock less the take's record of its start (`gestureSpan`), never the take
+      // window's history, which has none when the window began after the gesture did (a seek, a link to a moment). Once
+      // it has ended, the body is back on its base activity from the record's end, and the gesture it comes from ran
+      // from the record's start to its end.
+      const span = f.gestureSpan, spanNow = f.gestureSpanTime, spanOn = !!span && spanNow !== undefined && spanNow >= span.start;
+      const spanAge = spanOn && span!.activity === act && spanNow! < span!.end ? (spanNow! - span!.start) / 1e6 : undefined;
+      const spanBack = spanOn && spanNow! >= span!.end && f.activityAge === undefined && (act === 'idle' || act === f.baseActivity);
+      v.since = seatMove?.activity ? seatMove.since : spanAge ?? f.activityAge ?? (spanBack ? (spanNow! - span!.end) / 1e6 : undefined);
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
       v.seatPlan = seatPlan; v.seatGlide = f.seatGlide;
@@ -1106,9 +1121,10 @@ export class HumanViews {
       v.restAge = f.restAge;
       v.walkAge = f.walkAge;
       v.restAgeAtWalk = f.restAgeAtWalk;
-      v.prevAct = f.prevActivity;v.prevDuration=f.prevActivityDuration;v.prevInstrument=f.prevInstrument;
-      v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=f.waveSamples;v.waveClock=f.waveClock;
-      v.prevBase = f.prevActivity === undefined ? undefined : baseOf(f.prevActivity, f.prevBaseActivity);
+      v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;
+      v.prevDuration = spanOn && spanNow! >= span!.end && v.prevAct === span!.activity ? (span!.end - span!.start) / 1e6 : f.prevActivityDuration;
+      v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=spanOn?gestureWaves(f.waveSamples,span!,spanNow!):f.waveSamples;v.waveClock=f.waveClock;
+      v.prevBase = v.prevAct === undefined ? undefined : baseOf(v.prevAct, f.prevBaseActivity);
       v.partner = f.partner;
       v.partnerP = undefined;
       v.handHold = f.handHold; v.rps = f.rps; v.hgTick = f.handGameTick; v.hgDt = f.handGameDt; v.holdP = undefined;
@@ -1236,14 +1252,15 @@ export class HumanViews {
     const letGo = v.activity !== 'sing' && v.prevAct === 'sing' && (v.since ?? 9) < SING_LET_GO && !GAIT_ACTS.has(v.activity);
     const fluteRelease=v.activity==='idle'&&v.prevAct==='play-music'&&v.prevInstrument==='flute'&&v.since!==undefined&&v.since<.8;
     const pianoRelease=v.activity!=='play-piano'&&(v.prevAct==='play-piano'||v.prevAct==='play-music'&&(v.prevInstrument==='piano'||v.prevInstrument==='keyboard'))&&v.since!==undefined&&v.since<PIANO_FADE;
-    // #5624: a one-off gesture (a bow, a point) is drawn from the record and the clock only, never from a frame drawn
-    // before: its age is the clock less the take's record of its start (`gestureSpan`), its return to rest over
-    // GESTURE_RETURN the clock less its end (cut where it was interrupted). A take without that record (an old recording)
-    // gives the age (`since`); one with neither began before this page joined, and is drawn idle.
+    // #5624: a one-off gesture is drawn from the record and the clock only, never from a frame drawn before: its age
+    // (`since`, #6912) is the clock less the take's record of its start (`gestureSpan`); a bow's or a point's return to
+    // rest over GESTURE_RETURN is the clock less its end (cut where it was interrupted). A take without that record (an
+    // old recording) gives the age from its history; a bow or a point with neither began before this page joined, and
+    // is drawn idle.
     const span=v.gestureSpan&&v.gestureSpanTime!==undefined&&v.gestureSpanTime>=v.gestureSpan.start&&RETURNS.has(v.gestureSpan.activity)?v.gestureSpan:undefined;
-    const spanNow=v.gestureSpanTime??0, gestureAge=!RETURNS.has(v.activity)?undefined:span?.activity===v.activity?(spanNow-span.start)/1e6:v.since;
+    const spanNow=v.gestureSpanTime??0;
     const back=v.activity==='idle'&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
-    const drawnAct=RETURNS.has(v.activity)&&gestureAge===undefined?'idle':v.activity;
+    const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
     const point = v.pointAim, pointNow = v.pointAimTime;
     // #6028: a one-hand gesture's frame on the arm the world recorded (the point below is aimed on its own recorded arm).
     const handed = (f: ActivityFrame | null, gesture: string) => ONE_HAND_GESTURES.has(gesture) ? onRecordedHand(f, v.gestureHand) : f;
@@ -1264,7 +1281,7 @@ export class HumanViews {
       : fluteRelease ? activityFrame('play-music','idle',tSec-v.since!,pairPhase,{instrument:'flute',actorId:h.name,released:v.since,priorAge:v.prevDuration})
       : pointFrame ?? (gestureBack ? handed(activityFrame(span!.activity,v.base,tSec,pairPhase,{released:back,priorAge:(span!.end-span!.start)/1e6}),span!.activity)
       : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,released:v.since,priorAge:v.prevDuration})
-      : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, pairPhase, { groundSeat: v.groundSeat, since: gestureAge ?? v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
+      : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, pairPhase, { groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
     // posture-transition.ts: over a change of posture a face-down plank tilts up from (down to) the feet; after getting up
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)
     const pn = lib.posture;
