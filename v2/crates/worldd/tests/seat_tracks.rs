@@ -913,3 +913,49 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
         "stepped off onto the stand point"
     );
 }
+
+#[test]
+fn diag6995_walker_lines() {
+    let room = sim::controller::LANDING_ROOM;
+    for d in [0i64, 50_000, 100_000, 150_000, 200_000, 250_000, 300_000] {
+        for (x0, x1) in [(-1_500_000i64, 1_500_000i64), (-3_000_000, 3_000_000)] {
+            let (sat, at) = seated();
+            let placed = sat.placed();
+            let from = Vec3::new(seat().x + x0, 0, stand().z + d);
+            let Ok(mut b) = world_of(&placed, at, start(), &[(other(), from)], false) else {
+                println!("DIAG6995 d={d} x0={x0}: no world");
+                continue;
+            };
+            let mut now = at + TICK;
+            b.step(now);
+            println!("DIAG6995 sitter mark {:?}", b.runner.controller.near().body(body()));
+            let across = Ask::Walk {
+                node: b.runner.controller.body(other()).unwrap().pose.frame.node,
+                point: Some(Vec3::new(seat().x + x1, 0, stand().z + d)),
+                gait: None,
+            };
+            if ask_by(&mut b, other(), 1, across, &mut now).is_err() {
+                println!("DIAG6995 d={d} x0={x0}: walk refused");
+                continue;
+            }
+            let near = |b: &Bodies| dist(place_of(b, other()), (stand().x, stand().z));
+            let (mut min, mut inside, mut zmin, mut zmax) = (i64::MAX, 0, i64::MAX, i64::MIN);
+            for _ in 0..200 {
+                now += TICK;
+                b.step(now);
+                let g = near(&b);
+                let p = place_of(&b, other());
+                min = min.min(g);
+                zmin = zmin.min(p.1);
+                zmax = zmax.max(p.1);
+                if g < room {
+                    inside += 1;
+                }
+            }
+            println!(
+                "DIAG6995 d={d} x0={x0}: min gap {min} µm, {inside} ticks inside room, z {zmin}..{zmax}, end {:?}",
+                place_of(&b, other())
+            );
+        }
+    }
+}
