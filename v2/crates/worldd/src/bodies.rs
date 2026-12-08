@@ -2729,6 +2729,13 @@ impl Bodies {
                 .filter(|b| b.id != s && sim::walk::node_of(b) == node)
                 .map(|b| (b.pose.position, size(b.id)))
                 .chain(moved.iter().map(|&(m, _, to)| (to, size(m))))
+                // Where each body the world is moving on this node will stand: one stepped aside a moment ago is
+                // still on its way, and its end is taken as much as where it is now (#6185).
+                .chain(
+                    c.bodies()
+                        .filter(|b| b.id != s && sim::walk::node_of(b) == node)
+                        .filter_map(|b| Some((*c.track_line(b.id)?.last()?, size(b.id)))),
+                )
                 .collect();
             let walks = |_, to| {
                 self.runner
