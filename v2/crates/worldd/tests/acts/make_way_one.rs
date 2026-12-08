@@ -153,37 +153,19 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
         panic!("one body stepped aside")
     };
     assert_eq!((s, from), (still(), gap()), "the still body steps aside");
-    // The second body stands a metre on past where that step ends and walks back toward the gap, through where the
-    // step ends: the step aside is planned as it sets off, round where it stands then.
+    // The second body stands 0.6 m on past where that step ends, still: the step aside is planned round it. As the
+    // step begins, it is sent to where the step ends, and is there first.
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let d = gap_of(from, to).max(1);
-    let third = Vec3::new(to.x + dx * 1_000_000 / d, 0, to.z + dz * 1_000_000 / d);
-    let through = Vec3::new(to.x - dx * 3_000_000 / d, 0, to.z - dz * 3_000_000 / d);
+    let third = Vec3::new(to.x + dx * 600_000 / d, 0, to.z + dz * 600_000 / d);
     let (mut b, mut ended, mut entries) = stalled(third);
-    send(&mut b, w2(), id(6189), through);
-    // The first tick it has set off that a way aside is found round it.
-    let (s, from, to) = loop {
-        tick(&mut b, &mut ended, &mut entries);
-        assert!(b.runner.now < 4_000_000, "a way aside is found");
-        if place(&b, w2()) == third {
-            continue;
-        }
-        let aside = b.make_way(w1());
-        println!(
-            "A1 #6188 t {}: the second body at {:?}, granted {:?}; stepped aside {aside:?}",
-            b.runner.now,
-            place(&b, w2()),
-            b.runner.granted.get(&w2())
-        );
-        if let [one] = aside[..] {
-            break one;
-        }
+    let [(s, from, to)] = b.make_way(w1())[..] else {
+        panic!("one body stepped aside, the second body standing by")
     };
     assert_eq!((s, from), (still(), gap()), "the still body steps aside");
+    send(&mut b, w2(), id(6189), to);
     println!(
-        "A1 #6188: the still body steps aside from {from:?} to {to:?}; the second body walks from {third:?}, at {:?} \
-         now, through it to {through:?}",
-        place(&b, w2())
+        "A1 #6188: the still body steps aside from {from:?} to {to:?}; the second body walks there from {third:?}"
     );
     let ids: Vec<Id> = [w1(), w2(), still()]
         .into_iter()
