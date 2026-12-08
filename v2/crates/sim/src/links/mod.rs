@@ -44,7 +44,8 @@
 //!   the same way on another thing's floor its top meets at its height (Eden's roof stairs onto their roofs, #1960),
 //!   and a flight's foot on the open ground is carried out along it past its own solids, onto the ground.
 //! - **Ends on the terrain.** An end on the open ground stands at the ground's height there (#3227,
-//!   `ground::scene::Terrain::ground`), as a body on it does (N11a), though N3's pieces of it are a plan at 0.
+//!   `ground::scene::Terrain::ground`), as a body on it does (N11a), though N3's pieces of it are a plan at 0: on the
+//!   top of the ground cover or low box there (`Terrain::with_tops`, #6817), where a crossing stands the body.
 //! - **Shores** (N11c, #3218). Where dry ground meets wading ground, a [`Kind::Wade`] (`souls:wade`); where wading
 //!   ground or dry ground meets swimming water, a [`Kind::Swim`] (`souls:swim`). No link of the tree (its id is
 //!   derived, [`shore_id`]): the routes find them along the edges the open ground's pieces share (`crate::routes`).
@@ -410,8 +411,9 @@ pub struct Open<'a> {
     /// The doors standing on the open ground, by the doorway each stands in ([`ground_doors`]): a building's outer
     /// door may be a thing of the ground, not of the building.
     pub doors: &'a BTreeMap<Id, Id>,
-    /// The open ground's terrain (N1b), if any: an end on the open ground stands at its height (#3227), as a body
-    /// there does (N11a's mover), though N3's pieces of it are a plan at 0.
+    /// The open ground's terrain (N1b), if any, with the tops a body stands on (`Terrain::with_tops`): an end on the
+    /// open ground stands at its height (#3227, #6817), as a body there does (N11a's mover), though N3's pieces of it
+    /// are a plan at 0.
     pub terrain: Option<&'a Terrain>,
 }
 

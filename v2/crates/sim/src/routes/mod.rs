@@ -687,20 +687,30 @@ impl Map {
         size: Size,
         version: &dyn Fn(Id) -> u64,
     ) -> Result<Map, String> {
-        let open = OpenGround::of(tree, ground, size.radius_mm())?;
+        let scene = crate::ground::Scene::of(tree, ground)?;
+        let tops = (scene.terrain.as_ref())
+            .map(|t| t.with_tops(&[&scene.covers[..], &scene.tops[..]].concat()));
+        let mut open = OpenGround::prepare(&scene, size.radius_mm())?;
+        if let Some(t) = scene.terrain {
+            open = open.on(t);
+        }
         let cuts = open.cut_all(1);
-        Ok(Map::build_cut(tree, ground, size, version, &open, &cuts, 1)?.0)
+        Ok(Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1)?.0)
     }
 
     /// As [`Map::build_for`], on the open ground `open_ground` already cut into `cuts` (in its squares' order), and
     /// with the buildings it read, before their floors were joined, the open ground's gates last, and the joins found
-    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins).
+    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
+    /// terrain with the tops of its ground cover and low boxes ([`crate::ground::scene::Terrain::with_tops`]), the
+    /// height a body stands at there: a link's end on the open ground stands on it (#6817).
+    #[allow(clippy::too_many_arguments)]
     pub fn build_cut(
         tree: &Tree,
         ground: Id,
         size: Size,
         version: &dyn Fn(Id) -> u64,
         open_ground: &OpenGround,
+        tops: Option<&crate::ground::scene::Terrain>,
         cuts: &[((i32, i32), crate::ground::Patch)],
         threads: usize,
     ) -> Result<Cut, String> {
@@ -795,7 +805,7 @@ impl Map {
                     meets: &ground_meets,
                     on: &on,
                     doors: &gdoors,
-                    terrain: open.terrain(),
+                    terrain: tops,
                 };
                 Building::read_sized(tree, id, Some(open), radius)
             };
@@ -832,7 +842,7 @@ impl Map {
             meets: &ground_meets,
             on: &on,
             doors: &gdoors,
-            terrain: open.terrain(),
+            terrain: tops,
         };
         let gates = Building::of_ground(tree, open, &known)?;
         buildings.push((gates, HashMap::new()));

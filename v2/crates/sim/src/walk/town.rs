@@ -296,10 +296,10 @@ struct OpenCut {
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
     doors: BTreeMap<Id, Id>,
-    /// The terrain, as the cut, the index and the buildings read it: no tops.
+    /// The terrain, as the cut and the index read it: no tops.
     terrain: Option<Arc<Terrain>>,
-    /// The same terrain with the tops of the ground cover over it (#5906): only the height a body on the open ground
-    /// stands at reads them ([`Terrain::with_tops`]).
+    /// The same terrain with the tops of the ground cover over it (#5906): the height a body on the open ground stands
+    /// at reads them ([`Terrain::with_tops`]), and so does a link's end there, where a crossing stands it (#6817).
     tops: Option<Arc<Terrain>>,
 }
 
@@ -1496,10 +1496,12 @@ impl Town {
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared.
+        let mut tops_moved = false;
         if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
             let now = raw.with_tops(&r.index.tops());
             if !now.same_tops(t) {
                 cut_open.tops = Some(Arc::new(now));
+                tops_moved = true;
             }
         }
         // The ground's doors (S13): a building placed or removed may bring or take one.
@@ -1555,6 +1557,20 @@ impl Town {
             }
         }
         let cut: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
+        // New tops move where a link's end on the open ground stands (#6817): each building that reaches a square cut
+        // again is read again on them, as a whole build reads it.
+        if tops_moved {
+            let side = crate::ground::SQUARE * 1000;
+            let meets = |r: &[i64; 4], &(i, j): &(i32, i32)| {
+                let (x, z) = (i64::from(i) * side, i64::from(j) * side);
+                r[0] <= x + side && x <= r[2] && r[1] <= z + side && z <= r[3]
+            };
+            for (t, r) in basis.reach.iter() {
+                if cut.iter().any(|sq| meets(r, sq)) {
+                    things.insert(*t);
+                }
+            }
+        }
         let mut buildings = if things.is_empty() {
             Vec::new()
         } else {
@@ -1626,7 +1642,7 @@ impl Town {
             meets: &open.meets,
             on: &on,
             doors: &open.doors,
-            terrain: open.terrain.as_deref(),
+            terrain: open.tops.as_deref(),
         };
         let all: BTreeSet<Id> = known
             .iter()
@@ -1658,7 +1674,7 @@ impl Town {
                 meets: &open.meets,
                 on: &on,
                 doors: &open.doors,
-                terrain: open.terrain.as_deref(),
+                terrain: open.tops.as_deref(),
             };
             Building::read_sized(after, thing, Some(o), basis.size.radius_mm()).ok()
         };
@@ -2094,6 +2110,7 @@ impl Town {
                 size,
                 &|n| versions.of(n),
                 &open,
+                tops.as_deref(),
                 &cuts,
                 threads,
             )
