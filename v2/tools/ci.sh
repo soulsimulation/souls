@@ -90,7 +90,14 @@ step no-dead-paths node tools/ci/no-dead-paths.mjs
 # `cargo test -p worldd` runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the
 # worldd leg with no edit here) and the doc tests.
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
-tests_rest() { step tests cargo test --workspace --exclude sim --exclude worldd --locked; }
+# The rest's doc tests run first, in their own cargo run (#6795): a test that builds a binary into this target folder
+# (`cargo build -p worldd`, with another package set) rebuilds replica's rlib, which is a cdylib too and so has no hash
+# in its file name; the doc tests of the same cargo run, after it, would then be handed that rlib and fail
+# (E0463: can't find crate for `sim`). `--all-targets` is the rest: every target but the doc tests.
+tests_rest() {
+  step tests-doc cargo test --workspace --exclude sim --exclude worldd --locked --doc
+  step tests cargo test --workspace --exclude sim --exclude worldd --locked --all-targets
+}
 tests_sim() { step tests-sim cargo test -p sim --locked; }
 tests_worldd() {
   local f args=()
