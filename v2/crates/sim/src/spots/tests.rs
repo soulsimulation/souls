@@ -300,45 +300,43 @@ fn a_place_walled_in_by_bodies_at_rest_is_not_granted() {
 /// for less, or moving, it keeps its place.
 #[test]
 fn a_walker_held_with_its_way_in_shut_is_granted_again_from_where_it_stands() {
-    // Near its place, and 12 m from it (#6776; once only within 6 m): a held walk into a crowd ends at the crowd's edge.
-    for from in [Vec3::new(-3_000_000, 0, 0), Vec3::new(-12_000_000, 0, 0)] {
-        let ask = ask_6040(from);
-        let mut spots = Spots::new();
+    let from = Vec3::new(-3_000_000, 0, 0);
+    let ask = ask_6040(from);
+    let mut spots = Spots::new();
+    spots
+        .write_sized(
+            &mut Open6040,
+            &[(ask, Size::Standard)],
+            &ring_6040()[..1],
+            0,
+        )
+        .unwrap();
+    let held = spots.of(ask.who, &ask.target).unwrap().unwrap();
+    assert!(flat(held, Vec3::ZERO) < 1_000_000, "{held:?}");
+    // Seen on its way from the first pass after its grant.
+    let ring = ring_6040();
+    let first = 50_000;
+    let mut t = 0;
+    while t < first + STUCK {
+        t += 50_000;
         spots
-            .write_sized(
-                &mut Open6040,
-                &[(ask, Size::Standard)],
-                &ring_6040()[..1],
-                0,
-            )
+            .write_sized(&mut Open6040, &[(ask, Size::Standard)], &ring, t)
             .unwrap();
-        let held = spots.of(ask.who, &ask.target).unwrap().unwrap();
-        assert!(flat(held, Vec3::ZERO) < 1_000_000, "{held:?}");
-        // Seen on its way from the first pass after its grant.
-        let ring = ring_6040();
-        let first = 50_000;
-        let mut t = 0;
-        while t < first + STUCK {
-            t += 50_000;
-            spots
-                .write_sized(&mut Open6040, &[(ask, Size::Standard)], &ring, t)
-                .unwrap();
-            if t < first + STUCK {
-                assert_eq!(spots.of(ask.who, &ask.target).unwrap().unwrap(), held);
-                assert!(spots.revoked().is_empty());
-            }
+        if t < first + STUCK {
+            assert_eq!(spots.of(ask.who, &ask.target).unwrap().unwrap(), held);
+            assert!(spots.revoked().is_empty());
         }
-        assert_eq!(spots.revoked(), vec![ask.who]);
-        let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
-        assert!(flat(got, Vec3::ZERO) > 1_300_000, "{got:?}");
-        assert!(spots.record.iter().any(|e| matches!(
-            e,
-            Entry::Release {
-                why: "way-shut",
-                ..
-            }
-        )));
     }
+    assert_eq!(spots.revoked(), vec![ask.who]);
+    let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+    assert!(flat(got, Vec3::ZERO) > 1_300_000, "{got:?}");
+    assert!(spots.record.iter().any(|e| matches!(
+        e,
+        Entry::Release {
+            why: "way-shut",
+            ..
+        }
+    )));
 }
 
 /// #6776: a place not walled in, whose straight way from the asker crosses bodies at rest, is not granted however far
@@ -363,6 +361,10 @@ fn a_place_whose_way_in_crosses_bodies_at_rest_is_not_granted_from_afar() {
         !way_shut(&rest, ask.who, Size::Standard, from, got),
         "its way in is open: {got:?}"
     );
+    assert!(
+        got.x < 0 && flat(got, Vec3::ZERO) > 1_300_000,
+        "at the crowd's edge on the asker's side: {got:?}"
+    );
     // The places of ring 1 are free and not walled in: the crowd alone keeps them from this asker.
     let inner = spots
         .table(&ask.target)
@@ -379,6 +381,31 @@ fn a_place_whose_way_in_crosses_bodies_at_rest_is_not_granted_from_afar() {
             .all(|&p| way_shut(&rest, ask.who, Size::Standard, from, p)),
         "every place of ring 1 lies across the crowd"
     );
+}
+
+/// #6776: bodies at rest beside a far asker shut no place: two stand 1 m ahead of it, 12 m from the target, across
+/// its straight way to every place. The asker is granted a place of ring 1 as if they were not there (the walk goes
+/// round them; the line that far off is not yet the walk).
+#[test]
+fn bodies_at_rest_beside_a_far_asker_shut_no_place() {
+    let from = Vec3::new(-12_000_000, 0, 0);
+    let ask = ask_6040(from);
+    let id = |n: u64| Id::new(replica::ids::Scope([0x60; 16]), n).unwrap();
+    let mut rest = ring_6040()[..1].to_vec();
+    for (k, z) in [(0, -300_000), (1, 300_000)] {
+        rest.push((
+            id(200 + k),
+            node(),
+            Vec3::new(-11_000_000, 0, z),
+            Size::Standard,
+        ));
+    }
+    let mut spots = Spots::new();
+    spots
+        .write_sized(&mut Open6040, &[(ask, Size::Standard)], &rest, 0)
+        .unwrap();
+    let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+    assert!(flat(got, Vec3::ZERO) < 1_000_000, "{got:?}");
 }
 
 /// Open ground beyond 1 m of the origin, and a pocket within 0.2 m of it that no walk from outside reaches: the ground
