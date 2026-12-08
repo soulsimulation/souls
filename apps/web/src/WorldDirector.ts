@@ -321,8 +321,9 @@ export class WorldDirector {
    *  view was the establishing shot already. The first opening is then over at once: the first choice is the Souls, not
    *  7 to 14 s more of the same view. Survives reset() (the first take's scene resets the broadcast); used by one opening. */
   openingShown = false;
-  /** #5182: the opening was skipped at night with Souls drawn; until the first choice, a walker beats a dark empty view. */
-  private nightFirst = false;
+  /** #5182: the opening was skipped at night with Souls drawn; until the first choice, a walker beats a dark empty view.
+   *  #7048: by day too when no awake Soul is near the opening view: the first choice is a Soul, not an empty town. */
+  private soulFirst = false;
   /** #6511: when the last view began, the gap drawn to the next while Souls act, whether anyone acts (a live story, a
    *  voice, an event, an activity scored ACTING or more: not walking, sitting or standing), since when and when last. */
   private lastView = -Infinity;
@@ -373,7 +374,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.nightFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; }
+  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
@@ -446,9 +447,12 @@ export class WorldDirector {
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
     // #5182: at night with Souls drawn there is no opening hold either (the first view would be dark ground).
+    // #7048: nor by day when Souls are awake and none of them is near the opening view (the first view would be an empty town).
     if (input.landmarks.length && this.started === null) {
-      this.nightFirst = night(input) && input.bodies.length > 0;
-      this.started = this.openingShown || this.nightFirst ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity;
+      // (awake: not asleep, and out of the water, where a lone Soul is never a shot of its own)
+      const awake = input.bodies.filter(b => !/sleeping|swimming/.test(activityScore(b.activity).label) && b.p[1] >= IN_WATER_Y);
+      this.soulFirst = night(input) ? input.bodies.length > 0 : awake.length > 0 && !nearView(input.landmarks[0], awake);
+      this.started = this.openingShown || this.soulFirst ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity;
     }
     for (const [k, until] of this.banned) if (until <= now) this.banned.delete(k);
     for (const [k, until] of this.cooling) if (until <= now) this.cooling.delete(k);
@@ -475,7 +479,7 @@ export class WorldDirector {
     const floor = this.floor(input, all);
     this.act(input, all);
     const choice = this.decide(input, all, floor, mine);
-    if (choice) this.nightFirst = false;
+    if (choice) this.soulFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected is the only exception).
     if (choice && choice.key !== this.current?.key) {
       if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
@@ -828,7 +832,8 @@ export class WorldDirector {
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
     if (!best || effective(best) < threshold) {
       // #5182: the first choice at night, and no view has a Soul near: the best subject there is, whatever its score
-      if (best && this.nightFirst && night(input) && !nearViews(input).length) return best;
+      // (#7048: by day, with no awake Soul near the opening view, the same: an idle Soul is still the town's one person)
+      if (best && this.soulFirst && (!night(input) || !nearViews(input).length)) return best;
       // #6510: a thing that changed with nobody near, once a minute at most
       const thing = this.thing(input, now); if (thing) return thing;
       // C21: after a town view has had its time, the walker least recently shown (never shown first) takes a turn

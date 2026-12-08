@@ -66,12 +66,17 @@ prove interrupted pending operations or crash replay.
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
    the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
    A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
-   it names its join as the cause. Leave is always accepted and leaves the Soul free where it stands, with a load
-   it held supported by the others or safely set down. If it is the last physical holder of an unbraced standing
-   part or carried load and nobody can take over, leave safely lowers it first with support and hand contacts maintained, then
-   frees the Soul automatically without another command. If lowering cannot proceed, the world publishes why.
-   The first four expire and can be cancelled; taking part
-   lasts until leave. Each is recorded as the agent's; an order is in the log, so it survives a restart.
+   it names its join as the cause. Leave is always accepted. Joined construction may keep it pending until the
+   next physically safe operation checkpoint through general activity/entry semantics, not whole-building
+   completion or merely an animation end while support still needs the member. A stalled operation needs tested
+   safe recovery or abort. The concrete boundary, files and cost must be specified before implementation; this
+   rule adds no policy field or API. Reuse pending leave, lowering, movement ownership and receipts, preserving
+   already stronger behavior. Ordinary carry and unrelated activities and commands retain their existing leave
+   semantics: a load stays supported by real holders or is safely set down; a final holder with nobody to take
+   over is released automatically after safe lowering, with a visible reason if lowering is blocked.
+   The first four expire and can be cancelled; taking part lasts until leave. Each is recorded as the agent's;
+   an order is in the log, so it survives a restart. The [V1 contract](../../docs/architecture/group-builds-v1.md)
+   requires valid recoverable physical state and exactly-once effects, rather than exact animation continuation.
 6. **Fallbacks are ranked and bounded:** at most 4, each another act `{2: verb, 3: target, 4: parameters, 8:
    resources}`, carried by an act only and tried by the engine, in order, when the one before is refused at commit
    (`fallbacks-too-many`, `fallback-not-an-act`, `fallbacks-not-on-an-act`). A client's own retries (SA-C8, #2989,
@@ -165,7 +170,9 @@ would (a carry breaks off and its load is set down where it is), caused and acte
 told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. A member of a
 thing (not an activity) whose own leave passes a link on (a card table's turn, #6485) is taken out the same way: that
 leave's unlinks are written by the world, the turn going to the next member, with `souls:member-gone` `{1: the thing,
-2: body, 3: Soul, 4: away since µs, 5: 1 when the link it passed on found nobody left, the round over}`; its body is not
+2: body, 3: Soul, 4: away since µs, 5: 1 when the link it passed on found nobody left, the round over, 6: a refusal's name when the link could not be passed
+on (#7028: `id-counter-exhausted`, no id left to mint the next holder's link, or `away-leave-unwritten`, the
+world's write of this leave refused six times, each asked again 10 s later): it is only taken down, the round over}`; its body is not
 moved and stays in its seat. Where letting go
 would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
 holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:

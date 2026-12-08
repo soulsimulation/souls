@@ -102,7 +102,7 @@ pub mod amounts;
 mod links;
 pub mod stock;
 
-pub use links::{Passed, leave_links};
+pub use links::{LeftLinks, Passed, leave_links};
 pub use stock::{Stocked, Stocks};
 
 use std::collections::{BTreeMap, BTreeSet};

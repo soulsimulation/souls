@@ -367,6 +367,13 @@ A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a membe
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to eight.
+A role whose `places` stand it in `"shape": "pairs"` on open ground (#6491) pairs the activity's members in the order
+they join (0 and 1, 2 and 3), and the activity's node says who is whose partner (its field 5). Each pair keeps its own
+two places, partners facing across `row_mm` (else `apart_mm`; within the held move's reach) and each pair `apart_mm`
+from the next, filled from the middle outward;
+on the beat each member's move is aimed at its partner instead of its own body. A held move then lasts while both stay:
+when one leaves, only its partner's hold is let go, the partner keeps its place and waits, and the next to join takes
+the free place facing it (`together/partner_dance.json`).
 `"follows": true` (0.135 G2) marks the role whose member follows the other's: once the offer is accepted, the follower's
 own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1 to 2.5 m behind, until either
 leaves, the follower acts on its own, or the order ends (`follow`).
@@ -726,7 +733,8 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   this thing: anyone takes down an out-of-date poster; it writes only this thing's own links, Engine v2 T6's rule that
   an entry writes its own node; an unlink of the actor's may add `"to": {"next": <role>}`, #6485: the link it held
   passes on to that role's next holder after it, and when it was the role's last holder the link is only taken down,
-  the round over),
+  the round over; it comes before the actor's own unlink of that role, or it finds no next holder, and the format
+  refuses it `pass-after-role-unlink`, #7028),
   `create` (a kind, `here`, in a slot or in the hand; `set`, a list of `{field, to}`, gives the made thing fields chosen at
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
   gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
@@ -838,8 +846,9 @@ not prove visible contact.
   passes the leaver's turn on (`unlink` with `to: {"next": "player"}`), if it holds it, before its role, so the table
   never waits for one who has gone; the last player leaving with the turn ends the round. A member whose Soul's client
   is away two minutes is taken out the same way by the world where its thing's own leave passes a link on (only its
-  unlinks, as `souls:member-gone` with field 5 saying whether the round ended; the body is not moved,
-  `worldd` `Acts::away_leaves`).
+  unlinks, as `souls:member-gone` with field 5 saying whether the round ended and field 6, #7028, naming why when the
+  world could not pass the link on and only took it down: `id-counter-exhausted`, or `away-leave-unwritten` once its
+  write of the leave was refused six times; the body is not moved, `worldd` `Acts::away_leaves`).
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While
@@ -876,6 +885,16 @@ hall lecture, and two open-ground activities (group jumping jacks, nod to each o
 hand-written entries, which keep their bytes; for those the check compares apart from form names and key order. The
 engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`) reads past `from`; `raise_a_toast` is the first entry
 published from a short file.
+
+Two sides and a score (#6490) are written with these blocks and nothing else: the pétanque piste
+(`content/activities/petanque_piste.json`) and the quiz (`content/activities/quiz.json`) each have two open roles of
+the same `most`, `side_a` and `side_b`, so a plain join fills them evenly (the open role with the fewest holders); an
+`int` field per side whose name ends in `_score`, raised by a form's `set` with `by: 1` while neither count has reached the target (two `state` needs `at_most`); a `winner` enum and a `phase`
+enum that `roles.now.stage` names; a form per side that anyone may send once a `state` need `at_least` the target is
+met, setting `winner` and `phase` `over`; and `new_game`, which sets them back. A form's `who` names one link, so
+"anyone on a side" is written as `anyone` for the end and the new game: the end is guarded by the count, and a new game
+by nobody, so a game a group walked away from can be started again. The result stays on the thing until the
+next game. The Soul client's `to_join` line says a thing's stage, its other enum fields and its `_score` counts.
 
 ### Unsupported top-level activity sections
 

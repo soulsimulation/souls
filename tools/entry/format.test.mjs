@@ -88,6 +88,21 @@ test('#6485: an unlink of the actor\'s may pass its link on ({"to": {"next": <ro
   const e5 = copy(table); e5.forms.play_card.effects[j].to = {next: 'player'}; refused(e5, `forms.play_card.effects.${j}.to`, '');
 });
 
+test('#7028: a pass on (unlink with to: {next: <role>}) after the role\'s own unlink is refused: it would find no next holder', () => {
+  for (const path of ['content/kinds/games/card_table.json', 'packages/form-rules/cases/kinds/test/story_circle.json']) {
+    const entry = load(path);
+    assert.deepEqual(F.validateEntry(entry), [], path);
+    const fx = entry.forms.leave.effects;
+    const i = fx.findIndex(e => e.to);
+    const j = fx.findIndex(e => e.change === 'unlink' && e.link === fx[i].to.next);
+    assert.ok(i >= 0 && j > i, `${path}: the pass comes before the role's own unlink`);
+    const swapped = copy(entry);
+    const s = swapped.forms.leave.effects;
+    [s[i], s[j]] = [s[j], s[i]];
+    refused(swapped, `forms.leave.effects.${j}.to.next`, 'pass-after-role-unlink');
+  }
+});
+
 test('A3: reordering a file\'s keys does not change the hash; changing a form does', () => {
   const kettle = load(ENTRIES[0]);
   const reverse = v => Array.isArray(v) ? v.map(reverse) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reverse(x)])) : v;
