@@ -41,6 +41,10 @@
 // The day (#6527), from the restart record alone: each row's `day` sums the 24 hours before the look (daily()), and
 // `ticks` `{count, over_budget}` are an awake world's own counters since its process started (its health file); the
 // watcher takes the difference between two runs.
+// Yesterday's dollars (#6588): each row's `cost_usd_day` is the world's total for the UTC day before the look, priced
+// from the cost meter's day file (`health/cost/<day>.jsonl`, ../cost/cost.mjs) by the meter's own pricing, or null when
+// there is no day file or the world is not in it. The look's `cost` says which day and whether the machine's price is
+// still the example one (`example_price`), so the daily line can say so.
 // Each look writes `<root>/watcher.json` ({"at_unix_ms"}), which the site owner's health page shows as the watcher's
 // last look (A4). It reports; it restarts nothing.
 //
@@ -56,10 +60,11 @@
 // is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
 import { isMain } from '../is-main.mjs';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { AWAKE, healthFile, worlds } from '../health/read.mjs';
+import { PRICES, daySamples, examplePrice, price, rowTotal, useFromSamples, utcDay } from '../cost/cost.mjs';
 
 export const PATH = '/ops/watch';
 export const STALE_MS = 10_000;     // five missed writes of O4's 2 s health file
@@ -148,6 +153,22 @@ export function services(units, run = systemctl) {
     if (SERVICES.includes(unit) && u.UnitFileState !== 'enabled') return [];
     return [{ unit, active: u.ActiveState === 'active', state: `${u.ActiveState} (${u.SubState})`, restarts: Number(u.NRestarts) || 0 }];
   });
+}
+
+let priced = null;  // the last day priced, kept while its day file and prices are unchanged: a look runs 3 times a minute
+/** Yesterday's dollars (#6588), the UTC day before `now`: `{day, example_price, usd: {<world>: dollars}}`, `usd` null
+ *  when there is no day file. */
+export function costDay(root, now, prices = PRICES) {
+  const day = utcDay(now - DAY_MS), file = join(root, 'health', 'cost', `${day}.jsonl`);
+  let p, stamp;
+  try { p = JSON.parse(readFileSync(prices, 'utf8')); } catch { return { day, example_price: null, usd: null }; }
+  try { const s = statSync(file); stamp = `${file} ${s.size} ${s.mtimeMs} ${prices} ${statSync(prices).mtimeMs}`; } catch { return { day, example_price: examplePrice(p), usd: null }; }
+  if (priced?.stamp !== stamp) {
+    const samples = daySamples(root, day);
+    const rows = samples ? price(p, useFromSamples(samples)).rows : null;
+    priced = { stamp, usd: rows && Object.fromEntries(Object.entries(rows).map(([w, row]) => [w, rowTotal(row)])) };
+  }
+  return { day, example_price: examplePrice(p), usd: priced.usd };
 }
 
 /** The supervisor's restart record, oldest first: `[{at, what, how}]` (`how` is an exit's text), or null when there
@@ -271,15 +292,15 @@ export function names(routes) {
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
  *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,
- *  unit, gateway, held_bytes, in_use_bytes, ticks}]}`. `systemctl` is `services`' run (null: no rows),
+ *  unit, gateway, held_bytes, in_use_bytes, ticks, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
  *  `statfs` `disk`'s; tests pass stand-ins. */
-export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs } = {}) {
+export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs, prices = PRICES } = {}) {
   const sleeping = asleep(alarms);
   const all = worlds(root);
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
   await pause(PAUSE_MS);
   const t = now();
-  const named = names(routes);
+  const named = names(routes), cost = costDay(root, t, prices);
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
     const state = sleeping.has(world) ? 'asleep' : (sup?.state ?? 'unknown');
@@ -288,7 +309,8 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       oom_kill: field(join(cgroup, `worldd@${world}.service`, 'memory.events'), 'oom_kill'), ...restarts(root, world, t),
       unit: unitFacts(cgroup, `worldd@${world}`), gateway: unitFacts(cgroup, GATEWAY(world)),
       held_bytes: Number.isFinite(mem?.held_bytes) ? mem.held_bytes : null, in_use_bytes: Number.isFinite(mem?.in_use_bytes) ? mem.in_use_bytes : null,
-      ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null };
+      ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null,
+      cost_usd_day: cost.usd?.[world] ?? null };
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };
     const h = healthFile(root, world), before = first.get(world);
@@ -305,7 +327,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   if (mark) try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: t })); renameSync(tmp, join(root, 'watcher.json')); } catch { /* the page shows the last look that was written */ }
   const units = [...SERVICES, ...rows.filter((w) => AWAKE.has(w.state) || w.state === 'asleep').map((w) => GATEWAY(w.world))];
   return { at_unix_ms: t, memory: sliceMemory(cgroup), services: run === null ? null : services(units, run),
-    disk: disk(root, statfs), tasks: sliceTasks(cgroup), worlds: rows };
+    disk: disk(root, statfs), tasks: sliceTasks(cgroup), cost: { day: cost.day, example_price: cost.example_price }, worlds: rows };
 }
 
 /** A server for the look alone. */

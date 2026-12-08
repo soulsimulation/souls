@@ -695,7 +695,12 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
   stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
   A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
-  is (seated or standing: no walk and no rise, #5796); `"from": "here"` makes it only from where the body is, never
+  is (seated or standing: no walk and no rise, #5796). A first move `at` or `toward` a thing argument is walked to
+  that argument, not to the form's own thing: the walk is aimed at the argument's place and ends within the move's
+  reach of it, and the move then judges its reach from there (#6980). With no way to the argument the move is made
+  from where the body is and, out of reach, ends `out-of-reach`; a walk the planner refuses ends with the planner's
+  reason. It never walks anywhere else. A move on the body itself, or on
+  the thing whose seat the body is in, is never walked to. `"from": "here"` makes it only from where the body is, never
   walked to, and out of the move's reach it is refused `out-of-reach` (the question stand's `post_question`);
   the log holds a
   record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each

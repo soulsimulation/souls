@@ -334,6 +334,13 @@ impl Moves {
         self.live.get(&instance).map(|l| &l.record)
     }
 
+    /// Writes on move `instance`'s record where and when the carry its contact began lands ([`MoveRecord::land`], #6951).
+    pub fn land(&mut self, instance: Instance, at: replica::moves::Landing) {
+        if let Some(l) = self.live.get_mut(&instance) {
+            l.record.land = Some(at);
+        }
+    }
+
     /// The move a timer the due list handed back belongs to, before [`Moves::fire`] runs it.
     pub fn instance_of(&self, t: &Timer) -> Option<Instance> {
         self.by_timer.get(&t.id).copied()

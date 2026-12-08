@@ -94,14 +94,15 @@ export const SEQUENCES = {
   /** #6509: the story ended while it is filmed: a pull-out wide, then the choice is spent. */
   closing: { why: 'closing', scale: 'W', move: 'pull-out', on: 'group', len: [6, 10] } as Step,
   /** #6509: the event sequence (one Soul): a medium (the planner travels with a walker), a close when it acts, then the
-   *  Soul with the thing it uses. The close is taken only on an act, `settle` seconds or more into a beat. #6510: a
-   *  story of a Soul and a thing goes on to the thing after the medium, act or not, and ends on the place the change
-   *  lit or opened (a wide pulling out from the Soul), once. */
+   *  Soul with the thing it uses, wide (#6977). The close is taken only on an act, `settle` seconds or more into a beat.
+   *  #6510: a story of a Soul and a thing goes on to the thing after the medium, act or not, and ends on the place the
+   *  change lit or opened (a still wide from another angle: the thing's beat is the pull-out), once. */
   event: [
     { why: 'soul', scale: 'M', move: 'still', on: 'soul', len: [8, 14] },
     { why: 'act', scale: 'C', move: 'push-in', on: 'soul', len: [6, 10] },
-    { why: 'thing', scale: 'M', move: 'still', on: 'soul', len: [8, 14] },
-    { why: 'place', scale: 'W', move: 'pull-out', on: 'soul', len: [5, 8] },
+    // (#6977: wide, the Soul in its place: at M it was the sequence's first shot again)
+    { why: 'thing', scale: 'W', move: 'pull-out', on: 'soul', len: [8, 14], fresh: true },
+    { why: 'place', scale: 'W', move: 'still', on: 'soul', len: [5, 8], fresh: true },
   ] as readonly Step[],
   settle: 2,
   /** #6509: a close held through a spoken line ends this long after it began, line or not (seconds; the owner: no
@@ -318,7 +319,10 @@ export class Sequences {
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
       const wide = this.lastShown(group, t) === -Infinity;
       this.sceneMembers.set(group.id, group.members);
-      return { ...this.held(t, choice, SEQUENCES.sequence[0], 0, 0, 'scene', group.id, group.id, order, 'scene'), wide, why: wide ? 'establish' : 'establish-again' };
+      const opening: Held = { ...this.held(t, choice, SEQUENCES.sequence[0], 0, 0, 'scene', group.id, group.id, order, 'scene'), wide, why: wide ? 'establish' : 'establish-again' };
+      // #6977: a scene shown within `rewide` is not established again (its wide and medium would be the ones shown):
+      // the story goes on with its close on whoever speaks or acts now, where one may be filmed
+      return wide ? opening : this.after(t, { ...opening, step: 1 }, choice, group, drawn) ?? opening;
     }
     // #6509: the story is over: a pull-out wide, then the choice is spent
     if (this.talk.ended) {
@@ -411,8 +415,8 @@ export class Sequences {
 
 /** #6509: the share of the frame's height the shot's first Soul fills at W (at most), M and C (the rundown's measure: W
  *  under 25%, M 25 to 60%, C above), and where a push-in into a close starts; a wide's lens at least and at most (shares
- *  of the planner's: wider); the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres). */
-export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75 };
+ *  of the planner's: wider); the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres); a close's narrowest lens (#6939: nearer, not narrower). */
+export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75, close: 0.5 };
 
 /** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): the lens is set so the
  *  shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and the
@@ -482,7 +486,7 @@ export class Lens extends Moves {
       const from = a.scale === 'W' ? 1 : k * 0.85;
       if (from < k && this.seen(m, a, pose.look, from)) this.zoom = { from, at: t, for: MOVES.pull, move: 'pull-out' };
     } else if (move === 'push-in') {
-      const from = a.scale === 'C' ? this.fill(m, SCALES.Cfrom, pose.look) : k / 0.85;
+      const from = a.scale === 'C' ? this.fill(m, SCALES.Cfrom, pose.look, SCALES.close) : k / 0.85;
       if (from > k && from <= SCALES.max) this.zoom = { from, at: t, for: MOVES.push, move: 'push-in' };
     }
   }
@@ -490,9 +494,10 @@ export class Lens extends Moves {
   /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
   private aim(m: MoveIn, a: Ask, look: Vec3): number {
     if (a.scale === 'W') return m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look)));
-    return this.fill(m, a.scale === 'C' ? SCALES.C : SCALES.M, look);
+    return a.scale === 'C' ? this.fill(m, SCALES.C, look, SCALES.close) : this.fill(m, SCALES.M, look);
   }
-  private fill(m: MoveIn, share: number, look: Vec3): number {
+  /** `least`: the narrowest lens (#6939: a close is reached by a nearer camera, its lens never under `SCALES.close`). */
+  private fill(m: MoveIn, share: number, look: Vec3, least = SCALES.min): number {
     const p = m.souls[0], { eye, fov } = m.pose;
     if (!p) return 1;
     let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
@@ -500,7 +505,7 @@ export class Lens extends Moves {
     const z = (p[0] - eye[0]) * fx + (p[1] + SCALES.body / 2 - eye[1]) * fy + (p[2] - eye[2]) * fz;
     if (z <= 0.5) return 1;
     const k = (2 * Math.atan(SCALES.body / (2 * z * share))) / (fov * D);
-    return Math.min(SCALES.max, Math.max(SCALES.min, k));
+    return Math.min(SCALES.max, Math.max(least, k));
   }
   /** #6509: every Soul of the shot in the picture at lens `k` (a close: its Soul's head and chest). */
   private seen(m: MoveIn, a: Ask, look: Vec3, k: number): boolean {

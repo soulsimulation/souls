@@ -106,7 +106,7 @@ test('#6509: the event sequence: a medium on the Soul, a close when it acts, the
   const p = new Programme(6), c = choice('soul:a', 'a');
   const acting = (t: number): ProgrammeTalk => (t >= 12 ? { acting: new Map([['a', 12]]) } : {});
   const beats = film(p, c, null, 0, 40, -Infinity, acting);
-  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'act:C:push-in', 'thing:M:still']);
+  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'act:C:push-in', 'thing:W:pull-out']); // (#6977: the thing wide)
   assert.ok(beats[1].t >= 12 && beats[1].t <= 12.25, `the close at the act: ${beats[1].t}`);
   assert.ok(beats.every((b) => b.lead === 'a' && b.kind === 'soul'));
   const [lo, hi] = PROGRAMME.event[1].len, held = beats[2].t - beats[1].t;
@@ -120,7 +120,10 @@ test('a scene shown again within two minutes does not open wide; another scene d
   const p = new Programme(2), g = group('group:1', 5, ['a', 'b']);
   assert.equal(film(p, choice('group:a', 'a', ['a', 'b']), g, 0, 20)[0].wide, true);
   film(p, choice('soul:x', 'x'), null, 20, 10);
-  assert.equal(film(p, choice('group:a', 'a', ['a', 'b']), g, 60, 5)[0].wide, false, 'back within 2 minutes');
+  const back = film(p, choice('group:a', 'a', ['a', 'b']), g, 60, 5)[0];
+  assert.equal(back.wide, false, 'back within 2 minutes');
+  // #6977: and it is not established again (its wide and medium would be the ones shown): it goes on with its close
+  assert.ok(back.kind === 'member' && back.scale === 'C' && back.why === 'close', `${back.kind} ${back.scale} ${back.why}`);
   assert.equal(film(p, choice('group:c', 'c', ['c', 'd']), group('group:2', 5, ['c', 'd']), 70, 5)[0].wide, true, 'another scene');
   film(p, choice('soul:x', 'x'), null, 75, 10);
   assert.equal(film(p, choice('group:a', 'a', ['a', 'b']), g, 200, 5)[0].wide, true, 'after two minutes it opens wide again');
@@ -279,7 +282,7 @@ test('stuck for 5 s rejects the choice', () => {
 test('#6510: a Soul and a thing: the Soul, the thing (act or not), then the place the change lit or opened, once', () => {
   const p = new Programme(6), c: ProgrammeChoice = { ...choice('change:lamp', 'a'), tier: 2, story: { things: ['lamp'] } };
   const beats = film(p, c, null, 0, 60);
-  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'thing:M:still', 'place:W:pull-out']);
+  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'thing:W:pull-out', 'place:W:still'] /* (#6977: the thing wide) */);
   assert.ok(beats.every((b) => b.lead === 'a' && b.kind === 'soul'));
   // with an act: the close first, then the thing and the place
   const acting = (t: number): ProgrammeTalk => (t >= 4 ? { acting: new Map([['a', 4]]) } : {});

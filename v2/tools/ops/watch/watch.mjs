@@ -40,9 +40,10 @@
 // restart) is skipped and keeps the last verdict. And one daily message, the watcher's heartbeat: at the first run on
 // or after `--daily-hour` (7) UTC each day, once (the day posted is kept in the state; a message not delivered is
 // tried again on the next run). For each world the look's `day` (look.mjs daily(), the 24 hours before the look), its
-// ticks on time since the last daily message, its memory against its cap, and dollars (not metered); for each machine
-// the services seen down since the last daily message, the disk and the days until it is full, and the room; then the
-// same sums over the last seven days posted (KEEP_DAYS).
+// ticks on time since the last daily message, its memory against its cap, and yesterday's dollars (the look's
+// `cost_usd_day`: "not metered" with no meter, "example price" while prices.json holds no invoice, #6588); for each
+// machine the services seen down since the last daily message, the disk and the days until it is full, and the room;
+// then the same sums over the last seven days posted (KEEP_DAYS).
 //
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 //     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7]
@@ -63,6 +64,7 @@
 import { isMain } from '../../../../tools/lib/is-main.mjs';
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { KEPT_LINES, STARTS_WINDOW_MS } from './look.mjs';
+import { money } from '../cost/cost.mjs';
 
 export const LOOKS = 3;
 export const GAP_MS = 10_000;
@@ -313,19 +315,20 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
 
 /** One world's day: its share of time up (null when it was stopped or asleep all day), restarts, ticks on time
  *  (`ticks` `{ticks, over}`, or null), memory against its cap, share of the day asleep. */
-function dayRow(w, label, ticks) {
+function dayRow(w, label, ticks, example) {
   const d = w.day, base = d ? DAY_MS - d.asleep_ms - d.stopped_ms : 0;
   return { world: label, key: w.world, up: d && base > 0 ? d.up_ms / base : null, up_ms: d?.up_ms ?? null, base_ms: d ? base : null,
     asleep: d ? d.asleep_ms / DAY_MS : null, unplanned: d?.unplanned ?? null, reasons: d?.reasons ?? {}, planned: d?.planned ?? null,
     planned_s: d?.planned_s ?? null, complete: d?.complete ?? false, ticks: ticks?.ticks ?? 0, over: ticks?.over ?? 0,
     on_time: ticks?.ticks > 0 ? 1 - ticks.over / ticks.ticks : null,
-    held_bytes: num(w.held_bytes) ?? num(w.unit?.anon_bytes), cap_bytes: num(w.unit?.max_bytes) };
+    held_bytes: num(w.held_bytes) ?? num(w.unit?.anon_bytes), cap_bytes: num(w.unit?.max_bytes),
+    cost: num(w.cost_usd_day), example_price: example === true };
 }
 
 /** One instance's day: its machine (`services` seen down, `disk`, `room`) and one row per world. */
 export function dailyRows(body, names, ticksOf, down, opts = {}) {
   return { disk: body.disk ?? null, room: room(body, opts), down,
-    worlds: body.worlds.map((w) => dayRow(w, names.get(w.world) ?? w.world, ticksOf(w))).sort((a, b) => (a.world < b.world ? -1 : 1)) };
+    worlds: body.worlds.map((w) => dayRow(w, names.get(w.world) ?? w.world, ticksOf(w), body.cost?.example_price)).sort((a, b) => (a.world < b.world ? -1 : 1)) };
 }
 
 const atLeast = (r) => (r.complete ? '' : 'at least ');
@@ -334,6 +337,9 @@ const perfect = (r) => r.up === 1 && r.unplanned === 0 && r.complete && (r.on_ti
 const upPct = (x) => pct(Math.floor(x * 1e4) / 1e4, 2);   // rounded down: a world with any time down never reads 100.00 %
 const upOf = (r) => (r.up != null ? upPct(r.up) : r.unplanned == null ? 'no record' : 'stopped or asleep all day');
 const memOf = (r) => (r.held_bytes == null ? '-' : `${mb(r.held_bytes)}${r.cap_bytes ? ` of ${mb(r.cap_bytes)} (${pct(r.held_bytes / r.cap_bytes)})` : ', no cap'}`);
+/** Yesterday's dollars (#6588): "not metered" with no meter, and "example price" while the machine's price is not the
+ *  invoice's. */
+const dollarsOf = (r) => (r.cost == null ? 'not metered' : `${money(r.cost)}${r.example_price ? ' (example price)' : ''}`);
 const daysToFull = (free, before, posted_at, t) => {
   if (!Number.isFinite(before) || !Number.isFinite(posted_at) || t <= posted_at) return 'days to full not known yet';
   const perDay = ((before - free) * DAY_MS) / (t - posted_at);
@@ -362,7 +368,7 @@ export function dailyMessage(instances, bodies, kept, daily, t, opts = {}) {
   }
   const line = (r) => `- ${r.world}: up ${upOf(r)}; unplanned ${atLeast(r)}${r.unplanned ?? '-'}${r.unplanned ? ` (${reasonsOf(r)})` : ''}; `
     + `planned ${r.planned ?? '-'}${r.planned ? ` (${r.planned_s} s)` : ''}; ticks on time ${r.on_time == null ? '-' : pct(r.on_time, 2)}; `
-    + `memory ${memOf(r)}; asleep ${r.asleep == null ? '-' : pct(r.asleep)}; dollars not metered`;
+    + `memory ${memOf(r)}; asleep ${r.asleep == null ? '-' : pct(r.asleep)}; dollars ${dollarsOf(r)}`;
   const week = {};
   for (const d of [...(daily?.days ?? []), record].slice(-KEEP_DAYS)) {
     for (const [key, w] of Object.entries(d.worlds)) {
@@ -395,7 +401,7 @@ export function dailyMarkdown(inst, body, names, opts = {}) {
       + `${r.room == null ? 'room not known (no cap)' : `room for ${r.room} more world${r.room === 1 ? '' : 's'}`}`, '',
     table(['world', 'up', 'unplanned', 'reasons', 'planned', 'planned s', 'ticks on time (since start)', 'memory', 'asleep', 'dollars', 'record'],
       r.worlds.map((w) => [w.world, upOf(w), w.unplanned == null ? null : `${atLeast(w)}${w.unplanned}`, reasonsOf(w) || null, w.planned, w.planned_s,
-        w.on_time == null ? null : pct(w.on_time, 2), memOf(w), w.asleep == null ? null : pct(w.asleep), 'not metered', w.complete ? 'complete' : 'cut: at least'])), ''].join('\n');
+        w.on_time == null ? null : pct(w.on_time, 2), memOf(w), w.asleep == null ? null : pct(w.asleep), dollarsOf(w), w.complete ? 'complete' : 'cut: at least'])), ''].join('\n');
 }
 
 /** `discord-webhook`, `dry`, `file:<path>` or `discord-dm`. */

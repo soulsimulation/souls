@@ -117,7 +117,8 @@ const at2 = (v: readonly number[]) => v.map(x => Math.round(x * 100) / 100);
  *  else closes it and opens the next. A ride framing cuts whenever it changes; the planner and the town views say
  *  whether they cut. */
 export class Rundown {
-  constructor(readonly list: RundownRecord[]) {}
+  readonly list: RundownRecord[];
+  constructor(list: RundownRecord[]) { this.list = list; }
   private open: { path: Framing['path']; id: string; pose: CameraPose; framing: Framing } | null = null;
   /** The framing of the open record (a held shot extends it). */
   get current(): Framing | null { return this.open ? { ...this.open.framing, cut: false } : null; }

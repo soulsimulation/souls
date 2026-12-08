@@ -74,6 +74,7 @@ fn lecture() -> ActivityKind {
         claims: Vec::new(),
         mv: None,
         stands: Vec::new(),
+        shape: None,
         within,
         link: Some(RoleLink {
             ty: name(r),
