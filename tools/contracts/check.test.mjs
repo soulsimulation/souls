@@ -12,9 +12,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = join(ROOT, 'tools/contracts/check.mjs');
 const contracts = parseContracts(readFileSync(join(ROOT, 'docs/architecture/contracts.md'), 'utf8'));
 
-function run(args) {
+function run(args, env = {}) {
   try {
-    return { code: 0, out: execFileSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', stdio: 'pipe' }) };
+    const opts = { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GITHUB_STEP_SUMMARY: '', ...env } };
+    return { code: 0, out: execFileSync(process.execPath, [SCRIPT, ...args], opts) };
   } catch (e) {
     return { code: e.status, out: `${e.stdout}${e.stderr}` };
   }
@@ -83,4 +84,26 @@ test('--json prints the same findings', () => {
   const out = JSON.parse(r.out);
   assert.equal(out.ok, false);
   assert.deepEqual(out.contracts.map((c) => [c.id, c.owner, c.declared]), [['C3', 'engine', false], ['C14', 'release', true]]);
+});
+
+test('--advice (the CI job) never fails: a missing line is a warning naming the contract and owner lane', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'contracts-'));
+  const sum = join(dir, 'summary.md');
+  writeFileSync(sum, '');
+  const r = run(['--advice', '--files', 'v2/docs/intents.md,docs/testing.md', '--body', 'Contract: C14'], { GITHUB_STEP_SUMMARY: sum });
+  assert.equal(r.code, 0);
+  assert.match(r.out, /^::warning::C3 Intents and receipts \(owner lane: engine\): MISSING/m);
+  assert.doesNotMatch(r.out, /::warning::C14/);
+  const text = readFileSync(sum, 'utf8');
+  assert.match(text, /C3 Intents and receipts \(owner lane: engine\): MISSING "Contract: C3"/);
+  assert.match(text, /C14 Checks, proof and publication \(owner lane: release\): has "Contract: C14"/);
+});
+
+test('--advice with the table missing: a warning, exit 0', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'contracts-'));
+  const doc = join(dir, 'contracts.md');
+  writeFileSync(doc, '# Contracts\n');
+  const r = run(['--advice', '--doc', doc, '--files', 'v2/docs/intents.md']);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /^::warning::contracts: no table/m);
 });

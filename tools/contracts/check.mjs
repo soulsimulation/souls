@@ -6,13 +6,16 @@
 // line per contract touched: its id, its name, its owner lane, and whether the description has a `Contract: C<n>`
 // line for it. Exits 1 when a touched contract has no such line, 2 when the table cannot be read.
 //
-//   node tools/contracts/check.mjs --base <sha> --head <sha> [--body-file <file>] [--json]
-//   node tools/contracts/check.mjs --files <a,b,...> [--body <text>] [--json]
+// --advice (the `contract` job in CI) never fails: a missing line is a `::warning::` annotation naming the contract and
+// its owner lane, and every line also goes to $GITHUB_STEP_SUMMARY when that is set. A description never blocks.
+//
+//   node tools/contracts/check.mjs --base <sha> --head <sha> [--body-file <file>] [--json] [--advice]
+//   node tools/contracts/check.mjs --files <a,b,...> [--body <text>] [--json] [--advice]
 //
 // The description comes from --body, --body-file or the PR_BODY environment variable. --json prints the same lines
 // as one JSON object for the coordinator's status tool.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -92,10 +95,11 @@ export function line(f) {
 }
 
 function args(argv) {
-  const out = { json: false };
+  const out = { json: false, advice: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') out.json = true;
+    else if (a === '--advice') out.advice = true;
     else if (['--base', '--head', '--files', '--body', '--body-file', '--doc'].includes(a)) out[a.slice(2)] = argv[++i];
     else throw new Error(`unknown argument ${a}`);
   }
@@ -107,6 +111,11 @@ function changedFiles(o) {
   if (!o.base || !o.head) throw new Error('give --files, or --base and --head');
   const out = execFileSync('git', ['diff', '--name-only', '--no-renames', `${o.base}...${o.head}`], { cwd: ROOT, encoding: 'utf8' });
   return out.split('\n').filter(Boolean);
+}
+
+/** In --advice mode: a line for the job's step summary, when GitHub gives one. */
+function summary(text) {
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 }
 
 function main() {
@@ -121,6 +130,11 @@ function main() {
   try {
     contracts = parseContracts(readFileSync(o.doc ?? join(ROOT, DOC), 'utf8'));
   } catch (e) {
+    if (o.advice) {
+      console.log(`::warning::contracts: ${e.message}`);
+      summary(`contracts: ${e.message}`);
+      return 0;
+    }
     console.error(`contracts: ${e.message}`);
     return 2;
   }
@@ -140,6 +154,13 @@ function main() {
           `page and test (${DOC}). Owner lane: ${owners}.`,
       );
     }
+  }
+  if (o.advice) {
+    for (const f of missing) {
+      console.log(`::warning::${line(f)}. Add "Contract: ${f.id}" to the description.`);
+    }
+    summary(found.length ? found.map((f) => `- ${line(f)}`).join('\n') : 'No contract files changed.');
+    return 0;
   }
   return missing.length ? 1 : 0;
 }
