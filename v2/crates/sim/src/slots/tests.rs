@@ -2156,9 +2156,13 @@ fn a_seated_body_is_near_where_it_sits() {
     let placed = w.floors[&fixture(1)]
         .place(other, frame, at, Quat::IDENTITY)
         .expect("placed");
-    w.c.add(family(), placed).expect("added standing beside the chair");
+    w.c.add(family(), placed)
+        .expect("added standing beside the chair");
     let seen = crate::host::near_bodies(&w.c, other, floor, [at.x, at.z], 1_200_000);
-    let it = seen.iter().find(|n| n.id == b).expect("the seated body is near");
+    let it = seen
+        .iter()
+        .find(|n| n.id == b)
+        .expect("the seated body is near");
     assert_eq!(
         (it.position.x, it.position.z),
         (held.x, held.z),

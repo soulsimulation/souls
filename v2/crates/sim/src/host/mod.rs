@@ -1171,7 +1171,13 @@ fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> 
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
-pub(crate) fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius: i64) -> Vec<Near> {
+pub(crate) fn near_bodies(
+    controller: &Controller,
+    body: Id,
+    node: Id,
+    p: [i64; 2],
+    radius: i64,
+) -> Vec<Near> {
     let found = controller.near().bodies_within(node, p, radius);
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
