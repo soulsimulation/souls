@@ -1059,3 +1059,100 @@ fn the_planner_keeps_clear_exactly_what_the_cut_leaves() {
         );
     }
 }
+
+/// #6575: two flat things made `here` by one Soul on N2's small built world, which CI runs, the second planned on the
+/// tree that already holds the first. A flat thing has no boxes, so the first's footprint is met through its kind's
+/// outline (`World::outlines`): the second is put beside it, never on it, and neither under the Soul.
+#[test]
+fn two_things_made_here_on_one_tree_take_two_places() {
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let mut e = built();
+    let maker = e.on_ground(spot);
+    let hop = e.names[1].clone();
+    let mut feet = Vec::new();
+    for n in 0..2 {
+        let (sd, p) = e
+            .plan(
+                maker,
+                What::Make(hop.clone()),
+                Word::Here,
+                None,
+                Facing::AsItWas,
+            )
+            .unwrap_or_else(|r| panic!("make {n}: {}: {}", r.name, r.detail));
+        assert!(!sd.walk, "a flat mark is walked over");
+        let (whos, _) = e.bodies();
+        judge_on(&e.town.tree, &e.header(), &p, &whos, &Known::of(&e.town))
+            .unwrap_or_else(|r| panic!("make {n} judged: {}: {}", r.name, r.detail));
+        e.commit(p);
+        let at = e.pos(sd.chosen.thing);
+        // The hopscotch is 1 m by 3 m, made square to the Soul (which faces +z): half 0.5 m in x, 1.5 m in z.
+        feet.push((
+            [at.x - 500_000, at.z - 1_500_000],
+            [at.x + 500_000, at.z + 1_500_000],
+        ));
+        assert_eq!(sd.chosen.parent, e.ground);
+    }
+    let ((lo0, hi0), (lo1, hi1)) = (feet[0], feet[1]);
+    let overlap = lo0[0] < hi1[0] && lo1[0] < hi0[0] && lo0[1] < hi1[1] && lo1[1] < hi0[1];
+    assert!(!overlap, "two pieces on one spot: {feet:?}");
+    for (lo, hi) in feet {
+        assert!(
+            super::keeps_clear(lo, hi, e.pos(maker), Size::Standard),
+            "a piece under its maker"
+        );
+    }
+}
+
+/// #6493: one turned thing anywhere in the world whose boxes cannot be read (a field-12 row of three numbers) never
+/// stops another Soul's set-down elsewhere. The reader leaves it out, as it leaves out a level box's unreadable row;
+/// before, every set-down refused `setdown.frame` while it stood.
+#[test]
+fn one_unreadable_turned_thing_never_stops_a_set_down_elsewhere() {
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let mut e = built();
+    let maker = e.on_ground(spot);
+    let g = e.ground;
+    let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+    let rolled = Quat::new(w, 0, 0, y).unwrap();
+    let bad = Value::Array(vec![Value::Array([0u64, 0, 500].map(Value::Uint).to_vec())]);
+    let node = e.mint.mint().unwrap();
+    let entry = (
+        g,
+        Audience::Everyone,
+        Body::Changes(vec![replica::effects::ChangeRec {
+            change: Change::Create {
+                node,
+                kind: e.names[3].clone(),
+                pose: Pose {
+                    frame: Frame {
+                        node: g,
+                        slot: None,
+                    },
+                    position: Vec3::new(spot.x + 30_000_000, 0, spot.z),
+                    orientation: rolled,
+                    support: Support::Surface {
+                        surface: g,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(crate::ground::scene::F_SOLIDS, bad)]),
+            },
+            rest: replica::effects::Rest::new(),
+        }]),
+    );
+    // Straight into the tree, with no rebuild of the ground: the walk cut reads boxes by its own rule.
+    let p = e.world_part(vec![entry]);
+    let hd = e.header();
+    e.town
+        .tree
+        .commit(&hd, &p, &e.town.doors.rules)
+        .expect("the part commits");
+    e.town.doors.next += p.effects.len() as u64;
+    let hop = e.names[1].clone();
+    let (sd, _) = e
+        .plan(maker, What::Make(hop), Word::Here, None, Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("make beside nothing: {}: {}", r.name, r.detail));
+    assert_eq!(sd.chosen.parent, g);
+}

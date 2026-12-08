@@ -17,8 +17,8 @@
 #              activation, checked against the build that stays live; nothing goes live and publish does not run.
 #              The web build renders the public changelog page from CHANGELOG.md with this release's section already
 #              compiled in (a copy outside the tree, SIM_CHANGELOG_FILE; #393), so the page shows the release it ships.
-#              Once the activation and healthz pass, a real ship posts one `release` item to the site feed (#1969),
-#              whatever the browser checks say; a failed verdict still fails the job and prints the rollback command
+#              A failed verdict fails the job and prints the rollback command. The release's item on the site feed
+#              (#1969) waits for publish's tag (job `feed`, #6353)
 #   eyes       (eyes=gpu-runner, the default) the browser checks (probe, walks, poster, stall) on a `souls-timed` runner
 #              with its GPU: ship/eyes.mjs --gpu hardware, handed over by commit status exactly as on a workstation (#1438).
 #              It refuses SwiftShader: no hardware GL renderer fails the checks. The release-probe god folder comes from
@@ -118,6 +118,9 @@ on:
         description: Run the walks, poster and stall on the GPU runner against the live build and stop. No probe, no environment, no secret, nothing staged; any branch
         type: boolean
         default: false
+      nightly_red_reason:
+        description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -125,6 +128,10 @@ concurrency:
   cancel-in-progress: false
 env:
   SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   preflight:
     runs-on: ubuntu-latest
@@ -138,6 +145,14 @@ jobs:
       label: ${{ steps.refs.outputs.label }}
       date: ${{ steps.refs.outputs.date }}
     steps:
+      # The reason a release goes out on a nightly that is not green leads the summary (#6397); release-v2.yml's
+      # preflight reads the nightly and stops a real run without one.
+      - name: The nightly's reason
+        if: ${{ inputs.nightly_red_reason != '' }}
+        env:
+          REASON: ${{ inputs.nightly_red_reason }}
+        run: |
+          echo "Released on a nightly that is not green: ${REASON%%$'\n'*}" >> "$GITHUB_STEP_SUMMARY"
       - name: Required secrets and variables
         if: ${{ !inputs.receipts_only && !inputs.eyes_only }}
         env:
@@ -339,15 +354,21 @@ jobs:
         timeout-minutes: 20
         run: |
           # release.sh's MARS_WEB_SRC: the viewer's static site, built from this commit, plus what the public origin serves
-          # that git does not hold (the static and campus manifests, the Draco decoders, the campus model). /modular is
-          # linked from this commit by release.sh itself.
+          # that git does not hold (the Draco decoders, the campus model), checked against the static and campus
+          # manifests committed in tools/assets/mars-web/ (#6555: never fetched). /modular is linked from this commit by
+          # release.sh itself.
           pnpm build:viewer
-          node tools/playtest/arena/assets-overlay.mjs "$RUNNER_TEMP/mars-static" --only manifests,draco,browser --origin "$SIM_ORIGIN"
+          mkdir -p "$RUNNER_TEMP/mars-static" && cp tools/assets/mars-web/*.json "$RUNNER_TEMP/mars-static/"
+          node tools/playtest/arena/assets-overlay.mjs "$RUNNER_TEMP/mars-static" --only draco,browser --origin "$SIM_ORIGIN"
           web="$RUNNER_TEMP/mars-web"; mkdir -p "$web"
           for e in mars/viewer/dist/client/*; do ln -sfn "$PWD/$e" "$web/${e##*/}"; done
           for e in static-manifest.json campus-manifest.json draco browser; do ln -sfn "$RUNNER_TEMP/mars-static/$e" "$web/$e"; done
           echo "MARS_WEB_SRC=$web" >> "$GITHUB_ENV"
           if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "::error::the build changed tracked files; ship.sh ships exactly HEAD"; git status --short; exit 1; fi
+      - name: Mars web overlay serves no device path
+        # #6555: every JSON file the overlay serves, checked with tools/proof/publication.mjs's rules and for the keys
+        # sourcePath and localPath
+        run: MARS_WEB_OVERLAY="$RUNNER_TEMP/mars-static" node --test tools/assets/mars-web.paths.test.mjs
       - name: Receipts
         if: ${{ !inputs.dry_run && inputs.gate != 'report' }}
         env:
@@ -480,26 +501,6 @@ jobs:
             node tools/world-launcher/deploy/ship/handover.mjs post "$SHA" release/ship success "run=$RUN released" --url "$URL" || echo "::warning::could not tell the eyes the release is done; its verdict will time out (fail closed)"
           fi
           exit $status
-      - name: Feed
-        # A2: after the activation and healthz, whatever the browser checks say (they come after, in the verdict below)
-        if: ${{ !cancelled() && !inputs.dry_run }}
-        continue-on-error: true   # the release is live and stays live; a failed post is a warning with the command to retry
-        env:
-          VERSION: ${{ inputs.version }}
-          LABEL: ${{ needs.preflight.outputs.label }}
-          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
-          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
-        run: |
-          # #1969: the health checks passed. One `release` item (the client version, the changelog link, minClient when the
-          # minimum was raised) on the site feed, through the operator route on the host, which answers loopback only. A retry
-          # finds the item already posted for this version and posts nothing.
-          steps="$RUNNER_TEMP/ship/$LABEL/STEPS.txt"
-          if ! grep -qE '^activate ok ' "$steps" 2>/dev/null || ! grep -qE '^healthz ok ' "$steps"; then echo "no feed item: the activation or healthz did not pass"; exit 0; fi
-          set +e
-          node tools/world-launcher/deploy/ship/release-client.mjs feed --version "$VERSION" --origin "$SIM_ORIGIN" --ssh "$SIM_DEPLOY_USER@$SIM_DEPLOY_HOST" 2>&1 | sed -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g'
-          rc=${PIPESTATUS[0]}
-          [ "$rc" = 0 ] || echo "::warning::the release item was not posted to the feed. Retry from a checkout of this head: node tools/world-launcher/deploy/ship/release-client.mjs feed --version $VERSION --origin $SIM_ORIGIN --ssh <deploy target>. Once v$VERSION is tagged: gh workflow run release.yml --ref main -f version=$VERSION -f feed_only=true"
-          exit "$rc"
       - name: The eyes' verdict
         if: ${{ inputs.eyes != 'runner' && !cancelled() }}
         env:
@@ -625,7 +626,7 @@ jobs:
         run: |
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as timed-run.yml's clips)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4
+          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           # ship/poster-count.py classifies the poster frames with Pillow
           # a runner image without pip (no python3-pip) runs pip from its pinned wheel instead
           pip_cmd="python3 -m pip"
@@ -645,7 +646,7 @@ jobs:
             echo "a3a8df5164693e81acf9000b63a2da1a8aca25e4d2c640c466bcedf22c83d5fb  $PER_RUN/gh.tgz" | sha256sum -c --quiet
             tar -xzf "$PER_RUN/gh.tgz" -C "$PER_RUN" && cp "$PER_RUN/gh_2.63.0_linux_amd64/bin/gh" "$PER_RUN/bin/"
           fi
-          gh --version | head -1
+          gh --version | head -1 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
       - name: Probe world
         if: ${{ !inputs.eyes_only }}
@@ -721,6 +722,7 @@ jobs:
       date: ${{ needs.preflight.outputs.date }}
       called: true
       part: stage
+      nightly_red_reason: ${{ inputs.nightly_red_reason }}
 
   v2-move:
     needs: [preflight, v2]
@@ -741,6 +743,7 @@ jobs:
       reseed: ${{ inputs.reseed }}
       called: true
       part: move
+      nightly_red_reason: ${{ inputs.nightly_red_reason }}
 
   # Once both have moved (or, in a dry run, both stayed): Eden's page answers at its address and names the build it
   # should. A real ship: today's system's we-<sha12>; a dry run: the live build, unchanged.
@@ -761,7 +764,7 @@ jobs:
           for wait in 0 5 10 20 30; do
             sleep "$wait"
             code=$(curl -sS -o "$page" -w '%{http_code}' "$SIM_ORIGIN/w/eden/" || echo 000)
-            build=$(grep -o '"build":"we-[0-9a-f]\{12\}[a-z-]*"' "$page" 2> /dev/null | head -1 | sed 's/.*"\(we-[^"]*\)"/\1/')
+            build=$(grep -o '"build":"we-[0-9a-f]\{12\}[a-z-]*"' "$page" 2> /dev/null | head -1 | sed 's/.*"\(we-[^"]*\)"/\1/' || true)
             want="we-${SHA:0:12}"; [ "$DRY_RUN" = false ] || want="$build"
             if [ "$code" = 200 ] && [ -n "$build" ] && [ "$build" = "$want" ]; then
               echo "Eden's page: HTTP 200, build $build$([ "$DRY_RUN" = false ] || echo ' (the live build: a dry run moves nothing)')" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
@@ -770,6 +773,16 @@ jobs:
           done
           echo "::error::Eden's page at $SIM_ORIGIN/w/eden/ did not answer 200 with build ${want:-a build} (last: HTTP $code, ${build:-no build})"
           exit 1
+      # #6529: which listed worlds read their stream, code and library from the CDN (docs/operations/cdn.md, "Which
+      # worlds read from the CDN"). It reports; it never fails the release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.preflight.outputs.sha }}", sparse-checkout: "tools/release\ntools/lib", sparse-checkout-cone-mode: true }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Worlds on the CDN
+        continue-on-error: true
+        run: |
+          { echo '### Worlds on the CDN'; echo '```'; node tools/release/cdn-state.mjs "$SIM_ORIGIN" 2>&1; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Once both have moved: every main header control on every moved world's page, clicked in headless Chromium (Live,
   # Back 1 min, Back again, From the start, Link to this moment, Broadcast, sound, Explore, places, follow, New Soul,
@@ -821,7 +834,7 @@ jobs:
           pnpm install --frozen-lockfile --filter mars-campus-viewer --store-dir "$npm_config_store_dir"
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as the eyes job's)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4
+          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
           node --input-type=module -e '
             import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";
@@ -860,12 +873,14 @@ jobs:
         if: always()
         run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'
 
-  # feed_only: the feed item of a release already live and tagged, by itself (A3 of the 0.127 follow-up). The tag's tree
-  # with this workflow's release-client.mjs, which compares with the release before the tag. Idempotent: the item's link
-  # (<origin>/changelog#v<version>) is its id, so a second run finds it and posts nothing.
+  # The release's feed item (#1969), once publish has tagged it (#6353: an item posted at ship outlived the releases
+  # abandoned after it), and by itself for feed_only, a release already live and tagged (A3 of the 0.127 follow-up). The
+  # tag's tree with this workflow's release-client.mjs, which compares with the release before the tag. Idempotent: the
+  # item's link (<origin>/changelog#v<version>) is its id, so a second run finds it and posts nothing. A failed post
+  # leaves the release live and published; feed_only is the retry.
   feed:
-    needs: preflight
-    if: ${{ inputs.feed_only && needs.preflight.result == 'success' }}
+    needs: [preflight, publish]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.feed_only || needs.publish.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
@@ -891,13 +906,14 @@ jobs:
           printf 'Host %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' \
             "$SIM_DEPLOY_HOST" "$SIM_DEPLOY_USER" > ~/.ssh/config && chmod 600 ~/.ssh/config
       - name: Feed
+        continue-on-error: ${{ !inputs.feed_only }}   # after publish the release is live and tagged; a failed post is the summary line below, and feed_only the retry
         env:
           VERSION: ${{ inputs.version }}
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
         run: |
-          C=tools/world-launcher/deploy/ship/release-client.mjs
-          git show "$GITHUB_SHA:$C" > "$C"
+          D=tools/world-launcher/deploy/ship C=tools/world-launcher/deploy/ship/release-client.mjs
+          for f in release-client.mjs release-item.mjs; do ! git cat-file -e "$GITHUB_SHA:$D/$f" 2>/dev/null || git show "$GITHUB_SHA:$D/$f" > "$D/$f"; done
           set +e
           node $C feed --version "$VERSION" --origin "$SIM_ORIGIN" --ssh "$SIM_DEPLOY_USER@$SIM_DEPLOY_HOST" 2>&1 | sed -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g'
           rc=${PIPESTATUS[0]}

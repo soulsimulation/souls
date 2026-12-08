@@ -32,5 +32,12 @@ export function moveRec(m: Map<number, unknown>, run?: unknown): MoveRec {
     if (!Number.isFinite(at) || at < start || typeof how !== 'string' || !how.length) throw new Error('not a move end');
     rec.ended = { at, how };
   }
+  if (m.has(10)) {
+    const l = m.get(10), p = l instanceof Map ? l.get(3) : null;
+    if (!(l instanceof Map) || !Array.isArray(p) || p.length !== 3) throw new Error('not a landing');
+    const at = num(l.get(1)), position = p.map(num) as [number, number, number];
+    if (!Number.isFinite(at) || at < start || !position.every(Number.isFinite)) throw new Error('not a landing');
+    rec.land = { at, on: key(l.get(2) as IdValue), position };
+  }
   return rec;
 }

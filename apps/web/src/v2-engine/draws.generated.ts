@@ -11,6 +11,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "high_five": {"activity":"high-five","pose":"high-five","whole_body":false,"loop":false,"seated_ok":true,"pair":true,"hold":false},
   "hold_hand": {"whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":true},
   "hug": {"activity":"hug","pose":"hug","whole_body":false,"loop":false,"seated_ok":true,"pair":true,"hold":false},
+  "juggle": {"whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false,"toss":true},
   "jump": {"activity":"jump","pose":"jump","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "jumping_jacks": {"activity":"jumping-jacks","pose":"jumping-jacks","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "listen": {"activity":"listen","pose":"listen","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},

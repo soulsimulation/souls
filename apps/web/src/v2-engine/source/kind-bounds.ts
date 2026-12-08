@@ -1,6 +1,9 @@
 // W2 (0.135): the size of each content kind that is a thing (`content/kinds`, `geometry.bounds_mm`; not an activity),
 // by kind name. The build fills it (vite.config.ts `kindBounds`); outside the build (tests) it is empty.
 export const KIND_BOUNDS: Record<string, number[]> = {};
+// The places that say a content kind is a building plan (plan-entry.ts `planPlaces`), by kind name: neither table above
+// nor below keeps an entry's own places. The build fills it, as it does the sizes.
+export const KIND_PLANS: Record<string, import('../plan-entry.ts').PlanPlaces> = {};
 // The content kinds with their own shape (`looks.shape`), as whole entries by kind name, in one data file the build writes
 // beside the bundle (vite.config.ts `kindBounds`); null outside the build.
 export const KIND_LOOKS_URL: string | null = null;

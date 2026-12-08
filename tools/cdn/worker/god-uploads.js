@@ -23,8 +23,9 @@
 // Tests: god-uploads.test.mjs (fake R2, fake origin, fake edge cache). Post-deploy proof: verify-worker.mjs.
 
 export const APP_ORIGIN = 'https://soul.game';
-// souls.game and sim.eden.art redirect to soul.game; they stay allowed for a page still open on them.
-export const APP_ORIGINS = [APP_ORIGIN, 'https://souls.game', 'https://sim.eden.art'];
+// souls.game redirects to soul.game and stays allowed for a page still open on it. sim.eden.art is redirected whole by
+// the CDN (#4972), so no page can be open there.
+export const APP_ORIGINS = [APP_ORIGIN, 'https://souls.game'];
 export const ORIGIN = 'https://soul.game';
 /** God uploads are budgeted at 3 MB by default (creation limits); a world can raise its budget. 32 MiB bounds memory. */
 export const MAX_BYTES = 32 * 1024 * 1024;

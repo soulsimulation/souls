@@ -38,7 +38,8 @@
 #                                  ones; last, after the mailbox check, the chat-app connector (souls-mcp, $LIB/mcp) the
 #                                  same way, enabled once healthy, whose failure is `warn: release.mcp-unhealthy` (put
 #                                  back, or stopped if it was never healthy here), never the release's stop; each step done
-#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
+#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`;
+#                                  after the served client, `appearance binding`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
@@ -57,11 +58,20 @@
 #                                  $ETC/cutover-binding.json, as the launcher finds it) that names no catalogue gets
 #                                  bodiesDir $LIB/web/assets/bodies: its page draws the bodies Souls wear, served at
 #                                  /w/<slug>/v2/bodies/ (the launcher reads the file again within a second)
+#   appearance binding <sha>      each world of the cutover binding bound to its canonical appearance (#6798): the
+#                                  release's ops/appearance (install.sh appearance) over the world folder its route's stream names
+#                                  (its facts.json, world.kinds and entries/) with the replica the page loads (the
+#                                  binding's clientDir), the file in $DATA/appearance by its hash; the page's config then
+#                                  names it (`v2Appearance`) and draws a held thing of the world's own from its entry.
+#                                  move runs it after the served client; a world it cannot read keeps its binding
 #   mailbox plan|apply|check       the owner's messages (R13): plan prints what apply would change (the mailbox key,
 #                                  made once, 0600; `--mailbox-key` in directory.args; `--mailbox <directory>
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
 #                                  owner's message for a grant no Soul holds through each world's gateway and wants it
 #                                  accepted. move applies before the gateways restart and checks after the directory
+#   inbox plan|apply               words kept for an away Soul (#6535): plan prints each gateway-<world>.env without
+#                                  `--inbox-dir` (the folder of its --tokens, plus inbox), apply adds it at the end;
+#                                  move applies it after the mailbox, before the gateways restart
 #   eden-alias plan|apply          the Eden alias in the world-authority map (#6199): created, unchanged, or a stale one
 #                                  of Eden's replaced; one held by another world is refused. plan changes nothing;
 #                                  move applies it after the mailbox and goes on when it is refused
@@ -186,18 +196,21 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
   # The served client (R17): the `soul` release the pin names (K36b #6094, $client/release.json), fetched and checked
   # by its hash, not built from this tree; its files by name, version, length and hash, as soul-client.json gives them.
-  node "$client/pin.mjs" served --out "$out/served" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
+  # Beside them, the pin's copy (release.json) naming this release: /v1/config's window and `world` (#6398).
+  node "$client/pin.mjs" served --out "$out/served" --release "$version" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
   local stamp
   stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
   for t in "$out"/served/*; do
-    [ "${t##*/}" = soul-client.json ] && continue
+    case ${t##*/} in soul-client.json | release.json) continue ;; esac
     served+=("$(printf '{"served":"%s","version":"%s","hash":"%s","bytes":%s}' "${t##*/}" "$stamp" "$(hash "$t")" "$(wc -c < "$t" | tr -d ' ')")")
   done
   rm -rf "$out/served"
   for t in "${TOOLS[@]}"; do install -m 755 "$bins/$t" "$out/bin/$t"; done
   install -m 755 "$0" "$out/release.sh"
   bash "$(dirname "$0")/../install.sh" ops "$out/ops"
+  # `appearance binding`'s tool (#6798) beside the placement scripts, so stage and placement carry it with them.
+  bash "$(dirname "$0")/../install.sh" appearance "$out/ops/appearance"
   mkdir -p "$out/reseed"
   for t in "${RESEED[@]}"; do install -m 755 "$(dirname "$0")/../cutover/$t" "$out/reseed/$t"; done
   cp -R "$(dirname "$0")/../../../../content/kinds" "$out/reseed/kinds"
@@ -392,6 +405,22 @@ bodies_binding() {
   fi
 }
 
+# The tool in its folder (install.sh appearance: the repository's layout, run by Node's type stripping).
+APPEARANCE_TOOL=tools/world-launcher/canonical-appearance.mjs
+appearance_binding() {
+  local sha=${1:-} rel file=${SOULS_CUTOVER_BINDING:-$ETC/cutover-binding.json}
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "appearance binding <sha>"
+  rel=$DATA/releases/$sha
+  if [ ! -f "$file" ]; then
+    echo "appearance: no cutover binding at $file"
+  elif [ ! -f "$rel/ops/appearance/$APPEARANCE_TOOL" ]; then
+    echo "appearance: release ${sha:0:12} carries no $APPEARANCE_TOOL; the binding is unchanged"
+  else
+    node "$rel/ops/appearance/$APPEARANCE_TOOL" bind --binding "$file" --worlds "$WORLDS_ROOT/worlds" --out "$DATA/appearance" \
+      || echo "appearance: the binding at $file could not be read; it is unchanged"
+  fi
+}
+
 # The owner's messages (R13): every world's gateway reads them from the directory with the install's mailbox key
 # (gatewayd --mailbox <directory> --mailbox-key <key>; directoryd --mailbox-key <key>). Without them a message sent
 # from a Soul's card is refused `no-mailbox`. MAILBOX_CFG <etc> plan|apply [<uid> <gid>]: the key made once (0600, the
@@ -513,11 +542,57 @@ mailbox() {
   esac
 }
 
+# Words kept for an away Soul (#6535): a world's gateway keeps the words said to a Soul whose owner's agent is closed
+# (gatewayd --inbox-dir <dir>; 0600 files in a 0700 folder it makes) until that agent reads them. INBOX_CFG <etc>
+# plan|apply: `--inbox-dir <the folder of its --tokens>/inbox` added at the end of each gateway-<world>.env that has no
+# --inbox-dir (place-world.sh writes it last, so a placed world's file then reads as one it places); a file that has
+# one is left as it is. One line per change (`would …` in a plan), then `changed:` and the worlds whose file changed.
+INBOX_CFG='const fs = require("fs"), path = require("path");
+const [etc, mode] = process.argv.slice(1), apply = mode === "apply", changed = [];
+const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/).filter(Boolean), i = w.indexOf(f); return i < 0 ? null : (w[i + 1] ?? ""); };
+const add = (v, more) => { const q = /^(["\x27]).*\1$/.test(v) ? v[0] : ""; const inner = q ? v.slice(1, -1) : v; return q + (inner.trimEnd() + " " + more).trim() + q; };
+const files = fs.existsSync(etc) ? fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort() : [];
+for (const f of files) {
+  const file = path.join(etc, f), world = f.slice(8, -4), text = fs.readFileSync(file, "utf8");
+  const re = /^(\s*(?:export\s+)?GATEWAYD_ARGS=)(.*)$/m, m = text.match(re);
+  if (!m) { console.log(`inbox: ${file} has no GATEWAYD_ARGS line; left as it is`); continue; }
+  if (flag(m[2], "--inbox-dir") !== null) continue;
+  const tokens = flag(m[2], "--tokens");
+  if (!tokens) { console.log(`inbox: ${file} has no --tokens; left as it is`); continue; }
+  const more = `--inbox-dir ${path.join(path.dirname(tokens), "inbox")}`;
+  console.log(`inbox: ${apply ? "" : "would "}add ${more} to ${file}`);
+  if (apply) {
+    const st = fs.statSync(file), tmp = `${file}.inbox.new`;
+    fs.writeFileSync(tmp, text.replace(re, (_, k) => k + add(m[2], more)), { mode: st.mode & 0o777 });
+    if (process.getuid() === 0) fs.chownSync(tmp, st.uid, st.gid);
+    fs.renameSync(tmp, file);
+  }
+  changed.push(world);
+}
+if (!files.length) console.log("inbox: no gateway here");
+else if (!changed.length) console.log("inbox: every gateway already has --inbox-dir");
+console.log(`changed: ${changed.join(" ")}`);'
+
+# inbox plan|apply: INBOX_CFG's plan or change (apply prints `changed:` last).
+inbox() {
+  case ${1:-} in
+    plan | apply) node -e "$INBOX_CFG" "$ETC" "$1" ;;
+    *) die "inbox plan|apply" ;;
+  esac
+}
+
 bodies() {
   case ${1:-} in
     worlds) shift && [ $# -ge 1 ] || die "bodies worlds <page.tar> [<world>...]"; bodies_worlds "$@" ;;
     binding) bodies_binding ;;
     *) die "bodies worlds <page.tar> [<world>...] | bodies binding" ;;
+  esac
+}
+
+appearance() {
+  case ${1:-} in
+    binding) shift && appearance_binding "$@" ;;
+    *) die "appearance binding <sha>" ;;
   esac
 }
 
@@ -630,12 +705,21 @@ move() {
   mb=$(mailbox apply) || refuse "release.mailbox-config: $(tail -1 <<< "$mb")"
   grep -v '^changed:' <<< "$mb" || true
   changed=$(sed -n 's/^changed: *//p' <<< "$mb")
+  # Words kept for an away Soul (#6535): --inbox-dir, when missing, read by the same restarts.
+  local ib inboxed
+  ib=$(inbox apply) || refuse "release.inbox-config: $(tail -1 <<< "$ib")"
+  grep -v '^changed:' <<< "$ib" || true
+  inboxed=$(sed -n 's/^changed: *//p' <<< "$ib")
   # The Eden alias (#6199): set or repaired on every move; one held by another world stays and the move goes on.
   eden_alias apply || echo "move: the Eden alias stays as it is (above)"
   if [ -f "$rel/moved/gateway" ]; then
     echo "move: the gateway already moved by this release"
     for w in $changed; do
       case $w in key | directory) ;; *) stopped "$w" || { echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true; } ;; esac
+    done
+    for w in $inboxed; do
+      case " $changed " in *" $w "*) continue ;; esac
+      stopped "$w" || { echo "move: souls-gateway@$w restarts for its kept inbox"; systemctl restart "souls-gateway@$w" || true; }
     done
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"
@@ -668,6 +752,7 @@ move() {
     touch "$rel/moved/client"
     echo "move: the served client is ${client:0:16}… ($LIB/client)"
   fi
+  appearance_binding "$sha"
   # Last, once the worlds and the gateway are on the release: the directory, then the viewers' origin. Each restart is
   # a blip of a second or two; the page tries again.
   local s
@@ -1198,11 +1283,11 @@ main() {
   local cmd=${1:-}
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | mailbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | move | bodies | appearance | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
     eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|appearance|mailbox|inbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

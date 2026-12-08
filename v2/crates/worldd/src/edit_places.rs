@@ -133,9 +133,17 @@ impl Projection {
                 .and_then(|h| preview.tree().node(h))
             {
                 // The entry the thing names in field 27 (a Mars seat borrows `eden:chair`), else its kind's: a moved
-                // seat keeps its places as start-up gave them, at its own slots.
+                // seat keeps its places as start-up gave them, at its own slots. A creator's kind (#6877), defined in
+                // the world or in this edit, gives its record's, as start-up reads it ([`crate::places::register`]).
                 let entry_kind = import_eden::entry_name(n.kind().as_str(), n.fields());
-                if let Some(entry) = entries.get(entry_kind) {
+                let record = entries
+                    .get(entry_kind)
+                    .is_none()
+                    .then(|| {
+                        replica::kinds::defined::entry_named(preview.tree(), n.kind().as_str())
+                    })
+                    .flatten();
+                if let Some(entry) = entries.get(entry_kind).or(record.as_ref()) {
                     let slots = import_eden::body_slots_of(
                         thing,
                         n.kind().as_str(),
@@ -153,6 +161,7 @@ impl Projection {
                         }
                         places.push((
                             PlaceAt {
+                                turns: slot.turns,
                                 thing,
                                 place: replica::moves::Place {
                                     slot: slot.slot,
@@ -371,6 +380,7 @@ mod tests {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         };
         let projected = || {
             Projection(
@@ -436,6 +446,7 @@ mod tests {
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
             };
             let registered = BTreeMap::from([(1, place.clone())]);
             let runs = sim::courses::rides::seat_runs(

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The control side of .github/workflows/timed-run.yml (#1943): a timed run (the walk gate or the scripted Soul eval) on
-// a `souls-timed` self-hosted runner, each pinned to cores of its own. #1970 adds the eval's load mode, the capacity
-// bench's client load, the meetup workload and the slopes walkers profile; for these four the world under test runs on
+// a `souls-timed` self-hosted runner, each pinned to cores of its own. #1970 adds the eval's load mode (the capacity
+// bench's client load, the meetup workload and the slopes walkers profile went with the old engine, #6562); for the split
+// commands the world under test runs on
 // two of the runner's physical cores and the load generator on the rest (2+2 on four cores, 2+1 on three). It runs from the workflow's own commit, never
 // from the ref under measurement. The argument allowlist is not a security boundary (the ref's own scripts run); safety
 // rests on the runner's dedicated, unprivileged account.
@@ -14,7 +15,7 @@
 // the proof recorder, also from the workflow's commit, records the kit's steps (SIM_PROOF_GPU=hardware). The clip, its
 // sidecar and its frame timing are the artifact; nothing is uploaded with a token.
 // `runner=souls-wide` (D5) is one instance on the cores of four souls-timed ones, 12 or more physical cores, for the gates'
-// wide runs: the split commands with a core plan, and settled; viewer arms above 2,000 run there only. It and the narrow
+// wide runs: the split commands with a core plan; viewer arms above 2,000 run there only. It and the narrow
 // instances share CPUs, so the start gate is the soft mutex between them (docs/testing.md, "Wide runner").
 // `v2-bench` runs an Engine v2 bench (a [[bin]] of the ref's v2/tools/bench/Cargo.toml) in release from v2/, `repeats`
 // times, on the runner's own cores as walk does; its stdout goes to the job summary. The Rust toolchain the ref's
@@ -38,7 +39,7 @@ import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REF_ALLOWED, checkoutRef, scrub } from './capacity-qualify.mjs';
 
-export const COMMANDS = ['walk', 'eval-scripted', 'eval-load', 'bench-client', 'meetup', 'slopes-profile', 'load', 'settled', 'viewers', 'counted', 'clip', 'page', 'v2-bench'];
+export const COMMANDS = ['walk', 'eval-scripted', 'eval-load', 'viewers', 'counted', 'clip', 'page', 'v2-bench'];
 /** Proof clip kits live here in the workflow's commit; each holds kit.json ({template, eden?, viewport?, localStorage?}) and steps.mjs. */
 export const CLIP_KITS = 'tools/proof/clips';
 /** Counted scenarios: name → kit directory (repository-relative) and its files. Each kit runs one cell with
@@ -49,9 +50,9 @@ export const COUNTED = { 'stair-foot': { dir: 'tools/playtest/counted/stair-foot
  *  `souls-wide` (D5, #2505), one instance on the cores of four souls-timed ones, for the gates' wide runs. */
 export const RUNNERS = ['souls-timed', 'hosted', 'souls-wide'];
 /** #1970: the commands whose world runs on two of the runner's physical cores and whose load generator on the other two. */
-export const SPLIT = ['eval-load', 'bench-client', 'meetup', 'slopes-profile', 'viewers', 'page'];
-/** D5: what may run on `souls-wide`: the split commands (with a core plan) and settled. */
-export const WIDE = [...SPLIT, 'settled'];
+export const SPLIT = ['eval-load', 'viewers', 'page'];
+/** D5: what may run on `souls-wide`: the split commands (with a core plan). */
+export const WIDE = [...SPLIT];
 /** D5: viewer arms above this run on `souls-wide` only (the driver needs about 0.18 cores per 1,000 viewers, #2512). */
 export const NARROW_VIEWERS_MAX = 2000;
 export const LOAD_GATE = 0.25;      // mean busy fraction of the runner's own cores above which a run does not start
@@ -70,11 +71,6 @@ export const ARG_ALLOW = {
   // --battery: a bare battery name (battery/<name>.json in the ref); --seat: the scripted owner only, never a live mind
   'eval-scripted': { '--battery': (v) => /^[a-z0-9][a-z0-9-]{0,40}$/.test(v), '--seat': (v) => v === 'scripted', '--items': (v) => /^[a-z0-9][a-z0-9-]{0,60}(,[a-z0-9][a-z0-9-]{0,60}){0,20}$/.test(v), '--warm-sec': (v) => /^[1-9]\d{0,2}$/.test(v) && Number(v) <= 600 },
   'eval-load': { '--souls': list(/^(500|[1-4]\d\d|[1-9]\d?)$/, 6), '--raw-from': int(1, 500), '--shape': (v) => ['uniform', 'everyday', 'event'].includes(v), '--duration-sec': int(10, 3600), '--card-sec': int(5, 600), '--act-sec': int(1, 600), '--fault-every-sec': int(10, 600), '--hang-kill-sec': int(1, 600), '--profile': FLAG, '--menu-stats': FLAG, '--scan-census': FLAG },
-  'bench-client': { '--arms': list(/^n(100|[1-9]\d?)$/, 6), '--profile': (v) => v === 'real' || v === 'stress', '--raw-from': int(1, 100), '--short': FLAG },
-  meetup: { '--profile': (v) => ['even', 'meetup', 'even,meetup'].includes(v), '--active-min': int(20, 240), '--short': FLAG },
-  'slopes-profile': {},
-  load: { '--world': (v) => ['small', 'eden', 'small,eden'].includes(v), '--boots': int(1, 5), '--souls': (v) => ['0', '10'].includes(v), '--profile': FLAG, '--short': FLAG },
-  settled: { '--world': (v) => ['small', 'eden', 'small,eden'].includes(v), '--souls': (v) => ['0', '10', '0,10'].includes(v), '--settle-min': int(1, 20), '--short': FLAG },
   // #2511: 0 is the zero-viewer arm; arrivals, a burst (<n>@<s>), stays and the Souls' pacing
   // #2512: up to 10,000 viewers on --drivers processes, slow readers, a world restart mid-window, the drivers against a stub
   viewers: { '--viewers': list(/^(10000|[1-9]\d{0,3}|0)$/, 4), '--window-sec': int(10, 600), '--souls': int(1, 100), '--act-sec': int(1, 600), '--arrive-per-sec': int(1, 200),
@@ -187,8 +183,8 @@ export function parseInputs(env) {
 /** The branch this job checks out: the base for a counted base cell, else the ref. */
 export const target = (inp) => checkoutRef(inp.arm === 'base' ? inp.base : inp.ref);
 
-/** Consecutive ports each command uses from its base port (slopes: quiet worlds +1..+9, join proxy +40, inspector +50). */
-export const PORT_SPAN = { walk: 1, 'eval-scripted': 1, 'eval-load': 1, 'bench-client': 3, meetup: 31, 'slopes-profile': 51, load: 2, settled: 2, viewers: 3, counted: 1, clip: 1, page: 1 };
+/** Consecutive ports each command uses from its base port. */
+export const PORT_SPAN = { walk: 1, 'eval-scripted': 1, 'eval-load': 1, viewers: 3, counted: 1, clip: 1, page: 1 };
 /** The process to run for one repeat (cwd: the ref). Every command but walk does all its repeats in one invocation. The
  *  eval's load mode keeps its Soul folders (--keep-data) in the per-run directory, so the token refusal can read them. */
 export function commandLine(inp, { out, port }) {
@@ -197,11 +193,6 @@ export function commandLine(inp, { out, port }) {
     case 'walk': return ['tools/test-harness/walk/walk.mjs', ...inp.args];
     case 'eval-scripted': return ['tools/playtest/eval/soul-eval.mjs', 'run', ...r, '--out', join(out, 'eval'), '--port', p, ...inp.args];
     case 'eval-load': return ['tools/playtest/eval/soul-eval.mjs', 'load', ...r, '--out', join(out, 'eval-load'), '--port', p, '--keep-data', ...inp.args];
-    case 'bench-client': return ['tools/bench/capacity/bench.mjs', '--load', 'client', '--via-launcher', ...r, '--out', join(out, 'bench'), '--port', p, '--child-range', `${port + 1}-${port + 2}`, ...inp.args];
-    case 'meetup': return ['tools/bench/capacity/meetup/meetup.mjs', ...r, '--out', join(out, 'meetup'), '--port', p, '--range', `${port + 1}-${port + 30}`, ...inp.args];
-    case 'slopes-profile': return ['tools/bench/capacity/slopes/slopes.mjs', '--axis', 'walkers', '--cpu-prof', ...r, '--out', join(out, 'slopes'), '--port', p, ...inp.args];
-    case 'load': return ['tools/bench/capacity/load/load.mjs', '--out', join(out, 'load'), '--port', p, ...inp.args];   // #2232: its boots are the repeats
-    case 'settled': return ['tools/bench/capacity/settled/settled.mjs', '--out', join(out, 'settled'), '--port', p, ...inp.args];   // #2240: no repeats
     case 'viewers': return ['tools/bench/capacity/viewers/viewers.mjs', ...r, '--out', join(out, 'viewers'), '--port', p, ...inp.args];   // #2308
     case 'page': return ['tools/test-harness/page-souls.mjs', ...r, '--out', join(out, 'page'), '--port', p, ...inp.args];   // #2554
     case 'counted': throw new Error('counted runs its kit\'s steps: countedSteps');
@@ -311,11 +302,6 @@ export const PUBLISH = {
   'eval-scripted': ['eval/result.json', 'eval/REPORT.md', 'eval.log'],
   // each world's own log (why a world exited, its load levels and heap), scrubbed like every text file
   'eval-load': ['eval-load/load-result.json', 'eval-load/LOAD.md', 'eval-load/*/server/world.log', 'eval-load.log'],
-  'bench-client': ['bench/receipt.json', 'bench/REPORT.md', 'bench/*/result.json', 'bench-client.log'],
-  meetup: ['meetup/summary.json', 'meetup/VERDICT.md', 'meetup/*/receipt.json', 'meetup/*/result.json', 'meetup/*/REPORT.md', 'meetup.log'],
-  'slopes-profile': ['slopes/receipt.json', 'slopes/results.json', 'slopes/REPORT.md', 'slopes/*/result.json', 'slopes-profile.log'],
-  load: ['load/results.json', 'load/REPORT.md', 'load.log'],
-  settled: ['settled/results.json', 'settled/REPORT.md', 'settled.log'],
   // #2475 A3: the launcher's own log (what loaded or unloaded each world, and why), scrubbed like every text file
   viewers: ['viewers/results.json', 'viewers/REPORT.md', 'viewers/*/world.log', 'viewers/*/stall-*.json', 'viewers.log'],
   // the files the workstation session writes per cell: the kit's record, its log, the score, the class and the probe log

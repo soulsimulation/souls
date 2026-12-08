@@ -1,0 +1,26 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:nod_to_each_other",
+  "card": "Two Souls nod to each other after an invitation is accepted.",
+  "category": "greeting",
+  "synonyms": ["nod_to_each_other"],
+  "geometry": { "bounds_mm": [3000, 100, 1600] },
+  "roles": {
+    "one": {
+      "need": "required",
+      "most": 1,
+      "places": { "in": "here", "within_mm": 3000, "slots": { "one": { "at_mm": [-1100, 0, 0], "yaw_mdeg": 0 } } },
+      "move": "nod"
+    },
+    "other": {
+      "need": "required",
+      "most": 1,
+      "places": { "in": "here", "within_mm": 3000, "slots": { "other": { "at_mm": [1100, 0, 0], "yaw_mdeg": 180000 } } },
+      "move": "nod"
+    }
+  },
+  "text": {
+    "nod_to_each_other": "mutual nod",
+    "rules": "Invite a nearby Soul to nod. If they accept, both are asked to walk to separate standing places through ordinary movement admission and nod toward each other. Either may leave. The greeting also ends when both brief moves finish."
+  }
+}

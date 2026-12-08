@@ -7,8 +7,9 @@ import {publicSoulLink} from './soul-link.ts';
 import {apiPath,worldKey,worldPath} from './world-path.ts';
 import {BASE} from './base-path.ts';
 import './SoulCard.css';
-import {SoulMessageBox,soulStartPrompt,useSoulInbox,useWindowCode,type AgentInbox} from './AgentMessageBox.tsx';
-import {useV2AccountSouls,v2Act,v2World} from './v2-engine/owner-mailbox.ts';
+import {SoulMessageBox,soulStartPrompt,useSoulInbox,type AgentInbox} from './AgentMessageBox.tsx';
+import {useV2AccountSouls,v2Act,v2PageWorldName,v2World} from './v2-engine/owner-mailbox.ts';
+import {worldTitle} from './world-title.ts';
 import {VisitorFrom} from './SoulTravel.tsx';
 import {clockAt,clockTitle,useAgentPresence,type AgentHere} from './agent-presence.ts';
 import {ApprovalCard} from './god-ui/ApprovalDialog.tsx';
@@ -59,7 +60,7 @@ export function SoulCard(props:SoulCardProps){
  return props.owner?<OwnerCard {...props} body={body} now={now} place={place}/>:<SoulCardView soul={props.soul} view="visitor" body={body} now={now} place={place} camera={props.camera} story={r?.timeline} doing={doingNow(props.soul,props.activity)}/>;
 }
 function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity,asks}:SoulCardProps&{body:Body|null;now:Now|null;place:string|null}){
- const {inbox,send}=useSoulInbox(api,soul.id),here=useAgentPresence(soul.id),code=useWindowCode();
+ const {inbox,send}=useSoulInbox(api,soul.id),here=useAgentPresence(soul.id);
  const link=ownerLink(here?.link??null,here);
  // 0.137: on a world the new engine runs, the directory retires it, and its agent's ask (`souls retire`) opens the question here
  const retireAsked=useV2AccountSouls().some(s=>s.id===soul.id&&s.retireAsked);
@@ -67,7 +68,7 @@ function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity,asks}:
  const disconnect=async()=>{const v2=v2Act('revoke');if(v2)return v2(soul.id);const r=await api(`/v1/souls/${encodeURIComponent(soul.id)}/revoke`,{});return r.status===200&&r.data?.ok===true;};
  const keep=async()=>{const v2=v2Act('keep');return v2?v2(soul.id):true;};
  return <SoulCardView soul={soul} view="owner" link={link} here={here} inbox={inbox} send={send} body={body} now={newest(now,readNow(inbox?.now))} place={place} mailbox={!!v2World()} unavailable={inbox?.unavailable===true} doing={doingNow(soul,activity)}
-  prompt={soulStartPrompt(location.origin+apiPath(''),soul.id,soul.name,code)} camera={camera} signedIn={signedIn} disconnect={disconnect} retire={()=>retireSoul(api,soul,()=>true,v2Act('retire'))} retireAsked={retireAsked} keep={keep} asks={asks}/>;
+  prompt={soulStartPrompt(location.origin+apiPath(''),soul.name,worldTitle(v2PageWorldName(),worldKey),soul.id)} camera={camera} signedIn={signedIn} disconnect={disconnect} retire={()=>retireSoul(api,soul,()=>true,v2Act('retire'))} retireAsked={retireAsked} keep={keep} asks={asks}/>;
 }
 
 export type SoulCardViewProps={soul:PublicSoul;view:'owner'|'visitor';body:Body|null;now:Now|null;place:string|null;camera?:Camera;

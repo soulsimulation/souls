@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {Tracker,tracked,hotspotView,pathClear,TRACK_TYPES,GLIDE,FRAME_QUERIES,type Scenery} from '../src/broadcast-tracking.ts';
+import {Tracker,hotspotView,pathClear,TRACK_TYPES,GLIDE,FRAME_QUERIES,type Scenery} from '../src/broadcast-tracking.ts';
 import {makeMove} from '../src/WorldTour.ts';
 import {PerspectiveCamera,Vector3} from 'three';
 import {liftHorizon} from '../src/broadcast-horizon.ts';
@@ -29,17 +29,6 @@ test('tracked compact-pair dolly preserves portrait framing while keeping its or
  }
  assert.ok(frames>100);assert.ok(oldPortraitMisses>40,'scenery dolly loses a member for many frames');assert.equal(newPortraitMisses,0,'planned centred dolly keeps this compact pair');assert.equal(oldWideMisses,0,'wide control exposes portrait-specific pressure');
  t.diagnostic(JSON.stringify({frames,oldPortraitMisses,newPortraitMisses,oldWideMisses}));
-});
-
-test('#2202 B2: gatherings and activity are tracked; two-shots, gestures, riders and walkers keep the solver', () => {
-  assert.ok(tracked({key:'group:a',label:'group',members:['a','b','c']}));
-  assert.ok(tracked({key:'game:play-frisbee:a',label:'game',members:['a','b']}));
-  assert.ok(tracked({key:'talk:a',label:'conversation',members:['a','b']}));
-  assert.ok(tracked({key:'soul:a',label:'busy',members:['a']}));
-  assert.ok(tracked({key:'conversation:t',label:'conversation',members:['a','b','c']}));
-  assert.ok(tracked({key:'conversation:t',label:'conversation',members:['a','b']},3),'a pair talking among a crowd');
-  for(const c of [{key:'conversation:t',label:'conversation',members:['a','b']},{key:'pair:hug:a:b',label:'hug',members:['a','b']},{key:'ride:a',label:'riding',members:['a']},{key:'soul:a',label:'walking',members:['a']},{key:'soul:a',label:'presenting',members:['a']}])
-    assert.ok(!tracked(c),c.key);
 });
 
 test('#2202 B2: moves ease in and out, each type in turn, and the next one glides in with no jump', () => {

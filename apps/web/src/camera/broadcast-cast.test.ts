@@ -2,7 +2,7 @@
 // take turns. Beside the director's other tests (apps/web/test/world-director.test.ts), which run unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldDirector, CAST_HOLD, HOLD_LIMIT, MIN_CUT, RIDE_SHARE, type DirectorInput, type Landmark } from '../WorldDirector.ts';
+import { WorldDirector, CAST_HOLD, HOLD_LIMIT, MIN_CUT, RETURN, RIDE_SHARE, type DirectorInput, type Landmark } from '../WorldDirector.ts';
 
 const L: Landmark[] = [
   { id: 'commons', label: 'Commons', p: [35, 20, 35], target: [8, 1, 0] },
@@ -102,4 +102,24 @@ test('a ride gets at most a quarter of any minute of air time, so of any 10 minu
   const plain = new WorldDirector(4), was: boolean[] = [];
   for (let t = 0; t < 600; t += 0.25) was.push(plain.choose(ride(t))?.key === 'ride:r');
   assert.ok(was.filter(Boolean).length / 4 > 0.25 * 600, `${was.filter(Boolean).length / 4} s`);
+});
+
+test('a ride back in the draw after its cap is the ride already shown, not a fresh event: no return within RETURN of leaving it (#7007)', () => {
+  // the ride is on from the start and two Souls talk throughout; the page tells the director each shot and each cut
+  const scene = (t: number): DirectorInput => ({ bodies: [{ ...body('r', 10 * Math.cos(t / 30), 10 * Math.sin(t / 30), 'ride'), riding: true }, body('p', 40, 0), body('q', 41, 0)],
+    speaking: new Map([['p', { thread: 't', at: t - 1 }], ['q', { thread: 't', at: t - 3 }]]), now: t, landmarks: [] });
+  for (const seed of [1, 4, 9]) {
+    const d = new WorldDirector(seed, { cast: true }), shots: { key: string; t0: number; t1: number }[] = [];
+    for (let t = 0; t < 300; t += 0.25) {
+      if (t > 0 && t % 20 === 0) d.noteCut(t);
+      const key = d.choose(scene(t))?.key ?? 'none', last = shots.at(-1);
+      if (last?.key === key) { last.t1 = t; continue; }
+      if (last) d.remember({ key: last.key, souls: last.key === 'ride:r' ? ['r'] : ['p', 'q'], t0: last.t0, t1: t, scale: 'M', move: 'still', view: null, place: null, tier: null });
+      shots.push({ key, t0: t, t1: t });
+    }
+    const rides = shots.filter((x) => x.key === 'ride:r'), told = shots.map((x) => `${x.key}@${x.t0}`).join();
+    assert.ok(rides.length >= 2, `seed ${seed}: the ride is still shown: ${told}`);
+    // (before: back every minute, as a fresh event that took the camera 6 s into the talk)
+    for (let i = 1; i < rides.length; i++) assert.ok(rides[i].t0 - rides[i - 1].t1 >= RETURN - 1, `seed ${seed}: back after ${rides[i].t0 - rides[i - 1].t1} s: ${told}`);
+  }
 });

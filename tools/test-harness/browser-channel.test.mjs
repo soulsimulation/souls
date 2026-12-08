@@ -18,7 +18,6 @@ const ALLOW = new Map([
   ['apps/server/src/god/look-renderer.ts', "the world host's own renderer looks for an installed Chrome by path"],
   ['tools/god-skill/lib/remote-look.mjs', 'only checks whether Chrome is installed to pick a local or remote look'],
   ['tools/god-skill/eden-god.mjs', 'bundled copy of lib/remote-look.mjs'],
-  ['tools/god-skill/lib/warm.test.mjs', 'process-list fixtures, launches nothing'],
   ['tools/floaters/preview.mjs', 'playwright-core with no browser download by design; set CHROME'],
   ['v2/tools/stream-check/run.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
   ['v2/tools/wasm-load/browser.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],

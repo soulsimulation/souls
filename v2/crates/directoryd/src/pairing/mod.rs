@@ -14,11 +14,15 @@
 //!   and only for a Soul the owner holds; another account's approval is refused `not-yours`.
 //! - #6304 A3: a new request may name the secret of the request its home waited on before (`replaces`); that one,
 //!   if still pending, is refused `superseded`.
-//! - Requests never expire (#2258); the card shows a request's age instead. The owner may decline one instead of
-//!   approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at its next poll.
+//! - A request does not time out in minutes (#2258); the card shows its age. An unanswered one is deleted after
+//!   [`PENDING_FOR`] (seven days), and at most [`PENDING_MOST`] are kept, the oldest deleted first (#6584): its
+//!   daemon's next poll is answered `unknown-request`, as for a code never issued, and it asks again. The owner may
+//!   decline one instead of approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at
+//!   its next poll.
 //! - An answered request's code is a tombstone for [`TOMBSTONE`] seconds after its answer (#5914): the card shows it
 //!   was approved, declined or refused (by name), never `unknown-code`, and it is never approved again. After that, or
-//!   for a code never issued, the answer is `unknown-code`. A tombstone holds no secret or token.
+//!   for a code never issued, the answer is `unknown-code`. A tombstone holds no secret or token. A refused request is
+//!   deleted once its tombstone ends ([`Pairing::sweep`]); an approved or delivered one stays (the world's visitors).
 //! - Polls closer than the interval are answered `slow_down`, and the interval grows by 5 s (RFC 8628 §3.5).
 //! - The account page (W9, #2827) lists an account's Souls, each with the device that holds it, and revokes one: its
 //!   token's hash leaves the store and the gateway's tokens file, so the gateway refuses its next intent
@@ -53,6 +57,11 @@ pub const GUESSES_MOST: usize = 5;
 pub const GUESS_WINDOW: u64 = 600;
 /// The seconds an answered request's code is shown as answered (#5914): a day.
 pub const TOMBSTONE: u64 = 86_400;
+/// The seconds an unanswered request is kept (#6584): seven days, so nobody waits a week on one code.
+pub const PENDING_FOR: u64 = 7 * 86_400;
+/// The most unanswered requests kept (#6584); past it the oldest are deleted first, so a flood pushes out its own rows
+/// and a person's fresh request, the newest, stays. New requests are never refused for it.
+pub const PENDING_MOST: usize = 20_000;
 /// The short code's letters: no vowels, so no words, and none that look alike (RFC 8628 §6.1).
 const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 
@@ -188,6 +197,27 @@ pub struct Pairing {
     /// The most unretired Souls one account may hold (#3720): today's `MAX_SOULS_PER_USER`, 20 unless
     /// `DIRECTORYD_SOULS_PER_ACCOUNT` says otherwise. A new Soul past it is refused `too-many`, as today.
     pub(crate) soul_cap: usize,
+    /// [`PENDING_MOST`], lowered by a test.
+    pub(crate) pending_most: usize,
+}
+
+/// What a sweep deleted (#6584), by reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// Unanswered requests older than [`PENDING_FOR`].
+    pub unanswered: usize,
+    /// Refused requests whose tombstone ended.
+    pub refused: usize,
+    /// The oldest unanswered requests past [`PENDING_MOST`].
+    pub over: usize,
+    /// Agent login requests, pending or cancelled, older than [`PENDING_FOR`].
+    pub logins: usize,
+}
+
+impl Swept {
+    pub fn any(&self) -> bool {
+        self.unanswered + self.refused + self.over + self.logins > 0
+    }
 }
 
 /// Today's default per-account Soul cap (`MAX_SOULS_PER_USER`).
@@ -276,7 +306,8 @@ impl Pairing {
                refusal_device TEXT);
              CREATE TABLE IF NOT EXISTS paired_souls_v1(grant_text TEXT PRIMARY KEY, account TEXT NOT NULL,
                device TEXT, token_hash TEXT);
-             CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS pair_requests_v1_state ON pair_requests_v1(state, created_at);",
         )?;
         db.execute_batch(souls::SCHEMA)?;
         db.execute_batch(authority::SCHEMA)?;
@@ -297,6 +328,7 @@ impl Pairing {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(SOUL_CAP),
+            pending_most: PENDING_MOST,
         })
     }
 
@@ -343,16 +375,21 @@ impl Pairing {
         if !is_name(&a.device) || !is_name(&a.label) {
             return Err("name");
         }
-        let db = self.db.lock().expect("the store");
+        let mut db = self.db.lock().expect("the store");
         for _ in 0..4 {
             let code = new_code();
-            let done = db.execute(
+            // The insert and the trim past [`PENDING_MOST`] are one commit.
+            let tx = db.transaction().map_err(|_| "store")?;
+            let done = tx.execute(
                 "INSERT OR IGNORE INTO pair_requests_v1(code, secret_hash, device, label, soul, scope, force,
                    created_at, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending')",
                 params![code, to_hex(&a.secret_hash), a.device, a.label, a.soul, a.scope, a.force, now as i64],
             );
             match done {
                 Ok(1) => {
+                    let over = Self::trim(&tx, self.pending_most).map_err(|_| "store")?;
+                    tx.commit().map_err(|_| "store")?;
+                    self.forget(&over);
                     self.polls
                         .lock()
                         .expect("polls")
@@ -364,7 +401,7 @@ impl Pairing {
                 }
                 Ok(_) => {
                     // A code or a secret already asked with: a secret is never asked with twice.
-                    let taken: bool = db
+                    let taken: bool = tx
                         .query_row(
                             "SELECT 1 FROM pair_requests_v1 WHERE secret_hash = ?1",
                             params![to_hex(&a.secret_hash)],
@@ -381,6 +418,124 @@ impl Pairing {
             }
         }
         Err("store")
+    }
+
+    /// Deletes what is no longer kept (#6584), in one transaction, one statement per table: unanswered requests older
+    /// than [`PENDING_FOR`], refused ones whose [`TOMBSTONE`] ended, then the oldest unanswered past
+    /// [`PENDING_MOST`], each with its world, former, name and answer rows and its poll and asker entries; and agent
+    /// login requests, pending or cancelled, older than [`PENDING_FOR`]. Approved and delivered requests, and a
+    /// `ready` login, are never deleted: the world's visitors and the login's poll read them.
+    pub fn sweep(&self, now: u64) -> Result<Swept, &'static str> {
+        let mut db = self.db.lock().expect("the store");
+        let tx = db.transaction().map_err(|_| "store")?;
+        let pending_before = now.saturating_sub(PENDING_FOR) as i64;
+        let unanswered = Self::drop_requests(
+            &tx,
+            "SELECT code FROM pair_requests_v1 WHERE state = 'pending' AND created_at < ?1",
+            pending_before,
+        );
+        let refused = Self::drop_requests(
+            &tx,
+            "SELECT r.code FROM pair_requests_v1 r LEFT JOIN pair_answered_v1 a ON a.code = r.code
+              WHERE r.state = 'refused' AND COALESCE(a.at, r.created_at) < ?1",
+            now.saturating_sub(TOMBSTONE) as i64,
+        );
+        let (unanswered, refused) = (
+            unanswered.map_err(|_| "store")?,
+            refused.map_err(|_| "store")?,
+        );
+        let over = Self::trim(&tx, self.pending_most).map_err(|_| "store")?;
+        let logins = account::sweep_logins(&tx, pending_before).map_err(|_| "store")?;
+        tx.commit().map_err(|_| "store")?;
+        let swept = Swept {
+            unanswered: unanswered.len(),
+            refused: refused.len(),
+            over: over.len(),
+            logins,
+        };
+        for gone in [unanswered, refused, over] {
+            self.forget(&gone);
+        }
+        Ok(swept)
+    }
+
+    /// Deletes the oldest unanswered requests past `most`; the newest stays.
+    fn trim(db: &Connection, most: usize) -> rusqlite::Result<Vec<(String, String)>> {
+        let pending: i64 = db.query_row(
+            "SELECT COUNT(*) FROM pair_requests_v1 WHERE state = 'pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        let over = pending - i64::try_from(most).unwrap_or(i64::MAX);
+        if over <= 0 {
+            return Ok(Vec::new());
+        }
+        Self::drop_requests(
+            db,
+            "SELECT code FROM pair_requests_v1 WHERE state = 'pending' ORDER BY created_at, rowid LIMIT ?1",
+            over,
+        )
+    }
+
+    /// Deletes the requests whose codes `select` (one parameter, `?1`) chooses, with their side rows: their codes and
+    /// secret hashes. Only pending and refused requests are chosen: an approved or delivered one is never deleted.
+    fn drop_requests(
+        db: &Connection,
+        select: &str,
+        param: i64,
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        // The chosen codes are read once into a scratch table, each checked pending or refused by its key.
+        db.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS pair_gone(code TEXT PRIMARY KEY); DELETE FROM temp.pair_gone;",
+        )?;
+        db.execute(
+            &format!(
+                "INSERT INTO temp.pair_gone SELECT r.code FROM ({select}) g
+                   JOIN pair_requests_v1 r ON r.code = g.code WHERE r.state IN ('pending', 'refused')"
+            ),
+            params![param],
+        )?;
+        for side in [
+            "pair_request_worlds_v1",
+            "pair_request_formers_v1",
+            "pair_request_names_v1",
+            "pair_answered_v1",
+        ] {
+            db.execute(
+                &format!("DELETE FROM {side} WHERE code IN temp.pair_gone"),
+                [],
+            )?;
+        }
+        let gone = db
+            .prepare(
+                "DELETE FROM pair_requests_v1 WHERE code IN temp.pair_gone RETURNING code, secret_hash",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect();
+        db.execute("DELETE FROM temp.pair_gone", [])?;
+        gone
+    }
+
+    /// Drops deleted requests' entries from the poll and asker tables.
+    fn forget(&self, gone: &[(String, String)]) {
+        if gone.is_empty() {
+            return;
+        }
+        {
+            let mut polls = self.polls.lock().expect("polls");
+            for (_, hash) in gone {
+                if let Some(h) = from_hex(hash)
+                    .ok()
+                    .and_then(|h| <[u8; 32]>::try_from(h).ok())
+                {
+                    polls.remove(&h);
+                }
+            }
+        }
+        let mut askers = self.askers.lock().expect("askers");
+        for (code, _) in gone {
+            askers.remove(code);
+        }
     }
 
     /// Counts a wrong code against `account`; refuses every code while the account is over its limit.

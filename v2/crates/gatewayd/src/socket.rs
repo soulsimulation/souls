@@ -17,9 +17,10 @@ use axum::routing::{get, post};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode, from_hex};
 use replica::intent_decode::{LIMITS, decode as decode_intent};
-use replica::intents::{Answer, PROTOCOL, answer_hello};
+use replica::intents::{Answer, Hello, PROTOCOL, answer_hello};
 
 use crate::Gateway;
+use crate::floor;
 use crate::receipts::{Outcome, Who};
 use crate::resume::Cursor;
 use crate::times;
@@ -47,8 +48,11 @@ pub const VIEW_BEHIND_MOST: Duration = Duration::from_secs(10);
 /// How often a view socket is probed, once its last probe was answered.
 const VIEW_PROBE_EVERY: Duration = Duration::from_secs(2);
 /// How long a view socket that fell behind, or an agent's let go for a full queue (`agent.behind`, #4979), is given to
-/// take its reason and close frame before it is dropped.
+/// take its reason and close frame; an agent's then reads on for its client's close, up to CLOSE_LINGER (#6901).
 const VIEW_BEHIND_GRACE: Duration = Duration::from_secs(1);
+/// #6901: how long an agent's socket closed by name reads on, for its client's own close, before it is dropped. A client
+/// that reads the close and answers within it always has the reason; one that does not is dropped after it.
+const CLOSE_LINGER: Duration = Duration::from_secs(2);
 /// The close code of a view socket that fell behind: 1013, Try Again Later. It rejoins as any new viewer does.
 const VIEW_BEHIND_CODE: u16 = 1013;
 
@@ -109,7 +113,11 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             crate::uploads::PATH,
             post(crate::uploads::upload).layer(crate::uploads::limit()),
         )
-        .route(crate::uploads::SERVE, get(crate::uploads::serve))
+        .route(
+            crate::uploads::SERVE,
+            get(crate::uploads::serve).delete(crate::uploads::remove),
+        )
+        .route(crate::uploads::LIST, get(crate::uploads::list))
         .with_state(gw)
 }
 
@@ -135,11 +143,18 @@ async fn upgrade(
         .get("souls-seen")
         .and_then(|v| v.to_str().ok())
         .and_then(|n| n.parse().ok());
-    // Which client, for the receipts file: its own header, else the browser's.
+    // Which client, for the receipts file: its own header, else the browser's. Its own alone says its version (#6544).
     let client = ["souls-client", "user-agent"]
         .iter()
         .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()))
         .map(str::to_owned);
+    // Checked before the sign-in, so a view socket that sent `soul/<x.y.z>` would be refused too: a page sends none.
+    let too_old = gw.floor.get().is_some_and(|f| {
+        f.refuses(
+            headers.get("souls-client").and_then(|v| v.to_str().ok()),
+            &gw.log,
+        )
+    });
     // A client another took the Soul from asks only if it is free (`?free=1`): it never takes it from a live socket.
     let free = uri
         .query()
@@ -158,6 +173,7 @@ async fn upgrade(
                 (header_cursor, header_seen),
                 client,
                 free,
+                too_old,
             )
             .await;
         });
@@ -373,6 +389,7 @@ async fn serve(
     header_from: ResumeFrom,
     client: Option<String>,
     free: bool,
+    too_old: bool,
 ) {
     // 1. The first frame each way (T10 rule 12): the client's, then the gateway's for its world.
     let Ok(Some(first)) = tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket)).await
@@ -384,6 +401,26 @@ async fn serve(
     };
     let refused_version =
         replica::intents::Hello::read(&first).is_ok_and(|h| h.protocol != PROTOCOL);
+    // A client under the world's floor (#6544) is refused by name in the gateway's first frame, then closed: nothing
+    // after it is sent or acted on. The close reads on for the client's own, so a reset never takes the refusal.
+    if too_old && !refused_version {
+        let refusal = Hello {
+            protocol: PROTOCOL,
+            build: gw.build.clone(),
+            refused: None,
+            other: Name::new(floor::CLIENT_TOO_OLD),
+        };
+        if let Ok(bytes) = refusal.to_bytes()
+            && send(&mut socket, bytes).await
+        {
+            let close = CloseFrame {
+                code: floor::TOO_OLD,
+                reason: floor::CLIENT_TOO_OLD.into(),
+            };
+            close_by_name(&mut socket, None, close, SIGN_IN_WITHIN).await;
+        }
+        return;
+    }
     if !send(&mut socket, hello).await || refused_version {
         return;
     }
@@ -437,7 +474,7 @@ async fn serve(
             code: crate::REPLACED,
             reason: "agent.held".into(),
         };
-        let _ = socket.send(Message::Close(Some(close))).await;
+        close_by_name(&mut socket, None, close, CLOSE_LINGER).await;
         return;
     };
     let mut ok = send(&mut socket, outcome(attached.outcome, attached.newest)).await;
@@ -467,6 +504,11 @@ async fn serve(
     let mut read = 0;
     let behind = attached.behind.clone();
     let mut let_go = false;
+    // #6901: what it is told once another sign-in takes the grant (the newest intent read, then the close by name),
+    // sent after the loop, once it has left the hub.
+    let mut replaced_close = None;
+    // #6585: this socket's calls to the directory, bounded where they start.
+    let mut slots = crate::mailbox::Slots::default();
     while ok {
         tokio::select! {
             _ = behind.notified() => {
@@ -499,7 +541,9 @@ async fn serve(
                                 continue;
                             }
                         }
-                        crate::mailbox::on_text(&gw, grant, attached.session, t.as_str());
+                        if let Some(busy) = crate::mailbox::on_text(&gw, &mut slots, grant, attached.session, t.as_str()) {
+                            ok = send_agent(&mut socket, Message::Text(busy.into()), &behind, &mut let_go).await;
+                        }
                         continue;
                     }
                     Some(Err(e)) => {
@@ -556,9 +600,8 @@ async fn serve(
                     if gw.replaced(grant, attached.session) {
                         // #4978: the newest intent it read from this socket; one its client sent later never reached
                         // the world, and its client refuses it by name.
-                        let _ = socket.send(Message::Text(format!(r#"{{"replaced":{{"read":{read}}}}}"#).into())).await;
-                        let close = CloseFrame { code: crate::REPLACED, reason: crate::AGENT_REPLACED.into() };
-                        let _ = socket.send(Message::Close(Some(close))).await;
+                        let word = format!(r#"{{"replaced":{{"read":{read}}}}}"#);
+                        replaced_close = Some((word, CloseFrame { code: crate::REPLACED, reason: crate::AGENT_REPLACED.into() }));
                     } else {
                         let_go = true;
                     }
@@ -607,9 +650,40 @@ async fn serve(
                 reason: crate::AGENT_BEHIND.into(),
             }
         };
-        let _ =
-            tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
+        close_by_name(&mut socket, None, close, VIEW_BEHIND_GRACE).await;
+    } else if let Some((word, close)) = replaced_close {
+        close_by_name(&mut socket, Some(word), close, CLOSE_LINGER).await;
     }
+}
+
+/// #6901: sends `word` if any, then `close` (both within `send_within`), then reads what the client still sent until its own close answers it,
+/// for at most CLOSE_LINGER; the socket is dropped after. A socket dropped with its client's frames still unread is
+/// reset, and a reset can take the close with it: the client then saw a dropped connection (1006), not why, signed in
+/// again at once and, the last device winning, took its Soul back from the client that had just replaced it.
+async fn close_by_name(
+    socket: &mut WebSocket,
+    word: Option<String>,
+    close: CloseFrame,
+    send_within: Duration,
+) {
+    let told = tokio::time::timeout(send_within, async {
+        if let Some(w) = word {
+            socket.send(Message::Text(w.into())).await?;
+        }
+        socket.send(Message::Close(Some(close))).await
+    })
+    .await;
+    if !matches!(told, Ok(Ok(()))) {
+        return;
+    }
+    let _ = tokio::time::timeout(CLOSE_LINGER, async {
+        while let Some(Ok(m)) = socket.recv().await {
+            if matches!(m, Message::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await;
 }
 
 /// A page's view socket (V13b, #3407), signed in with a view token: it subscribes to views for the token's grants (its
@@ -669,6 +743,8 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
     // #4078: how far behind its stream the socket is, and whether it fell further than the bound.
     let (mut probe, mut behind) = (Probe::new(), false);
     let refuse = binary(control(token::REFUSED));
+    // #6585: this socket's calls to the directory, bounded where they start.
+    let mut slots = crate::mailbox::Slots::default();
     while ok {
         let left = Duration::from_millis((view.expires * 1000).saturating_sub(crate::unix_ms()));
         tokio::select! {
@@ -682,7 +758,9 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
                     Some(Ok(Message::Ping(_))) => continue,
                     Some(Ok(Message::Text(t))) => {
                         if !allowed(&view,&authority) { send_view(&mut socket,&probe,&mut behind,refuse.clone()).await;break; }
-                        crate::mailbox::on_view_text(&gw, &view.grants, t.as_str(), reply.clone());
+                        if let Some(answer) = crate::mailbox::on_view_text(&gw, &mut slots, &view.grants, t.as_str(), reply.clone()) {
+                            ok = send_view(&mut socket, &probe, &mut behind, Message::Text(answer.into())).await;
+                        }
                         continue;
                     }
                     Some(Err(e)) => {

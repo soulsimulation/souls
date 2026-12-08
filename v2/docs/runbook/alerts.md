@@ -69,6 +69,7 @@ fix.**
 | `lag` | oldest queued item is older than the declared bound, 5 s (`--lag-bound-ms`; a tick's budget is 50 ms) |
 | `restart-loop` | supervisor gave up serving it: five starts in five minutes |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
+| `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
 
 The instance itself is trouble when its look does not answer in 8 s, or answers anything but a list of worlds, and
 `memory` when the slice's anonymous bytes are 85 % of its cap or more (`--memory-pct` on the watcher, which judges it,
@@ -77,6 +78,27 @@ so a drill lowers it without touching the machine).
 `killed` is an event, not a state: when the slice's kill counter or a world's rose since the last run, or a world's
 restart record has a newer `exit oom-kill`, one message says so, with the world's name, and nothing follows it. A
 watcher's first run only learns the counters, so an old kill is never told.
+
+### The machine itself (#6378)
+
+The look also reads, without starting, stopping or waking anything: one `systemctl show` of the machine's units
+(`services`), the free space of the file system that holds the worlds root (`disk`), and the slice's task counter and
+cap (`tasks`, `pids.current` and `pids.max`). A unit should be up when it is one of `souls-directory`,
+`souls-agents`, `souls-origin`, `souls-alarms` or `souls-mcp` and its unit file is enabled, or when it is
+`souls-gateway@<world>` for a world that is awake or asleep (a sleeper's gateway holds its intents and asks for the
+wake). A stopped world's gateway, a disabled unit and a unit systemd does not know are not checked. Where there is no
+`systemctl` (a laptop), or with `--no-services`, `services` is null and nothing is told of them. The watcher judges:
+
+| code | when | what the owner does |
+|---|---|---|
+| `service down` | a unit that should be up is not `active` on all three looks (a state: one message, one on its end) | `systemctl status <unit>` and `journalctl -u <unit> -n 50` on the machine: read why it stopped. A gateway down means no agent reaches that world; the directory down means no pairing, sign-in, mailbox or new world; the relay (`souls-agents`) down means no agent reaches any created world |
+| `service restarting` | a unit's restart counter (`NRestarts`) rose by 3 or more since the last run (an event, said once). A release restarts the directory and the origin once each, under the bar; a counter that falls (a unit stopped and started by hand) is learned, not told | the same: its journal says why it keeps ending |
+| `disk` | free bytes under 10 % of the total on all three looks (`--disk-pct` on the watcher; a state) | find what grew (`du -xh -d1 /var/lib/souls`); archive a world or clear old run outputs. A world that cannot write ends `disk-failed (exited 87)` |
+| `full` | no room for one more world by the directory's own rule (#5491): the slice's anon × 5/4 + a new world (1 GiB, `--new-world-gb`) × 5/4 + a reserve (2 GiB, `--reserve-gb`) over its memory cap, or its tasks + 45 over its task cap (a state) | new worlds are being refused with "This machine is full"; archive a world nobody uses, or follow the scaling plan ([world-restarting.md](world-restarting.md)) |
+
+A message is a reason to look, never to restart: the watcher restarts nothing, and a restart by hand hides the cause.
+`-f mode=facts` prints each service's row, the disk's free share, the tasks and `room for N more worlds`; a gateway is
+named by its world's public name.
 
 ## Unplanned restarts
 
@@ -222,6 +244,111 @@ A watcher that dies is silent. Each look writes `$WORLDS_ROOT/watcher.json` (`at
 health page (O21, `/ops/health`) shows it in each world's Watcher row: a time more than a couple of minutes old means
 the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
 sent).
+
+## The daily line (#6527)
+
+**The daily line is the watcher's heartbeat. A morning without it means the watcher is not running**: look at the
+watch workflow's runs (`gh run list --workflow watch.yml`) before anything else. The watcher went silent on 4 Dec and
+nobody was told; silence is never health.
+
+The first run on or after 07:00 UTC (`--daily-hour`) sends one message, once a day (the day posted is kept in the
+state; a message not delivered is sent again by the next run). That run's log says `"daily":1`. The day's sums are
+made on the machine, by the look, from the supervisor's restart record alone (`look.mjs` `daily()`, each row's `day`:
+the 24 hours before the look). For each world:
+
+- **up**: the share of time up, `up / (day − asleep − stopped)`. Up is from a `ready` to the next `stop`, `exit` or
+  `asleep`. A start's way to its `ready`, and the time after a crash, are down. `stopped or asleep all day` has no share.
+- **unplanned**: starts nobody planned, with their reasons, as the table above judges them. `at least` when the
+  record (200 lines) is full and begins inside the day, so it may have dropped lines.
+- **planned**: starts after a stop (a release's, an operator's), and their seconds from the stop to the next `ready`:
+  what a release costs each world. A release's restart is accepted for alpha and counted here.
+- **ticks on time**: the share of ticks within their budget, summed over the watcher's runs since the last daily
+  message. `-` when no run saw it tick twice.
+- **memory**: what the world holds (its health file's `held_bytes`, else its unit's anon) against its unit's cap
+  (`memory.max`).
+- **asleep**: the share of the day asleep on purpose, not downtime. Until #6377 writes `asleep` in the restart record,
+  a sleep is a `stop` and its time shows as stopped.
+- **dollars**: yesterday's (the UTC day before the look, `cost_usd_day`, [read the cost](read-the-cost.md)), with
+  "(example price)" while `prices.json` holds no invoice; `not metered` when the meter has no day file. Never 0.
+
+For each machine: the services seen down since the last daily message (#6378), the disk's free space and about how
+many days until it is full (from the free space the last daily message saw), and the room for more worlds. Below it,
+the same sums over the last seven days posted. When the message would pass Discord's cut, it names the machines and the
+worlds not at 100 % and ends with `and N worlds at 100 %`.
+
+Read the same table without a message: `gh workflow run watch.yml --ref main -f mode=daily`, then `gh run view <id>`.
+It sends nothing; a world is its slug when the public world list has it, else `unlisted-<n>`; ticks on time there are
+since each world's process started.
+
+## The canary
+
+The watcher says a process is alive; the canary (#6532, `v2/tools/ops/watch/canary.mjs`) says a Soul can connect and
+act right now, and how long that takes. It is the second job of the watcher's scheduled workflow
+(`.github/workflows/watch.yml`, the same schedule line, `2-59/5 * * * *`), off the machine, through the public address:
+one marked test Soul of the unlisted world `release-probe`, with no mind, that says nothing. Each run fetches the
+released client as a new person does (`<world>/soul.mjs`, else `eden.mjs`, checked against its `.sha256`) into the
+canary's Souls folder, writes the Soul's two home files (`config.json`, `credentials.json`) there from the secret
+`CANARY_SOUL`, and runs the client in that folder: the client in the canary's Souls folder is given as
+`--client "$HOME/souls/soul.mjs"`. The steps, each with a 60 s limit and the whole run under 4 minutes, so runs never
+stack: `start`; `status` each second until it says connected, synced and in the world (`signin_s`); `act wave --wait`
+(`receipt_s`); `quit`, always, so each run measures a fresh connection.
+
+Each run appends one line to `canary.jsonl` (kept eight days in the Actions cache, `canary-state-*`): `at`, `ok`, the
+step that failed and its refusal's name, `signin_s`, `receipt_s`, the client's version, the version the world serves,
+the world's build, and `woke: true` when the look (`WATCH_TOKEN`) said the world was asleep at the start (it then
+measures the wake too). The run's public log is one line of counts; each run's job summary has the day so far (UTC),
+the same as `node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
+worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
+
+### Making the test Soul (once, the owner)
+
+From any machine with Node 22.18 or later and `gh` signed in to this repository, in a checkout of it. The token goes
+from the client's home straight into the secret: it is never printed, and the folder is removed afterwards.
+
+```bash
+CANARY_DIR=$(mktemp -d) && (cd "$CANARY_DIR" && curl -fsSO https://soul.game/w/release-probe/eden.mjs \
+  && curl -fsSO https://soul.game/w/release-probe/eden.mjs.sha256 && shasum -a 256 -c eden.mjs.sha256 \
+  && node eden.mjs pair https://soul.game/w/release-probe/ --name Canary)
+```
+
+It prints a request code. On the directory machine, approve it as an operator test Soul ([test-souls.md](test-souls.md)):
+
+```bash
+node v2/tools/ops/test-soul approve release-probe <code> --directory "$DIRECTORY_ORIGIN"
+```
+
+Back on the first machine: start it, see it stand in the world and wave once, end it, and make the secret.
+
+```bash
+(cd "$CANARY_DIR" && node eden.mjs start && sleep 5 && node eden.mjs status | grep -o '"in_world":[a-z]*' \
+  && node eden.mjs act wave --wait | grep -o '"phase":"[a-z]*"' && node eden.mjs quit)
+node v2/tools/ops/watch/canary.mjs --pack "$CANARY_DIR/.souls" | gh secret set CANARY_SOUL --repo soulsimulation/souls
+rm -rf "$CANARY_DIR"
+gh workflow run watch.yml --ref main
+```
+
+Expected: `"in_world":true`, then `"phase":"done"`; the dispatched run's `canary` job prints one line with `"ok":true`.
+The job needs `WATCH_DISCORD_WEBHOOK` too (the watcher's step 3 above); without either secret it prints
+`canary: not configured` and ends green. `--pack` refuses to print to a terminal. To retire the Soul:
+`node v2/tools/ops/test-soul retire <soul> --directory "$DIRECTORY_ORIGIN"` and `gh secret delete CANARY_SOUL`.
+
+### What its messages mean
+
+Two failed runs in a row send one message; the first good run after them sends one; nothing in between. A message
+that could not be sent is sent on the next run. A failed run is a reason to look, never to restart anything: a
+restart by hand hides the cause.
+
+| message | what failed | where to look |
+|---|---|---|
+| `... the last failed at fetch: http-404` (or another `http-<n>`) | the client is not served at the world's address | the front door's routes for `/w/release-probe/` (#6338 to #6342 were this) |
+| `... at fetch: checksum` | the served client is not the bytes its `.sha256` names | the served set on the machine (`/usr/local/lib/souls/client`) |
+| `... at start: <refusal>` | the client could not start or sign in; `token.refused` means the Soul was retired or its token revoked | the directory and the gateway; a retired Soul is made again (above) |
+| `... at status: not-connected` | the client never connected in 60 s | the gateway of `release-probe`, the front door's socket route, and whether the world woke (the watcher's messages) |
+| `... at status: not-in-world` or `syncing` | connected, but its body is not in its copy in 60 s | the world's log; a body gone from the world |
+| `... at act: <refusal>` | the world refused the wave by that name | the world's log for that refusal |
+| `... at act: timeout` or `still-running` | the wave's receipt did not end in 60 s | a stalled world (the watcher's `stalled` or `lag`) |
+| `... at quit: <refusal>` | the client's background process did not end | the client's release (it ended with the runner) |
+| `Souls recovered: the canary Soul acts on production again (...)` | a good run after a told failure, with its two times | nothing |
 
 ## The proof run
 

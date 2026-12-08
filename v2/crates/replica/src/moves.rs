@@ -527,8 +527,18 @@ pub struct Ended {
     pub how: Name,
 }
 
+/// Where and when a move's body lands from the glide its contact began (#6951): a step off a seat at the world's own
+/// pace. `at` world µs, `on` the node whose frame `position` (µm) is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub at: Micros,
+    pub on: Id,
+    pub position: crate::pose::Vec3,
+}
+
 /// What the log carries of one move: which move and revision, the limbs it holds, the thing it acts on and the
-/// contact point, when it started and when each phase ends (the first is contact), and, once over, how it ended.
+/// contact point, when it started and when each phase ends (the first is contact), once over, how it ended, and, once
+/// its contact began a glide of its body, where and when that glide lands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveRecord {
     pub body: Id,
@@ -540,6 +550,7 @@ pub struct MoveRecord {
     pub start: Micros,
     pub ends: Vec<Micros>,
     pub ended: Option<Ended>,
+    pub land: Option<Landing>,
 }
 
 impl MoveRecord {
@@ -565,6 +576,7 @@ impl MoveRecord {
             start,
             ends,
             ended: None,
+            land: None,
         }
     }
 
@@ -574,7 +586,7 @@ impl MoveRecord {
     }
 
     /// `{1: body, 2: move, 3: revision, 4: [limb, ...], 5: target, 6: contact point, 7: start, 8: [phase end, ...],
-    /// 9: {1: at, 2: how}}`, 9 only once it has ended.
+    /// 9: {1: at, 2: how}, 10: {1: at, 2: on, 3: [x, y, z]}}`, 9 only once it has ended, 10 only once it has a landing.
     pub fn to_value(&self) -> Value {
         let mut m = BTreeMap::from([
             (1, self.body.to_value()),
@@ -595,6 +607,17 @@ impl MoveRecord {
                 Value::Map(BTreeMap::from([
                     (1, int(e.at)),
                     (2, Value::Text(e.how.clone())),
+                ])),
+            );
+        }
+        if let Some(l) = &self.land {
+            let p = l.position;
+            m.insert(
+                10,
+                Value::Map(BTreeMap::from([
+                    (1, int(l.at)),
+                    (2, l.on.to_value()),
+                    (3, Value::Array(vec![int(p.x), int(p.y), int(p.z)])),
                 ])),
             );
         }

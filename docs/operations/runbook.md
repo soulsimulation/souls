@@ -42,7 +42,7 @@ node $R/tools/world-launcher/op.mjs audit --port $P --base / [--slug <slug>]
 ## Restarting
 
 - `systemctl reload sim-worlds@<stage>` hands every running world over to a fresh launcher from the current release
-  without closing the port (see [release](../release.md#activation-and-handover)).
+  without closing the port (see [release](../history/release-until-0.157.md#activation-and-handover)).
 - `systemctl restart sim-worlds@<stage>` restarts everything; needed after changing the unit or the stage's settings
   file. Each world saves a snapshot on SIGTERM and resumes from it.
 - Pairing codes and pending approvals are held in memory; after a restart an agent may need to retry them.
@@ -190,7 +190,7 @@ directory stands in for the off-site bucket; skips without restic).
 Release backups (`ship.sh` step `backup`) are separate: row-verified compact copies in
 `/srv/sim-worlds-data/release-backups/pre-r<label>-<stage>-<date>-<time>-XXXXXX` (a random six-character suffix; older
 copies have none). `deploy/retention.sh` lists and prunes old ones, newest first by the date and time in the name, dry
-run by default ([release](../release.md#retention)).
+run by default ([release](../history/release-until-0.157.md#retention)).
 
 ## Legacy stage
 

@@ -81,3 +81,29 @@ test('A4: a copy of a row of theatre seats names its row and its ends', () => {
   const d = copy(seats); delete d.slots.back_1.row;
   refused(d, 'slots.back_1.place', 'row');
 });
+
+test('#6479: a body slot of several places names its arrangement; one the format does not know is refused', () => {
+  const floor = load('content/kinds/hall/audience_floor.json');
+  assert.deepEqual(F.validateEntry(floor), []);
+  assert.deepEqual(floor.slots.in_the_audience.arrange, {shape: 'rows', apart_mm: 800, row_mm: 1000, facing: 'stage'});
+  const ring = copy(floor); ring.slots.in_the_audience.arrange.shape = 'ring';
+  refused(ring, 'slots.in_the_audience.arrange.shape', 'rows');
+  const partner = copy(floor); partner.slots.in_the_audience.arrange.facing = 'partner';
+  refused(partner, 'slots.in_the_audience.arrange.facing', 'pairs');
+  const pairs = copy(floor); pairs.slots.in_the_audience.arrange = {shape: 'pairs', facing: 'partner'};
+  assert.deepEqual(F.validateEntry(pairs), []);
+  const nowhere = copy(floor); nowhere.slots.in_the_audience.arrange.facing = 'the_bar';
+  refused(nowhere, 'slots.in_the_audience.arrange.facing', 'point');
+  const zero = copy(floor); zero.slots.in_the_audience.arrange.row_mm = 0;
+  refused(zero, 'slots.in_the_audience.arrange.row_mm', 'above zero');
+  const one = copy(floor); one.slots.on_the_stage.arrange = {shape: 'line'};
+  refused(one, 'slots.on_the_stage.arrange', 'several');
+  const extra = copy(floor); extra.slots.in_the_audience.arrange.per_row = 8;
+  refused(extra, 'slots.in_the_audience.arrange.per_row');
+});
+
+test('#6479: a facing names a point of the entry itself, never an inherited name', () => {
+  const floor = load('content/kinds/hall/audience_floor.json');
+  const inherited = copy(floor); inherited.slots.in_the_audience.arrange.facing = 'constructor';
+  refused(inherited, 'slots.in_the_audience.arrange.facing', 'point');
+});

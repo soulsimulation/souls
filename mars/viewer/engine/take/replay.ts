@@ -71,13 +71,14 @@ const wrap = (a: number) => {
 /** A thinned field's value as numbers + a shape key (which hands are present); null = cleared. */
 function fieldVec(field: string, v: unknown): { shape: string; v: number[] } | null {
   if (v === null || v === undefined) return null;
-  if (field === 'speed') return typeof v === 'number' ? { shape: 's', v: [v] } : null;
+  // a number (speed in cm/s; #5979 inSeat, 0 or 1 at its keyframes)
+  if (field !== 'hands') return typeof v === 'number' ? { shape: 's', v: [v] } : null;
   const h = v as { left?: number[]; right?: number[] };
   if (!h.left && !h.right) return null;
   return { shape: (h.left ? 'L' : '') + (h.right ? 'R' : ''), v: [...(h.left ?? []), ...(h.right ?? [])] };
 }
 function fromVec(field: string, shape: string, v: number[]): unknown {
-  if (field === 'speed') return v[0];
+  if (field !== 'hands') return v[0];
   const out: { left?: number[]; right?: number[] } = {};
   let k = 0;
   if (shape.includes('L')) out.left = v.slice(k, (k += 3));

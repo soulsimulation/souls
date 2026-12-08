@@ -302,7 +302,7 @@ export function settled(body: FloaterBody, e: Pick<SampledEntity, 'activity' | '
   const seen = e.state?.seatHeight, seatH = typeof seen === 'number' && Number.isFinite(seen) && seen >= 0 ? seen : null;
   // the record is read only beside the take's `inSeat` (which height the pose carries); a take without it is drawn
   // seated or not by its activity, as the old engine's are
-  const move = typeof e.state?.inSeat === 'boolean' ? seatMoveOf(e.state.seatMove) : null;
+  const move = e.state?.inSeat !== undefined ? seatMoveOf(e.state.seatMove) : null;
   if (seatH !== null) mem.height = seatH;
   let f = 0, height = seatH;
   if (move?.kind === 'sit' && t >= move.start) {
