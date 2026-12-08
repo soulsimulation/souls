@@ -338,9 +338,17 @@ export function laidParts(args: Record<string, unknown>, o: OnOutline): Record<s
 export function buildOnOutline(build: (ctx: MeshCtx) => THREE.Object3D | null, ctx: MeshCtx): THREE.Object3D | null {
   const o = onOutlineOf(ctx);
   if (!o) return build(ctx);
-  // a laid picture is a prototype of its own (kit.mesh.ts keys its cache by the def's hash)
-  const laid: MeshCtx = { ...ctx, args: laidParts(ctx.args, o), def: { ...ctx.def, hash: `${ctx.def.hash}|${JSON.stringify(o)}` } };
-  const obj = build(laid);
+  return onOutline(build(laidOn(ctx, o)), o);
+}
+/** #7047: buildOnOutline for a builder that gives steps (registry.ts `buildSteps`): the same picture, in its steps. */
+export function* buildOnOutlineSteps(steps: (ctx: MeshCtx) => Generator<void, THREE.Object3D | null>, ctx: MeshCtx): Generator<void, THREE.Object3D | null> {
+  const o = onOutlineOf(ctx);
+  if (!o) return yield* steps(ctx);
+  return onOutline(yield* steps(laidOn(ctx, o)), o);
+}
+// a laid picture is a prototype of its own (kit.mesh.ts keys its cache by the def's hash)
+const laidOn = (ctx: MeshCtx, o: NonNullable<ReturnType<typeof onOutlineOf>>): MeshCtx => ({ ...ctx, args: laidParts(ctx.args, o), def: { ...ctx.def, hash: `${ctx.def.hash}|${JSON.stringify(o)}` } });
+function onOutline(obj: THREE.Object3D | null, o: NonNullable<ReturnType<typeof onOutlineOf>>): THREE.Object3D | null {
   if (!obj) return obj;
   const wrap = new THREE.Group(); wrap.name = obj.name; wrap.userData = { ...obj.userData, onOutline: o };
   delete wrap.userData.instanceKey;

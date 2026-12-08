@@ -189,6 +189,10 @@ async function looked(run) {
   return look;
 }
 
+/** A Soul's name for one release's walk: every release walks the same world, and a whisper by name is refused when two
+ *  Souls share it (`whisper-names-a-body`), so each release's Souls carry its version (letters, digits and dashes). */
+const named = (name, r) => `${name}-${r.version.replaceAll('.', '-')}`;
+
 const pin = readPin();
 for (const r of [pin, ...pin.supported]) {
   test(`${r.version}: from an empty folder, the served client pairs, looks, finds, acts and answers its owner`, { timeout: 180_000 }, async (t) => {
@@ -196,7 +200,7 @@ for (const r of [pin, ...pin.supported]) {
     if (!set) return;
     const w = await theWorld();
     const origin = await site(set.out, w.directory);
-    const { run, skill } = await aClient(r, set, w, origin, 'Walker', `owner-${r.version}`);
+    const { run, skill } = await aClient(r, set, w, origin, named('Walker', r), `owner-${r.version}`);
     const verb = (v) => assert.match(skill, new RegExp(`\`${v}\\b`), `the served skill.md names \`${v}\``);
 
     // Look, then find.
@@ -238,8 +242,9 @@ for (const r of [pin, ...pin.supported]) {
     if (!set) return;
     const w = await theWorld();
     const origin = await site(set.out, w.directory);
-    const A = await aClient(r, set, w, origin, 'Alder', `alder-${r.version}`);
-    const B = await aClient(r, set, w, origin, 'Birch', `birch-${r.version}`);
+    const alder = named('Alder', r);
+    const A = await aClient(r, set, w, origin, alder, `alder-${r.version}`);
+    const B = await aClient(r, set, w, origin, named('Birch', r), `birch-${r.version}`);
     await looked(A.run); await looked(B.run);
     const inbox = async (x) => (await x.run(['pending'])).d?.inbox?.items ?? [];
 
@@ -247,7 +252,7 @@ for (const r of [pin, ...pin.supported]) {
     // whispers while A is here reaches A's client through the kept inbox.
     const warm = `warm-up whisper while Alder is here (${r.version})`;
     await waitFor("the gateway keeping words for Alder", async () => {
-      const said = await B.run(['whisper', 'Alder', warm]);
+      const said = await B.run(['whisper', alder, warm]);
       assert.equal(said.d?.ok, true, said.said);
       for (const until = Date.now() + 3000; Date.now() < until; await new Promise((ok) => setTimeout(ok, 200))) {
         if ((await inbox(A)).some((i) => i.words === warm)) return true;
@@ -259,7 +264,7 @@ for (const r of [pin, ...pin.supported]) {
     const quit = await A.run(['quit']);
     assert.equal(quit.d?.ok, true, quit.said);
     const words = `the lantern is by the north gate; come before dusk (${r.version})`;
-    const said = await B.run(['whisper', 'Alder', words]);
+    const said = await B.run(['whisper', alder, words]);
     assert.equal(said.d?.ok, true, said.said);
     const kept = () => readdirSync(w.inbox).filter((f) => f.endsWith('.json')).some((f) => readFileSync(join(w.inbox, f), 'utf8').includes(words));
     await waitFor('the word kept by the gateway for stopped Alder', kept, 20_000);
