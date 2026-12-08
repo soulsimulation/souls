@@ -8,8 +8,11 @@
 //! walks to on Eden is measured for whether a body can stand there, as written and as `worldd seed` imports the
 //! entries, each remaining one named with what keeps a body off it (A2, A3).
 //!
-//! Needs the generated Eden 2026 facts file (`v2/tools/import-eden/README.md`) and a built `worldd`:
-//! `cargo test -p worldd --test eden -- --ignored --nocapture` from `v2/` (`EDEN_FACTS` names another file).
+//! Needs the generated Eden 2026 facts file, exported with Eden's map so each thing names its entry
+//! (`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`, `v2/tools/import-eden/README.md`),
+//! and a built `worldd`: `cargo test -p worldd --test eden -- --ignored --nocapture` from `v2/` (`EDEN_FACTS` names
+//! another file). Without the map a kind that borrows another's entry (the pie pack, a planter box, a roof stair) has
+//! none, and its forms end `no_such_kind`.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -142,11 +145,17 @@ fn args(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
     BTreeMap::from([(1, Value::Array(a))])
 }
 
-/// The Eden 2026 facts file, its path.
+/// The Eden 2026 facts file, its path. It must name each thing's entry (exported with Eden's map, the module doc).
 fn facts_path() -> String {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    std::env::var("EDEN_FACTS")
-        .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"))
+    let path = std::env::var("EDEN_FACTS")
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert!(
+        text.contains(r#""entry":"#),
+        "{path} names no thing's entry: export it with --map content/worlds/eden/map.json"
+    );
+    path
 }
 
 /// `worldd seed` from `facts` (a path) with Eden's entries and births from `at` (`x,z` m), then `worldd serve`, and a
@@ -6120,8 +6129,12 @@ fn walk_sit_rise_walk(
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_sits_at_a_picnic_table_from_afar_rises_and_walks_on_at_once() {
     let facts = facts_path();
-    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
-    let (table, fountain) = (im.nodes["e_7945031e"], im.nodes["e_bbab9835"]);
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let (table, fountain) = (
+        im.nodes[&facts_id(&text, "artists-green-picnic-3")],
+        im.nodes[&facts_id(&text, "campus-quad-fountain")],
+    );
     let (served, mut soul, dir) =
         serve(&facts, "-15.1,-94.2", "picnic3", im.nodes["world"].scope());
     soul.0
@@ -6152,16 +6165,20 @@ fn a_soul_sits_at_a_picnic_table_from_afar_rises_and_walks_on_at_once() {
     assert!(off, "off the table");
 }
 
-/// A Soul walks up to the roof terrace of `seafront-hotel-2` (its parasol table, e_74be5224) and back down to the open
-/// ground, and again after sitting at the table and rising. The terrace is a thing's own floor, not one of the hotel's,
-/// so the stair's line, in the hotel's frame, was metres off the body at its near end: every walk down was refused
-/// `link-not-here` and a Soul that went up stayed on the roof.
+/// A Soul walks up to the roof terrace of `seafront-hotel-2` (its parasol table, `seafront-hotel-2-roof-parasol`) and
+/// back down to the open ground, and again after sitting at the table and rising. The terrace is a thing's own floor,
+/// not one of the hotel's, so the stair's line, in the hotel's frame, was metres off the body at its near end: every
+/// walk down was refused `link-not-here` and a Soul that went up stayed on the roof.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_walks_down_from_a_roof_terrace_after_sitting_there() {
     let facts = facts_path();
-    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
-    let (table, ground) = (im.nodes["e_74be5224"], im.nodes["ground"]);
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let (table, ground) = (
+        im.nodes[&facts_id(&text, "seafront-hotel-2-roof-parasol")],
+        im.nodes["ground"],
+    );
     let (served, mut soul, dir) =
         serve(&facts, "137.5,124.0", "roofdown", im.nodes["world"].scope());
     soul.0
