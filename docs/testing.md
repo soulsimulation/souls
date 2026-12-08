@@ -261,6 +261,9 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `packages/form-rules/` or
   `tools/entry/` picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
   `ci-scope.mjs`). The daily full run always runs it.
+- **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
+  the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
+  only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
 - **By hand**, `gh workflow run ci.yml --ref <branch> -f pr=<n>` runs a PR's path-scoped CI on its branch, on the branch's
   own `ci.yml`, heavy legs included. It tells you the result, but it doesn't count for the queue.
 

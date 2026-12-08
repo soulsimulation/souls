@@ -104,6 +104,10 @@ export const JOBS = [
   // The pick-up check (K36b #6094): the `soul` release the pin names, fetched and checked by hash, its kit's protocol
   // the world's, and the compatibility tests with it. No Rust build. `pathsOnly`: only its own paths and the full runs.
   { name: 'pickup', kind: 'pickup', light: true, assets: false, steps: [], pathsOnly: true, paths: PICKUP_PATHS },
+  // The decoder tests (#5744): the two tests that read a built replica WASM package (SOULS_REPLICA_PKG), the launcher's
+  // pinned editKinds decoder and the page's K41 edit batch. The job builds the package and fails if either skips.
+  // `pathsOnly`: only the replica crate, the lockfile and the two tests' own files select it, and the full runs.
+  { name: 'decoder', kind: 'decoder', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(v2\/crates\/replica\/|v2\/Cargo\.lock$|tools\/world-launcher\/canonical-appearance|apps\/web\/src\/v2-engine\/creator-build)/ },
   // worldd's nightly tests (`ci.sh worldd-nightly`: the real-grips step-out, about 15 minutes), on
   // their own runner so neither they nor tests/edit_served.rs (about 23 minutes, v2-worldd-edit) runs into the v2 jobs'
   // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
