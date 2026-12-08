@@ -2641,9 +2641,30 @@ type ByKind<'a> = BTreeMap<
     (
         bool,
         Option<[i64; 2]>,
-        Vec<(u64, bool, Vec3, Vec3, i64, Vec<Vec3>, Vec<i64>)>,
+        Vec<(
+            u64,
+            bool,
+            Vec3,
+            Vec3,
+            i64,
+            Vec<Vec3>,
+            Vec<i64>,
+            Option<Fit<'a>>,
+        )>,
     ),
 >;
+
+/// What a slot of several places needs to lay them again in another box ([`OnOutline::fit`], #6480): the entry's slot
+/// and points, how many it holds, its space's size and origin (µm, the thing's axes) and the slot's facing.
+#[derive(Clone)]
+struct Fit<'a> {
+    slot: &'a replica::rules::json::Value,
+    points: Option<&'a replica::rules::json::Value>,
+    most: u64,
+    size: [i64; 2],
+    origin: Vec3,
+    yaw: i64,
+}
 
 fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKind<'_> {
     use replica::rules::json::Value as J;
@@ -2701,7 +2722,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => None,
                 };
                 let Some((size, origin)) = space else {
-                    return Some((n, lie, at, stand, board, Vec::new(), Vec::new()));
+                    return Some((n, lie, at, stand, board, Vec::new(), Vec::new(), None));
                 };
                 // Its arrangement (#6479); one the entry gets wrong leaves the slot out, as a slot with no stand does.
                 let a =
@@ -2727,7 +2748,15 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                 } else {
                     Vec::new()
                 };
-                Some((n, lie, at, stand, board, more, facings))
+                let fit = Fit {
+                    slot: d,
+                    points: e.get("points"),
+                    most,
+                    size,
+                    origin,
+                    yaw,
+                };
+                Some((n, lie, at, stand, board, more, facings, Some(fit)))
             })
             .collect();
         if !found.is_empty() {
@@ -2782,9 +2811,11 @@ fn slots_on(
     let has_slots = matches!(fields.get(&F_SLOTS), Some(Value::Array(rows)) if !rows.is_empty());
     let course = fields.contains_key(&replica::schedule::F_COURSE);
     let bare_ride = !has_slots && (course || (*aloft && on_ground));
-    // A thing drawn by its outline with no slots of its own (an area placed at its parent's origin: Eden's tennis
-    // courts) has its entry's places laid on that outline ([`OnOutline`]), not about its origin, far from it.
-    let laid = if has_slots {
+    // A thing drawn by its outline (an area placed at its parent's origin: Eden's tennis courts, a god's `place --rect`
+    // or `--size`) has its entry's places laid on that outline ([`OnOutline`]), not about its origin, far from it; a
+    // slot of several places has them laid out again in its box stretched to the outline (#6480). Not a thing that
+    // borrows another kind's entry with slots of its own: its places are at its own slots.
+    let laid = if has_slots && entry != plain(kind) {
         None
     } else {
         bounds.and_then(|b| OnOutline::of(fields, b))
@@ -2793,8 +2824,9 @@ fn slots_on(
     out.extend(
         found
             .iter()
-            .filter_map(|(slot, lie, at, stand, board, more, facings)| {
-                let (slot, lie, at, stand, board) = (*slot, *lie, *at, *stand, *board);
+            .filter_map(|(slot, lie, at, stand, board, more, facings, fit)| {
+                let (slot, lie, raw, stand, board) = (*slot, *lie, *at, *stand, *board);
+                let at = raw;
                 let (at, stand) = if borrowed {
                     let own = slot_point(fields, slot)?;
                     (
@@ -2806,6 +2838,12 @@ fn slots_on(
                 } else {
                     (at, stand)
                 };
+                // #6480: the places of a slot of several on an outline, laid out in its stretched box.
+                let refit = match (&laid, fit) {
+                    (Some(l), Some(f)) if !more.is_empty() => Some(l.fit(f, raw)?),
+                    _ => None,
+                };
+                let (more, facings) = refit.unwrap_or_else(|| (more.clone(), facings.clone()));
                 Some(BodySlot {
                     thing: id,
                     slot,
@@ -2814,12 +2852,8 @@ fn slots_on(
                     stand,
                     board,
                     // A borrowed entry's places were fitted to the entry's shape, not this thing's: one body.
-                    more: if borrowed { Vec::new() } else { more.clone() },
-                    facings: if borrowed {
-                        Vec::new()
-                    } else {
-                        facings.clone()
-                    },
+                    more: if borrowed { Vec::new() } else { more },
+                    facings: if borrowed { Vec::new() } else { facings },
                 })
             }),
     );
@@ -2831,7 +2865,9 @@ fn slots_on(
 /// `worldd::acts::on_drawn_shape`'s points, which are never turned, the entry's long side goes along the box's long
 /// side, a quarter turn when they differ (the entry's x to the box's z, its z to the box's -x, as a pose's quarter turn
 /// carries them), so a court's two sides stay across its net; each axis is stretched from the entry's to the box's. A
-/// place's height is kept, and a slot's other places (`more`) are not laid.
+/// place's height is kept. A slot's other places (`more`) are not stretched: they are laid out again by the slot's
+/// arrangement in its own space stretched so ([`OnOutline::fit`], #6480), as far apart as the entry says, so a small
+/// outline holds fewer and a large one up to the slot's `most`.
 struct OnOutline {
     /// The box's middle and its size across x and z, µm.
     middle: [i64; 2],
@@ -2890,6 +2926,50 @@ impl OnOutline {
             (stretch(p.x, bx, sx)?, stretch(p.z, bz, sz)?)
         };
         Some(Vec3::new(self.middle[0] + x, p.y, self.middle[1] + z))
+    }
+
+    /// A slot of several places whose point is `at` (the entry's frame, µm) laid out again on the outline (#6480): its
+    /// space stretched as [`OnOutline::lay`] stretches points (each axis, and turned with them), its places worked out
+    /// there by its arrangement (`replica::arrange::places`), at most its `most` and as many as fit. Each place's offset
+    /// from the laid slot point and its facing, in the thing's axes; facings only for more than one place.
+    fn fit(&self, f: &Fit<'_>, at: Vec3) -> Option<(Vec<Vec3>, Vec<i64>)> {
+        const QUARTER: i64 = 90_000;
+        let stretch = |v: i64, from: i64, to: i64| {
+            i64::try_from(i128::from(v) * i128::from(to) / i128::from(from)).ok()
+        };
+        let [bx, bz] = self.bounds;
+        let [sx, sz] = self.size;
+        let [fx, fz] = f.size;
+        let size = if self.turned {
+            [stretch(fz, bz, sx)?, stretch(fx, bx, sz)?]
+        } else {
+            [stretch(fx, bx, sx)?, stretch(fz, bz, sz)?]
+        };
+        // The entry's x to the box's z and its z to the box's -x is a yaw of a quarter turn.
+        let yaw = if self.turned { f.yaw + QUARTER } else { f.yaw };
+        let origin = self.lay(f.origin)?;
+        let at = self.lay(at)?;
+        let a = arrange::Arrange::of(f.slot, f.points, &|p| {
+            let q = self.lay(p).unwrap_or(p);
+            [q.x - origin.x, q.z - origin.z]
+        })
+        .ok()?;
+        let all = arrange::places(
+            &a,
+            f.most,
+            arrange::Space {
+                size,
+                at: Vec3::new(at.x - origin.x, 0, at.z - origin.z),
+                yaw,
+            },
+        );
+        let more = all.iter().skip(1).map(|(o, _)| *o).collect();
+        let facings = if all.len() > 1 {
+            all.iter().map(|p| p.1).collect()
+        } else {
+            Vec::new()
+        };
+        Some((more, facings))
     }
 }
 
