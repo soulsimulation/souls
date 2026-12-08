@@ -4,6 +4,7 @@
 
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
+import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle.ts';
 import type { MoveRec } from './source/source.ts';
 import { DRAWS } from './draws.generated.ts';
 
@@ -30,7 +31,7 @@ export const LOOP_HOLD = 700_000;
  *  when it began, world x and z in mm; whether it holds that body's hand. */
 /** The existing humanoid resource names, with the move’s authoritative phase times in world µs. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; end: number; cut?: number; current?: boolean };
-export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string };
+export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle };
 
 export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
 
@@ -99,6 +100,8 @@ const TICK = 50_000;
 
 /** A move record (start and phase ends, µs) as a gesture, or null when its move is not one. */
 export function gestureFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[]; contact?: string }, toward?: [number, number] | [number, number, number] | null): Gesture | null {
+  const juggle = juggleFrom(move);
+  if (juggle) return juggle;
   const activity = gestureOf(move.name), last = move.ends[move.ends.length - 1];
   const hold = HOLDS.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]);
   if (!(activity || hold) || !(last > move.start)) return null;
@@ -132,6 +135,58 @@ export function readingFrom(move: { start: number; run?: string }, heldProp: str
 /** Ends the reading running at `at`: the book left the body's hand. */
 export function endReading(gestures: Gesture[], at: number): void {
   for (const g of gestures) if (g.activity === 'read' && g.start <= at && at < g.end) g.end = at;
+}
+
+/** #5064: a repeated toss of a held thing (a `juggle` move at the thing the body holds): the thing, the hand that holds
+ *  it (the other hand, the one the move claims, is the free one) and the move's planned end, world µs, which a cut
+ *  (`Gesture.end`) never changes. */
+export type Juggle = { item: string; hand: 'left' | 'right'; until: number };
+/** The moves the page draws as a held thing's pieces in the air (`mars/viewer/engine/items/juggle.ts`'s pattern). */
+const TOSSES: ReadonlySet<string> = new Set(['juggle']);
+/** A `juggle` move record at a thing (its target, the thing in the hand: the form needs it held) as a gesture with no
+ *  pose of its own, carrying the juggle; null for any other move. */
+export function juggleFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[] }): Gesture | null {
+  const last = move.ends[move.ends.length - 1];
+  if (!TOSSES.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]) || !move.target || !(last > move.start)) return null;
+  const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
+  const hand = hands.length === 1 && hands[0] === 'souls:hand-right' ? 'left' : 'right';
+  return { start: move.start, end: last, activity: null, juggle: { item: move.target, hand, until: last }, ...(move.run ? { run: move.run } : {}) };
+}
+
+/** Ticks of the pattern that are not throws: the raise, the last flight, the gather and the lowering, less one beat
+ *  (juggle.ts `juggleTimes`: the end is RAISE + BEAT·(n − 1) + FLIGHT + GATHER + LOWER for n throws). */
+const JUGGLE_EDGES = JUGGLE.RAISE + JUGGLE.FLIGHT + JUGGLE.GATHER + JUGGLE.LOWER - JUGGLE.BEAT;
+/** The pattern's record for one juggle, in take ticks (TICK µs, the pattern's own twentieths of a second): as many
+ *  throws as end within the move's planned length; a run cut early stops the throws as the old engine's cancel did
+ *  (juggle.ts: what is in the air lands, a hand already scooping still throws, the hands come down). */
+export function juggleRecord(g: Gesture): JuggleV1 | null {
+  const j = g.juggle;
+  if (!j) return null;
+  const startTick = Math.round(g.start / TICK), length = Math.round(j.until / TICK) - startTick;
+  let throws = juggleThrows(Math.max(0, length - JUGGLE_EDGES) / (1_000_000 / TICK));
+  if (JUGGLE_EDGES + JUGGLE.BEAT * throws > length) throws = 0;
+  if (g.end < j.until) {
+    const t = Math.round(g.end / TICK) - startTick, next = Math.max(0, Math.ceil((t - JUGGLE.RAISE) / JUGGLE.BEAT));
+    const keep = JUGGLE.RAISE + JUGGLE.BEAT * next - t <= 4 ? next + 1 : next;
+    throws = Math.min(throws, keep);
+    if (throws <= 0) return { item: j.item, hand: j.hand, startTick, throws: 0, stopTick: startTick + Math.max(0, t) };
+  }
+  return { item: j.item, hand: j.hand, startTick, throws };
+}
+
+/** The juggle drawn at world time t: the record of the newest begun, from its start until its hands are down. A later
+ *  record of the same run on the same thing while the first is planned (a repeated move's record again for viewers who
+ *  come in late) continues it. Null when none is drawn. */
+export function juggleAt(gestures: readonly Gesture[] | undefined, t: number): JuggleV1 | null {
+  let g: Gesture | undefined;
+  for (const x of gestures ?? []) {
+    if (!x.juggle || x.start > t) continue;
+    if (g?.juggle && g.run === x.run && g.juggle.item === x.juggle.item && x.start < g.juggle.until) continue;
+    g = x;
+  }
+  const s = g && juggleRecord(g);
+  if (!s) return null;
+  return t / TICK < s.startTick + juggleTimes(s).end ? s : null;
 }
 
 /** Ends the gesture of the move that started at `start` at `at` (a held move let go, 0.134 T2). */
