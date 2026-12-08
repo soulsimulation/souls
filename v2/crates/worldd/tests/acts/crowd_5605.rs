@@ -287,6 +287,7 @@ pub(super) fn ladders(run: &Run, from_us: i64) -> BTreeMap<Id, Ladder> {
                             "a step-aside is written on the body moved"
                         );
                         out.entry(node).or_default().moved_aside += 1;
+                        println!("DBG6185 aside tick {} body {:?} by {:?} from {:?} to {:?}", e.envelope.at / TICK_US, node, v.fields.get(&1), v.fields.get(&4), v.fields.get(&5));
                         if let Some(w) = v
                             .fields
                             .get(&1)
