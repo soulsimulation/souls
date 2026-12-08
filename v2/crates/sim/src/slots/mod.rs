@@ -2008,6 +2008,33 @@ impl Slots {
                     dx * dx + dz * dz < room * room
                 })
         };
+        if stood {
+            let rp = rise_point(floor, &from, body, build, &taken);
+            let rp0 = rise_point(floor, &from, body, build, &|_| false);
+            let pos = c.body(body).map(|b| (b.pose.frame, b.pose.position));
+            let k = self.by_body.get(&body).copied();
+            let nb: Vec<(Id, Option<Frame>)> = rp0
+                .as_ref()
+                .ok()
+                .and_then(|p| *p)
+                .map(|p| {
+                    near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
+                        .into_iter()
+                        .map(|(o, _)| (o, c.body(o).map(|b| b.pose.frame)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            eprintln!(
+                "DIAG6821 stand {} key={k:?} pos={pos:?} here={:?} from={:?} stand={:?} more={} rp={rp:?} rp0={rp0:?} others={} near_rp0={nb:?} build={build:?} floor={}",
+                show(body),
+                here.point,
+                from.point,
+                from.stand(),
+                at.more.len(),
+                others.len(),
+                show(at.floor)
+            );
+        }
         if let Some(p) = rise_point(floor, &from, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
@@ -2033,6 +2060,12 @@ impl Slots {
                 i128::from(placed.pose.position.z - here.point.z),
             );
             let way = clear.way_out(placed.pose.position);
+            eprintln!(
+                "DIAG6821 way {} stood={stood} p={p:?} placed={:?} way={way} own={}",
+                show(body),
+                placed.pose.position,
+                own.len()
+            );
             if stood && way {
                 let mut from = placed;
                 from.pose.position = here.point;

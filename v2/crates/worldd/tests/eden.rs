@@ -4907,6 +4907,10 @@ fn i3802_souls_step_up_onto_the_stage_and_stand_there_over_a_restart() {
         "a full stage refuses by name"
     );
     assert_eq!(off(&dir), before, "the refused Soul stays where it stood");
+    let d0 = souls[0].act("eden:step_down", Some(stage), BTreeMap::new());
+    println!("DIAG6821 before the restart, Soul 1: step down {d0:?}");
+    let u0 = souls[0].act("eden:step_up", Some(stage), BTreeMap::new());
+    println!("DIAG6821 before the restart, Soul 1: step up {u0:?}");
 
     // Stopped and served again on the same folder (K18c): the 40 come back standing in their spots.
     drop(served);
