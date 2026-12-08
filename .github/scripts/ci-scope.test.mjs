@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { FULL_EVENTS, GOD_SKILL_TESTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, windowFor, windowed } from './ci-scope.mjs';
+import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { REPORT_ONLY } from './nightly-report.mjs';
@@ -99,7 +99,7 @@ test('ci.yml: qualify runs-on reads the matrix flag, and smoke stays hosted (#11
 });
 
 test('the soul-tools job runs on its own paths, full scope included, and on nothing else (#1111)', () => {
-  for (const f of ['tools/soul-runtime/run.test.mjs', 'tools/soul-trace/tap.mjs', 'tools/world-launcher/soul/eden.mjs', 'apps/server/src/edge/comms/testing.ts', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
+  for (const f of ['tools/soul-runtime/run.test.mjs', 'tools/soul-trace/tap.mjs', 'tools/world-launcher/soul/eden.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
   for (const f of ['apps/web/src/App.tsx', 'docs/testing.md', 'tools/world-launcher/launcher.mjs', 'tools/edge-skill/client.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
   assert.ok(names(['pnpm-lock.yaml']).includes('soul-tools'));
   assert.ok(!('paths' in jobsFor(['tools/soul-trace/x.test.mjs']).include.find(j => j.name === 'soul-tools')));
@@ -269,23 +269,15 @@ test('the daily run and manual runs check everything; pull request, merge group 
   assert.match(workflow, /push:\n\s+branches: \[main\]/);
 });
 
-// #918: the god-skill unit tests (replay corpus included) run on the one job carrying godSkill.
-test('god-skill unit tests: one job runs them, and god or god-skill changes select it', async () => {
-  assert.deepEqual(JOBS.filter(j => j.godSkill).map(j => j.name), ['server-0']);
-  assert.equal(JOBS.find(j => j.godSkill).assets, true, 'glb and upload tests read pulled media');
-  const god = files => jobsFor(files).include.filter(j => j.godSkill).map(j => j.name);
-  for (const f of ['tools/god-skill/lib/upload.mjs', 'tools/god-skill/replay-corpus.test.mjs', 'apps/server/src/god/buildsafe-rule.ts']) assert.deepEqual(god([f]), ['server-0'], f);
-  assert.deepEqual(god(['docs/testing.md']), []);
+// #6562: tools/god-skill keeps only what kept code imports (the furnish recipes and libraries); its tests went with the
+// old god CLI, so no job runs them and none is left.
+test('no job runs god-skill tests, and tools/god-skill holds none', async () => {
+  assert.deepEqual(JOBS.filter(j => j.godSkill).map(j => j.name), []);
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
-  assert.match(workflow, /GOD_SKILL: \$\{\{ matrix\.godSkill \|\| false \}\}/);
-  assert.ok(workflow.includes(`if [ "$GOD_SKILL" = true ]; then node --test --test-concurrency=1 ${GOD_SKILL_TESTS} || god=$?; fi`));
-  assert.match(workflow, /exit \$\(\( server \|\| god \)\)/);
-  // every god-skill *.test.mjs is covered by the globs (the e2e/*.test.mjs are fixture unit tests: no browser)
+  assert.ok(!workflow.includes('GOD_SKILL'));
   const { readdirSync } = await import('node:fs');
   const root = fileURLToPath(new URL('../../tools/god-skill/', import.meta.url));
-  const all = readdirSync(root, { recursive: true }).filter(f => /\.test\.mjs$/.test(f) && !f.includes('node_modules')).map(f => `tools/god-skill/${f}`);
-  const covered = f => GOD_SKILL_TESTS.split(' ').some(g => new RegExp(`^${g.replace(/\./g, '\\.').replace('*', '[^/]*')}$`).test(f));
-  assert.deepEqual(all.filter(f => !covered(f)), [], 'god-skill tests outside GOD_SKILL_TESTS');
+  assert.deepEqual(readdirSync(root, { recursive: true }).filter(f => /\.test\.mjs$/.test(f) && !f.includes('node_modules')), []);
 });
 
 // The CI window (#913, docs/testing.md#ci-window).
@@ -349,7 +341,7 @@ test('heavy legs: pull_request, merge_group and push runs select none; the daily
     assert.equal(lightOnly(JOBS, event).include.some(j => j.heavy), false, event);
   }
   for (const event of ['schedule', 'workflow_dispatch', 'request']) assert.deepEqual(lightOnly(JOBS, event), { include: JOBS, daily: [] }, event);
-  const light = ['types-web', 'latency', 'soul-tools'];
+  const light = ['types-web', 'latency'];
   const pr = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["merge:ready"]');
   assert.deepEqual(pr.matrix, light, 'the light legs the paths pick still run on the PR');
   assert.equal(pr.smoke, 'true', 'and the smoke');
