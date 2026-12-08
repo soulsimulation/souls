@@ -979,7 +979,8 @@ impl Forms {
         }
     }
 
-    /// Current form identity for off-clock questions: intent, stage and step.
+    /// Current form identity for off-clock questions: intent, stage and step (the step past the last while a run
+    /// waits for the places of what it makes, #6520).
     pub fn planning_context(&self) -> BTreeMap<Id, (Id, usize, usize)> {
         self.runs
             .values()
@@ -989,7 +990,7 @@ impl Forms {
                     (
                         fr.intent.id,
                         fr.long.as_ref().map_or(0, |l| l.at),
-                        fr.runner.at()?,
+                        fr.runner.at().or(fr.runner.placing())?,
                     ),
                 ))
             })
@@ -1824,7 +1825,30 @@ impl Forms {
         if link.is_some() && !taken.is_empty() {
             self.sharing.entry(node).or_default().insert(run);
         }
-        let due = now.saturating_add(span(&steps, &limits));
+        // The kinds a short form makes where the body stands (#6520), pinned as their creates are: the runner asks
+        // the world for their places when its steps are done, and waits for them under a move's deadline.
+        let here: Vec<Name> = if long.is_some() {
+            Vec::new()
+        } else {
+            effects
+                .iter()
+                .filter_map(|e| {
+                    let made = pin_made(self.header.as_ref(), e);
+                    match made.as_ref().unwrap_or(e) {
+                        form_runner::Effect::Make {
+                            kind,
+                            into: form_runner::Place::Here,
+                            ..
+                        } => Some(kind.clone()),
+                        _ => None,
+                    }
+                })
+                .collect()
+        };
+        let placing = if here.is_empty() { 0 } else { limits.step_move };
+        let due = now.saturating_add(span(&steps, &limits).saturating_add(placing));
+        let mut runner = Runner::new(steps, node, limits);
+        runner.makes(here);
         self.runs.insert(
             run,
             FormRun {
@@ -1832,7 +1856,7 @@ impl Forms {
                 node,
                 intent,
                 effects,
-                runner: Runner::new(steps, node, limits),
+                runner,
                 walk: None,
                 mv: None,
                 afar: None,
@@ -2084,7 +2108,25 @@ impl Forms {
             )
             .collect();
         let (len, mut keys) = (self.out.len(), Vec::new());
+        // The places the world planned for the things made where the body stands (#6520), in the effects' order.
+        let mut places = self
+            .runs
+            .get_mut(&run)
+            .map(|fr| fr.runner.take_places())
+            .unwrap_or_default()
+            .into_iter();
+        let Some(fr) = self.runs.get(&run) else {
+            return Ok(());
+        };
         for (n, e) in (0u64..).zip(&fr.effects) {
+            // Each make here takes its own place, in the effects' order, whether or not it is written now.
+            let place = match e {
+                form_runner::Effect::Make {
+                    into: form_runner::Place::Here,
+                    ..
+                } => places.next(),
+                _ => None,
+            };
             let done = self
                 .applied
                 .get(&id)
@@ -2113,7 +2155,22 @@ impl Forms {
                 stocks: &self.stocks,
             };
             let made = pin_made(self.header.as_ref(), e);
-            let entries = match cx.entries(mint, made.as_ref().unwrap_or(e)) {
+            let e = made.as_ref().unwrap_or(e);
+            let worked = match e {
+                form_runner::Effect::Make {
+                    kind,
+                    into: form_runner::Place::Here,
+                    set,
+                } => match place {
+                    Some(place) => cx.made_here(kind, set, place),
+                    None => Err(Refusal {
+                        name: "effect-not-built",
+                        detail: format!("no place planned for {}", kind.as_str()),
+                    }),
+                },
+                _ => cx.entries(mint, e),
+            };
+            let entries = match worked {
                 Ok(x) => x,
                 Err(r) => {
                     self.out.truncate(len);

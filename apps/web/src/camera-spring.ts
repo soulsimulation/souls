@@ -1,4 +1,4 @@
-// #2201 A2 (docs/design/auto-camera.md §2): a critically damped spring, stepped in closed form. With x the offset from
+// #2201 A2 (the old Follow: docs/design/auto-camera.md): a critically damped spring, stepped in closed form. With x the offset from
 // the goal, v its velocity and ω = 2π/T, after dt: x' = (x + (v + ωx)·dt)·e^{−ω·dt}, v' = (v − ω(v + ωx)·dt)·e^{−ω·dt}.
 // The step is exact for a goal held over dt, so 30, 60 and 120 Hz frames trace the same path, and the velocity carries
 // over when the goal moves: the camera eases out of rest and into its goal, never with a step in speed. Pure arithmetic.

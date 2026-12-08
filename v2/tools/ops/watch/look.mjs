@@ -31,6 +31,12 @@
 //   know is left out; `services` is null where there is no systemctl (a laptop) or with `--no-services`.
 // - `disk`: `{free_bytes, total_bytes}` of the file system that holds the worlds root.
 // - `tasks`: `{current, max}` of the slice (`pids.current`, `pids.max`; max null for no cap).
+// What each world costs (#6526), numbers the watcher only prints: each world's row carries `unit` (its
+// `worldd@<world>.service`) and `gateway` (its `souls-gateway@<world>.service`), each read from that unit's own folder
+// under the slice (unitFacts), and `held_bytes` and `in_use_bytes` from an awake world's health file (`memory`,
+// worldd's measures.rs). A unit with no folder (a stopped or sleeping world) is null, a file it lacks (`memory.peak` on
+// an older kernel) a null field, never 0. systemd makes the folder afresh at each start, so `peak_bytes` and `cpu_usec`
+// are since `last_start_ms` (the restart record's last `start`).
 // Each look writes `<root>/watcher.json` ({"at_unix_ms"}), which the site owner's health page shows as the watcher's
 // last look (A4). It reports; it restarts nothing.
 //
@@ -87,6 +93,16 @@ export function sliceMemory(cgroup) {
   if (anon == null) return null;
   const max = (text(join(cgroup, 'memory.max')) ?? '').trim();
   return { anon_bytes: anon, cap_bytes: /^\d+$/.test(max) ? Number(max) : null, oom_kill: field(join(cgroup, 'memory.events'), 'oom_kill') ?? 0 };
+}
+
+/** One unit's own numbers under the slice: `{anon_bytes, current_bytes, peak_bytes, tasks, cpu_usec}` (`memory.stat`
+ *  anon, `memory.current`, `memory.peak`, `pids.current`, `cpu.stat` usage_usec), a field null when its file is not
+ *  there; null when the unit has no folder (not running). */
+export function unitFacts(cgroup, unit) {
+  const dir = join(cgroup, `${unit}.service`), num = (f) => { const v = (text(join(dir, f)) ?? '').trim(); return /^\d+$/.test(v) ? Number(v) : null; };
+  const out = { anon_bytes: field(join(dir, 'memory.stat'), 'anon'), current_bytes: num('memory.current'), peak_bytes: num('memory.peak'),
+    tasks: num('pids.current'), cpu_usec: field(join(dir, 'cpu.stat'), 'usage_usec') };
+  return Object.values(out).every((v) => v == null) ? null : out;
 }
 
 /** The slice's tasks: `{current, max}` (max null with no cap), or null with no slice here. */
@@ -165,6 +181,7 @@ export function restarts(root, world, now) {
   const oom = events?.findLast((e) => e.what === 'exit' && e.how.split(' ')[0] === 'oom-kill');
   return {
     starts_15m: (events ?? []).filter((e) => e.what === 'start' && now - e.at < STARTS_WINDOW_MS).length,
+    last_start_ms: events?.findLast((e) => e.what === 'start')?.at ?? null,
     last_oom_ms: oom?.at ?? null,
     unplanned: events && unplanned(events),
     record_from_ms: events?.[0]?.at ?? null,   // the record's first line and its length: a full record that begins
@@ -202,7 +219,8 @@ export function names(routes) {
 }
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
- *  trouble, detail, oom_kill, last_oom_ms, starts_15m, unplanned}]}`. `systemctl` is `services`' run (null: no rows),
+ *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, unit, gateway, held_bytes,
+ *  in_use_bytes}]}`. `systemctl` is `services`' run (null: no rows),
  *  `statfs` `disk`'s; tests pass stand-ins. */
 export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs } = {}) {
   const sleeping = asleep(alarms);
@@ -214,9 +232,12 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
     const state = sleeping.has(world) ? 'asleep' : (sup?.state ?? 'unknown');
+    const awake = AWAKE.has(state), mem = awake ? healthFile(root, world)?.memory : null;
     const row = { world, name: named.get(world) ?? null, state, trouble: null, detail: null,
-      oom_kill: field(join(cgroup, `worldd@${world}.service`, 'memory.events'), 'oom_kill'), ...restarts(root, world, t) };
-    if (!AWAKE.has(state)) return row;  // asleep, stopped, or never started here: healthy, and never probed
+      oom_kill: field(join(cgroup, `worldd@${world}.service`, 'memory.events'), 'oom_kill'), ...restarts(root, world, t),
+      unit: unitFacts(cgroup, `worldd@${world}`), gateway: unitFacts(cgroup, GATEWAY(world)),
+      held_bytes: Number.isFinite(mem?.held_bytes) ? mem.held_bytes : null, in_use_bytes: Number.isFinite(mem?.in_use_bytes) ? mem.in_use_bytes : null };
+    if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };
     const h = healthFile(root, world), before = first.get(world);
     const age = Number.isFinite(h?.at_unix_ms) ? t - h.at_unix_ms : null;

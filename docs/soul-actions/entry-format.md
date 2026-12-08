@@ -712,7 +712,9 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   out-of-date poster; it writes only this thing's own links, Engine v2 T6's rule that an entry writes its own node),
   `create` (a kind, `here`, in a slot or in the hand; `set`, a list of `{field, to}`, gives the made thing fields chosen at
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
-  gate checks them against the made kind), `remove` (the actor, this thing or a `thing` argument), `timer`, `transfer`,
+  gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
+  are done, not where the source thing lay: the world finds a clear place for every piece the form makes at once, or
+  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument), `timer`, `transfer`,
   `draw`. The body's `pick_up` and `push` reparent a thing argument into a free hand (a push holds the thing while it
   moves), and its `put` sets a held one down `here` by a placement word and an anchor described by a selector; another
   body has no `motion`, so it is never picked up or pushed. `packages/form-rules/README.md` ("What a form does")
