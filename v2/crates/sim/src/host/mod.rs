@@ -1339,40 +1339,31 @@ impl Runner {
         );
         let bodies: Vec<&Moved> = controller.bodies().collect();
         let running = self.running_bodies();
-        crate::par::map(&bodies, self.threads, CHUNK * 4, |b| {
+        crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
+            who: b.id,
+            node: node_of(b),
+            at: b.pose.position,
+            waiting: waiting(fields.get(&b.id)),
+            crossing: controller.carrying(b.id),
+            carried: controller.carried(b.id),
+            staying: staying.contains(&b.id),
+            // An ask stands while its order lasts and the body is not held (walked out by the world), and only while its
+            // walk runs or holds its granted place (#5760): a body at rest whose place a change of the ground took away
+            // walks nowhere, so a place granted it afresh would keep others off a spot it never stands on. It keeps its
+            // room where it stands, as any body at rest does.
+            spot: asks
+                .get(&b.id)
+                .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
+                .filter(|_| running.contains(&b.id) || granted.contains_key(&b.id))
+                .copied(),
             // Held off the ground or moved by a skill, it is not at rest.
-            let rests = !running.contains(&b.id)
-                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD));
-            // A crew's member at rest that holds a claim (its grip on the load or part it holds) is never stepped aside
-            // (#6188): it keeps the room it stands in, as any body at rest does, so no walk is given a place on it.
-            let holds = rests
-                && controller
-                    .claims(b.id)
-                    .is_some_and(|k| !k.running().is_empty());
-            Mark {
-                who: b.id,
-                node: node_of(b),
-                at: b.pose.position,
-                waiting: waiting(fields.get(&b.id)),
-                crossing: controller.carrying(b.id),
-                carried: controller.carried(b.id),
-                staying: staying.contains(&b.id),
-                // An ask stands while its order lasts and the body is not held (walked out by the world), and only while its
-                // walk runs or holds its granted place (#5760): a body at rest whose place a change of the ground took away
-                // walks nowhere, so a place granted it afresh would keep others off a spot it never stands on. It keeps its
-                // room where it stands, as any body at rest does.
-                spot: asks
-                    .get(&b.id)
-                    .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
-                    .filter(|_| running.contains(&b.id) || granted.contains_key(&b.id))
-                    .copied(),
-                rests,
-                crew: crews.contains(&b.id) && !holds,
-                place_of: asks
-                    .get(&b.id)
-                    .and_then(|(_, order)| places_of.get(order))
-                    .copied(),
-            }
+            rests: !running.contains(&b.id)
+                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
+            crew: crews.contains(&b.id),
+            place_of: asks
+                .get(&b.id)
+                .and_then(|(_, order)| places_of.get(order))
+                .copied(),
         })
     }
 
