@@ -68,7 +68,7 @@ function answer(dir, path) {
   } catch { return null; }
 }
 // The same public stream path the v2 origin's routes accept (v2/tools/origin/world-routes.mjs): `/s/…/`, no dot segments.
-const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
+export const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
 // A world's gateway paths its agents use (the front door's `moved-gateway`): the socket, a creator's posts, the entries,
 // the kinds text and allowed uploads, each at `/v2/<path>` on that world's gatewayd.
 const AGENT_PATH = /^\/v2\/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads\/1220[0-9a-f]{64})$/;
@@ -249,7 +249,7 @@ export const routeOnlyId = (slug) => `v2:${slug}`;
  *  `archived`, a public stream) that no binding binds is served as one: the launcher builds its page (the old page) and
  *  lists it, and the fence answers its client, body and refused-write reads as for a bound world. It takes the first
  *  binding's routes file, client and body folders; it has no static folder (no old views: the page draws from the stream). */
-function withRouteOnly(fence, bindings, edge) {
+function withRouteOnly(fence, bindings, edge, site) {
   const first = bindings[0], bound = new Set(bindings.map((b) => b.canonicalSlug)), fences = new Map();
   const table = () => {
     let value; try { value = JSON.parse(readBounded(first.routesFile, 32 * 1024 * 1024)); } catch { return {}; }
@@ -284,7 +284,9 @@ function withRouteOnly(fence, bindings, edge) {
     let f = fences.get(slug);
     if (!f) fences.set(slug, f = oneFence({ oldWorldId: routeOnlyId(slug), canonicalSlug: slug, routesFile: first.routesFile, clientDir: first.clientDir,
       ...(first.bodiesDir ? { bodiesDir: first.bodiesDir } : first.v2Bodies ? { v2Bodies: first.v2Bodies } : {}), ...(first.v2Directory ? { v2Directory: first.v2Directory } : {}),
-      ...(first.firstLoadOrigin ? { firstLoadOrigin: first.firstLoadOrigin } : {}) }, edge));
+      ...(first.firstLoadOrigin ? { firstLoadOrigin: first.firstLoadOrigin } : {}),
+      // #6530: its own stream switch, if the binding file has one for it; else the site's default, as a bound world's
+      ...(site.routeOnlyWorlds[slug]?.v2StreamOrigin !== undefined ? { v2StreamOrigin: site.routeOnlyWorlds[slug].v2StreamOrigin } : {}) }, edge, site));
     return f;
   };
   return {
@@ -304,10 +306,27 @@ function withRouteOnly(fence, bindings, edge) {
   };
 }
 
+/** #6530: the binding file's site-wide fields (siteOf): a tool that rewrites the file keeps them at its top level. */
+export const SITE_FIELDS = ['streamOriginDefault', 'routeOnlyWorlds'];
+/** #6530: the binding file's site-wide settings, at its top level (beside `worlds`, or on the one world's binding):
+ *  `streamOriginDefault`, the stream CDN every routed world's page reads from unless its own binding says otherwise
+ *  (`v2StreamOrigin`: another origin, or `false` for its own); and `routeOnlyWorlds`, `{ <slug>: { v2StreamOrigin } }`,
+ *  the same per-world switch for a world no binding binds (a created world). */
+function siteOf(binding) {
+  const { streamOriginDefault, routeOnlyWorlds } = binding ?? {};
+  const switchOk = (v) => v === undefined || v === false || httpsOrigin(v);
+  if (streamOriginDefault !== undefined && !httpsOrigin(streamOriginDefault)) throw Error('cutover.binding-invalid');
+  if (routeOnlyWorlds !== undefined && (!routeOnlyWorlds || typeof routeOnlyWorlds !== 'object' || Array.isArray(routeOnlyWorlds)
+      || Object.entries(routeOnlyWorlds).some(([slug, w]) => !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || !w || typeof w !== 'object' || Array.isArray(w)
+        || Object.keys(w).some((k) => k !== 'v2StreamOrigin') || !switchOk(w.v2StreamOrigin)))) throw Error('cutover.binding-invalid');
+  return { streamOriginDefault: streamOriginDefault ?? null, routeOnlyWorlds: routeOnlyWorlds ?? {} };
+}
+
 function fenceOf(binding, edge) {
-  if (!binding || typeof binding !== 'object' || (binding.worlds === undefined && binding.schema === undefined)) return withRouteOnly(oneFence(binding, edge), [binding], edge);
+  const site = siteOf(binding);
+  if (!binding || typeof binding !== 'object' || (binding.worlds === undefined && binding.schema === undefined)) return withRouteOnly(oneFence(binding, edge, site), [binding], edge, site);
   if (binding.schema !== BINDINGS || !Array.isArray(binding.worlds) || !binding.worlds.length) throw Error('cutover.binding-invalid');
-  const fences = binding.worlds.map((b) => oneFence(b, edge));
+  const fences = binding.worlds.map((b) => oneFence(b, edge, site));
   const distinct = (key) => { const v = binding.worlds.map((b) => b[key]).filter((x) => x !== undefined); return new Set(v).size === v.length; };
   // one entry per world, and never two worlds publishing into one static folder (each clears its own on rollback)
   if (!distinct('canonicalSlug') || !distinct('oldWorldId') || !distinct('staticDir')) throw Error('cutover.binding-invalid');
@@ -324,15 +343,15 @@ function fenceOf(binding, edge) {
     publishedSeq: (w) => of(w)?.publishedSeq(w) ?? null,
     publishedPlaces: (w) => of(w)?.publishedPlaces(w) ?? null,
     handle: (req, res, w, url, o) => of(w)?.handle(req, res, w, url, o) ?? false,
-  }, binding.worlds, edge);
+  }, binding.worlds, edge, site);
 }
 
-function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
+function oneFence(binding, edge = { seen: () => false, appSet: () => null }, site = { streamOriginDefault: null }) {
   if (!binding || typeof binding.oldWorldId !== 'string' || !binding.oldWorldId.length || binding.oldWorldId.length > 256 || /[\x00-\x1f\x7f]/.test(binding.oldWorldId) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(binding.canonicalSlug)
       || !isAbsolute(binding.routesFile ?? '') || !isAbsolute(binding.clientDir ?? '') || (binding.staticDir !== undefined && !isAbsolute(binding.staticDir)) || (binding.v2Bodies !== undefined && !sameOriginDir(binding.v2Bodies)) || (binding.bodiesDir !== undefined && !isAbsolute(binding.bodiesDir))
       || (binding.appearance !== undefined && (!isAbsolute(binding.appearance.file ?? '') || !/^[a-f0-9]{64}$/.test(binding.appearance.sha256 ?? '') || binding.appearance.world !== binding.canonicalSlug || !publicStream(binding.appearance.stream)))
       || (binding.v2Gateway !== undefined && !samePath(binding.v2Gateway)) || (binding.v2Directory !== undefined && binding.v2Directory !== '/')
-      || (binding.v2StreamOrigin !== undefined && !httpsOrigin(binding.v2StreamOrigin))
+      || (binding.v2StreamOrigin !== undefined && binding.v2StreamOrigin !== false && !httpsOrigin(binding.v2StreamOrigin))
       || (binding.firstLoadOrigin !== undefined && !httpsOrigin(binding.firstLoadOrigin))) throw Error('cutover.binding-invalid');
   // v2Bodies: the same-origin directory serving the v2 body catalogue (bodies.json and its models), as the operator places it.
   // bodiesDir (B3-1): a built body-assets folder (V2_BODY_ASSETS) this launcher serves at the world's `v2/bodies/` while
@@ -438,8 +457,10 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
       // when they are not (apps/web scene-offer.ts oldViews), since each would answer 404
       // v2World: the world's name in the new engine, which the navbar's "your Souls" asks the directory by (the stream's
       // folder is the world's id, not its name)
-      // v2StreamOrigin (#4159): the CDN in front of the stream, when the binding names one (docs/operations/cdn.md)
-      return { ...(v2Bodies ? { v2Bodies } : {}), ...(binding.v2StreamOrigin ? { v2StreamOrigin: binding.v2StreamOrigin } : {}), v2World: canonicalSlug, v2Gateway: binding.v2Gateway ?? `/w/${canonicalSlug}/v2/ws`, v2Directory: binding.v2Directory ?? '/', ...(history ? { v2History: history } : {}),
+      // v2StreamOrigin (#4159): the CDN in front of the stream, when the binding names one (docs/operations/cdn.md);
+      // #6530: the world's own (`false`: none), else the binding file's site-wide `streamOriginDefault`
+      const streamOrigin = binding.v2StreamOrigin === false ? null : binding.v2StreamOrigin ?? site.streamOriginDefault;
+      return { ...(v2Bodies ? { v2Bodies } : {}), ...(streamOrigin ? { v2StreamOrigin: streamOrigin } : {}), v2World: canonicalSlug, v2Gateway: binding.v2Gateway ?? `/w/${canonicalSlug}/v2/ws`, v2Directory: binding.v2Directory ?? '/', ...(history ? { v2History: history } : {}),
         v2Views: this.published(w),
         ...(binding.appearance?.stream === this.v2Stream(w) ? {v2Appearance:{url:`/w/${canonicalSlug}/v2/appearance/${binding.appearance.sha256}.json`,sha256:binding.appearance.sha256,world:canonicalSlug,stream:binding.appearance.stream}} : {}),
         ...(version ? { v2Replica: `/w/${canonicalSlug}/v2/replica/${version}/replica.js` } : {}),
