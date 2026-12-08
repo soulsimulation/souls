@@ -23,7 +23,7 @@ import { WorldModel, stableStringify, CAN_OPENING, CAN_ROSE, CUP_RIM, KETTLE_OPE
 import { GENERATORS, expandKitProgram } from '@souls/generators';
 import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
-import { meshFor, type MeshCtx } from './gen-mesh/index.ts';
+import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { animate, glowKind, hasMotion, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
@@ -687,8 +687,9 @@ export class WorldEntityLayer {
       for (let i = 0; i < all.length;) {
         if (i >= nearCount && !this.filling) { this.active = true; this.building = false; this.filling = true; this.fill = this.fillRest(m, all, i, pending, signal, workersLater); return; }
         const until = performance.now() + BUILD_SLICE_MS;
-        // #7047: the ground a thing drapes on is baked a tile per step before it is built (groundReady)
-        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until)) break; this.draw(all[i++], false); if (performance.now() >= until) break; } });
+        // #7047: the ground a thing drapes on is baked a tile per step (groundReady), and a builder with steps builds it in
+        // parts (partsReady), before it is drawn
+        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
         else if (i < all.length) await nextTask();
@@ -720,7 +721,7 @@ export class WorldEntityLayer {
         if (this.refineCoarseSector(arrival, performance.now() + FILL_SLICE_MS)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
         if (i >= all.length) continue;
         const until = performance.now() + FILL_SLICE_MS;
-        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until)) break; this.draw(all[i++], false); if (performance.now() >= until) break; } });
+        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
@@ -1508,6 +1509,7 @@ export class WorldEntityLayer {
   };
 
   dispose() {
+    this.dropParts();
     this.decoderDisposed = true; this.decoder?.dispose();
     this.sites.dispose();
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.removeEventListener('childadded', this.onPoolGeometryAdded);
@@ -1875,19 +1877,48 @@ export class WorldEntityLayer {
 
   /** One Object3D for an entity, from its def's mesh half (gen-mesh registry). Null when it has no picture (landforms, prefab roots, bodies). */
   private build(e: Entity, def: StoredDef): THREE.Object3D | null {
-    const m = this.model!;
+    const builder = this.builderFor(e, def);
+    if (!builder) return null;
+    // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
+    const p = this.parts; let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
+    if (p?.done && p.m === this.model && p.e === e) { this.parts = null; made = p; ctx = p.ctx; } else ctx = this.ctxFor(e, def);
+    try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
+  }
+  /** The builder that draws a thing, or none (landforms, prefab roots, bodies; flags while they are switched off). */
+  private builderFor(e: Entity, def: StoredDef): MeshBuilder | null {
     if (def.make.kind === 'none' || def.make.kind === 'parts') return null;
     if (!godFeature('flags') && isFlagDef((def as { ref?: string }).ref ?? e.def)) return null;   // G5: flags are switched off; their poles are not drawn
-    const builder = meshFor(def);
-    if (!builder) return null;
-    const params = paramsOf(e, def);
-    const ctx: MeshCtx = {
+    return meshFor(def) ?? null;
+  }
+  private ctxFor(e: Entity, def: StoredDef): MeshCtx {
+    const m = this.model!, params = paramsOf(e, def);
+    return {
       canonicalContext: this.immutable, def, entity: e, params, args: def.make.kind === 'gen' ? ((def.make.args ?? {}) as Record<string, unknown>) : {},
       baked: m.bake(def, e.params ?? {}, e.seed ?? 0, e.shape), model: m, materials: this.lib,
       // R4: a creator's recolour of one of the def's palette keys (`souls-god recolor --part <key>`) is that part's colour
       tint: paletteTint(def, params, e.state),
     };
-    try { const obj = builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
+  }
+  /** #7047: the thing being built in parts (a builder with steps), kept across the first build's or the fill's tasks for
+   *  that entity record in that model; build() takes it once done. */
+  private parts: { m: WorldModel; e: Entity; ctx: MeshCtx; steps: Generator<void, THREE.Object3D | null>; done: boolean; obj: THREE.Object3D | null; error?: unknown } | null = null;
+  /** #7047: builds `e` in parts until `until` when its builder gives steps (a wide draped area was one task of seconds on a
+   *  slowed phone); true once it is built (draw() then takes it) or when it has no steps (draw() builds it at once). */
+  private partsReady(e: Entity, until: number): boolean {
+    const m = this.model!, def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def);
+    if (!def || !builder?.buildSteps) return true;
+    let p = this.parts;
+    if (!p || p.m !== m || p.e !== e) { this.dropParts(); let ctx: MeshCtx; try { ctx = this.ctxFor(e, def); } catch { return true; }   // build() meets the same error
+      p = this.parts = { m, e, ctx, steps: builder.buildSteps(ctx), done: false, obj: null }; }
+    if (p.done) return true;
+    try { for (;;) { const step = p.steps.next(); if (step.done) { p.done = true; p.obj = step.value; return true; } if (performance.now() >= until) return false; } }
+    catch (error) { p.done = true; p.error = error ?? Error('build failed'); return true; }
+  }
+  /** #7047: a part-built picture nobody took (the thing was not drawn after all, or the build moved on): its geometry goes. */
+  private dropParts() {
+    const p = this.parts; if (!p) return; this.parts = null;
+    if (!p.done) { p.steps.return(null); return; }
+    p.obj?.traverse((o) => { (o as THREE.Mesh).geometry?.dispose(); });
   }
 
   private material(key: string, make: () => THREE.Material) { let m = this.materials.get(key); if (!m) { m = make(); this.materials.set(key, m); } return m; }

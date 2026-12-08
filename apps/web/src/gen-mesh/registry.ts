@@ -34,10 +34,18 @@ export type MeshBuilder = {
   instanceKey?(ctx: MeshCtx): string | null;
   /** True if the builder places things in world coordinates (path/area forms that drape on terrain). */
   world?: boolean;
+  /** #7047: the same picture in steps, for a builder whose one thing can be seconds of work (a wide draped area): each
+   *  `yield` is a point where the page may hand the main thread back. `build` is these steps run to the end. */
+  buildSteps?(ctx: MeshCtx): Generator<void, THREE.Object3D | null>;
 };
 
 const builders = new Map<string, MeshBuilder>();
-export function registerMesh(b: MeshBuilder) { builders.set(b.gen, b); }
+/** A builder gives `build`, or `buildSteps` (then `build` runs them to the end, so both give the same picture). */
+export function registerMesh(b: MeshBuilder | (Omit<MeshBuilder, 'build'> & Required<Pick<MeshBuilder, 'buildSteps'>>)) {
+  builders.set(b.gen, 'build' in b ? b : { ...b, build: (ctx) => runSteps(b.buildSteps(ctx)) });
+}
+/** Runs a builder's steps to the end (one task). */
+export function runSteps<T>(steps: Generator<void, T>): T { for (;;) { const step = steps.next(); if (step.done) return step.value; } }
 export function meshFor(def: StoredDef): MeshBuilder | undefined {
   // tag builders (creature, flag, sign-text) draw generated shapes; a stored model is always drawn by `mesh`
   if (def.make.kind !== 'mesh') for (const t of def.tags) { const byTag = builders.get(`tag:${t}`); if (byTag) return looked(byTag); }

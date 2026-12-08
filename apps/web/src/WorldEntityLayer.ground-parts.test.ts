@@ -1,7 +1,8 @@
 // Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.ground-parts.test.ts
 // #7047: the entity layer bakes the ground it draws a tile per step, so its first build and fill hand the main thread back
 // between tiles: before a thing that drapes on the ground (a road, an area), before a terrain sector, and before a coarse
-// sector is refined. Built in parts, the picture is the same as built at once, vertex for vertex.
+// sector is refined; and a builder that gives steps (a draped area) builds its thing in parts. Built in parts, the picture
+// is the same as built at once, vertex for vertex.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -10,7 +11,8 @@ import { CORE_KIT, WorldModel, applyBatch, coreRef, type Entity } from '@souls/w
 
 type Inner = {
   model: WorldModel; drawn: Map<string, { obj: THREE.Object3D }>; sectors: Map<string, THREE.Mesh>; coarse: Set<string>;
-  draw(e: Entity, ease: boolean): void; groundReady(e: Entity, until: number): boolean; terrainSteps(): Generator<void>;
+  draw(e: Entity, ease: boolean): void; groundReady(e: Entity, until: number): boolean; partsReady(e: Entity, until: number): boolean;
+  terrainSteps(): Generator<void>; parts: unknown; dropParts(): void;
   rebuildTerrain(): void; refineCoarseSector(at: [number, number] | null, until?: number): boolean;
 };
 
@@ -19,12 +21,12 @@ async function layerClass() {
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
   const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
-  await import('./gen-mesh/roads.mesh.ts');
+  await import('./gen-mesh/roads.mesh.ts'); await import('./gen-mesh/areas.mesh.ts');
   return WorldEntityLayer;
 }
 
 /** A world with hills (so a tile bake is real work) and a long road over them, across many tiles. Fresh each time: no tile baked. */
-function world(): { model: WorldModel; road: Entity } {
+function world(): { model: WorldModel; road: Entity; lawn: Entity } {
   const model = new WorldModel({ constants: { extent: 400, ground: 'land' }, seed: 'ground-parts' });
   for (const d of CORE_KIT) model.defineDef(d, 'core', 0);
   const r = applyBatch(model, { ops: [
@@ -32,9 +34,11 @@ function world(): { model: WorldModel; road: Entity } {
     { op: 'place', def: coreRef('hill'), name: 'hill-b', p: [110, -60], params: { height: 12, radius: 90 } },
     { op: 'define', def: { schema: 'def/1', name: 'road', version: 1, form: 'path', layer: 'surface', size: { box: [10, 0.1, 10] }, make: { kind: 'gen', gen: 'road/1' } } },
     { op: 'place', def: 'road@1', name: 'long-road', shape: { path: [[-170, 30], [-60, 50], [60, -40], [170, -70]], width: 6 } },
+    { op: 'define', def: { schema: 'def/1', name: 'lawn', version: 1, form: 'area', layer: 'surface', size: { box: [10, 0.1, 10] }, make: { kind: 'gen', gen: 'lawn/1' } } },
+    { op: 'place', def: 'lawn@1', name: 'wide-lawn', shape: { area: [[-150, -120], [120, -140], [150, 110], [-130, 150]] }, params: { stripes: true } },
   ] } as never, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
-  return { model, road: model.get('long-road')! };
+  return { model, road: model.get('long-road')!, lawn: model.get('wide-lawn')! };
 }
 
 function layerOn(Layer: Awaited<ReturnType<typeof layerClass>>, model: WorldModel) {
@@ -89,4 +93,29 @@ test('a coarse sector is refined after its tiles are baked, one per call when th
   assert.deepEqual(vertices(b.inner.sectors.get('0,0')!), vertices(a.inner.sectors.get('0,0')!));
   assert.equal(b.inner.refineCoarseSector(null, -Infinity), false, 'none left');
   a.layer.dispose(); b.layer.dispose();
+});
+
+test('a wide lawn (a builder with steps) is built in parts between tasks, and is the same lawn as built at once', async () => {
+  const Layer = await layerClass();
+  const once = world(), a = layerOn(Layer, once.model);
+  a.inner.draw(once.lawn, false);
+  const whole = vertices(a.inner.drawn.get(once.lawn.id)!.obj);
+  assert.ok(whole.length > 0 && whole[0].length > 30000, 'a wide lawn');
+
+  const parts = world(), b = layerOn(Layer, parts.model);
+  while (!b.inner.groundReady(parts.lawn, -Infinity)) { /* its ground first, a tile per step */ }
+  let calls = 1; while (!b.inner.partsReady(parts.lawn, -Infinity)) calls++;
+  assert.ok(calls >= 20, `built in ${calls} parts`);
+  assert.equal(b.inner.partsReady(parts.lawn, -Infinity), true, 'built: ready at once');
+  b.inner.draw(parts.lawn, false);
+  assert.equal(b.inner.parts, null, 'draw took the part-built lawn');
+  assert.deepEqual(vertices(b.inner.drawn.get(parts.lawn.id)!.obj), whole, 'the same lawn, vertex for vertex');
+
+  // a build left half way (the first build was stopped, or moved on to another thing) is dropped, not drawn
+  const again = world(), c = layerOn(Layer, again.model);
+  assert.equal(c.inner.partsReady(again.lawn, -Infinity), false);
+  assert.ok(c.inner.parts); c.inner.dropParts(); assert.equal(c.inner.parts, null);
+  c.inner.draw(again.lawn, false);
+  assert.deepEqual(vertices(c.inner.drawn.get(again.lawn.id)!.obj), whole, 'drawn at once after a dropped part-build');
+  a.layer.dispose(); b.layer.dispose(); c.layer.dispose();
 });
