@@ -135,11 +135,11 @@ fn a6480_a1_one_entry_s_floor_fits_a_small_box_and_a_large_one() {
     );
 }
 
-/// A square outline turns the floor a quarter turn (its long side, z, along the box's x): the dancers still face the
-/// deck, which is laid with it.
+/// A long outline across the entry's long side turns the floor a quarter turn (its long side, z, along the box's x): the
+/// dancers still face the deck, which is laid with it.
 #[test]
 fn a6480_a_turned_floor_s_dancers_face_its_deck() {
-    let fields = outline(4_000, 4_000);
+    let fields = outline(16_000, 4_000);
     let s = slots(&fields);
     let deck = places(&s, DECK)[0];
     let floor = s.iter().find(|s| s.slot == FLOOR).unwrap();
@@ -165,4 +165,23 @@ fn a6480_a_turned_floor_s_dancers_face_its_deck() {
         Value::Uint(u64::try_from(floor.facings[0]).unwrap()),
         "the row turns with its places"
     );
+}
+
+/// #6895: a square outline has no long side, so the floor keeps its own axes: the deck behind it (toward -z, as the
+/// entry has it) and the dancers facing it, at the entry's own yaw.
+#[test]
+fn a6895_a_square_outline_keeps_the_entry_s_axes() {
+    for side in [4_000, 16_000] {
+        let s = slots(&outline(side, side));
+        let deck = places(&s, DECK)[0];
+        assert!(
+            deck.x == 0 && deck.z < 0,
+            "{side} mm: the deck behind the floor, not to its side: {deck:?}"
+        );
+        let floor = s.iter().find(|s| s.slot == FLOOR).unwrap();
+        assert!(
+            floor.facings.iter().all(|y| *y == 180_000),
+            "{side} mm: every dancer faces the deck"
+        );
+    }
 }

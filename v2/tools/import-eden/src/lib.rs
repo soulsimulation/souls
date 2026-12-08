@@ -2864,7 +2864,8 @@ fn slots_on(
 /// carries it): the entry's footprint (its bounds across x and z) fitted to the outline's box. Unlike
 /// `worldd::acts::on_drawn_shape`'s points, which are never turned, the entry's long side goes along the box's long
 /// side, a quarter turn when they differ (the entry's x to the box's z, its z to the box's -x, as a pose's quarter turn
-/// carries them), so a court's two sides stay across its net; each axis is stretched from the entry's to the box's. A
+/// carries them; never for a square box, which has no long side), so a court's two sides stay across its net; each
+/// axis is stretched from the entry's to the box's. A
 /// place's height is kept. A slot's other places (`more`) are not stretched: they are laid out again by the slot's
 /// arrangement in its own space stretched so ([`OnOutline::fit`], #6480), as far apart as the entry says, so a small
 /// outline holds fewer and a large one up to the slot's `most`.
@@ -2909,7 +2910,8 @@ impl OnOutline {
             middle: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2],
             size,
             bounds,
-            turned: (bounds[0] >= bounds[1]) != (size[0] >= size[1]),
+            // A square box has no long side: the entry keeps its own axes (#6895).
+            turned: size[0] != size[1] && (bounds[0] >= bounds[1]) != (size[0] > size[1]),
         })
     }
 
