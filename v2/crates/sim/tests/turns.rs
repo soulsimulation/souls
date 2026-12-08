@@ -1212,3 +1212,35 @@ fn c6911_walled_in_walkers_at_one_end_never_hold_the_other_for_long() {
         "the walled-in never move"
     );
 }
+
+#[test]
+#[ignore = "probe, #6185 (to be removed)"]
+fn zz_probe_a5_stuck() {
+    let r = swap(1, true, true, false);
+    let st = r.state();
+    let l = r.t.buildings.iter().find_map(|b| b.link(r.stair)).unwrap();
+    println!("PROBE stair line ends {:?} {:?} granted {:?}", l.line[0], l.line[l.line.len() - 1], st.granted);
+    let mm = |p: Vec3| (p.x / 1000, p.y / 1000, p.z / 1000);
+    for run in &r.c.runs {
+        let b = r.c.controller.body(run.body).unwrap();
+        let p = b.pose.position;
+        println!("PROBE stuck {} at {:?} mark {:?}", run.body.counter(), mm(p), waiting(r.c.fields.get(&run.body)));
+        for o in r.c.controller.bodies() {
+            let d = dist(o.pose.position, p);
+            if o.id != run.body && d < 1_500_000 && (o.pose.position.y - p.y).abs() < LEVEL {
+                println!(
+                    "PROBE    near {} {} mm at {:?} running {} arrived {:?} mark {:?}",
+                    o.id.counter(),
+                    d / 1000,
+                    mm(o.pose.position),
+                    r.c.runs.iter().any(|x| x.body == o.id),
+                    arrived(&r.c, o.id).map(|t| t / 1000),
+                    waiting(r.c.fields.get(&o.id))
+                );
+            }
+        }
+    }
+    for e in st.timeline.iter().rev().take(12) {
+        println!("PROBE turn {e:?}");
+    }
+}
