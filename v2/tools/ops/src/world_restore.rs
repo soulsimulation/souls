@@ -13,14 +13,15 @@
 //!    write is refused (`restore-read-only`), and a read-only key is enough.
 //! 2. **Check** the checkpoint as a served world's start reads it ([`worldd::answers::restore`]): its CRC, every record
 //!    against the hash that names it, its seed; its world and record must be the pointer's, and it must name its place
-//!    in the log (K4b). One that does not is refused, never passed over.
+//!    in the log (K4b), at or before its record: the log's durable place when it was sealed, which may trail the
+//!    record it holds (#7041). One that does not is refused, never passed over.
 //! 3. **Write the folder** in the shape the compactor leaves (`sim::log` rules 8 and 9): `checkpoints/ckpt-<record>`,
 //!    and `log` with the log's header, a hole up to the place it is kept from, then the records from there to the
 //!    last one shipped, each encoded by the log's own record encoder, so they sit at the offsets the lost log had;
 //!    `log.cut` names that place and its note, the archive's part number there (`worldd`'s compactor, rule 5). The log
 //!    is read back by the log's own reader before the tool says it is done. Where it is kept from is where the
-//!    compactor would have kept it: a fork's from the checkpoint (its archive numbers by record and fills what it
-//!    lacks from the pieces); any other world's from the part its archive's closed objects reach in the store (read
+//!    compactor would have kept it: a fork's from the checkpoint's place (its archive numbers by record and fills what
+//!    it lacks from the pieces); any other world's from the part its archive's closed objects reach in the store (read
 //!    as its archiver opens it), or the checkpoint if that is earlier, so the archive resumes with no gap. That reads
 //!    the pieces from record 0, the one read beyond O12's: the place of every record is worked out as the writer made
 //!    it, and the checkpoint's must come out exactly. A world with no checkpoint shipped gets its whole log from
@@ -191,38 +192,15 @@ fn restore(args: &[String]) -> R<()> {
         .last()
         .map_or(0, |p| p.first + p.records.len() as u64);
     io(&to, std::fs::create_dir_all(&to))?;
-    let first = match &f.checkpoint {
-        // A fork's archive numbers by record and fills what it lacks from the pieces: the log from the checkpoint.
-        Some((record, bytes)) if fork => {
-            let place = checked_checkpoint(&to, &world, *record, bytes)?;
-            write_cut_log(
-                &to.join("log"),
-                place,
-                0,
-                &records_from(&f.pieces, *record, end)?,
-            )?;
-            *record
-        }
-        // Any other world's archive and public history resume from its first part, which a restart feeds them from
-        // the log: the whole log is kept (a log cut past part 0 stops the public history at its next start, #6761).
-        // Every record's place is worked out as the writer made it, and the checkpoint's must come out exactly.
-        Some((record, bytes)) => {
-            let place = checked_checkpoint(&to, &world, *record, bytes)?;
-            let (cut, note, records) = kept_log(
-                |at| Ok(shipping::piece_at(&store, &f.record, at)?.map(|p| p.1)),
-                place,
-                end,
-                0,
-            )?;
-            say(&format!("log: kept from record {}", cut.record));
-            write_cut_log(&to.join("log"), cut, note, &records)?;
-            cut.record
-        }
-        None => {
-            write_whole_log(&to.join("log"), &records_from(&f.pieces, 0, end)?)?;
-            0
-        }
-    };
+    let first = rebuild_log(
+        &to,
+        &world,
+        f.checkpoint.as_ref().map(|(r, b)| (*r, b.as_slice())),
+        fork,
+        &f.pieces,
+        end,
+        |at| Ok(shipping::piece_at(&store, &f.record, at)?.map(|p| p.1)),
+    )?;
     io(&to, std::fs::write(to.join("header"), &header))?;
     if let Some(g) = &generation {
         io(
@@ -260,6 +238,49 @@ fn restore(args: &[String]) -> R<()> {
         to_hex(&f.record.build)
     ));
     Ok(())
+}
+
+/// The folder's `checkpoints/` and `log` from the shipped checkpoint (`record` and its bytes) and the pieces through
+/// `end` (`pieces` as fetched, `piece(at)` a piece starting at `at` read from the store); the record the log starts at.
+/// The log is kept from the checkpoint's place, which is at or before its record (`sim::checkpoint` rule 7: the log's
+/// durable place when it was sealed), or from earlier as [`kept_log`] says; a world with no checkpoint from record 0.
+fn rebuild_log(
+    to: &Path,
+    world: &supervisor::World,
+    checkpoint: Option<(u64, &[u8])>,
+    fork: bool,
+    pieces: &[Piece],
+    end: u64,
+    piece: impl FnMut(u64) -> R<Option<Piece>>,
+) -> R<u64> {
+    Ok(match checkpoint {
+        // A fork's archive numbers by record and fills what it lacks from the pieces: the log from the checkpoint's
+        // place.
+        Some((record, bytes)) if fork => {
+            let place = checked_checkpoint(to, world, record, bytes)?;
+            write_cut_log(
+                &to.join("log"),
+                place,
+                0,
+                &records_from(pieces, place.record, end)?,
+            )?;
+            place.record
+        }
+        // Any other world's archive and public history resume from its first part, which a restart feeds them from
+        // the log: the whole log is kept (a log cut past part 0 stops the public history at its next start, #6761).
+        // Every record's place is worked out as the writer made it, and the checkpoint's must come out exactly.
+        Some((record, bytes)) => {
+            let place = checked_checkpoint(to, world, record, bytes)?;
+            let (cut, note, records) = kept_log(piece, place, end, 0)?;
+            say(&format!("log: kept from record {}", cut.record));
+            write_cut_log(&to.join("log"), cut, note, &records)?;
+            cut.record
+        }
+        None => {
+            write_whole_log(&to.join("log"), &records_from(pieces, 0, end)?)?;
+            0
+        }
+    })
 }
 
 /// Whether the support folder's `world.json` is a fork's, once it is checked to name `instance`.
@@ -309,7 +330,8 @@ fn records_from(pieces: &[Piece], from: u64, end: u64) -> R<Vec<Vec<u8>>> {
 }
 
 /// Writes the shipped checkpoint to `<to>/checkpoints/` and reads it as a served world's start does: it must verify,
-/// be this world's, hold `record` records and name its place in the log.
+/// be this world's, hold `record` records and name its place in the log, at or before `record` (the log's durable
+/// place when it was sealed, often a few records behind: #7041). That place is where the log is opened from.
 fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: &[u8]) -> R<At> {
     let dir = to.join("checkpoints");
     io(&dir, std::fs::create_dir_all(&dir))?;
@@ -331,8 +353,15 @@ fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: 
         );
     }
     match r.root.log {
-        Some(at) if at.record == record => Ok(at),
-        _ => refuse(
+        Some(at) if at.record <= record => Ok(at),
+        Some(at) => refuse(
+            "restore-checkpoint-no-place",
+            format!(
+                "the checkpoint at record {record} names the log's place at record {}, after it",
+                at.record
+            ),
+        ),
+        None => refuse(
             "restore-checkpoint-no-place",
             format!("the checkpoint at record {record} names no place in the log"),
         ),
@@ -686,6 +715,90 @@ mod tests {
             .expect("a cut");
         assert_eq!((cut.at, cut.note), (places[4], 3));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A checkpoint of an empty world at `record`, naming the log's place `place` as a served world's does when it
+    /// is sealed (`sim::checkpoint` rule 7).
+    fn checkpoint(world: &supervisor::World, record: u64, place: At) -> Vec<u8> {
+        use replica::ids::{Minter, Scope, Version};
+        let d = scratch("ckpt");
+        let mut c = sim::checkpoint::Checkpoints::open(&d, 1, Default::default()).unwrap();
+        let kind = replica::encode::Name::new("souls:place@1").unwrap();
+        let mut tree = replica::tree::Tree::start(world.zone, kind);
+        let version = Version {
+            lineage: Scope(world.lineage),
+            zone: world.zone,
+            epoch: EPOCH,
+            sequence: tree.next(),
+        };
+        let minter = Minter::at(Scope(world.lineage), 1);
+        c.take_at(&mut tree, version, record, Some((place, &minter)), b"")
+            .unwrap();
+        c.wait().unwrap();
+        drop(c);
+        let bytes = std::fs::read(d.join(format!("ckpt-{record:020}"))).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        bytes
+    }
+
+    /// #7041: a checkpoint names the log's durable place when it was sealed, which trails its record while the log is
+    /// behind. Cut at any record, with its place at any record up to it, a fork's folder and any other world's get a
+    /// log that a served world's start opens from that place, holding every record from there; a place after its
+    /// record is refused.
+    #[test]
+    fn a_checkpoint_cut_at_any_record_restores() {
+        let (records, places, _) = world();
+        let world_ = supervisor::World::parse(&format!("{0}-{0}-0", "11".repeat(16))).unwrap();
+        let pieces: Vec<Piece> = (0..10)
+            .step_by(3)
+            .map(|at| Piece {
+                header: vec![1],
+                first: at,
+                records: records[at as usize..(at as usize + 3).min(10)].to_vec(),
+            })
+            .collect();
+        for record in 1..=10u64 {
+            for fork in [false, true] {
+                for p in 0..=record as usize {
+                    let bytes = checkpoint(&world_, record, places[p]);
+                    let to = scratch("any");
+                    let (_, _, piece) = world();
+                    let first = rebuild_log(
+                        &to,
+                        &world_,
+                        Some((record, &bytes)),
+                        fork,
+                        &pieces,
+                        10,
+                        piece,
+                    )
+                    .unwrap_or_else(|e| panic!("record {record}, place {p}, fork {fork}: {e}"));
+                    assert!(first <= p as u64, "kept from {first}, after the place {p}");
+                    let (log, found) =
+                        Log::open_at(FileStore::open(&to.join("log")).unwrap(), EPOCH, Some(places[p]))
+                            .unwrap();
+                    drop(log.close());
+                    assert_eq!(
+                        (found.first, found.records),
+                        (p as u64, records[p..].to_vec()),
+                        "record {record}, place {p}, fork {fork}: opened from the checkpoint's place"
+                    );
+                    let _ = std::fs::remove_dir_all(&to);
+                }
+                if record < 10 {
+                    let bytes = checkpoint(&world_, record, places[record as usize + 1]);
+                    let to = scratch("after");
+                    let (_, _, piece) = world();
+                    let refused =
+                        rebuild_log(&to, &world_, Some((record, &bytes)), fork, &pieces, 10, piece);
+                    assert_eq!(
+                        refused.err().map(|e| e.name),
+                        Some("restore-checkpoint-no-place")
+                    );
+                    let _ = std::fs::remove_dir_all(&to);
+                }
+            }
+        }
     }
 
     /// The records a log needs from a record on, and a gap refused.
