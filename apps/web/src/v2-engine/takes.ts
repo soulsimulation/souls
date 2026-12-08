@@ -464,7 +464,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let pressKey: string | undefined, pointKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
-    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, inSeat: number | undefined;
+    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSeat: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     const climbs = climbsOf(b.samples, ladders);
     let on: string | null | undefined, way = 1;
@@ -519,6 +519,10 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); }
       const seat = walking ? null : seatHere, nextSeat = seat && !seat.ride ? seat.height / POS_Q : null, nextProp = heldAt(b.held, t);
       if (k < ticks && nextSeat !== (seatH ?? null)) { changes.push([k, b.entity, 'seatHeight', nextSeat]); seatH = nextSeat; }
+      // #6812: the thing whose slot holds the body (the world's newest sample's), by the page's id: the page draws the body
+      // in that thing's drawn frame (its bob and roll), so a boat does not rock through its rider
+      const nextSeatIn = seatAt(b.samples, t)?.in ?? null;
+      if (k < ticks && nextSeatIn !== (seatIn ?? null) && (nextSeatIn !== null || seatIn !== undefined)) { changes.push([k, b.entity, 'seatIn', nextSeatIn]); seatIn = nextSeatIn; }
       // #5979: whether the world's newest sample holds the body in a seat (a ride's place is not one), which says which
       // height its pose carries (recorded-body.ts poseLift). The world moves it into or out of the seat in one tick and
       // the page blends the track between ticks, so this is a keyframe of 0 or 1 that the page blends the same way

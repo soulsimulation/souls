@@ -5,12 +5,15 @@
 //! then ends the process the same way. #5631: whatever the hook does, a panic included, the process ends by the signal
 //! within [`HOOK_WITHIN`]. #5634: the handler only hands the signal to the `stopping` thread, which [`install`] starts,
 //! so no thread that takes a signal ever waits on a print; with no hook set, the line has [`worldd::said::EXIT_WITHIN`].
-//! If that thread could not start, the handler ends the process by the signal at once, unsaid.
+//! If that thread could not start, the handler ends the process by the signal at once, unsaid. #5731: the hooks are a
+//! short list, run in the order set ([`on_stop`], then [`on_stop_after`]), all inside the one [`HOOK_WITHIN`]: the
+//! archiver is asked for its last window first, the stream's drain runs, then the archiver's answer is waited for in
+//! what time is left.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The longest the process waits for the hook and for the line after it: the hook's own limit (1 s for the stream to
 /// park, 8 s of its backup's drain) and half a second for what it says last, inside the unit's 10 s stop timeout.
@@ -19,9 +22,13 @@ const HOOK_WITHIN: Duration = Duration::from_millis(9_500);
 /// The pipe's write end the handler hands a signal to, once [`install`] has started the `stopping` thread; -1 before.
 static HOOK: AtomicI32 = AtomicI32::new(-1);
 
-/// The stop hook, once [`on_stop`] has set it.
-type Hook = Box<dyn FnOnce() + Send>;
-static HOOKED: Mutex<Option<Hook>> = Mutex::new(None);
+/// The half second of [`HOOK_WITHIN`] kept for the line said after the hooks: a hook is done by the instant it is given.
+const SAY_WITHIN: Duration = Duration::from_millis(500);
+
+/// A stop hook, given the instant by which the hooks are to be done.
+type Hook = Box<dyn FnOnce(Instant) + Send>;
+/// The stop hooks: those [`on_stop`] set, in order, then those [`on_stop_after`] set, in order.
+static HOOKED: Mutex<(Vec<Hook>, Vec<Hook>)> = Mutex::new((Vec::new(), Vec::new()));
 
 fn line(sig: libc::c_int) -> &'static [u8] {
     if sig == libc::SIGTERM {
@@ -82,6 +89,8 @@ pub fn install() {
 }
 
 /// The `stopping` thread, waiting for a signal on a pipe of its own; the pipe's write end, or none.
+// A stop's limit is real time on the machine's clock, counted from the signal.
+#[allow(clippy::disallowed_methods)]
 fn stopping() -> Option<libc::c_int> {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: `fds` has room for the two descriptors pipe writes; fcntl sets a flag on this pipe's own write end.
@@ -104,12 +113,18 @@ fn stopping() -> Option<libc::c_int> {
             } else {
                 libc::SIGTERM
             };
-            let hook = HOOKED.lock().unwrap_or_else(PoisonError::into_inner).take();
-            let within = if hook.is_some() {
-                HOOK_WITHIN
-            } else {
-                worldd::said::EXIT_WITHIN
+            let from = Instant::now();
+            let hooks: Vec<Hook> = {
+                let mut set = HOOKED.lock().unwrap_or_else(PoisonError::into_inner);
+                let (first, after) = std::mem::take(&mut *set);
+                first.into_iter().chain(after).collect()
             };
+            let within = if hooks.is_empty() {
+                worldd::said::EXIT_WITHIN
+            } else {
+                HOOK_WITHIN
+            };
+            let by = from + HOOK_WITHIN.saturating_sub(SAY_WITHIN);
             // #5631: a print in the hook panics when nothing can read stderr, and never returns when its pipe is full
             // and nothing reads it (nor does the line's write). Neither keeps the process from ending by the signal.
             let _ = std::thread::Builder::new()
@@ -118,8 +133,9 @@ fn stopping() -> Option<libc::c_int> {
                     std::thread::sleep(within);
                     end_unsaid(sig);
                 });
-            if let Some(hook) = hook {
-                let _ = catch_unwind(AssertUnwindSafe(hook));
+            // Each in the order set; one that panics leaves the next to run.
+            for hook in hooks {
+                let _ = catch_unwind(AssertUnwindSafe(move || hook(by)));
             }
             end(sig);
         })
@@ -127,9 +143,24 @@ fn stopping() -> Option<libc::c_int> {
         .map(|_| fds[1])
 }
 
-/// R15: runs `hook` (which bounds its own wait) when SIGTERM or SIGINT comes, before the process ends by it. Once.
-pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
-    *HOOKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+/// R15: runs `hook` (which bounds its own wait) when SIGTERM or SIGINT comes, before the process ends by it, after
+/// the hooks set before it (#5731). It is given the instant by which the hooks are to be done.
+pub fn on_stop(hook: impl FnOnce(Instant) + Send + 'static) {
+    HOOKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .0
+        .push(Box::new(hook));
+}
+
+/// [`on_stop`], run after every hook [`on_stop`] sets, whenever that one is set (#5731: the wait for the archiver's
+/// last window follows the stream's drain).
+pub fn on_stop_after(hook: impl FnOnce(Instant) + Send + 'static) {
+    HOOKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .1
+        .push(Box::new(hook));
 }
 
 #[cfg(test)]
@@ -161,7 +192,7 @@ mod tests {
     fn w5631_the_limit_runs_from_the_signal_and_cuts_no_wait_of_the_hook_short() {
         if let Ok(case) = std::env::var(CASE) {
             install();
-            on_stop(move || match case.as_str() {
+            on_stop(move |_| match case.as_str() {
                 "whole" => {
                     std::thread::sleep(Duration::from_millis(9_025));
                     eprintln!("the hook is done");

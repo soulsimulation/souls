@@ -10,6 +10,8 @@
 //! - #4120: a take right after a make reaches the made thing at its slot's point, and a take right after a set-down
 //!   reaches the thing where it was put: reach reads the world's tree as committed, not the town's, which no take,
 //!   make or plain set-down reaches.
+//! - #4113: a thing made through a Make form into its entry's declared output slot has the bench as parent, that slot,
+//!   Slot support and no offset, so its frame is the slot's point, not the bench's origin; the same after a restart.
 //! - #6575: things made at a body's feet, checked off the clock (`worldd::setdown::check_makes`): two and four flat
 //!   pieces each take their own place, clear of the body by its own class's cut; a body with no clear place round it
 //!   is refused `setdown.no-room`, and a kind walkers go round `effect-not-built`, with nothing returned.
@@ -81,13 +83,37 @@ const CRATE: &str = "test:crate";
 const BENCH: &str = "test:bench";
 /// K10's body kind, as a birth writes it.
 const BODY: &str = "souls:body";
+/// #6520: two families whose forms make things where the body stands, with the kinds they make (their entries are
+/// the library's own, `content/kinds`).
+const LOAF: &str = "eden:loaf";
+const LOAF_HALF: &str = "eden:loaf_half";
+const LOAF_QUARTER: &str = "eden:loaf_quarter";
+const SHEET: &str = "eden:cutting_sheet";
+const PAPER_HALF: &str = "eden:paper_half";
+const PAPER_QUARTER: &str = "eden:paper_quarter";
+const PAPER_THREE_QUARTER: &str = "eden:paper_three_quarter";
 
 fn kinds() -> Vec<(&'static str, String)> {
-    [PLACE, VESSEL, RACK, PAIR, BODY, CRATE, BENCH]
-        .iter()
-        .enumerate()
-        .map(|(i, k)| (*k, full(k, i as u8 + 1)))
-        .collect()
+    [
+        PLACE,
+        VESSEL,
+        RACK,
+        PAIR,
+        BODY,
+        CRATE,
+        BENCH,
+        LOAF,
+        LOAF_HALF,
+        LOAF_QUARTER,
+        SHEET,
+        PAPER_HALF,
+        PAPER_QUARTER,
+        PAPER_THREE_QUARTER,
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, k)| (*k, full(k, i as u8 + 1)))
+    .collect()
 }
 
 fn fullname(plain: &str) -> String {
@@ -137,10 +163,10 @@ fn town() -> (Town, Id) {
     (town, ground)
 }
 
-/// The bodies' town: the world as built (its things, its header and rules), as a world builds it from its replica,
+/// The bodies' town: the world `built` builds (its things, its header and rules), as a world builds it from its replica,
 /// so a part the world writes installs on it (G3).
-fn world_town() -> (Town, Id) {
-    let r = world();
+fn world_town_on(built: fn() -> Replica) -> (Town, Id) {
+    let r = built();
     let ground = ground();
     let doors = Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next);
     let town = Town::new(r.tree().frozen(), ground, doors).expect("the town");
@@ -231,6 +257,13 @@ fn ours() -> BTreeMap<String, Kind> {
             (fullname(PAIR), k("activity", &[], &[], None)),
             (fullname(CRATE), k("thing", &[], &[], Some(2))),
             (fullname(BENCH), k("thing", &[], &[1], None)),
+            (fullname(LOAF), k("thing", &[], &[], Some(1))),
+            (fullname(LOAF_HALF), k("thing", &[], &[], Some(1))),
+            (fullname(LOAF_QUARTER), k("thing", &[], &[], Some(1))),
+            (fullname(SHEET), k("thing", &[], &[], Some(1))),
+            (fullname(PAPER_HALF), k("thing", &[], &[], Some(1))),
+            (fullname(PAPER_QUARTER), k("thing", &[], &[], Some(1))),
+            (fullname(PAPER_THREE_QUARTER), k("thing", &[], &[], Some(1))),
         ])
     }
 }
@@ -289,11 +322,52 @@ fn entries() -> Json {
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] } } }"#,
     )
     .unwrap();
+    let library = |text: &str| parse(text).expect("a library entry");
     Json::Obj(vec![
         (VESSEL.into(), vessel),
         (RACK.into(), rack),
         (CRATE.into(), crate_),
         (BENCH.into(), bench_entry()),
+        (
+            LOAF.into(),
+            library(include_str!("../../../../content/kinds/food/loaf.json")),
+        ),
+        (
+            LOAF_HALF.into(),
+            library(include_str!(
+                "../../../../content/kinds/food/loaf_half.json"
+            )),
+        ),
+        (
+            LOAF_QUARTER.into(),
+            library(include_str!(
+                "../../../../content/kinds/food/loaf_quarter.json"
+            )),
+        ),
+        (
+            SHEET.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/cutting_sheet.json"
+            )),
+        ),
+        (
+            PAPER_HALF.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/paper_half.json"
+            )),
+        ),
+        (
+            PAPER_QUARTER.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/paper_quarter.json"
+            )),
+        ),
+        (
+            PAPER_THREE_QUARTER.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/paper_three_quarter.json"
+            )),
+        ),
     ])
 }
 
@@ -427,10 +501,11 @@ fn world_with(rules: &TreeRules) -> Replica {
     r
 }
 
-/// The world's bodies: none; one seat, its stand point at the first birth's spot.
-fn bodies() -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = world_town();
-    let mut b = Bodies::new(town, 50_000)?;
+/// The bodies of a world on its `town` and the planner's copy of it: none; one seat, its stand point at the first birth's spot.
+fn bodies_on(
+    (town, planner, ground): (Town, Town, Id),
+) -> Result<Bodies, replica::effects::Refusal> {
+    let mut b = Bodies::with_planner(town, planner, 50_000)?;
     let chair_def = decode(&fixture_bytes(CHAIR)?).unwrap();
     let s = first_spot();
     b.add_place(PlaceAt {
@@ -548,6 +623,8 @@ struct Run {
     world: answers::World,
     store: Mem,
     path: std::path::PathBuf,
+    /// The world as built, which the log is replayed on.
+    built: fn() -> Replica,
 }
 
 fn serve(tag: &str) -> (Run, Client, Client) {
@@ -560,9 +637,45 @@ fn serve_on(
     store: Mem,
     text: Option<std::sync::Arc<sim::text::Store>>,
 ) -> (Run, Client, Client) {
+    serve_built(tag, store, text, world, false)
+}
+
+/// The one body of the catalogue a medium-bodied Soul is born in (#6520).
+const MEDIUM_BODY: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+
+/// [`serve_on`] on the world `built` builds; with `medium`, Ada is born in a medium body (#6520).
+fn serve_built(
+    tag: &str,
+    store: Mem,
+    text: Option<std::sync::Arc<sim::text::Store>>,
+    built: fn() -> Replica,
+    medium: bool,
+) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    // A medium body's ground is prepared here, before the clock starts: never a route search on its thread.
+    let (mut town, on) = world_town_on(built);
+    if medium {
+        town.prepare_classes([replica::kinds::sizes::Size::Medium])
+            .expect("a medium body's ground");
+    }
+    let planner = town.copy().expect("the planner's town");
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        bodies_on((town, planner, on))
+    }));
+    if medium {
+        let hash = MEDIUM_BODY;
+        let catalogue = skills::wear::Catalogue::read(&format!(
+            r#"{{"format": "souls/bodies/1", "bodies": [
+              {{"preset": "broad-walker", "hash": "{hash}", "size": "medium", "height": 1800}}]}}"#
+        ))
+        .expect("a catalogue");
+        cfg.wear = Some(answers::Wearing {
+            catalogue,
+            born: BTreeMap::from([(ada(), skills::wear::hash_of(hash).expect("a hash"))]),
+            looks: BTreeMap::new(),
+        });
+    }
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
         entry: (ground(), entry()),
@@ -574,7 +687,7 @@ fn serve_on(
         kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(built(), rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("e4c-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -591,7 +704,16 @@ fn serve_on(
         Client(s, soul, 0)
     };
     let (a, b) = (client(ada()), client(bo()));
-    (Run { world, store, path }, a, b)
+    (
+        Run {
+            world,
+            store,
+            path,
+            built,
+        },
+        a,
+        b,
+    )
 }
 
 impl Run {
@@ -612,7 +734,7 @@ impl Run {
 
     /// The world's replica as of now: the world as built with every logged part applied.
     fn replay(&self) -> Replica {
-        let mut r = world();
+        let mut r = (self.built)();
         for p in self.log() {
             if !p.effects.is_empty() {
                 r.apply(&p).expect("the log replays");
@@ -960,6 +1082,81 @@ fn i4120_a_take_right_after_a_set_down_reaches_the_thing_where_it_was_put() {
     run.stop();
 }
 
+/// Where the made thing stands on the open ground (µm): its frame resolved through its parent's slot point.
+fn made_frame(r: &Replica, made: Id) -> Vec3 {
+    let t = r.tree();
+    let x = sim::ground::scene::xform_to(
+        t,
+        t.handle(made).expect("made"),
+        t.handle(ground()).expect("ground"),
+    )
+    .expect("resolved to the ground");
+    x.pos
+}
+
+/// #4113: a thing made through a Make form into the entry's declared output slot is the slot's, in the world's record:
+/// parent the bench, the declared slot, Slot support, no offset, so its frame is the slot's point (2.5 m west and
+/// 900 mm up from the bench's origin), not the bench's origin. The same after a restart from the log, which is what a
+/// fresh viewer is served.
+#[test]
+fn i4113_a_made_thing_stands_on_its_declared_output_slot() {
+    let (run, mut a, _b) = serve("i4113");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    a.act("test:make", Some(bench()), BTreeMap::new())
+        .expect("the make lands");
+    let r = run.replay();
+    let made = made_on_bench(&r).expect("a thing in the bench's slot");
+    // The entry's declared output slot: its number and point, as the bench's field 13 carries them.
+    let rows = replica::kinds::defined::slots_of(&bench_entry()).expect("the bench's slot");
+    let Value::Array(rows) = rows else {
+        panic!("slot rows")
+    };
+    let Value::Array(out) = &rows[0] else {
+        panic!("one slot row")
+    };
+    let Value::Uint(out_slot) = out[0] else {
+        panic!("the slot's number")
+    };
+    let declared = bench_at().plus(Vec3::new(-2_500_000, 900_000, 0)).unwrap();
+    let check = |r: &Replica, when: &str| {
+        let t = r.tree();
+        let n = t.node(t.handle(made).expect("made")).expect("made");
+        let place = n.place().expect("placed");
+        assert_eq!(n.parent(), Some(bench()), "{when}: the bench is its parent");
+        assert_eq!(
+            n.slot(),
+            Some(out_slot),
+            "{when}: in the declared output slot"
+        );
+        assert!(
+            matches!(place.support, Support::Slot),
+            "{when}: held by the slot: {:?}",
+            place.support
+        );
+        assert_eq!(
+            place.position,
+            Vec3::ZERO,
+            "{when}: no offset from the slot's point"
+        );
+        let frame = made_frame(r, made);
+        println!(
+            "#4113 {when}: made at {frame:?}; slot point {declared:?}; bench origin {:?}",
+            bench_at()
+        );
+        assert_eq!(
+            frame, declared,
+            "{when}: its frame is the declared slot's point"
+        );
+        assert_ne!(frame, bench_at(), "{when}: not the bench's origin");
+    };
+    check(&r, "served");
+    let bytes = run.bytes();
+    run.stop();
+    let (again, _a2, _b2) = serve_on("i4113-restart", Mem::with(bytes), None);
+    check(&again.replay(), "after a restart");
+    again.stop();
+}
+
 /// #6575: the world's half of a form's `create` into `here`.
 mod makes {
     use super::*;
@@ -1226,6 +1423,74 @@ mod makes {
             .collect()
     }
 
+    /// #6520: a plan judged at the tick (`worldd::acts::judge_made`). A body moved off the pose it was planned from is
+    /// asked for once more, and a second miss is `setdown.no-room`; a body gone is `intent.no-body`; a body now standing
+    /// where a flat piece goes is judged by G2's kept guard as it stands, and is safe there.
+    #[test]
+    fn i6520_a_plan_is_judged_as_the_bodies_stand_at_the_tick() {
+        use replica::host::MakePlan;
+        use worldd::acts::{Judged, judge_made};
+        let mut h = here(&[]);
+        let asked = h.who().pose;
+        // Where it was planned from: its places.
+        let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
+        let made: Vec<Id> = c.made.iter().map(|m| m.node).collect();
+        match judge_made(asked, false, Some(asked), Ok(c), Some(&[])) {
+            Judged::Plan(MakePlan::Places(p)) => {
+                assert_eq!(
+                    p.iter().map(|m| m.node).collect::<Vec<_>>(),
+                    made,
+                    "the planned ids, in order"
+                )
+            }
+            other => panic!("places: {other:?}"),
+        }
+        // Moved a metre since: asked again from where it is, then refused.
+        let mut moved = asked;
+        moved.position.x += 1_000_000;
+        let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
+        assert_eq!(
+            judge_made(asked, false, Some(moved), Ok(c), Some(&[])),
+            Judged::Again(moved)
+        );
+        let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
+        assert_eq!(
+            judge_made(asked, true, Some(moved), Ok(c), Some(&[])),
+            Judged::Plan(MakePlan::Refused(name("setdown.no-room")))
+        );
+        // Within the walk's tolerance it stands where it was.
+        let mut near = asked;
+        near.position.z += 100_000;
+        let c = h.make(&["loaf"], Size::Standard).expect("placed");
+        assert!(matches!(
+            judge_made(asked, false, Some(near), Ok(c), Some(&[])),
+            Judged::Plan(MakePlan::Places(_))
+        ));
+        // Another Soul's body has come to stand where the piece goes. The kept guard judges it as it stands now; a flat
+        // piece is walked over (N3), so G2 finds it safe there, as it does for a set-down, and the place stands.
+        let c = h.make(&["mat"], Size::Standard).expect("placed");
+        let at = c.made[0].pose.position;
+        let other = Who {
+            soul: bo(),
+            body: id(23),
+            pose: Pose {
+                position: Vec3::new(at.x, 0, at.z),
+                ..asked
+            },
+            ..h.who()
+        };
+        assert!(matches!(
+            judge_made(asked, false, Some(asked), Ok(c), Some(&[other])),
+            Judged::Plan(MakePlan::Places(_))
+        ));
+        // A body gone is named so.
+        let c = h.make(&["loaf"], Size::Standard).expect("placed");
+        assert_eq!(
+            judge_made(asked, false, None, Ok(c), Some(&[])),
+            Judged::Plan(MakePlan::Refused(name("intent.no-body")))
+        );
+    }
+
     #[test]
     fn a1_two_flat_pieces_at_a_standard_body_take_two_places() {
         let mut h = here(&[]);
@@ -1345,5 +1610,292 @@ mod makes {
             feet.iter().all(near),
             "made at the controller's pose: {feet:?}"
         );
+    }
+}
+
+/// #6520: the form's half of a `create` into `here`. Served: a Soul's form whose effects make things where its body
+/// stands asks the world for their places when its steps are done, waits for the edit checker's answer, and commits
+/// the whole form in one part, or ends by the answer's refusal with nothing changed. Both families the library has:
+/// a loaf halved and quartered at a meal, a sheet cut at a makers' table.
+mod served_makes {
+    use super::*;
+
+    fn loaf() -> Id {
+        id(30)
+    }
+    fn sheet() -> Id {
+        id(31)
+    }
+    fn cover() -> Id {
+        id(32)
+    }
+
+    /// Where the loaf lies: open ground 4 m south and 2 m west of the first birth's spot, clear of the world's things.
+    fn loaf_at() -> Vec3 {
+        let s = first_spot();
+        Vec3::new(s.x - 2_000_000, 0, s.z + 4_000_000)
+    }
+
+    /// Where the sheet lies: 2 m east of the first birth's spot and 4 m south.
+    fn sheet_at() -> Vec3 {
+        let s = first_spot();
+        Vec3::new(s.x + 2_000_000, 0, s.z + 4_000_000)
+    }
+
+    /// [`world`] with `more` written after it as one part.
+    fn with(more: impl FnOnce(u64) -> Vec<Value>) -> Replica {
+        let mut r = world();
+        let next = r.tree().to_state().next;
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(r.header().hash().to_bytes())),
+            (2, Value::Array(more(next))),
+        ])))
+        .unwrap();
+        r.apply(&Part::read(&part).unwrap())
+            .expect("the things as placed");
+        r
+    }
+
+    /// The world with a loaf and a cutting sheet on the open ground.
+    fn world_makes() -> Replica {
+        with(|next| {
+            vec![
+                create(next, loaf(), LOAF, ground(), loaf_at()),
+                create(next + 1, sheet(), SHEET, ground(), sheet_at()),
+            ]
+        })
+    }
+
+    /// The world with the loaf alone, under a low sheet 8 m square laid round it (10 mm high: walked over, but no
+    /// piece may overlap it), so no place within the planner's rings is free.
+    fn world_boxed() -> Replica {
+        let rows = vec![Value::Array(
+            [0u64, 0, 4000, 4000, 0, 0, 10].map(Value::Uint).to_vec(),
+        )];
+        with(|next| {
+            vec![
+                create(next, loaf(), LOAF, ground(), loaf_at()),
+                create_with(
+                    next + 1,
+                    cover(),
+                    RACK,
+                    ground(),
+                    loaf_at(),
+                    BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(rows))]),
+                ),
+            ]
+        })
+    }
+
+    /// The things of plain kind `kind` on the open ground: each one's id and place.
+    fn made(r: &Replica, kind: &str) -> Vec<(Id, Vec3)> {
+        let t = r.tree();
+        let g = t.handle(ground()).expect("the ground");
+        t.children(g)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .filter(|n| replica::world_model::plain(n.kind().as_str()) == kind)
+            .map(|n| (n.id(), n.place().expect("placed").position))
+            .collect()
+    }
+
+    /// Whether `node` is in the tree.
+    fn there(r: &Replica, node: Id) -> bool {
+        r.tree().handle(node).is_some()
+    }
+
+    /// Where `body` stands at the end of the log (its last row).
+    fn stands(run: &Run, body: Id) -> Vec3 {
+        *track(run, body).last().expect("the body's track")
+    }
+
+    /// The pieces' outlines (half width and depth, µm, as the body faces) never overlap, and none is under the body.
+    fn apart(pieces: &[(Id, Vec3)], half: [i64; 2], body: Vec3) {
+        for (i, (_, a)) in pieces.iter().enumerate() {
+            let from_body = ((a.x - body.x).pow(2) + (a.z - body.z).pow(2)).isqrt();
+            assert!(
+                from_body > 200_000,
+                "a piece under the body: {from_body} um"
+            );
+            assert!(from_body < 3_500_000, "a piece by the body: {from_body} um");
+            for (_, b) in &pieces[i + 1..] {
+                let clear = (a.x - b.x).abs() >= 2 * half[0] || (a.z - b.z).abs() >= 2 * half[1];
+                assert!(clear, "two pieces overlap: {a:?} and {b:?}");
+            }
+        }
+    }
+
+    /// A1 and A6: a seeded body halves a loaf: the loaf is gone and two halves lie by the body, each takeable; the log
+    /// replays to the same pieces after a restart.
+    #[test]
+    fn a1_a6_halve_makes_two_halves_by_the_body_kept_across_a_restart() {
+        let (run, mut a, _b) = serve_built(
+            "m6520-halve",
+            Mem::with(Vec::new()),
+            None,
+            world_makes,
+            false,
+        );
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let halved = a.act("eden:halve", Some(loaf()), BTreeMap::new());
+        println!("#6520 A1 halve: {halved:?}");
+        halved.expect("the halve lands: one receipt");
+        let r = run.replay();
+        assert!(!there(&r, loaf()), "the loaf is gone");
+        let halves = made(&r, LOAF_HALF);
+        println!("#6520 A1 halves: {halves:?}");
+        assert_eq!(halves.len(), 2, "two halves");
+        let at = stands(&run, body);
+        // A half is 170 by 200 mm.
+        apart(&halves, [85_000, 100_000], at);
+        for (h, _) in &halves {
+            let n = r.tree().node(r.tree().handle(*h).unwrap()).unwrap();
+            assert!(
+                matches!(n.place().unwrap().support, Support::Surface { surface, .. } if surface == ground()),
+                "on the ground"
+            );
+        }
+        // Each takeable: the first into a hand, then the second into the other.
+        for (h, _) in &halves {
+            let taken = a.act("eden:take", Some(*h), BTreeMap::new());
+            println!("#6520 A1 take {h:?}: {taken:?}");
+            taken.expect("a half is taken");
+            assert_eq!(super::at(&run.replay(), *h).0, Some(body), "held");
+        }
+        // A6: a restart from the log replays to the same state.
+        let before = run.replay();
+        let bytes = run.bytes();
+        run.stop();
+        let (again, _a2, _b2) = serve_built(
+            "m6520-halve-restart",
+            Mem::with(bytes),
+            None,
+            world_makes,
+            false,
+        );
+        let after = again.replay();
+        assert!(!there(&after, loaf()), "the loaf is still gone");
+        for (h, _) in &halves {
+            assert_eq!(
+                super::at(&after, *h),
+                super::at(&before, *h),
+                "a half is where it was"
+            );
+        }
+        assert_eq!(
+            after.tree().to_state(),
+            before.tree().to_state(),
+            "the same state"
+        );
+        again.stop();
+    }
+
+    /// A2: a quartered loaf gives four pieces, no two overlapping.
+    #[test]
+    fn a2_quarter_makes_four_pieces_never_overlapping() {
+        let (run, mut a, _b) = serve_built(
+            "m6520-quarter",
+            Mem::with(Vec::new()),
+            None,
+            world_makes,
+            false,
+        );
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let done = a.act("eden:quarter", Some(loaf()), BTreeMap::new());
+        println!("#6520 A2 quarter: {done:?}");
+        done.expect("the quarter lands");
+        let r = run.replay();
+        assert!(!there(&r, loaf()), "the loaf is gone");
+        let quarters = made(&r, LOAF_QUARTER);
+        println!("#6520 A2 quarters: {quarters:?}");
+        assert_eq!(quarters.len(), 4, "four quarters");
+        // A quarter is 170 by 100 mm.
+        apart(&quarters, [85_000, 50_000], stands(&run, body));
+        run.stop();
+    }
+
+    /// A3: the other family: a cut sheet makes its paper piece where the cutter stands, and the sheet is cut.
+    #[test]
+    fn a3_cut_half_makes_the_paper_piece() {
+        let (run, mut a, _b) =
+            serve_built("m6520-cut", Mem::with(Vec::new()), None, world_makes, false);
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let cut = a.act("eden:cut_half", Some(sheet()), BTreeMap::new());
+        println!("#6520 A3 cut_half: {cut:?}");
+        cut.expect("the cut lands");
+        let r = run.replay();
+        assert!(there(&r, sheet()), "the sheet stays, cut");
+        let pieces = made(&r, PAPER_HALF);
+        println!("#6520 A3 pieces: {pieces:?}");
+        assert_eq!(pieces.len(), 1, "one paper piece");
+        apart(&pieces, [150_000, 200_000], stands(&run, body));
+        run.stop();
+    }
+
+    /// A4: with no clear place for a piece (the body's ground covered round it) the form is refused
+    /// `setdown.no-room`, and nothing changes: the loaf is still there and nothing is made.
+    #[test]
+    fn a4_no_clear_place_refuses_whole_and_the_loaf_remains() {
+        let (run, mut a, _b) = serve_built(
+            "m6520-boxed",
+            Mem::with(Vec::new()),
+            None,
+            world_boxed,
+            false,
+        );
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let refused = a.act("eden:halve", Some(loaf()), BTreeMap::new());
+        println!("#6520 A4 halve, boxed in: {refused:?}");
+        assert_eq!(refused, Err("setdown.no-room".to_owned()));
+        let r = run.replay();
+        assert!(there(&r, loaf()), "the loaf remains");
+        assert!(made(&r, LOAF_HALF).is_empty(), "nothing is made");
+        run.stop();
+    }
+
+    /// A5: A1 with a medium body: the halves lie by it, each clear of the body by its own class's cut, not the
+    /// standard one.
+    #[test]
+    fn a5_a_medium_body_halves_a_loaf_and_the_halves_clear_its_class() {
+        let (run, mut a, _b) = serve_built(
+            "m6520-medium",
+            Mem::with(Vec::new()),
+            None,
+            world_makes,
+            true,
+        );
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let r = run.replay();
+        let n = r.tree().node(r.tree().handle(body).unwrap()).unwrap();
+        assert_eq!(
+            n.fields().get(&skills::wear::BODY),
+            Some(&Value::Bytes(
+                skills::wear::hash_of(MEDIUM_BODY).expect("a hash").to_vec()
+            )),
+            "born in the medium body"
+        );
+        let halved = a.act("eden:halve", Some(loaf()), BTreeMap::new());
+        println!("#6520 A5 halve, medium: {halved:?}");
+        halved.expect("the halve lands");
+        let r = run.replay();
+        assert!(!there(&r, loaf()), "the loaf is gone");
+        let halves = made(&r, LOAF_HALF);
+        println!("#6520 A5 halves: {halves:?}");
+        assert_eq!(halves.len(), 2, "two halves");
+        let at = stands(&run, body);
+        apart(&halves, [85_000, 100_000], at);
+        // A medium body's radius, 390 mm: no half's outline comes within it of the body's middle.
+        for (_, h) in &halves {
+            let (dx, dz) = ((h.x - at.x).abs() - 85_000, (h.z - at.z).abs() - 100_000);
+            let gap = dx.max(dz);
+            println!("#6520 A5 a half's outline is {gap} um from the body's middle");
+            assert!(gap >= 390_000, "clear of the medium body: {gap} um");
+        }
+        run.stop();
     }
 }

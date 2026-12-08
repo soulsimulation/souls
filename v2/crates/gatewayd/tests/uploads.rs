@@ -426,43 +426,214 @@ async fn a_measurement_cut_off_by_the_child_s_bounds_leaves_the_upload_kept_and_
 }
 
 #[test]
-fn the_world_s_limits_are_500_mb_and_2000_files_unless_an_argument_says() {
+fn the_world_s_quota_is_200_files_and_200_mb_unless_an_argument_says() {
     assert_eq!(
         limits_of(&[]),
         WorldLimits {
-            count: 2_000,
-            bytes: 500_000_000
+            count: 200,
+            bytes: 200_000_000
         }
     );
     assert_eq!(
-        limits_of(&["--uploads-count", "7"]),
+        limits_of(&["--uploads-most-files", "7"]),
         WorldLimits {
             count: 7,
-            bytes: 500_000_000
+            bytes: 200_000_000
         }
     );
     assert_eq!(
-        limits_of(&["--uploads-bytes", "9000"]),
+        limits_of(&["--uploads-most-bytes", "9000"]),
         WorldLimits {
-            count: 2_000,
+            count: 200,
             bytes: 9_000
         }
     );
-    assert!(limits(|n| (n == "--uploads-bytes").then(|| "a lot".to_owned())).is_err());
+    assert!(limits(|n| (n == "--uploads-most-bytes").then(|| "a lot".to_owned())).is_err());
+}
+
+/// #6471 A1: with `--uploads-most-files 2` the third upload is refused `upload.quota`, with the world's count, bytes
+/// and limits, before its check; the files already kept are listed, each with its hash, format, bytes and state.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_a1_the_third_upload_over_a_two_file_quota_is_refused_with_the_counts() {
+    let two = limits_of(&["--uploads-most-files", "2"]);
+    let (base, creator, soul, dir) = gateway_with("quota", false, |u| u.with_limits(two)).await;
+    let mut hashes = Vec::new();
+    for fill in [1, 2] {
+        let (status, answer) = send(&base, &creator, &png_of("a picture", fill)).await;
+        assert_eq!(status, 200, "{answer}");
+        hashes.push(field(&answer, "hash").unwrap().to_owned());
+    }
+    let (status, answer) = send(&base, &creator, &png_of("a third picture", 3)).await;
+    println!("the third: {status} {answer}");
+    assert_eq!(status, 422, "{answer}");
+    assert_eq!(field(&answer, "refused"), Some("upload.quota"));
+    for figure in [
+        "\"files\":2,",
+        "\"most_files\":2,",
+        "\"most_bytes\":200000000",
+    ] {
+        assert!(answer.contains(figure), "{figure} in {answer}");
+    }
+    // The same file sent again is no new file: it counts nothing and is taken.
+    let (status, answer) = send(&base, &creator, &png_of("a picture", 1)).await;
+    assert_eq!(status, 200, "the same file again: {answer}");
+    // The list, the creator's only.
+    let (status, _, body) = http(&base, "GET", "/v2/uploads", Some(creator.reveal()), b"").await;
+    let list = String::from_utf8(body).unwrap();
+    println!("the list: {list}");
+    assert_eq!(status, 200, "{list}");
+    for h in &hashes {
+        assert!(
+            list.contains(&format!("{{\"hash\":\"{h}\",\"format\":\"png\",\"bytes\":")),
+            "{h} listed: {list}"
+        );
+    }
+    assert_eq!(list.matches("\"state\":\"allowed\"").count(), 2, "{list}");
+    assert!(list.contains("\"files\":2,"), "{list}");
+    let (status, _, _) = http(&base, "GET", "/v2/uploads", Some(soul.reveal()), b"").await;
+    assert_eq!(status, 401, "a Soul's token lists nothing");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #6471: a held upload is listed held and removed without asking the world (no kind can name one), freeing its
+/// share of the quota; an unknown hash is `upload.unknown`, and a Soul's token removes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_a_held_upload_is_listed_held_and_removed_freeing_the_quota() {
+    let one = limits_of(&["--uploads-most-files", "1"]);
+    let (base, creator, soul, dir) =
+        gateway_with("remove-held", true, |u| u.with_limits(one)).await;
+    let (status, answer) = send(&base, &creator, &png("held")).await;
+    assert_eq!(status, 200, "{answer}");
+    let hash = field(&answer, "hash").unwrap().to_owned();
+    let (_, _, body) = http(&base, "GET", "/v2/uploads", Some(creator.reveal()), b"").await;
+    let list = String::from_utf8(body).unwrap();
+    assert!(
+        list.contains(&format!("\"hash\":\"{hash}\"")) && list.contains("\"state\":\"held\""),
+        "{list}"
+    );
+    let (status, answer) = send(&base, &creator, &png_of("another", 4)).await;
+    assert_eq!(
+        (status, field(&answer, "refused")),
+        (422, Some("upload.quota")),
+        "{answer}"
+    );
+    let at = format!("/v2/uploads/{hash}");
+    let (status, _, _) = http(&base, "DELETE", &at, Some(soul.reveal()), b"").await;
+    assert_eq!(status, 401, "a Soul's token removes nothing");
+    let (status, _, body) = http(&base, "DELETE", &at, Some(creator.reveal()), b"").await;
+    let removed = String::from_utf8(body).unwrap();
+    println!("removed: {removed}");
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(field(&removed, "removed"), Some(hash.as_str()));
+    assert!(
+        removed.contains("\"files\":0,") && removed.contains("caches"),
+        "{removed}"
+    );
+    assert!(!dir.join("held").join(&hash).exists(), "the file is gone");
+    let (status, _, body) = http(&base, "DELETE", &at, Some(creator.reveal()), b"").await;
+    assert_eq!(status, 404);
+    assert_eq!(
+        field(&String::from_utf8(body).unwrap(), "refused"),
+        Some("upload.unknown")
+    );
+    let (status, answer) = send(&base, &creator, &png_of("another", 4)).await;
+    assert_eq!(status, 200, "the quota is free again: {answer}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #6471 (the read): a helper's token (`/v2/creator-helper`) is a creator's actor, but neither lists nor removes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_a_helper_neither_lists_nor_removes_uploads() {
+    let (base, creator, _, dir) = gateway("helper", true).await;
+    let (status, answer) = send(&base, &creator, &png("the creator's")).await;
+    assert_eq!(status, 200, "{answer}");
+    let hash = field(&answer, "hash").unwrap().to_owned();
+    let (status, _, body) = http(
+        &base,
+        "POST",
+        "/v2/creator-helper",
+        Some(creator.reveal()),
+        b"",
+    )
+    .await;
+    let minted = String::from_utf8(body).unwrap();
+    assert_eq!(status, 200, "{minted}");
+    let helper = field(&minted, "token").unwrap().to_owned();
+    let (status, _, _) = http(&base, "GET", "/v2/uploads", Some(&helper), b"").await;
+    assert_eq!(status, 401, "a helper lists nothing");
+    let at = format!("/v2/uploads/{hash}");
+    let (status, _, body) = http(&base, "DELETE", &at, Some(&helper), b"").await;
+    assert_eq!(status, 401, "a helper removes nothing");
+    assert_eq!(
+        field(&String::from_utf8(body).unwrap(), "refused"),
+        Some("token.refused")
+    );
+    assert!(dir.join("held").join(&hash).is_file(), "kept");
+    let (status, _, _) = http(&base, "GET", "/v2/uploads", Some(creator.reveal()), b"").await;
+    assert_eq!(status, 200, "the creator's own token lists");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #6471 (the read): removals while uploads are in flight. Every upload is kept (none loses its `.part` to a
+/// removal's count) and the quota counts exactly the files the folder holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_uploads_in_flight_during_removals_are_kept_and_counted() {
+    let (base, creator, _, dir) = gateway("in-flight", true).await;
+    let mut first = Vec::new();
+    for k in 0..12u8 {
+        let (status, answer) = send(&base, &creator, &png_of("first", 10 + k)).await;
+        assert_eq!(status, 200, "{answer}");
+        first.push(field(&answer, "hash").unwrap().to_owned());
+    }
+    let mut tasks = Vec::new();
+    for (k, hash) in first.iter().enumerate() {
+        let (b, c, at) = (
+            base.clone(),
+            creator.reveal().to_owned(),
+            format!("/v2/uploads/{hash}"),
+        );
+        tasks.push(tokio::spawn(async move {
+            let (status, _, body) = http(&b, "DELETE", &at, Some(&c), b"").await;
+            (status, String::from_utf8(body).unwrap())
+        }));
+        let (b, c) = (base.clone(), creator.reveal().to_owned());
+        let file = png_of("second", 100 + k as u8);
+        tasks.push(tokio::spawn(async move {
+            let (status, _, body) = http(&b, "POST", PATH, Some(&c), &file).await;
+            (status, String::from_utf8(body).unwrap())
+        }));
+    }
+    for t in tasks {
+        let (status, answer) = t.await.unwrap();
+        assert_eq!(status, 200, "{answer}");
+    }
+    let (_, _, body) = http(&base, "GET", "/v2/uploads", Some(creator.reveal()), b"").await;
+    let list = String::from_utf8(body).unwrap();
+    let on_disk: Vec<_> = std::fs::read_dir(dir.join("held"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(
+        on_disk.len(),
+        12,
+        "the second twelve, no part files: {on_disk:?}"
+    );
+    assert!(
+        list.contains("\"files\":12,"),
+        "counted as the folder holds: {list}"
+    );
+    for h in &first {
+        assert!(!list.contains(h.as_str()), "{h} removed: {list}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_world_s_byte_limit_holds_across_a_restart() {
     let first = png("the first picture");
-    // Measured on a throwaway world: the stripped picture's size is the whole limit.
-    let (base, creator, _, scratch) = gateway("measure", false).await;
-    let (status, answer) = send(&base, &creator, &first).await;
-    assert_eq!(status, 200, "{answer}");
-    let size = answer.split("\"bytes\":").nth(1).unwrap();
-    let size: String = size.chars().take_while(char::is_ascii_digit).collect();
-    let _ = std::fs::remove_dir_all(&scratch);
-
-    let small = limits_of(&["--uploads-bytes", &size]);
+    // The picture as sent is the whole quota (#6471 counts a body's length before its check; it keeps fewer bytes).
+    let small = limits_of(&["--uploads-most-bytes", &first.len().to_string()]);
     let (base, creator, _, dir) = gateway_with("restart", false, |u| u.with_limits(small)).await;
     let (status, answer) = send(&base, &creator, &first).await;
     assert_eq!(status, 200, "{answer}");
@@ -476,13 +647,13 @@ async fn a_world_s_byte_limit_holds_across_a_restart() {
     let (status, answer) = send(&base, &creator, &png_of("a second picture", 7)).await;
     println!("after a restart: {status} {answer}");
     assert_eq!(status, 422, "{answer}");
-    assert_eq!(field(&answer, "refused"), Some("upload.world-bytes"));
+    assert_eq!(field(&answer, "refused"), Some("upload.quota"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_same_file_sent_twice_counts_once() {
-    let one = limits_of(&["--uploads-count", "1"]);
+    let one = limits_of(&["--uploads-most-files", "1"]);
     let (base, creator, _, dir) = gateway_with("twice", false, |u| u.with_limits(one)).await;
     let file = png("one picture");
     for n in 1..=2 {
@@ -492,7 +663,7 @@ async fn the_same_file_sent_twice_counts_once() {
     // The world's one file is counted: a second one is over.
     let (status, answer) = send(&base, &creator, &png_of("another picture", 9)).await;
     assert_eq!(status, 422, "{answer}");
-    assert_eq!(field(&answer, "refused"), Some("upload.world-count"));
+    assert_eq!(field(&answer, "refused"), Some("upload.quota"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
