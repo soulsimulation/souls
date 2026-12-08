@@ -52,9 +52,41 @@ export function familyOf(name, file = CAST) {
 /** Commands that only read: they are counted, but never as an attempt on the world. */
 const READS = new Set(['look', 'status', 'find', 'listen', 'help', 'receipt', 'inspect', 'memory', 'whoami', 'mail', 'here', 'calendar', 'people', 'what', 'map', 'skill']);
 
+/** How a seat first learned of the activity, from the commands it ran before it was a member: `whatson`, a `to_join`
+ *  line in `look`, something said to it (a heard or called line in an answer), else only its owner's line. */
+export function learnedOf(cmds, until) {
+  for (const c of cmds) {
+    if (until !== null && c.at > until) break;
+    const verb = c.words?.[0] ?? '', a = c.answer ?? {};
+    if (a.ok === false) continue;
+    if (verb === 'whatson') return 'whatson';
+    if ((verb === 'look' || verb === 'here') && Array.isArray(a.to_join) && a.to_join.length) return 'look';
+    if ((Array.isArray(a.heard) && a.heard.length) || /"kind":"(heard|called)"/.test(JSON.stringify(a))) return 'heard';
+  }
+  return 'owner';
+}
+
+/** Conversations of a run from every seat's log: started (`converse start` answered), accepted (`converse accept`
+ *  answered) and run for two lines or more (the start's own words and each `converse say`, by conversation id). */
+export function conversationsOf(logs) {
+  let started = 0, accepted = 0;
+  const lines = new Map(), add = (id, n = 1) => { if (id) lines.set(id, (lines.get(id) ?? 0) + n); };
+  for (const cmds of Object.values(logs)) for (const c of cmds) {
+    const [verb, sub, arg, ...rest] = c.words ?? [];
+    if (verb !== 'converse' && verb !== 'conversations') continue;
+    if (outcomeOf(c.answer).end === 'refused' || c.answer?.ok === false) continue;
+    if (sub === 'start') { started++; add(c.answer?.conversation ?? c.answer?.id ?? null, rest.length ? 1 : 0); }
+    else if (sub === 'accept') accepted++;
+    else if (sub === 'say') add(arg);
+  }
+  return { started, accepted, twoOrMore: [...lines.values()].filter((n) => n >= 2).length };
+}
+
 /** The measures of one run from each seat's command log. `logs`: {name: [{at, words, answer}]}; `lead`: the family's
- *  lead role; `start`: when the owners spoke (ms). */
-export function measure(logs, { lead, start }) {
+ *  lead role; `start`: when the owners spoke (ms); `turns`: {name: [{started, tokensOut}]}, each seat's model turns.
+ *  Per seat, from its owner's line to being a member (its `join` answered with a role): how it learned of the
+ *  activity, its commands, the model turns begun and their output tokens (a turn counts whole). */
+export function measure(logs, { lead, start, turns = {} }) {
   const seats = {}, refusals = {};
   let last = start;
   for (const [name, cmds] of Object.entries(logs)) {
@@ -72,6 +104,12 @@ export function measure(logs, { lead, start }) {
       if (verb === 'leave' && c.answer?.ok === true && s.joined !== null && c.at > s.joined) s.left = c.at;
     }
     s.reads = cmds.filter((c) => READS.has(c.words?.[0])).length;
+    s.learned = learnedOf(cmds, s.joined);
+    const before = (s.joined ?? Infinity), began = (turns[name] ?? []).filter((t) => Date.parse(t.started) <= before);
+    s.toMember = s.joined === null ? null : {
+      commands: cmds.filter((c) => c.at <= s.joined).length, turns: began.length,
+      tokensOut: began.reduce((n, t) => n + (t.tokensOut ?? 0), 0),
+    };
     seats[name] = s;
   }
   const all = Object.values(seats), joined = all.filter((s) => s.joined !== null);
@@ -83,7 +121,7 @@ export function measure(logs, { lead, start }) {
     seats: all.length, joined: joined.length, lead: leads.length > 0, started,
     finished: joined.length > 0 && joined.every((s) => s.left !== null),
     minutes: Math.round(((last - start) / 60_000) * 10) / 10,
-    refusals, perSeat: seats,
+    refusals, conversations: conversationsOf(logs), perSeat: seats,
   };
 }
 
@@ -207,7 +245,7 @@ export async function run({ family, dir, minutes = 12, filmIt = false, model = n
     let why = null, lastKey = '';
     while (!why) {
       await sleep(3000);
-      const m = measure(Object.fromEntries(seats.map((s) => [s.name, readJsonl(s.log)])), { lead: fam.lead, start });
+      const m = measure(Object.fromEntries(seats.map((s) => [s.name, readJsonl(s.log)])), { lead: fam.lead, start, turns: Object.fromEntries(seats.map((s, i) => [s.name, agents[i]?.turns ?? []])) });
       const key = JSON.stringify([m.joined, m.started, m.finished]);
       if (key !== lastKey) { lastKey = key; say(`joined ${m.joined}, started ${m.started}, finished ${m.finished}`); }
       const idle = agents.every((a) => !a.busy && !a.waiting), began = agents.every((a) => a.turns.length > 0);
@@ -228,7 +266,7 @@ export async function run({ family, dir, minutes = 12, filmIt = false, model = n
   } finally {
     for (const p of listeners) { try { process.kill(-p.pid, 'SIGTERM'); } catch { p.kill('SIGTERM'); } }
     if (camera) out.film = await camera.stop().then((t) => ({ file: 'take.mp4', size: t.size, fps: t.fps, gpu: t.gpu, pacing: t.pacing, blackFrames: t.blackFrames ?? null }), (e) => ({ failed: String(e.message ?? e).slice(0, 300) }));
-    if (start) out.measure = measure(Object.fromEntries(seats.map((s) => [s.name, readJsonl(s.log)])), { lead: fam.lead, start });
+    if (start) out.measure = measure(Object.fromEntries(seats.map((s) => [s.name, readJsonl(s.log)])), { lead: fam.lead, start, turns: Object.fromEntries(seats.map((s, i) => [s.name, agents[i]?.turns ?? []])) });
     for (const [i, s] of seats.entries()) {
       const turns = agents[i]?.turns ?? [];
       writeJson(join(s.folder, '..', `${s.name}.summary.json`), { name: s.name, message: fam.seats[i].message, turns: summaryOf(turns) });
