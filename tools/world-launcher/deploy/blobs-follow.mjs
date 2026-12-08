@@ -6,7 +6,9 @@
 // activate.sh runs this after a production activation: every staged /mars-assets file the release's mars-web holds
 // with other bytes is restaged from the release through tools/blobs/eden2-stage.mjs (content-addressed, the legacy
 // name relinked; the old bytes stay in the store). A staged name the release lacks is left alone.
-//   node blobs-follow.mjs <release mars-web dir> [--root <blobs root>]   (default $BLOBS_ROOT or /srv/sim-blobs)
+//   node blobs-follow.mjs <release mars-web dir> [--root <blobs root>] [--only <name,name>] [--dry-run]
+// (root: default $BLOBS_ROOT or /srv/sim-blobs). --only keeps to the named staged files; --dry-run names what is stale
+// and changes nothing. blobs-follow.yml runs it this way on the host for a release activated before this file existed.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,8 +20,9 @@ const STAGE = fileURLToPath(new URL('../../blobs/eden2-stage.mjs', import.meta.u
 const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
 const isFile = (f) => { try { return statSync(f).isFile(); } catch { return false; } };
 
-/** The staged /mars-assets names (relative paths, sidecars left out) whose bytes differ from the release's mars-web. */
-export function stale(webDir, root) {
+/** The staged /mars-assets names (relative paths, sidecars left out) whose bytes differ from the release's mars-web;
+ *  with `only` (a list of names), those among them. */
+export function stale(webDir, root, only) {
   const legacy = join(root, 'legacy', 'mars-assets');
   if (!existsSync(legacy)) return [];
   const out = [];
@@ -33,12 +36,12 @@ export function stale(webDir, root) {
     }
   };
   walk('');
-  return out.sort();
+  return out.filter((r) => !only || only.includes(r)).sort();
 }
 
 /** Restage each stale name from the release; returns the names restaged. */
-export function follow(webDir, root) {
-  const names = stale(webDir, root);
+export function follow(webDir, root, only) {
+  const names = stale(webDir, root, only);
   if (!names.length) return names;
   // a sidecar of the old bytes would be served in place of the new file; eden2-stage writes fresh ones when it compresses
   for (const r of names) for (const s of SIDECARS) { const f = join(root, 'legacy', 'mars-assets', r + s); if (existsSync(f)) unlinkSync(f); }
@@ -49,8 +52,10 @@ export function follow(webDir, root) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [webDir, ...rest] = process.argv.slice(2);
-  if (!webDir) { console.error('usage: blobs-follow.mjs <release mars-web dir> [--root <blobs root>]'); process.exit(2); }
-  const i = rest.indexOf('--root');
-  const root = i >= 0 ? rest[i + 1] : process.env.BLOBS_ROOT || '/srv/sim-blobs';
-  console.log(`blobs-follow: ${JSON.stringify({ restaged: follow(webDir, root) })}`);
+  if (!webDir || !existsSync(webDir)) { console.error('usage: blobs-follow.mjs <release mars-web dir> [--root <blobs root>] [--only <name,name>] [--dry-run]'); process.exit(2); }
+  const opt = (n) => { const i = rest.indexOf(n); return i >= 0 ? rest[i + 1] : undefined; };
+  const root = opt('--root') || process.env.BLOBS_ROOT || '/srv/sim-blobs';
+  const only = opt('--only')?.split(',').filter(Boolean);
+  const out = rest.includes('--dry-run') ? { dryRun: true, stale: stale(webDir, root, only) } : { restaged: follow(webDir, root, only) };
+  console.log(`blobs-follow: ${JSON.stringify(out)}`);
 }
