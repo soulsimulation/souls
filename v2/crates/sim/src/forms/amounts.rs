@@ -23,8 +23,8 @@
 //!   thing lasts: that is its kind's data (F10). The fields its `create` sets (#4104) are read against the made kind's
 //!   own, by name: a field it lacks is `field-unknown`, a number outside its bounds `out-of-range`, a name its enum
 //!   does not list `not-allowed`, a value of another type `value-type`; refused, nothing is made.
-//! - **Remove** takes only a thing the node contains or the body holds (`not-held` otherwise), written by its own
-//!   entry; its subtree goes with it (T2).
+//! - **Remove** takes only the node itself, a thing it contains or one the body holds (`not-held` otherwise), written
+//!   by its own entry; its subtree goes with it (T2).
 //!
 //! - **Timers, timed values, a body staying, and what a body uses** (C24, #3495). A timer is the node's timer record,
 //!   clearing that form's timer pending there; a kept timer (#6372) leaves a pending one as it is, its entry carrying
@@ -723,15 +723,18 @@ impl Cx<'_> {
                         format!("{} is held by another run", show(*t)),
                     );
                 }
+                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies).
                 match self.view.at(thing) {
-                    Some(f) if f.node == self.node || f.node == self.body => Ok(vec![(
-                        thing,
-                        self.view.audience(thing),
-                        Body::Changes(vec![ChangeRec {
-                            change: Change::Remove { node: thing },
-                            rest: Rest::new(),
-                        }]),
-                    )]),
+                    Some(f) if thing == self.node || f.node == self.node || f.node == self.body => {
+                        Ok(vec![(
+                            thing,
+                            self.view.audience(thing),
+                            Body::Changes(vec![ChangeRec {
+                                change: Change::Remove { node: thing },
+                                rest: Rest::new(),
+                            }]),
+                        )])
+                    }
                     _ => refuse(
                         "not-held",
                         format!(

@@ -501,10 +501,11 @@ fn world_with(rules: &TreeRules) -> Replica {
     r
 }
 
-/// The bodies of the world `built` builds: none; one seat, its stand point at the first birth's spot.
-fn bodies_on(built: fn() -> Replica) -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = world_town_on(built);
-    let mut b = Bodies::new(town, 50_000)?;
+/// The bodies of a world on its `town` and the planner's copy of it: none; one seat, its stand point at the first birth's spot.
+fn bodies_on(
+    (town, planner, ground): (Town, Town, Id),
+) -> Result<Bodies, replica::effects::Refusal> {
+    let mut b = Bodies::with_planner(town, planner, 50_000)?;
     let chair_def = decode(&fixture_bytes(CHAIR)?).unwrap();
     let s = first_spot();
     b.add_place(PlaceAt {
@@ -636,19 +637,42 @@ fn serve_on(
     store: Mem,
     text: Option<std::sync::Arc<sim::text::Store>>,
 ) -> (Run, Client, Client) {
-    serve_built(tag, store, text, world)
+    serve_built(tag, store, text, world, false)
 }
 
-/// [`serve_on`] on the world `built` builds.
+/// [`serve_on`] on the world `built` builds; with `medium`, Ada is born in a medium body (#6520).
 fn serve_built(
     tag: &str,
     store: Mem,
     text: Option<std::sync::Arc<sim::text::Store>>,
     built: fn() -> Replica,
+    medium: bool,
 ) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| bodies_on(built)));
+    // A medium body's ground is prepared here, before the clock starts: never a route search on its thread.
+    let (mut town, on) = world_town_on(built);
+    if medium {
+        town.prepare_classes([replica::kinds::sizes::Size::Medium])
+            .expect("a medium body's ground");
+    }
+    let planner = town.copy().expect("the planner's town");
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        bodies_on((town, planner, on))
+    }));
+    if medium {
+        let hash = "4444444444444444444444444444444444444444444444444444444444444444";
+        let catalogue = skills::wear::Catalogue::read(&format!(
+            r#"{{"format": "souls/bodies/1", "bodies": [
+              {{"preset": "broad-walker", "hash": "{hash}", "size": "medium", "height": 1800}}]}}"#
+        ))
+        .expect("a catalogue");
+        cfg.wear = Some(answers::Wearing {
+            catalogue,
+            born: BTreeMap::from([(ada(), skills::wear::hash_of(hash).expect("a hash"))]),
+            looks: BTreeMap::new(),
+        });
+    }
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
         entry: (ground(), entry()),
@@ -1635,7 +1659,13 @@ mod served_makes {
     /// replays to the same pieces after a restart.
     #[test]
     fn a1_a6_halve_makes_two_halves_by_the_body_kept_across_a_restart() {
-        let (run, mut a, _b) = serve_built("m6520-halve", Mem::with(Vec::new()), None, world_makes);
+        let (run, mut a, _b) = serve_built(
+            "m6520-halve",
+            Mem::with(Vec::new()),
+            None,
+            world_makes,
+            false,
+        );
         a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
         let body = run.body_of(ada()).expect("born");
         let halved = a.act("eden:halve", Some(loaf()), BTreeMap::new());
@@ -1667,8 +1697,13 @@ mod served_makes {
         let before = run.replay();
         let bytes = run.bytes();
         run.stop();
-        let (again, _a2, _b2) =
-            serve_built("m6520-halve-restart", Mem::with(bytes), None, world_makes);
+        let (again, _a2, _b2) = serve_built(
+            "m6520-halve-restart",
+            Mem::with(bytes),
+            None,
+            world_makes,
+            false,
+        );
         let after = again.replay();
         assert!(!there(&after, loaf()), "the loaf is still gone");
         for (h, _) in &halves {
@@ -1689,8 +1724,13 @@ mod served_makes {
     /// A2: a quartered loaf gives four pieces, no two overlapping.
     #[test]
     fn a2_quarter_makes_four_pieces_never_overlapping() {
-        let (run, mut a, _b) =
-            serve_built("m6520-quarter", Mem::with(Vec::new()), None, world_makes);
+        let (run, mut a, _b) = serve_built(
+            "m6520-quarter",
+            Mem::with(Vec::new()),
+            None,
+            world_makes,
+            false,
+        );
         a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
         let body = run.body_of(ada()).expect("born");
         let done = a.act("eden:quarter", Some(loaf()), BTreeMap::new());
@@ -1709,7 +1749,8 @@ mod served_makes {
     /// A3: the other family: a cut sheet makes its paper piece where the cutter stands, and the sheet is cut.
     #[test]
     fn a3_cut_half_makes_the_paper_piece() {
-        let (run, mut a, _b) = serve_built("m6520-cut", Mem::with(Vec::new()), None, world_makes);
+        let (run, mut a, _b) =
+            serve_built("m6520-cut", Mem::with(Vec::new()), None, world_makes, false);
         a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
         let body = run.body_of(ada()).expect("born");
         let cut = a.act("eden:cut_half", Some(sheet()), BTreeMap::new());
@@ -1728,7 +1769,13 @@ mod served_makes {
     /// `setdown.no-room`, and nothing changes: the loaf is still there and nothing is made.
     #[test]
     fn a4_no_clear_place_refuses_whole_and_the_loaf_remains() {
-        let (run, mut a, _b) = serve_built("m6520-boxed", Mem::with(Vec::new()), None, world_boxed);
+        let (run, mut a, _b) = serve_built(
+            "m6520-boxed",
+            Mem::with(Vec::new()),
+            None,
+            world_boxed,
+            false,
+        );
         a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
         let refused = a.act("eden:halve", Some(loaf()), BTreeMap::new());
         println!("#6520 A4 halve, boxed in: {refused:?}");
@@ -1736,6 +1783,45 @@ mod served_makes {
         let r = run.replay();
         assert!(there(&r, loaf()), "the loaf remains");
         assert!(made(&r, LOAF_HALF).is_empty(), "nothing is made");
+        run.stop();
+    }
+
+    /// A5: A1 with a medium body: the halves lie by it, each clear of the body by its own class's cut, not the
+    /// standard one.
+    #[test]
+    fn a5_a_medium_body_halves_a_loaf_and_the_halves_clear_its_class() {
+        let (run, mut a, _b) = serve_built(
+            "m6520-medium",
+            Mem::with(Vec::new()),
+            None,
+            world_makes,
+            true,
+        );
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let r = run.replay();
+        let n = r.tree().node(r.tree().handle(body).unwrap()).unwrap();
+        assert!(
+            n.fields().contains_key(&skills::wear::BODY),
+            "born in the medium body"
+        );
+        let halved = a.act("eden:halve", Some(loaf()), BTreeMap::new());
+        println!("#6520 A5 halve, medium: {halved:?}");
+        halved.expect("the halve lands");
+        let r = run.replay();
+        assert!(!there(&r, loaf()), "the loaf is gone");
+        let halves = made(&r, LOAF_HALF);
+        println!("#6520 A5 halves: {halves:?}");
+        assert_eq!(halves.len(), 2, "two halves");
+        let at = stands(&run, body);
+        apart(&halves, [85_000, 100_000], at);
+        // A medium body's radius, 390 mm: no half's outline comes within it of the body's middle.
+        for (_, h) in &halves {
+            let (dx, dz) = ((h.x - at.x).abs() - 85_000, (h.z - at.z).abs() - 100_000);
+            let gap = dx.max(dz);
+            println!("#6520 A5 a half's outline is {gap} um from the body's middle");
+            assert!(gap >= 390_000, "clear of the medium body: {gap} um");
+        }
         run.stop();
     }
 }

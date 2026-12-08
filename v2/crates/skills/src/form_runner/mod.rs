@@ -868,7 +868,7 @@ pub enum Effect {
         into: Place,
         set: Vec<(Name, Init)>,
     },
-    /// Thing `what` removed: one the node contains or the body holds (F4).
+    /// Thing `what` removed: the node itself, one it contains or one the body holds (F4).
     Remove { what: Of },
     /// A `take` step's transfer (B4's, at its contact): `what` into a free hand of the body.
     Take { what: Of },

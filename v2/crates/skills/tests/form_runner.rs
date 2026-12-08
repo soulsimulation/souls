@@ -966,6 +966,8 @@ mod places {
         runner.makes(vec![piece(), piece()]);
         assert!(matches!(runner.wake(&mut host, Woke::Start), Next::Sleep));
         let (pause, _, _) = host.fake.only();
+        // Fired: the world takes it off its list.
+        host.fake.timers.remove(&pause);
         assert!(matches!(
             runner.wake(&mut host, Woke::Timer(pause)),
             Next::Planning
