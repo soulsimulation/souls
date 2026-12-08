@@ -1,0 +1,1692 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot).",
+ "cases": [
+  {
+   "name": "a1_four_play_one_card_each_in_joining_order_and_the_turn_comes_back_to_the_first",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "ct1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b3"
+       },
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "north"
+      }
+     },
+     "receipt": "ct2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "north"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "west"
+      }
+     },
+     "receipt": "ct3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b4"
+       },
+       {
+        "change": "reparent",
+        "node": "b4",
+        "to": {
+         "node": "t1",
+         "slot": "west"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "east"
+      }
+     },
+     "receipt": "ct4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "east"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "ct5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "ct6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 51
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "ct7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 50
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b4"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "ct8",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 49
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b4"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "ct9",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 48
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "fields": {
+      "cards": 48
+     },
+     "links": {
+      "player": [
+       "b3",
+       "b1",
+       "b4",
+       "b2"
+      ],
+      "turn": [
+       "b3"
+      ]
+     },
+     "slots": {
+      "south": [
+       "b3"
+      ],
+      "north": [
+       "b1"
+      ],
+      "west": [
+       "b4"
+      ],
+      "east": [
+       "b2"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a2_one_leaves_off_its_turn_and_is_skipped_one_leaves_on_its_turn_and_the_turn_passes_on",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "cl1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b3"
+       },
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "north"
+      }
+     },
+     "receipt": "cl2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "north"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "west"
+      }
+     },
+     "receipt": "cl3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b4"
+       },
+       {
+        "change": "reparent",
+        "node": "b4",
+        "to": {
+         "node": "t1",
+         "slot": "west"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "east"
+      }
+     },
+     "receipt": "cl4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "east"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "cl5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "cl6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b4"
+       },
+       {
+        "change": "reparent",
+        "node": "b4",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "cl7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 51
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "cl8",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 50
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "ct-a2-9",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "ct-a2-10",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 49
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "ct-a2-11",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 48
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "ct-a2-12",
+     "expect": {
+      "verdict": "no",
+      "reason": "already_linked"
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "links": {
+      "player": [
+       "b3",
+       "b1"
+      ],
+      "turn": [
+       "b3"
+      ]
+     },
+     "slots": {
+      "south": [
+       "b3"
+      ],
+      "north": [
+       "b1"
+      ],
+      "west": [],
+      "east": []
+     },
+     "fields": {
+      "cards": 48
+     }
+    }
+   }
+  },
+  {
+   "name": "a3_the_last_player_leaves_holding_the_turn_and_the_round_ends",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "ct-a3-1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b3"
+       },
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "north"
+      }
+     },
+     "receipt": "ct-a3-2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "north"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "ct-a3-3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "ct-a3-4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b3"
+       },
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "ct-a3-5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "east"
+      }
+     },
+     "receipt": "ct-a3-6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "east"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "ct-a3-7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "links": {
+      "player": [
+       "b2"
+      ],
+      "turn": [
+       "b2"
+      ]
+     },
+     "slots": {
+      "south": [],
+      "north": [],
+      "east": [
+       "b2"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a_round_of_one_gives_the_turn_back_to_the_actor",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "west"
+      }
+     },
+     "receipt": "co1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "west"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "co2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "co3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 51
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "co4",
+     "expect": {
+      "verdict": "no",
+      "reason": "already_linked"
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "fields": {
+      "cards": 51
+     },
+     "links": {
+      "player": [
+       "b2"
+      ],
+      "turn": [
+       "b2"
+      ]
+     },
+     "slots": {
+      "west": [
+       "b2"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

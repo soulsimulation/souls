@@ -21,8 +21,10 @@ const DANCE_FLOOR: &str = "eden:dance_floor";
 const PIANO: &str = "eden:piano";
 const AUDIENCE: &str = "eden:hall_audience_floor";
 const QUEUE: &str = "test:queue";
+/// #6485: the form-rules cases' story circle, a turn passed round its members (no seats, no steps).
+const CIRCLE_OF_TURNS: &str = "test:story_circle";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -34,6 +36,7 @@ const KINDS: [&str; 11] = [
     PIANO,
     AUDIENCE,
     QUEUE,
+    CIRCLE_OF_TURNS,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -103,6 +106,14 @@ fn piano_at() -> Vec3 {
 }
 /// The piano's `music` field (its entry's state).
 const MUSIC: u64 = 28;
+
+/// #6485: a story circle 4 m north of the first walker, away from the rest: its members take turns telling.
+fn circle_of_turns() -> Id {
+    id(56)
+}
+fn circle_of_turns_at() -> Vec3 {
+    Vec3::new(at1().x, 0, at1().z + 4_000_000)
+}
 
 /// #5774 review: a pool table 4 m south of the second walker, its `side` nearest it, and a pétanque piste whose
 /// circle (one slot of six places) is 4.5 m north-west of the first walker.
@@ -204,12 +215,20 @@ fn pinned(kind: &str) -> String {
         PIANO => 0x48,
         AUDIENCE => 0x49,
         QUEUE => 0x4a,
+        CIRCLE_OF_TURNS => 0x4b,
         _ => 0x42,
     };
     full(kind, n)
 }
 
 fn entry(kind: &str) -> Json {
+    if kind == CIRCLE_OF_TURNS {
+        // The form-rules cases' story circle, read as data from this checkout (as the who-may tests read the cases).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json");
+        return parse(&std::fs::read_to_string(&path).expect("the cases' story circle")).unwrap();
+    }
     parse(match kind {
         HALL_LECTURE => include_str!("../../../../../content/kinds/hall/lecture.json"),
         LECTURE => include_str!("../../../../../content/kinds/gathering/lecture.json"),
@@ -311,6 +330,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             BTreeMap::new(),
         ),
         (queue(), QUEUE, queue_at(), BTreeMap::new()),
+        (
+            circle_of_turns(),
+            CIRCLE_OF_TURNS,
+            circle_of_turns_at(),
+            BTreeMap::new(),
+        ),
     ]
 }
 
@@ -2422,4 +2447,110 @@ fn arranged_bodies_take_their_places_in_order_turned_their_way() {
     let first = arranged_places("arranged-1");
     let second = arranged_places("arranged-2");
     assert_eq!(first, second, "the same steps, the same world");
+}
+
+/// The `souls:member-gone` events in the log at `thing`, each with its changes' count and field 5 (the round over).
+fn members_gone(store: &Mem, thing: Id) -> Vec<(usize, Option<Value>)> {
+    let mut out = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:member-gone"
+                    && ev.fields.get(&1) == Some(&thing.to_value())
+                {
+                    out.push((ev.changes.len(), ev.fields.get(&5).cloned()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #6485: a member whose agent goes away while it holds the turn holds up no round. Two Souls join a story circle and
+/// the first begins; its client goes away (#5378's away rule, here 1 s) and the world takes it out as the circle's own
+/// `leave` would: the turn passes to the other member, told `souls:member-gone` (the turn moved, the round goes on),
+/// and the round goes on with the one left. Then the last member goes away holding the turn: the turn is taken down
+/// and `souls:member-gone` says the round is over. Its body is never moved. Read again from its log, the world is the
+/// same.
+#[test]
+fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_gone("turns", true, Mem::default(), GONE, None);
+    let tell = |rows: Vec<(Id, bool)>, whole: bool| {
+        world
+            .events
+            .send(answers::Event::Presence(1, rows, whole))
+            .unwrap();
+    };
+    tell(vec![(w1(), true), (w2(), true)], true);
+    let circle = circle_of_turns();
+    let act = |soul: Id, seq: u64, form: &str, t: i64| {
+        let bytes = intent_bytes(soul, seq, form, Some(circle), BTreeMap::new());
+        let (done, t, _) = run_to(&world, t + 40, Some((t + 1, bytes)));
+        assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
+        t
+    };
+    let t = act(w1(), 1, "test:join", 0);
+    let t = act(w2(), 1, "test:join", t);
+    let t = act(w1(), 2, "test:begin", t);
+    let holder = |r: &Replica| -> Vec<Id> {
+        r.tree()
+            .links_at(circle)
+            .iter()
+            .filter(|e| r.tree().ty(e).as_str().ends_with(":teller"))
+            .map(|e| e.other)
+            .collect()
+    };
+    let r = replay(&initial, &store);
+    assert_eq!(holder(&r), vec![w1()], "the first tells");
+    assert_eq!(linked(&r, circle, ":member"), 2);
+    let w1_at = at(&r, w1());
+
+    // The holder's agent goes away mid-turn: after the time, the turn is the other member's.
+    tell(vec![(w1(), false)], false);
+    let (_, t, _) = run_to(&world, t + TICKS - 2, None);
+    assert_eq!(
+        holder(&replay(&initial, &store)),
+        vec![w1()],
+        "held within the time"
+    );
+    let (_, t, _) = run_to(&world, t + TICKS + 20, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#6485 away holder: tick {t}, teller {:?}, members {}",
+        holder(&r),
+        linked(&r, circle, ":member")
+    );
+    assert_eq!(holder(&r), vec![w2()], "the turn passed on");
+    assert_eq!(linked(&r, circle, ":member"), 1, "the away member is out");
+    assert_eq!(at(&r, w1()), w1_at, "its body is not moved");
+    assert_eq!(
+        members_gone(&store, circle),
+        vec![(2, Some(Value::Uint(0)))],
+        "told once, on the pass: its turn taken down and the next linked; the round goes on"
+    );
+
+    // The round goes on with the one left: its pass gives the turn back to itself.
+    let t = act(w2(), 2, "test:pass", t);
+    assert_eq!(holder(&replay(&initial, &store)), vec![w2()]);
+
+    // The last member goes away holding the turn: taken down, and the round is over.
+    tell(vec![(w2(), false)], false);
+    let (_, t, _) = run_to(&world, t + 2 * TICKS + 20, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#6485 last away: tick {t}, teller {:?}, members {}",
+        holder(&r),
+        linked(&r, circle, ":member")
+    );
+    assert_eq!(holder(&r), Vec::<Id>::new(), "nobody holds the turn");
+    assert_eq!(linked(&r, circle, ":member"), 0);
+    let gone = members_gone(&store, circle);
+    assert_eq!(gone.len(), 2, "told once more: {gone:?}");
+    assert_eq!(gone[1], (1, Some(Value::Uint(1))), "the round is over");
+    world.stop();
 }

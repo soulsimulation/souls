@@ -164,18 +164,37 @@ struct Bench {
 
 impl Bench {
     fn new() -> Bench {
-        let kinds = parse_kinds(
-            "{1: \"f15:ground\", 2: \"place\", 11: [\"body\", \"thing\"]}\n\
-             {1: \"f15:walker\", 2: \"family\", 6: {1: [\"thing\"], 2: [\"thing\"]}}\n\
-             {1: \"f15:rack\", 2: \"thing\"}\n\
-             {1: \"f15:pebble\", 2: \"thing\"}",
-        )
+        Bench::with(ENTRY, 2)
+    }
+
+    /// The bench with entry `entry` (its kind the things 100 and 101 are of) and `bodies` bodies, 2 on (Souls 51 on).
+    fn with(entry: &str, bodies: u64) -> Bench {
+        let parsed = parse(entry).expect("JSON");
+        let kind = parsed
+            .get("kind")
+            .and_then(json::Value::str)
+            .expect("a kind")
+            .to_owned();
+        let kinds = parse_kinds(&format!(
+            "{{1: \"f15:ground\", 2: \"place\", 11: [\"body\", \"thing\"]}}\n\
+             {{1: \"f15:walker\", 2: \"family\", 6: {{1: [\"thing\"], 2: [\"thing\"]}}}}\n\
+             {{1: \"{kind}\", 2: \"thing\"}}\n\
+             {{1: \"f15:pebble\", 2: \"thing\"}}"
+        ))
         .expect("kinds");
-        let world = "{1: [51, 52], 2: {}, 3: [{1: 1, 2: \"f15:ground\"}, {1: 2, 2: \"f15:walker\", 3: 1}, \
-                     {1: 3, 2: \"f15:walker\", 3: 1}, {1: 100, 2: \"f15:rack\", 3: 1}, \
-                     {1: 101, 2: \"f15:rack\", 3: 1}, {1: 200, 2: \"f15:pebble\", 3: 1}], 4: []}";
+        let ids: Vec<u64> = (2..2 + bodies).collect();
+        let souls: Vec<String> = ids.iter().map(|b| (b + 49).to_string()).collect();
+        let walkers: String = ids
+            .iter()
+            .map(|b| format!("{{1: {b}, 2: \"f15:walker\", 3: 1}}, "))
+            .collect();
+        let world = format!(
+            "{{1: [{}], 2: {{}}, 3: [{{1: 1, 2: \"f15:ground\"}}, {walkers}{{1: 100, 2: \"{kind}\", 3: 1}}, \
+             {{1: 101, 2: \"{kind}\", 3: 1}}, {{1: 200, 2: \"f15:pebble\", 3: 1}}], 4: []}}",
+            souls.join(", ")
+        );
         let (tree, rules) =
-            Tree::load(&parse_world(&kinds, world).expect("a world")).expect("loads");
+            Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
         let pinned: Vec<&str> = rules.kinds.keys().map(String::as_str).collect();
         let header = header(id(1), &pinned);
         let next = tree.to_state().next;
@@ -199,7 +218,7 @@ impl Bench {
             slot: None,
         };
         let mut c = Controller::new();
-        for (i, b) in [id(2), id(3)].into_iter().enumerate() {
+        for (i, b) in ids.iter().map(|&b| id(b)).enumerate() {
             let x = i64::try_from(i).expect("few") * 500_000;
             let placed = surface
                 .place(b, frame, Vec3::new(x, 0, 0), Quat::IDENTITY)
@@ -213,7 +232,7 @@ impl Bench {
             header,
             next,
             log: Vec::new(),
-            entry: parse(ENTRY).expect("JSON"),
+            entry: parsed,
             library: load(&dir).expect("the fixture moves"),
             mint: Minter::new(Scope([0xf1; 16])),
             c,
@@ -360,6 +379,19 @@ impl Bench {
             .collect();
         out.sort();
         out
+    }
+
+    /// The other ends of the links of type `ty` at `node` on the tree, in joining order (their link ids rising).
+    fn joined(&self, node: Id, ty: &str) -> Vec<Id> {
+        let mut out: Vec<(Id, Id)> = self
+            .tree
+            .links_at(node)
+            .iter()
+            .filter(|e| self.tree.ty(e).as_str() == ty)
+            .map(|e| (e.link, e.other))
+            .collect();
+        out.sort();
+        out.into_iter().map(|(_, other)| other).collect()
     }
 
     /// Whether the log from entry `from` on writes a link or an unlink other than the forms' reservations.
@@ -625,4 +657,248 @@ fn e7_a_swing_links_its_swinger_at_the_seat_so_get_off_works_mid_swing_or_after_
         assert_eq!(b.run(), "done", "{leave}: got off");
         assert_eq!(b.links(id(100), USER), vec![], "{leave}: unlinked");
     }
+}
+
+/// #6485's shared cases: the reference rules' turn cases (form-rules `cases/effects/turns.json`, a story circle whose
+/// `pass` links the next member's turn), read from the live cases and done here, step by step, by the
+/// world. After every step each of the circle's link types has the ends the reference's changes leave, in joining
+/// order: so both readers give the same changes. The kind is data from the cases; no engine code names it.
+#[test]
+fn i6485_the_turn_passes_to_the_next_member_as_the_reference_cases_say() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join("packages/form-rules/cases");
+    let read =
+        |p: &Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let entry = read(&root.join("kinds/test/story_circle.json"));
+    let doc = parse(&read(&root.join("effects/turns.json"))).expect("JSON");
+    let kind = parse(&entry)
+        .expect("JSON")
+        .get("kind")
+        .and_then(json::Value::str)
+        .expect("a kind")
+        .to_owned();
+    let ns = &kind[..=kind.find(':').expect("a namespace")];
+    let parsed = parse(&entry).expect("JSON");
+    // A link's end is the body's Soul when the kind's link is from the Soul, else the body.
+    let end_of = |link: &str, k: u64| {
+        let from = parsed
+            .get("links")
+            .and_then(|l| l.get(link))
+            .and_then(|l| l.get("from"))
+            .and_then(json::Value::str);
+        match from == Some("soul") {
+            true => soul(k + 50),
+            false => id(k + 1),
+        }
+    };
+    let cases = doc.get("cases").and_then(json::Value::arr).expect("cases");
+    assert!(cases.len() >= 3);
+    let mut steps = 0;
+    for c in cases {
+        let name = c.get("name").and_then(json::Value::str).expect("a name");
+        let nodes = c
+            .get("state")
+            .and_then(|s| s.get("nodes"))
+            .and_then(json::Value::obj)
+            .expect("nodes");
+        // Each body of the case, `b<k>`, is the bench's body k + 1 (its Soul k + 50); the circle is thing 100.
+        let bodies = nodes
+            .iter()
+            .filter(|(_, n)| n.get("hands").is_some())
+            .count() as u64;
+        let mut b = Bench::with(&entry, bodies);
+        let body = |s: &str| -> u64 {
+            s.strip_prefix('b')
+                .and_then(|k| k.parse().ok())
+                .expect("a body b<k>")
+        };
+        let circle = id(100);
+        // The ends of each link type the reference's changes leave, in joining order.
+        let mut want: BTreeMap<String, Vec<Id>> = BTreeMap::new();
+        for (k, step) in c
+            .get("do")
+            .and_then(json::Value::arr)
+            .expect("steps")
+            .iter()
+            .enumerate()
+        {
+            let actor = body(
+                step.get("actor")
+                    .and_then(json::Value::str)
+                    .expect("an actor"),
+            );
+            let form = step
+                .get("act")
+                .and_then(|a| a.get("form"))
+                .and_then(json::Value::str)
+                .expect("a form");
+            let expect = step.get("expect").expect("an expectation");
+            // A refusal is the world's too, with the reference's reason, and changes nothing.
+            let ended = match expect.get("verdict").and_then(json::Value::str) {
+                Some("yes") => "done",
+                _ => expect
+                    .get("reason")
+                    .and_then(json::Value::str)
+                    .expect("a refusal's reason"),
+            };
+            assert_eq!(
+                b.act(soul(actor + 50), id(actor + 1), circle, form),
+                ended,
+                "{name} step {k}: {form}"
+            );
+            for ch in expect
+                .get("changes")
+                .and_then(json::Value::arr)
+                .unwrap_or(&[])
+            {
+                let plain = ch
+                    .get("link")
+                    .and_then(json::Value::str)
+                    .expect("a link change");
+                let link = format!("{ns}{plain}");
+                let end = end_of(
+                    plain,
+                    body(ch.get("end").and_then(json::Value::str).expect("an end")),
+                );
+                let ends = want.entry(link).or_default();
+                match ch.get("change").and_then(json::Value::str) {
+                    Some("link") => ends.push(end),
+                    Some("unlink") => ends.retain(|e| *e != end),
+                    other => panic!("{name} step {k}: a {other:?} change"),
+                }
+            }
+            for (ty, ends) in &want {
+                assert_eq!(
+                    &b.joined(circle, ty),
+                    ends,
+                    "{name} step {k} ({form}): {ty}"
+                );
+            }
+            steps += 1;
+        }
+    }
+    assert!(steps >= 30, "{steps} steps");
+}
+
+#[test]
+fn i6485_a_next_link_binds_from_a_role_of_the_same_end_and_has_no_next_for_a_non_member() {
+    let entry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json"),
+    )
+    .expect("the cases' story circle");
+    let bound =
+        |text: &str| bind_effects_with(&parse(text).expect("JSON"), "pass", &BTreeMap::new());
+    let ok = bound(&entry).expect("binds");
+    assert!(
+        matches!(&ok[1], skills::form_runner::Effect::Link { next: Some(r), .. } if r.as_str().ends_with(":member"))
+    );
+    let unknown = entry.replace(r#"{"next": "member"}"#, r#"{"next": "nobody"}"#);
+    assert_eq!(bound(&unknown).expect_err("refused").name, "link-unknown");
+    let other_end = entry.replace(
+        r#""member": {"n": 1, "from": "soul""#,
+        r#""member": {"n": 1, "from": "body""#,
+    );
+    assert_ne!(other_end, entry);
+    assert_eq!(
+        bound(&other_end).expect_err("refused").name,
+        "effect-malformed"
+    );
+    let unlink_next = entry.replace(
+        r#"{"change": "unlink", "link": "teller", "from": "actor", "event": "finished_a_story"}"#,
+        r#"{"change": "unlink", "link": "teller", "from": {"next": "member"}, "event": "finished_a_story"}"#,
+    );
+    assert_ne!(unlink_next, entry);
+    assert_eq!(
+        bound(&unlink_next).expect_err("refused").name,
+        "effect-malformed"
+    );
+    // In the world: a teller who is not a member has no next, and the pass is refused with its unlink.
+    let mut b = Bench::with(&entry, 2);
+    let circle = id(100);
+    assert_eq!(b.act(soul(51), id(2), circle, "join"), "done");
+    assert_eq!(b.act(soul(51), id(2), circle, "begin"), "done");
+    assert_eq!(b.act(soul(51), id(2), circle, "leave"), "done");
+    assert_eq!(b.joined(circle, "test:teller"), vec![]);
+    assert_eq!(b.act(soul(52), id(3), circle, "join"), "done");
+    assert_eq!(b.act(soul(52), id(3), circle, "begin"), "done");
+    assert_eq!(b.act(soul(51), id(2), circle, "pass"), "not_linked");
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(52)]);
+}
+
+/// #6485: a member whose agent goes away while it holds the turn holds up no round. The world takes it out as the
+/// circle's own `leave` takes a member out ([`super::leave_links`], what `worldd`'s away rule writes): the turn goes to
+/// the next member in joining order, the member link ends, and nothing else is written for it. The last one away
+/// holding the turn only takes it down, and says so: the round is over. A member away off its turn is skipped.
+#[test]
+fn i6485_an_away_member_holding_the_turn_passes_it_on_and_the_last_ends_the_round() {
+    let entry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json"),
+    )
+    .expect("the cases' story circle");
+    let leave = bind_effects_with(&parse(&entry).expect("JSON"), "leave", &BTreeMap::new())
+        .expect("the leave binds");
+    let mut b = Bench::with(&entry, 4);
+    let circle = id(100);
+    for k in [3, 1, 4, 2] {
+        assert_eq!(b.act(soul(50 + k), id(1 + k), circle, "join"), "done");
+    }
+    assert_eq!(b.act(soul(51), id(2), circle, "begin"), "done");
+    let away = |b: &mut Bench, k: u64| -> bool {
+        let mut m = Minter::new(Scope([0xa5; 16]));
+        let (entries, ended) = super::leave_links(
+            &b.tree,
+            circle,
+            soul(50 + k),
+            id(1 + k),
+            &leave,
+            &mut m,
+            b.now,
+        )
+        .expect("an away member is always taken out");
+        for (node, audience, body) in entries {
+            b.forms.out.push(Effect {
+                envelope: replica::effects::Envelope {
+                    sequence: 0,
+                    at: b.now,
+                    cause: replica::effects::Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node,
+                },
+                body,
+                events: None,
+                rest: replica::effects::Rest::new(),
+            });
+        }
+        b.flush();
+        ended
+    };
+    // The holder (joined second) goes away: the turn goes to the one who joined after it.
+    assert!(!away(&mut b, 1));
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(54)]);
+    assert_eq!(
+        b.joined(circle, "test:member"),
+        vec![soul(53), soul(54), soul(52)]
+    );
+    // One away off its turn is only taken out; the turn stays where it is.
+    assert!(!away(&mut b, 3));
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(54)]);
+    // The holder away again: the turn passes on, and the round goes on with the one left.
+    assert!(!away(&mut b, 4));
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(52)]);
+    assert_eq!(b.act(soul(52), id(3), circle, "pass"), "done");
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(52)]);
+    // The last one away holding the turn: taken down, nobody to take it, the round over.
+    assert!(away(&mut b, 2));
+    assert_eq!(b.joined(circle, "test:teller"), vec![]);
+    assert_eq!(b.joined(circle, "test:member"), vec![]);
+    // A newcomer starts a new round.
+    assert_eq!(b.act(soul(53), id(4), circle, "join"), "done");
+    assert_eq!(b.act(soul(53), id(4), circle, "begin"), "done");
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(53)]);
 }
