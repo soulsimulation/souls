@@ -1,11 +1,14 @@
 // The new-engine playtest world and seats (0.135 P1): the parts that need no running world. The world itself is run by
 // smoke.mjs (`node tools/playtest/arena/new-engine/smoke.mjs`).
 import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { addresses, runArgs, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
-import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate } from './old-page.mjs';
+import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate, pinnedClient } from './old-page.mjs';
+import { answer } from '../../../../v2/client/served/serve.mjs';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -184,4 +187,31 @@ test("#6652: the local create stack makes worlds for its one world's creator, an
     assert.deepEqual(await create('other'), [403, 'not-the-creator']);
     assert.deepEqual(await create('newcomer'), [503, 'world-starting'], 'the maker is answered as the directory\'s create is');
   } finally { made.close(); }
+});
+
+test('#6932: the old page serves its agents the pinned release, so <world>/soul.mjs is the pin\'s client, never a build of the carried tree', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'souls-6932-')), sha = (b) => createHash('sha256').update(b).digest('hex');
+  try {
+    // a release file as soul's release workflow packs one, and the pin naming it by hash and length
+    const set = join(dir, 'set'), version = '9.8.7', client = Buffer.from(`#!/usr/bin/env node\nconst VERSION = "${version}";\n`);
+    mkdirSync(set);
+    writeFileSync(join(set, 'eden.mjs'), client); writeFileSync(join(set, 'soul.mjs'), client); writeFileSync(join(set, 'creator.md'), '# Start\n');
+    const files = ['eden.mjs', 'soul.mjs', 'creator.md'].map((name) => { const b = readFileSync(join(set, name)); return { name, version, bytes: b.length, sha256: sha(b) }; });
+    writeFileSync(join(set, 'soul-client.json'), JSON.stringify({ contract: 'souls-v2/1', version, bytes: client.length, sha256: sha(client), minVersion: '0.0.0', files }));
+    const tar = join(dir, `soul-client-${version}.tar`);
+    assert.equal(spawnSync('tar', ['-cf', tar, '-C', set, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }).status, 0);
+    const b = readFileSync(tar), pin = { version, sha256: sha(b), bytes: b.length, kit: { version: '2.1', protocol: 2 }, minVersion: '9.8.0', supported: [] };
+    const out = join(dir, 'client');
+    await pinnedClient(out, { pin, from: tar, cache: join(dir, 'cache'), protocol: 2 });
+    assert.equal(sha(answer(out, '/w/eden/soul.mjs').body), sha(client), 'soul.mjs is the pinned release\'s client');
+    assert.equal(answer(out, '/w/eden/creator.md').body.toString(), '# Start\n');
+    assert.equal(JSON.parse(readFileSync(join(out, 'release.json'), 'utf8')).sha256, pin.sha256, 'the served set names the pin');
+    assert.equal(JSON.parse(answer(out, '/w/eden/v1/config').body).soulClient.version, version);
+    // a file that is not the pin's is refused, and nothing is served from it
+    await assert.rejects(pinnedClient(join(dir, 'other'), { pin: { ...pin, sha256: '0'.repeat(64) }, from: tar, cache: join(dir, 'cache-2'), protocol: 2 }), { code: 'pin.hash-mismatch' });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  // both of old-page's paths (the old page's world and --create's) serve that set; neither builds this tree's client
+  const src = readFileSync(new URL('./old-page.mjs', import.meta.url), 'utf8');
+  assert.equal(src.match(/await pinnedClient\(client\b/g)?.length, 2);
+  assert.doesNotMatch(src, /served\/build\.mjs/);
 });
