@@ -660,7 +660,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                     Some(Arrange {
                         shape,
                         apart: mm(p.get("apart_mm")),
-                        row: None,
+                        row: mm(p.get("row_mm")),
                         facing,
                     })
                 }

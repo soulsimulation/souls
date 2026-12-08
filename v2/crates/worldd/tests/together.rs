@@ -188,7 +188,7 @@ fn ring() -> ActivityKind {
 }
 
 /// #6491: content's partner dance (`together/partner_dance.json`) as `serve::activity_kinds` reads it: a lead and up
-/// to eleven others standing in pairs 0.8 m apart, facing their partners, each holding its partner's hand on the beat.
+/// to eleven others standing in pairs 0.8 m apart, facing partners 0.6 m away, each holding its partner's hand on the beat.
 fn pairs() -> ActivityKind {
     let mut k = others(ActivityKind {
         most: 12,
@@ -199,7 +199,7 @@ fn pairs() -> ActivityKind {
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Pairs,
         apart: Some(800_000),
-        row: None,
+        row: Some(600_000),
         facing: replica::arrange::Facing::Partner,
     });
     k
@@ -3025,7 +3025,7 @@ fn i6481_a_ring_forms_from_members_clustered_where_they_accepted() {
 }
 
 /// #6491 A1 and A2 on a served world: Soul 1 offers the partner dance to Souls 2, 3 and 4, who accept. They stand as
-/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.8 m apart facing each other, and on one beat each holds
+/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.6 m apart facing each other, and on one beat each holds
 /// its partner's hand (its held move aimed at its partner). Soul 4 leaves: Soul 3's hand is let go at once, Souls 1
 /// and 2 hold on, and Soul 3 stays a member where it stands. Soul 4 walks off and joins again: it walks to the free
 /// place facing Soul 3 and the two hold hands.
@@ -3044,7 +3044,7 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
         let d = apart(pa, pb);
         let (oa, ob) = (off(qa, pa, pb), off(qb, pb, pa));
         println!("i6491: Souls {a} and {b} {d} µm apart, off each other by {oa:.1} and {ob:.1} degrees");
-        assert!((d - 800_000).abs() <= 100_000, "Souls {a} and {b}: {d} µm apart");
+        assert!((d - 600_000).abs() <= 100_000, "Souls {a} and {b}: {d} µm apart");
         assert!(oa <= 10.0 && ob <= 10.0, "Souls {a} and {b} face each other: {oa:.1}, {ob:.1}");
     };
     facing(&run, 1, 2);
