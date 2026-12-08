@@ -189,9 +189,29 @@ pub fn place(a: &Arrange, k: u64, most: u64, space: Space) -> Option<(Vec3, i64)
 /// place is always the slot's point (offset 0), as a seat's place 0 is; none when it does not fit (but for a grid's,
 /// which is today's). A ring's `most` places all stand round the slot's point, `most` its count.
 pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
+    places_sized(a, most, space, &[])
+}
+
+/// The least distance two places of bodies of `sizes` keep, µm: the room the widest two keep ([`Size::room_mm`]), a
+/// standard pair's when fewer than two are given, and never less.
+fn widest(sizes: &[Size]) -> i64 {
+    let mut by: Vec<Size> = sizes.to_vec();
+    by.sort_by_key(|s| std::cmp::Reverse(s.radius_mm()));
+    let standard = Size::Standard.room_mm(Size::Standard);
+    match by[..] {
+        [a, b, ..] => a.room_mm(b).max(standard) * 1000,
+        _ => standard * 1000,
+    }
+}
+
+/// [`places`] for bodies of `sizes`, in fill order (#7081; none given: standard bodies). Rows, a line, pairs and a grid
+/// are spaced by the widest two bodies' room, at least; a ring gives each two neighbours their own room
+/// ([`ring_sized`]).
+fn places_sized(a: &Arrange, most: u64, space: Space, sizes: &[Size]) -> Vec<(Vec3, i64)> {
     let r = Size::Standard.radius_mm() * 1000;
-    let pitch = a.apart.map_or(2 * r, |p| p.max(2 * r));
-    let row = a.row.map_or(pitch, |p| p.max(2 * r));
+    let wide = widest(sizes);
+    let pitch = a.apart.map_or(wide, |p| p.max(wide));
+    let row = a.row.map_or(pitch, |p| p.max(wide));
     let take = usize::try_from(most).unwrap_or(usize::MAX);
     let [w, d] = space.size;
     let at = space.at;
@@ -236,16 +256,20 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
             .take(take)
             .map(|o| (o, false))
             .collect(),
-        Shape::Ring => ring(pitch, most.min(OPEN_MOST), r)
-            .into_iter()
-            .filter_map(|(ahead, turn)| {
-                let o = Quat::from_yaw_mdeg((lay + turn).rem_euclid(TURN))
-                    .ok()?
-                    .rotate(Vec3::new(0, 0, ahead))
-                    .ok()?;
-                fits(o).then_some((o, false))
-            })
-            .collect(),
+        Shape::Ring => ring_sized(
+            a.apart.map_or(2 * r, |p| p.max(2 * r)),
+            most.min(OPEN_MOST),
+            sizes,
+        )
+        .into_iter()
+        .filter_map(|(ahead, turn)| {
+            let o = Quat::from_yaw_mdeg((lay + turn).rem_euclid(TURN))
+                .ok()?
+                .rotate(Vec3::new(0, 0, ahead))
+                .ok()?;
+            fits(o).then_some((o, false))
+        })
+        .collect(),
         Shape::Pairs => {
             let both = |u: i64| {
                 let (a, b) = (turned(u, 0)?, turned(u, -row)?);
@@ -304,12 +328,81 @@ fn ring(pitch: i64, n: u64, r: i64) -> Vec<(i64, i64)> {
     (0..n).map(|k| (radius, k * step)).collect()
 }
 
+/// A ring of `n` places for bodies of `sizes`, in the ring's order (#7081): [`ring`]'s when they are all of one size
+/// (none given: standard), `pitch` or their room apart, whichever is more. Otherwise each two neighbours are given
+/// `pitch` or their own room ([`Size::room_mm`]), whichever is more, as their share of the turn, and the radius is
+/// grown a hundredth at a time from those shares' sum over 2π (at least a ring's least) until every two members (of up
+/// to [`RING_PAIRS`]; of more, every two neighbours, as the ring is then nearly straight between them) stand their
+/// room apart.
+fn ring_sized(pitch: i64, n: u64, sizes: &[Size]) -> Vec<(i64, i64)> {
+    let count = usize::try_from(n).unwrap_or(usize::MAX);
+    let size = |k: usize| sizes.get(k).copied().unwrap_or(Size::Standard);
+    let room = |i: usize, j: usize| size(i).room_mm(size(j)) * 1000;
+    if count < 2 || (1..count).all(|k| size(k) == size(0)) {
+        let need = room(0, 0);
+        return ring(pitch.max(need), n, need / 2);
+    }
+    let gaps: Vec<i64> = (0..count)
+        .map(|k| pitch.max(room(k, (k + 1) % count)))
+        .collect();
+    let total: i128 = gaps.iter().map(|g| i128::from(*g)).sum();
+    let mut turns = Vec::with_capacity(count);
+    let mut so_far = 0i128;
+    for g in &gaps {
+        turns.push(i64::try_from(i128::from(TURN) * so_far / total).unwrap_or(0));
+        so_far += i128::from(*g);
+    }
+    let at = |radius: i64, k: usize| -> Option<Vec3> {
+        Quat::from_yaw_mdeg(turns[k].rem_euclid(TURN))
+            .ok()?
+            .rotate(Vec3::new(0, 0, radius))
+            .ok()
+    };
+    let clear = |radius: i64| -> bool {
+        let Some(pts) = (0..count)
+            .map(|k| at(radius, k))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return true;
+        };
+        let apart = |i: usize, j: usize| {
+            let (dx, dz) = (
+                i128::from(pts[i].x - pts[j].x),
+                i128::from(pts[i].z - pts[j].z),
+            );
+            (dx * dx + dz * dz).isqrt() >= i128::from(room(i, j))
+        };
+        if count <= RING_PAIRS {
+            (0..count).all(|i| (i + 1..count).all(|j| apart(i, j)))
+        } else {
+            (0..count).all(|i| apart(i, (i + 1) % count))
+        }
+    };
+    let mut radius = i64::try_from(total * 1000 / 6283)
+        .unwrap_or(OPEN / 4)
+        .max(RING_LEAST);
+    while radius < OPEN / 4 && !clear(radius) {
+        radius += radius / 100;
+    }
+    turns.into_iter().map(|t| (radius, t)).collect()
+}
+
+/// Up to how many members of a ring every two are checked for their room ([`ring_sized`]).
+const RING_PAIRS: usize = 64;
+
 /// Where `n` bodies of one arrangement stand on open ground (#6481), in a frame whose origin is the group's middle and
 /// whose front is +z (an activity's own frame, `sim::activity::places`): each place's point, µm, and its facing,
 /// millidegrees, in fill order. The space is sized by the count: a ring stands round the origin; rows are as many
 /// places wide as the count's square root (rounded up), as many deep as they need; a line runs back from its head;
 /// pairs stand across in two lines. Each is centred on the origin, so a group that grows or shrinks keeps its middle.
 pub fn around(a: &Arrange, n: u64) -> Vec<(Vec3, i64)> {
+    around_sized(a, n, &[])
+}
+
+/// [`around`] for bodies of `sizes`, in fill order (#7081): the shape is spaced by its members' rooms, the room the
+/// world keeps between two bodies' places when it grants one ([`Size::room_mm`]), so every place can be granted. A
+/// member no size is given for is a standard body; standard bodies stand as [`around`] has them.
+pub fn around_sized(a: &Arrange, n: u64, sizes: &[Size]) -> Vec<(Vec3, i64)> {
     let n = n.min(OPEN_MOST);
     let Ok(count) = i64::try_from(n) else {
         return Vec::new();
@@ -318,8 +411,9 @@ pub fn around(a: &Arrange, n: u64) -> Vec<(Vec3, i64)> {
         return Vec::new();
     }
     let r = Size::Standard.radius_mm() * 1000;
-    let pitch = a.apart.map_or(2 * r, |p| p.max(2 * r));
-    let row = a.row.map_or(pitch, |p| p.max(2 * r));
+    let wide = widest(sizes);
+    let pitch = a.apart.map_or(wide, |p| p.max(wide));
+    let row = a.row.map_or(pitch, |p| p.max(wide));
     // A box `cols` places wide centred on the origin: an even count's places stand half a pitch either side of it.
     let across = |cols: i64| if cols % 2 == 0 { -pitch / 2 } else { 0 };
     // Two micrometres over, so a place exactly at the box's edge is in it after halving.
@@ -348,7 +442,7 @@ pub fn around(a: &Arrange, n: u64) -> Vec<(Vec3, i64)> {
             )
         }
     };
-    places(a, n, Space { size, at, yaw: 0 })
+    places_sized(a, n, Space { size, at, yaw: 0 }, sizes)
         .into_iter()
         .map(|(o, yaw)| (Vec3::new(at.x + o.x, 0, at.z + o.z), yaw))
         .collect()

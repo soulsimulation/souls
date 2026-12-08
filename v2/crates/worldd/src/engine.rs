@@ -6087,10 +6087,16 @@ impl Engine {
         &mut self,
         c: &Controller,
     ) -> Vec<(Id, Id, Id, Id, Vec3, replica::pose::Quat)> {
-        self.activities.pending_places(|b| {
-            c.body(b)
-                .map(|m| (sim::index::place_of(m).0, m.pose.position))
-        })
+        self.activities.pending_places(
+            |b| {
+                c.body(b)
+                    .map(|m| (sim::index::place_of(m).0, m.pose.position))
+            },
+            |b| {
+                c.build(b)
+                    .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
+            },
+        )
     }
 
     /// Members whose taking of their places has ended (0.135 G3, [`crate::bodies::Taken`]), by (activity, body):

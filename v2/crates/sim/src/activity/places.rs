@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use replica::activity::Role;
 use replica::effects::Refusal;
 use replica::encode::Name;
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 
 type R<T> = Result<T, Refusal>;
@@ -107,7 +108,13 @@ impl Frame {
 /// order the activity holds them, those of other roles first (a lead at a ring's first place), each the place of its
 /// index among them in the shape [`replica::arrange::around`] works out for their count: so a leave moves every later
 /// member up one place and leaves no gap, and a restart, holding the members in the same order, gives each the same.
-pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3, i64)>> {
+///
+/// `sizes` are the members' body sizes, in the same order (#7081; a member none is given for is a standard body): a
+/// shape is spaced by its members' rooms ([`replica::arrange::around_sized`]), so each one's place can be granted.
+pub fn in_shapes(
+    members: &[(Option<&Name>, Option<&Role>)],
+    sizes: &[Size],
+) -> Vec<Option<(Vec3, i64)>> {
     let mut out = vec![None; members.len()];
     let mut seen = BTreeSet::new();
     for (_, s) in members {
@@ -121,7 +128,11 @@ pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3
             .filter(|&i| members[i].1.is_some_and(|a| a.name == s.name))
             .collect();
         group.sort_by_key(|&i| (members[i].0 == Some(&s.name), i));
-        let all = replica::arrange::around(&shape, group.len() as u64);
+        let of: Vec<Size> = group
+            .iter()
+            .map(|&i| sizes.get(i).copied().unwrap_or(Size::Standard))
+            .collect();
+        let all = replica::arrange::around_sized(&shape, group.len() as u64, &of);
         for (k, i) in group.into_iter().enumerate() {
             out[i] = all.get(k).copied();
         }
@@ -151,7 +162,7 @@ pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Optio
             (Some(&r.name), a)
         })
         .collect();
-    let in_shape = in_shapes(&arranged);
+    let in_shape = in_shapes(&arranged, &[]);
     let mut stands = Vec::new();
     for (i, (role, _)) in members.iter().enumerate() {
         if arranged[i].1.is_some() {

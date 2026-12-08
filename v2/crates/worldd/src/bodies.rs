@@ -119,6 +119,10 @@ pub const HELD_OFF_NEAR: i64 = 2 * sim::spots::PITCH;
 /// How long after a walk stopped short it is sent again, µs: bodies in its way have time to move off (six times, three
 /// seconds).
 pub const WALK_AGAIN_AFTER: Micros = 500_000;
+/// How many times in a row an activity's members off their places walk again with none of them brought onto its
+/// place (#7081), each time after twice as long as the time before, from [`WALK_AGAIN_AFTER`] (0.5, 1, 2 and 4 s):
+/// what keeps a place is given longer each time to move off, and the walks do not churn.
+pub const PLACES_AGAIN: u8 = 4;
 /// How far from its place in an activity a member may stand and have taken it, µm (#7044): the farthest the spot
 /// tables step a place off a co-member at rest ([`sim::spots::NUDGE`]) and a walk's arrival at the spot it was granted
 /// ([`skills::route::AT_SPOT`]). A member farther off has not taken its place.
@@ -3088,8 +3092,8 @@ impl Bodies {
     /// walks have ended, then walks again, together with every other member still off its place: a co-member that
     /// stood on its place has by then walked to its own, and those walking together keep no place from each other.
     /// They walk again at once while each time brings another member onto its place; when it brings none, after
-    /// [`WALK_AGAIN_AFTER`] (a co-member whose legs a move holds is free soon), and at most [`WALK_AGAIN`] such times
-    /// in a row. Then what keeps them off stays (a body of no activity at rest, a thing): each keeps where it stands,
+    /// [`WALK_AGAIN_AFTER`] (a co-member whose legs a move holds is free soon) and then twice as long each time, and
+    /// at most [`PLACES_AGAIN`] such times in a row. Then what keeps them off stays (a body of no activity at rest, a thing): each keeps where it stands,
     /// reported `off`, and the activity goes on without waiting for it. A place is a target, never a constraint.
     ///
     /// Returns the members whose taking has ended, by (activity, body): placed, or left off their places.
@@ -3204,7 +3208,7 @@ impl Bodies {
             let idle = match self.places_again.get(&activity) {
                 // The last walks brought a member onto its place: again at once.
                 Some(&(n, _, _)) if off.len() < n => 0,
-                Some(&(_, idle, _)) if idle >= WALK_AGAIN => {
+                Some(&(_, idle, _)) if idle >= PLACES_AGAIN => {
                     self.places_again.remove(&activity);
                     for key in off {
                         self.places_off.remove(&key);
@@ -3212,7 +3216,7 @@ impl Bodies {
                     }
                     continue;
                 }
-                Some(&(_, _, at)) if now - at < WALK_AGAIN_AFTER => continue,
+                Some(&(_, idle, at)) if now - at < WALK_AGAIN_AFTER << idle => continue,
                 Some(&(_, idle, _)) => idle + 1,
                 None => 0,
             };
@@ -4420,6 +4424,7 @@ mod taken_tests {
         apart: i64,
         grid: &[(f64, f64)],
         leave: usize,
+        sizes: &[Size],
     ) {
         let arrange = replica::arrange::Arrange {
             shape,
@@ -4436,12 +4441,41 @@ mod taken_tests {
                 (id(i as u64 + 1), p)
             })
             .collect();
-        let (mut b, ground) = world(&at);
+        let (mut b, ground) = if sizes.is_empty() {
+            world(&at)
+        } else {
+            let (mut town, ground) = crate::testbodies::town().expect("the test world");
+            town.prepare_classes(sizes.iter().copied())
+                .expect("the classes");
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            let build = |size: Size| Build {
+                size,
+                ..Build::STANDARD
+            };
+            let placed: Vec<(Moved, Build)> = at
+                .iter()
+                .zip(sizes)
+                .map(|((who, p), size)| {
+                    let m = town.surfaces_for(*size).expect("its surfaces")[&ground]
+                        .place_built(*who, frame, *p, Quat::IDENTITY, build(*size))
+                        .expect("placed");
+                    (m, build(*size))
+                })
+                .collect();
+            let mut b = Bodies::new(town, 50_000).expect("the bodies");
+            for (m, build) in placed {
+                b.add_body_built(humanoid(), m, build).expect("added");
+            }
+            (b, ground)
+        };
         let activity = id(100);
         let pos =
             |b: &Bodies, who: Id| b.runner.controller.body(who).expect("a body").pose.position;
         let places = |count: usize| -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
-            replica::arrange::around(&arrange, count as u64)
+            replica::arrange::around_sized(&arrange, count as u64, &sizes[..count.min(sizes.len())])
                 .into_iter()
                 .zip(&at)
                 .map(|((p, _), (who, _))| {
@@ -4568,7 +4602,7 @@ mod taken_tests {
             (0.6, 1.2),
             (1.8, 1.2),
         ];
-        joined_one_by_one(replica::arrange::Shape::Ring, 900_000, &grid, 4);
+        joined_one_by_one(replica::arrange::Shape::Ring, 900_000, &grid, 4, &[]);
     }
 
     /// #7044, #6481's rows scene (A2): twenty on a 1.2 m grid join rows 1.5 m apart one a second.
@@ -4582,6 +4616,34 @@ mod taken_tests {
                 }
             }
         }
-        joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0);
+        joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &[]);
+    }
+
+    /// #7081 A1: #6481's scenes with bodies of mixed sizes, as its renders have them (giant, large, medium, and a
+    /// standard one), at rest on a grid wide enough for them. The ring and the rows are spaced by their members' rooms
+    /// (`replica::arrange::around_sized`), so every member is granted its own place and ends on it.
+    #[test]
+    fn a_ring_and_rows_of_mixed_sizes_close_with_every_member_on_its_place() {
+        let size = |i: usize| match i {
+            _ if i % 7 == 1 => Size::Giant,
+            _ if i % 5 == 2 => Size::Large,
+            _ if i % 6 == 3 => Size::Standard,
+            _ => Size::Medium,
+        };
+        let mut grid = Vec::new();
+        for z in [-6.0, -2.0, 2.0, 6.0] {
+            for x in [-8.0, -4.0, 0.0, 4.0, 8.0] {
+                grid.push((x, z));
+            }
+        }
+        let sizes: Vec<Size> = (0..grid.len()).map(size).collect();
+        joined_one_by_one(
+            replica::arrange::Shape::Ring,
+            900_000,
+            &grid[4..16],
+            0,
+            &sizes[4..16],
+        );
+        joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &sizes);
     }
 }

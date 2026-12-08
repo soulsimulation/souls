@@ -360,7 +360,10 @@ fn standing(w: &World) -> At {
 /// The places still to take, each taken at once: the bodies given one, by body.
 fn take(w: &mut World, at: &mut At) -> Vec<Id> {
     let root = w.root;
-    let todo = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    let todo = w.acts.pending_places(
+        |b| at.get(&b).map(|p| (root, *p)),
+        |_| replica::kinds::sizes::Size::Standard,
+    );
     for t in &todo {
         assert_eq!(t.3, root);
         at.insert(t.1, t.4);
@@ -469,7 +472,10 @@ fn i6481_twenty_stand_in_rows() {
         .start(&mut w.tree, &mut w.c, ask, act)
         .expect("started");
     let root = w.root;
-    let todo = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    let todo = w.acts.pending_places(
+        |b| at.get(&b).map(|p| (root, *p)),
+        |_| replica::kinds::sizes::Size::Standard,
+    );
     assert_eq!(todo.len(), 20);
     assert!(todo.iter().all(|t| t.5 == todo[0].5), "all face one way");
     for t in &todo {
@@ -597,15 +603,18 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
         .start(&mut w.tree, &mut w.c, ask, act)
         .expect("started");
     let root = w.root;
-    let first = w.acts.pending_places(|b| {
-        // The frame from where the four near stand: body 4 is not yet far.
-        let p = if b == w.bodies[4] {
-            Vec3::new(4_000_000, 0, 0)
-        } else {
-            at[&b]
-        };
-        Some((root, p))
-    });
+    let first = w.acts.pending_places(
+        |b| {
+            // The frame from where the four near stand: body 4 is not yet far.
+            let p = if b == w.bodies[4] {
+                Vec3::new(4_000_000, 0, 0)
+            } else {
+                at[&b]
+            };
+            Some((root, p))
+        },
+        |_| replica::kinds::sizes::Size::Standard,
+    );
     assert_eq!(first.len(), 5);
     for t in &first {
         w.acts.placed(t.0, t.1);
@@ -670,7 +679,10 @@ fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
     assert!(take(&mut w, &mut at).is_empty(), "a restart walks nobody");
     w.acts.mark_places(act, None);
     let root = w.root;
-    let again = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    let again = w.acts.pending_places(
+        |b| at.get(&b).map(|p| (root, *p)),
+        |_| replica::kinds::sizes::Size::Standard,
+    );
     assert_eq!(again.len(), 6);
     for t in &again {
         let d = apart(t.4, before[&t.1]);
@@ -701,7 +713,10 @@ fn i6481_one_on_its_way_when_the_ring_changes_takes_the_new_place() {
         .expect("started");
     let root = w.root;
     // Each is sent toward its place in a ring of three (a walk on its way: not yet placed).
-    let old = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    let old = w.acts.pending_places(
+        |b| at.get(&b).map(|p| (root, *p)),
+        |_| replica::kinds::sizes::Size::Standard,
+    );
     assert_eq!(old.len(), 3);
     // A fourth joins while they walk; then their walks end at the old places.
     w.join_at(3, act, "souls:any", 3_000).expect("the fourth");
