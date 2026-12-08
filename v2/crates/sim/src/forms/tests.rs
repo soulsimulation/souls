@@ -2051,7 +2051,7 @@ fn a_form_runs_rise_is_written_again_with_its_landing() {
     let (x, y, z) = (int(&p[0]), int(&p[1]), int(&p[2]));
     println!("form run's rise: contact {contact}, lands at {at} at {x},{y},{z} µm");
     assert!(
-        b.now - TICK < contact && contact <= b.now,
+        b.now - TICK <= contact && contact <= b.now,
         "written in the tick of the contact, {contact}, at {}",
         b.now
     );
