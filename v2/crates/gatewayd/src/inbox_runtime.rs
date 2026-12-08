@@ -33,7 +33,8 @@ const KEPT_DESCENTS: u64 = 8;
 /// The world's public records the ownership descents have read and checked, by hash (#7045). A record is its hash's
 /// bytes, so a descent asks the world only for the records it has not read yet: after the first, a small change costs
 /// the records on its path, not the whole world. A private record is never kept: the world gives it to each actor. Each record keeps the number of the last descent that read it; one no
-/// descent of the last [`KEPT_DESCENTS`] read is dropped, so what is held is about one world's records.
+/// descent of the last [`KEPT_DESCENTS`] read is dropped: what is held is the world's public records and the recent
+/// changes to them, at most [`KEPT_DESCENTS`] descents' own bound (16 MiB each) in the worst case.
 #[derive(Default)]
 struct Read {
     records: BTreeMap<Vec<u8>, (Arc<[u8]>, u64)>,
@@ -490,7 +491,9 @@ impl Runtime {
                             let Some(item) = source_item(frame) else { self.gap(grant); continue };
                             if r.extract(&dummy,&item).is_some() { candidates.push(item); }
                         }
-                        let newest = candidates.iter().map(|i| source_sequence(i).unwrap_or(u64::MAX)).max();
+                        // One that names no sequence can never be proven: it alone is a gap, as before.
+                        candidates.retain(|i| { let named = source_sequence(i).is_some(); if !named { self.gap(grant); } named });
+                        let newest = candidates.iter().filter_map(|i| source_sequence(i)).max();
                         if let Some(sequence) = newest {
                             let fresh = self.resolve(gw,grant,&r.name,sequence).await;
                             if self.valid(gw,grant) {
@@ -638,7 +641,7 @@ impl Runtime {
                 .iter()
                 .map(|h| {
                     read.records.get_mut(h).map(|(record, used)| {
-                        *used = descent;
+                        *used = (*used).max(descent);
                         record.clone()
                     })
                 })
