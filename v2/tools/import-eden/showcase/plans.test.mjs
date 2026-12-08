@@ -4,8 +4,8 @@
 // creator's daemon applies each plan, `worlds/patches/eden-2026-showcase-<area>-<yyyymmdd>/batch.json`, in folder
 // order, with `souls-god.mjs apply-batch`, as the showcase does. Every op must be applied (or already there): a refused
 // op means Eden or the engine changed under the plan, and the plan is brought up to date, never forced (BUILDSAFE).
-// Run from the repository root after `cargo build -p gatewayd -p worldd --locked` in v2/, with replica's wasm-bindgen
-// package in v2/target/wasm-load/pkg (or WORLDD, GATEWAYD and SOULS_REPLICA_PKG naming a build) and the packages the
+// Run after `cargo build --release -p gatewayd -p worldd --locked` in v2/ (a debug world checks an edit on Eden slower
+// than the edit's 8 s, and the plans end `act.timed-out`), with replica's wasm-bindgen package in v2/target/wasm-load/pkg (or WORLDD, GATEWAYD and SOULS_REPLICA_PKG naming a build) and the packages the
 // export reads (`pnpm install`, or v2/tools/ci.sh's showcase-plans step). EDEN_FACTS names an export to use instead.
 // Fake minds; its own folder under the OS temp dir.
 
@@ -23,7 +23,7 @@ import { stopThenRemove } from '../../teardown/stop.mjs';
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const root = resolve(v2, '..');
-const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
+const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/release', n);
 const PKG = process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG;
 const GOD = join(v2, 'client/src/creator/souls-god.mjs');
 const PATCHES = join(root, 'worlds/patches');

@@ -29,7 +29,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
-import { TEMPLATE, MAP, DRESS_AT, SIZE, plansIn, presetsFor, viewsOf } from '../eden-showcase/showcase.mjs';
+import { TEMPLATE, MAP, DRESS_AT, SIZE, applyPlan, plansIn, presetsFor, viewsOf } from '../eden-showcase/showcase.mjs';
 import { lineFor, commandFrom } from '../join-once/join-once.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
 import { wear } from '../arena/new-engine/strangers-hall-seat.mjs';
@@ -148,8 +148,8 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
     god = await pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir });
     for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
     for (const p of plansIn()) {
-      const a = await god('apply-batch', p.file);
-      log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''}`}`);
+      const a = await applyPlan(god, p.file);
+      log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''}`} ${JSON.stringify(a.each)}`);
     }
     const yard = await stageLive(god, () => {}, YARD);
     log(`rack yard: ${yard.ok ? 'placed' : `NOT PLACED ${JSON.stringify(yard.failed).slice(0, 200)}`}`);
