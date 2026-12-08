@@ -52,6 +52,10 @@ export function familyOf(name, file = CAST) {
 /** Commands that only read: they are counted, but never as an attempt on the world. */
 const READS = new Set(['look', 'status', 'find', 'listen', 'help', 'receipt', 'inspect', 'memory', 'whoami', 'mail', 'here', 'calendar', 'people', 'what', 'map', 'skill']);
 
+/** A `help` page the client printed as prose: the logging wrapper finds no JSON in it and logs `{ok: false, raw}`, but
+ *  it is a page read, not a refusal. */
+const pageOf = (c) => c.words?.[0] === 'help' && c.answer?.ok === false && typeof c.answer.raw === 'string' && !c.answer.code;
+
 /** How a seat first learned of the activity, from the commands it ran before it was a member: `whatson`, a `to_join`
  *  line in `look`, something said to it (a heard or called line in an answer), else only its owner's line. */
 export function learnedOf(cmds, until) {
@@ -93,7 +97,7 @@ export function measure(logs, { lead, start, turns = {} }) {
     const s = { commands: cmds.length, joined: null, left: null, role: null, refused: 0 };
     for (const c of cmds) {
       last = Math.max(last, (c.at ?? 0) + (c.ms ?? 0));
-      const verb = c.words?.[0] ?? '', o = outcomeOf(c.answer);
+      const verb = c.words?.[0] ?? '', o = pageOf(c) ? { end: 'done' } : outcomeOf(c.answer);
       if (o.end === 'refused') {
         s.refused++;
         const k = `${verb}:${o.cause}`;
