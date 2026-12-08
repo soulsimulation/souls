@@ -1610,7 +1610,7 @@ impl Ladder {
                         && {
                             let free = c.claims(b.id).is_some_and(|k| k.running().is_empty());
                             if !free {
-                                eprintln!("P6940 still-excluded {:?} at {:?} for walker {:?}", b.id, b.pose.position, who);
+                                eprintln!("P6940 still-excluded now {} at {:?} walker-at {:?} line {:?}", runner.now, b.pose.position, p, line);
                             }
                             free
                         }
