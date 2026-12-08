@@ -54,6 +54,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.mjs';
 import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
+import { pairCreator } from '../playtest/rack-bay/rack-bay.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
 import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
 import { sidecar } from '../recording-meta/meta.mjs';
@@ -268,6 +269,20 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
         await toEnd(seats[id], ['act', 'rise', '--wait'], { until: Date.now() + 60_000, log: ctx.log });
       }
       world.used.add(id);
+    }
+    // #6510: a scene with creator steps (`who: "creator"`): the world's creator, paired once per world; its words are
+    // the creator client's (souls-god.mjs), `{ground}` the world's open ground
+    if ([...(scene.setup ?? []), ...(scene.steps ?? [])].some((x) => x.who === 'creator')) {
+      if (!seats.creator) {
+        const god = await pairCreator({ world: world.old.world, worldDir: join(world.pageDir, 'world'), dir: world.dir });
+        let nodes = [];
+        for (let i = 0; i < 240 && !nodes.length; i++) { nodes = (await god('describe')).nodes ?? []; if (!nodes.length) await sleep(500); }
+        world.ground = nodes.find((n) => /ground/.test(n.kind ?? ''))?.id ?? null;
+        // (a creator's answer names its edit's world time `sequence`: no Soul receipt to wait on)
+        seats.creator = { label: 'creator', soul: null, stop: () => god.quit(), cli: async (...w) => { const a = await god(...w); delete a.sequence; return a; } };
+      }
+      if (!world.ground) failStage("the creator's copy names no open ground");
+      ctx.vars.ground = world.ground;
     }
     record.bodies_by_seat = Object.fromEntries(scene.souls.map((id) => [id, world.bodies[id]]));
     // each seat of the scene its own body preset, in seat order (no catalogue scene has a speaker whose body is kept);

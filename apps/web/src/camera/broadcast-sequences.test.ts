@@ -278,3 +278,27 @@ test('stuck for 5 s rejects the choice', () => {
   assert.ok(isBeat(p.next(0, choice('soul:a', 'a'), null, 0, 4.9)));
   assert.deepEqual(p.next(1, choice('soul:a', 'a'), null, 0, 5), { why: 'stuck' });
 });
+
+test('#6510: a Soul and a thing: the Soul, the thing (act or not), then the place the change lit or opened, once', () => {
+  const p = new Programme(6), c: ProgrammeChoice = { ...choice('change:lamp', 'a'), tier: 2, story: { things: ['lamp'] } };
+  const beats = film(p, c, null, 0, 60);
+  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'thing:W:pull-out', 'place:W:still'] /* (#6977: the thing wide) */);
+  assert.ok(beats.every((b) => b.lead === 'a' && b.kind === 'soul'));
+  // with an act: the close first, then the thing and the place
+  const acting = (t: number): ProgrammeTalk => (t >= 4 ? { acting: new Map([['a', 4]]) } : {});
+  assert.deepEqual(film(new Programme(6), c, null, 0, 60, -Infinity, acting).map((b) => b.why), ['soul', 'act', 'thing', 'place']);
+  // a Soul alone (no thing) never gets the place beat
+  assert.ok(!film(new Programme(6), choice('soul:a', 'a'), null, 0, 60).some((b) => b.why === 'place'));
+});
+
+test('#6510: a close held through a spoken line gives way to a Soul and a thing the director chose (tier 2)', () => {
+  const p = new Programme(3), talk = story(['a', 'b']), g = group('g1', 10, ['a', 'b']);
+  const speaking = (): ProgrammeTalk => ({ speaking: new Map([['a', 0]]) });
+  // run the talk into its close on the speaker
+  let b: ReturnType<Programme['next']> | null = null;
+  for (let t = 0; t < 40; t += 0.25) { b = p.next(t, talk, { ...g, age: 10 + t }, -Infinity, 0, () => true, [], speaking()); if (isBeat(b) && b.why === 'close') break; }
+  assert.ok(b && isBeat(b) && b.why === 'close' && b.lead === 'a', JSON.stringify(b));
+  // a Soul and a thing, the director's next choice: filmed at once (any other choice waits for the line, #6509)
+  const next = p.next(41, { ...choice('made:shrub', 'x'), tier: 2, story: { things: ['shrub'] } }, null, -Infinity, 0, () => true, [], speaking());
+  assert.ok(isBeat(next) && next.lead === 'x', JSON.stringify(next));
+});
