@@ -9,6 +9,7 @@ mod common;
 use common::{arrived, dist, humanoid, id, stand, walk};
 use replica::ids::Id;
 use replica::pose::{Frame, Quat, Support, Vec3};
+use replica::time::Micros;
 use replica::world_model::show;
 use sim::host::{Runner, waiting};
 use sim::links::Kind;
@@ -955,4 +956,135 @@ fn a2_4_a_waiter_out_gapped_at_a_narrow_place_is_let_in() {
         Some(PASSED_NARROW as usize + 1),
         "the far waiter goes once passed over {PASSED_NARROW} times by later ones"
     );
+}
+
+/// #6911: a turn held by a walker that cannot move is taken back. At a 0.9 m doorway taken in turns, six wait at each
+/// end; the first let in walks 0.4 s and is then walled in where it stands (it comes no nearer its end). `HELD` after
+/// its last progress its grant is taken back and the link turns (its run has had its time) or lets in the next at that
+/// end, and all eleven others cross. Each time the turn comes back to its end it is let in once more, and taken back
+/// again.
+#[test]
+fn c6911_a_turn_held_by_a_walled_in_walker_is_taken_back() {
+    use sim::links::turns::{HELD, NEARER, narrow};
+    let (t, _) = town();
+    let mut l = t
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .find(|l| l.kind == Kind::Doorway)
+        .expect("a doorway")
+        .clone();
+    l.width = 900_000;
+    assert!(narrow(&l), "a 0.9 m doorway is taken in turns");
+    const LENGTH: i64 = 600_000; // µm through the doorway
+    let step = SPEED * TICK / 1_000_000;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum At {
+        Waiting(u8, i64),
+        Inside(u8, i64),
+        Out,
+    }
+    let walled = id(1);
+    let mut walkers: BTreeMap<Id, At> = BTreeMap::new();
+    for k in 0..6u64 {
+        walkers.insert(id(1 + k), At::Waiting(0, 1_000_000 + k as i64 * 700_000));
+        walkers.insert(id(11 + k), At::Waiting(1, 400_000 + k as i64 * 700_000));
+    }
+    let mut turns = Turns::new();
+    let mut walled_since = None;
+    let mut ticks = 0;
+    for k in 0..4_000i64 {
+        let at = k * TICK;
+        // The facts of the last tick, then the owner's write.
+        let mut f = Facts {
+            room: [true, true],
+            ..Facts::default()
+        };
+        for (&w, &a) in &walkers {
+            match a {
+                At::Waiting(e, gap) => f.waiting[usize::from(e)].push((gap, w)),
+                At::Inside(from, along) => f.inside.push((from, along, w)),
+                At::Out => {}
+            }
+        }
+        turns.write(l.owner, &l, &f, at).unwrap();
+        let granted = turns.state(&l).and_then(|s| s.granted);
+        // The walled-in walker stops 0.4 s after it is first let in, and never moves again.
+        if granted == Some(walled) && walled_since.is_none() {
+            walled_since = Some(at);
+        }
+        for (&w, a) in walkers.iter_mut() {
+            *a = match *a {
+                At::Waiting(e, gap) if granted == Some(w) => {
+                    let stuck = w == walled && walled_since.is_some_and(|s| at - s >= 400_000);
+                    match (stuck, gap - step) {
+                        (true, _) => At::Waiting(e, gap),
+                        (false, g) if g <= 0 => At::Inside(e, 0),
+                        (false, g) => At::Waiting(e, g),
+                    }
+                }
+                At::Inside(_, along) if along + step >= LENGTH => At::Out,
+                At::Inside(e, along) => At::Inside(e, along + step),
+                a => a,
+            };
+        }
+        ticks = k;
+        if walkers.iter().all(|(&w, &a)| w == walled || a == At::Out) {
+            break;
+        }
+    }
+    let st = turns.state(&l).unwrap();
+    let taken: Vec<Micros> = st
+        .timeline
+        .iter()
+        .filter_map(|e| match *e {
+            Turn::TakenBack { at, who, .. } if who == walled => Some(at),
+            _ => None,
+        })
+        .collect();
+    let out = walkers.values().filter(|a| **a == At::Out).count();
+    let both = st
+        .timeline
+        .iter()
+        .filter(|e| matches!(**e, Turn::Change { waiting, .. } if waiting[0] > 0 && waiting[1] > 0))
+        .count();
+    println!(
+        "#6911 doorway: {out} of 11 crossed in {} ms; the walled-in walker let in at {:?} ms, its turn taken back at {:?} ms; \
+         {both} direction changes while both ends waited",
+        ticks * TICK / 1000,
+        walled_since.map(|s| s / 1000),
+        taken.iter().map(|t| t / 1000).collect::<Vec<_>>()
+    );
+    assert_eq!(out, 11, "the others at both ends cross");
+    assert_ne!(walkers[&walled], At::Out, "the walled-in walker never moves");
+    let first = *taken.first().expect("its turn is taken back");
+    // It came NEARER nearer its end in its first 0.4 s, then no nearer: taken back HELD after its last progress.
+    let since = walled_since.unwrap();
+    assert!(
+        first >= since + HELD && first <= since + 400_000 + HELD,
+        "taken back within HELD of its last progress, never before: let in {since}, taken {first}"
+    );
+    assert!(NEARER < SPEED * 400_000 / 1_000_000, "0.4 s of walking is progress");
+    // Nobody else let in while it held the turn; then the others at its end, then the other end.
+    let grants: Vec<(Micros, Id, u8)> = st
+        .timeline
+        .iter()
+        .filter_map(|e| match *e {
+            Turn::Grant { at, who, end } => Some((at, who, end)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !grants.iter().any(|g| g.0 > since && g.0 < first),
+        "no other grant while the turn is held"
+    );
+    assert!(
+        grants.iter().any(|g| g.0 >= first && g.2 == 0 && g.1 != walled),
+        "the next at its end is let in"
+    );
+    assert!(
+        grants.iter().any(|g| g.0 >= first && g.2 == 1),
+        "the other end has its turn"
+    );
+    assert!(both >= 1, "the direction changes while both ends wait");
 }
