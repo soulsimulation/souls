@@ -47,9 +47,10 @@ pub const VIEW_BEHIND_MOST: Duration = Duration::from_secs(10);
 /// How often a view socket is probed, once its last probe was answered.
 const VIEW_PROBE_EVERY: Duration = Duration::from_secs(2);
 /// How long a view socket that fell behind, or an agent's let go for a full queue (`agent.behind`, #4979), is given to
-/// take its reason and close frame before it is dropped.
+/// take its reason and close frame; an agent's then reads on for its client's close, up to CLOSE_LINGER (#6901).
 const VIEW_BEHIND_GRACE: Duration = Duration::from_secs(1);
-/// #6901: how long a socket closed by name reads on, for its client's own close, before it is dropped.
+/// #6901: how long an agent's socket closed by name reads on, for its client's own close, before it is dropped. A client
+/// that reads the close and answers within it always has the reason; one that does not is dropped after it.
 const CLOSE_LINGER: Duration = Duration::from_secs(2);
 /// The close code of a view socket that fell behind: 1013, Try Again Later. It rejoins as any new viewer does.
 const VIEW_BEHIND_CODE: u16 = 1013;
@@ -439,7 +440,7 @@ async fn serve(
             code: crate::REPLACED,
             reason: "agent.held".into(),
         };
-        close_by_name(&mut socket, close, CLOSE_LINGER).await;
+        close_by_name(&mut socket, None, close, CLOSE_LINGER).await;
         return;
     };
     let mut ok = send(&mut socket, outcome(attached.outcome, attached.newest)).await;
@@ -469,7 +470,8 @@ async fn serve(
     let mut read = 0;
     let behind = attached.behind.clone();
     let mut let_go = false;
-    // #6901: the close it is told by name once it is let go for another sign-in, sent after the loop.
+    // #6901: what it is told once another sign-in takes the grant (the newest intent read, then the close by name),
+    // sent after the loop, once it has left the hub.
     let mut replaced_close = None;
     // #6585: this socket's calls to the directory, bounded where they start.
     let mut slots = crate::mailbox::Slots::default();
@@ -564,8 +566,8 @@ async fn serve(
                     if gw.replaced(grant, attached.session) {
                         // #4978: the newest intent it read from this socket; one its client sent later never reached
                         // the world, and its client refuses it by name.
-                        let _ = socket.send(Message::Text(format!(r#"{{"replaced":{{"read":{read}}}}}"#).into())).await;
-                        replaced_close = Some(CloseFrame { code: crate::REPLACED, reason: crate::AGENT_REPLACED.into() });
+                        let word = format!(r#"{{"replaced":{{"read":{read}}}}}"#);
+                        replaced_close = Some((word, CloseFrame { code: crate::REPLACED, reason: crate::AGENT_REPLACED.into() }));
                     } else {
                         let_go = true;
                     }
@@ -614,21 +616,30 @@ async fn serve(
                 reason: crate::AGENT_BEHIND.into(),
             }
         };
-        close_by_name(&mut socket, close, VIEW_BEHIND_GRACE).await;
-    } else if let Some(close) = replaced_close {
-        close_by_name(&mut socket, close, CLOSE_LINGER).await;
+        close_by_name(&mut socket, None, close, VIEW_BEHIND_GRACE).await;
+    } else if let Some((word, close)) = replaced_close {
+        close_by_name(&mut socket, Some(word), close, CLOSE_LINGER).await;
     }
 }
 
-/// #6901: sends `close` (within `send_within`), then reads what the client still sent until its own close answers it,
+/// #6901: sends `word` if any, then `close` (both within `send_within`), then reads what the client still sent until its own close answers it,
 /// for at most CLOSE_LINGER; the socket is dropped after. A socket dropped with its client's frames still unread is
 /// reset, and a reset can take the close with it: the client then saw a dropped connection (1006), not why, signed in
 /// again at once and, the last device winning, took its Soul back from the client that had just replaced it.
-async fn close_by_name(socket: &mut WebSocket, close: CloseFrame, send_within: Duration) {
-    if !matches!(
-        tokio::time::timeout(send_within, socket.send(Message::Close(Some(close)))).await,
-        Ok(Ok(()))
-    ) {
+async fn close_by_name(
+    socket: &mut WebSocket,
+    word: Option<String>,
+    close: CloseFrame,
+    send_within: Duration,
+) {
+    let told = tokio::time::timeout(send_within, async {
+        if let Some(w) = word {
+            socket.send(Message::Text(w.into())).await?;
+        }
+        socket.send(Message::Close(Some(close))).await
+    })
+    .await;
+    if !matches!(told, Ok(Ok(()))) {
         return;
     }
     let _ = tokio::time::timeout(CLOSE_LINGER, async {
