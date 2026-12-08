@@ -96,6 +96,7 @@ struct Run {
     /// body on its level while it stepped, beyond how far inside it stood as it began, µm (0: never further).
     stepped: usize,
     intrudes: i64,
+    trace: Vec<(i64, Vec<(Id, Vec3)>)>,
 }
 
 impl Run {
@@ -200,6 +201,7 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         nearest_stayer: i64::MAX,
         stepped: 0,
         intrudes: 0,
+        trace: Vec::new(),
     };
     let mut was: BTreeMap<Id, Vec3> = BTreeMap::new();
     let mut slow_since: BTreeMap<Id, i64> = BTreeMap::new();
@@ -218,6 +220,10 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         r.ticks += 1;
         let now = r.c.now;
+        if std::env::var("PROBE6185").is_ok() && r.ticks % 20 == 0 {
+            let snap = r.c.controller.bodies().map(|b| (b.id, b.pose.position)).collect();
+            r.trace.push((now, snap));
+        }
         // Each still body the ladder steps aside (#6178), each tick while it steps: how far it stands inside the walk's
         // room of another body on its level beyond how far inside it stood as it began.
         if let Some(l) = &ladder {
@@ -1216,31 +1222,47 @@ fn c6911_walled_in_walkers_at_one_end_never_hold_the_other_for_long() {
 #[test]
 #[ignore = "probe, #6185 (to be removed)"]
 fn zz_probe_a5_stuck() {
+    unsafe { std::env::set_var("PROBE6185", "1") };
     let r = swap(1, true, true, false);
-    let st = r.state();
-    let l = r.t.buildings.iter().find_map(|b| b.link(r.stair)).unwrap();
-    println!("PROBE stair line ends {:?} {:?} granted {:?}", l.line[0], l.line[l.line.len() - 1], st.granted);
+    let (t, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let (mut down, mut up) = (spots(&t, f0), spots(&t, f1));
+    let mut s = Seed(1);
+    shuffle(&mut down, &mut s);
+    shuffle(&mut up, &mut s);
     let mm = |p: Vec3| (p.x / 1000, p.y / 1000, p.z / 1000);
-    for run in &r.c.runs {
-        let b = r.c.controller.body(run.body).unwrap();
-        let p = b.pose.position;
-        println!("PROBE stuck {} at {:?} mark {:?}", run.body.counter(), mm(p), waiting(r.c.fields.get(&run.body)));
-        for o in r.c.controller.bodies() {
-            let d = dist(o.pose.position, p);
-            if o.id != run.body && d < 1_500_000 && (o.pose.position.y - p.y).abs() < LEVEL {
-                println!(
-                    "PROBE    near {} {} mm at {:?} running {} arrived {:?} mark {:?}",
-                    o.id.counter(),
-                    d / 1000,
-                    mm(o.pose.position),
-                    r.c.runs.iter().any(|x| x.body == o.id),
-                    arrived(&r.c, o.id).map(|t| t / 1000),
-                    waiting(r.c.fields.get(&o.id))
-                );
-            }
+    let goal = |c: u64| if c < 100 { up[c as usize - 1] } else { down[c as usize - 101] };
+    println!("PROBE arrived {} ticks {}", r.arrived, r.ticks);
+    // Stalls: per walker, the longest window in which it moved under 0.3 m while its walk ran.
+    let mut stalls = Vec::new();
+    let ids: Vec<Id> = r.trace[0].1.iter().map(|x| x.0).filter(|i| i.counter() != 999).collect();
+    for w in ids {
+        let end = r.c.ended.get(&w).map_or(i64::MAX, |e| e.0);
+        let pos: Vec<(i64, Vec3)> = r.trace.iter().filter(|(t, _)| *t <= end)
+            .map(|(t, v)| (*t, v.iter().find(|x| x.0 == w).unwrap().1)).collect();
+        let mut i = 0;
+        let mut best = (0i64, 0usize, 0usize);
+        for j in 0..pos.len() {
+            while dist(pos[j].1, pos[i].1) > 300_000 { i += 1; }
+            if pos[j].0 - pos[i].0 > best.0 { best = (pos[j].0 - pos[i].0, i, j); }
         }
+        stalls.push((best.0, w, best.1, pos.get(best.1).map(|x| x.0).unwrap_or(0), pos.get(best.1).map(|x| x.1)));
     }
-    for e in st.timeline.iter().rev().take(12) {
+    stalls.sort_by_key(|x| -x.0);
+    for (len, w, k, at, p) in stalls.iter().take(14) {
+        let p = p.unwrap();
+        let snap = &r.trace.iter().find(|x| x.0 == *at).unwrap().1;
+        let near: Vec<_> = snap.iter().filter(|(o, q)| *o != *w && (q.y - p.y).abs() < LEVEL && dist(*q, p) < 800_000)
+            .map(|(o, q)| (o.counter(), dist(*q, p) / 1000, r.c.ended.get(o).map(|e| e.0 / 1_000_000))).collect();
+        let _ = k;
+        println!("PROBE stall {} {} s from {} s at {:?} goal {:?} ({} mm off) ended {:?} near(id,mm,ended s) {:?}",
+            w.counter(), len / 1_000_000, at / 1_000_000, mm(p), mm(goal(w.counter())), dist(goal(w.counter()), p) / 1000,
+            r.c.ended.get(w).map(|e| e.0 / 1_000_000), near);
+    }
+    let st = r.state();
+    let n = st.timeline.iter().filter(|e| matches!(e, Turn::TakenBack { .. })).count();
+    println!("PROBE taken back {n}");
+    for e in st.timeline.iter().filter(|e| matches!(e, Turn::TakenBack { .. })) {
         println!("PROBE turn {e:?}");
     }
 }
