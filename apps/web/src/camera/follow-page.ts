@@ -66,6 +66,11 @@ export type FollowFrame = {
   /** The canvas in CSS pixels and what covers its edges (on a phone, the Soul card): the camera composes in the rest. */
   box?: { width: number; height: number; insets?: { top?: number; right?: number; bottom?: number; left?: number } };
   roots: readonly THREE.Object3D[];
+  /** #5365: the page plays the past (a rewind, a moment's link, a `?track=` range). The Soul's place and its next steps
+   *  come from the chunks being played, the space map and the rooms are the page's now; the world's facts of a moment
+   *  (activities, partners, reserved things, rides, conversations) are of the present and are not used: the Soul is
+   *  filmed alone, by where it is and where it walks. */
+  past?: boolean;
 };
 /** What `plan` needs of a frame: all but the camera, which the caller sets (C21: Broadcast sets its own). */
 export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'>;
@@ -145,17 +150,25 @@ function entityFor(entities: Record<string, Entity | undefined>, node: string): 
 
 /** C19, C21: what a group finder (planner/subject-group.ts) is given of the drawn world: the bodies the stream knows as
  *  bodies, by entity id (`active` when drawn doing something), those within FUTURE_NEAR of `near` with their future;
- *  and the published activities, their members put in the page's entity ids (the world names bodies by node). */
-export function groupsIn(w: Shared, entities: Record<string, Entity | undefined>, chunks: readonly ChunkLike[], tick: number, dt: number, near: readonly number[] | null): GroupIn {
+ *  and the published activities, their members put in the page's entity ids (the world names bodies by node). In the
+ *  past (#5365) no activities: they are the present's; `active` is the drawn body's own, of the past, and stays. */
+export function groupsIn(w: Shared, entities: Record<string, Entity | undefined>, chunks: readonly ChunkLike[], tick: number, dt: number, near: readonly number[] | null, past = false): GroupIn {
   const bodies: MemberIn[] = [], acts = new Map<string, GroupActivity>();
   for (const id in entities) {
     const e = entities[id], node = e ? nodeFor(w, id) : null;
     if (!e || !node) continue;
     const close = !!near && Math.hypot(e.p[0] - near[0], e.p[2] - near[2]) <= FUTURE_NEAR;
     bodies.push({ id, p: [e.p[0], e.p[1], e.p[2]], facing: e.yaw ?? null, ...(typeof e.activity === 'string' && !PLAIN.test(e.activity) ? { active: 1 } : {}), ...(close ? { future: futureOf(chunks, id, tick, dt) } : {}) });
-    for (const a of w.facts.of(node)?.activities ?? []) if (!acts.has(a.id)) acts.set(a.id, { id: a.id, name: a.name, started: a.started, members: a.members.map((m) => ({ body: entityFor(entities, m.body) ?? '', role: m.role })).filter((m) => m.body) });
+    if (!past) for (const a of w.facts.of(node)?.activities ?? []) if (!acts.has(a.id)) acts.set(a.id, { id: a.id, name: a.name, started: a.started, members: a.members.map((m) => ({ body: entityFor(entities, m.body) ?? '', role: m.role })).filter((m) => m.body) });
   }
   return { bodies, activities: [...acts.values()] };
+}
+
+/** #5365: whether the planner films this frame of the page's Follow: a Follow of a Soul the viewer's hand is off, with
+ *  no flight, shot track, `?shot` or `?eyes` holding the camera. Live or past alike: in the past the planner films
+ *  the Soul alone (`FollowFrame.past`). */
+export function plannerFilms(o: { following: boolean; viewing: string; focus: boolean; soul: boolean; flight: boolean; shot: boolean; eyes: boolean }): boolean {
+  return o.following && o.viewing === 'follow' && o.focus && o.soul && !o.flight && !o.shot && !o.eyes;
 }
 
 export class NewFollow {
@@ -234,7 +247,8 @@ export class NewFollow {
     let goal: Vec3 | null = null;
     const act = typeof me.activity === 'string' && !PLAIN.test(me.activity) ? me.activity : '';
     let doing = act;
-    const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
+    // #5365: in the past the world's facts are of the present: none of them, and the Soul is filmed alone
+    const w = this.world, node = nodeFor(w, f.id), facts = node && !f.past ? w.facts.of(node) : null;
     let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider: SubjectIn['rider'];
     this.own = []; this.through = [];
     this.interior.goal = facts?.reserved?.pose?.p ?? null;
