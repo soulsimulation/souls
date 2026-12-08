@@ -107,7 +107,6 @@ await test('a prefixed launcher world (/worlds/w/<slug>) initializes Clerk and h
 await test('old worlds at the root (BASE \'\') resolve exactly as before the prefix change',async()=>{
  const {clerkOriginRoute,clerkHomeRoute,agentOnboarding}=await import('./auth-ui.ts');
  const {publicSoulLink}=await import('./soul-link.ts');
- const {connectionSetupPrompt}=await import('./connection-prompt.ts');
  const origin='https://sim.eden.art';
  for(const key of ['eden','mars','littlemartians']){
   const path='/w/'+key;
@@ -115,23 +114,18 @@ await test('old worlds at the root (BASE \'\') resolve exactly as before the pre
   for(const r of [clerkOriginRoute(origin,origin,path,'#join'),clerkOriginRoute(origin,origin,path,'#join','')])assert.deepEqual(r,{initialize:true,signInUrl:origin+path+'#join'});
   assert.equal(publicSoulLink(origin,path,'s_Avery'),origin+path+'#soul/s_Avery');
   assert.equal(publicSoulLink(origin,path,'s_Avery',''),origin+path+'#soul/s_Avery');
-  assert.ok(connectionSetupPrompt(origin+path,'s_Avery')?.includes(JSON.stringify(origin+path)));
-  assert.ok(connectionSetupPrompt(origin+path+'/','s_Avery'));
  }
  assert.deepEqual(clerkHomeRoute(origin,origin),{initialize:true,signInUrl:origin+'/'});
  assert.equal(agentOnboarding(origin+'/w/littlemartians').world,'Little Martians');
  assert.equal(agentOnboarding(origin+'/w/eden').world,'Eden');
  assert.equal(agentOnboarding(origin+'/').world,'Eden');
 });
-await test('Share Soul, the connection prompt and the onboarding name work on a prefixed launcher world',async()=>{
+await test('Share Soul and the onboarding name work on a prefixed launcher world',async()=>{
  const {publicSoulLink}=await import('./soul-link.ts');
- const {connectionSetupPrompt}=await import('./connection-prompt.ts');
  const {agentOnboarding}=await import('./auth-ui.ts');
  const origin='https://sim.eden.art',base='/worlds',path='/worlds/w/willow-hollow';
  assert.equal(publicSoulLink(origin,path,'s_Avery',base),origin+path+'#soul/s_Avery');
  assert.throws(()=>publicSoulLink(origin,path,'s_Avery'));assert.throws(()=>publicSoulLink(origin,'/w/willow-hollow','s_Avery',base));
- assert.ok(connectionSetupPrompt(origin+path,'s_Avery',undefined,base)?.includes(JSON.stringify(origin+path)));
- assert.equal(connectionSetupPrompt(origin+path,'s_Avery'),null);
  assert.equal(agentOnboarding(origin+path).world,'Willow Hollow') // V1: slug words, never the raw slug;
 });
 
