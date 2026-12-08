@@ -599,7 +599,8 @@ and each next row is `row_mm` further back; a row of eight is centred when the s
 space's middle), `line` (one behind another from the slot's point, its head) and `pairs` (two lines
 `row_mm` apart, filled two by two as a row is, the two of a pair face to face). `apart_mm` spaces places
 along a row or line (else the slot's own `apart_mm`, else a body's clearance diameter); `row_mm` spaces rows and the
-two of a pair (else `apart_mm`); neither is ever under 560 mm. `facing` is `front` (the default but for pairs: each
+two of a pair (else `apart_mm`); neither is ever under 560 mm. On open ground (a role's `places` shape, #6481) a ring or rows also grow to
+the room the world keeps between the bodies who joined (`Size::room_mm`, #7081), so a shape of larger bodies stands wider. `facing` is `front` (the default but for pairs: each
 faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's space), `partner` (pairs only, their
 default) or the name of one of the entry's points, which each place faces. Every shape is laid along the slot's front
 (`yaw_mdeg`), whatever its places face. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the

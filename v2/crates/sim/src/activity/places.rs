@@ -170,10 +170,13 @@ pub fn in_shapes(
 /// [`super::Activities::pending_places`]' for members none of whom holds a stand yet: the k-th member of a role takes
 /// its role's k-th stand; the frame is set from where all of them stand, on one node, turned by the first member
 /// given a stand; members in a shape (#6481) take theirs as [`in_shapes`] gives them, the shape the first of the
-/// members' roles with one. A member keeps where it stands (none) when its role names no stand or none is left, when the
+/// members' roles with one, spaced by `sizes`, the members' body sizes in the same order (#7081). A member keeps where it stands (none) when its role names no stand or none is left, when the
 /// members are not all on one node, when the frame cannot be set, or when it stands farther from the middle than its
 /// role's `within`.
-pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Option<Vec3>> {
+pub fn ahead(
+    members: &[(&Role, Option<(replica::ids::Id, Vec3)>)],
+    sizes: &[Size],
+) -> Vec<Option<Vec3>> {
     let shaped = members.iter().map(|m| m.0).find(|r| r.shape.is_some());
     let arranged: Vec<(Option<&Name>, Option<&Role>)> = members
         .iter()
@@ -186,7 +189,7 @@ pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Optio
             (Some(&r.name), a)
         })
         .collect();
-    let in_shape = in_shapes(&arranged, &[]);
+    let in_shape = in_shapes(&arranged, sizes);
     let mut stands = Vec::new();
     for (i, (role, _)) in members.iter().enumerate() {
         if arranged[i].1.is_some() {

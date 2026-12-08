@@ -360,7 +360,7 @@ fn i6481_rows_a_line_and_pairs_stand_round_the_middle() {
 fn i7081_a_shape_is_spaced_by_its_members_rooms() {
     let mixed = |n: usize| -> Vec<Size> {
         (0..n)
-            .map(|i| Size::ALL[[1, 2, 3, 4, 2, 1, 3][i % 7]])
+            .map(|i| Size::ALL[[1, 2, 0, 3, 4, 2, 1, 0, 3][i % 9]])
             .collect()
     };
     let check = |a: &Arrange, n: usize| {
@@ -385,6 +385,13 @@ fn i7081_a_shape_is_spaced_by_its_members_rooms() {
         let standard = vec![Size::Standard; n];
         assert_eq!(around_sized(a, n as u64, &standard), around(a, n as u64));
     };
+    // A small body among standard ones keeps more room than two standard bodies do.
+    let rows3 = around_sized(
+        &shaped(Shape::Rows, 0, Facing::Front),
+        3,
+        &[Size::Standard, Size::Standard, Size::Small],
+    );
+    assert!(nearest(&rows3) >= Size::Small.room_mm(Size::Standard) * 1000);
     let ring = shaped(Shape::Ring, 900_000, Facing::Centre);
     let rows = shaped(Shape::Rows, 1_500_000, Facing::Front);
     for n in [2, 3, 5, 8, 12, 20, 30] {

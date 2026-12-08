@@ -192,16 +192,27 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
     places_sized(a, most, space, &[])
 }
 
-/// The least distance two places of bodies of `sizes` keep, µm: the room the widest two keep ([`Size::room_mm`]), a
-/// standard pair's when fewer than two are given, and never less.
+/// The least distance two places of bodies of `sizes` keep, µm: the most room any two of them keep
+/// ([`Size::room_mm`]; a class with itself only when two are of it), and never less than two standard bodies keep.
+/// Room does not grow with size alone (a small and a standard body keep more than two standard ones), so every pair
+/// of the classes present is counted.
 fn widest(sizes: &[Size]) -> i64 {
-    let mut by: Vec<Size> = sizes.to_vec();
-    by.sort_by_key(|s| std::cmp::Reverse(s.radius_mm()));
     let standard = Size::Standard.room_mm(Size::Standard);
-    match by[..] {
-        [a, b, ..] => a.room_mm(b).max(standard) * 1000,
-        _ => standard * 1000,
+    let count = |c: Size| sizes.iter().filter(|s| **s == c).count();
+    let mut most = standard;
+    for (i, a) in Size::ALL.iter().enumerate() {
+        for b in &Size::ALL[i..] {
+            let present = if a == b {
+                count(*a) >= 2
+            } else {
+                count(*a) >= 1 && count(*b) >= 1
+            };
+            if present {
+                most = most.max(a.room_mm(*b));
+            }
+        }
     }
+    most * 1000
 }
 
 /// [`places`] for bodies of `sizes`, in fill order (#7081; none given: standard bodies). Rows, a line, pairs and a grid
