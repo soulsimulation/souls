@@ -1,0 +1,16 @@
+{
+ "source": "Recorded once from the old engine's assetIdFor (packages/engine-mars/src/catalog-adapter.ts, removed by #2839) for the test-mimos def in WorldEntityStairs.test.ts: assetId = assetIdFor(facts, paramsKey) (#6404).",
+ "facts": {
+  "ref": "test-mimos@1",
+  "hash": "1c335ced25addfcd34a632f88adcc5d0adc4b3afead0adc43e081dcb3d63cddf",
+  "box": [
+   15.553,
+   6.465,
+   7.919
+  ],
+  "slots": [],
+  "components": {}
+ },
+ "paramsKey": "{}|seen",
+ "assetId": "ew:test-mimos@1:1ba6728456"
+}

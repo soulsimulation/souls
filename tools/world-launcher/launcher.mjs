@@ -119,7 +119,7 @@ import { Agent, createServer, request } from 'node:http';
 const WORLD_AGENT = new Agent({ keepAlive: false });
 const hopless = (h) => { const { connection: _c, 'keep-alive': _k, ...rest } = h; return rest; };
 import { clientErrors } from './client-errors.mjs';
-import { platformFeed } from './feed.mjs';
+import { platformFeed, shippedFrom } from './feed.mjs';
 import { healthDash } from './health-dash.mjs';
 import { readGlitches } from './glitches.mjs';
 import { usageRollup } from './usage.mjs';
@@ -348,7 +348,7 @@ export async function openLauncher(cfg = {}) {
   const pageFlights = new Map();   // #2515: the world page being asked of the world now, by its key: arrivals meanwhile wait for it
   const partCache = new MicroCache({ maxEntries: 256, maxTotalBytes: 64 * 2 ** 20 });   // snapshot parts: long-lived, so bounded in bytes too
   const errors = clientErrors({ dir: join(dataDir, 'client-errors'), build: BUILD, log, limits: cfg.clientErrorLimits });   // lane ERR, client-errors.mjs
-  const feed = platformFeed({ dataDir, log });   // #1876: the platform feed, feed.mjs
+  const feed = platformFeed({ dataDir, log, shipped: shippedFrom(join(webDir, 'changelog.html')) });   // #1876: the platform feed, feed.mjs; #6353: only releases that shipped
   const usage = usageRollup({ dataDir, log, startMs: cfg.usageStartMs, everyMs: cfg.usageEveryMs });   // #1942: <data>/usage.sqlite, usage.mjs
   const origin = `http://127.0.0.1:${port}`;
   const publicOrigin = (cfg.publicOrigin ?? origin).replace(/\/$/, '');
@@ -483,16 +483,25 @@ export async function openLauncher(cfg = {}) {
     const n = directory.rows.get(v2)?.souls;
     return Number.isSafeInteger(n) && n >= 0 ? n : null;
   };
-  /** #6381: whether a world the new engine runs answers at its gateway (its route's loopback port, cutover.mjs
-   *  `gatewayPort`), by port: `{ ok, at, flight }`. Any HTTP answer is one; a refused, reset or silent connection (1.5 s)
+  /** #6808: the started joint activities with two or more members the world list shows, as `souls`: a world the new
+   *  engine runs, its directory row's `activities` (counted by its stream every 10 s, at most 30 s old there); any
+   *  other world, none (the old engine does not count them). */
+  const activitiesOf = (w) => {
+    const v2 = w.routeOnly ? w.slug : cutover?.v2World(w);
+    const n = v2 ? directory.rows.get(v2)?.activities : null;
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  };
+  /** #6381: whether a world the new engine runs answers at its gateway (its route's host and port, cutover.mjs
+   *  `gatewayAt`; #6537: its machine's listed address when it is on another), by `host:port`: `{ ok, at, flight }`. Any HTTP answer is one; a refused, reset or silent connection (1.5 s)
    *  is none. Asked at most every `gatewayLookMs` (10 s) per port, whatever the page asks. */
   const GATEWAY_LOOK_MS = cfg.gatewayLookMs ?? 10_000, gatewayLooks = new Map();
-  function lookGateway(port) {
-    let g = gatewayLooks.get(port);
-    if (!g) gatewayLooks.set(port, g = { ok: null, at: -Infinity, flight: null });
+  const gatewayKey = (to) => `${to.host}:${to.port}`;
+  function lookGateway(to) {
+    let g = gatewayLooks.get(gatewayKey(to));
+    if (!g) gatewayLooks.set(gatewayKey(to), g = { ok: null, at: -Infinity, flight: null });
     if (!g.flight && Date.now() - g.at >= GATEWAY_LOOK_MS) {
       g.at = Date.now();
-      g.flight = fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual', signal: AbortSignal.timeout(1500) })
+      g.flight = fetch(`http://${gatewayKey(to)}/`, { redirect: 'manual', signal: AbortSignal.timeout(1500) })
         .then((r) => { r.body?.cancel().catch(() => {}); return true; }, () => false)
         .then((ok) => { g.ok = ok; g.at = Date.now(); g.flight = null; });
     }
@@ -500,12 +509,12 @@ export async function openLauncher(cfg = {}) {
     return g.ok === null ? g.flight : null;
   }
   /** Asks the gateways of `worlds` that the new engine runs (moved or route-only), once each port is due. */
-  const lookGateways = (worlds) => Promise.all(worlds.filter(oldCold).map((w) => { const port = cutover?.gatewayPort(w); return port ? lookGateway(port) : null; }));
+  const lookGateways = (worlds) => Promise.all(worlds.filter(oldCold).map((w) => { const to = cutover?.gatewayAt(w); return to ? lookGateway(to) : null; }));
   /** #6381: a new-engine world's `status` and `state` in the world list: `running` while its gateway answers, else
    *  `not-answering` (stopped, or its route names no gateway here). Never a constant: the list once said `running` of
    *  every moved world, whatever its state. */
   const v2Status = (w) => {
-    const port = cutover?.gatewayPort(w), ok = port ? gatewayLooks.get(port)?.ok === true : false;
+    const to = cutover?.gatewayAt(w), ok = to ? gatewayLooks.get(gatewayKey(to))?.ok === true : false;
     const st = ok ? 'running' : 'not-answering';
     return { status: st, state: st };
   };
@@ -513,7 +522,7 @@ export async function openLauncher(cfg = {}) {
     const st = pool.status(w.slug), s = stats.get(w.slug), t = templateList({ all: true }).find((x) => x.id === w.template);
     // two worlds with the same shown name are told apart by their slug (the address people see), e.g. "Mars · my-mars-2"
     const twin = registry.worlds.some((x) => x !== w && sameName(x.name, w.name)), v2 = moved(w);
-    return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: t?.name ?? (w.template === 'empty' ? 'Empty plain' : w.template), createdAt: w.createdAt, owner: w.owner ?? null, god: s?.god ?? w.god ?? false, entities: v2 ? null : s?.entities ?? w.entities ?? null, seq: v2 ? null : s?.seq ?? w.seq ?? null, souls: soulsOf(w), timeZone: w.timeZone ?? null, godName: (s?.god ?? w.god) ? (w.godName ?? null) : null, ...thumbView(w), status: st.status, state: stateOf(w.slug), restarts: st.restarts ?? 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
+    return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: t?.name ?? (w.template === 'empty' ? 'Empty plain' : w.template), createdAt: w.createdAt, owner: w.owner ?? null, god: s?.god ?? w.god ?? false, entities: v2 ? null : s?.entities ?? w.entities ?? null, seq: v2 ? null : s?.seq ?? w.seq ?? null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: w.timeZone ?? null, godName: (s?.god ?? w.god) ? (w.godName ?? null) : null, ...thumbView(w), status: st.status, state: stateOf(w.slug), restarts: st.restarts ?? 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
   };
   async function worldsJson() {
     // D2: the directory names the worlds with no old twin, and counts the Souls in every world the new engine runs; the
@@ -908,7 +917,7 @@ export async function openLauncher(cfg = {}) {
   const describeRouteOnly = (w) => ({ nameTag: null, claimable: false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name,
     basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template,
     templateName: templateList({ all: true }).find((x) => x.id === w.template)?.name ?? w.template, createdAt: w.createdAt, owner: null, god: w.god,
-    entities: null, seq: null, souls: soulsOf(w), timeZone: null, godName: null, ...thumbView(w), ...v2Status(w), restarts: 0, engine: 'new' });
+    entities: null, seq: null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: null, godName: null, ...thumbView(w), ...v2Status(w), restarts: 0, engine: 'new' });
   /** The page config of a world the new engine runs (routed, with or without an old twin), else null: every field an old
    *  world's config gives (apps/server http.ts configOf), from the launcher's sign-in, the registry (or the directory's
    *  row) and the route (cutover.mjs v2Fields), never from the old process. The page inlines it (routeOnlyPage) and the
@@ -1421,13 +1430,13 @@ export async function openLauncher(cfg = {}) {
    *  reaches a world. */
   function mcpNotHere(req, res) { json(res, 404, { code: 'mcp.not-here', message: 'This server does not answer MCP: the front door routes it to the chat-app connector.' }); }
   function robotsOf(slug, headers) { const w = slug ? registry.get(slug) : null; return w && isUnlisted(w) ? { ...headers, 'x-robots-tag': NOINDEX } : headers; }
-  function proxyHttp(req, res, targetPort, { tee, path, retry, soul, maxBody = 0, slug = null, noindex = false, onData, keep, pageStream = null, pageBodies = null } = {}) {
+  function proxyHttp(req, res, targetPort, { tee, path, retry, soul, maxBody = 0, slug = null, noindex = false, onData, keep, pageStream = null, pageBodies = null, host = '127.0.0.1' } = {}) {
     if (clientGone(req, res)) return;
     const sent = performance.now();
     // Behind Caddy (a public origin other than our own) keep the visitor's x-forwarded-for, so per-person limits in
     // the worlds see people, not the proxy; locally it is set to the connecting address as before.
     const xff = behindProxy && req.headers['x-forwarded-for'] ? req.headers['x-forwarded-for'] : (req.socket.remoteAddress ?? '127.0.0.1');
-    const up = request({ agent: WORLD_AGENT, hostname: '127.0.0.1', port: targetPort, path: path ?? req.url, method: req.method, headers: { ...hopless(req.headers), 'x-forwarded-for': xff } }, (r) => {
+    const up = request({ agent: WORLD_AGENT, hostname: host, port: targetPort, path: path ?? req.url, method: req.method, headers: { ...hopless(req.headers), 'x-forwarded-for': xff } }, (r) => {
       if (res.headersSent) { r.resume(); return; }   // #2299: answered here meanwhile ("nothing new" as its world unloaded)
       // hop-by-hop headers stay on their hop: an upstream `connection: keep-alive` would turn this server's own choice
       // back on (forward() closes after its response; Node lets a user connection header override that)
@@ -1460,6 +1469,12 @@ export async function openLauncher(cfg = {}) {
     if (req.readableEnded) up.end(); else req.pipe(up);   // a retried GET: its (empty) body was already read
   }
   /** #2393: a browser asking for one of a world's pages (not the Soul API, MCP, the launcher's routes or a file). */
+  // #6360: the site's own "No page here", static: no script, nothing loaded from elsewhere, the path escaped
+  const noPage = (req, res, path) => {
+    const shown = path.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': NOINDEX })
+      .end(req.method === 'HEAD' ? undefined : `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No page here</title><body style="font:16px system-ui;max-width:640px;margin:12vh auto;padding:0 20px"><h1>No page here</h1><p>There is nothing at ${shown}.</p><p><a href="${B}/">See the worlds</a></p>`);
+  };
   const pageAsk = (req, rest) => (req.method === 'GET' || req.method === 'HEAD') && !/^\/(?:v1|mcp|__)(?:\/|$)/.test(rest) && !extname(rest) && String(req.headers.accept ?? '').includes('text/html');
   /** #2393: a page asked of a world still loading (or waiting for room) gets a small page that names the world and asks
    *  again by itself every `s` seconds (a meta refresh: no script, nothing loaded from elsewhere) until the world answers.
@@ -1869,7 +1884,7 @@ export async function openLauncher(cfg = {}) {
       const v2Slug = !cutoverWorld || !agentish ? null : cutoverWorld.routeOnly ? cutoverWorld.slug : cutover.v2World(cutoverWorld);
       const agent = v2Slug ? cutover.agent(v2Slug, agentsRest) : null;
       if (agent?.bootstrap) { if (req.method === 'GET' || req.method === 'HEAD') json(res, 200, agent.bootstrap, { 'x-content-type-options': 'nosniff' }); else json(res, 405, { refused: 'read-only' }); return; }
-      if (agent) { if (agent.port) proxyHttp(req, res, agent.port, { path: agentsRest + url.search, noindex: true }); else json(res, 503, { refused: 'world-routing-unconfigured' }); return; }
+      if (agent) { if (agent.port) proxyHttp(req, res, agent.port, { path: agentsRest + url.search, noindex: true, host: agent.host }); else json(res, 503, { refused: 'world-routing-unconfigured' }); return; }
       if (cutoverWorld && cutover.handle(req, res, cutoverWorld, url, { cold: oldCold(cutoverWorld), config: () => movedConfig(cutoverWorld) })) return;
       if (url.pathname === '/ops' || path === '/ops' || url.pathname.startsWith('/ops/') || path.startsWith('/ops/')) {
         await overview.handle(req, res, url); return;
@@ -2169,11 +2184,18 @@ export async function openLauncher(cfg = {}) {
         // 3.19 character wire files *.mesh.glb + clips-*.glb were a 404 there and /w/eden never drew). A file this release
         // lacks still goes to a world below.
         if (path.startsWith('/modular/') && marsWebDir && !/[\\%]|\.\./.test(path) && /\.(glb|json|bin|webp|png|jpe?g|svg)$/i.test(path)) { const f = inside(join(marsWebDir, 'modular'), path.slice('/modular'.length)); if (f && serveFile(res, f, 'public, max-age=86400, stale-while-revalidate=604800', req)) return; }
-        if (path.startsWith('/world-assets/')) { const f = inside(join(root, 'worlds'), decodeURIComponent(path.slice('/world-assets'.length))); if (f && serveFile(res, f, 'public, max-age=3600', req)) return; }
+        if (path.startsWith('/world-assets/')) {
+          // #6382: a malformed percent-escape is the client's bad address, not a server error
+          let rel; try { rel = decodeURIComponent(path.slice('/world-assets'.length)); } catch { json(res, 400, { ok: false, code: 'bad-path' }); return; }
+          const f = inside(join(root, 'worlds'), rel); if (f && serveFile(res, f, 'public, max-age=3600', req)) return;
+        }
         if (serveMarsStatic(req, res, path)) return;
       }
       // Anything else a world page asks for (Mars assets, engine files, …): any running world serves it (base stripped).
       // Original worlds at the root: the world the laptop proxy sent that path to (woken if asleep), as before the move.
+      // #6360: a page ask that no rule above claimed is "No page here", answered here; no world is asked or woken.
+      // The stream (/s/) and, at a legacy root, a path an original world owns still go on to a world.
+      if (pageAsk(req, path) && !/^\/s(?:\/|$)/.test(path) && !(oldRoot && legacyWorldFor(path))) { noPage(req, res, path); return; }
       const p = oldRoot ? await oldWorldPort(path) : anyRunning();
       const rootWorld = p && registry.worlds.find(w => pool.status(w.slug).port === p);
       if (rootWorld && cutover?.handle(req, res, rootWorld, url)) return;
@@ -2181,8 +2203,10 @@ export async function openLauncher(cfg = {}) {
       if (p) { proxyHttp(req, res, p, { path: B ? path + url.search : undefined, noindex: true }); return; }
       json(res, 404, { ok: false, code: 'not-found' });
     } catch (e) {
-      log(`error ${req.method} ${path}: ${e.message}`);
-      if (!res.headersSent) json(res, 500, { ok: false, code: 'internal', message: e.message }); else res.destroy();
+      // #6382: the exception goes to the log only; the caller gets a fixed message and an id to quote
+      const id = randomBytes(6).toString('hex');
+      log(`error ${id} ${req.method} ${path}: ${e.stack ?? e.message}`);
+      if (!res.headersSent) json(res, 500, { ok: false, code: 'internal', message: 'Something went wrong on our side.', requestId: id }); else res.destroy();
     }
   });
   // Idle keep-alive connections outlive the proxy's own idle timeout (Caddy's upstream default is 2 min), so the proxy, not
@@ -2191,9 +2215,9 @@ export async function openLauncher(cfg = {}) {
   server.requestTimeout = 0; server.timeout = 0; server.keepAliveTimeout = KEEP_ALIVE_MS; server.headersTimeout = KEEP_ALIVE_MS + 5_000;
   server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
   /** Pipe an upgrade to a port; `refused` (optional) runs instead when nothing answers there before the pipe starts. */
-  function pipeUpgrade(req, socket, head, p, refused) {
+  function pipeUpgrade(req, socket, head, p, refused, host = '127.0.0.1') {
     let piped = false;
-    const up = connect(p, '127.0.0.1', () => {
+    const up = connect(p, host, () => {
       piped = true;
       up.write(`${req.method} ${req.url} HTTP/${req.httpVersion}\r\n${Object.entries(req.headers).flatMap(([k, v]) => Array.isArray(v) ? v.map((x) => `${k}: ${x}`) : [`${k}: ${v}`]).join('\r\n')}\r\n\r\n`);
       if (head.length) up.write(head);
@@ -2216,7 +2240,7 @@ export async function openLauncher(cfg = {}) {
     const ws = /^\/w\/([a-z0-9][a-z0-9-]{0,62})\/v2\/ws(\?free=1)?$/.exec(rel);
     const v2Slug = !ws ? null : w ? cutover?.v2World(w) : routeOnlyWorld(ws[1]) ? ws[1] : null;
     const agent = v2Slug ? cutover?.agent(v2Slug, '/v2/ws') : null;
-    if (agent?.port) { req.url = `/v2/ws${ws[2] ?? ''}`; pipeUpgrade(req, socket, head, agent.port); return; }
+    if (agent?.port) { req.url = `/v2/ws${ws[2] ?? ''}`; pipeUpgrade(req, socket, head, agent.port, undefined, agent.host); return; }
     if (agent && w) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
     if (!w) { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
     // lane L1: WebSockets count toward the address's concurrent ceiling

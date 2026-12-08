@@ -1,0 +1,9 @@
+{
+  "title": "A conference: two lectures, a panel and a break",
+  "parts": [
+    { "title": "First lecture", "place": "Lecture with slides", "in_min": 0, "for_min": 15 },
+    { "title": "Second lecture", "place": "Lecture with slides", "in_min": 15, "for_min": 15 },
+    { "title": "Panel", "place": "Lecture with slides", "in_min": 30, "for_min": 20 },
+    { "title": "Break", "place": "Tea table", "in_min": 50, "for_min": 10 }
+  ]
+}

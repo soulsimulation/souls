@@ -162,8 +162,9 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 
 ## Release and operations
 
-- A release is main at a green nightly, or its summary says why. It is built by the release run (the engine in
-  `release-v2.yml`'s job `release`, the page in `release.yml`'s job `ship`), deployed, then looked at in a real
+- A release is main at a green nightly, or its summary says why: a real release run on a nightly that is not green
+  or is over 36 hours old stops unless its input `nightly_red_reason` gives that why. It is built by the release run
+  (the engine in `release-v2.yml`'s job `release`, the page in `release.yml`'s job `ship`), deployed, then looked at in a real
   browser on the real address: the world draws, a Soul moves, sign-in works, the home page is intact. If not, switch
   back and fix.
 - **First day comes first.** A release is not done until the `first-day` skill passes on the real address: a fresh

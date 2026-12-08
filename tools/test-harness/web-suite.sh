@@ -11,4 +11,17 @@ reporters=(--test-reporter=tap)
 if [ -n "${SUITE_COVERAGE_DIR:-}" ]; then
   reporters+=(--test-reporter="$ROOT/tools/test-harness/file-reporter.mjs" --test-reporter-destination=stdout --test-reporter-destination="$SUITE_COVERAGE_DIR/V4-web-files.jsonl")
 fi
-exec node --import="$ROOT/tools/test-harness/web-loader.mjs" --test "${reporters[@]}" --test-concurrency=1 "${files[@]}"
+status=0
+node --import="$ROOT/tools/test-harness/web-loader.mjs" --test "${reporters[@]}" --test-concurrency=1 "${files[@]}" || status=$?
+# #6363: the CPU check scripts of apps/web/test (tools/test-harness/web-checks.json `cpu`), one at a time, with the same
+# loader. A script fails on a non-zero exit or on a line that starts `skip:` (a check that cannot run is not a pass).
+while IFS= read -r check; do
+  out="$(mktemp)"
+  if node --import="$ROOT/tools/test-harness/web-loader.mjs" "apps/web/test/$check" >"$out" 2>&1 && ! grep -q '^skip:' "$out"; then
+    echo "web-check ok: $check"
+  else
+    cat "$out"; echo "web-check FAILED: $check" >&2; status=1
+  fi
+  rm -f "$out"
+done < <(node -e 'for (const f of require(process.argv[1]).cpu) console.log(f)' "$ROOT/tools/test-harness/web-checks.json")
+exit "$status"

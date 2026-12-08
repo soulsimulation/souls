@@ -60,6 +60,205 @@ fn scratch(tag: &str) -> PathBuf {
     d
 }
 
+/// #6999: a served world on the test clock. `worldd serve` with `WORLDD_TEST_CLOCK=1` runs its ticks only when the
+/// test asks (on `<socket>.clock`), each after every intent the test has sent has reached it, so every act lands on a
+/// named tick and the same test gives the same world, tick for tick, on any machine and under any load.
+///
+/// **Writing a test on it.** Serve with [`serve_clocked`] instead of [`serve_with`]; the rest is as on the wall clock,
+/// with every wait one of these, never a sleep:
+/// - [`GwSoul`]'s `send` counts each intent and waits until the world has it (in the order sent, running no tick);
+///   its `act` and `end` run the world tick by tick until the intent is answered, so a walk's end comes on the tick
+///   it ended;
+/// - [`pass`] (and [`pass_async`] in an async test) runs the world on by that much world time instead of sleeping:
+///   a poll loop that waits for bodies to settle passes the same ticks between its reads every run.
+///
+/// An intent the gateway answers itself or holds back (its own refusal, more than its turn allows) never reaches the
+/// world: the world waits five seconds for it, says so on its output and runs on, so such a test still passes but
+/// that step is not on a named tick; a test that sends one waits on its answer (`end`) before it sends the next.
+///
+/// Bounds measured on [`Instant`] stay failure bounds only: on the test clock the world runs as fast as the machine
+/// allows, and nothing it does depends on them. A world served on the wall clock ([`serve_with`]) makes [`pass`] a
+/// sleep and `GwSoul` wait on the socket, as before.
+struct TestClock {
+    path: PathBuf,
+    s: Option<UnixStream>,
+    /// The tick the world stands at.
+    tick: i64,
+    /// The intents the test has sent the world, through any connection.
+    sent: u64,
+    /// The intents answered, final (a receipt or a refusal): (the actor's id, encoded; its sequence).
+    answered: std::collections::BTreeSet<(Vec<u8>, u64)>,
+}
+
+/// The test clocks of the worlds served on one ([`serve_clocked`]), by their folder.
+static CLOCKS: std::sync::Mutex<BTreeMap<PathBuf, Arc<std::sync::Mutex<TestClock>>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// #7013: what each connection to the world's socket on a test clock waits on: the last intent sent on it (its clock,
+/// actor and sequence) and the socket it went to, by the connection's descriptor. [`socket_answer`] runs the clock until
+/// the world has answered it, so a raw connection's answer comes on a named tick as [`GwSoul`]'s does.
+#[allow(clippy::type_complexity)]
+static WAITS: std::sync::Mutex<
+    BTreeMap<i32, (Arc<std::sync::Mutex<TestClock>>, Id, u64, PathBuf)>,
+> = std::sync::Mutex::new(BTreeMap::new());
+
+/// The socket `s` is connected to.
+fn peer_of(s: &UnixStream) -> Option<PathBuf> {
+    s.peer_addr().ok()?.as_pathname().map(Path::to_path_buf)
+}
+
+/// One intent of `who`'s (sequence `seq`) sent on `s` to a world on `clock`: counted and waited for, and its answer
+/// waited on by [`socket_answer`]. Nothing on the wall clock.
+fn clock_sent(s: &UnixStream, clock: Option<&Arc<std::sync::Mutex<TestClock>>>, who: Id, seq: u64) {
+    use std::os::fd::AsRawFd;
+    let (Some(c), Some(at)) = (clock, peer_of(s)) else {
+        return;
+    };
+    c.lock().unwrap().sent_one();
+    WAITS
+        .lock()
+        .unwrap()
+        .insert(s.as_raw_fd(), (Arc::clone(c), who, seq, at));
+}
+
+/// The world's tick, µs (`answers::Config`'s default).
+const TICK_US: i64 = 50_000;
+
+/// The most world time a wait for an answer runs the world on before it fails: ten minutes.
+const ANSWER_MOST_TICKS: i64 = 600_000_000 / TICK_US;
+
+/// The test clock of the world served from `dir`, when it is served on one.
+fn clock_of(dir: &Path) -> Option<Arc<std::sync::Mutex<TestClock>>> {
+    CLOCKS.lock().unwrap().get(dir).cloned()
+}
+
+impl TestClock {
+    /// Runs the world `ticks` ticks on, once every intent sent has reached it; notes the intents those ticks answered.
+    fn run(&mut self, ticks: i64) {
+        if self.s.is_none() {
+            // Connected, it first asks where the world stands (a run to a tick already run runs none).
+            let s = UnixStream::connect(&self.path).expect("the test clock's socket");
+            // A run that never comes back fails the test by name rather than hanging it.
+            s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
+            self.s = Some(s);
+            self.ask(i64::MIN);
+        }
+        self.ask(self.tick + ticks);
+    }
+
+    /// Runs the world to tick `to` (none when it stands there or past it), as [`TestClock::run`] says.
+    fn ask(&mut self, to: i64) {
+        let s = self.s.as_mut().expect("connected");
+        let mut ask = to.to_be_bytes().to_vec();
+        ask.extend(self.sent.to_be_bytes());
+        s.write_all(&ask).expect("the test clock asked");
+        let mut b8 = [0u8; 8];
+        s.read_exact(&mut b8).expect("the test clock's tick");
+        self.tick = i64::from_be_bytes(b8);
+        let mut state = [0u8; 32];
+        s.read_exact(&mut state)
+            .expect("the test clock's state hash");
+        if std::env::var_os("SERVED_CLOCK_TRACE").is_some() {
+            let hex: String = state[..6].iter().map(|b| format!("{b:02x}")).collect();
+            eprintln!("clock tick {} sent {} state {hex}", self.tick, self.sent);
+        }
+        s.read_exact(&mut b8)
+            .expect("the test clock's count of intents");
+        // Fewer reached the world than were sent: the gateway answered or held the rest (the world said so).
+        self.sent = self.sent.min(u64::from_be_bytes(b8));
+        let mut b4 = [0u8; 4];
+        s.read_exact(&mut b4).expect("the test clock's answers");
+        for _ in 0..u32::from_be_bytes(b4) {
+            s.read_exact(&mut b4).expect("an answer's length");
+            let mut f = vec![0u8; u32::from_be_bytes(b4) as usize];
+            s.read_exact(&mut f).expect("an answer");
+            let Ok(v) = decode(&f) else { continue };
+            let Value::Map(f) = v.value else { continue };
+            let Some(Value::Map(a)) = f.get(&2) else {
+                continue;
+            };
+            let (Some(Value::Map(who)), Some(Value::Uint(seq)), Some(Value::Uint(1 | 2))) =
+                (a.get(&1), a.get(&2), a.get(&3))
+            else {
+                continue;
+            };
+            if let Some(id) = who.get(&2) {
+                self.answered.insert((encode(id).unwrap(), *seq));
+            }
+        }
+    }
+
+    /// One more intent sent: it is counted, and the world is waited for until it has it, running no tick, so intents
+    /// sent one after another on several connections reach the world in the order sent, every run.
+    fn sent_one(&mut self) {
+        self.sent += 1;
+        if self.s.is_none() {
+            self.run(0);
+        } else {
+            self.ask(self.tick);
+        }
+    }
+
+    /// Runs the world on tick by tick until `soul`'s intent `seq` is answered, receipt or refusal.
+    fn until_answered(&mut self, soul: Id, seq: u64) {
+        let key = (encode(&soul.to_value()).unwrap(), seq);
+        let from = self.tick;
+        while !self.answered.contains(&key) {
+            assert!(
+                self.tick - from < ANSWER_MOST_TICKS,
+                "intent {seq} of {soul:?} unanswered after {} ticks",
+                self.tick - from
+            );
+            self.run(1);
+        }
+    }
+}
+
+/// [`serve_with`] (no store) on the test clock (#6999, [`TestClock`]).
+fn serve_clocked(w: &Seeded, socket: &Path) -> Served {
+    serve_clocked_env(w, socket, &[])
+}
+
+/// [`serve_clocked`] with `envs` too.
+fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served {
+    let mut all = envs.to_vec();
+    all.push(("WORLDD_TEST_CLOCK", "1"));
+    let s = serve_env(w, socket, None, &all);
+    CLOCKS.lock().unwrap().insert(
+        w.dir.clone(),
+        Arc::new(std::sync::Mutex::new(TestClock {
+            path: socket.with_extension("clock"),
+            s: None,
+            tick: 0,
+            sent: 0,
+            answered: Default::default(),
+        })),
+    );
+    s
+}
+
+/// `d` of world time: on the test clock the world runs that many ticks on; on the wall clock, a sleep.
+fn pass(w: &Seeded, d: Duration) {
+    match clock_of(&w.dir) {
+        Some(c) => c
+            .lock()
+            .unwrap()
+            .run((d.as_micros() as i64 / TICK_US).max(1)),
+        None => std::thread::sleep(d),
+    }
+}
+
+/// [`pass`] in an async test.
+async fn pass_async(w: &Seeded, d: Duration) {
+    match clock_of(&w.dir) {
+        Some(c) => c
+            .lock()
+            .unwrap()
+            .run((d.as_micros() as i64 / TICK_US).max(1)),
+        None => tokio::time::sleep(d).await,
+    }
+}
+
 /// A running `worldd serve`, its output lines on a channel.
 struct Served {
     child: Child,
@@ -1043,6 +1242,23 @@ fn read_answer(v: &Value) -> Got {
 
 /// The next answer on the world's socket.
 fn socket_answer(s: &mut UnixStream) -> Got {
+    use std::os::fd::AsRawFd;
+    let fd = s.as_raw_fd();
+    let wait = WAITS.lock().unwrap().get(&fd).cloned();
+    if let Some((c, who, seq, at)) = &wait
+        && peer_of(s).as_ref() == Some(at)
+    {
+        c.lock().unwrap().until_answered(*who, *seq);
+    }
+    let got = socket_read(s);
+    if wait.is_some() && got.kind != 3 {
+        WAITS.lock().unwrap().remove(&fd);
+    }
+    got
+}
+
+/// The next answer on the world's socket, as it comes.
+fn socket_read(s: &mut UnixStream) -> Got {
     let mut len = [0u8; 4];
     s.read_exact(&mut len).expect("an answer");
     let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
@@ -2901,6 +3117,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/arrival_point.rs"]
+mod arrival_point;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
 
@@ -4879,6 +5097,8 @@ struct Hand {
     sequence: u64,
     /// The crew this Soul last acted in ([`crew_mark`]).
     crew: Option<Id>,
+    /// The world's test clock, when it is served on one ([`TestClock`], #7013).
+    clock: Option<Arc<std::sync::Mutex<TestClock>>>,
 }
 
 /// #5373: a test Soul's walk names the crew it last acted in (walk parameter 4), as the client's `carry to` does, so a
@@ -4912,6 +5132,7 @@ impl Hand {
             lineage: w.root.scope(),
             sequence: 0,
             crew: None,
+            clock: clock_of(&w.dir),
         }
     }
 
@@ -4941,6 +5162,7 @@ impl Hand {
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.s.write_all(&bytes).unwrap();
+        clock_sent(&self.s, self.clock.as_ref(), self.soul, self.sequence);
     }
 
     fn act(&mut self, verb: &str, target: Id, parameters: BTreeMap<u64, Value>) -> Got {
@@ -4997,7 +5219,7 @@ fn grips_said(w: &Seeded, crew: Id, ok: impl Fn(&str, &[Id]) -> bool) -> (String
             "no grips word for {}",
             crew.counter()
         );
-        std::thread::sleep(Duration::from_millis(100));
+        pass(w, Duration::from_millis(100));
     }
 }
 
@@ -6238,6 +6460,8 @@ struct GwSoul {
     sequence: u64,
     /// The crew this Soul last acted in ([`crew_mark`]).
     crew: Option<Id>,
+    /// The world's test clock, when it is served on one ([`TestClock`]).
+    clock: Option<Arc<std::sync::Mutex<TestClock>>>,
 }
 
 impl GwSoul {
@@ -6248,6 +6472,7 @@ impl GwSoul {
             lineage: w.root.scope(),
             sequence: 0,
             crew: None,
+            clock: clock_of(&w.dir),
         }
     }
 
@@ -6269,10 +6494,17 @@ impl GwSoul {
             reflex: false,
         };
         put(&mut self.ws, encode(&i.to_value()).unwrap()).await;
+        if let Some(c) = &self.clock {
+            c.lock().unwrap().sent_one();
+        }
     }
 
-    /// The end of this Soul's last intent: a receipt (kind 1) or a refusal (kind 2); progress is read past.
+    /// The end of this Soul's last intent: a receipt (kind 1) or a refusal (kind 2); progress is read past. On the test
+    /// clock the world runs on until the world has answered it.
     async fn end(&mut self) -> Got {
+        if let Some(c) = &self.clock {
+            c.lock().unwrap().until_answered(self.soul, self.sequence);
+        }
         loop {
             let v = next(&mut self.ws).await;
             let Value::Map(f) = &v else { continue };
@@ -6524,7 +6756,9 @@ fn stand_crew_env(
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let s = serve_env(&w, &socket, None, envs);
+    // #7013: on the test clock, so each act lands on a named tick and a run repeats.
+    let s = serve_clocked_env(&w, &socket, envs);
+    let clock = clock_of(&w.dir);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
@@ -6539,6 +6773,7 @@ fn stand_crew_env(
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         world.write_all(&bytes).unwrap();
+        clock_sent(&world, clock.as_ref(), creator_id, edits);
         let got = socket_answer(&mut world);
         planned = planned.max(got.version);
         if got.reason != "edit.stale" {
@@ -6600,6 +6835,7 @@ fn stand_crew_env(
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         world.write_all(&bytes).unwrap();
+        clock_sent(&world, clock.as_ref(), creator_id, edits);
         let got = socket_answer(&mut world);
         planned = planned.max(got.version);
         if got.reason != "edit.stale" {
@@ -8060,7 +8296,7 @@ fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
             "{what}: the holders not at their stances, mm off {offs:?}"
         );
         last = Some(feet);
-        std::thread::sleep(Duration::from_millis(300));
+        pass(w, Duration::from_millis(300));
     }
 }
 
@@ -8303,7 +8539,7 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 /// - Every part ends where it started, under the same id, and every node of the world as built is still there. The
 ///   checks read the world as its log replays from the start, so the history plays back.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
+#[ignore = "rack: reported, not blocking; the rack lane brings it back"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
     let d = scratch("a3bay");
     let (facts, slots) = yard_world(&d);
@@ -9239,7 +9475,7 @@ fn settled(w: &Seeded, soul: Id, at: Vec3, what: &str) {
             nearer.elapsed() < Duration::from_secs(10) && t0.elapsed() < Duration::from_secs(90),
             "{what}: the one behind stands {off} µm from its place {at:?}, at {here:?}"
         );
-        std::thread::sleep(Duration::from_millis(200));
+        pass(w, Duration::from_millis(200));
     }
 }
 
@@ -9259,7 +9495,27 @@ fn still(w: &Seeded, soul: Id) {
             return;
         }
         last = here;
+        pass(w, Duration::from_millis(300));
+    }
+}
+
+/// Where `bodies` stand once the world has brought them all to rest (#6994): every one's place read twice 0.3 s apart
+/// and exactly the same, as [`crew_settled`] reads a crew's node; at most 30 s.
+fn bodies_settled(w: &Seeded, bodies: &[Id], what: &str) -> Vec<Vec3> {
+    let t0 = Instant::now();
+    let read = || bodies.iter().map(|b| body_at(w, *b)).collect::<Vec<_>>();
+    let mut last = read();
+    loop {
         std::thread::sleep(Duration::from_millis(300));
+        let here = read();
+        if here == last {
+            return here;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "{what}: the bodies never came to rest: {last:?} then {here:?}"
+        );
+        last = here;
     }
 }
 
@@ -9270,7 +9526,7 @@ fn crew_settled(w: &Seeded, crew: Id) -> (Option<Id>, Option<u64>, Vec3) {
     let t0 = Instant::now();
     let mut last = where_is(w, crew);
     loop {
-        std::thread::sleep(Duration::from_millis(300));
+        pass(w, Duration::from_millis(300));
         let here = where_is(w, crew);
         if here == last {
             return here;
@@ -9733,7 +9989,7 @@ fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
 ///   world as built is still there; the checks read the world as its log replays from the start. A frame carried
 ///   home past another bay goes round beyond the bays' ends (#5441).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
+#[ignore = "rack: reported, not blocking; the rack lane brings it back"]
 async fn a4_two_teams_build_three_bays_and_take_them_down() {
     let d = scratch("a4bays");
     let (facts, slots) = three_bays_world(&d);
@@ -10631,9 +10887,16 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
         format!("{fields}, \"fork\": true}}"),
     )
     .unwrap();
+    // A fork's entries are pinned by its `boot` (#6802): the release's other revision of one is kept out, never changed.
     let (status, out) = entries_cmd("stage", &fork, &release);
     assert_eq!(status, 0, "{out}");
-    assert!(out.contains("entries: fork: kept: a fork"), "{out}");
+    assert!(
+        out.contains("entries: fork: a fork's boot pins them, kept as they are: eden:humanoid")
+            && out.contains("nothing to stage")
+            && !out.contains(" change "),
+        "{out}"
+    );
+    assert!(!fork.join("entries.next").exists(), "{out}");
     // Two copies, one upgrade each: the same bytes, and the same state at their starts.
     let mut starts = Vec::new();
     let mut bytes = Vec::new();
@@ -11433,7 +11696,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
     std::fs::write(&p, e.to_json()).unwrap();
     let w = seed_entries(&d, &facts, 8, (36, -20), Some(&d.join("entries")));
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (bay, fa, fb) = (
@@ -11536,7 +11799,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
                 "{what}: not all at their places within {} s, µm off {off:?}",
                 MOST.as_secs()
             );
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            pass_async(&w, Duration::from_millis(200)).await;
         }
     };
 
@@ -11572,7 +11835,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
             "refused: {got:?}"
         );
         // A refused leave changes nothing: the crew's last word of who holds it still names both.
-        std::thread::sleep(Duration::from_millis(500));
+        pass(&w, Duration::from_millis(500));
         let last = grips_said(&w, c, |_, _| true);
         assert_eq!(
             last,
@@ -11648,14 +11911,16 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
                 (k.z - f.z) / 1000
             );
         }
-        // Its last 0.3 m the back closes by two thirds a second: square on the slot's line within 5 s.
-        let t0 = std::time::Instant::now();
+        // Its last 0.3 m the back closes by two thirds a second: square on the slot's line within 5 s of world time
+        // (25 reads 0.2 s apart).
+        let mut reads = 0;
         let across = loop {
             let (f, k) = (body_at(&w, crew_bodies[0]), body_at(&w, crew_bodies[1]));
-            if (f.x - k.x).abs() < 50_000 || t0.elapsed() > Duration::from_secs(5) {
+            reads += 1;
+            if (f.x - k.x).abs() < 50_000 || reads > 25 {
                 break k.x - f.x;
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            pass_async(&w, Duration::from_millis(200)).await;
         };
         println!(
             "crew of {n}: the back {} mm across from the front, on the slot's line",
@@ -11666,18 +11931,49 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
             "square on the slot's line: the back {} mm across from the front",
             across / 1000
         );
-        let before: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
+        // #6994: where the crew stands once the world has brought it to rest, not a sample of it still closing on its
+        // places (within 0.3 m above) or still walking its set-in after the put's answer: how far a body had got when
+        // it was read depended on the runner's speed, not on the world.
+        let seen: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
+        let before = bodies_settled(&w, &crew_bodies, "before the set-in");
+        let moved = |a: &[Vec3], b: &[Vec3]| {
+            a.iter()
+                .zip(b)
+                .map(|(p, q)| apart_mm(*p, *q))
+                .collect::<Vec<_>>()
+        };
+        println!(
+            "crew of {n}: moved {:?} mm from first read to rest, before the set-in",
+            moved(&seen, &before)
+        );
         let got = souls[0].act("part:put", c, in_slot(bay, slots[slot])).await;
         println!(
             "crew of {n} seats beam {} in {slot}: {got:?}",
             beam.counter()
         );
         assert_eq!(got.kind, 1, "beam seated in {slot}");
+        let seen: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
+        let after = bodies_settled(&w, &crew_bodies, "after the set-in");
+        println!(
+            "crew of {n}: moved {:?} mm from the put's answer to rest",
+            moved(&seen, &after)
+        );
         // #5067: on the set-in track the front and the back stood and each side walked beside the beam, as far east
         // as it went.
+        // Where each carrier stands, µm: on the test clock the same every run (#6999).
+        println!(
+            "crew of {n}: carriers at {:?}",
+            crew_bodies
+                .iter()
+                .map(|b| {
+                    let p = body_at(&w, *b);
+                    [p.x, p.z]
+                })
+                .collect::<Vec<_>>()
+        );
         let went = where_is(&w, beam).2.x - (before[0].x + before[1].x) / 2;
-        for (k, b) in crew_bodies.iter().enumerate() {
-            let dx = body_at(&w, *b).x - before[k].x;
+        for k in 0..crew_bodies.len() {
+            let dx = after[k].x - before[k].x;
             println!(
                 "crew of {n}: carrier {k} went {} mm east; the beam {} mm",
                 dx / 1000,
@@ -12206,3 +12502,315 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
 
 #[path = "edit_served/outline_slots.rs"]
 mod outline_slots;
+
+/// Where a deck bay's beam carriers stand along the beam as the bay is built, mm from the bay's middle: beyond the
+/// beam's ends, outside the frames and clear of the frames' holders (#6940). A holder stands beside its frame's edge,
+/// 1,448 mm out. A body holding a part is never stepped aside, so a carrier's place keeps the walk's room for two
+/// bodies (`sim::unstick::APART`, 315 mm) from it: 332 mm here, within a grip's reach of the lying beam's end. It was
+/// 1,547 mm, 100 mm from the holder, reached only because the world stepped the holder aside, off its frame.
+const BAY_BEAM_END: i64 = 1_780;
+/// How far outside its frame's line a holder stands while the bay is taken down, mm (#6940): the beams' carriers
+/// stand at the seated beams' ends, 100 mm outside that line (a seated beam's grip is out of reach from further),
+/// so the holders stand clear of them, 0.4 m off, still within a grip's reach of the frame's edge.
+const HOLDER_OUT: i64 = 500;
+
+/// `z`, a frame's line, moved [`HOLDER_OUT`] away from the bay's middle.
+fn outside(z: i64) -> i64 {
+    z + z.signum() * HOLDER_OUT
+}
+
+/// What a fork's history holds of node `id` now: its kind's pin and its fields' bytes, from the fork's newest checkpoint
+/// and every record after it applied under the header it keeps (each must apply).
+fn fork_node(dir: &Path, id: Id) -> (String, Vec<u8>) {
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    let r = sim::checkpoint::restore(&dir.join("checkpoints"))
+        .unwrap()
+        .expect("the fork's checkpoint");
+    let record = r.root.record;
+    let mut copy = replica::apply::Replica::restored(header, r.tree, r.root.version.sequence);
+    let found = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
+    for bytes in found.after(record) {
+        if !sim::recorder::is_input(bytes) {
+            copy.apply(&replica::effects::Part::read(bytes).unwrap())
+                .expect("the fork's log applies");
+        }
+    }
+    let t = copy.tree();
+    let n = t.node(t.handle(id).expect("the node")).unwrap();
+    (
+        n.kind().as_str().to_owned(),
+        encode(&Value::Map(n.fields().clone())).unwrap(),
+    )
+}
+
+/// The pin of each `plain` name a line of pins names (`kinds defined: <n> [<pin>, ...]`).
+fn pin_in(line: &str, plain: &str) -> Name {
+    let at = format!("{plain}@");
+    let start = line
+        .find(&at)
+        .unwrap_or_else(|| panic!("{plain} in {line}"));
+    let end = line[start..]
+        .find([',', ']'])
+        .map_or(line.len(), |e| start + e);
+    Name::new(&line[start..end]).unwrap()
+}
+
+/// #6802: a world made from a template (a fork) gets the release's new kinds. The `empty` template is published on a
+/// library of the body and `eden:railing`; the release's adds `eden:part`, a group gesture and a new thing kind,
+/// `eden:trial_railing` (the railing's entry under another name: a thing kind that is no rack part), and changes the
+/// railing's entry. The fork's creator places a railing; then the release's move: `entries plan` lists the three as
+/// added and no change
+/// (the fork's railing is kept, its `boot` pins it), `entries stage` and the deploy's swap put them in the fork's
+/// entries, and the next start defines them in its history. The creator's place of the new thing kind and of a part
+/// (`label`'s place of `eden:part`, without its words) commit; before the move both are refused `edit.kind-unknown`.
+/// The railing placed before keeps its pin and its bytes, `header` and `boot` are the same bytes, the log before the
+/// move is unchanged record for record and the whole log applies; a second start defines nothing again.
+#[test]
+fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start() {
+    let d = scratch("fk6802");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (old, release) = (d.join("old"), d.join("release"));
+    for f in [&old, &release] {
+        std::fs::create_dir_all(f).unwrap();
+        std::fs::copy(content.join("body/humanoid.json"), f.join("humanoid.json")).unwrap();
+    }
+    let railing = std::fs::read_to_string(content.join("street/railing.json")).unwrap();
+    std::fs::write(old.join("railing.json"), &railing).unwrap();
+    std::fs::write(
+        release.join("railing.json"),
+        railing.replacen("never leaned on.", "never leaned on, changed.", 1),
+    )
+    .unwrap();
+    std::fs::write(
+        release.join("trial_railing.json"),
+        railing.replacen("\"eden:railing\"", "\"eden:trial_railing\"", 1),
+    )
+    .unwrap();
+    std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
+    // A group Soul Action too: a child of the open ground's kind, which changes no pin the fork's header holds.
+    std::fs::create_dir_all(release.join("greetings")).unwrap();
+    std::fs::copy(
+        content.join("greetings/wave_together.json"),
+        release.join("greetings/wave_together.json"),
+    )
+    .unwrap();
+    // New world, as the placement makes one: the template seeded and published on the earlier library, then forked.
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = format!("{root}/worlds/templates/empty/facts.json");
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let ground = import_eden::load(&text).expect("loads").nodes["ground"];
+    let (support, out, dir) = (d.join("support"), d.join("out"), d.join("w"));
+    let run = |args: &[&std::ffi::OsStr]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_worldd"))
+            .args(args)
+            .output()
+            .expect("worldd runs");
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    run(&[
+        "seed".as_ref(),
+        "--facts".as_ref(),
+        facts.as_ref(),
+        "--entries".as_ref(),
+        old.as_ref(),
+        "--souls".as_ref(),
+        "0".as_ref(),
+        "--at".as_ref(),
+        "0,0".as_ref(),
+        "--dir".as_ref(),
+        support.as_ref(),
+    ]);
+    templates::publish_facts(
+        &text,
+        &out,
+        "empty",
+        Some(&support),
+        Scope([0x5a; 16]),
+        vec![7; 32],
+        1_795_000_000_000_000,
+    )
+    .expect("the template is published");
+    let template = out.join("empty");
+    let through = format!("{}:1", "ab".repeat(16));
+    run(&[
+        "fork".as_ref(),
+        "--from".as_ref(),
+        template.join("ckpt").as_ref(),
+        "--template".as_ref(),
+        template.as_ref(),
+        "--to".as_ref(),
+        dir.as_ref(),
+        "--through".as_ref(),
+        through.as_ref(),
+        "--scope".as_ref(),
+        "cd".repeat(16).as_ref(),
+    ]);
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    let pinned = |plain: &str| {
+        header
+            .kinds
+            .iter()
+            .find(|k| replica::world_model::plain(k.as_str()) == plain)
+            .cloned()
+    };
+    assert!(pinned("eden:part").is_none() && pinned("eden:trial_railing").is_none());
+    let railing_pin = pinned("eden:railing").expect("the railing is pinned");
+    let w = Seeded {
+        dir: dir.clone(),
+        souls: Vec::new(),
+        // The fork's lineage, which its intents' basis names.
+        root: Id::new(Scope([0xcd; 16]), 0).unwrap(),
+        zone: header.zone,
+        ground,
+        wall: railing_pin.clone(),
+    };
+    let (_, creator) = creator(0xab);
+    // The creator's place of `kind` at (x m, 5 m) on the ground, its answer (planned against the newest version seen).
+    let place = |w: &Seeded, world: &mut UnixStream, sequence: &mut u64, kind: &Name, x: i64| {
+        let mut planned = 0;
+        loop {
+            *sequence += 1;
+            let op = Op::Place {
+                name: 1,
+                kind: kind.clone(),
+                parent: Ref::Node(ground),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(x * M, 0, 5 * M),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+            let bytes = edit_intent(w, creator, *sequence, planned, op);
+            world
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            planned = planned.max(got.version);
+            if got.reason != "edit.stale" {
+                println!("place {}: {got:?}", kind.as_str());
+                return got;
+            }
+        }
+    };
+    let mut sequence = 0;
+    let placed = {
+        let s = serve_with(&w, &d.join("s1"), None);
+        s.line("listening ", 300);
+        let mut world = connect_socket(&d.join("s1"));
+        let got = place(&w, &mut world, &mut sequence, &railing_pin, 3);
+        assert_eq!(got.kind, 1, "a railing placed before the move: {got:?}");
+        got.names[&1]
+    };
+    let before = fork_node(&dir, placed);
+    let (header_bytes, boot) = (
+        std::fs::read(dir.join("header")).unwrap(),
+        std::fs::read(dir.join("boot")).unwrap(),
+    );
+    let records = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    let unmoved = d.join("unmoved");
+    assert!(
+        Command::new("cp")
+            .arg("-R")
+            .arg(&dir)
+            .arg(&unmoved)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // The release's move (A6): the added kinds listed and no change, though the release changed the fork's railing.
+    let (status, said) = entries_cmd("plan", &dir, &release);
+    println!("plan: {said}");
+    assert_eq!(status, 0, "{said}");
+    assert!(
+        said.contains("entries: w: add eden:part ")
+            && said.contains("entries: w: add eden:trial_railing ")
+            && said.contains("entries: w: add eden:wave_together ")
+            && !said.contains(" change ")
+            && said.contains("a fork's boot pins them, kept as they are: eden:railing"),
+        "{said}"
+    );
+    let (status, said) = entries_cmd("stage", &dir, &release);
+    assert_eq!(status, 0, "{said}");
+    supervisor::deploy::swap_entries(&dir, true).unwrap();
+
+    // The next start defines them (A1, A7): the creator places each.
+    let (trial, part) = {
+        let s = serve_with(&w, &d.join("s2"), None);
+        let activities = s.line("activities: ", 300);
+        assert!(
+            activities.contains("eden:wave_together_activity"),
+            "{activities}"
+        );
+        let line = s.line("kinds defined: ", 300);
+        println!("{line}");
+        let _ = pin_in(&line, "eden:wave_together_activity");
+        let (trial, part) = (
+            pin_in(&line, "eden:trial_railing"),
+            pin_in(&line, "eden:part"),
+        );
+        let mut world = connect_socket(&d.join("s2"));
+        let got = place(&w, &mut world, &mut sequence, &trial, 8);
+        assert_eq!(got.kind, 1, "the new thing kind is placed: {got:?}");
+        let got = place(&w, &mut world, &mut sequence, &part, 13);
+        assert_eq!(got.kind, 1, "a part is placed: {got:?}");
+        (trial, part)
+    };
+    // A2: the railing placed before keeps its pin and its bytes; header and boot are the same bytes; the log before the
+    // move is unchanged and the whole log applies.
+    assert_eq!(fork_node(&dir, placed), before, "the railing placed before");
+    assert_eq!(std::fs::read(dir.join("header")).unwrap(), header_bytes);
+    assert_eq!(std::fs::read(dir.join("boot")).unwrap(), boot);
+    let after = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    assert!(after.len() > records.len(), "the definitions are logged");
+    assert_eq!(
+        after[..records.len()],
+        records[..],
+        "the log before the move"
+    );
+
+    // A3: a second start defines nothing again.
+    {
+        let s = serve_with(&w, &d.join("s3"), None);
+        let line = s.line("kinds added since the world's header: ", 300);
+        println!("{line}");
+        assert!(
+            line.contains(": 0 to define at the first tick []"),
+            "{line}"
+        );
+        s.line("listening ", 300);
+    }
+
+    // Before the move (the copy taken then), each is refused `edit.kind-unknown`.
+    let w = Seeded { dir: unmoved, ..w };
+    let s = serve_with(&w, &d.join("s4"), None);
+    s.line("listening ", 300);
+    let mut world = connect_socket(&d.join("s4"));
+    for kind in [&trial, &part] {
+        let got = place(&w, &mut world, &mut sequence, kind, 18);
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "edit.kind-unknown"),
+            "before the move: {got:?}"
+        );
+    }
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -551,9 +551,9 @@ fn give() -> R<ActivityKind> {
 /// The activity kinds a world's entries declare (C30, #3556): one for each entry whose `roles` (SA-G1a) name two or
 /// more roles (B5 refuses a kind of one), `<entry kind>_activity`, pinned by the hash of its entry's roles. A role
 /// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
-/// so a member walks, sits and talks while it plays; an offer lapses after a minute and a leave takes at most 0.4 s,
-/// as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
-/// member when the activity starts. The `now` line (SA-G1b) is not a role.
+/// so a member walks, sits and talks while it plays; an offer lapses after the kind's `lasts_s`, else a minute (three
+/// for a kind whose members stand in a shape, #6481), and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
+/// member when the activity starts. The `now` line (SA-G1b) and `lasts_s` are not roles.
 pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
     let mut by_kind = BTreeMap::new();
     for (kind, entry) in entries {
@@ -634,6 +634,37 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                     .collect(),
                 None => Vec::new(),
             };
+            // #6481: a shape sized by the count of its members (`places.shape`, `apart_mm`, `facing`), in place of
+            // slots; its facing is its shape's own when the entry gives none.
+            let shape = match v.get("places").and_then(|p| p.get("shape")) {
+                None => None,
+                Some(sh) => {
+                    use replica::arrange::{Arrange, Facing, Shape};
+                    const FACING: &str = "a role's facing is front, centre or partner (pairs)";
+                    let p = v.get("places").ok_or("a role's places")?;
+                    let shape = match sh.str() {
+                        Some("ring") => Shape::Ring,
+                        Some("rows") => Shape::Rows,
+                        Some("line") => Shape::Line,
+                        Some("pairs") => Shape::Pairs,
+                        _ => return Err("a role's shape is ring, rows, line or pairs".into()),
+                    };
+                    let facing = match p.get("facing").and_then(Json::str) {
+                        None if shape == Shape::Ring => Facing::Centre,
+                        None if shape == Shape::Pairs => Facing::Partner,
+                        None | Some("front") => Facing::Front,
+                        Some("centre") => Facing::Centre,
+                        Some("partner") if shape == Shape::Pairs => Facing::Partner,
+                        _ => return Err(FACING.into()),
+                    };
+                    Some(Arrange {
+                        shape,
+                        apart: mm(p.get("apart_mm")),
+                        row: None,
+                        facing,
+                    })
+                }
+            };
             // B10 (#4239): a role is one of the entry's links (SA-G1a); a member holds it on the entry's own thing
             // while it is a member of an activity offered or proposed there.
             let link = match entry
@@ -672,6 +703,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 claims: vec![Want::One(Class::Manipulator)],
                 mv,
                 stands,
+                shape,
                 within,
                 link,
                 least,
@@ -695,21 +727,41 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
         } else {
             String::new()
         };
+        // #6481: so is each role's shape; a kind with none keeps its pin.
+        let shapes = if out.iter().any(|r| r.shape.is_some()) {
+            let role = |r: &Role| r.shape.map_or(String::new(), |a| format!("{a:?}"));
+            format!(
+                "/shapes/{}",
+                out.iter().map(role).collect::<Vec<_>>().join("|")
+            )
+        } else {
+            String::new()
+        };
         let pin = to_hex(&sha256(
             format!(
-                "souls/activity/{kind}/{}{stands}",
+                "souls/activity/{kind}/{}{stands}{shapes}",
                 Json::Obj(roles.into_iter().cloned().collect()).to_json()
             )
             .as_bytes(),
         ));
         let name = Name::new(&format!("{kind}_activity@1220{pin}")).ok_or("an activity's name")?;
+        // #6481: how long a proposal lasts, as the kind says (`roles.lasts_s`, a member of its activity section as
+        // `now` is); else three minutes for a kind with a shape (an agent's turn often takes longer than a minute),
+        // one for the rest.
+        const LASTS: &str = "a kind's lasts_s is a whole number of seconds above zero";
+        let lasts_s: i64 = match entry.get("roles").and_then(|r| r.get("lasts_s")) {
+            Some(Json::Int(n)) => i64::try_from(*n).ok().filter(|n| *n > 0).ok_or(LASTS)?,
+            Some(_) => return Err(LASTS.into()),
+            None if out.iter().any(|r| r.shape.is_some()) => 180,
+            None => 60,
+        };
         by_kind.insert(
             kind.clone(),
             ActivityKind {
                 name,
                 revision: 1,
                 roles: out,
-                proposal_lasts: 60_000_000,
+                proposal_lasts: lasts_s.saturating_mul(1_000_000),
                 leave_within: 400_000,
                 most,
                 beat,
@@ -1393,7 +1445,9 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
 /// again. One whose entry the release changed since (a pin of the same plain name an earlier start defined, with no
 /// other pinned here) is taken at the world's revision, as [`adopt`] takes a header's: its rules are this build's
 /// definition under the world's pin, and its activity is made by that pin, so a member of one open across the restart
-/// keeps its rules. A creator's definition is never taken so. Returns the pins to define, in pin order.
+/// keeps its rules. A creator's definition is never taken so, nor written over: an added kind whose entry's plain name
+/// (`namespace:name`) a creator's definition holds is not defined, and the start says so (`kinds.added-clash`, #6802).
+/// Returns the pins to define, in pin order.
 pub(crate) fn added_kinds(
     built: &mut Built,
     tree: &replica::tree::Tree,
@@ -1405,7 +1459,7 @@ pub(crate) fn added_kinds(
         entries
             .iter()
             .find(|(k, _)| k == p || p.strip_suffix("_activity") == Some(k.as_str()))
-            .map(|(_, e)| e)
+            .map(|(k, _)| k.as_str())
     };
     // Each definition's name, and whether a start wrote it (a creator's reads as a creator's record).
     let defined: Vec<(String, bool)> = defined::nodes(tree)
@@ -1423,11 +1477,24 @@ pub(crate) fn added_kinds(
             .kinds
             .iter()
             .any(|k| plain(k.as_str()) == plain(&ours));
-        if in_header || entry_of(&ours).is_none() {
+        let Some(kind) = entry_of(&ours).filter(|_| !in_header) else {
             built.anew.push(ours);
             continue;
-        }
+        };
         if defined.iter().any(|(d, _)| *d == ours) {
+            continue;
+        }
+        // A creator's kind of the same plain name is the world's (#6802): the release's is not defined beside it, and
+        // stays unmade here (`kind-not-in-header`, per act).
+        if defined
+            .iter()
+            .any(|(d, started)| !*started && plain(d) == kind)
+        {
+            println!(
+                "kinds.added-clash: {}: the world's creator defined it",
+                plain(&ours)
+            );
+            built.anew.push(ours);
             continue;
         }
         let theirs: Vec<&String> = defined
@@ -1503,20 +1570,15 @@ fn recovered_towns(
 /// Public, data-only serving support. Only the seed's facts, flattened public entries and optional moves are
 /// named; authority, creator metadata, logs and state are deliberately outside this manifest.
 fn public_boot(dir: &Path, header: &replica::effects::Header) -> R<Vec<u8>> {
-    let hash = |p: &Path| -> R<Value> {
-        Ok(Value::Bytes(
-            sha256(&std::fs::read(p).map_err(io(p))?).to_vec(),
-        ))
-    };
-    let mut files = Vec::new();
+    boot_of(dir, &header.kinds, &entry_files(dir)?)
+}
+
+/// The files of `<dir>/entries` a manifest names: every one, each a regular JSON file, by name in order.
+fn entry_files(dir: &Path) -> R<Vec<String>> {
+    let mut names = Vec::new();
     if dir.join("entries").is_dir() {
-        let mut paths = std::fs::read_dir(dir.join("entries"))
-            .map_err(io(dir))?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(io(dir))?;
-        paths.sort();
-        for path in paths {
+        for e in std::fs::read_dir(dir.join("entries")).map_err(io(dir))? {
+            let path = e.map_err(io(dir))?.path();
             let metadata = std::fs::symlink_metadata(&path).map_err(io(&path))?;
             if !metadata.is_file() || path.extension().is_none_or(|e| e != "json") {
                 return Err("template-support-invalid: entries are regular JSON files".into());
@@ -1525,18 +1587,33 @@ fn public_boot(dir: &Path, header: &replica::effects::Header) -> R<Vec<u8>> {
                 .file_name()
                 .and_then(|s| s.to_str())
                 .ok_or("template-support-invalid")?;
-            files.push(Value::Array(vec![
-                Value::Bytes(name.as_bytes().to_vec()),
-                hash(&path)?,
-            ]));
+            names.push(name.to_owned());
         }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// [`public_boot`]'s manifest with `kinds` pinned and the entries' files `files` named, each hashed as it is now.
+fn boot_of(dir: &Path, kinds: &[Name], names: &[String]) -> R<Vec<u8>> {
+    let hash = |p: &Path| -> R<Value> {
+        Ok(Value::Bytes(
+            sha256(&std::fs::read(p).map_err(io(p))?).to_vec(),
+        ))
+    };
+    let mut files = Vec::new();
+    for name in names {
+        files.push(Value::Array(vec![
+            Value::Bytes(name.as_bytes().to_vec()),
+            hash(&dir.join("entries").join(name))?,
+        ]));
     }
     let mut values = BTreeMap::from([
         (1, Value::Bytes(b"souls/public-boot/1".to_vec())),
         (2, hash(&dir.join("facts.json"))?),
         (
             3,
-            Value::Array(header.kinds.iter().cloned().map(Value::Text).collect()),
+            Value::Array(kinds.iter().cloned().map(Value::Text).collect()),
         ),
         (4, Value::Array(files)),
     ]);
@@ -1563,6 +1640,100 @@ fn public_boot(dir: &Path, header: &replica::effects::Header) -> R<Vec<u8>> {
         Err(error) => return Err(error.to_string()),
     }
     encode(&Value::Map(values)).map_err(|e| e.to_string())
+}
+
+/// The entries' files a manifest ([`boot_of`]) names, in its order.
+fn boot_files(boot: &[u8]) -> Option<Vec<String>> {
+    let Value::Map(m) = decode(boot).ok()?.value else {
+        return None;
+    };
+    let Value::Array(files) = m.get(&4)? else {
+        return None;
+    };
+    files
+        .iter()
+        .map(|f| match f {
+            Value::Array(pair) => match pair.first()? {
+                Value::Bytes(name) => String::from_utf8(name.clone()).ok(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A fork's support as its start reads it (#6802). Its `boot` is written once, at the fork, and never again, and so is
+/// its header; the release's move may add entries beside the ones `boot` names (`entries_upgrade`), never change one.
+/// The start checks:
+///
+/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, and the facts, moves, entry point and
+///   body catalogue hash as `boot` gives, under the world's own header's kinds (which `boot` pins too);
+/// - each kind the world's header pins is, by its exact pin, among the kinds this build makes (`built`: from its code,
+///   the facts and `entries/`);
+/// - every other file in `entries/` is a `souls-entry/1` entry of a kind the header pins by no revision, nor its
+///   activity (`<kind>_activity`): a kind added since, which this start defines in the world's history
+///   ([`adopt`] leaves it new, [`added_kinds`] defines it).
+///
+/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed or gone, the
+/// header or `boot` changed, an extra file that is not an added kind's entry.
+fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
+    let refused = |why: String| format!("served-fork-support-mismatch: {why}");
+    let boot = std::fs::read(dir.join("boot")).map_err(io(dir))?;
+    let named = boot_files(&boot).ok_or_else(|| refused("boot does not read".into()))?;
+    match boot_of(dir, &header.kinds, &named) {
+        Ok(b) if b == boot => {}
+        Ok(_) => {
+            return Err(refused(
+                "boot, the world's header or a file boot names differs".into(),
+            ));
+        }
+        Err(e) => return Err(refused(format!("a file boot names: {e}"))),
+    }
+    if let Some(k) = header.kinds.iter().find(|k| !built.contains(k)) {
+        return Err(refused(format!(
+            "the world's header pins {}, which this build does not make",
+            k.as_str()
+        )));
+    }
+    let pinned = |kind: &str| {
+        header.kinds.iter().any(|k| {
+            let p = plain(k.as_str());
+            p == kind || p.strip_suffix("_activity") == Some(kind)
+        })
+    };
+    if dir.join("entries").is_dir() {
+        for e in std::fs::read_dir(dir.join("entries")).map_err(io(dir))? {
+            let path = e.map_err(io(dir))?.path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            if named.contains(&name) {
+                continue;
+            }
+            let entry = std::fs::symlink_metadata(&path)
+                .ok()
+                .filter(|m| m.is_file() && path.extension().is_some_and(|x| x == "json"))
+                .and_then(|_| std::fs::read_to_string(&path).ok())
+                .and_then(|t| json::parse(&t).ok())
+                .filter(|v| v.get("format").and_then(Json::str) == Some("souls-entry/1"));
+            match entry
+                .as_ref()
+                .and_then(|v| v.get("kind"))
+                .and_then(Json::str)
+            {
+                None => return Err(refused(format!("entries/{name} is not an entry"))),
+                Some(kind) if pinned(kind) => {
+                    return Err(refused(format!(
+                        "entries/{name}: the world's header pins {kind} already"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checks a trusted public template's support against this build, including its authoritative sealed header.
@@ -3002,6 +3173,8 @@ struct Handing {
     /// The record after the last one handed or left, and the archive's number after it.
     end: u64,
     next: u64,
+    /// #6893: the world time every record before which has been handed (or left), when the hander knows it.
+    to: Option<replica::time::Micros>,
 }
 
 impl Handover {
@@ -3052,6 +3225,19 @@ impl Handover {
         }
         (h.end, h.next) = (record + 1, number + 1);
         self.gauge(&h);
+    }
+
+    /// #6893: every record before world time `to` has been handed (or left in the log).
+    fn handed_to(&self, to: replica::time::Micros) {
+        let mut h = self.lock();
+        h.to = Some(h.to.map_or(to, |t| t.max(to)));
+    }
+
+    /// #6893: how far the world got, once the reader has taken every record handed: none while one is in the channel
+    /// or left in the log, or when the hander never said.
+    fn taken_to(&self) -> Option<replica::time::Micros> {
+        let h = self.lock();
+        h.to.filter(|_| h.queued == 0 && h.left.is_none())
     }
 
     /// The reader took a record of `len` bytes from the channel.
@@ -4118,7 +4304,7 @@ fn serve(args: &[String]) -> R<()> {
         eprintln!("worldd: stock not read ({e}); a take carries nothing");
         None
     });
-    let built = build_stocked(
+    let mut built = build_stocked(
         &std::fs::read_to_string(&facts).map_err(io(&facts))?,
         &kinds,
         stock.as_ref(),
@@ -4137,13 +4323,13 @@ fn serve(args: &[String]) -> R<()> {
         let header =
             replica::effects::Header::read(&std::fs::read(dir.join("header")).map_err(io(&dir))?)
                 .map_err(refusal)?;
-        if header.zone != built.root
-            || header.kinds != built.header.kinds
-            || std::fs::read(dir.join("boot")).map_err(io(&dir))?
-                != public_boot(&dir, &built.header)?
-        {
-            return Err("served-fork-support-mismatch".into());
+        if header.zone != built.root {
+            return Err("served-fork-support-mismatch: the header is another world's".into());
         }
+        fork_support(&dir, &header, &built.header.kinds)?;
+        // Every kind the header pins is this build's by its exact pin, so what `adopt` leaves new are the kinds the
+        // release's move added since the fork (#6802), which `added_kinds` defines at the first tick.
+        let _ = adopt(&mut built, header.clone(), &owners(&dir));
         Some(header)
     } else {
         None
@@ -4177,7 +4363,6 @@ fn serve(args: &[String]) -> R<()> {
         .map(|a| plain(a.name.as_str()))
         .collect();
     println!("activities: {}", names.join(", "));
-    let mut built = built;
     // The newest checkpoint first, so the log is read from its place (K4b): only the records after it are read and
     // held, so a restart's read follows the log since the last checkpoint, never the world's age (#2803). A fork's
     // checkpoint is its authoritative base; any other world's is the one the engine resumes from.
@@ -4583,9 +4768,19 @@ fn serve(args: &[String]) -> R<()> {
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
+    // #6893: how far the world got, records or none, passed on with the records (Handover::handed_to).
+    let synced_to = Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN));
     let mut looks = BTreeMap::new();
     imported_births(&dir, initial.header(), &catalogue, &mut born, &mut looks)?;
     let mut cfg = Config::new(built.header.lineage, EPOCH);
+    // #6999: a served test's clock. `WORLDD_TEST_CLOCK=1` runs the world in lockstep, its ticks run only when the test
+    // asks on `<socket>.clock` (`test_clock_listen`), so each act lands on a named tick and a run repeats. Only the served
+    // tests set it; a world served without it runs on the machine's clock.
+    let test_clock = std::env::var_os("WORLDD_TEST_CLOCK").is_some_and(|v| v == "1");
+    cfg.lockstep = test_clock;
+    if test_clock {
+        eprintln!("worldd: on a test clock (WORLDD_TEST_CLOCK=1): ticks run only when a test asks");
+    }
     // #5378: how long a Soul's client is away before it leaves its activities, ms (a test shortens it; 1 s at least).
     if let Some(ms) = std::env::var("WORLDD_GONE_AFTER_MS")
         .ok()
@@ -4649,6 +4844,7 @@ fn serve(args: &[String]) -> R<()> {
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
     println!("{backup}");
     cfg.synced = Some(tx);
+    cfg.synced_to = Some(Arc::clone(&synced_to));
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on Eden's calendar, written at the first tick of a world whose node holds none (C5).
@@ -4804,6 +5000,13 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
+    // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
+    // stream's first flush, which "listening" waits for, is its records (#6999).
+    if test_clock {
+        let (done, ran) = std::sync::mpsc::channel();
+        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
+        let _ = ran.recv();
+    }
     stamp("replay");
     println!(
         "restart: checkpoint {:?}, {} records read, {} applied",
@@ -4824,7 +5027,11 @@ fn serve(args: &[String]) -> R<()> {
         },
         compact_after,
     );
-    let door = world.door();
+    let mut door = world.door();
+    let counted = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    if test_clock {
+        door.counted = Some(Arc::clone(&counted));
+    }
     // The directory's word on the Souls (W11b): its file read now, before any intent is served, and again on a change.
     let told = arg(args, "--directory")
         .map(PathBuf::from)
@@ -4839,7 +5046,10 @@ fn serve(args: &[String]) -> R<()> {
         }
     });
     worldd::directory::watch(told, world.events.clone(), answers);
-    crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
+    if !test_clock {
+        crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    }
     let views_dir = views.clone();
     // "Listening" means servable: the public pointer (views/world.json) and the stream it names are there (#3746). A
     // restart already has them from its last run (the same header and key, so the same pointer); a fresh world waits
@@ -4875,11 +5085,27 @@ fn serve(args: &[String]) -> R<()> {
     std::thread::Builder::new()
         .name("synced".into())
         .spawn(move || {
-            for s in synced {
+            let mut hand = |s: answers::Synced| {
                 if let Some(o) = &mut off {
                     o.take(s.record, &s.bytes, s.input);
                 }
                 stream_handed.hand(&stream_tx, s.record, s.record, s.bytes);
+            };
+            loop {
+                // #6893: read before the channel is emptied, so every record sent before the answers thread said so
+                // is handed first; then the stream is told the world got there.
+                let to = synced_to.load(std::sync::atomic::Ordering::Acquire);
+                match synced.recv_timeout(std::time::Duration::from_millis(10)) {
+                    Ok(s) => hand(s),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                while let Ok(s) = synced.try_recv() {
+                    hand(s);
+                }
+                if to != i64::MIN {
+                    stream_handed.handed_to(to);
+                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -4976,6 +5202,9 @@ fn serve(args: &[String]) -> R<()> {
                 while let Ok((_, answer)) = sleep_rx.try_recv() {
                     let _ = answer.send(Err("stream-recovering: asked before it served".to_owned()));
                 }
+                // #6893: until the world says how far it handed (`taken_to`, once the catch-up queued meanwhile is
+                // taken), an idle stays within what the recovered stream holds.
+                writer.reached_restored();
                 measures::STREAM.serving();
                 if tries > 0 {
                     eprintln!("worldd: the public stream recovered after {tries} refused tries");
@@ -5114,13 +5343,23 @@ fn serve(args: &[String]) -> R<()> {
                             return Ok(());
                         }
                     }
+                    // #6893: how far the world got, once every record it handed is taken; idle stays within it.
+                    if let Some(to) = stream_hand.taken_to() {
+                        writer.reached(to);
+                    }
                     writer.idle(world_clock.now_us())?;
                     published(&writer);
+                    // #6808: the world list's `activities`, from this thread's copy every 10 s of world time.
+                    if let Some(n) = writer.activities(world_clock.now_us()) {
+                        measures::ACTIVITIES.set(Some(n));
+                    }
                 }
             })();
             if let Err(e) = result {
                 let fault = refusal(e);
                 measures::STREAM.stopped(&fault);
+                // Nothing counts the activities any more: unknown, not the last count.
+                measures::ACTIVITIES.set(None);
                 eprintln!("worldd: the public stream stopped, the world goes on: {fault}");
             }
         })
@@ -5156,6 +5395,13 @@ fn serve(args: &[String]) -> R<()> {
     }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;
+    if test_clock {
+        test_clock_listen(
+            &socket.with_extension("clock"),
+            world.events.clone(),
+            counted,
+        )?;
+    }
     stamp("listening");
     println!("listening {}", socket.display());
     crate::ready();
@@ -5191,6 +5437,73 @@ fn serve(args: &[String]) -> R<()> {
     Ok(())
 }
 
+/// How long a served test's clock waits for the intents a run names before it runs without them (#6999).
+const TEST_CLOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// #6999: a served test's clock, on its own socket beside the gateway's (only with `WORLDD_TEST_CLOCK=1`). Each request
+/// is 16 bytes, big-endian: the tick to run to (`i64`) and how many intents the world must have been handed first
+/// (`u64`, every intent the test sent, so none lands a tick late). The world runs every tick up to it, in lockstep,
+/// then answers: the tick it stands at (`i64`), the state hash there (32 bytes), the intents it has been handed (`u64`),
+/// and each answer frame sent since the last request (`u32` count, then each as a `u32` length and its bytes). The
+/// test's waits are these runs, so a run of the test repeats tick for tick. An intent the gateway answers itself (a
+/// refusal of its own) or holds back never reaches the world: the world waits [`TEST_CLOCK_WAIT`] for it, says so and
+/// runs on.
+fn test_clock_listen(
+    path: &Path,
+    events: std::sync::mpsc::Sender<answers::Event>,
+    counted: Arc<std::sync::atomic::AtomicU64>,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    let _ = std::fs::remove_file(path);
+    let listener = UnixListener::bind(path).map_err(io(path))?;
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            loop {
+                let mut ask = [0u8; 16];
+                if stream.read_exact(&mut ask).is_err() {
+                    break;
+                }
+                let tick = i64::from_be_bytes(ask[..8].try_into().unwrap_or([0; 8]));
+                let after = u64::from_be_bytes(ask[8..].try_into().unwrap_or([0; 8]));
+                // An intent the gateway answers itself or holds back never reaches the world: after `WAIT` the run
+                // goes on, said here, and the reply's count lets the test take it as the new start.
+                let asked = std::time::Instant::now();
+                while counted.load(std::sync::atomic::Ordering::Acquire) < after {
+                    if asked.elapsed() > TEST_CLOCK_WAIT {
+                        eprintln!(
+                            "test clock: {} of {after} intents reached the world in {} s; the run goes on",
+                            counted.load(std::sync::atomic::Ordering::Acquire),
+                            TEST_CLOCK_WAIT.as_secs()
+                        );
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let (done, ran) = std::sync::mpsc::channel();
+                if events.send(answers::Event::RunTo { tick, done }).is_err() {
+                    return;
+                }
+                let Ok(ran) = ran.recv() else { return };
+                let mut out = ran.tick.to_be_bytes().to_vec();
+                out.extend(ran.state);
+                out.extend(
+                    counted
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        .to_be_bytes(),
+                );
+                out.extend((ran.answered.len() as u32).to_be_bytes());
+                for f in &ran.answered {
+                    out.extend((f.len() as u32).to_be_bytes());
+                    out.extend(f);
+                }
+                if stream.write_all(&out).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Ok(())
+}
 #[cfg(test)]
 fn stream_writer(
     views: &Path,
@@ -5345,6 +5658,44 @@ mod tests {
         // Every declared slot is offered or named: 5 declared, 3 offered, 2 named.
         let named: usize = not_on.iter().map(|t| t.slots.len()).sum();
         assert_eq!((all, found.len() + named), (5, 5));
+    }
+
+    /// #6481: the two shaped entries read their shapes, and a proposal lasts what the kind says (`roles.lasts_s`), else
+    /// three minutes for a kind with a shape; a `lasts_s` that is not a whole number of seconds above zero is refused.
+    #[test]
+    fn i6481_a_kind_says_how_long_its_proposal_lasts() {
+        let read = |t: &str| json::parse(t).unwrap();
+        let ring = read(include_str!(
+            "../../../../content/kinds/story_circle/oral_story_circle.json"
+        ));
+        let rows = read(include_str!(
+            "../../../../content/kinds/calisthenics/group_jumping_jacks.json"
+        ));
+        let kinds = activity_kinds(&[
+            ("eden:a".to_owned(), ring.clone()),
+            ("eden:b".to_owned(), rows),
+        ])
+        .unwrap();
+        for k in &kinds {
+            assert!(
+                k.roles.iter().any(|r| r.shape.is_some()),
+                "{}",
+                k.name.as_str()
+            );
+            assert_eq!(k.proposal_lasts, 180_000_000);
+        }
+        let with = |v: &str| {
+            let mut e = ring.clone();
+            if let Json::Obj(top) = &mut e
+                && let Some((_, Json::Obj(roles))) = top.iter_mut().find(|(k, _)| k == "roles")
+            {
+                roles.push(("lasts_s".to_owned(), json::parse(v).unwrap()));
+            }
+            activity_kinds(&[("eden:a".to_owned(), e)])
+        };
+        assert_eq!(with("90").unwrap()[0].proposal_lasts, 90_000_000);
+        assert!(with("0").is_err());
+        assert!(with("\"long\"").is_err());
     }
 
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at
@@ -6463,6 +6814,36 @@ mod tests {
         let h = handover.lock();
         assert_eq!((h.queued, h.queued_bytes, h.left), (0, 0, None));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6893: the stream is told how far the world got only once it has taken every record handed: never while one is
+    /// in the channel or left in the log, and never before the hander says.
+    #[test]
+    fn taken_to_waits_for_every_record_handed() {
+        let handover = Handover::gauged(4, &measures::STREAM_QUEUE);
+        let (tx, rx) = channel();
+        assert_eq!(handover.taken_to(), None, "the hander has said nothing");
+        handover.hand(&tx, 7, 7, b"one".to_vec());
+        handover.handed_to(1_000);
+        assert_eq!(handover.taken_to(), None, "a record is in the channel");
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), Some(1_000));
+        handover.hand(&tx, 8, 8, b"two".to_vec());
+        handover.hand(&tx, 9, 9, b"three".to_vec());
+        handover.handed_to(2_000);
+        assert_eq!(
+            handover.lock().left,
+            Some((9, 9)),
+            "the second is left in the log"
+        );
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), None, "one is still left in the log");
+        handover.read_to(10, 10).unwrap();
+        assert_eq!(handover.taken_to(), Some(2_000), "all taken");
+        handover.handed_to(1_500);
+        assert_eq!(handover.taken_to(), Some(2_000), "never back");
     }
 
     /// A record sent and not yet taken comes before the records left in the log: nothing is read from the log until
@@ -7930,6 +8311,192 @@ mod header_tests {
             "the header's kind's revision stays unmade"
         );
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    /// #6802 (A4): a fork's start takes an entry its `boot` does not name only as an added kind's: one of a kind its
+    /// header pins by no revision. Anything else of its support changed is refused `served-fork-support-mismatch`,
+    /// each shown: a pinned entry's file changed or gone, `boot` or the header changed, a pin this build does not
+    /// make, an extra file whose kind the header pins already, and one that is no entry.
+    #[test]
+    fn a_fork_takes_an_added_kinds_entry_and_refuses_any_other_change_to_its_support() {
+        let header = built().header;
+        let d = folder("fork-support");
+        let entries = d.join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        std::fs::write(d.join("facts.json"), b"{}").unwrap();
+        let hall = entries.join("eden.hall.json");
+        let pinned = r#"{"format": "souls-entry/1", "kind": "eden:hall"}"#;
+        std::fs::write(&hall, pinned).unwrap();
+        // As the fork copies it from the template: written once.
+        std::fs::write(d.join("boot"), public_boot(&d, &header).unwrap()).unwrap();
+        let boot = std::fs::read(d.join("boot")).unwrap();
+        let refused = |h: &Header, built: &[Name], what: &str| {
+            let e = fork_support(&d, h, built).expect_err(what);
+            println!("{what}: {e}");
+            assert!(
+                e.starts_with("served-fork-support-mismatch: "),
+                "{what}: {e}"
+            );
+        };
+        fork_support(&d, &header, &header.kinds).expect("as forked");
+        // The release's move adds an entry of a kind the header pins by no revision: taken, and so is a build that
+        // makes it beside the header's kinds.
+        std::fs::write(
+            entries.join("trial.sign.json"),
+            r#"{"format": "souls-entry/1", "kind": "trial:sign"}"#,
+        )
+        .unwrap();
+        let mut more = header.kinds.clone();
+        more.push(Name::new(&pin("trial:sign", 9)).unwrap());
+        fork_support(&d, &header, &more).expect("an added kind's entry");
+        std::fs::write(
+            &hall,
+            r#"{"format": "souls-entry/1", "kind": "eden:hall", "owner": "place"}"#,
+        )
+        .unwrap();
+        refused(&header, &more, "a pinned entry's file changed");
+        std::fs::remove_file(&hall).unwrap();
+        refused(&header, &more, "a pinned entry's file removed");
+        std::fs::write(&hall, pinned).unwrap();
+        let other = kinds_of(&header, |k| {
+            k.pop();
+        });
+        std::fs::write(
+            d.join("boot"),
+            boot_of(&d, &other.kinds, &boot_files(&boot).unwrap()).unwrap(),
+        )
+        .unwrap();
+        refused(&header, &more, "boot changed");
+        std::fs::write(d.join("boot"), &boot).unwrap();
+        refused(&other, &more, "the header changed");
+        refused(
+            &header,
+            &header.kinds[1..],
+            "a pin of the header this build does not make",
+        );
+        let again = entries.join("again.json");
+        std::fs::write(
+            &again,
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "{}"}}"#,
+                plain(header.kinds[0].as_str())
+            ),
+        )
+        .unwrap();
+        refused(
+            &header,
+            &more,
+            "an extra file whose kind the header pins already",
+        );
+        std::fs::write(&again, "{}").unwrap();
+        refused(&header, &more, "an extra file that is no entry");
+        std::fs::remove_file(&again).unwrap();
+        fork_support(&d, &header, &more).expect("as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #6802 (A5): a creator's definition of the same plain name as a kind the release added is the world's: the
+    /// added kind is not defined beside it (the start says `kinds.added-clash`) and stays unmade here; another added
+    /// kind is defined.
+    #[test]
+    fn a_creators_kind_of_an_added_kinds_name_is_kept_and_the_added_one_is_not_defined() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let mut b = built();
+        let world = b.header.clone();
+        let place = b
+            .rules
+            .kinds
+            .values()
+            .find(|k| k.owner == "place")
+            .unwrap()
+            .clone();
+        let (sign, wave) = (pin("trial:sign", 5), pin("trial:wave", 6));
+        for p in [&sign, &wave] {
+            b.rules.kinds.insert(p.clone(), place.clone());
+        }
+        b.header = kinds_of(&b.header, |k| k.extend([sign.clone(), wave.clone()]));
+        adopt(&mut b, world.clone(), &BTreeMap::new());
+        assert_eq!(b.anew, vec![sign.clone(), wave.clone()], "both added");
+        // The creator's own `trial:sign`, as an edit commits it (`replica::edit`): a `souls:kind` node at the root.
+        let creators = replica::kinds::defined::read(
+            br#"{"format":"souls-entry/1","kind":"trial:sign","owner":"thing",
+               "geometry":{"bounds_mm":[1000,1200,1000]},"text":{"name":"sign"}}"#,
+            &|_| false,
+        )
+        .expect("a creator's record");
+        let mut copy = Replica::start(world.stored()).unwrap();
+        let root = world.zone;
+        let create = Change::Create {
+            node: Id::new(Scope([0x6c; 16]), 1).unwrap(),
+            kind: Name::new(&replica::kinds::defined::kind().0).unwrap(),
+            pose: Pose {
+                frame: Frame {
+                    node: root,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (
+                    replica::kinds::defined::NAME,
+                    Value::Text(Name::new(&creators.full).unwrap()),
+                ),
+                (
+                    replica::kinds::defined::ENTRY,
+                    Value::Bytes(creators.bytes.clone()),
+                ),
+            ]),
+        };
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: copy.tree().next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: root,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: create,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let part = Part::read(
+            &encode(&Value::Map(
+                [
+                    (1, Value::Bytes(world.hash().to_bytes())),
+                    (2, Value::Array(vec![effect.to_value()])),
+                ]
+                .into(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        copy.apply(&part).expect("the creator's definition");
+        let entry = |k: &str| {
+            (
+                k.to_owned(),
+                json::parse(&format!("{{\"kind\": \"{k}\"}}")).unwrap(),
+            )
+        };
+        let define = added_kinds(
+            &mut b,
+            copy.tree(),
+            &[entry("trial:sign"), entry("trial:wave")],
+        );
+        let names: Vec<&str> = define.iter().map(Name::as_str).collect();
+        assert_eq!(names, [wave.as_str()], "the other added kind alone");
+        assert_eq!(b.anew, vec![sign], "the release's trial:sign stays unmade");
+        assert!(
+            replica::kinds::defined::defines(copy.tree(), &Name::new(&creators.full).unwrap()),
+            "the creator's is kept"
+        );
     }
 }
 

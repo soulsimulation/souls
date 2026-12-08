@@ -5,8 +5,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bind, cameraShot, checkScene, historyCovering, momentOf, rangeShot } from './scene.mjs';
-import { capture, takeSeconds, takeUrl } from './capture.mjs';
+import { bind, cameraShot, checkScene, historyCovering, momentOf, namedCamera, namedShot, rangeShot } from './scene.mjs';
+import { parseShotTrack } from '../../apps/web/src/WorldShotTrack.ts';
+import { shotCameraMeta } from '../recording-meta/meta.mjs';
+import { capture, captureFields, takeSeconds, takeUrl } from './capture.mjs';
 
 const scene = (over = {}) => ({ name: 'a', seconds: 10, world: { template: 'worlds/templates/hello-hamlet.json' }, souls: [{ id: 'ada' }, { id: 'bo' }],
   beats: [{ at: 0, souls: ['ada'], do: ['say', 'hi'] }], ...over });
@@ -88,4 +90,29 @@ test('a still world, which never writes a later bundle, is covered once its last
   assert.equal(r.length, 10_000_000, 'start + length = toUs covers it'); assert.equal(reads, 2); assert.equal(paused, 1);
   await assert.rejects(historyCovering({ history: 'h', fromUs: 1_000_000, toUs: 10_000_000, waitS: 2, read: async () => ({ last: 0, next: null, start: 0, length: 6_000_000 }), pause: async () => {} }),
     /does not cover the take after 2 s: it ends 5.0 s into the take, before its end at 9.0 s/);
+});
+
+test('#6515: --span --camera names a camera of the page\'s own in the shot file, and the clip\'s description names it', () => {
+  assert.deepEqual(namedCamera('follow:w-3'), { follow: 'w-3' });
+  assert.deepEqual(namedCamera('wide:w-9'), { wide: { thing: 'w-9' } });
+  assert.deepEqual(namedCamera('wide:4.5,-2'), { wide: { at: [4.5, -2] } });
+  assert.deepEqual(namedCamera('broadcast'), { broadcast: true });
+  for (const other of ['{"follow":"w-3"}', 'camera.json', '', null]) assert.equal(namedCamera(other), null, String(other));
+  for (const bad of ['follow', 'follow:', 'wide:', 'broadcast:x']) assert.throws(() => namedCamera(bad), /--camera/, bad);
+  const fromUs = 5_000_000, toUs = 25_000_000;
+  for (const [text, mode] of [['follow:w-3', { mode: 'follow', body: 'w-3' }], ['wide:w-9', { mode: 'wide', thing: 'w-9' }], ['wide:4,2', { mode: 'wide', at: [4, 2] }], ['broadcast', { mode: 'broadcast', seed: 100 }]]) {
+    const shot = namedShot(namedCamera(text), { fromUs, toUs });
+    assert.deepEqual([shot.fromTick, shot.toTick, shot.dt], [100, 500, 0.05]);
+    assert.ok(parseShotTrack(JSON.parse(JSON.stringify(shot))), `the page reads ${text}`);
+    assert.deepEqual(captureFields({ shot, meta: { camera: shotCameraMeta(shot) } }).camera, { ...mode, move: shot.move, live: false, speed: 1, hour: null }, text);
+  }
+  const follow = namedShot({ follow: 'w-3' }, { fromUs, toUs });
+  assert.equal(shotCameraMeta(follow, 'follow:v2_w_3').fallback, undefined);
+  assert.deepEqual(shotCameraMeta(follow, 'wide:fallback:w-3'), { mode: 'follow', body: 'w-3', fallback: 'wide', why: 'the body was not drawn within 2 s of the start: a wide of its first known place' });
+});
+
+test('#6992: a stepped take is a range of history; a live track or no shot is refused before a browser starts', async () => {
+  const url = 'http://127.0.0.1:1/w/x/';
+  await assert.rejects(capture({ url, out: '/nonexistent/x.mp4', step: true }), /--step: a range of history/);
+  await assert.rejects(capture({ url, out: '/nonexistent/x.mp4', step: true, shot: { schema: 'souls-shot/1', live: true, seconds: 5 } }), /--step: a range of history/);
 });

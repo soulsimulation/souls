@@ -1103,3 +1103,56 @@ fn two_things_made_here_on_one_tree_take_two_places() {
         );
     }
 }
+
+/// #6493: one turned thing anywhere in the world whose boxes cannot be read (a field-12 row of three numbers) never
+/// stops another Soul's set-down elsewhere. The reader leaves it out, as it leaves out a level box's unreadable row;
+/// before, every set-down refused `setdown.frame` while it stood.
+#[test]
+fn one_unreadable_turned_thing_never_stops_a_set_down_elsewhere() {
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let mut e = built();
+    let maker = e.on_ground(spot);
+    let g = e.ground;
+    let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+    let rolled = Quat::new(w, 0, 0, y).unwrap();
+    let bad = Value::Array(vec![Value::Array([0u64, 0, 500].map(Value::Uint).to_vec())]);
+    let node = e.mint.mint().unwrap();
+    let entry = (
+        g,
+        Audience::Everyone,
+        Body::Changes(vec![replica::effects::ChangeRec {
+            change: Change::Create {
+                node,
+                kind: e.names[3].clone(),
+                pose: Pose {
+                    frame: Frame {
+                        node: g,
+                        slot: None,
+                    },
+                    position: Vec3::new(spot.x + 30_000_000, 0, spot.z),
+                    orientation: rolled,
+                    support: Support::Surface {
+                        surface: g,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(crate::ground::scene::F_SOLIDS, bad)]),
+            },
+            rest: replica::effects::Rest::new(),
+        }]),
+    );
+    // Straight into the tree, with no rebuild of the ground: the walk cut reads boxes by its own rule.
+    let p = e.world_part(vec![entry]);
+    let hd = e.header();
+    e.town
+        .tree
+        .commit(&hd, &p, &e.town.doors.rules)
+        .expect("the part commits");
+    e.town.doors.next += p.effects.len() as u64;
+    let hop = e.names[1].clone();
+    let (sd, _) = e
+        .plan(maker, What::Make(hop), Word::Here, None, Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("make beside nothing: {}: {}", r.name, r.detail));
+    assert_eq!(sd.chosen.parent, g);
+}

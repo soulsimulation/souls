@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Checks the front door from outside (Engine v2 O19, #2830; the site files are in proxy/ beside this script):
-//   node v2/tools/ops/front-check.mjs --v2 <a world the directory lists> --today <a world only today's system serves> \
+//   node v2/tools/ops/front-check.mjs --v2 <a world the directory lists> [--today <a world only today's system serves>] \
 //     [--public https://soul.game] [--old https://sim.eden.art,https://souls.game] [--alias old=slug,...] \
-//     [--unlisted <slug>] [--stream /s/<stream>/] [--points a,b] [--stopped <path>] [--map https://name=http://address,...]
+//     [--unlisted <slug>] [--stream /s/<stream>/] [--points a,b] [--stopped <path>] [--map https://name=http://address,...] \
+//     [--worlds a,b]
+// The release's check from outside (#6339): release-v2.yml's job `front-check` runs it against soul.game after the move.
+// Without --today the old-engine half of worlds, headers, robots and gateway is skipped (no listed world is on it).
 // Since 0.132 Core (F4) the front door keeps the old home: today's launcher serves every page, a switched world's included,
 // and only streams, a switched world's gateway and pairing reach the new system.
 // Points (all but `poster` by default), each PASS or a PROBLEM naming it:
-//   worlds   /w/<v2>/ and /w/<today>/ are today's pages; /w/<v2>/v1/edge/ (an old API path) is today's, never redirected
+//   worlds   /w/<v2>/ and /w/<today>/ (when named) are today's pages; /w/<v2>/v1/edge/ (an old API path) is today's, never redirected
 //   client   each world's eden.mjs and /v1/config answer 200 from today's launcher (it serves a switched world's client)
 //   aliases  each old alias, at /w/<old>/ and /worlds/w/<old>/, is a same-origin 308 to /w/<slug>/ keeping the query, and
 //            lands on today's page
@@ -15,45 +18,71 @@
 //            /v1/auth/config answers the list's issuer
 //   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
-//   list     / (the home), /v1/worlds and /v1/auth/config are today's (/v1/account/* is the directory's since #6338: pairing)
+//   list     / (the home), /v1/worlds and /v1/auth/config are today's; /v1/account/* is whoever production's front-door file
+//            sends it to (proxy/front-paths.json, #6338: the directory)
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
 //   site     /changelog, /changelog.md, /v1/feed and /ops answer from today's launcher
-//   stream   <stream>pointer (--stream, default /s/<v2>/) answers 200 from the new system
+//   stream   <stream>pointer (--stream, else the `stream` of /w/<v2>/v1/bootstrap) answers 200 from the new system
 //   gateway  /w/<v2>/v2/ws and /w/<v2>/v1/bootstrap reach the new system; for --today both stay with today's launcher
 //   pairing  /pair is the new system's pairing card; /v1/pair/*, /v1/agent/account and /v1/account/view-token reach the
 //            new system
 //   directory  each of the directory's world routes (a god's handoff and archive, a creator's welcome words and visitors:
 //            tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES) answers in the directory's shape (`refused`), never
-//            the launcher's not-found (#6340); a GET, which the directory refuses as a method
+//            the launcher's not-found (#6340); a GET, which the directory refuses as a method. /v1/agent/feedback and
+//            /v1/agent/reports are the directory's too (a WARNING, not a PROBLEM, while the front door has stamped no
+//            answer: it has never been installed, #6004), and the connector's card (/.well-known/mcp/server.json) is 200
+//   agents   for every listed world (/__sim/worlds.json, or --worlds) each gateway path of proxy/front-paths.json, one GET:
+//            the new system's answer (X-Souls-System v2: 200, 400, 401 or 405; an unknown upload 404) passes; another
+//            answer that is not 404 world.new-engine is the launcher's relay (#6553) and passes with a line saying the
+//            front door has no line for that world; world.new-engine, a 5xx or no answer (asked again after 20 s, a
+//            world may be moving) is a PROBLEM naming the world and the path
+//   files    every name in soulClient.files of /w/<v2>/v1/config answers 200 (a HEAD), and skill.md names the
+//            version soulClient.version names
 //   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After and
 //            no-store; an API path behind it (/v1/worlds) answers JSON naming `retry`, with Retry-After (#6848)
 // --map reaches a name at another address (a local stand-in); redirects are still checked against the names.
 // Read-only: GETs and HEADs, plus a POST to an unknown path that each older domain redirects before anything reads it.
-// Exit 0 on PASS.
+// Exit 0 on PASS (WARNING lines do not fail it).
 import { isMain } from '../../../tools/lib/is-main.mjs';
-import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { DIRECTORY_WORLD_ROUTES } from '../../../tools/world-launcher/cutover.mjs';
+import { rows } from '../../web/src/home/list.ts';
 
-export const POINTS = ['worlds', 'client', 'aliases', 'domains', 'sign-in', 'headers', 'robots', 'list', 'address', 'site', 'stream', 'gateway', 'pairing', 'directory'];
+export const POINTS = ['worlds', 'client', 'aliases', 'domains', 'sign-in', 'headers', 'robots', 'list', 'address', 'site', 'stream', 'gateway', 'pairing', 'directory', 'agents', 'files'];
+// What goes where behind soul.game (#6338): the gateway's agent paths, and who answers /v1/account/* on production
+export const FRONT_PATHS = JSON.parse(readFileSync(new URL('./proxy/front-paths.json', import.meta.url), 'utf8'));
+const PRODUCTION_FILE = 'soul-game-moved.caddy';
+// A path pattern made one concrete path: `uploads/1220[0-9a-f]{64}` asks for an upload nobody made
+export const concrete = (path) => path.replace(/\[[^\]]*\]\{(\d+)\}/g, (_, n) => '0'.repeat(Number(n))).replace(/\*$/, 'session');
+const AGENT_OK = [200, 400, 401, 405];
 const UA = 'souls-front-check';
 const FORGED = '203.0.113.77';   // a documentation address (RFC 5737): no visitor has it
 const COUNTER = 'goatcounter.com';
 
-export async function frontCheck({ public: pub = 'https://soul.game', old = ['https://sim.eden.art', 'https://souls.game'], v2, today, aliases = [], unlisted, stream, points = POINTS, stopped, map = {}, fetchImpl = fetch } = {}) {
-  const problems = [], seen = [];
+export async function frontCheck({ public: pub = 'https://soul.game', old = ['https://sim.eden.art', 'https://souls.game'], v2, today, aliases = [], unlisted, stream, points = POINTS, stopped, map = {}, worlds, retryMs = 20_000, fetchImpl = fetch } = {}) {
+  const problems = [], seen = [], warnings = [];
   const bad = (point, message) => problems.push(`${point}: ${message}`);
+  const warn = (point, message) => warnings.push(`${point}: ${message}`);
   const reach = (url) => { for (const [name, at] of Object.entries(map)) if (url.startsWith(name)) return at + url.slice(name.length); return url; };
   const get = (url, init = {}) => fetchImpl(reach(url), { redirect: 'manual', signal: AbortSignal.timeout(15_000), ...init, headers: { 'user-agent': UA, ...(init.headers ?? {}) } });
   const page = (path) => get(pub + path, { headers: { accept: 'text/html' } });
   const system = (r) => r.headers.get('x-souls-system') ?? 'unknown';
   const json = async (url) => { const r = await get(url, { headers: { accept: 'application/json' } }); return r.ok ? r.json() : (await r.body?.cancel(), null); };
   const done = async (r) => { await r.arrayBuffer().catch(() => {}); return r; };
+  // A world can be listed and stopped for a moment during a move: a 5xx or no answer is asked once more after retryMs.
+  const settled = async (url, init) => {
+    const once = async () => { try { const r = await get(url, init); return { r, text: init?.method === 'HEAD' ? '' : await r.text() }; } catch (e) { return { error: e.message }; } };
+    let a = await once();
+    if (a.error || a.r.status >= 500) { await new Promise((ok) => setTimeout(ok, retryMs)); a = await once(); }
+    return a;
+  };
+  const code = (text) => { try { const b = JSON.parse(text); return b?.code ?? b?.refused ?? null; } catch { return null; } };
 
   const run = {
     worlds: async () => {
       for (const [slug, flag] of [[v2, 'v2'], [today, 'today']]) {
         const want = 'today';
-        if (!slug) { bad('worlds', `no --${flag} world named`); continue; }
+        if (!slug) { if (flag === 'v2') bad('worlds', 'no --v2 world named'); else seen.push('worlds: no --today world named, its half skipped'); continue; }
         const r = await done(await page(`/w/${slug}/?from=check`));
         seen.push(`worlds: /w/${slug}/ -> ${r.status} ${system(r)}`);
         if (r.status !== 200 || system(r) !== want) bad('worlds', `/w/${slug}/ answered ${r.status} from ${system(r)}, want 200 from ${want}`);
@@ -135,6 +164,12 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
         seen.push(`list: ${path} -> ${r.status} ${system(r)}`);
         if (system(r) !== 'today' || r.status >= 500) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
       }
+      // accounts follow production's file: the paths it sends to the directory answer from the new system
+      for (const path of (FRONT_PATHS.directory.site[PRODUCTION_FILE] ?? []).filter((p) => p.endsWith('*')).map(concrete)) {
+        const r = await done(await get(pub + path, { headers: { accept: 'application/json' } }));
+        seen.push(`list: ${path} -> ${r.status} ${system(r)} (${PRODUCTION_FILE} sends it to the directory)`);
+        if (system(r) !== 'v2' || r.status >= 500) bad('list', `${path} answered ${r.status} from ${system(r)}, want the directory's (v2)`);
+      }
     },
     address: async () => {
       const r = await get(`${pub}/__sim/whoami`, { headers: { 'x-forwarded-for': FORGED } }), a = r.ok ? (await r.json()).address : (await r.body?.cancel(), null);
@@ -153,8 +188,8 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       }
     },
     stream: async () => {
-      const at = stream ?? (v2 ? `/s/${v2}/` : null);
-      if (!at) return bad('stream', 'no --stream or --v2 named');
+      const at = stream ?? (v2 ? (await json(`${pub}/w/${v2}/v1/bootstrap`))?.stream : null);
+      if (!at) return bad('stream', v2 ? `/w/${v2}/v1/bootstrap names no stream` : 'no --stream or --v2 named');
       const r = await done(await get(`${pub}${at}pointer`));
       seen.push(`stream: ${at}pointer -> ${r.status} ${system(r)}`);
       if (r.status !== 200 || system(r) !== 'v2') bad('stream', `${at}pointer answered ${r.status} from ${system(r)}, want 200 from v2`);
@@ -186,6 +221,59 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
         seen.push(`directory: ${path} -> ${r.status} ${system(r)} ${text.slice(0, 60)}`);
         if (typeof body?.refused !== 'string' || r.status === 502) bad('directory', `${path} answered ${r.status} from ${system(r)} (${text.slice(0, 60)}), want the directory's answer`);
       }
+      // a Soul's feedback and reports (#6004): the directory's (a GET it refuses as a method), never a not-found
+      for (const path of ['/v1/agent/feedback', '/v1/agent/reports']) {
+        const r = await get(pub + path, { headers: { accept: 'application/json' } }), text = await r.text(), why = code(text);
+        seen.push(`directory: ${path} -> ${r.status} ${system(r)} ${text.slice(0, 60)}`);
+        if (r.status >= 500 || !why || why === 'not-found') {
+          const said = `${path} answered ${r.status} from ${system(r)} (${text.slice(0, 60)}), want the directory's answer`;
+          if (r.headers.get('x-souls-system')) bad('directory', said);
+          else warn('directory', `${said}; a warning while the front door stamps no answer (never installed, #6004)`);
+        }
+      }
+      const card = await done(await get(`${pub}/.well-known/mcp/server.json`, { headers: { accept: 'application/json' } }));
+      seen.push(`directory: the connector's card /.well-known/mcp/server.json -> ${card.status} ${system(card)}`);
+      if (card.status !== 200) bad('directory', `the connector's card /.well-known/mcp/server.json answered ${card.status} from ${system(card)}, want 200`);
+    },
+    agents: async () => {
+      let names = worlds;
+      if (!names) {
+        const list = await json(`${pub}/__sim/worlds.json`);
+        if (!list) return bad('agents', '/__sim/worlds.json gave no list of worlds');
+        names = rows(null, list).map((row) => row.slug);
+      }
+      if (!names.length) return bad('agents', 'no listed world');
+      const paths = FRONT_PATHS.gateway.paths.map(concrete);
+      for (const slug of names) {
+        const relayed = new Set();
+        for (const path of paths) {
+          const url = `${pub}/w/${slug}/v2/${path}`, a = await settled(url, { headers: { accept: 'application/json' } });
+          if (a.error) { bad('agents', `/w/${slug}/v2/${path}: no answer (${a.error})`); continue; }
+          const { r, text } = a, sys = system(r), why = code(text);
+          seen.push(`agents: /w/${slug}/v2/${path} -> ${r.status} ${sys}${why ? ` ${why}` : ''}`);
+          // an upload nobody made is the gateway's 404 with no body; a launcher's 404 names its code
+          const ok = AGENT_OK.includes(r.status) || (r.status === 404 && path.startsWith('uploads/') && (sys === 'v2' || !why));
+          if (why === 'world.new-engine' || r.status >= 500) bad('agents', `/w/${slug}/v2/${path} answered ${r.status} ${why ?? ''} from ${sys}: the world's gateway is not reached`);
+          else if (sys === 'v2' && !ok) bad('agents', `/w/${slug}/v2/${path} answered ${r.status} ${why ?? ''} from v2, want 200, 400, 401 or 405`);
+          else if (sys !== 'v2' && !ok) bad('agents', `/w/${slug}/v2/${path} answered ${r.status} ${why ?? ''} from ${sys}, want the world's gateway`);
+          else if (sys !== 'v2') relayed.add(path);
+        }
+        if (relayed.size) seen.push(`agents: relayed, the front door has no line for ${slug} (${relayed.size} of ${paths.length} paths through the launcher)`);
+      }
+    },
+    files: async () => {
+      if (!v2) return bad('files', 'no --v2 world named');
+      const config = await json(`${pub}/w/${v2}/v1/config`), client = config?.soulClient;
+      if (!client || !Array.isArray(client.files)) return bad('files', `/w/${v2}/v1/config names no soulClient.files`);
+      for (const { name } of client.files) {
+        const r = await done(await get(`${pub}/w/${v2}/${name}`, { method: 'HEAD' }));
+        seen.push(`files: /w/${v2}/${name} -> ${r.status} ${system(r)}`);
+        if (r.status !== 200) bad('files', `/w/${v2}/${name} answered ${r.status} from ${system(r)}, want 200 (soulClient.files names it)`);
+      }
+      const skill = await get(`${pub}/w/${v2}/skill.md`), text = await skill.text();
+      const named = /^\s*version:\s*"?([^"\s]+)"?\s*$/m.exec(text)?.[1] ?? null;
+      seen.push(`files: skill.md names version ${named ?? 'none'}; soulClient.version ${client.version}`);
+      if (skill.status !== 200 || named !== client.version) bad('files', `/w/${v2}/skill.md names version ${named ?? 'none'} (${skill.status}), want ${client.version} (soulClient.version)`);
     },
     poster: async () => {
       if (!stopped) return bad('poster', 'name a page behind a stopped origin with --stopped');
@@ -198,8 +286,8 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       if (api.status < 500 || !Number.isFinite(retry) || !api.headers.get('retry-after')) bad('poster', `/v1/worlds answered ${api.status} (${text.slice(0, 60)}), want JSON naming retry with Retry-After`);
     },
   };
-  for (const p of points) { try { await run[p](); } catch (e) { bad(p, e.message); } }
-  return { pass: problems.length === 0, problems, seen };
+  for (const p of points) { try { if (!run[p]) throw Error(`no such point (${Object.keys(run).join(', ')})`); await run[p](); } catch (e) { bad(p, e.message); } }
+  return { pass: problems.length === 0, problems, warnings, seen };
 }
 
 if (isMain(import.meta.url)) {
@@ -208,8 +296,9 @@ if (isMain(import.meta.url)) {
   const pairs = (k) => (list(k) ?? []).map((p) => { const i = p.indexOf('='); return [p.slice(0, i), p.slice(i + 1)]; });
   const r = await frontCheck({ public: opt('--public', 'https://soul.game'), old: list('--old') ?? ['https://sim.eden.art', 'https://souls.game'],
     v2: opt('--v2'), today: opt('--today'), aliases: pairs('--alias'), unlisted: opt('--unlisted'), stream: opt('--stream'), stopped: opt('--stopped'),
-    points: list('--points') ?? POINTS, map: Object.fromEntries(pairs('--map')) });
+    points: list('--points') ?? POINTS, map: Object.fromEntries(pairs('--map')), worlds: list('--worlds') });
   for (const s of r.seen) console.log(`  ${s}`);
+  for (const w of r.warnings) console.log(`  WARNING ${w}`);
   for (const p of r.problems) console.log(`  PROBLEM ${p}`);
   console.log(r.pass ? 'PASS' : 'FAIL');
   process.exitCode = r.pass ? 0 : 1;

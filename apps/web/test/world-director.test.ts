@@ -24,7 +24,7 @@ test('VF1 director: the opening waits for the town views (scenery after people)'
 });
 
 test('phone arrival: the opening view was shown under the lifted card, so the first choice is a busy Soul, once', () => {
-  const input=(t:number):DirectorInput=>({bodies:[body('reader',70,-5,'read'),body('w',0,30+t,'walk')],speaking:new Map(),now:t,landmarks:L});
+  const input=(t:number):DirectorInput=>({bodies:[body('reader',70,-5,'read'),body('w',t*.1,10,'walk')],speaking:new Map(),now:t,landmarks:L});
   const plain=new WorldDirector(1);
   assert.equal(plain.choose(input(0))?.key,'landmark:commons','desktop: the establishing opening as before');
   const d=new WorldDirector(1);d.openingShown=true;
@@ -182,7 +182,8 @@ test('#2202 recency: a subject, place and type just shown weigh less; no subject
 test('#2202 fallback: with nothing eventful on, the town views are a plain shuffle, never one of the last half again', () => {
   const many:Landmark[]=['a','b','c','d','e','f','g','h'].map((id,i)=>({id,label:id,p:[i*50,20,30],target:[i*50,1,0]}));
   const walkers=(t:number):DirectorInput=>({bodies:[body('w',500+t,500,'walk')],speaking:new Map(),now:t,landmarks:many});
-  const views=(s:number)=>order(s,walkers,400).map(([,k])=>k);
+  // (#7048: the walker is near no view, so the first choice is the walker; the shuffle is what follows)
+  const views=(s:number)=>{const v=order(s,walkers,400).map(([,k])=>k);assert.equal(v[0],'soul:w');return v.slice(1);};
   const all=[1,2,3,4,5,6].map(views);
   for(const v of all){assert.ok(v.every(k=>k.startsWith('landmark:')),v.join());for(let i=1;i<v.length;i++)assert.ok(!v.slice(Math.max(0,i-4),i).includes(v[i]),'none of the last half again: '+v.join());}
   assert.ok(new Set(all.map(v=>v.join())).size>=5,'different orders per page load');
@@ -359,8 +360,28 @@ test('#5182 A2: at night with walkers only and no view near a Soul, the first ch
 });
 
 test('#5182 A3: by day, and with daylight not given, the opening is landmarks[0] for 7 s as before', () => {
+  // (#7048: with an awake Soul near the opening view; with none near, the first choice is a Soul)
+  const near=(daylight?:number|null)=>(t:number):DirectorInput=>({...nightTown(daylight)(t),bodies:[...nightTown(daylight)(t).bodies,body('c',10,5,'idle')]});
   for(const daylight of [.8,.2,null,undefined]){
     const d=new WorldDirector(1);
-    assert.deepEqual(run(d,nightTown(daylight),0,7),['landmark:commons'],`daylight ${daylight}`);
+    assert.deepEqual(run(d,near(daylight),0,7),['landmark:commons'],`daylight ${daylight}`);
   }
+});
+
+// #7048: Eden opened Live, "1 Soul awake", on an empty town view: an idle Soul far from the opening view never took the camera.
+test('#7048: by day, Souls awake and none near the opening view: the first choice is a Soul at once, idle included', () => {
+  const lone=(t:number):DirectorInput=>({bodies:[body('s',-120,90,'idle')],speaking:new Map(),now:t,landmarks:L3,daylight:.8});
+  for(let seed=1;seed<=10;seed++){
+    const d=new WorldDirector(seed,{cast:true});
+    assert.equal(d.choose(lone(0))?.key,'soul:s',`seed ${seed}: no empty opening view`);
+    assert.deepEqual(run(d,lone,.25,MIN_HOLD),['soul:s'],`seed ${seed}: held, not cut back to the town`);
+  }
+  const phone=new WorldDirector(1);phone.openingShown=true;
+  assert.equal(phone.choose(lone(0))?.key,'soul:s','the phone, whose card lifted over the opening view, the same');
+  const sleepers=new WorldDirector(1),asleep=(t:number):DirectorInput=>({...lone(t),bodies:[body('a',-120,90,'sleep'),body('b',-121,90,'sleep')]});
+  assert.deepEqual(run(sleepers,asleep,0,7),['landmark:commons'],'only sleepers: the opening as before');
+  const swimmer=new WorldDirector(1),swim=(t:number):DirectorInput=>({...lone(t),bodies:[body('s',-120,90,'swim',-2)]});
+  assert.deepEqual(run(swimmer,swim,0,7),['landmark:commons'],'only a swimmer in the water: the opening as before');
+  const by=new WorldDirector(1),near=(t:number):DirectorInput=>({...lone(t),bodies:[body('s',10,5,'idle')]});
+  assert.deepEqual(run(by,near,0,7),['landmark:commons'],'an awake Soul near the opening view: the opening as before');
 });

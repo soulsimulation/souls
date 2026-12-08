@@ -284,7 +284,8 @@ slot) with the stance the request named. Postures are the controller's stance in
 Neither is a jump (P4d). Over the sit's start-up the world glides the body from where it stands onto its place in the
 seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
 contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
-long as a sit's lowering), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
+long as a sit's lowering), or as long as a walk takes over a longer step (`slots::step_off_time`, #6823: a boat's
+seat and the bank it is boarded from), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
 support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
 pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
 is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
@@ -295,7 +296,10 @@ While its line is over the floor's cut (its thing's own boxes, the solids a thin
 slot's height, and it comes down only where the line first stands on the floor, so it never sinks into a collider.
 With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`. A
 stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
-line through its drawn deck: steps or a ramp are content. A sit (not a lie) turns the body the way the seat
+line through its drawn deck: steps or a ramp are content. Getting on is its mirror (#5695): a body handed in
+standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
+the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
+tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat
 faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
 seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
 body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
