@@ -487,27 +487,15 @@ fn a3_6940_a_walk_to_where_a_holder_stands_takes_another_place() {
     );
 }
 
-/// #6940's co-member scene, not a rack: two members of one started activity stand on the open ground, both in its
-/// crew. One holds with a hand; the other is sent to the very point the holder stands on. With `shares`, the two
-/// hold each other ([`sim::host::Runner::holding_each_other`]). Returns the ended walks, how far the holder moved
-/// (um) and the count of `souls:step-aside`.
-fn co_member_walks_to_a_holder(shares: bool) -> (Vec<Ended>, i64, usize) {
+/// #6940's co-member scene, not a rack: the ringed walker's walk is stalled behind the still body in the gap, its only
+/// way ([`stalled`]). The two are members of one started activity, both in its crew, and the still body then takes a
+/// hold with one hand. With `shares`, the two hold each other ([`sim::host::Runner::holding_each_other`]). The world
+/// makes way for the walker, then the clock runs until its walk ends. Returns the bodies the make-way stepped aside,
+/// the ended walks, how far the holder moved (um) and the count of `souls:step-aside`.
+fn stalled_behind_a_co_member_holder(shares: bool) -> (usize, Vec<Ended>, i64, usize) {
     use replica::bodies::{SkillShape, Want};
-    let (town, ground) = town();
-    let frame = Frame {
-        node: ground,
-        slot: None,
-    };
-    let held_at = Vec3::new(at1().x + 3_000_000, 0, at1().z);
-    let p1 = town.surfaces[&ground]
-        .place(w1(), frame, at1(), Quat::IDENTITY)
-        .expect("on the ground");
-    let ph = town.surfaces[&ground]
-        .place(still(), frame, held_at, Quat::IDENTITY)
-        .expect("on the ground");
-    let mut b = Bodies::new(town, 50_000).expect("the bodies");
-    b.add_body(humanoid(), p1).expect("a body");
-    b.add_body(humanoid(), ph).expect("a body");
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+    let (mut b, mut ended, mut entries) = stalled(far, None);
     let activity = BTreeSet::from([id(6941)]);
     b.runner.crews(BTreeSet::from([still(), w1()]));
     b.runner.activity_memberships(BTreeMap::from([
@@ -529,13 +517,12 @@ fn co_member_walks_to_a_holder(shares: bool) -> (Vec<Ended>, i64, usize) {
             },
         )
         .expect("its hand holds");
-    let (mut ended, mut entries) = (Vec::new(), Vec::new());
-    send(&mut b, w1(), id(6940), held_at);
+    let made = b.make_way(w1()).len();
     let mut moved = 0;
-    for _ in 0..400 {
+    for _ in 0..1_200 {
         tick(&mut b, &mut ended, &mut entries);
-        moved = moved.max(gap_of(place(&b, still()), held_at));
-        if ended.iter().any(|(i, _)| *i == id(6940)) {
+        moved = moved.max(gap_of(place(&b, still()), gap()));
+        if ended.iter().any(|(i, _)| *i == id(6188)) {
             break;
         }
     }
@@ -545,34 +532,38 @@ fn co_member_walks_to_a_holder(shares: bool) -> (Vec<Ended>, i64, usize) {
         .filter(|v| v.name.as_str() == "souls:step-aside")
         .count();
     println!(
-        "A4 #6940 (shares the claim: {shares}): the co-member's walk ended {ended:?}, {} um from the holder; the \
-         holder moved {moved} um; step asides {aside}",
-        gap_of(place(&b, w1()), held_at)
+        "A4 #6940 (shares the claim: {shares}): the make-way stepped {made} aside; the walk ended {ended:?} at {} us, \
+         {} um from its goal; the holder moved {moved} um; step asides {aside}",
+        b.runner.now,
+        gap_of(place(&b, w1()), out())
     );
-    (ended, moved, aside)
+    (made, ended, moved, aside)
 }
 
-/// #6940: one shared activity is not a shared claim. The holder never moves and nobody is stepped aside for a member
-/// of its activity that holds nothing of its: only the one it holds, or a carrier of its own load, moves a holder
-/// ([`sim::host::Runner::shares_claim`]). The walk ends all the same.
+/// #6940: one shared activity is not a shared claim. A walker stalled behind a holder of its own activity, holding
+/// nothing of its, does not move it: the make-way steps nobody aside, the holder never moves, and the walk ends by
+/// name. Only the one it holds, or a carrier of its own load, moves a holder ([`sim::host::Runner::shares_claim`]).
 #[test]
 fn a4_6940_a_holder_is_not_moved_for_a_walker_of_its_own_activity() {
-    let (ended, moved, aside) = co_member_walks_to_a_holder(false);
+    let (made, ended, moved, aside) = stalled_behind_a_co_member_holder(false);
+    assert_eq!(made, 0, "the make-way steps nobody aside");
     assert_eq!(moved, 0, "the holder never moves");
     assert_eq!(aside, 0, "nobody is stepped aside");
     assert!(
-        ended.iter().any(|(i, _)| *i == id(6940)),
+        ended.iter().any(|(i, _)| *i == id(6188)),
         "the walk ended: {ended:?}"
     );
 }
 
-/// A4's twin: the same scene, but the two hold each other. The holder is stepped aside, as any still body.
+/// A4's twin: the same scene, but the two hold each other. The holder is stepped aside, as any still body, and the
+/// walk ends.
 #[test]
 fn a4_6940_a_holder_is_stepped_aside_for_the_one_it_holds() {
-    let (ended, _, aside) = co_member_walks_to_a_holder(true);
-    assert!(aside >= 1, "the holder is stepped aside: {aside}");
+    let (made, ended, moved, aside) = stalled_behind_a_co_member_holder(true);
+    assert_eq!(made, 1, "the make-way steps the holder aside");
+    assert!(aside >= 1 && moved > 0, "the holder is stepped aside: {aside}, {moved} um");
     assert!(
-        ended.iter().any(|(i, _)| *i == id(6940)),
+        ended.iter().any(|(i, _)| *i == id(6188)),
         "the walk ended: {ended:?}"
     );
 }
