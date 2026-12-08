@@ -3107,12 +3107,6 @@ fn i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising() {
         return;
     }
     up.expect("rose from the bed");
-    for (n, h) in &samples {
-        if !(h.from == Owner::Mover && h.to == Owner::Mover) || h.pose.frame.node == bed {
-            println!("PROBE part {n} at {} {:?}->{:?} frame-is-bed {} slot {:?} support {:?}", h.at, h.from, h.to, h.pose.frame.node == bed, h.pose.frame.slot, h.pose.support);
-        }
-    }
-    println!("PROBE samples {} last at {:?}", samples.len(), samples.last().map(|s| (s.0, s.1.at)));
     let lie = samples
         .iter()
         .position(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == bed)
