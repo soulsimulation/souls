@@ -541,10 +541,26 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
                 println!("  built whole: {w}");
             }
             rebuilds.push(us);
+            let kind = match &r.fresh {
+                sim::walk::town::Fresh::Whole(_) => "whole".to_string(),
+                sim::walk::town::Fresh::Squares(sq, _, bs) => {
+                    format!("squares {} buildings {}", sq.len(), bs.len())
+                }
+                sim::walk::town::Fresh::Buildings(bs) => format!("buildings {}", bs.len()),
+            };
+            let wc = r.whole_classes();
+            let before: std::collections::BTreeMap<Id, usize> = t.stale.clone();
             let t1 = Instant::now();
             t.install(r, &part)
                 .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
             installs.push(t1.elapsed().as_micros());
+            let fresh: Vec<usize> = t
+                .stale
+                .iter()
+                .filter(|(w, r)| before.get(w) != Some(r))
+                .map(|(_, r)| *r)
+                .collect();
+            println!("DIAG install at tick {n}: {kind}; whole classes {wc:?}; newly stale ranks {fresh:?}");
             (inst, stale) = (*installs.last().unwrap(), t.stale.len());
             busy = false;
         }
