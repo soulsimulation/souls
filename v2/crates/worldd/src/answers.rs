@@ -7159,7 +7159,7 @@ fn answer_loop<S: Storage + 'static>(
 const PROGRESS_EVERY: Duration = Duration::from_millis(10);
 
 /// The clock's newest tick's end, and [`Config::synced_to`].
-type Progress = (
+type SyncedProgress = (
     Arc<std::sync::atomic::AtomicI64>,
     Arc<std::sync::atomic::AtomicI64>,
 );
@@ -7168,7 +7168,7 @@ type Progress = (
 /// what every record sent covers. The clock's mark only when no tick waits, read before the queue is looked at, so
 /// a tick the clock sent before raising it is never passed; a tick found waiting is kept in `next` for the next batch.
 fn pass_progress(
-    progress: &Progress,
+    progress: &SyncedProgress,
     ticks: &Receiver<Tick>,
     next: &mut Option<Tick>,
     to: Option<Micros>,
@@ -9119,7 +9119,7 @@ mod tests {
             size: 1,
             to: Some(to),
         };
-        let progress: Progress = (
+        let progress: SyncedProgress = (
             Arc::new(AtomicI64::new(Micros::MIN)),
             Arc::new(AtomicI64::new(Micros::MIN)),
         );
