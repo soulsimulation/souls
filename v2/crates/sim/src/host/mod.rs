@@ -1505,6 +1505,15 @@ impl Runner {
         self.activity_memberships = memberships;
     }
 
+    /// Whether bodies `a` and `b` are members of one started activity now, as the host last said
+    /// ([`Runner::activity_memberships`]).
+    pub fn shares_activity(&self, a: Id, b: Id) -> bool {
+        match (self.activity_memberships.get(&a), self.activity_memberships.get(&b)) {
+            (Some(x), Some(y)) => !x.is_disjoint(y),
+            _ => false,
+        }
+    }
+
     /// Guard standing Follow orders before their inputs are handed on and logged. These skills belong to
     /// `Orders`, not `Runner::runs`, but use the same live memberships and physical mover checks.
     pub fn guard_order_inputs(
