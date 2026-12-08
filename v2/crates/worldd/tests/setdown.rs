@@ -10,6 +10,8 @@
 //! - #4120: a take right after a make reaches the made thing at its slot's point, and a take right after a set-down
 //!   reaches the thing where it was put: reach reads the world's tree as committed, not the town's, which no take,
 //!   make or plain set-down reaches.
+//! - #4113: a thing made through a Make form into its entry's declared output slot has the bench as parent, that slot,
+//!   Slot support and no offset, so its frame is the slot's point, not the bench's origin; the same after a restart.
 //! - #6575: things made at a body's feet, checked off the clock (`worldd::setdown::check_makes`): two and four flat
 //!   pieces each take their own place, clear of the body by its own class's cut; a body with no clear place round it
 //!   is refused `setdown.no-room`, and a kind walkers go round `effect-not-built`, with nothing returned.
@@ -958,6 +960,81 @@ fn i4120_a_take_right_after_a_set_down_reaches_the_thing_where_it_was_put() {
     again.expect("taken where it was put");
     assert_eq!(at(&run.replay(), vessel()).0, Some(body), "held again");
     run.stop();
+}
+
+/// Where the made thing stands on the open ground (µm): its frame resolved through its parent's slot point.
+fn made_frame(r: &Replica, made: Id) -> Vec3 {
+    let t = r.tree();
+    let x = sim::ground::scene::xform_to(
+        t,
+        t.handle(made).expect("made"),
+        t.handle(ground()).expect("ground"),
+    )
+    .expect("resolved to the ground");
+    x.pos
+}
+
+/// #4113: a thing made through a Make form into the entry's declared output slot is the slot's, in the world's record:
+/// parent the bench, the declared slot, Slot support, no offset, so its frame is the slot's point (2.5 m west and
+/// 900 mm up from the bench's origin), not the bench's origin. The same after a restart from the log, which is what a
+/// fresh viewer is served.
+#[test]
+fn i4113_a_made_thing_stands_on_its_declared_output_slot() {
+    let (run, mut a, _b) = serve("i4113");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    a.act("test:make", Some(bench()), BTreeMap::new())
+        .expect("the make lands");
+    let r = run.replay();
+    let made = made_on_bench(&r).expect("a thing in the bench's slot");
+    // The entry's declared output slot: its number and point, as the bench's field 13 carries them.
+    let rows = replica::kinds::defined::slots_of(&bench_entry()).expect("the bench's slot");
+    let Value::Array(rows) = rows else {
+        panic!("slot rows")
+    };
+    let Value::Array(out) = &rows[0] else {
+        panic!("one slot row")
+    };
+    let Value::Uint(out_slot) = out[0] else {
+        panic!("the slot's number")
+    };
+    let declared = bench_at().plus(Vec3::new(-2_500_000, 900_000, 0)).unwrap();
+    let check = |r: &Replica, when: &str| {
+        let t = r.tree();
+        let n = t.node(t.handle(made).expect("made")).expect("made");
+        let place = n.place().expect("placed");
+        assert_eq!(n.parent(), Some(bench()), "{when}: the bench is its parent");
+        assert_eq!(
+            n.slot(),
+            Some(out_slot),
+            "{when}: in the declared output slot"
+        );
+        assert!(
+            matches!(place.support, Support::Slot),
+            "{when}: held by the slot: {:?}",
+            place.support
+        );
+        assert_eq!(
+            place.position,
+            Vec3::ZERO,
+            "{when}: no offset from the slot's point"
+        );
+        let frame = made_frame(r, made);
+        println!(
+            "#4113 {when}: made at {frame:?}; slot point {declared:?}; bench origin {:?}",
+            bench_at()
+        );
+        assert_eq!(
+            frame, declared,
+            "{when}: its frame is the declared slot's point"
+        );
+        assert_ne!(frame, bench_at(), "{when}: not the bench's origin");
+    };
+    check(&r, "served");
+    let bytes = run.bytes();
+    run.stop();
+    let (again, _a2, _b2) = serve_on("i4113-restart", Mem::with(bytes), None);
+    check(&again.replay(), "after a restart");
+    again.stop();
 }
 
 /// #6575: the world's half of a form's `create` into `here`.
