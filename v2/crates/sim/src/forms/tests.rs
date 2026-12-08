@@ -1935,6 +1935,73 @@ fn a_seated_body_asked_a_form_elsewhere_that_walks_rises_first() {
     );
 }
 
+/// #6822 (Eden's café): a body seated on one thing, asked to sit on another 2 m off (a sofa's `sit`, from a stool),
+/// rises from its seat first, walks to the other seat's stand point and sits there. Its form has a sit of its own but
+/// no rise, so its walk was made on legs the first seat held and refused `resource-held`.
+#[test]
+fn i6822_a_seated_body_asked_to_sit_elsewhere_rises_first() {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let sit = |on: Option<Id>| Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on,
+    };
+    b.steps(body, chair, vec![sit(None)], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    // A second seat of the same shape, 2 m off: its place in the world's seats, its stand point the thing's own.
+    const CHAIR: &str = include_str!("../../../replica/fixtures/seats/chair.diag");
+    let place = replica::moves::Place::from_value(
+        &decode(&fixture_bytes(CHAIR).expect("bytes"))
+            .expect("decodes")
+            .value,
+    )
+    .expect("the chair's place");
+    let other = b.mint.mint().expect("id");
+    let at = crate::slots::PlaceAt {
+        thing: other,
+        place: place.clone(),
+        point: Vec3::new(0, place.height, 2_000_000),
+        facing: Quat::IDENTITY,
+        floor: fixture(1),
+        more: Vec::new(),
+        turns: Vec::new(),
+    };
+    let to = at.stand().expect("a stand point");
+    assert_ne!((to.x, to.z), (stand.x, stand.z), "another seat's stand point");
+    b.slots.as_mut().expect("seats").add(at).expect("a place");
+    b.snap.things.insert(other, (to, BTreeMap::new()));
+    let walk = Step::WalkTo {
+        point: Name::new("seat").expect("a name"),
+        at: Vec3::ZERO,
+        on: None,
+        approach: false,
+        face: None,
+    };
+    b.steps(
+        body,
+        other,
+        vec![walk, sit(None)],
+        intent(body, 1),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    let e = b.forms.ended.pop().expect("ended");
+    assert_eq!(e.how.as_str(), "done", "risen, walked and sat, not resource-held");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.held_by(body)),
+        Some(other),
+        "in the other seat"
+    );
+}
+
 /// Trial 0.137: a seated body asked a form at another thing (a book stack's `take`, 3 m off) rises first by itself,
 /// out of its seat by the rise move, and then walks: never refused `resource-held` by its seat's hold on its legs.
 #[test]
