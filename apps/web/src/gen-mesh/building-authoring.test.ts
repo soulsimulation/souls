@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { CORE_KIT, WorldModel, applyBatch, type Entity } from '@souls/world-compiler';
-import { runQuery } from '../../../server/src/god/query.ts';
+// The old server's runQuery layout rows for the facade-kit test below, recorded once per anchor step (#6404).
+import recordedLayouts from '../fixtures/building-facade-layouts.json' with { type: 'json' };
 // @ts-expect-error CLI modules are plain JS; exercise the actual relation path, without HTTP.
 import { view } from '../../../../tools/god-skill/lib/mirror.mjs';
 // @ts-expect-error CLI modules are plain JS.
@@ -121,6 +122,7 @@ test('authored trim recolours the exterior sill and lintel vertices', () => {
 test('church and tea-house fixtures remove the unwanted ornaments and mount facade kits via place --on relations', () => {
   for (const fixture of fixtures) {
     const model = world(), params = { ...fixture.params, ...flags };
+    const recorded = recordedLayouts.fixtures.find(f => f.name === fixture.name)!, rowsOf = (ids: number[]) => structuredClone(ids.map(i => recordedLayouts.rows[i]));
     const shell = model.defineDef({ schema: 'def/1', name: 'fixture-shell', version: 1, form: 'point', layer: 'solid', make: { kind: 'gen', gen: 'building/1' }, size: { box: [12, 15, 24] } }, 'b1', 1);
     const placed = applyBatch(model, { ops: [{ op: 'place', def: shell.ref, name: fixture.name, p: [30, 0, 40], r: 0.6, params: params as never }] }, 'b1', 1);
     assert.equal(placed.result.accepted, true, JSON.stringify(placed.result));
@@ -134,8 +136,11 @@ test('church and tea-house fixtures remove the unwanted ornaments and mount faca
     const def = model.defineDef({ schema: 'def/1', name: 'facade-kit', version: 1, form: 'point', layer: 'decor', anchor: 'base', tags: ['building-part'], make: { kind: 'gen', gen: 'kit/2', args: { shapes: [{ kind: 'box', at: [0, 0.5, 0.06], size: [1, 1, 0.12], color: '#224422', collide: false }] } }, size: { box: [1, 1, 0.12] } }, 'b1', 1);
     const anchors = baked.filter(s => /^(opening-|facade-|gable-|ridge$)/.test(s.id));
     assert.ok(anchors.some(s => s.id.startsWith('opening-')) && anchors.some(s => s.id.startsWith('gable-')) && anchors.some(s => s.id === 'ridge'));
+    assert.deepEqual(recorded.steps.map(st => st.slot), anchors.map(a => a.id), `${fixture.name}: the recorded layouts are for these anchors`);
     for (const [i, slot] of anchors.entries()) {
-      const layout = runQuery(model, { layout: { obbs: true } }) as { layout: { entities: unknown[] } };
+      const step = recorded.steps[i];
+      const layout = { layout: { entities: rowsOf(step.obbs) } };
+      assert.deepEqual(layout.layout.entities.map(r => r.id), [...model.entities.keys()], `${fixture.name}/${slot.id}: one recorded row per entity`);
       const v = view({ rows: layout.layout.entities, snapshot: { entities: [...model.entities.values()], defs: model.allDefs() }, extent: 1000 });
       const solved = solve(v, { def: def.ref, form: 'point', layer: 'decor', box: [1, 1, 0.12] }, { on: `${fixture.name}/${slot.id}` });
       const candidate = solved.items[0].candidates[0];
@@ -146,7 +151,8 @@ test('church and tea-house fixtures remove the unwanted ornaments and mount faca
       const child = [...model.entities.values()].find(e => e.name === name)!, pose = model.worldPose(child), hp = model.worldPose(host);
       assert.ok(Math.abs(pose.y - hp.y - slot.p[1]) < 0.001);
       assert.ok(Math.abs(pose.yaw - hp.yaw - slot.yaw) < 0.001);
-      const full = runQuery(model, { layout: {} }) as { layout: { entities: unknown[] } };
+      const full = { layout: { entities: rowsOf(step.full) } };
+      assert.deepEqual(full.layout.entities.map(r => r.id), [...model.entities.keys()]);
       const vv = view({ rows: full.layout.entities, snapshot: { entities: [...model.entities.values()] }, extent: 1000 });
       assert.throws(() => solve(vv, { def: def.ref, form: 'point', layer: 'decor', box: [1, 1, 0.12] }, { on: `${fixture.name}/${slot.id}` }), /is full/);
     }

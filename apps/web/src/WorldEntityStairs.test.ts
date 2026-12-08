@@ -9,7 +9,8 @@ import {mergeStatic} from './gen-mesh/static-merge.ts';
 import {WorldEntityStairs,loadedStairGeometry,stairNativeDef,pendingStairDiff} from './WorldEntityStairs.ts';
 import {stairGeometryDigest,type MeshStairProfile} from '../../../mars/viewer/app/engine-view/stair-mesh-profile.ts';
 import manifest from '../../../mars/viewer/app/engine-view/stair-mesh-profiles.json' with {type:'json'};
-import {assetIdFor} from '../../../packages/engine-mars/src/catalog-adapter.ts';
+// The old engine's assetIdFor for this def, recorded once (#6404): the page's stair id must equal the engine's asset id.
+import recordedAssetId from './fixtures/stair-asset-id.json' with {type:'json'};
 const root=new URL('../../../',import.meta.url),profiles=manifest.profiles as MeshStairProfile[];
 async function loaded(profile:MeshStairProfile,merge=true){
  const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -36,7 +37,8 @@ test('loaded registry admits matching geometry; revision, removal, resync and ch
  const get=()=>registry.contacts(model,drawn,()=>fit*p.bottom-p.bottom);
  assert.equal(get().length,1);assert.equal(get()[0].flight.treads.length,3);
  const facts={ref:d.ref,hash:d.hash,box:d.size.box,slots:[],components:{}};
- assert.equal(stairNativeDef(d,e,d.size.box,1),assetIdFor(facts,JSON.stringify(e.params)+'|seen'));
+ assert.deepEqual({facts,paramsKey:JSON.stringify(e.params)+'|seen'},{facts:recordedAssetId.facts,paramsKey:recordedAssetId.paramsKey},'the recorded assetIdFor input is this def');
+ assert.equal(stairNativeDef(d,e,d.size.box,1),recordedAssetId.assetId);
  asset.visible=false;assert.equal(get().length,0);asset.visible=true;assert.equal(get().length,1);
  drawn.get('mimos')!.removing=true;assert.equal(get().length,0);drawn.get('mimos')!.removing=false;
  drawn.get('mimos')!.settled=false;assert.equal(get().length,0);drawn.get('mimos')!.settled=true;
