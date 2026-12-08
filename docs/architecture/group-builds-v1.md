@@ -1,7 +1,8 @@
 # Group builds V1: authored plans, continuous safety, valid restart
 
 Current owner contract, refined 4 December 2026 under [#5879](https://github.com/soulsimulation/souls/issues/5879)
-and [#5733](https://github.com/soulsimulation/souls/issues/5733). This is the current acceptance for
+and [#5733](https://github.com/soulsimulation/souls/issues/5733); its gate is the one the lane tracker
+[#6392](https://github.com/soulsimulation/souls/issues/6392) set on 6 December. This is the current acceptance for
 [group builds](group-builds.md), not evidence that the runner has passed it. Earlier requirements and proof
 remain historical records; deferred behavior has a [resumable V2 backlog](group-builds-v2.md).
 
@@ -19,9 +20,9 @@ blind playback or universal planner is authorized. Parts and connections retain 
 plan maker suffices; agent and God Mode authoring and on-building storage remain V2.
 
 The supported variations are 13-place one bay, 25-place two bays without a stair, 31-place three adjacent bays,
-and a 23-place asymmetric configuration. Exact plan revisions, part counts, working heights and site/material
-prerequisites belong in the evidence. These counts are the current delivery targets, not a declaration that all
-plans have executed. Keep old revision bytes and conformance supplements; an omitted required place is incomplete.
+and a 23-place asymmetric configuration. The 13-place bay is the gate; the others are nightly tests (see
+[delivery](#delivery-and-evidence)). Exact plan revisions, part counts, working heights and site/material
+prerequisites belong in the evidence. Keep old revision bytes and conformance supplements; an omitted required place is incomplete.
 A supported raised deck does not imply access to it or supplying a true upper floor.
 
 ## Safety and departure
@@ -72,27 +73,22 @@ by relabelling them or deleting their history. Actual safety concerns become foc
 Keep affected tests, typecheck, build and bundle checks, with proportional uncut real-speed review on the current
 page. Reuse native, page, plan and film evidence across lanes; do not require eight separate films, continuous-time
 certification, exhaustive historical reconstruction or a bespoke proof framework. Earlier page film cannot prove
-later behavior. The historical #5988 clip is not current-page or full-build proof (see V2's evidence record).
+later behavior. The historical #5988 clip is not current-page or full-build proof (see [V2](group-builds-v2.md)).
 
 ## Delivery and evidence
 
-First prove the faithful four-place right-beam prefix on supported authored staging through admitted moves.
-Preserve the original layout's `4064 mm` versus `3743 mm` refusal as a negative control; a prepared-site positive
-does not make that invalid approach legal. Nearest-stock selection can change which approach is attempted;
-its contribution does not explain every later failure. Then deliver the 13-place bay with a real-speed clip,
-then 25 places, then 31 and 23
-using the same machinery. Keep two repetitions for each full variation and the non-rack control. Static checking
-is not execution. Changing an inappropriate test requires the revised contract and historical/V2 preservation,
-not silent weakening or deletion.
+The gate is the one the lane tracker #6392 set. It replaces the six-build, two-runs-each acceptance of 4 December.
 
-| Lane | Current acceptance |
-|---|---|
-| Runner #5734 | Small part tests and faithful four-place repair; ordered full builds; non-rack/no-load controls; operation-safe departure, valid restart and tested recovery; ordinary moves unchanged; #5995 and applicable #5851/#5858 safety work |
-| Map #5735 | Supported-site B1–B7; creation/movement/startup agreement; no unsafe landing; retain applicable twenty settled-daemon no-displacement proof and current-source restart tests |
-| Page #5736 | Truthful current-page rendering, diagnostic report, affected tests/typecheck/build/bundle and proportional shared real-speed review; approved cosmetic assignment only |
-| Plans #5737 | Explicit revisions, supplements, checker/maker and refusals; authored staging/material assignments using existing interfaces; ordered full variations with two repeats and non-rack control; shared native/page/film evidence |
+- **In pull-request CI:** the four one-part tests, the no-load control, the timber shade (five parts, not a rack)
+  and one 13-place build. The 13-place bay is the one whole build in pull-request CI.
+- **Nightly:** the 25-, 23- and 31-place builds. They are tests, not gates.
+- **Done:** on soul.game, in a fresh flat world, a god places the 13-place plan and its parts; four Souls, each
+  driven by a real agent through the released client, join once and later leave. All 13 places are filled with
+  their 24 joints, with no restart and no creator edit after the first join, twice, on two fresh sites. The
+  timber shade is built the same way once. One uncut, real-speed clip of the second pass is taken from the page.
 
-Normal-client join/look #5896, client ownership sequencing and main-coordinator deployment verification remain
-required for production acceptance. Local clips or raw-act tooling do not prove that endpoint. This contract
-grants no merge or release authority. Existing lane ceilings and all prior spend carry forward; new departure or
-stock-binding implementation requires its concrete bounded task amendment before writes.
+A whole build is never the debugging loop: a failing build is cut down to a one-part test first. Static checking
+is not execution. Proof is `ci` on the pull request and the named test's line in its log. Carry safety (#6300)
+and turn guards (#5851) are defects in every ordinary carry; they are fixed after the engine work, and do not gate
+this delivery. Changing an inappropriate test requires the revised contract and [V2](group-builds-v2.md)
+preservation, not silent weakening or deletion. This contract grants no merge or release authority.

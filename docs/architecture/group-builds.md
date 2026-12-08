@@ -80,6 +80,26 @@ Any necessary small general binding needs its meaning, validation, ownership and
 this does not authorize a new procedure framework or universal planner.
 Parts and connections retain their identities; a completed building is not collapsed into decoration.
 
+## What another activity gets
+
+The group-build work is the first group activity made from general blocks; nothing in the engine names a rack.
+What it brings to any other group activity (from the lane tracker #6392; none of it is on main until the rack
+cuts land, and the runner switches on only for an entry that asks for it):
+
+- **Member steps.** An entry says `state.member_steps`: `moves` or `assembly`. A Soul joins once; the world walks
+  each member to its place, faces it, starts the activity when the roles are filled, and names the join as the
+  cause of every move. The no-load control runs a wave with it.
+- **A parent whose members authorise child activities.**
+- **Leave that completes when it is safe**, kept across a restart and answered once.
+- **Exact arrival at a station** for a follower, as an internal profile of Follow.
+- **Contacts published by the world and drawn by the page**: two hands on a grip, by entry data.
+- **Assembly, place, join point, holder**: a plan is a kind entry with places and joins. The timber shade proves it
+  on parts that are not a rack.
+- **The walk map stays true when things move.**
+
+Still written by hand for each site: where each piece of stock lies, the order of the places, per part kind where
+a member stands and how far it raises a part, flat ground, and four members.
+
 ## Hard rules, and what is relaxed for now
 
 Hard: a part is never left unsupported; nobody and no load passes through walls or fixed things; a part is never
