@@ -84,20 +84,6 @@ test('a world booted only for a passive read sleeps and exits again at once, its
   assert.deepEqual(await p.releaseIdle(later(15_000)), ['watched']);
 });
 
-test('old-engine forks stay frozen unless exitForks', async () => {
-  const p = pool([P0 + 6, P0 + 6]);
-  const f = world('oldy', { fork: true });
-  await p.ensure(f);
-  p.freezeIdle(later(5_000));
-  assert.deepEqual(await p.releaseIdle(later(60_000)), []);
-  assert.equal(p.state('oldy').frozen, true);
-  const q = pool([P0 + 7, P0 + 7], { exitForks: true });
-  const g = world('oldz', { fork: true });
-  await q.ensure(g);
-  q.freezeIdle(later(5_000));
-  assert.deepEqual(await q.releaseIdle(later(15_000)), ['oldz']);
-});
-
 test('exitMs 0 (or no sleep) never exits a world', async () => {
   const p = pool([P0 + 8, P0 + 8], { exitMs: 0 });
   const a = world('stay');

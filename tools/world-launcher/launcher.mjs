@@ -38,9 +38,7 @@
 //   POST /__sim/op/create-world  operator only (direct loopback requests; anything through a reverse proxy is refused):
 //                                {name, template, owner | ownerOf, godName?, slug?, unlisted?} → a world born owned by an existing account
 //                                (`owner` = account id, or `ownerOf` = the slug of a world whose god it is). CLI: op.mjs
-//   POST /__sim/op/register-fork operator only: {slug: eden|mars|littlemartians, descriptor, accounts?} → serve a copy of an
-//                                old world (already in <data>/worlds/<slug>/sim.db) under <base>/w/<slug> (fork-world.mjs)
-//   POST /__sim/op/remove-fork   operator only: {slug} → stop and unregister a fork (its data stays)
+//   POST /__sim/op/register-fork, /__sim/op/remove-fork  410 world.old-engine: forks of the old worlds are removed (#6403)
 //   POST /__sim/op/set-claimable operator only: {slug, claimable} → a world with no god that nobody may claim (false)
 //   POST /__sim/op/set-unlisted  operator only: {slug, unlisted} → left out of worlds.json (the public list), still served
 //   POST /__sim/op/set-heap      operator only: {slug, worldHeapMb: MB|null} → that world's heap cap from its next boot
@@ -79,7 +77,7 @@
 // `vite build --base <base>/` plus apps/web/src/base-path.ts (tools/world-launcher/deploy/release.sh does both).
 //
 // --old-worlds-root (stage `legacy`): the three original worlds at the site root, moved off
-// the laptop. No --base; only the forks eden/mars/littlemartians (op register-fork), served at /w/<key> exactly where the
+// the laptop. No --base; only the forks eden/mars/littlemartians (op register-fork, removed in #6403), served at /w/<key> where the
 // laptop served them, and the root web build's "Sim" world list at /. Nothing new is created here (new worlds live under
 // /worlds). Root paths a world page asks for go where the laptop proxy sent them (tools/core/multiworld/proxy.mjs
 // worldForPath), with the laptop's public settings (INVITE_REQUIRED=0, SEED_NATIVES=0). The old->new redirect switch is <data>/redirects.json (redirects.mjs), read per request, off by default.
@@ -210,8 +208,7 @@ export const KEEP_ALIVE_MS = 130_000;
  *  #2235: 0 by default; world time must never stop, and no world yet proves it may (see freezeIdle). */
 export const SLEEP_MS = 0;
 /** A world asleep this long more exits, giving its memory back; its next visit cold-boots it (children.mjs releaseIdle;
- *  SIM_WORLD_IDLE_EXIT_MIN minutes, 0 = never and the default since #2235, which also needs sleep on;
- *  SIM_WORLD_IDLE_EXIT_FORKS=1 includes the old-engine forks). Lane SLEEP. */
+ *  SIM_WORLD_IDLE_EXIT_MIN minutes, 0 = never and the default since #2235, which also needs sleep on). Lane SLEEP. */
 export function idleExitMs(env = process.env) {
   const v = Number(env.SIM_WORLD_IDLE_EXIT_MIN ?? 0);
   return Number.isFinite(v) && v >= 0 ? v * 60_000 : 0;
@@ -292,7 +289,7 @@ const SITE_PAUSED = {
 
 /**
  * @param {{ port?: number, dataDir?: string, range?: [number, number], root?: string, webDir?: string,
- *           templatesDir?: string, marsWebDir?: string, eager?: number, idleMs?: number, sleepMs?: number, exitMs?: number, exitForks?: boolean, command?: Function, log?: (s: string) => void,
+ *           templatesDir?: string, marsWebDir?: string, eager?: number, idleMs?: number, sleepMs?: number, exitMs?: number, command?: Function, log?: (s: string) => void,
  *           publicOrigin?: string, devAuth?: boolean, authEnvFile?: string, clerkSatellite?: string, clerkSignInUrl?: string, clerkLegacySatellites?: string, clerkAuthorizedParties?: string, maxWorlds?: number, maxRunning?: number,
  *           minFreeMb?: number, worldHeapMb?: number, createLimit?: number, diskMinFreeMb?: number, diskFreeMb?: () => number, base?: string,
  *           soulSkill?: string, soulInstructions?: string, maxWorldsPerAccount?: number,
@@ -448,7 +445,7 @@ export async function openLauncher(cfg = {}) {
   const siteKey = randomBytes(32).toString('hex');
   const siteOk = (req) => { const h = String(req.headers['x-sim-site-key'] ?? ''); return direct(req) && h.length === siteKey.length && timingSafeEqual(Buffer.from(h), Buffer.from(siteKey)); };
   const pool = new ChildPool({ root, range, site: { url: `${origin}${prod.base}`, key: siteKey }, logDir: join(dataDir, 'logs'), pidFile: join(dataDir, 'children.json'), libraryDir: join(dataDir, 'library'), compileCache: cfg.compileCache === false || process.env.SIM_COMPILE_CACHE === '0' ? null : compileCacheDir(dataDir, BUILD), cobuilders: cfg.cobuilders ?? process.env.SIM_COBUILDERS === '1', idleMs: cfg.idleMs, marsWebDir, publicOrigin, auth: auth?.child, soulControllerCliFile: resolve(cfg.soulControllerCli ?? SOUL.controllerCli), soulSkillFile: resolve(cfg.soulSkill ?? SOUL.skill), soulInstructionsFile: resolve(cfg.soulInstructions ?? SOUL.instructions), command: cfg.command, oldEngine: cfg.oldEngine === true, healthPath: (s) => `${wp(s)}/healthz`,
-    maxRunning: prod.maxRunning, minFreeMb: prod.minFreeMb, worldsMemMb: prod.worldsMemMb, still: (k) => stillSeen.get(k.slug) ?? null, /* #2367 A2 */ roomWaitMs: cfg.roomWaitMs, refreshStill: () => lookAtWorlds(), /* handover pre-warm: only world commands that know SIM_STANDBY (this release's own) */ prewarm: cfg.prewarm ?? (!cfg.command && process.env.SIM_PREWARM !== '0'), busy: (slug) => (live.get(slug) ?? 0) > 0 || (httpLive.get(slug) ?? 0) > 0 || heldForDue(slug), /* #2490 */ sleepMs: cfg.sleepMs ?? SLEEP_MS, exitMs: cfg.exitMs ?? idleExitMs(), exitForks: cfg.exitForks ?? process.env.SIM_WORLD_IDLE_EXIT_FORKS === '1', decorate: (c, w) => { const d = decorateCommand({ ...c, env: { ...c.env, WEB_DIR: webDir } }, { ...prod, worldHeapMb: 0 }); withHeap(d, d.env.SIM_FORK ? (w?.worldHeapMb ?? cfg.forkHeapMb ?? 1536) : worldHeapMb(w, prod.worldHeapMb)); if (Number.isInteger(w?.loadBaselineMs) && w.loadBaselineMs >= 0) d.env.SIM_LOAD_BASELINE_MS = String(w.loadBaselineMs); /* LOAD-CONTRACT §1: per-world quiet-baseline pin (lane L2) */ if (d.env.SIM_FORK && oldRoot) Object.assign(d.env, { SIM_FORK_ROOT: '1', INVITE_REQUIRED: '0', SEED_NATIVES: '0' }); return d; }, /* lane L1: the guard (guard.mjs; cfg.guard overrides its numbers, false: off) and the watchdog port (real worlds, a range of 2 per running world) */ log, guard: cfg.guard || undefined, /* Stage B (lane B-port): read workers per world (registry readWorkers, SIM_READ_WORKER=1) */ readWorkers: (w) => readWorkersOf(w, cfg.readWorkerEnv ?? process.env), healthPorts: cfg.healthPorts ?? (!cfg.command && range[1] - range[0] + 1 >= 2 * prod.maxRunning),   /* (a second port per running world: only where the range has one for each) */
+    maxRunning: prod.maxRunning, minFreeMb: prod.minFreeMb, worldsMemMb: prod.worldsMemMb, still: (k) => stillSeen.get(k.slug) ?? null, /* #2367 A2 */ roomWaitMs: cfg.roomWaitMs, refreshStill: () => lookAtWorlds(), /* handover pre-warm: only world commands that know SIM_STANDBY (this release's own) */ prewarm: cfg.prewarm ?? (!cfg.command && process.env.SIM_PREWARM !== '0'), busy: (slug) => (live.get(slug) ?? 0) > 0 || (httpLive.get(slug) ?? 0) > 0 || heldForDue(slug), /* #2490 */ sleepMs: cfg.sleepMs ?? SLEEP_MS, exitMs: cfg.exitMs ?? idleExitMs(), decorate: (c, w) => { const d = decorateCommand({ ...c, env: { ...c.env, WEB_DIR: webDir } }, { ...prod, worldHeapMb: 0 }); withHeap(d, worldHeapMb(w, prod.worldHeapMb)); if (Number.isInteger(w?.loadBaselineMs) && w.loadBaselineMs >= 0) d.env.SIM_LOAD_BASELINE_MS = String(w.loadBaselineMs); /* LOAD-CONTRACT §1: per-world quiet-baseline pin (lane L2) */ return d; }, /* lane L1: the guard (guard.mjs; cfg.guard overrides its numbers, false: off) and the watchdog port (real worlds, a range of 2 per running world) */ log, guard: cfg.guard || undefined, /* Stage B (lane B-port): read workers per world (registry readWorkers, SIM_READ_WORKER=1) */ readWorkers: (w) => readWorkersOf(w, cfg.readWorkerEnv ?? process.env), healthPorts: cfg.healthPorts ?? (!cfg.command && range[1] - range[0] + 1 >= 2 * prod.maxRunning),   /* (a second port per running world: only where the range has one for each) */
     /* worlds serve the same web build, with its --base */ onChange: (slug) => { const s = pool.status(slug); if (s.port && registry.get(slug) && registry.get(slug).port !== s.port) registry.update(slug, { port: s.port }); if (unloadStill && s.status === 'running') loaded(slug); wakeParked(slug); },
     /* #2304: at most loadParallel worlds load at once, in order of reason */ loadParallel: cfg.loadParallel ?? 4,
     /* D2b (0.134): a world moved to the new engine never gets an old process */ refuse: (w) => moved(w),
@@ -696,29 +693,6 @@ export async function openLauncher(cfg = {}) {
     return run.then((out) => { if (out[0] === 201) worldsCreated++; return out; });
   }
 
-  // ---------- operator: forks of the old worlds (lane FORKS). Only FORK_SLUGS, only from this machine, only onto a
-  // copy of the world's database already in <data>/worlds/<slug>/sim.db; never created empty and never deleted here.
-  async function opRegisterFork(body) {
-    const slug = typeof body?.slug === 'string' ? body.slug : '';
-    if (!FORK_SLUGS.includes(slug)) return [400, { ok: false, code: 'invalid', message: `slug: one of ${FORK_SLUGS.join(', ')}` }];
-    if (registry.get(slug)) return [409, { ok: false, code: 'exists', message: `${slug} is already registered` }];
-    if (!auth) return [409, { ok: false, code: 'needs-clerk', message: 'forks sign in with Clerk (start the launcher with --auth-env)' }];
-    const descriptor = typeof body?.descriptor === 'string' ? body.descriptor : '';
-    const accounts = typeof body?.accounts === 'string' ? body.accounts : join(dataDir, 'forks', 'accounts.sqlite');
-    for (const [k, f] of Object.entries({ descriptor, accounts })) if (!f.startsWith('/') || !existsSync(f)) return [400, { ok: false, code: 'invalid', message: `${k}: an existing absolute path` }];
-    if (resolve(accounts) === resolve(auth.child.registryPath)) return [400, { ok: false, code: 'invalid', message: "a fork keeps the old worlds' account registry, never the launcher's" }];
-    let d; try { d = JSON.parse(readFileSync(descriptor, 'utf8')); } catch (e) { return [400, { ok: false, code: 'invalid', message: `descriptor: ${e.message}` }]; }
-    if ((d.worldKey ?? 'eden') !== slug) return [400, { ok: false, code: 'invalid', message: `descriptor is for ${d.worldKey ?? 'eden'}, not ${slug}` }];
-    if (!existsSync(join(registry.worldDir(slug), 'sim.db'))) return [409, { ok: false, code: 'no-data', message: `copy the world first: ${join(registry.worldDir(slug), 'sim.db')}` }];
-    const name = typeof body?.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 60) : ({ eden: 'Eden', mars: 'Mars', littlemartians: 'Little Martians' })[slug];
-    const entry = { slug, name, template: 'fork', fork: { of: slug, descriptor, accounts }, port: null, createdAt: Date.now() };
-    registry.add(entry);
-    const t0 = performance.now();
-    try { await pool.ensure(worldEnv(entry), { timeoutMs: 180_000 }); }
-    catch (e) { await pool.stop(slug); pool.kids.delete(slug); registry.remove(slug); return [500, { ok: false, code: 'boot-failed', message: `${e.message} (registration undone; data kept)` }]; }
-    log(`registered fork ${slug} on :${pool.status(slug).port} in ${Math.round(performance.now() - t0)} ms`);
-    return [201, { ok: true, slug, url: `${wp(slug)}/`, bootMs: Math.round(performance.now() - t0), world: describe(entry) }];
-  }
   /** Site admin: mark a world claimable or not (only matters while it has no god). */
   function opSetClaimable(body) {
     const w = registry.get(typeof body?.slug === 'string' ? body.slug : '');
@@ -1114,13 +1088,6 @@ export async function openLauncher(cfg = {}) {
     log(`${w.slug}: thumbnail ${t.sha.slice(0, 12)} ${t.width}×${t.height} ${t.bytes.length} B (${a.account})`);
     return [200, { ok: true, slug: w.slug, ...thumbView(registry.get(w.slug)), sha: t.sha, width: t.width, height: t.height, bytes: t.bytes.length, stripped: t.stripped }];
   }
-  async function opRemoveFork(body) {
-    const w = registry.get(typeof body?.slug === 'string' ? body.slug : '');
-    if (!w?.fork) return [404, { ok: false, code: 'not-found', message: 'no fork by that slug' }];
-    await pool.stop(w.slug); pool.kids.delete(w.slug); registry.remove(w.slug);
-    log(`removed fork ${w.slug} (data kept in ${registry.worldDir(w.slug)})`);
-    return [200, { ok: true, slug: w.slug, dataKept: registry.worldDir(w.slug) }];
-  }
 
   // ---------- static (the web app itself; everything else comes from a world)
   // Lane W1: with the request, a static file also gets a validator (ETag/Last-Modified, 304 on a match) and, for models and
@@ -1172,9 +1139,7 @@ export async function openLauncher(cfg = {}) {
   const serveMarsStatic = (req, res, path) => { const f = marsStatic(path); return !!f && serveFile(res, f, MARS_STATIC_CACHE, req); };
 
   // ---------- proxy
-  // Shared static files (/modular, /engine, …) come from a running world on this release's server. An old-world fork
-  // (fork-world.mjs, the old engine) doesn't serve this release's /modular/humanoid kit, so it answers only when no
-  // release world runs (release 3 walk: with the eden fork first awake, every page's humanoid kit.json was a 404).
+  // Shared static files (/modular, /engine, …) come from a running world on this release's server.
   const oldWorldPort = async (path) => {
     const slug = legacyWorldFor(path), w = slug && registry.get(slug);
     if (!w) return anyRunning();
@@ -1182,8 +1147,8 @@ export async function openLauncher(cfg = {}) {
   };
   const anyRunning = () => {
     const up = registry.worlds.filter((w) => pool.status(w.slug).status === 'running' && !moved(w));   // D2b: never a moved world's
-    let w = up.find((x) => !x.fork) ?? up[0];
-    if (!w) { const frozen = registry.worlds.filter((x) => pool.state(x.slug)?.frozen && !moved(x)); w = frozen.find((x) => !x.fork) ?? frozen[0]; if (w) pool.thaw(pool.state(w.slug)); }   // all asleep: wake one
+    let w = up[0];
+    if (!w) { w = registry.worlds.find((x) => pool.state(x.slug)?.frozen && !moved(x)); if (w) pool.thaw(pool.state(w.slug)); }   // all asleep: wake one
     return w ? pool.status(w.slug).port ?? null : null;
   };
   // P2: a public page GET must not rewrite worlds.json synchronously each time (a look loop would): one save per 2 s at most
@@ -1929,6 +1894,9 @@ export async function openLauncher(cfg = {}) {
         json(res, 403, { ok: false, code: 'creation.elsewhere', message: 'This server keeps the original worlds. Make new worlds at /worlds/.', url: '/worlds/' }); return;
       }
       if (path === '/__sim/worlds' && req.method === 'POST') {
+        // #6403: with no directory to make it, a New world would be an old-engine world: refused, nothing made (as the
+        // pool refuses one, unless --old-engine or an injected world program)
+        if (!v2CreateOn() && !cfg.command && !cfg.oldEngine) { json(res, 503, { ok: false, code: 'world.old-engine', message: 'New worlds are made by the directory, which this launcher is not bound to. Nothing was made.' }); return; }
         if (!registry.site().creation) { res.shouldKeepAlive = false; json(res, 503, ...SITE_PAUSED.creation); return; }   // #2540
         if (diskLow()) { json(res, 503, refusalBody('host.disk-low', 'The host\'s disk is nearly full, so new worlds are paused to keep the existing ones running. Nothing was made. Try again in 10 minutes.', 600_000, 'disk'), { 'retry-after': '600', 'cache-control': 'no-store' }); return; }   // #2538
         const chunks = []; let n = 0;
@@ -1965,12 +1933,17 @@ export async function openLauncher(cfg = {}) {
         let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
         const out = await opCreateWorld(body); json(res, out[0], out[1]); return;
       }
-      const forkOp = path.match(/^\/__sim\/op\/(register-fork|remove-fork|set-claimable|set-unlisted|set-heap|set-read-workers|set-limits|set-site|resume-world|archive-world|restore-world|list-archive|audit)$/)?.[1];
-      if (forkOp && req.method === 'POST') {
+      // #6403: forks of the old worlds are removed; their routes stay only to say so
+      if (/^\/__sim\/op\/(register-fork|remove-fork)$/.test(path) && req.method === 'POST') {
+        if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
+        json(res, 410, { ok: false, code: 'world.old-engine', message: 'Forks of the old worlds are removed; nothing was registered or removed.' }); return;
+      }
+      const siteOp = path.match(/^\/__sim\/op\/(set-claimable|set-unlisted|set-heap|set-read-workers|set-limits|set-site|resume-world|archive-world|restore-world|list-archive|audit)$/)?.[1];
+      if (siteOp && req.method === 'POST') {
         if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
         const chunks = []; for await (const c of req) chunks.push(c);
         let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
-        const out = await ({ 'register-fork': opRegisterFork, 'remove-fork': opRemoveFork, 'set-claimable': opSetClaimable, 'set-unlisted': opSetUnlisted,
+        const out = await ({ 'set-claimable': opSetClaimable, 'set-unlisted': opSetUnlisted,
           // lane L1: one world's Soul API ceilings (flood.mjs SOUL_CEILINGS names; positive numbers; null drops one), at once
           'set-limits': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; const ch = b?.limits; const names = Object.keys(ceilings.limits(w.slug)); if (!ch || typeof ch !== 'object' || Object.entries(ch).some(([k, v]) => !names.includes(k) || (v !== null && !(Number.isFinite(v) && v > 0)))) return [400, { ok: false, code: 'bad-limits', message: `limits: {${names.join(', ')}}: positive numbers, or null for the default` }]; const next = { ...(w.limits ?? {}) }; for (const [k, v] of Object.entries(ch)) if (v === null) delete next[k]; else next[k] = v; registry.update(w.slug, { limits: Object.keys(next).length ? next : undefined }); log(`limits ${w.slug} ${JSON.stringify(next)} (operator)`); return [200, { ok: true, slug: w.slug, limits: ceilings.limits(w.slug) }]; },
           // lane L1: one world's heap cap (MB, 256-8192; null = the launcher's default); applies from its next boot
@@ -1983,7 +1956,7 @@ export async function openLauncher(cfg = {}) {
           'list-archive': () => [200, { ok: true, archive: listArchive(dataDir) }],
           // #2540: the site switches (uploads, creation: true on, false paused), at once, kept in worlds.json, audited
           'set-site': (b) => { const ch = Object.fromEntries(['uploads', 'creation'].filter((k) => b?.[k] !== undefined).map((k) => [k, b[k]])); if (!Object.keys(ch).length || Object.values(ch).some((v) => typeof v !== 'boolean')) return [400, { ok: false, code: 'bad-site', message: 'uploads, creation: true (on) or false (off)' }]; const before = registry.site(), site = registry.setSite(ch); audit(dataDir, { op: 'set-site', by: 'operator', before, site }); log(`site ${JSON.stringify(site)} (operator)`); return [200, { ok: true, site }]; },
-          'audit': (b) => [200, { ok: true, audit: readAudit(dataDir, typeof b?.slug === 'string' ? b.slug : undefined) }] })[forkOp](body); json(res, out[0], out[1]); return;
+          'audit': (b) => [200, { ok: true, audit: readAudit(dataDir, typeof b?.slug === 'string' ? b.slug : undefined) }] })[siteOp](body); json(res, out[0], out[1]); return;
       }
       // lane OPS2: the operator's TEST-Soul commands and the test-world flag (op-souls.mjs), direct loopback only
       const soulOp = path.match(/^\/__sim\/op\/(?:soul-(pending|approve|message|inbox|delete)|(set-test)|(god-pending|god-approve))$/);
