@@ -14,7 +14,9 @@
 //!   standing in the only way never walls a walker in; it squeezes past, one radius off.
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
 //!   it walks first to a point beside that body, or sideways past the end of a row of them, that a straight walk
-//!   reaches clear of every body; hemmed in, it steps back and looks again from there. A standing body never pushes it
+//!   reaches clear of every body; hemmed in, it steps back and looks again from there; with no step back either (an
+//!   edge behind it), it walks to the middle of a gap ahead between that body and another standing by it that two
+//!   bodies' rooms fit, sliding round that body at the guard's bound (#6185). A standing body never pushes it
 //!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
 //!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
@@ -251,19 +253,6 @@ impl Route {
             spot: true,
             ..Route::new(Vec::new(), speed, tick)
         }
-    }
-}
-
-/// PROBE (to be removed, #6185).
-fn probe(body: Id) -> bool {
-    std::env::var("PROBE6185").ok().and_then(|v| v.parse::<u64>().ok()) == Some(body.counter())
-}
-fn probe_line(l: String) {
-    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    let mut g = LAST.lock().unwrap();
-    if *g != l {
-        eprintln!("{l}");
-        *g = l;
     }
 }
 
@@ -671,9 +660,6 @@ impl Skill for Route {
                 );
                 walk(host, step);
                 return Progress::Going;
-            }
-            if probe(body) {
-                probe_line(format!("P WAIT p=({},{}) gap={gap} behind={behind} stands={}", p.x / 1000, p.z / 1000, gap <= QUEUE || (gap <= MARK && behind)));
             }
             if gap <= QUEUE || (gap <= MARK && behind) {
                 // A walker let into its own narrow place close by: it stands aside, square to the line between
@@ -1090,38 +1076,6 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
-        if probe(body) {
-            let nr: Vec<_> = near
-                .iter()
-                .filter(|n| dist(n) < 1_000_000)
-                .map(|n| {
-                    (
-                        n.id.counter(),
-                        (n.position.x - p.x) / 1000,
-                        (n.position.z - p.z) / 1000,
-                        dist(n) / 1000,
-                        n.velocity.x == 0 && n.velocity.z == 0,
-                        mark_of(host, n.id).is_some(),
-                    )
-                })
-                .collect();
-            probe_line(format!(
-                "P GO p=({},{}) leg={}/{} link={} gap={gap} wait={wait} granted={granted} aim=({},{}) want={want:?} step={step:?} slide={:?} blocked={} detour={:?} retry={} giving={:?} yielding={:?} turn={turn} shoulder={shoulder} near={nr:?}",
-                p.x / 1000,
-                p.z / 1000,
-                self.leg,
-                self.legs.len(),
-                leg.link.is_some(),
-                (aim.x - p.x) / 1000,
-                (aim.z - p.z) / 1000,
-                self.slide,
-                self.blocked,
-                self.detour.map(|(s, _, k)| ((s.x - p.x) / 1000, (s.z - p.z) / 1000, k)),
-                self.retry.is_some(),
-                self.giving,
-                self.yielding,
-            ));
-        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
@@ -1163,26 +1117,18 @@ impl Route {
                     b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
                 );
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
-                if probe(body) {
-                    eprintln!("P WAY side={side} k={k} s=({},{}) b=({},{}) clear={} closer={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, (b.x - p.x) / 1000, (b.z - p.z) / 1000, self.clear_to(p, s, near, None), !(wait && len([aim.x - s.x, aim.z - s.z]) >= l));
-                }
                 if !self.clear_to(p, s, near, None) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
                     Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => return Some((s, false)),
-                    o => {
-                        if probe(body) {
-                            eprintln!("P WAY   toward refused {}", matches!(o, Some(Answer::Point(_))));
-                        }
-                        break;
-                    }
+                    _ => break,
                 }
             }
         }
         // Against a row of bodies: sideways along it, a little back, to past its end on that side, from where the
         // way on is clear of it.
-        let row = |side: i64| {
+        for side in [first, -first] {
             let mut lat = 0;
             for n in near {
                 let o = [n.position.x - p.x, n.position.z - p.z];
@@ -1197,34 +1143,30 @@ impl Route {
                 }
             }
             let out = lat + pass;
-            Vec3::new(
+            let s = Vec3::new(
                 p.x + side * r[0] * out / l - d[0] * pass / 2 / l,
                 p.y,
                 p.z + side * r[1] * out / l - d[1] * pass / 2 / l,
-            )
-        };
-        let mut walks = |s: Vec3| matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z);
-        for side in [first, -first] {
-            let s = row(side);
-            if probe(body) {
-                eprintln!("P ROW side={side} s=({},{}) clear={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, self.clear_to(p, s, near, None));
-            }
-            if !wait && self.clear_to(p, s, near, None) && walks(s) {
+            );
+            if !wait
+                && self.clear_to(p, s, near, None)
+                && matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
+            {
                 return Some((s, false));
             }
         }
         // Hemmed in, no way round from here: a step back the way it came, to look again from there.
         let back = Vec3::new(p.x - d[0] * pass / l, p.y, p.z - d[1] * pass / l);
-        if probe(body) {
-            eprintln!("P BACK s=({},{}) clear={} wait={wait}", (back.x - p.x) / 1000, (back.z - p.z) / 1000, self.clear_to(p, back, near, None));
-        }
-        if !wait && self.clear_to(p, back, near, None) && walks(back) {
+        if !wait
+            && self.clear_to(p, back, near, None)
+            && matches!(host.ask(&Ask::Toward { from: body, to: back }), Some(Answer::Point(q)) if q.x == back.x && q.z == back.z)
+        {
             return Some((back, true));
         }
-        // No step back either (held at that body's room with an edge behind or beside it): the middle of a gap
-        // ahead between that body and another standing by it that two bodies' rooms fit, the nearest first. The
-        // guard keeps that body's room, so the walk slides round it where the straight way would cut through; every
-        // other body is passed clear as before (#6185).
+        // No step back either (held at that body's room with an edge behind or beside it): the middle of a gap ahead,
+        // between that body and another standing by it, that two bodies' rooms fit, the nearest first. The guard
+        // keeps that body's room, so the walk slides round it where the straight way would cut through; every other
+        // body is passed clear as before (#6185).
         if wait {
             return None;
         }
@@ -1244,15 +1186,15 @@ impl Route {
                 (len([m.x - p.x, m.z - p.z]), n.id, m)
             })
             .filter(|(_, _, m)| {
-                i128::from(m.x - p.x) * i128::from(d[0]) + i128::from(m.z - p.z) * i128::from(d[1]) > 0
+                i128::from(m.x - p.x) * i128::from(d[0]) + i128::from(m.z - p.z) * i128::from(d[1])
+                    > 0
             })
             .collect();
         gaps.sort_by_key(|g| (g.0, g.1));
         for (_, _, m) in gaps {
-            if probe(body) {
-                eprintln!("P GAP m=({},{}) clear={}", (m.x - p.x) / 1000, (m.z - p.z) / 1000, self.clear_to(p, m, near, Some(b)));
-            }
-            if self.clear_to(p, m, near, Some(b)) && walks(m) {
+            if self.clear_to(p, m, near, Some(b))
+                && matches!(host.ask(&Ask::Toward { from: body, to: m }), Some(Answer::Point(q)) if q.x == m.x && q.z == m.z)
+            {
                 return Some((m, false));
             }
         }

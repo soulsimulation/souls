@@ -11,6 +11,10 @@
 //! Fixed (#6185): the edge's line is kept, not counted down, while the walker has not left it, and only a step pressing
 //! into the edge is taken as slid. This walker stays at 315 mm.
 //!
+//! The slide was also what let a walker held between a face and a standing body past it. Its answer now: with no way
+//! round and no step back (the face is behind its way), it walks to the middle of a gap ahead between that body and
+//! another standing by it that two bodies' rooms fit, sliding round the body at the guard's bound.
+//!
 //! [`SLID`]: skills::route::SLID
 
 mod common;
@@ -69,4 +73,44 @@ fn c6185_a_step_slid_along_a_face_never_closes_on_a_body() {
         "a step along the face closed on the standing body inside two radii and slack: (tick, mm) {closed:?}"
     );
     assert!(nearest >= 2 * ROOM, "nearest {nearest} µm");
+}
+
+/// Held between the face and a standing body, with a second body standing 750 mm farther out: the walker goes round
+/// the first through the gap between the two and arrives, never nearer either than two radii and slack.
+#[test]
+fn c6185_a_walker_held_at_a_face_takes_the_gap_between_two_standing_bodies() {
+    let (mut t, nodes) = common::town(b"souls/walk-face-slide/2");
+    let ground = nodes["ground"];
+    let mut r = Runner::new(TICK);
+    let (a, b, c) = (common::id(1), common::id(2), common::id(3));
+    for (who, x) in [(b, 63_506_000), (c, 62_756_000)] {
+        let standing = common::stand(&t, who, ground, Vec3::new(x, 0, -2_150_000));
+        r.add_body(common::humanoid(), standing).unwrap();
+    }
+    let walker = common::stand(&t, a, ground, Vec3::new(63_659_000, 0, -2_600_000));
+    let goal = Vec3::new(63_300_000, 0, 5_000_000);
+    common::walk(&mut r, &mut t, walker, SPEED, ground, goal).unwrap();
+    let room = 2 * ROOM + SLACK;
+    let mut nearest = i64::MAX;
+    let mut ticks = 0;
+    for _ in 0..1_200 {
+        if r.runs.is_empty() {
+            break;
+        }
+        r.tick(&mut t).unwrap();
+        ticks += 1;
+        let p = r.controller.body(a).unwrap().pose.position;
+        for o in [b, c] {
+            nearest = nearest.min(common::dist(p, r.controller.body(o).unwrap().pose.position));
+        }
+    }
+    let p = r.controller.body(a).unwrap().pose.position;
+    println!(
+        "arrived {:?} after {ticks} ticks, {} mm from its goal; nearest a standing body {} mm",
+        common::arrived(&r, a).is_some(),
+        common::dist(p, goal) / 1000,
+        nearest / 1000
+    );
+    assert!(common::arrived(&r, a).is_some(), "it arrives");
+    assert!(nearest >= room, "nearest {nearest} µm");
 }
