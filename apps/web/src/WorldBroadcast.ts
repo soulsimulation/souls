@@ -347,7 +347,7 @@ export class WorldBroadcast {
         this.lastBeat = b;
         const q = out.pose;
         this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null,
-          souls: b.kind === 'scene' || b.wide ? [out.lead, ...members.filter(id => id !== out.lead)] : [out.lead],
+          souls: out.souls.length ? out.souls : [out.lead],
           move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
         return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
       }

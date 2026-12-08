@@ -625,6 +625,11 @@ export class WorldDirector {
     const broken = pool.map(c => this.allowed(c, input)), kept = pool.filter((_, i) => !broken[i]);
     return kept.length ? { pool: kept, waived: 0 } : { pool, waived: Math.min(...broken) };
   }
+  /** #6883: every candidate would bring Souls back too soon (bound 1) and a town view may be shown instead: the view is
+   *  taken, not the waiver (not while only tier-1 shots may be drawn, #6506). */
+  private returnOrView(waived: number, input: DirectorInput, floor: 'only' | 'away' | null): boolean {
+    return waived === 1 && input.landmarks.length > 0 && floor !== 'only';
+  }
   /** #6507: a drawn candidate, marked as a waiver of `waived` or as a return of Souls shown in the memory. */
   private marked(c: SubjectChoice | null, waived: number, now: number): SubjectChoice | null {
     if (!c || c.key === this.current?.key) return c;
@@ -664,7 +669,7 @@ export class WorldDirector {
       // neither, it stays (the planner's fresh angles are then the only change)
       const others = all.filter(c => !cur.members.includes(c.focus)), worthy = others.filter(c => effective(c) >= LANDMARK_SCORE);
       const b = this.bounded(worthy.length ? worthy : input.landmarks.length ? [] : others, input);
-      const next = this.marked(this.draw(b.pool, input, effective), b.waived, now);
+      const next = this.returnOrView(b.waived, input, floor) ? null : this.marked(this.draw(b.pool, input, effective), b.waived, now);
       // (#6506: while only tier-1 shots may be drawn, a town view does not take their place)
       if (next || (input.landmarks.length && floor !== 'only')) { this.cooling.set(cur.key, now + COOLDOWN); return next ?? this.landmark(input, now, false); }
     }
@@ -673,7 +678,7 @@ export class WorldDirector {
     const worth = all.filter(c => effective(c) >= LANDMARK_SCORE);
     // #6507: the hard bounds come first; the draw (the lean, the floor's pool) is among what they leave
     const bounded = this.bounded(worth.length ? worth : all, input);
-    const best = this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
+    const best = this.returnOrView(bounded.waived, input, floor) ? null : this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
     // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
     if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9) && !(this.stories && curNow && curNow.score >= 9)) return this.landmark(input, now, true);
