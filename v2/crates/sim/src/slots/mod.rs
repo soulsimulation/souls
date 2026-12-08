@@ -1621,15 +1621,6 @@ impl Slots {
         let turn = place.turn(spot)?;
         let d = c.claim(body, &seated_shape())?;
         c.slot_in_turned(body, d, frame, position, turn, at)?;
-        // Among the near where it is held, as a sit that glided onto its place leaves it, never where the restart added
-        // it standing (its seat's stand point): there it would take the landing of every rise from that seat (#6821).
-        if let Ok(o) = place.facing.rotate(position) {
-            c.mark_held(
-                body,
-                place.floor,
-                [place.point.x + o.x, place.point.z + o.z],
-            );
-        }
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,

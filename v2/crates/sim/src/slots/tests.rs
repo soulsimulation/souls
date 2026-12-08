@@ -2039,46 +2039,6 @@ fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
     assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
 }
 
-/// #6821: a restart adds each body standing at its seat's stand point, then hands it into its seat. Held there, its mark
-/// among the near is where it is held, as a sit's glide onto its place leaves it, not where it was added: a body
-/// restored into another seat from the chair's stand point leaves no mark there, and the chair's rise lands at its stand
-/// point (no climb out).
-#[test]
-fn a_rise_is_not_kept_off_its_stand_point_by_a_body_restored_into_another_seat() {
-    let sit = mv("souls:sit");
-    let mut w = world(chair());
-    let b = w.bodies[0];
-    assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
-    run_near(&mut w, i64::MAX);
-    let (other, bench) = (w.mint.mint().expect("id"), w.mint.mint().expect("id"));
-    let frame = Frame {
-        node: fixture(1),
-        slot: None,
-    };
-    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
-    let placed = w.floors[&fixture(1)]
-        .place(other, frame, stand, Quat::IDENTITY)
-        .expect("placed");
-    w.c.add(family(), placed).expect("added");
-    let mut seat = w.slots.place(w.chair).unwrap().clone();
-    seat.thing = bench;
-    seat.point = Vec3::new(3_000_000, seat.point.y, 0);
-    let floor = seat.floor;
-    w.slots.add(seat).expect("a second seat");
-    w.slots
-        .restore(&mut w.c, other, (bench, None), None, Stance::Sit, 1_000_000)
-        .expect("restored into the other seat");
-    assert_eq!(w.c.body(other).unwrap().pose.frame.node, bench);
-    assert_eq!(
-        w.c.near().body(other),
-        Some((floor, [3_000_000, 0])),
-        "marked where it is held"
-    );
-    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
-    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
-    assert!(w.slots.climbs().is_empty(), "rose at its stand point");
-}
-
 /// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on
 /// its long line to the seat; the way is judged only for a sit that would otherwise start.
 #[test]
