@@ -1887,6 +1887,9 @@ pub struct Acts {
     /// ([`Acts::stood_away`]): such a body's standing hold ends its links when it leaves the slot, even by a form of
     /// the tie's own thing.
     away_stood: BTreeSet<Id>,
+    /// #7028: each away Soul whose leave the world's write refused ([`Acts::away_leaves`]): since when it has been
+    /// away, and how many times.
+    away_refused: BTreeMap<Id, (Micros, u32)>,
     /// Whether [`Acts::ties`] was read from the world as it stands (a restart's seated bodies), once.
     tied: bool,
     /// Whether the forms' timers the tree holds were put back on the due list (#3991), once, at the first tick.
@@ -2062,6 +2065,10 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         sets,
     })
 }
+
+/// #7028: how many times the world's write of an away member's leave ([`Acts::away_leaves`]) may be refused before it
+/// passes nothing on and only takes the member's links down: a turn never stays with one who has gone.
+pub const AWAY_TRIES: u32 = 6;
 
 /// #6485: the bound effects of `entry`'s own leave for one of the links `held` (their full types) that passes a link on:
 /// a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an unlink of
@@ -2773,6 +2780,7 @@ impl Acts {
             ties: BTreeMap::new(),
             displaced: Vec::new(),
             away_stood: BTreeSet::new(),
+            away_refused: BTreeMap::new(),
             tied: false,
             timed: false,
             stocks: Arc::default(),
@@ -2974,6 +2982,16 @@ impl Acts {
             .collect();
         nodes.sort();
         nodes.dedup();
+        // #7028: its write refused [`AWAY_TRIES`] times since it went away, nothing is passed on: its links are only
+        // taken down, so a turn never stays with it while the world is awake.
+        let no_pass = self
+            .away_refused
+            .get(&soul)
+            .filter(|&&(at, n)| at == since && n >= AWAY_TRIES)
+            .map(|&(_, n)| Refusal {
+                name: "away-leave-unwritten",
+                detail: format!("the world's write of this leave was refused {n} times"),
+            });
         let mut out = Vec::new();
         for node in nodes {
             let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
@@ -3000,7 +3018,16 @@ impl Acts {
                 entries,
                 ended,
                 unpassed,
-            } = sim::forms::leave_links(tree, node, soul, body, &effects, &mut self.mint, now);
+            } = sim::forms::leave_links(
+                tree,
+                node,
+                soul,
+                body,
+                &effects,
+                &mut self.mint,
+                now,
+                no_pass.clone(),
+            );
             let mut fields = BTreeMap::from([
                 (1, node.to_value()),
                 (2, body.to_value()),
@@ -3050,6 +3077,34 @@ impl Acts {
             }
         }
         out
+    }
+
+    /// #7028: the world's write of `soul`'s leave ([`Acts::away_leaves`]), away since `since`, answered at `now`: written,
+    /// its refusals are forgotten; refused, the refusal is named, counted, and the Soul is asked again shortly
+    /// ([`crate::away::Away::again`]), the next ask reading the tree as it is then. Once refused [`AWAY_TRIES`] times,
+    /// the next ask passes nothing on and only takes its links down (`away-leave-unwritten`).
+    pub fn away_leave_answered(
+        &mut self,
+        away: &mut crate::away::Away,
+        soul: Id,
+        since: Micros,
+        now: Micros,
+        written: R<()>,
+    ) {
+        let Err(r) = written else {
+            self.away_refused.remove(&soul);
+            return;
+        };
+        let tries = match self.away_refused.get(&soul) {
+            Some(&(at, n)) if at == since => n + 1,
+            _ => 1,
+        };
+        self.away_refused.insert(soul, (since, tries));
+        eprintln!(
+            "worldd: away-leave-unwritten: {} refused {tries} of {AWAY_TRIES} times, asked again: {r}",
+            replica::world_model::show(soul)
+        );
+        away.again(soul, now);
     }
 
     /// #5759, #5774: whether `body`'s form holds it where it stands up when its Soul is away: a seat of another thing (a

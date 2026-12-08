@@ -279,7 +279,9 @@ pub struct LeftLinks {
 /// in order, a link it passes on going to the role's next holder ([`pass`]). No other effect of the leave is written:
 /// the world takes the member out and never moves its body nor acts for it. Each entry sees the ones before it. Never
 /// refused: a pass the world cannot write (#7028) takes the link down only, the round over, with why
-/// ([`LeftLinks::unpassed`]), so a turn is never left with one who has gone.
+/// ([`LeftLinks::unpassed`]), so a turn is never left with one who has gone. With `no_pass` (why the world passes
+/// nothing on: its write of this leave was refused too often), every link it would pass on is only taken down so.
+#[allow(clippy::too_many_arguments)]
 pub fn leave_links(
     tree: &replica::tree::Tree,
     node: Id,
@@ -288,6 +290,7 @@ pub fn leave_links(
     effects: &[skills::form_runner::Effect],
     m: &mut Minter,
     at: replica::time::Micros,
+    no_pass: Option<Refusal>,
 ) -> LeftLinks {
     use replica::effects::{Actor, Cause, Effect, Envelope};
     let mut written: Vec<Effect> = Vec::new();
@@ -317,7 +320,10 @@ pub fn leave_links(
             out: &written,
         };
         let entries = match to {
-            Some(role) => match pass(&view, m, node, ty, role, end) {
+            Some(role) => match no_pass
+                .clone()
+                .map_or_else(|| pass(&view, m, node, ty, role, end), Err)
+            {
                 Ok((entries, passed)) => {
                     ended |= passed == Passed::Ended;
                     entries

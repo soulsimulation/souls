@@ -839,8 +839,9 @@ not prove visible contact.
   passes the leaver's turn on (`unlink` with `to: {"next": "player"}`), if it holds it, before its role, so the table
   never waits for one who has gone; the last player leaving with the turn ends the round. A member whose Soul's client
   is away two minutes is taken out the same way by the world where its thing's own leave passes a link on (only its
-  unlinks, as `souls:member-gone` with field 5 saying whether the round ended; the body is not moved,
-  `worldd` `Acts::away_leaves`).
+  unlinks, as `souls:member-gone` with field 5 saying whether the round ended and field 6, #7028, naming why when the
+  world could not pass the link on and only took it down: `id-counter-exhausted`, or `away-leave-unwritten` once its
+  write of the leave was refused six times; the body is not moved, `worldd` `Acts::away_leaves`).
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While

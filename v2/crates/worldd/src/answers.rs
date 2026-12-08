@@ -6898,15 +6898,11 @@ impl Clock {
                 .forms
                 .away_leaves(self.replica.tree(), soul, body, since, now);
             // #7028: a leave the world refuses to write is named and asked again shortly, so the turn is not left
-            // with one who has gone; the next ask reads the tree as it is then.
-            if !out.is_empty()
-                && let Err(r) = self.try_own(out)
-            {
-                eprintln!(
-                    "worldd: away-leave-unwritten: {} asked again: {r}",
-                    replica::world_model::show(soul)
-                );
-                self.away.again(soul, now);
+            // with one who has gone; refused too often, the next ask only takes its links down.
+            if !out.is_empty() {
+                let written = self.try_own(out);
+                self.forms
+                    .away_leave_answered(&mut self.away, soul, since, now, written);
             }
         }
     }

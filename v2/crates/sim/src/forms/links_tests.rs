@@ -858,6 +858,7 @@ fn i6485_an_away_member_holding_the_turn_passes_it_on_and_the_last_ends_the_roun
             &leave,
             &mut m,
             b.now,
+            None,
         );
         assert_eq!(left.unpassed, None);
         let ended = left.ended;
@@ -927,7 +928,16 @@ fn i7028_an_away_holders_pass_that_cannot_be_written_takes_the_turn_down_and_nam
     // Every counter given out: the next holder's link cannot be minted.
     let mut spent = Minter::at(Scope([0xa5; 16]), u64::MAX);
     assert!(spent.mint().is_err(), "the minter is spent");
-    let left = super::leave_links(&b.tree, circle, soul(51), id(2), &leave, &mut spent, b.now);
+    let left = super::leave_links(
+        &b.tree,
+        circle,
+        soul(51),
+        id(2),
+        &leave,
+        &mut spent,
+        b.now,
+        None,
+    );
     assert_eq!(
         left.unpassed.as_ref().map(|r| r.name),
         Some("id-counter-exhausted")
