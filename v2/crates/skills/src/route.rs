@@ -1221,16 +1221,39 @@ impl Route {
         if !wait && self.clear_to(p, back, near, None) && walks(back) {
             return Some((back, true));
         }
-        // No step back either (held at that body's room with an edge behind or beside it): past the row's end
-        // again, this time round the body itself. The guard keeps its room, so the walk slides round it where the
-        // straight way would cut through; every other body is passed clear as before (#6185).
-        for side in [first, -first] {
-            let s = row(side);
+        // No step back either (held at that body's room with an edge behind or beside it): the middle of a gap
+        // ahead between that body and another standing by it that two bodies' rooms fit, the nearest first. The
+        // guard keeps that body's room, so the walk slides round it where the straight way would cut through; every
+        // other body is passed clear as before (#6185).
+        if wait {
+            return None;
+        }
+        let room = 2 * self.room + SLACK;
+        let mut gaps: Vec<(i64, Id, Vec3)> = near
+            .iter()
+            .filter(|n| {
+                (n.position.x != b.x || n.position.z != b.z)
+                    && self
+                        .resting
+                        .iter()
+                        .any(|(i, k)| *i == n.id && *k >= STANDING)
+                    && len([n.position.x - b.x, n.position.z - b.z]) >= 2 * room
+            })
+            .map(|n| {
+                let m = Vec3::new((n.position.x + b.x) / 2, p.y, (n.position.z + b.z) / 2);
+                (len([m.x - p.x, m.z - p.z]), n.id, m)
+            })
+            .filter(|(_, _, m)| {
+                i128::from(m.x - p.x) * i128::from(d[0]) + i128::from(m.z - p.z) * i128::from(d[1]) > 0
+            })
+            .collect();
+        gaps.sort_by_key(|g| (g.0, g.1));
+        for (_, _, m) in gaps {
             if probe(body) {
-                eprintln!("P ROUND side={side} s=({},{}) clear={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, self.clear_to(p, s, near, Some(b)));
+                eprintln!("P GAP m=({},{}) clear={}", (m.x - p.x) / 1000, (m.z - p.z) / 1000, self.clear_to(p, m, near, Some(b)));
             }
-            if !wait && self.clear_to(p, s, near, Some(b)) && walks(s) {
-                return Some((s, false));
+            if self.clear_to(p, m, near, Some(b)) && walks(m) {
+                return Some((m, false));
             }
         }
         None
