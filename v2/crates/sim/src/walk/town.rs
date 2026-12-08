@@ -62,7 +62,7 @@ use crate::ground::{
 use crate::host::Links;
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Building, Doors, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
+    Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
 };
 use crate::mover::{Body, Surface};
 use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_on, on_pieces};
