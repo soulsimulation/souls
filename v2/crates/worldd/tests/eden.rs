@@ -121,10 +121,7 @@ impl Client {
                 .iter()
                 .map(|v| if let Value::Uint(n) = v { *n } else { 0 })
                 .collect()),
-            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
-                println!("TEMP {verb} refused: {a:?}");
-                Err(t.as_str().to_owned())
-            }
+            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
             other => panic!("an answer: {other:?}"),
         }
     }
@@ -4834,7 +4831,7 @@ fn last_stances(dir: &Path) -> BTreeMap<Id, Stood> {
 /// The world is stopped and served again on the same folder: the 40 are still standing in their spots, the 41st is
 /// still refused, and once one steps down the 41st steps up into the freed spot.
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+#[ignore = "fails: #6821, after a restart a Soul on the full stage is refused off-surface stepping down"]
 fn i3802_souls_step_up_onto_the_stage_and_stand_there_over_a_restart() {
     use sim::controller::Stance;
     let facts = facts_path();

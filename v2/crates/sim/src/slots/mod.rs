@@ -1987,12 +1987,8 @@ impl Slots {
         }
         // A rise never lands on a standing body (P4e R2): a point another stands within LANDING_ROOM of is taken, for the
         // rise as for the climb out. So is one another stands on while held standing in this seat (#5883 review: a
-        // dancer on its place, in the slot's frame, which the floor's index does not hold). Only a body standing on the
-        // floor's frame stands there: one held in a slot keeps the index's mark of where it last stood, which a
-        // restart puts by the seat's stand point (it adds each body standing, then hands it in), so 40 Souls restored
-        // onto a stage took every place their own rises could land on (#6821).
+        // dancer on its place, in the slot's frame, which the floor's index does not hold).
         let near = c.near();
-        let standing = |o: Id| o != body && c.body(o).is_some_and(|b| b.pose.frame == frame);
         let others: Vec<Vec3> = self
             .held
             .range((at.thing, at.place.slot, 0)..=(at.thing, at.place.slot, u32::MAX))
@@ -2006,7 +2002,7 @@ impl Slots {
         let taken = |p: Vec3| {
             near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
                 .iter()
-                .any(|(o, _)| standing(*o))
+                .any(|(o, _)| *o != body)
                 || others.iter().any(|q| {
                     let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
                     dx * dx + dz * dz < room * room
@@ -2094,7 +2090,7 @@ impl Slots {
                     near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
                         .into_iter()
                         .map(|(o, _)| o)
-                        .find(|&o| standing(o))
+                        .find(|&o| o != body)
                 })
                 .map_or(String::new(), |o| {
                     format!("{} stands where it would rise, and ", show(o))
