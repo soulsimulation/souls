@@ -1034,6 +1034,8 @@ fn i4113_a_made_thing_stands_on_its_declared_output_slot() {
     let (again, _a2, _b2) = serve_on("i4113-restart", Mem::with(bytes), None);
     check(&again.replay(), "after a restart");
     again.stop();
+}
+
 /// #6575: the world's half of a form's `create` into `here`.
 mod makes {
     use super::*;
