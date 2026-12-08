@@ -640,6 +640,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 None => None,
                 Some(sh) => {
                     use replica::arrange::{Arrange, Facing, Shape};
+                    const FACING: &str = "a role's facing is front, centre or partner (pairs)";
                     let p = v.get("places").ok_or("a role's places")?;
                     let shape = match sh.str() {
                         Some("ring") => Shape::Ring,
@@ -654,9 +655,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                         None | Some("front") => Facing::Front,
                         Some("centre") => Facing::Centre,
                         Some("partner") if shape == Shape::Pairs => Facing::Partner,
-                        _ => {
-                            return Err("a role's facing is front, centre or partner (pairs)".into());
-                        }
+                        _ => return Err(FACING.into()),
                     };
                     Some(Arrange {
                         shape,

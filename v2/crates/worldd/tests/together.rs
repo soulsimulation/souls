@@ -543,6 +543,7 @@ fn tree_rules() -> TreeRules {
             (full(TALK), k("activity", &[])),
             (full(GROUP), k("activity", &[])),
             (full(GROUP_AT), k("activity", &[])),
+            (full(RING), k("activity", &[])),
         ]),
         souls: [soul(1), soul(2), soul(3), soul(4)].into(),
         audiences: BTreeMap::new(),
