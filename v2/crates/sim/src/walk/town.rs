@@ -1410,19 +1410,26 @@ impl Town {
         // Each prepared class on a thread of its own beside the standard class's (#7076): a class reads the tree and its
         // own basis and writes nothing shared, so what each builds is what building them in turn gave, and they are
         // taken in the classes' order. An edit that builds the whole ground for several classes waits for the slowest
-        // of them, not for their sum.
+        // of them, not for their sum. A class the system gives no thread is built here, in its turn. Nothing kept per
+        // thread carries into a class's thread: this one was checked off the clock above, and a class reads none.
         let (first, rest) = std::thread::scope(|s| {
             let class = &class;
             let rest: Vec<_> = basis
                 .classes
                 .iter()
-                .map(|(&size, b)| (size, s.spawn(move || class(b))))
+                .map(|(&size, b)| {
+                    let on = std::thread::Builder::new().spawn_scoped(s, move || class(b));
+                    (size, b, on)
+                })
                 .collect();
             let first = class(basis);
             let rest: Vec<_> = rest
                 .into_iter()
-                .map(|(size, h)| {
-                    let built = h.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+                .map(|(size, b, on)| {
+                    let built = match on {
+                        Ok(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                        Err(_) => class(b),
+                    };
                     (size, built)
                 })
                 .collect();

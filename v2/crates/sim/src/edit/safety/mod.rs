@@ -330,8 +330,8 @@ pub fn guard_kept(
 /// [`guard_kept`] with the guard for each body class in `sizes` too (#6285): a class the town prepared is judged on
 /// its own map before the change and that map with what the same rebuild cut again for it put on (S13b), as the
 /// standard class is, so an edit cuts no class's whole ground; a class the town has not prepared is built whole on
-/// both sides ([`guard_for`]). The same verdicts as [`guard_for`]. The rebuild builds the classes side by side (#7076, `Town::rebuild_on`); the guards are
-/// made on this thread, the classes in order.
+/// both sides ([`guard_for`]). The same verdicts as [`guard_for`]. The rebuild builds the classes side by side (#7076,
+/// `Town::rebuild_on`); the guards are made on this thread, the classes in order.
 pub fn guard_kept_classes(
     before: &Tree,
     header: &Header,
