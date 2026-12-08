@@ -110,6 +110,13 @@ fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
         tick(&mut b, &mut ended, &mut entries);
     }
     assert!(ended.is_empty(), "the walk is held, not ended: {ended:?}");
+    println!(
+        "#6188 stalled: the first walker at {:?}, running {}, its line's corner {:?}; the still body's claims {:?}",
+        place(&b, w1()),
+        b.runner.running(w1()),
+        b.town.next_corner_toward(w1()),
+        b.runner.controller.claims(still()).map(|c| c.running().len())
+    );
     (b, ended, entries)
 }
 
