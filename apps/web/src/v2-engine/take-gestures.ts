@@ -137,13 +137,13 @@ export function endReading(gestures: Gesture[], at: number): void {
   for (const g of gestures) if (g.activity === 'read' && g.start <= at && at < g.end) g.end = at;
 }
 
-/** #5064: a repeated toss of a held thing (a `juggle` move at the thing the body holds): the thing, the hand that holds
- *  it (the other hand, the one the move claims, is the free one) and the move's planned end, world µs, which a cut
- *  (`Gesture.end`) never changes. */
+/** #5064: a repeated toss of a held thing (a move whose drawing is a `toss`, `content/draws`, at the thing the body
+ *  holds): the thing, the hand that holds it (the other hand, the one the move claims, is the free one) and the move's
+ *  planned end, world µs, which a cut (`Gesture.end`) never changes. */
 export type Juggle = { item: string; hand: 'left' | 'right'; until: number };
 /** The moves the page draws as a held thing's pieces in the air (`mars/viewer/engine/items/juggle.ts`'s pattern). */
-const TOSSES: ReadonlySet<string> = new Set(['juggle']);
-/** A `juggle` move record at a thing (its target, the thing in the hand: the form needs it held) as a gesture with no
+const TOSSES: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.toss).map(([m]) => m));
+/** A tossing move's record at a thing (its target, the thing in the hand: the form needs it held) as a gesture with no
  *  pose of its own, carrying the juggle; null for any other move. */
 export function juggleFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[] }): Gesture | null {
   const last = move.ends[move.ends.length - 1];
@@ -157,26 +157,21 @@ export function juggleFrom(move: { name: string; start: number; ends: readonly n
  *  (juggle.ts `juggleTimes`: the end is RAISE + BEAT·(n − 1) + FLIGHT + GATHER + LOWER for n throws). */
 const JUGGLE_EDGES = JUGGLE.RAISE + JUGGLE.FLIGHT + JUGGLE.GATHER + JUGGLE.LOWER - JUGGLE.BEAT;
 /** The pattern's record for one juggle, in take ticks (TICK µs, the pattern's own twentieths of a second): as many
- *  throws as end within the move's planned length; a run cut early stops the throws as the old engine's cancel did
- *  (juggle.ts: what is in the air lands, a hand already scooping still throws, the hands come down). */
+ *  throws as end, hands down, within the move's planned length. A cut never changes it: the drawing stops there. */
 export function juggleRecord(g: Gesture): JuggleV1 | null {
   const j = g.juggle;
   if (!j) return null;
   const startTick = Math.round(g.start / TICK), length = Math.round(j.until / TICK) - startTick;
   let throws = juggleThrows(Math.max(0, length - JUGGLE_EDGES) / (1_000_000 / TICK));
   if (JUGGLE_EDGES + JUGGLE.BEAT * throws > length) throws = 0;
-  if (g.end < j.until) {
-    const t = Math.round(g.end / TICK) - startTick, next = Math.max(0, Math.ceil((t - JUGGLE.RAISE) / JUGGLE.BEAT));
-    const keep = JUGGLE.RAISE + JUGGLE.BEAT * next - t <= 4 ? next + 1 : next;
-    throws = Math.min(throws, keep);
-    if (throws <= 0) return { item: j.item, hand: j.hand, startTick, throws: 0, stopTick: startTick + Math.max(0, t) };
-  }
   return { item: j.item, hand: j.hand, startTick, throws };
 }
 
-/** The juggle drawn at world time t: the record of the newest begun, from its start until its hands are down. A later
- *  record of the same run on the same thing while the first is planned (a repeated move's record again for viewers who
- *  come in late) continues it. Null when none is drawn. */
+/** The juggle drawn at world time t: the record of the newest begun, from its start until the world's move ends (its
+ *  planned end, or the run's end when that cuts it first) or its hands are down, whichever is sooner. Nothing is drawn
+ *  past the world's move: a gather after a cut would need a phase the world publishes. A later record of the same run
+ *  on the same thing while the first is planned (a repeated move's record again for viewers who come in late)
+ *  continues it. Null when none is drawn. */
 export function juggleAt(gestures: readonly Gesture[] | undefined, t: number): JuggleV1 | null {
   let g: Gesture | undefined;
   for (const x of gestures ?? []) {
@@ -184,7 +179,7 @@ export function juggleAt(gestures: readonly Gesture[] | undefined, t: number): J
     if (g?.juggle && g.run === x.run && g.juggle.item === x.juggle.item && x.start < g.juggle.until) continue;
     g = x;
   }
-  const s = g && juggleRecord(g);
+  const s = g && t < g.end ? juggleRecord(g) : null;
   if (!s) return null;
   return t / TICK < s.startTick + juggleTimes(s).end ? s : null;
 }

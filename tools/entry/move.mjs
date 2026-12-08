@@ -94,10 +94,11 @@ export function loadMoves(dir) {
 
 // A move's drawing (#6486), in content/draws/<move>.json beside the catalog: page data the engine never reads, so it
 // changes without a new move hash. It names a pose the page has (`pose`), or is made of keys (`keys`, a new pose as
-// data), or draws the move as a hand hold with the member it reaches (`hold`). `tools/entry/draws.mjs` writes the page's
-// module from these files.
+// data), or draws the move as a hand hold with the member it reaches (`hold`), or as the held thing's pieces tossed from
+// hand to hand (`toss`: the page's fixed pattern, both hands on it, for as long as the world's move lasts).
+// `tools/entry/draws.mjs` writes the page's module from these files.
 const DRAW_FLAGS = ['whole_body', 'loop', 'seated_ok', 'pair'];
-const DRAW_KEYS = ['pose', 'keys', 'hold', ...DRAW_FLAGS];
+const DRAW_KEYS = ['pose', 'keys', 'hold', 'toss', ...DRAW_FLAGS];
 const KEY_KEYS = ['at_permille', 'hands', 'lean_mrad', 'look_mrad', 'hop_mm'];
 
 /** Validate one drawing of `move` (its move record, or undefined when content/moves has none); `poses` are the page's
@@ -109,8 +110,10 @@ export function validateDraw(d, name, move, poses, reaching = new Set()) {
   if (!move) err('', `no move "${name}" in content/moves`);
   for (const k of Object.keys(d)) if (!DRAW_KEYS.includes(k)) err(k, `unknown key; expected ${DRAW_KEYS.join(', ')}`);
   for (const k of DRAW_FLAGS) if (d[k] !== undefined && typeof d[k] !== 'boolean') err(k, 'true or false');
-  const ways = ['pose', 'keys', 'hold'].filter(k => d[k] !== undefined);
-  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold: exactly one');
+  const ways = ['pose', 'keys', 'hold', 'toss'].filter(k => d[k] !== undefined);
+  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold, or a toss: exactly one');
+  if (d.toss !== undefined && d.toss !== true) err('toss', 'true, or left out');
+  if (d.toss !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('toss', 'a toss is drawn from the held thing and the clock: no pose flags');
   if (d.hold !== undefined && d.hold !== true) err('hold', 'true, or left out');
   if (d.hold !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('hold', 'a hold is drawn with the member it reaches: no pose flags');
   if (d.pose !== undefined && !poses.has(d.pose)) err('pose', `"${d.pose}" is not a pose the page has (activity-poses.ts)`);

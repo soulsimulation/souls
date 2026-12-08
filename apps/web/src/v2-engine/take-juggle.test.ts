@@ -48,25 +48,32 @@ test('the take: juggleV1 from the move start until the hands are down, the set n
   assert.equal(balls.balls.length, 3); assert.deepEqual([...balls.sets], ['set1']);
 });
 
-test('a run cut early stops the throws and brings the hands down', () => {
+test('a run cut early draws nothing past the world\'s end: a put-down or a walk right after has no juggle, the set where the world has it', () => {
+  const cutAt = move.start + 5_000_000, cutTick = Math.round(cutAt / TICK_US), startTick = Math.round(move.start / TICK_US);
+  // the world ends the run at cutAt and puts the set down at once: the hand is empty from the next tick
   const g = gestureFrom(move)!, b = body([g]);
-  const cutAt = move.start + 5_000_000, startTick = Math.round(move.start / TICK_US);
+  b.held!.push({ at: cutAt + TICK_US, prop: null });
   cut(b.gestures!, cutAt, 'r1');
-  const s = stateAt(b, Math.round(cutAt / TICK_US) + 1).state.juggleV1 as JuggleV1;
-  const down = s.startTick + juggleTimes(s).end;
-  assert.ok(s.throws < 20, `fewer throws after the cut: ${s.throws}`);
-  assert.ok(down < Math.round(cutAt / TICK_US) + 60, 'down within three seconds of the cut');
-  assert.equal(stateAt(b, down).state.juggleV1 ?? null, null, 'and gone once down');
-  const before = stateAt(b, startTick + 40).state.juggleV1 as JuggleV1;
-  const hands = (st: JuggleV1, tick: number) => juggledHands({ juggleV1: st }, tick, [5, 0, 5], 0)!;
-  assert.deepEqual(hands(s, startTick + 40), hands(before, startTick + 40), 'before the cut the cut record draws the same');
-  const rest = hands(s, down), raised = hands(s, startTick + 60), close = (a: number[], b: number[]) => a.every((n, i) => Math.abs(n - b[i]) < 1e-9);
-  assert.ok(close(rest.left, hands(s, startTick).left) && close(rest.right, hands(s, startTick).right), 'both hands back where they began: the set carried, the free hand down');
-  assert.ok(rest.left[1] < raised.left[1] - 0.2, 'the free hand lowered');
-  // the cut before the first throw: the hands come down from where they were
+  const before = stateAt(b, cutTick - 1).state.juggleV1 as JuggleV1;
+  assert.ok(before && before.startTick === startTick, 'drawn up to the world\'s end');
+  assert.deepEqual(before, juggleAt([gestureFrom(move)!], cutAt - TICK_US), 'a cut never changes the record it draws before the cut');
+  for (const tick of [cutTick, cutTick + 1, cutTick + 10, cutTick + 40]) {
+    const e = stateAt(b, tick);
+    assert.equal(e.state.juggleV1 ?? null, null, `no juggle at ${tick}, ${tick - cutTick} ticks after the world's end`);
+    assert.equal(juggledHands(e.state, tick, e.p, e.yaw), null, 'the hands are not taken over');
+    assert.equal(recordedJuggles({ v2_j_1: e }, tick).balls.length, 0, 'no ball in the air');
+  }
+  assert.equal(stateAt(b, cutTick + 1).state.prop ?? null, null, 'put down: not drawn in the hand');
+  // the run ends and the body walks off at once
+  const w = body([gestureFrom(move)!]);
+  w.samples.push({ at: cutAt, p: [5_000, 0, 5_000] }, { at: cutAt + 1_000_000, p: [6_000, 0, 5_000] });
+  cut(w.gestures!, cutAt, 'r1');
+  for (const tick of [cutTick, cutTick + 5, cutTick + 15]) assert.equal(stateAt(w, tick).state.juggleV1 ?? null, null, `walking at ${tick}: no juggle`);
+  assert.equal(stateAt(w, cutTick + 5).state.prop, 'boule', 'still held, drawn in the hand as the world has it');
+  // a cut before the first throw: nothing from the cut on
   const early = body([gestureFrom(move)!]); cut(early.gestures!, move.start + 300_000, 'r1');
-  const e = juggleAt(early.gestures, move.start + 400_000)!;
-  assert.equal(e.throws, 0); assert.equal(e.stopTick, startTick + 6);
+  assert.ok(juggleAt(early.gestures, move.start + 250_000));
+  assert.equal(juggleAt(early.gestures, move.start + 300_000), null);
 });
 
 test('a later record of the same run (written again for late viewers) continues the juggle', () => {
