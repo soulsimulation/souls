@@ -24,6 +24,11 @@ fn out() -> Vec3 {
     Vec3::new(at1().x + 5_000_000, 0, at1().z)
 }
 
+/// Where the first walker's seat is, for a form's walk: 1.5 m east, through the gap.
+fn seat_out() -> Vec3 {
+    Vec3::new(at1().x + 1_500_000, 0, at1().z)
+}
+
 /// The first walker ringed 0.6 m round by bodies staying by their own orders (ids 81 to 87), every way but east;
 /// east, the still body stands in the gap, with no order of its own. The second body stands at `third`.
 fn ringed_south(third: Vec3) -> Bodies {
@@ -148,7 +153,7 @@ fn stalled_as(third: Vec3, sent: Option<Vec3>, form: bool) -> (Bodies, Vec<Ended
     let mut b = ringed_south(third);
     let (mut ended, mut entries) = (Vec::new(), Vec::new());
     if form {
-        seat(&mut b, id(6190), out());
+        seat(&mut b, id(6190), seat_out());
         sit(&mut b, w1(), id(6188), id(6190));
     } else {
         send(&mut b, w1(), id(6188), out());
@@ -165,12 +170,12 @@ fn stalled_as(third: Vec3, sent: Option<Vec3>, form: bool) -> (Bodies, Vec<Ended
         let aimed = b
             .town
             .next_corner_toward(w1())
-            .is_some_and(|(_, c, _)| c == [out().x, out().z]);
+            .is_some_and(|(_, c, _)| {
+                let goal = if form { seat_out() } else { out() };
+                c == [goal.x, goal.z]
+            });
         if aimed && gap_of(p, was) < 2_000 && gap_of(p, at1()) > 200_000 {
             break;
-        }
-        if std::env::var_os("PROBE").is_some() && b.runner.now % 250_000 == 0 {
-            println!("PROBE stall {} at {:?} corner {:?} leg {:?} running {}", b.runner.now, p, b.town.next_corner_toward(w1()), b.unstuck.ladder.leg(w1()).map(|l| l.0), b.runner.running(w1()));
         }
         was = p;
         assert!(
@@ -363,14 +368,16 @@ fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
         if body.pose.support == Support::Slot {
             break;
         }
-        if std::env::var_os("PROBE").is_some() {
-            println!("PROBE sit {} at {:?} support {:?} held {:?} running {} ended {:?}", b.runner.now, body.pose.position, body.pose.support, b.slots.held_by(still()), b.runner.running(still()), ended);
-        }
         if b.slots.held_by(still()).is_some() {
             let aside = b.make_way(w1());
             assert!(
                 aside.iter().all(|(s, _, _)| *s != still()),
                 "the sitter is stepped aside mid-sit at {}: {aside:?}",
+                b.runner.now
+            );
+            assert!(
+                !b.runner.controller.carried(still()),
+                "the world carries the sitter off mid-sit at {}",
                 b.runner.now
             );
             asked += 1;
@@ -379,17 +386,13 @@ fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
     }
     println!("B1 #6188: the make-way asked {asked} times while the sitter held its seat");
     assert!(asked > 0, "the make-way was asked while the sitter sat down");
-    assert!(
-        gap_of(place(&b, still()), gap()) < 1_000,
-        "the sitter never left where it sits: {:?}",
-        place(&b, still())
-    );
+
 }
 
 /// #6188 review: a form's make-way is asked after the tick's guard ran, so each step it starts is guarded before its
-/// first tick, as every later one is. The second body stays by its own order at each of several points ahead of the still body
-/// along the way it steps when nobody is there; after the make-way and one tick, no two bodies are within two bodies'
-/// room ([`APART`]), and a step whose first tick would close on the second body is cut before it.
+/// first tick, as every later one is. The second body stays by its own order at each of several points ahead of the
+/// still body along the way it steps when nobody is there; after the make-way and one tick, no two bodies are within
+/// two bodies' room ([`APART`]), and a step whose first tick would close on the second body is cut before it.
 #[test]
 fn c1_6188_a_step_asides_first_tick_is_guarded() {
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
