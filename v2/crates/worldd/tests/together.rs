@@ -184,6 +184,13 @@ fn ring() -> ActivityKind {
         row: None,
         facing: replica::arrange::Facing::Centre,
     });
+    if std::env::var("I6481_LIVE").is_ok() {
+        k.roles[0].mv = Some(name("souls:tell_story"));
+        k.roles[1].mv = Some(name("souls:listen"));
+        for r in &mut k.roles {
+            r.within = Some(3_000_000);
+        }
+    }
     k
 }
 
