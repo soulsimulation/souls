@@ -535,12 +535,14 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
             Effect::Link {
                 ty: name("t:user"),
                 soul: true,
-                most: Some(2)
+                most: Some(2),
+                next: None
             },
             Effect::Unlink {
                 ty: name("souls:owns"),
                 soul: true,
-                all: true
+                all: true,
+                to: None
             },
             Effect::Timer {
                 form: name("t:b"),

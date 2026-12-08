@@ -812,8 +812,13 @@ impl Cx<'_> {
                 let to = self.free_slot(into, *slot)?;
                 self.transfer(m, thing, to)
             }
-            Bound::Link { ty, soul, most } => super::links::link(self, m, ty, *soul, *most),
-            Bound::Unlink { ty, soul, all } => {
+            Bound::Link {
+                ty,
+                soul,
+                most,
+                next,
+            } => super::links::link(self, m, ty, *soul, *most, next.as_ref()),
+            Bound::Unlink { ty, soul, all, to } => {
                 // Every end freed changes what those bodies use (BUILDSAFE, C24): not while another run holds it.
                 if *all && self.reserved.contains(&self.node) {
                     return refuse(
@@ -821,7 +826,7 @@ impl Cx<'_> {
                         format!("{} is held by another run", show(self.node)),
                     );
                 }
-                super::links::unlink(self, ty, *soul, *all)
+                super::links::unlink(self, m, ty, *soul, *all, to.as_ref())
             }
             Bound::Timer { form, after, keep } => {
                 let pending = self.view.timers(self.node, form);
