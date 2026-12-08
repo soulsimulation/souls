@@ -726,7 +726,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         .plus(place.orientation.rotate(local).unwrap())
         .unwrap();
     let (floor, on) = sight("r1a")
-        .area_floor(id, 2, ground, at, skills::form_runner::REACH)
+        .area_floor(id, 2, ground, at, skills::form_runner::REACH, false)
         .expect("a room of a building, on its room's floor");
     assert_eq!(floor, floor1, "the upstairs room's floor");
     assert_eq!(on.y, room_y, "at the room's height, not the point's");
@@ -737,17 +737,17 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     // C22 sweep (#1960): an area that is no room, and that no floor stands a body near (none here: no walk map), is
     // planned as any other point, on the ground under it, as today's game walks to an area.
     assert_eq!(
-        sight("attic").area_floor(id, 2, ground, at, skills::form_runner::REACH),
+        sight("attic").area_floor(id, 2, ground, at, skills::form_runner::REACH, false),
         None,
         "no room, no floor standing a body near it: as any other point"
     );
     assert_eq!(
-        sight("door").area_floor(id, 2, ground, at, skills::form_runner::REACH),
+        sight("door").area_floor(id, 2, ground, at, skills::form_runner::REACH, false),
         None,
         "not an area: as before"
     );
     assert_eq!(
-        sight("r1a").area_floor(id, 3, ground, at, skills::form_runner::REACH),
+        sight("r1a").area_floor(id, 3, ground, at, skills::form_runner::REACH, false),
         None,
         "another step: as before"
     );
