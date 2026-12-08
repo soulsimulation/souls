@@ -21,6 +21,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromeLease } from '../lib/chrome-lease.mjs';
 import { sign } from './fix-x-clerk-keys.mjs';
+import { clerkStandIn } from './clerk-stand-in.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
 const origin = args.origin ?? 'http://127.0.0.1:5114', BASE = (args.base ?? '/worlds').replace(/\/+$/, '');
@@ -34,28 +35,7 @@ const report = []; let failed = 0;
 const check = (name, ok, data) => { report.push({ name, ok: !!ok, data }); if (!ok) failed++; console.log(`${ok ? '✔' : '✖'} ${name}`, data === undefined ? '' : JSON.stringify(data).slice(0, 400)); };
 const sh = (cwd, line, timeout = 180_000) => exec('bash', ['-c', line], { cwd, timeout, maxBuffer: 8 << 20 }).then((r) => r.stdout.trim());
 
-const STUB = `(() => {
-  const KEY = 'stubClerk.user', listeners = new Set();
-  const make = () => { const sub = localStorage.getItem(KEY);
-    if (!sub) return { client: { sessions: [], signedInSessions: [], activeSessions: [], lastActiveSessionId: null }, session: null, user: null, organization: null };
-    const user = { id: sub, firstName: 'Gene', primaryEmailAddress: { emailAddress: 'gene@example.test' }, emailAddresses: [], organizationMemberships: [] };
-    const session = { id: 'sess_' + sub.replace(/[^A-Za-z0-9]/g, ''), status: 'active', user, actor: null, lastActiveToken: { jwt: { claims: { sub, sid: 'sess_' + sub.replace(/[^A-Za-z0-9]/g, ''), iss: 'https://clerk.example.test' } } }, factorVerificationAge: null,
-      getToken: async () => window.__stubClerkMint(sub), checkAuthorization: () => true };
-    return { client: { sessions: [session], signedInSessions: [session], activeSessions: [session], lastActiveSessionId: session.id }, session, user, organization: null }; };
-  let state = make();
-  const emit = () => { state = make(); for (const l of listeners) l({ ...state }); };
-  const modal = () => { if (document.querySelector('[data-stub-clerk]')) return; const d = document.createElement('div'); d.dataset.stubClerk = '1';
-    d.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.4);display:grid;place-items:center';
-    d.innerHTML = '<div style="background:#fff;color:#111;padding:24px;border-radius:12px;font:15px system-ui"><p>Sign in (test Clerk)</p><button data-stub-clerk-continue style="font:15px system-ui;padding:8px 14px">Continue as gene</button></div>';
-    d.querySelector('button').onclick = () => { localStorage.setItem(KEY, 'user_gene'); d.remove(); emit(); }; document.body.append(d); };
-  window.Clerk = { loaded: false, status: 'loading', version: 'stub', sdkMetadata: {}, instanceType: 'production', frontendApi: 'clerk.example.test', isSatellite: false,
-    get client() { return state.client; }, get session() { return state.session; }, get user() { return state.user; }, get organization() { return null; },
-    async load() { this.loaded = true; this.status = 'ready'; },
-    addListener(l) { listeners.add(l); l({ ...state }); return () => listeners.delete(l); },
-    on(event, handler) { if (event === 'status' && typeof handler === 'function') setTimeout(() => handler(this.status), 0); }, off() {}, __internal_getOption() {}, __internal_updateProps() {}, telemetry: { record() {} },
-    openSignIn() { modal(); }, openSignUp() { modal(); }, closeSignIn() {}, async signOut() { localStorage.removeItem(KEY); emit(); },
-    async setActive() {}, buildSignInUrl() { return location.href; }, buildSignUpUrl() { return location.href; }, redirectToSignIn() { modal(); } };
-})();`;
+const STUB = clerkStandIn({ loadMs: 0, name: 'Gene', modal: true });
 
 const release = await chromeLease('lane-mars-two walkthrough');
 const browser = await chromium.launch({ channel: 'chromium', headless: !args.headed, args: ['--ignore-gpu-blocklist'] });
