@@ -764,8 +764,10 @@ export class HumanViews {
     // The reference is sampled in the standing Idle pose, which turns the whole-body bone about 27 degrees and squares the
     // chest again further up. The seated loops carry no track for that bone (it rests there), so they must fall back to
     // the rig's rest turn: with Idle's, every seated chest and head drew that far off the seat's forward.
-    const bodyRest=rig.template.gltf.scene.getObjectByName('Body'),bodyReference=v.clipReference.find(s=>s.o.name==='Body');
-    if(bodyRest&&bodyReference)bodyReference.q.copy(bodyRest.quaternion);
+    // #6913: the same holds for every bone and property a playing clip has no track for (the finger tips, the shoulders'
+    // offsets): it rests where the rig puts it, as a page that played through has always drawn it.
+    const rest=new Map<string,THREE.Object3D>();rig.template.gltf.scene.traverse(o=>{if((o as THREE.Bone).isBone)rest.set(o.name,o);});
+    for(const s of v.clipReference){const r=rest.get(s.o.name);if(r){s.p.copy(r.position);s.q.copy(r.quaternion);s.s.copy(r.scale);}}
     measure(v);
     holdable(v);
     this.views.set(id, v);
