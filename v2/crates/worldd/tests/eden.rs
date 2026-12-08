@@ -556,11 +556,13 @@ fn c17_a1_a_seeded_eden_registers_its_seats_and_the_gateway_sits_on_one() {
     let mut on_things: Vec<Id> = mine.iter().map(|s| s.thing).collect();
     on_things.dedup();
     // The world adds today's rowing punts to the facts it is built from (#3603), each with its entry's riders' seats:
-    // the facts read here have none.
+    // the facts read here have none. Each punt once by its name: `worldd seed` and `worldd serve` each name it (#6983).
     let punts = lines
         .iter()
         .filter(|l| l.starts_with("punt: rowing-punt-") && l.contains(" is "))
-        .count();
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     let riders = found
         .iter()
         .find(|(k, _)| k == "eden:rowing_punt")
@@ -569,7 +571,8 @@ fn c17_a1_a_seeded_eden_registers_its_seats_and_the_gateway_sits_on_one() {
     println!("{punts} rowing punts added by the world, {riders} seats each");
     // The world gives each ride that flies a loop its course (`with_rides`, #4795), and a ride on its course whose own
     // def declares no seats takes its entry's seats as they are (Eden's launch balloon, an `eden:balloon` by Eden's
-    // map): the facts read here have no course, so `body_slots` gives it none.
+    // map): the facts read here have no course, so `body_slots` gives it none. One `body_slots` already seats is
+    // counted there, not again here (Eden's launch balloon, by its own def, #6983).
     let (mut aloft, mut aloft_things) = (0, 0);
     let all = replica::rules::json::parse(&text).unwrap();
     let kind_of: BTreeMap<&str, String> = all
@@ -599,8 +602,14 @@ fn c17_a1_a_seeded_eden_registers_its_seats_and_the_gateway_sits_on_one() {
         let Some((_, e)) = found.iter().find(|(k, _)| k == entry) else {
             continue;
         };
+        let counted = t
+            .get("id")
+            .and_then(|i| i.str())
+            .and_then(|i| im.nodes.get(i))
+            .is_some_and(|id| mine.iter().any(|s| s.thing == *id));
         if !on_ground
             || own_slots
+            || counted
             || kind_of.get(def).is_some_and(|k| k == entry)
             || !sim::courses::rides::Ride::of(e).is_some_and(|r| r.loops_aloft())
         {
@@ -2046,7 +2055,9 @@ fn c22_a2_the_desks_write_ends_done() {
 /// #1960 seat approach: a boat afloat is boarded from the bank. Its seat's stand point is on the water, with no ground
 /// within a form's reach of it; the seat's `board_mm` lets the world move it to the nearest clear ground within that of
 /// the seat, from which the straight step onto the seat crosses no other solid (`worldd::places`). Born on the bank, a
-/// Soul rides the boat (a walk to that point, then the sit), rises, and is set down on that ground, the bank.
+/// Soul rides the boat (a walk to that point, then the sit), rises, and is set down on that ground, the bank. The rise
+/// answers before its step off lands (P4d), and a step of metres is walked (#6823, `sim::slots::step_off_time`): the
+/// body is read once it stands still.
 fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank: f64) {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
@@ -2056,7 +2067,17 @@ fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank
     let seated = track(&dir).last().map(|b| (b.2, b.3));
     let rose = soul.act("eden:rise", None, BTreeMap::new());
     println!("rise: {rose:?}");
-    let off = track(&dir).last().map(|b| (b.2, b.3));
+    let answered = track(&dir).last().map(|b| (b.2, b.3));
+    let mut off = answered;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(500));
+        let now = track(&dir).last().map(|b| (b.2, b.3));
+        if now == off {
+            break;
+        }
+        off = now;
+    }
+    println!("at the rise's answer at {answered:?} m");
     println!("in the seat at {seated:?} m; off it at {off:?} m");
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
@@ -2135,7 +2156,8 @@ fn a_soul_rows_the_harbour_rowing_boat_out_and_gets_off_at_its_landing() {
             break;
         }
     }
-    std::thread::sleep(Duration::from_secs(2));
+    // The step off onto the quay, metres from the oars, is walked (#6823).
+    std::thread::sleep(Duration::from_secs(4));
     let home = punt_place(&dir, boat);
     let end = last_places(&dir);
     println!("off at its landing: {off:?}; the boat at {home:?} m; the body {end:?}");
@@ -2408,7 +2430,7 @@ fn a_walk_before_a_sit_goes_to_the_seats_own_stand_point() {
 /// born a few metres off it: a channel walked along (today's e_c3bd69c8), a wood's glade (e_062ad11b), a flower
 /// garden wandered (e_71c560a7) and a hedge hidden behind (e_0b36856a). Each ends `done`.
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn land_features_are_walked_to_on_their_own_shapes() {
     let ends = [
         (
@@ -2697,13 +2719,17 @@ fn edit_form(
 /// - the yoga mat's own `yoga` (a walk to `middle`, then a `stretch`, no `at`), with its `link` effect left out of the
 ///   served entries (effects are C24's);
 /// - the park swings' (e_7dacb4f7, 19 m away) `push`, a press `toward` its `who` argument, here the yoga mat, with its
-///   walk to the argument left out (a walk to a thing argument is C25's): the press reaches the mat, not the swings;
+///   walk to the argument left out and the press made `"from": "here"`: the press reaches the mat, not the swings;
 /// - the same swings given the humanoid's own `touch` (a touch `at` its `target` argument), at the yoga mat, its walk
-///   to the argument left out too.
+///   to the argument left out and made from here too, and without its needs: they are the body's own (`posture`), and
+///   the world decides needs at commit (#3888) on the thing the form is on, whose kind has no such field
+///   (`bad_input`).
 ///
-/// Without the argument the push is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`.
+/// Without the argument the push is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`. Made
+/// from here because a first move at a point is otherwise walked to first (#3688, `docs/soul-actions/entry-format.md`,
+/// steps): with the walk only left out, the far push walks the 19 m to the swings and ends `done` (#6820).
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     use replica::rules::json::{Value as J, parse};
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
@@ -2718,6 +2744,14 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
             panic!("steps")
         };
         steps.retain(|s| s.get("step").and_then(J::str) != Some("walk_to"));
+        for s in steps.iter_mut() {
+            if let J::Obj(o) = s
+                && o.iter()
+                    .any(|(k, v)| k == "step" && v.str() == Some("move"))
+            {
+                o.push(("from".into(), J::Str("here".into())));
+            }
+        }
     };
     edit_form(&entries, "play/swings.json", "push", no_walk);
     let body =
@@ -2727,6 +2761,7 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     };
     edit_form(&entries, "play/swings.json", "touch", |f| {
         *f = touch;
+        f.retain(|(k, _)| k != "needs");
         no_walk(f);
     });
     let facts = facts_path();
@@ -4413,7 +4448,8 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         }
     }
     println!("rise at the plank: {off:?}");
-    std::thread::sleep(Duration::from_secs(2));
+    // The step off to the plank, 3.75 m, is walked (#6823): 2.7 s from the rise's contact.
+    std::thread::sleep(Duration::from_secs(4));
     let stood = track(&dir).last().copied();
     println!("the body's last logged place: {stood:?}");
     let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
@@ -4495,8 +4531,13 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         h.pose.position.x as f64 / 1e6,
         h.pose.position.z as f64 / 1e6,
     );
-    let d = ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
-    assert!(d < 1.5, "out at the plank: {d:.2} m from it");
+    // Handed out where it sat (P4d: standing up is a step off the seat, never a jump to the stand point), and stepped
+    // to the plank (`stood`, above) at walking pace (#6823). Its seat, slot 1, is 0.65 m from the punt's middle on the
+    // side away from the plank, 3.1 m out on the other (`content/kinds/vehicles/rowing_punt.json`).
+    let k = -0.65 / 3.1;
+    let (sx, sz) = (hx + (px - hx) * k, hz + (pz - hz) * k);
+    let d = ((x - sx).powi(2) + (z - sz).powi(2)).sqrt();
+    assert!(d < 0.3, "out where it sat: {d:.2} m from its seat");
 }
 
 /// 0.131 parity C25 (#3688): one Soul, born at `at` (`x,z` m), does each `(today's id, form, ending)` in turn on a
@@ -4539,7 +4580,10 @@ fn served_family(at: &str, tag: &str, cases: &[(&str, &str, &str)]) -> Vec<Strin
 /// brighter, dimmer and off, a pendant by its pull cord and the desk lamp. Outside the café it opens the door and
 /// lights and puts out the candle on a table, and switches a pendant; at the dining green it lights the campfire and
 /// puts it out, and switches the string lights and a bollard light; by the pond, the twinkle lights. No form has a
-/// walk of its own: each walks to its point first, as today's game walks to the hand's point.
+/// walk of its own: each walks to its point first, as today's game walks to the hand's point. Eden's things start in
+/// the state its page draws (the facts' `state`, #4785): the pendants, the desk lamp, the candle, the campfire and the
+/// outdoor lights are on or lit, so the world, deciding a form's needs at commit (#3888), refuses lighting each first
+/// by its need `field_differs`, as it refuses opening a door seeded open; each is put out, then lit again.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c25_lights_fire_doors_and_locks_from_outside() {
@@ -4557,10 +4601,12 @@ fn c25_lights_fire_doors_and_locks_from_outside() {
             ("e_89d82b59", "open", "done"),
             ("e_19f5a481", "switch_on", "done"),
             ("e_19f5a481", "switch_off", "done"),
-            ("e_f20d2d83", "switch_on", "done"),
+            ("e_f20d2d83", "switch_on", "field_differs"),
             ("e_f20d2d83", "switch_off", "done"),
-            ("e_e608452b", "switch_on", "done"),
+            ("e_f20d2d83", "switch_on", "done"),
+            ("e_e608452b", "switch_on", "field_differs"),
             ("e_e608452b", "switch_off", "done"),
+            ("e_e608452b", "switch_on", "done"),
         ],
     );
     wrong.extend(served_family(
@@ -4570,30 +4616,36 @@ fn c25_lights_fire_doors_and_locks_from_outside() {
             ("e_61537992", "open", "field_differs"),
             ("e_61537992", "close", "done"),
             ("e_61537992", "open", "done"),
-            ("e_63d14e62", "light", "done"),
+            ("e_63d14e62", "light", "field_differs"),
             ("e_63d14e62", "put_out", "done"),
-            ("e_daca0b8d", "switch_on", "done"),
+            ("e_63d14e62", "light", "done"),
+            ("e_daca0b8d", "switch_on", "field_differs"),
             ("e_daca0b8d", "switch_off", "done"),
+            ("e_daca0b8d", "switch_on", "done"),
         ],
     ));
     wrong.extend(served_family(
         "27.0,-3.0",
         "c25green",
         &[
-            ("e_14db400b", "light", "done"),
+            ("e_14db400b", "light", "field_differs"),
             ("e_14db400b", "put_out", "done"),
-            ("e_718cb3ea", "switch_on", "done"),
+            ("e_14db400b", "light", "done"),
+            ("e_718cb3ea", "switch_on", "field_differs"),
             ("e_718cb3ea", "switch_off", "done"),
-            ("e_c1f76c60", "switch_on", "done"),
+            ("e_718cb3ea", "switch_on", "done"),
+            ("e_c1f76c60", "switch_on", "field_differs"),
             ("e_c1f76c60", "switch_off", "done"),
+            ("e_c1f76c60", "switch_on", "done"),
         ],
     ));
     wrong.extend(served_family(
         "-38.0,-17.0",
         "c25pond",
         &[
-            ("e_68df95e8", "switch_on", "done"),
+            ("e_68df95e8", "switch_on", "field_differs"),
             ("e_68df95e8", "switch_off", "done"),
+            ("e_68df95e8", "switch_on", "done"),
         ],
     ));
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -5040,7 +5092,8 @@ fn facts_in_room(
 }
 
 /// One Soul on a served Eden from `facts`, born at `at`, does each `(thing, form, want)` in turn: each step that does
-/// not end as wanted, named, and where the body stood after each (its node by origin key, x and z m).
+/// not end as wanted, named, and where the body stood after each (its node by origin key, x and z m). A want
+/// `<ending> on <node>` also wants the body on that node (by origin key) after the step.
 fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -> Vec<String> {
     let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
     let (served, mut soul, dir) = serve(facts, at, tag, im.nodes["world"].scope());
@@ -5059,6 +5112,10 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
             .last()
             .map(|b| (origin.get(&b.1).copied().unwrap_or("?"), b.2, b.3));
         println!("{tag}: {form} at {today}: {ended} (the body at {body:?})");
+        let ended = match (want.contains(" on "), body) {
+            (true, Some((on, _, _))) => format!("{ended} on {on}"),
+            _ => ended,
+        };
         if ended != *want {
             wrong.push(format!("{tag} {form} at {today}: {ended}, not {want}"));
         }
@@ -5069,8 +5126,11 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
 }
 
 /// A move's reach counts height. In a cottage on a served full Eden, a Soul walked to a mark on the living-room floor
-/// straight under the upstairs bathroom's toilet cannot flush it through the ceiling (`out-of-reach`); walked up to
-/// the toilet, it flushes it.
+/// straight under the upstairs bathroom's toilet never flushes it through the ceiling: the flush first walks to its
+/// handle (#3688: a form with no walk of its own walks to its point first), up the stairs, and flushes it from the
+/// bathroom. It was `out-of-reach` from below while the approach's planner found no way up and the move was tried
+/// from where the body stood; #6822 found that want stale. Flushed, the cistern is empty until it refills, so a second flush at once is
+/// refused by its need `field_differs`.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_toilet_upstairs_is_flushed_from_its_bathroom_not_from_below() {
@@ -5088,10 +5148,9 @@ fn a_toilet_upstairs_is_flushed_from_its_bathroom_not_from_below() {
         "180.0,38.0",
         "reachheight",
         &[
-            ("e_reach0001", "walk", "done"),
-            ("e_d427d095", "flush", "out-of-reach"),
-            ("e_d427d095", "walk", "done"),
-            ("e_d427d095", "flush", "done"),
+            ("e_reach0001", "walk", "done on e_1a460eb9/floor-0"),
+            ("e_d427d095", "flush", "done on e_1a460eb9/floor-1"),
+            ("e_d427d095", "flush", "field_differs"),
         ],
     );
     let _ = std::fs::remove_file(&facts);

@@ -1,0 +1,280 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { inView, Sequences as Programme, SEQUENCES as PROGRAMME, type Beat, type ProgrammeChoice, type ProgrammeGroup, type ProgrammeTalk } from './broadcast-sequences.ts';
+
+const choice = (key: string, focus: string, members: string[] = [focus]): ProgrammeChoice => ({ key, focus, members });
+const group = (id: string, age: number, members: string[], cast = members): ProgrammeGroup => ({ id, age, members, cast });
+const isBeat = (b: ReturnType<Programme['next']>): b is Beat => 'kind' in b;
+/** A beat as the cut log tells it apart (#6509: a change of scale on one Soul is a beat too). */
+const same = (a: Beat, b: Beat) => a.lead === b.lead && a.kind === b.kind && a.wide === b.wide && a.scale === b.scale && a.why === b.why;
+
+/** Run a programme on one choice and group for `seconds` at 4 frames a second; the planner cuts at every new beat. It
+ *  stops when the choice is spent (#6883: nothing new is left in it). `talk(t)`: what the stage knows at `t` (#6509);
+ *  `drawn(id, t)`: whether a Soul or group is there. */
+function film(p: Programme, c: ProgrammeChoice, g: ProgrammeGroup | null, from: number, seconds: number, lastCut = -Infinity,
+  talk: (t: number) => ProgrammeTalk = () => ({}), drawn: (id: string, t: number) => boolean = () => true) {
+  const beats: (Beat & { t: number })[] & { spent?: number } = [];
+  let cutAt = lastCut;
+  for (let t = from; t < from + seconds; t += 0.25) {
+    const b = p.next(t, c, g ? { ...g, age: g.age + (t - from) } : null, cutAt, 0, (id) => drawn(id, t), [], talk(t));
+    if (!isBeat(b)) { assert.equal(b.why, 'spent'); beats.spent = t; break; }
+    const last = beats.at(-1);
+    if (!last || !same(last, b)) { beats.push({ ...b, t }); if (!last || last.lead !== b.lead || last.kind !== b.kind) cutAt = t; }
+  }
+  return beats;
+}
+/** #6509: a talk in which `who` speaks over [from, to) (the line began at `from`). */
+const lines = (...spoken: [string, number, number][]) => (t: number): ProgrammeTalk =>
+  ({ speaking: new Map(spoken.filter(([, a, b]) => a <= t && t < b).map(([id, a]) => [id, a])) });
+const story = (members: string[]) => ({ ...choice('conversation:a', members[0], members), tier: 1 });
+
+test('#6509 A1: a conversation of three is covered by the scene sequence, in order', () => {
+  // (on main the cycle was the scene, a member closer, the scene again)
+  const g = group('group:1', 5, ['a', 'b', 'c'], ['b', 'a', 'c']);
+  const beats = film(new Programme(1), story(['a', 'b', 'c']), g, 0, 60, -Infinity, lines(['b', 12, 30]));
+  const asked = beats.slice(0, 5).map((b) => `${b.why}:${b.scale}:${b.move}:${b.kind}`);
+  assert.deepEqual(asked, ['establish:W:pull-out:scene', 'medium:M:pan:scene', 'close:C:push-in:member', 'cutaway:C:still:member', 'angle:M:still:member'], asked.join(' | '));
+  const [establish, medium, close, cutaway, angle] = beats;
+  assert.ok(establish.wide && establish.lead === 'group:1', 'a first visit opens on the scene\'s high wide');
+  const len = (i: number) => beats[i + 1].t - beats[i].t, within = (x: number, [lo, hi]: readonly [number, number]) => x >= lo && x <= hi + 0.25;
+  assert.ok(within(len(0), PROGRAMME.sequence[0].len), `establish ${len(0)} s`);
+  assert.ok(within(len(1), PROGRAMME.sequence[1].len), `medium ${len(1)} s`);
+  assert.equal(close.lead, 'b', 'the close is on the Soul speaking');
+  assert.ok(close.t >= 12 && cutaway.t >= 30 - 0.25 && cutaway.t <= 30.25, `the close is held to the end of the line: ${close.t} to ${cutaway.t}`);
+  assert.ok(cutaway.lead !== 'b' && ['a', 'c'].includes(cutaway.lead), 'the cutaway is a listener');
+  assert.equal(angle.lead, cutaway.lead, 'then that Soul from another angle'); assert.ok(angle.fresh);
+  assert.ok(within(len(3), PROGRAMME.sequence[3].len), `cutaway ${len(3)} s`);
+  // a sequence always moves between scales: no two beats in a row at one scale and on one lead
+  for (let i = 1; i < beats.length; i++) assert.ok(beats[i].scale !== beats[i - 1].scale || beats[i].lead !== beats[i - 1].lead, `${i}`);
+  assert.equal(medium.lead, 'group:1');
+});
+
+test('#6509 A3: the close goes to the member speaking, not the next in order', () => {
+  const g = group('group:1', 5, ['a', 'b', 'c'], ['a', 'b', 'c']);
+  const closeOf = (talk?: (t: number) => ProgrammeTalk) => film(new Programme(4), story(['a', 'b', 'c']), g, 0, 40, -Infinity, talk).find((b) => b.why === 'close')!.lead;
+  const inTurn = closeOf();
+  for (const who of ['a', 'b', 'c'].filter((x) => x !== inTurn)) assert.equal(closeOf(lines([who, 1, 60])), who, `${who} speaks; in turn it was ${inTurn}`);
+  // the newest line wins when two speak
+  assert.equal(closeOf(lines(['a', 1, 60], ['c', 5, 60])), 'c');
+  // #6508: with none speaking, the first close is on the viewer's own Soul; another speaking still wins
+  const mine = (t: number): ProgrammeTalk => ({ mine: new Set(['c']), ...lines(['b', 30, 60])(t) });
+  assert.equal(closeOf(() => ({ mine: new Set([inTurn === 'c' ? 'a' : 'c']) })), inTurn === 'c' ? 'a' : 'c');
+  assert.equal(closeOf((t) => ({ ...mine(t), ...lines(['b', 1, 60])(t) })), 'b');
+});
+
+test('#6509 A2: a close is not cut during a spoken line unless its Soul leaves or 30 s pass', () => {
+  const g = group('group:1', 5, ['a', 'b', 'c']), c = story(['a', 'b', 'c']);
+  // b speaks on and on: the close on b holds `line` seconds from its start, then the cutaway
+  const long = film(new Programme(2), c, g, 0, 90, -Infinity, lines(['b', 5, 200]));
+  const close = long.find((b) => b.why === 'close')!, next = long[long.indexOf(close) + 1];
+  assert.equal(close.lead, 'b');
+  assert.ok(Math.abs(next.t - close.t - PROGRAMME.line) <= 0.25, `held ${next.t - close.t} s`);
+  // nothing else takes it while the line runs: not the director's next choice, not the whole rule
+  const p = new Programme(2), talk = lines(['b', 5, 200]);
+  const beats = film(p, c, g, 0, 25, -Infinity, talk), at = beats.find((b) => b.why === 'close')!;
+  let b = p.next(at.t + 8, choice('soul:z', 'z'), null, at.t, 0, () => true, [group('group:9', 9, ['p', 'q', 'r'])], talk(at.t + 8));
+  assert.ok(isBeat(b) && b.lead === 'b' && b.why === 'close', 'a new choice waits for the line');
+  // the Soul leaves: at once
+  b = p.next(at.t + 9, choice('soul:z', 'z'), null, at.t, 0, (id) => id !== 'b', [], talk(at.t + 9));
+  assert.ok(isBeat(b) && b.lead === 'z');
+});
+
+test('#6509 A2: each sequence breaks off when its facts stop holding', () => {
+  const g = group('group:1', 5, ['a', 'b', 'c']), c = story(['a', 'b', 'c']);
+  // the speaker leaves during its close (no line held): the next step at once
+  const gone = film(new Programme(3), c, g, 0, 60, -Infinity, () => ({}), (id, t) => !(id === 'b' && t >= 20));
+  const close = gone.find((b) => b.why === 'close')!;
+  if (close.lead === 'b') assert.ok(gone[gone.indexOf(close) + 1].t <= 20.25, 'left at once');
+  assert.ok(!gone.some((b) => b.lead === 'b' && b.t >= 20), 'never filmed once gone');
+  // the group breaks up: the choice's Soul on its own
+  const p = new Programme(3);
+  film(p, c, g, 0, 12);
+  let b = p.next(30, c, null, 12, 0);
+  assert.ok(isBeat(b) && b.kind === 'soul' && b.lead === 'a' && b.scale === 'M');
+  // the story ends while it is filmed: a pull-out wide, then the choice is spent
+  const end = film(new Programme(5), c, g, 0, 90, -Infinity, (t) => ({ ended: t >= 12 }));
+  const closing = end.find((x) => x.why === 'closing')!;
+  assert.ok(closing && closing.t <= 12.25 && closing.scale === 'W' && closing.move === 'pull-out' && closing.kind === 'scene', end.map((x) => x.why).join());
+  const [lo, hi] = PROGRAMME.closing.len;
+  assert.ok(end.spent !== undefined && end.spent - closing.t >= lo && end.spent - closing.t <= hi + 0.25, `spent at ${end.spent}`);
+  // and when the group was just left (a close on screen), it is not brought back: spent at once
+  const late = film(new Programme(5), c, g, 0, 90, -Infinity, (t) => ({ ended: t >= 40 }));
+  assert.ok(late.spent !== undefined && late.spent <= 40.25 && !late.some((x) => x.why === 'closing'), late.map((x) => `${x.why}@${x.t}`).join());
+});
+
+test('#6509: the event sequence: a medium on the Soul, a close when it acts, then the Soul with its thing', () => {
+  const p = new Programme(6), c = choice('soul:a', 'a');
+  const acting = (t: number): ProgrammeTalk => (t >= 12 ? { acting: new Map([['a', 12]]) } : {});
+  const beats = film(p, c, null, 0, 40, -Infinity, acting);
+  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'act:C:push-in', 'thing:W:pull-out']); // (#6977: the thing wide)
+  assert.ok(beats[1].t >= 12 && beats[1].t <= 12.25, `the close at the act: ${beats[1].t}`);
+  assert.ok(beats.every((b) => b.lead === 'a' && b.kind === 'soul'));
+  const [lo, hi] = PROGRAMME.event[1].len, held = beats[2].t - beats[1].t;
+  assert.ok(held >= lo && held <= hi + 0.25, `${held}`);
+  // #6507 bound 3: two closes before it, the close at the act is not made
+  const q = new Programme(6), two = (t: number): ProgrammeTalk => ({ ...acting(t), prior: [{ scale: 'C' }, { scale: 'C' }] });
+  assert.ok(film(q, c, null, 0, 40, -Infinity, two).every((b) => b.scale === 'M'));
+});
+
+test('a scene shown again within two minutes does not open wide; another scene does', () => {
+  const p = new Programme(2), g = group('group:1', 5, ['a', 'b']);
+  assert.equal(film(p, choice('group:a', 'a', ['a', 'b']), g, 0, 20)[0].wide, true);
+  film(p, choice('soul:x', 'x'), null, 20, 10);
+  const back = film(p, choice('group:a', 'a', ['a', 'b']), g, 60, 5)[0];
+  assert.equal(back.wide, false, 'back within 2 minutes');
+  // #6977: and it is not established again (its wide and medium would be the ones shown): it goes on with its close
+  assert.ok(back.kind === 'member' && back.scale === 'C' && back.why === 'close', `${back.kind} ${back.scale} ${back.why}`);
+  assert.equal(film(p, choice('group:c', 'c', ['c', 'd']), group('group:2', 5, ['c', 'd']), 70, 5)[0].wide, true, 'another scene');
+  film(p, choice('soul:x', 'x'), null, 75, 10);
+  assert.equal(film(p, choice('group:a', 'a', ['a', 'b']), g, 200, 5)[0].wide, true, 'after two minutes it opens wide again');
+});
+
+test('the same Souls standing together again under a new group id are the scene already shown', () => {
+  // the reel (busy Eden): the dancers' group broke up and formed again a few seconds later under a new id, and
+  // Broadcast opened on the high wide of the same Souls again
+  const p = new Programme(3), c = choice('group:a', 'a', ['a', 'b', 'c']);
+  assert.equal(film(p, c, group('group:1', 5, ['a', 'b', 'c']), 0, 20)[0].wide, true);
+  film(p, c, null, 20, 4);
+  assert.equal(film(p, c, group('group:7', 3, ['a', 'b', 'e']), 24, 5)[0].wide, false, 'two of the same Souls');
+  assert.equal(film(p, choice('group:d', 'd', ['d', 'a']), group('group:8', 3, ['d', 'a', 'f']), 40, 5)[0].wide, true, 'one shared Soul is another scene');
+});
+
+test('one Soul, or a group under 3 s old, is a plain Soul beat', () => {
+  const one = new Programme(3).next(0, choice('soul:a', 'a'), group('group:1', 10, ['a', 'b']), -Infinity, 0);
+  assert.ok(isBeat(one) && one.kind === 'soul' && one.lead === 'a' && !one.wide);
+  const young = new Programme(3).next(0, choice('group:a', 'a', ['a', 'b']), group('group:1', 2.5, ['a', 'b']), -Infinity, 0);
+  assert.ok(isBeat(young) && young.kind === 'soul' && young.lead === 'a');
+  const old = new Programme(3).next(0, choice('group:a', 'a', ['a', 'b']), group('group:1', 3, ['a', 'b']), -Infinity, 0);
+  assert.ok(isBeat(old) && old.kind === 'scene');
+  // a group holding only one of the choice's members is not its scene
+  const apart = new Programme(3).next(0, choice('group:a', 'a', ['a', 'b']), group('group:1', 9, ['a', 'z']), -Infinity, 0);
+  assert.ok(isBeat(apart) && apart.kind === 'soul');
+});
+
+test('a change waits until 6 s after the planner\'s last cut, and is made at once when the lead is gone', () => {
+  const p = new Programme(4);
+  p.next(0, choice('soul:a', 'a'), null, 0, 0);
+  // the planner cut at 2 s (a cut of its own): the new choice waits until 8 s
+  let b = p.next(5, choice('soul:b', 'b'), null, 2, 0);
+  assert.ok(isBeat(b) && b.lead === 'a', 'the old beat goes on');
+  b = p.next(7.9, choice('soul:b', 'b'), null, 2, 0);
+  assert.ok(isBeat(b) && b.lead === 'a');
+  b = p.next(8, choice('soul:b', 'b'), null, 2, 0);
+  assert.ok(isBeat(b) && b.lead === 'b');
+  // gone: at once
+  b = p.next(9, choice('soul:c', 'c'), null, 8, 0, (id) => id !== 'b');
+  assert.ok(isBeat(b) && b.lead === 'c');
+  // a step of a scene's sequence with another lead waits too (#6509: the medium, on the same group, does not)
+  const q = new Programme(4), c = story(['a', 'b']), g = group('group:1', 5, ['a', 'b']);
+  q.next(0, c, g, 0, 0);
+  b = q.next(PROGRAMME.sequence[0].len[1] + 0.25, c, g, 0, 0);
+  assert.ok(isBeat(b) && b.why === 'medium' && b.lead === 'group:1', 'the medium at once: the same lead, another scale');
+  b = q.next(30, c, g, 27, 0);
+  assert.ok(isBeat(b) && b.why === 'medium', 'the close waits 6 s after the cut at 27 s');
+  b = q.next(33, c, g, 27, 0);
+  assert.ok(isBeat(b) && b.why === 'close');
+});
+
+test('Souls in view: a head inside the frame and within 20 m', () => {
+  const eye: [number, number, number] = [0, 2, 10], look: [number, number, number] = [0, 1, 0];
+  assert.ok(inView(eye, look, 45, 16 / 9, [0, 0, 0]));
+  assert.ok(inView(eye, look, 45, 16 / 9, [4, 0, 0]), 'off centre, still in frame');
+  assert.ok(!inView(eye, look, 45, 16 / 9, [12, 0, 0]), 'beside the frame');
+  assert.ok(!inView(eye, look, 45, 16 / 9, [0, 0, 20]), 'behind the camera');
+  assert.ok(!inView(eye, look, 45, 16 / 9, [0, 0, -15]), 'more than 20 m off');
+});
+
+test('beat lengths and member order differ by seed and repeat for one seed', () => {
+  const c = choice('group:a', 'a', ['a', 'b', 'c', 'd']), g = group('group:1', 5, ['a', 'b', 'c', 'd']);
+  const sig = (seed: number) => film(new Programme(seed), c, g, 0, 120).map((b) => `${b.kind}:${b.lead}@${b.t}`).join();
+  assert.equal(sig(5), sig(5));
+  const all = new Set([1, 2, 3, 4, 5, 6, 7, 8].map(sig));
+  assert.ok(all.size >= 4, `${all.size} different programmes of 8 seeds`);
+  const orders = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((s) => film(new Programme(s), c, g, 0, 120).filter((b) => b.kind === 'member').map((b) => b.lead).slice(0, 3).join()));
+  assert.ok(orders.size >= 2, [...orders].join(' | '));
+});
+
+/** #5708: film with a planner that cuts only when asked for a fresh shot (the worst case: every other change of beat is
+ *  eased); the cuts' times and the beats. */
+function hold(p: Programme, c: ProgrammeChoice, g: ProgrammeGroup | null, seconds: number, big: ProgrammeGroup[] = []) {
+  const cuts = [0], beats: (Beat & { t: number; b: Beat })[] = [];
+  for (let t = 0; t < seconds; t += 0.25) {
+    const b = p.next(t, c, g ? { ...g, age: g.age + t } : null, cuts.at(-1)!, 0, () => true, big.map((x) => ({ ...x, age: x.age + t })));
+    if (!isBeat(b)) { assert.equal(b.why, 'spent'); break; }
+    if (b !== beats.at(-1)?.b) { beats.push({ ...b, t, b }); if (b.fresh || b.why === 'whole') cuts.push(t); }
+  }
+  return { cuts, beats };
+}
+
+test('no framing is held past 30 s: a pair gets a fresh member beat, a lone Soul a fresh angle (#5708)', () => {
+  // busy Eden (#5690): the dancers held 62.8 s on nearly one framing (a pair is the scene beat only, and the planner
+  // eased between near-identical framings)
+  for (const [c, g] of [[choice('pair:dance:e:f', 'e', ['e', 'f']), group('group:1', 5, ['e', 'f'])], [choice('soul:j', 'j'), null]] as const) {
+    const { cuts, beats } = hold(new Programme(7), c, g, 150);
+    const gaps = cuts.slice(1).map((t, i) => t - cuts[i]);
+    assert.ok(gaps.length >= 1 && gaps.every((x) => x <= 30), `${c.key}: gaps ${gaps.join()}`);
+    const fresh = beats.filter((b) => b.fresh);
+    // (#6509: the pair is a scene sequence: a scale and a lead change at every step)
+    if (g) assert.deepEqual(beats.slice(0, 4).map((b) => b.why), ['establish', 'medium', 'close', 'cutaway'], 'the pair: its sequence');
+    else assert.ok(gaps.length >= 4 && fresh.length >= 4 && fresh.every((b) => b.kind === 'soul' && b.lead === 'j'), 'the lone Soul: the same Soul, another angle');
+  }
+  // a shot cut away from in time is never made fresh
+  const { beats } = hold(new Programme(7), choice('group:a', 'a', ['a', 'b', 'c']), group('group:2', 5, ['a', 'b', 'c']), 20);
+  assert.ok(beats.every((b) => !b.fresh));
+});
+
+test('a group of three or more is filmed whole, whatever the choice, and never again within `again` of leaving it (#5708, #6883)', () => {
+  // busy Eden and the hamlet never showed more than two Souls in one shot
+  const crowd = group('group:9', 3, ['p', 'q', 'r']), pair = group('group:8', 5, ['x', 'y']);
+  const p = new Programme(8), at = (x: ProgrammeGroup, t: number) => ({ ...x, age: x.age + t });
+  const beats: (Beat & { t: number })[] = [];
+  let c = choice('soul:z', 'z'), cutAt = 0, spentAt = -1;
+  for (let t = 0; t < 300; t += 0.25) {
+    const b = p.next(t, c, null, cutAt, 0, () => true, [at(crowd, t), at(pair, t)]);
+    if (!isBeat(b)) { assert.equal(b.why, 'spent'); if (spentAt < 0) spentAt = t; c = choice('soul:w', 'w'); continue; }
+    if (b.lead !== beats.at(-1)?.lead) { beats.push({ ...b, t }); cutAt = t; }
+  }
+  const whole = beats.flatMap((b, i) => (b.kind === 'scene' && b.lead === 'group:9' ? [[b.t, beats[i + 1]?.t ?? 300]] : []));
+  assert.ok(whole[0][0] >= PROGRAMME.shot, `the first waits for the shot on screen to have ${PROGRAMME.shot} s: ${whole[0][0]}`);
+  // it runs its scene beat's length; the choice it cut into would bring z back: it is spent, the director's next is filmed
+  const [lo, hi] = PROGRAMME.scene;
+  assert.ok(whole[0][1] - whole[0][0] >= lo && whole[0][1] - whole[0][0] <= hi + 0.25, `${whole[0][1] - whole[0][0]} s`);
+  assert.ok(spentAt >= 0 && whole[0][1] - spentAt <= 0.25, 'z is not filmed again straight after the group');
+  assert.equal(beats.find((b) => b.t === whole[0][1])?.lead, 'w');
+  assert.ok(whole.length >= 2, whole.join());
+  for (let i = 1; i < whole.length; i++) assert.ok(whole[i][0] - whole[i - 1][1] >= PROGRAMME.again - 0.5, `back after ${whole[i][0] - whole[i - 1][1]} s`);
+  assert.ok(!beats.some((b) => b.lead === 'group:8'), 'a pair is not pulled in');
+  // a group of three that is the choice's own scene is shown whole by its own beats: nothing extra
+  const own = hold(new Programme(8), choice('group:p', 'p', ['p', 'q', 'r']), crowd, 120, [crowd]);
+  assert.ok(!own.beats.some((b) => b.why === 'whole'), own.beats.map((b) => b.why).join());
+});
+
+test('within a choice no Souls come back within `again` seconds of leaving the screen (#6883)', () => {
+  for (const seed of [1, 2, 3]) {
+    const p = new Programme(seed), c = choice('group:a', 'a', ['a', 'b', 'c', 'd']), g = group('group:1', 5, ['a', 'b', 'c', 'd']);
+    const shown = hold(p, c, g, 200).beats.map((b) => [b.kind === 'scene' ? 'scene' : b.lead, b.t] as const).filter((x, i, all) => i === 0 || all[i - 1][0] !== x[0]);
+    shown.forEach(([set, t], i) => {
+      let j = -1;
+      for (let k = 0; k < i - 1; k++) if (shown[k][0] === set) j = k;
+      assert.ok(j < 0 || t - shown[j + 1][1] >= PROGRAMME.again, `seed ${seed}: ${set} back at ${t}: ${shown.map(([s, x]) => `${s}@${x}`).join()}`);
+    });
+  }
+});
+
+test('Souls together (tier 1) are never spent: the Soul on screen goes on, closer or from a fresh angle (#6883, #6509)', () => {
+  const c = { ...choice('conversation:a', 'a', ['a', 'b', 'c']), tier: 1 }, g = group('group:1', 5, ['a', 'b', 'c']);
+  const { beats } = hold(new Programme(1), c, g, 160);
+  assert.ok(beats.at(-1)!.t > 120, `still filmed at ${beats.at(-1)!.t} s`);
+  // (#6509: once each member is shown, the sequence goes on with the Soul on screen: closer, then from another angle)
+  for (let i = 1; i < beats.length; i++) {
+    const b = beats[i], prev = beats[i - 1];
+    assert.ok(b.lead !== prev.lead || b.scale !== prev.scale, `${i}: ${b.why}:${b.lead}`);
+  }
+  assert.ok(beats.some((b, i) => i > 4 && b.lead === beats[i - 1].lead && b.scale === 'C' && beats[i - 1].scale === 'M'), 'closer on the Soul on screen');
+});
+
+test('stuck for 5 s rejects the choice', () => {
+  const p = new Programme(6);
+  assert.ok(isBeat(p.next(0, choice('soul:a', 'a'), null, 0, 4.9)));
+  assert.deepEqual(p.next(1, choice('soul:a', 'a'), null, 0, 5), { why: 'stuck' });
+});

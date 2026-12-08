@@ -623,7 +623,8 @@ impl Sight<'_> {
     /// the floor's frame (the thing's), at the room's height. An area that is no room is on the thing's floor where a
     /// body may stand within `reach` of it, the nearest such in height; with none, it is off the thing's floors (a
     /// house's back garden, a bridge's ends) and planned as any other point, on the open ground under it, as today's
-    /// game walks to an area by its centre. `None` for any other walk, planned as before.
+    /// game walks to an area by its centre. `None` for any other walk, planned as before. With `drawn`, `at` is already
+    /// laid on the thing's own drawn shape ([`Sight::on_shape`]), so it is not fitted to the thing's floors again.
     fn area_floor(
         &self,
         body: Id,
@@ -631,6 +632,7 @@ impl Sight<'_> {
         node: Id,
         at: Vec3,
         reach: i64,
+        drawn: bool,
     ) -> Option<(Id, Vec3)> {
         use import_eden::{F_ORIGIN, FLOOR, ROOM};
         let &(at_step, thing, ref point) = self.walks.get(&body)?;
@@ -703,7 +705,13 @@ impl Sight<'_> {
             return None;
         }
         let entry = self.kinds.get(entry_of(&n))?;
-        let fitted = fit(&areas_span(entry)?, &extent(self.tree, &own)?, local);
+        // A point on the thing's own drawn shape is in its floors' frame already: fitted again, the kind's areas'
+        // span stretched onto the floors would carry it off the thing (a flower garden's path 670 m away, #6820).
+        let fitted = if drawn {
+            local
+        } else {
+            fit(&areas_span(entry)?, &extent(self.tree, &own)?, local)
+        };
         // A body is in an area within its radius: its floor is sought within that and `reach`.
         let reach = match entry.get("areas")?.get(point.as_str())?.get("radius_mm") {
             Some(Json::Int(r)) => {
@@ -1239,7 +1247,7 @@ impl Geometry for Sight<'_> {
             _ => (node, at),
         };
         let (node, at) = self
-            .area_floor(body, step, node, at, reach)
+            .area_floor(body, step, node, at, reach, shape.is_some())
             .unwrap_or((node, at));
         // An approach to a move's point (#3688): a point of a thing on a building with floors (an inner door) is on
         // the building's floor nearest its height, so the walk goes in to it, and once in through a link the runner
@@ -2104,13 +2112,37 @@ fn seat_args(entry: &Json, form: &str, on: Id, slot: u64) -> skills::form_runner
 
 /// The entries' amounts as F4 reads them (`Forms::kinds`): each entry without its forms and roles, a timed field left
 /// out. An activity's roles are not part of its kind (`Structure::from_entries` leaves them out too): kept, the kind
-/// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`.
+/// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`. A
+/// field a `closed` section names declares no audience of its own (it takes the container's, the format's section 9):
+/// it is given the section's, so the entry loads (#6822: a closed container's count, refused for its missing audience,
+/// left the container with no amounts, and its take's fall of the count was refused `field-unknown`).
 pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
     let mut loaded = replica::kinds::Kinds::default();
     for (_, entry) in kinds.obj().unwrap_or(&[]) {
         let mut e = entry.clone();
+        let closed = entry.get("closed");
+        let closed_audience = closed.and_then(|c| c.get("audience"));
+        let closed_fields: Vec<&str> = closed
+            .and_then(|c| c.get("fields"))
+            .and_then(Json::arr)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(Json::str)
+            .collect();
         if let Json::Obj(o) = &mut e {
             o.retain(|(k, _)| k != "forms" && k != "roles");
+            if let (Some(audience), Some((_, Json::Obj(state)))) =
+                (closed_audience, o.iter_mut().find(|(k, _)| k == "state"))
+            {
+                for (name, f) in state.iter_mut() {
+                    if let Json::Obj(f) = f
+                        && closed_fields.contains(&name.as_str())
+                        && !f.iter().any(|(k, _)| k == "audience")
+                    {
+                        f.push(("audience".to_owned(), audience.clone()));
+                    }
+                }
+            }
             // A timed field (a kettle's heat) is not an amount, and the kind format cannot hold its default yet:
             // left out, so the entry's amounts load (#3715).
             if let Some((_, Json::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
@@ -3532,7 +3564,11 @@ impl Acts {
                     );
                 }
                 // Thing, slot and value arguments (F4, C12, C24, C25): bound here, as `Forms::commit` binds none yet.
-                let steps = skills::form_runner::bind_with(&entry, form, &all)?;
+                let mut steps = skills::form_runner::bind_with(&entry, form, &all)?;
+                // An approach to a move at the thing argument walks to that thing (#6980).
+                if let Some(t) = thing {
+                    sim::reach::approach_argument(&mut steps, t);
+                }
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {

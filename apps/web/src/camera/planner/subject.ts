@@ -67,6 +67,9 @@ export type SubjectIn = {
    *  shot is chosen afresh among those that frame the subject clearly differently from the view in hand, and moved to
    *  (#5771: a new angle on the same subject is a move, not a cut). */
   fresh?: true;
+  /** #6939: with `direct`: the close shot is asked (Broadcast's close, head and shoulders): the planner frames the subject
+   *  from near (shots.ts `CLOSE`), not from where it stands with a narrower lens. Unset in Follow. */
+  close?: true;
 };
 export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
 
