@@ -24,7 +24,7 @@ import {createEdenExpansionLandscape} from '../../../mars/viewer/app/engine-view
 import {createEdenPublicQuarter} from '../../../mars/viewer/app/engine-view/content/assets/eden-expansion-assets/public-quarter.ts';
 import {expansionHeight} from '../../../mars/viewer/app/engine-view/content/environment/eden-expansion-landscape/layout.mjs';
 import {createEdenGardensYard} from '../../../mars/viewer/app/engine-view/content/assets/eden-expansion-assets/gardens-yard.ts';
-import {createEdenRegions,FOOTPRINTS} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/index.ts';
+import {buildEdenRegions,FOOTPRINTS} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/index.ts';
 import {createEdenStreetProps} from '../../../mars/viewer/app/engine-view/content/assets/eden-street-props/index.ts';
 import {createEdenInteriors} from '../../../mars/viewer/app/engine-view/content/assets/eden-interiors/index.ts';
 import {createEdenWayfinding} from '../../../mars/viewer/app/engine-view/content/assets/eden-wayfinding/index.ts';
@@ -94,7 +94,7 @@ function* buildWorldEdenExpansion(officeGuards:readonly OfficeGuardBox[],groundP
   // Optional scenery: refuses (null) off flat native ground rather than failing the world.
   for(const make of [createEdenDomeQuarter,createEdenLandmarks,createEdenVillageFeatures,createEdenStreetDetails,createEdenArtistRow]){const part=make(proposedGround);if(part){owners.push(part);group.add(part.group);}yield;}
   // Edge lanes (each owns its module): new regions, street props, interiors, commons wayfinding.
-  try{const regions=createEdenRegions(proposedGround);if(regions){owners.push(regions);group.add(regions.group);regionalGround=regions.sampleVisualGround;authoredBoundaries=regions.authoredBoundaries;}}catch(error){console.warn('Eden regional scenery unavailable; unsupported decorative roots are omitted',error);}yield;
+  try{const regions=yield* buildEdenRegions(proposedGround);if(regions){owners.push(regions);group.add(regions.group);regionalGround=regions.sampleVisualGround;authoredBoundaries=regions.authoredBoundaries;}}catch(error){console.warn('Eden regional scenery unavailable; unsupported decorative roots are omitted',error);}yield;
   for(const make of [createEdenStreetProps,createEdenInteriors,createEdenWayfinding,createEdenFacades,createEdenEventKit,createEdenComputers,createEdenSportsKit,createEdenDistricts,createEdenImports]){try{const lane=make(proposedGround);if(lane){owners.push(lane);group.add(lane.group);}}catch(error){console.warn('Eden lane scenery unavailable',error);}yield;}
   // Ground details: near-camera grass tufts and wildflowers, worn path edges, field stones, fallen leaves.
   try{const decorationGround=highestDrawnDecorationSoil(groundPublication,visualGround,(x,z)=>regionalGround?.(x,z)??null);const details=createWorldGroundDetails(decorationGround,(x,z)=>{const water=groundPublication?.shore?.metadata.water;if(!water)return false;const b=water.wetBoundsXZ,y=nativeGround(x,z);return x>=b[0]&&x<=b[2]&&z>=b[1]&&z<=b[3]&&y!==null&&y<water.datumY;});owners.push(details);group.add(details.group);}catch(error){console.warn('Eden ground details unavailable',error);}yield;
