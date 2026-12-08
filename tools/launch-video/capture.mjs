@@ -51,6 +51,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** In the take's page before its own scripts: every WebGL context keeps its drawing buffer (#5798). */
 const PRESERVE = () => { const orig = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, attrs) { if (/webgl/.test(String(type))) attrs = { ...(attrs || {}), preserveDrawingBuffer: true }; return orig.call(this, type, attrs); }; };
 
+/** #6992: a stepped take's page draws its random numbers from one fixed seed (mulberry32), so the same range gives the
+ *  same frames twice; the world's own randomness is the world's, already in its history. */
+const SEEDED = () => { let a = 0x6992; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+
 /** The page's address for a take: `?hour=` for the light, `?track=` for a planned camera (served by the capture),
  *  `?camera-log=1` for the page's log of every drawn frame (apps/web/src/camera/log.ts). */
 export function takeUrl(url, { hour = null, shot = false, cameraLog = false, probe = false } = {}) {
@@ -130,7 +134,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
       await page.addInitScript(PRESERVE);
       // #6992: the page's clock is Playwright's from the first script on; it runs as the wall clock until the take pauses it
-      if (step) await page.clock.install();
+      if (step) { await page.clock.install(); await page.addInitScript(SEEDED); }
       const probe = process.env.LV_PROBE === '1';
       if (probe) {
         page.on('pageerror', (e) => log(`page error: ${String(e).slice(0, 300)}`));
