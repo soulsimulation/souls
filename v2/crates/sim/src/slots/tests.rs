@@ -423,6 +423,22 @@ fn rising_steps_off_the_seat_over_step_off() {
     steps_off(w);
 }
 
+/// #6823: a stand point metres from its seat (a boat's oars and the quay it is boarded from, 4.5 m) is stepped off at
+/// walking pace, over as long as a walk takes over the line ([`super::step_off_time`]), never slid there over
+/// [`super::STEP_OFF`] (7.5 m/s): the body is handed onto the floor where it sat and carried until it lands.
+#[test]
+fn a_far_stand_point_is_stepped_off_at_walking_pace() {
+    let mut place = chair();
+    place.stand = [0, 3_500_000];
+    let point = Vec3::new(0, place.height, 0);
+    let mut w = world_with(place, point, -5_000, 3_300_000);
+    w.flat = true;
+    steps_off(w);
+    assert_eq!(super::step_off_time(0), super::STEP_OFF);
+    assert_eq!(super::step_off_time(700_000), super::STEP_OFF);
+    assert_eq!(super::step_off_time(3_500_000), 2_500_000);
+}
+
 fn steps_off(mut w: World) {
     let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
     let b = *w.bodies.iter().min().expect("bodies");
@@ -443,12 +459,18 @@ fn steps_off(mut w: World) {
         )
         .expect("rising");
     let contact = w.moves.record(n).expect("in progress").contact_at();
-    let end = contact + super::STEP_OFF;
     let at = w.slots.place(w.chair).expect("the chair").clone();
     let stand = at.stand().expect("a point");
     let len = (i128::from(stand.x - at.point.x).pow(2) + i128::from(stand.z - at.point.z).pow(2))
         .isqrt() as i64;
-    let bound = 3 * len * 50_000 / (2 * super::STEP_OFF) + 1_000;
+    // Over STEP_OFF, or as long as a walk takes over a longer step (#6823): never faster than a walk on the mean.
+    let took = super::step_off_time(len);
+    assert!(
+        took >= super::STEP_OFF && len * 1_000_000 <= crate::gaits::WALK.speed * took,
+        "{len} µm over {took} µs"
+    );
+    let end = contact + took;
+    let bound = 3 * len * 50_000 / (2 * took) + 1_000;
     w.run(contact + 1);
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(
