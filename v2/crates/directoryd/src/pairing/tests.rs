@@ -3341,3 +3341,94 @@ fn a1_6584_agent_login_requests_pending_or_cancelled_go_after_seven_days_and_rea
         .expect("ids");
     assert_eq!(left, ["aq_ready", "aq_young"]);
 }
+
+/// #7074: the portrait the owner's world page drew of its Soul is kept, signed in, through a picture's check and hold
+/// point, in its own place: the list carries it beside the owner's own picture, which clearing leaves it. Only the
+/// owner keeps one; a file that is not a picture is refused by name. Served, as the page asks.
+#[test]
+fn n7074_the_owners_page_keeps_its_souls_portrait_and_the_list_carries_it() {
+    use crate::accounts::b64url;
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) =
+            route::route(&app, "POST", path, None, body.to_string().as_bytes(), None)
+                .expect("a pairing path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let ada = app
+        .store
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let p = app.pairing.as_ref().unwrap();
+    let (_, grant) = pair_in(p, &ada, "eden");
+    let listed = || post("/v1/account/souls", json!({"test_person": "Ada"})).1["souls"][0].clone();
+    assert_eq!(
+        (&listed()["picture"], &listed()["portrait"]),
+        (&Value::Null, &Value::Null),
+        "a new Soul has neither"
+    );
+
+    let face = png(96, Some("Comment\0secret place"));
+    let keep = |who: &str, portrait: String| {
+        post(
+            "/v1/account/souls/portrait",
+            json!({"test_person": who, "soul": grant, "portrait": portrait}),
+        )
+    };
+    assert_eq!(keep("Ada", b64url(&face)).0, 200);
+    let row = listed();
+    let url = row["portrait"]
+        .as_str()
+        .expect("the portrait, as a data: URL");
+    assert!(url.starts_with("data:image/png;base64,"), "{url}");
+    assert_eq!(
+        row["picture"],
+        Value::Null,
+        "a portrait is not the owner's picture"
+    );
+    let (format, bytes) = p.mine_one(&ada, &grant).unwrap().portrait.expect("kept");
+    assert_eq!(format, "png");
+    assert!(
+        !bytes.windows(6).any(|w| w == b"secret"),
+        "metadata stripped"
+    );
+
+    // someone else's page, a model and an oversized picture are refused, and the kept portrait stands
+    assert_eq!(keep("Bea", b64url(&png(8, None))).0, 404);
+    assert_eq!(keep("Ada", b64url(b"glTF")).0, 400);
+    let (status, refused) = keep("Ada", b64url(&png(souls::PICTURE_SIDE as u32 + 1, None)));
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(
+        post(
+            "/v1/account/souls/portrait",
+            json!({"test_person": "Ada", "soul": grant}),
+        ),
+        (400, json!({"refused": "portrait"}))
+    );
+    assert_eq!(listed()["portrait"], url);
+
+    // the owner's own picture is listed beside it; clearing the picture leaves the portrait
+    p.set_picture(&ada, &grant, &png(8, None))
+        .expect("a picture");
+    assert!(listed()["picture"].is_string());
+    assert_eq!(listed()["portrait"], url);
+    p.clear_picture(&ada, &grant).expect("cleared");
+    assert_eq!(
+        (&listed()["picture"], &listed()["portrait"]),
+        (&Value::Null, &json!(url))
+    );
+}
