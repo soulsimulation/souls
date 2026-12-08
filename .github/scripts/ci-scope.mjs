@@ -65,7 +65,8 @@ export const V2_PATHS = {
   'worldd-long': v2Paths(''),
   'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/src/history/`),
-  client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/|docs/site/)`),
+  // client also applies the Eden showcase plans to current Eden (ci.sh showcase-plans, #7058): Eden's template and the plans
+  client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/|docs/site/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
 };
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
