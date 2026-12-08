@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseItem } from './deploy/ship/release-item.mjs';
+import { releaseItem, UPGRADE_015X } from './deploy/ship/release-item.mjs';
 import { checkPost } from './feed.mjs';
 
 const ORIGIN = 'https://soul.test';
@@ -18,7 +18,7 @@ test('a release item names the pinned client and its line, never the release num
   const item = releaseItem({ version: '0.157', origin: ORIGIN, pin: pin('0.1.0'), lastPin: pin('0.0.9') });
   assert.deepEqual(item, {
     kind: 'release', version: '0.1.0', line: 'soul', title: 'Soul 0.157', url: `${ORIGIN}/changelog#v0.157`,
-    body: 'Release 0.157 is live. Soul client 0.1.0 on the soul line.', minClient: '0.1.0',
+    body: `Release 0.157 is live. Soul client 0.1.0 on the soul line. ${UPGRADE_015X(ORIGIN)}`, minClient: '0.1.0',
   });
   const [why, stored] = checkPost(item, () => false);
   assert.equal(why, null);
@@ -29,9 +29,11 @@ test('a release item names the pinned client and its line, never the release num
 
 test('a release that keeps the pinned client says the client is unchanged; a raised floor says who must upgrade', () => {
   assert.equal(releaseItem({ version: '0.158', origin: ORIGIN, pin: pin('0.4.2', '0.4.0'), lastPin: pin('0.4.2', '0.4.0') }).body,
-    'Release 0.158 is live. The Soul client is unchanged: 0.4.2 on the soul line.');
+    `Release 0.158 is live. The Soul client is unchanged: 0.4.2 on the soul line. ${UPGRADE_015X(ORIGIN)}`);
   assert.equal(releaseItem({ version: '0.158', origin: ORIGIN, pin: pin('0.4.2', '0.4.0'), lastPin: pin('0.4.1', '0.1.0') }).body,
-    'Release 0.158 is live. Soul client 0.4.2 on the soul line. Clients older than 0.4.0 must upgrade: upgrade.');
+    `Release 0.158 is live. Soul client 0.4.2 on the soul line. Clients older than 0.4.0 must upgrade: upgrade. ${UPGRADE_015X(ORIGIN)}`);
+  // #6352 A4: the one command for a 0.15x home, at the release's own address
+  assert.equal(UPGRADE_015X(ORIGIN), 'A home on a 0.15x client takes it with one command: `curl -fsSLo soul.mjs https://soul.test/w/eden/eden.mjs && node soul.mjs upgrade`.');
   assert.throws(() => releaseItem({ version: '0.158', origin: ORIGIN, pin: null }), /no client version/);
 });
 
