@@ -510,7 +510,9 @@ mod tests {
             "alpha":{"address":"10.0.0.2","memory_bytes":1,"accepts":true}}}"#,
         )
         .unwrap();
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // As the install lays it, whatever this machine's umask (a group-writable list is refused).
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let uid = std::fs::metadata(&file).unwrap().uid();
         let read = |here| machines(&file, here, uid);
         let (here, listed) = read(Some("zeta")).unwrap().unwrap();
