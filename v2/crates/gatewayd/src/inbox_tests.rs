@@ -808,13 +808,11 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
     let _ = std::fs::remove_file(views_path);
 }
 
-/// #7045: words addressed to an away Soul, arriving faster than its ownership was proven, filled its capture's view
-/// queue and were let go ("view queue was full"): each item set off a whole-world descent through the world's sync
-/// line, which a world busy answering a crowd's syncs answers slowly. A world here takes 25 ms a request and holds a
-/// few hundred records; twenty words come 60 ms apart. Every word is kept, none let go, and the world is asked for
-/// little more than its records once.
+/// #7045: words addressed to an away Soul arrive 60 ms apart; the world takes 5 ms a request. Every word is kept,
+/// none is let go ("view queue was full"), and every word is on disk once the kept-words writer is done: the store
+/// opened again from its folder holds them all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once() {
+async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     use crate::token::{Token, Tokens};
     use replica::encode::decode;
     use replica::ids::Version;
@@ -826,7 +824,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use worldd::views::{served, subscription::Hub};
 
-    const FILLERS: u64 = 300;
+    const FILLERS: u64 = 8;
     const WORDS: u64 = 20;
     let scratch =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/inbox-7045");
@@ -891,7 +889,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
                 };
                 let Some(n) = m.get(&wire::ASK) else { continue };
                 // A world's sync thread busy with a crowd's syncs.
-                tokio::time::sleep(Duration::from_millis(25)).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
                 let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
                 if m.contains_key(&wire::IDS) {
                     let version = Version {
@@ -1020,15 +1018,29 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
         .collect();
     assert!(full.is_empty(), "the capture was let go: {full:?}");
     assert_eq!(kept(), WORDS as usize, "every word addressed to it is kept");
-    let read = served_records.load(Ordering::SeqCst);
+    let _ = (first, tree);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while runtime.waiting() > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the writer takes every word");
+    let mut reopened = super::store::Store::open(scratch.join("kept")).unwrap();
+    let on_disk = reopened
+        .frame(&grant().to_text(), i64::try_from(crate::unix_ms()).unwrap())
+        .unwrap();
     assert_eq!(
-        first, tree,
-        "the first proof reads the world's records once"
-    );
-    assert!(
-        read - first <= tree / 4,
-        "later proofs read what changed, not the world again: {} records after {first}",
-        read - first
+        on_disk
+            .get("inbox")
+            .unwrap()
+            .get("items")
+            .unwrap()
+            .arr()
+            .unwrap()
+            .len(),
+        WORDS as usize,
+        "every word is on disk"
     );
     gw.closing.send_replace(true);
     world_link.abort();

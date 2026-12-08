@@ -25,35 +25,34 @@ enum Profile {
     Unavailable,
 }
 
-/// How many of the latest ownership descents a record must have been read by to stay in [`Read`] (#7045): more than
-/// the descents that may run at once ([`Runtime::reads`]'s four), so one under way never loses a record another
-/// pruned.
-const KEPT_DESCENTS: u64 = 8;
-
-/// The world's public records the ownership descents have read and checked, by hash (#7045). A record is its hash's
-/// bytes, so a descent asks the world only for the records it has not read yet: after the first, a small change costs
-/// the records on its path, not the whole world. A private record is never kept: the world gives it to each actor. Each record keeps the number of the last descent that read it; one no
-/// descent of the last [`KEPT_DESCENTS`] read is dropped: what is held is the world's public records and the recent
-/// changes to them, at most [`KEPT_DESCENTS`] descents' own bound (16 MiB each) in the worst case.
-#[derive(Default)]
-struct Read {
-    records: BTreeMap<Vec<u8>, (Arc<[u8]>, u64)>,
-    descents: u64,
+/// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
+/// reminder that an entry changed in memory waits to be written.
+enum Job {
+    Word(Arc<Gateway>, Grant, super::Item, tokio::runtime::Handle),
+    Flush,
 }
 
-/// A word a capture proved and handed to the writer: who it is for, and where its bell rings.
-type Kept = (Arc<Gateway>, Grant, super::Item, tokio::runtime::Handle);
+/// #7045: the kept-words writer's gauge: words handed to it and not yet taken, the largest burst and the slowest flush
+/// (µs) since the gateway started, and whether it has stopped.
+#[derive(Default)]
+struct Writing {
+    waiting: AtomicU64,
+    largest: AtomicU64,
+    slowest_us: AtomicU64,
+    stopped: AtomicBool,
+}
 
 pub struct Runtime {
     store: Mutex<Store>,
-    /// #7045: the kept words' writer, a thread of its own. The store syncs each write to disk; on a busy disk a capture
-    /// that wrote on the gateway's own threads held every socket's answers, and its queue filled. The writer keeps
-    /// what is waiting at once, one sync for each recipient's file ([`Store::put_burst`]), then rings and notifies.
-    writer: std::sync::mpsc::Sender<Kept>,
+    /// #7045: the kept words' writer, a thread of its own. The store syncs each file it writes to disk; a capture that
+    /// wrote on the gateway's own threads held every socket's answers on a busy disk, and its queue filled. The writer
+    /// keeps every word waiting at once, writes each changed file once after the store's lock is let go
+    /// ([`Store::put_burst`]), then rings and notifies.
+    writer: std::sync::mpsc::Sender<Job>,
+    writing: Arc<Writing>,
     profiles: PathBuf,
     running: Mutex<BTreeSet<String>>,
     reads: Semaphore,
-    read: Mutex<Read>,
     changed: watch::Sender<u64>,
     bells: Mutex<Bells>,
     ringing: Mutex<BTreeSet<String>>,
@@ -64,15 +63,16 @@ impl Runtime {
     pub fn open(path: PathBuf, profiles: PathBuf) -> io::Result<Arc<Self>> {
         let bells = Mutex::new(Bells::open(path.join("bells"))?);
         let store = Mutex::new(Store::open(path)?);
-        let (writer, words) = std::sync::mpsc::channel();
+        let (writer, jobs) = std::sync::mpsc::channel();
+        let writing = Arc::new(Writing::default());
         let runtime = Arc::new(Self {
             bells,
             store,
             writer,
+            writing: writing.clone(),
             profiles,
             running: Mutex::new(BTreeSet::new()),
             reads: Semaphore::new(4),
-            read: Mutex::new(Read::default()),
             changed: watch::channel(0).0,
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
@@ -81,8 +81,50 @@ impl Runtime {
         let weak = Arc::downgrade(&runtime);
         std::thread::Builder::new()
             .name("kept-words".into())
-            .spawn(move || write_kept(weak, words))?;
+            .spawn(move || {
+                write_kept(weak, jobs, &writing);
+                writing.stopped.store(true, Ordering::SeqCst);
+            })?;
         Ok(runtime)
+    }
+    /// #7045: the kept-words writer's gauge, for the hub's line.
+    pub fn gauge(&self) -> String {
+        let w = &self.writing;
+        format!(
+            "kept words: {} waiting for the writer, largest burst {}, slowest flush {} ms{}",
+            w.waiting.load(Ordering::SeqCst),
+            w.largest.load(Ordering::SeqCst),
+            w.slowest_us.load(Ordering::SeqCst) / 1000,
+            if w.stopped.load(Ordering::SeqCst) {
+                ", the writer has STOPPED"
+            } else {
+                ""
+            },
+        )
+    }
+    /// #7045: how many words wait for the writer; a stopping gateway waits for none within its drain.
+    pub fn waiting(&self) -> u64 {
+        if self.writing.stopped.load(Ordering::SeqCst) {
+            return 0;
+        }
+        self.writing.waiting.load(Ordering::SeqCst)
+    }
+    /// Hands a job to the writer. A writer that has stopped is an error, logged each time: its words are gaps.
+    fn hand(&self, gw: &Gateway, job: Job) -> bool {
+        let word = matches!(job, Job::Word(..));
+        if word {
+            self.writing.waiting.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.writer.send(job).is_ok() {
+            return true;
+        }
+        if word {
+            self.writing.waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+        (gw.log)(
+            "error: the kept-words writer has stopped; a kept word is lost and counted as a gap",
+        );
+        false
     }
     /// `--bell-loopback` (local tests only): plain `http` to this machine's loopback may be registered. `grace`: how
     /// long a kept word waits for the Soul's own machine before its bell rings.
@@ -177,7 +219,14 @@ impl Runtime {
         if !self.valid(gw, grant) {
             return None;
         }
-        let mut frame = self.store().frame(&grant.to_text(), now()).ok()?;
+        let (mut frame, waits) = {
+            let mut store = self.store();
+            let frame = store.frame(&grant.to_text(), now()).ok()?;
+            (frame, store.waits_for_writer())
+        };
+        if waits {
+            self.hand(gw, Job::Flush);
+        }
         let bell = self.bells().view(&grant.to_text(), now());
         if let Json::Obj(top) = &mut frame
             && let Some((_, Json::Obj(inbox))) = top.iter_mut().find(|(k, _)| k == "inbox")
@@ -486,45 +535,21 @@ impl Runtime {
                     }
                 }
                 frame = async { match &mut subscription { Some((_,rx)) => rx.recv().await, None => std::future::pending().await } } => {
-                    // #7045: every item already queued is taken with it, and ownership is proven once for them all,
-                    // at the newest one's sequence: a descent for each kept the queue waiting while it filled.
-                    let mut frames: Vec<Vec<u8>> = frame.into_iter().collect();
-                    let mut ended = frames.is_empty();
-                    if let Some((_, rx)) = &mut subscription {
-                        loop {
-                            match rx.try_recv() {
-                                Ok(f) => frames.push(f),
-                                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
-                                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => { ended = true; break }
-                            }
+                    let Some(frame) = frame else { subscription = None; recipient = None; self.gap(grant); continue };
+                    let Some(r) = &recipient else { continue };
+                    let Some(item) = source_item(&frame) else { self.gap(grant); continue };
+                    // First discard everything except addressed candidates; ordinary scene detail is never stored.
+                    let dummy = Hash::of(Purpose::Header,b"candidate");
+                    let Some(_) = r.extract(&dummy,&item) else { continue };
+                    let sequence = source_sequence(&item).unwrap_or(u64::MAX);
+                    let fresh = self.resolve(gw,grant,&r.name,sequence).await;
+                    if !self.valid(gw,grant) { continue; }
+                    if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
+                        if let Some(item) = checked.extract(&stream,&item)
+                            && !self.hand(gw, Job::Word(gw.clone(),grant,item,tokio::runtime::Handle::current())) {
+                            self.gap(grant);
                         }
-                    }
-                    if let Some(r) = &recipient {
-                        // First discard everything except addressed candidates; ordinary scene detail is never stored.
-                        let dummy = Hash::of(Purpose::Header,b"candidate");
-                        let mut candidates = Vec::new();
-                        for frame in &frames {
-                            let Some(item) = source_item(frame) else { self.gap(grant); continue };
-                            if r.extract(&dummy,&item).is_some() { candidates.push(item); }
-                        }
-                        // One that names no sequence can never be proven: it alone is a gap, as before.
-                        candidates.retain(|i| { let named = source_sequence(i).is_some(); if !named { self.gap(grant); } named });
-                        let newest = candidates.iter().filter_map(|i| source_sequence(i)).max();
-                        if let Some(sequence) = newest {
-                            let fresh = self.resolve(gw,grant,&r.name,sequence).await;
-                            if self.valid(gw,grant) {
-                                if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
-                                    for item in &candidates {
-                                        if let Some(item) = checked.extract(&stream,item)
-                                            && self.writer.send((gw.clone(),grant,item,tokio::runtime::Handle::current())).is_err() {
-                                            self.gap(grant);
-                                        }
-                                    }
-                                } else { self.gap(grant); }
-                            }
-                        }
-                    }
-                    if ended { subscription = None; recipient = None; self.gap(grant); }
+                    } else { self.gap(grant); }
                 }
             }
         }
@@ -556,7 +581,6 @@ impl Runtime {
         minimum: u64,
     ) -> Option<(Recipient, Hash)> {
         let _permit = self.reads.acquire().await.ok()?;
-        let descent = self.descent();
         let (cursor, hashes) = loop {
             let raw = gw
                 .link
@@ -602,8 +626,22 @@ impl Runtime {
             if batch.is_empty() {
                 continue;
             }
-            let records = self.records(gw, grant, descent, &batch).await?;
-            for record in records {
+            let raw = gw
+                .link
+                .passive(
+                    grant,
+                    BTreeMap::from([(
+                        wire::RECORDS,
+                        Value::Array(batch.iter().cloned().map(Value::Bytes).collect()),
+                    )]),
+                )
+                .await?;
+            let v = decode(&raw).ok()?.value;
+            let records = replica::sync::read_records(map(&v)?).ok()?;
+            if records.len() != batch.len() {
+                return None;
+            }
+            for (hash, record) in batch.iter().zip(records) {
                 bytes += record.len();
                 if record.is_empty() {
                     continue;
@@ -611,9 +649,17 @@ impl Runtime {
                 let v = decode(&record).ok()?.value;
                 let m = map(&v)?;
                 // Only public body ownership can establish an inbox recipient.
-                if public(m)
-                    && let Some(r) = Recipient::from_record(grant, name, &record)
-                {
+                let public =
+                    matches!(m.get(&5),Some(Value::Map(a)) if a.get(&1)==Some(&Value::Uint(1)));
+                let purpose = if public {
+                    Purpose::StatePublic
+                } else {
+                    Purpose::StatePrivate
+                };
+                if Hash::of(purpose, &record).to_bytes() != *hash {
+                    return None;
+                }
+                if public && let Some(r) = Recipient::from_record(grant, name, &record) {
                     if found.is_some() {
                         return None;
                     }
@@ -632,87 +678,6 @@ impl Runtime {
         }
         found.map(|r| (r, stream))
     }
-    /// A new descent's number; the records no descent of the last [`KEPT_DESCENTS`] read are dropped.
-    fn descent(&self) -> u64 {
-        let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-        read.descents += 1;
-        let n = read.descents;
-        read.records
-            .retain(|_, (_, used)| *used + KEPT_DESCENTS > n);
-        n
-    }
-    /// The records of `batch` in its order, empty for one the world does not hold (#7045): those read before from
-    /// [`Read`], the rest asked of the world in one request, each checked against its hash before it is kept.
-    async fn records(
-        &self,
-        gw: &Gateway,
-        grant: Grant,
-        descent: u64,
-        batch: &[Vec<u8>],
-    ) -> Option<Vec<Arc<[u8]>>> {
-        let mut out: Vec<Option<Arc<[u8]>>> = {
-            let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-            batch
-                .iter()
-                .map(|h| {
-                    read.records.get_mut(h).map(|(record, used)| {
-                        *used = (*used).max(descent);
-                        record.clone()
-                    })
-                })
-                .collect()
-        };
-        let missing: Vec<Value> = batch
-            .iter()
-            .zip(&out)
-            .filter(|(_, r)| r.is_none())
-            .map(|(h, _)| Value::Bytes(h.clone()))
-            .collect();
-        if !missing.is_empty() {
-            let asked = missing.len();
-            let raw = gw
-                .link
-                .passive(
-                    grant,
-                    BTreeMap::from([(wire::RECORDS, Value::Array(missing))]),
-                )
-                .await?;
-            let v = decode(&raw).ok()?.value;
-            let fetched = replica::sync::read_records(map(&v)?).ok()?;
-            if fetched.len() != asked {
-                return None;
-            }
-            let mut fetched = fetched.into_iter();
-            let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-            for (hash, slot) in batch.iter().zip(out.iter_mut()) {
-                if slot.is_some() {
-                    continue;
-                }
-                let record: Arc<[u8]> = fetched.next()?.into();
-                // A private record is the world's to give each actor, so it is asked for every time.
-                if !record.is_empty() && checked(hash, &record)? {
-                    read.records.insert(hash.clone(), (record.clone(), descent));
-                }
-                *slot = Some(record);
-            }
-        }
-        out.into_iter().collect()
-    }
-}
-/// Whether a record is public: only public body ownership can establish an inbox recipient.
-fn public(m: &BTreeMap<u64, Value>) -> bool {
-    matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)))
-}
-/// Whether `record` is public, if it is the record `hash` names (read for its audience as the world hashed it).
-fn checked(hash: &[u8], record: &[u8]) -> Option<bool> {
-    let v = decode(record).ok()?.value;
-    let public = public(map(&v)?);
-    let purpose = if public {
-        Purpose::StatePublic
-    } else {
-        Purpose::StatePrivate
-    };
-    (Hash::of(purpose, record).to_bytes() == *hash).then_some(public)
 }
 fn now() -> i64 {
     i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX)
@@ -724,35 +689,48 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
         _ => None,
     }
 }
-/// The kept words' writer (#7045): takes every word waiting, keeps them with one disk sync for each recipient's file,
-/// then rings each recipient's bell (on the runtime the word came from) or counts its gap, and tells the sockets.
-fn write_kept(runtime: std::sync::Weak<Runtime>, words: std::sync::mpsc::Receiver<Kept>) {
-    while let Ok(first) = words.recv() {
-        let mut burst = vec![first];
-        burst.extend(words.try_iter());
+/// The kept-words writer (#7045): takes every job waiting, keeps the words with one write and sync for each changed
+/// file, after the store's lock is let go, then rings each recipient's bell (on the runtime its word came from) or
+/// counts its gap, and tells the sockets.
+fn write_kept(
+    runtime: std::sync::Weak<Runtime>,
+    jobs: std::sync::mpsc::Receiver<Job>,
+    writing: &Writing,
+) {
+    while let Ok(first) = jobs.recv() {
+        let burst: Vec<Job> = std::iter::once(first).chain(jobs.try_iter()).collect();
         let Some(runtime) = runtime.upgrade() else {
             return;
         };
-        let mut to = Vec::with_capacity(burst.len());
-        let mut kept = Vec::with_capacity(burst.len());
-        for (gw, grant, item, handle) in burst {
-            kept.push((grant.to_text(), item));
-            to.push((gw, grant, handle));
+        let (mut kept, mut to) = (Vec::new(), Vec::new());
+        for job in burst {
+            if let Job::Word(gw, grant, item, handle) = job {
+                kept.push((grant.to_text(), item));
+                to.push((gw, grant, handle));
+            }
         }
-        // The burst is kept under the store's lock; its files are written after the lock is let go, so a slow disk
-        // never holds the sockets and captures that read the store.
+        let words = kept.len() as u64;
+        writing.largest.fetch_max(words, Ordering::SeqCst);
+        let started = crate::times::stamp();
         let (stored, flush) = runtime.store().put_burst(kept, now());
         let failed = flush.write();
+        writing.waiting.fetch_sub(words, Ordering::SeqCst);
+        let took = crate::times::stamp().saturating_sub(started);
+        writing.slowest_us.fetch_max(took, Ordering::SeqCst);
+        if !failed.is_empty() {
+            runtime.store().unwritten(failed.iter().cloned());
+        }
         for ((gw, grant, handle), (recipient, ok)) in to.into_iter().zip(stored) {
-            let ok = ok && !failed.contains(&recipient);
             let _on = handle.enter();
-            if ok {
+            if ok && !failed.contains(&recipient) {
                 runtime.ring(&gw, grant);
             } else {
                 runtime.gap(grant);
             }
         }
-        runtime.notify();
+        if words > 0 {
+            runtime.notify();
+        }
     }
 }
 
