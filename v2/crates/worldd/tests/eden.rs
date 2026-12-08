@@ -675,8 +675,8 @@ fn last_frames(dir: &Path) -> BTreeMap<Id, (Id, Option<u64>)> {
 /// a three-seat sofa (e_3bfd13e0). Four Souls are born outside the front door. Three in turn walk to the sofa and sit
 /// on it through the gateway, naming only the sofa: the world picks each the free slot nearest it. The fourth's sit,
 /// naming no slot either, is refused `place.none-free` (`sim::commit::bind`: no free slot to pick, as
-/// [`i3802_a_form_with_no_slot_takes_the_nearest_free_one`]'s fourth). The world is stopped and served again on the same folder: the three are seated in the same
-/// slots, the fourth is still refused, and each of the three rises.
+/// [`i3802_a_form_with_no_slot_takes_the_nearest_free_one`]'s fourth). The world is stopped and served again on the
+/// same folder: the three are seated in the same slots, the fourth is still refused, and each of the three rises.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c19_three_souls_share_a_sofa_each_in_its_own_slot_over_a_restart() {
@@ -4837,7 +4837,8 @@ fn i3802_souls_step_up_onto_the_stage_and_stand_there_over_a_restart() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (stage, lineage) = (im.nodes["e_569eb676"], im.nodes["world"].scope());
-    // Born 8.7 m in front of the steps, so the crowd waiting its turn stands clear of each one's way up (P4e R1).
+    // Born 8.7 m in front of the steps, so the crowd waiting its turn stands clear of each one's way up: a body standing
+    // still in a sit's way refuses it `place-way-taken` (P4e R1, main's decision of 28 Nov, `sim::slots`' `way_taken`).
     let (served, first, dir) = serve(&facts, "265,46", "i3802", lineage);
     let mut souls = vec![first];
     for n in 2..=41 {
