@@ -14,7 +14,8 @@
 //! - **A turn taken back** (#6911). A grant whose walker has not come [`NEARER`] nearer its end within [`HELD`] (one
 //!   walled in by standing bodies, or held at an edge) is taken back ([`Turn::TakenBack`]): the walker waits again,
 //!   is not let in again nor counted waiting at its end until the direction next changes (or none else waits), and
-//!   the link lets in the next walker at that end or changes direction. A held walker never holds both ends.
+//!   the link lets in the next walker at that end (the time held and that grant are not counted against the run) or
+//!   changes direction. A held walker never holds both ends.
 //! - **A turn.** The direction changes when the link is empty and the other side waits, or, while the other side
 //!   waits, after [`RUN`] walkers or [`RUN_TIME`] in one direction (then no more are let in, and it changes once the
 //!   link is empty).
@@ -103,7 +104,7 @@ pub enum Turn {
 pub struct State {
     /// The end it lets in from.
     pub dir: Option<u8>,
-    /// When the direction last changed, µs.
+    /// When the direction last changed, µs, moved later by the time a turn taken back was held with no progress.
     pub since: Micros,
     /// Walkers let in since then.
     pub entered: u32,
@@ -114,7 +115,7 @@ pub struct State {
     pub nearer: (Micros, i64),
     /// Walkers whose grant was taken back since the direction last changed: not let in, nor counted waiting.
     pub taken: BTreeSet<Id>,
-    /// Every change and grant, in order.
+    /// Every change, grant and grant taken back, in order.
     pub timeline: Vec<Turn>,
     /// Each walker waiting: since when, µs, and how many times one that came to wait after it was let in first.
     pub waits: BTreeMap<Id, (Micros, u32)>,
@@ -184,6 +185,10 @@ impl Turns {
             if gap + NEARER <= s.nearer.1 {
                 s.nearer = (at, gap);
             } else if at - s.nearer.0 >= HELD {
+                // The time it held the turn with no progress is not counted against the run, nor is its grant: the
+                // next at its end is let in, not passed over for the other side.
+                s.since += at - s.nearer.0;
+                s.entered = s.entered.saturating_sub(1);
                 s.granted = None;
                 s.taken.insert(g);
                 s.timeline.push(Turn::TakenBack { at, who: g, end });

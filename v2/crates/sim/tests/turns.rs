@@ -966,8 +966,8 @@ fn a2_4_a_waiter_out_gapped_at_a_narrow_place_is_let_in() {
 
 /// #6911: a turn held by a walker that cannot move is taken back. At a 0.9 m doorway taken in turns, six wait at each
 /// end; the first let in walks 0.4 s and is then walled in where it stands (it comes no nearer its end). `HELD` after
-/// its last progress its grant is taken back and the link turns (its run has had its time) or lets in the next at that
-/// end, and all eleven others cross. Each time the turn comes back to its end it is let in once more, and taken back
+/// its last progress its grant is taken back and the link lets in the next at its end (the time held is not counted
+/// against the run), then turns, and all eleven others cross. Each time the turn comes back to its end it is let in once more, and taken back
 /// again.
 #[test]
 fn c6911_a_turn_held_by_a_walled_in_walker_is_taken_back() {
@@ -1093,11 +1093,10 @@ fn c6911_a_turn_held_by_a_walled_in_walker_is_taken_back() {
         !grants.iter().any(|g| g.0 > since && g.0 < first),
         "no other grant while the turn is held"
     );
+    let after = grants.iter().find(|g| g.0 >= first).expect("a grant after");
     assert!(
-        grants
-            .iter()
-            .any(|g| g.0 >= first && g.2 == 0 && g.1 != walled),
-        "the next at its end is let in"
+        after.2 == 0 && after.1 != walled,
+        "the next at its end is let in first, not passed over for the other side: {after:?}"
     );
     assert!(
         grants.iter().any(|g| g.0 >= first && g.2 == 1),
