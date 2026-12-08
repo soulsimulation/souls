@@ -23,7 +23,9 @@
 //!
 //! - **Along the surface** (N11a, #2735). A speed is along the surface: where the walked line climbs or falls, the move
 //!   is walked again from the start, its length on the plan times the line's cosine, so the distance covered on a
-//!   slope is the speed's. The height part of the velocity stored is the climb.
+//!   slope is the speed's. Across a top's edge (a step onto ground cover) the rise is the edge's whatever the length,
+//!   so the move is walked a third time, across what the tick's reach leaves after the rise (#6817). The height part of
+//!   the velocity stored is the climb.
 //!
 //! Not here: other people (N7), the gaits' table (`crate::gaits`), the controller's resources (B1), facing (B1's
 //! separate input), drawing.
@@ -801,6 +803,24 @@ impl Surface {
                 let w = [div_round(want[0] * h, l), div_round(want[1] * h, l)];
                 (q, t, e) = self.walk(body.piece, body.tri, p, [p[0] + w[0], p[1] + w[1]]);
                 y = i128::from(self.height(q, t, e)) + offset;
+                // At a top's edge (a step onto ground cover, not a slope) the walk again still climbs the whole rise,
+                // so the move on the surface would be longer than the speed allows (#6817: 73 mm a tick onto a path
+                // 40 mm up): it is walked a third time, across what the tick's reach leaves after the rise. On a slope
+                // the second walk is within the reach and this never runs. A rise past the reach is still climbed in
+                // the tick (#6816).
+                let reach = (want[0] * want[0] + want[1] * want[1]).isqrt();
+                let rise = y - i128::from(body.pose.position.y);
+                let (hx, hz) = (e[0] - p[0], e[1] - p[1]);
+                let len = (hx * hx + hz * hz + rise * rise).isqrt();
+                if len * 1000 > reach * 1001 && rise.abs() < reach {
+                    let across = (reach * reach - rise * rise).isqrt();
+                    let w = [
+                        div_round(want[0] * across, reach),
+                        div_round(want[1] * across, reach),
+                    ];
+                    (q, t, e) = self.walk(body.piece, body.tri, p, [p[0] + w[0], p[1] + w[1]]);
+                    y = i128::from(self.height(q, t, e)) + offset;
+                }
             }
         }
         let fit = |v: i128| i64::try_from(v).map_err(|_| ());

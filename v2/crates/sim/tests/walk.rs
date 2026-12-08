@@ -810,7 +810,16 @@ fn walk_on_ground(t: &mut Town, c: &mut Runner, who: Id) -> i64 {
                 b.pose.position
             );
         }
-        if dist(now, was) > 70_100 { println!("PROBE big step {} from {was:?} to {now:?} before {before_carry:?} {before_track:?} carrying {:?} track {:?} node {} pos {:?}", dist(now, was), c.controller.carrying(who).map(show), c.controller.track_line(who), show(node_of(&b)), b.pose.position); }
+        if dist(now, was) > 70_100 {
+            println!(
+                "PROBE big step {} from {was:?} to {now:?} before {before_carry:?} {before_track:?} carrying {:?} track {:?} node {} pos {:?}",
+                dist(now, was),
+                c.controller.carrying(who).map(show),
+                c.controller.track_line(who),
+                show(node_of(&b)),
+                b.pose.position
+            );
+        }
         largest = largest.max(dist(now, was));
         was = now;
     }
