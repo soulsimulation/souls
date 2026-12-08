@@ -1089,22 +1089,42 @@ impl Slots {
         self.places.get(&(thing, slot))
     }
 
-    /// Whether a body of `build` seated at `at` has somewhere to rise to on `floor` (#1960): a rise point on the seat's
-    /// exit; or one off it (#6607) with a way out to it from the slot, as [`Slots::stand`] steps, else a climb out
-    /// ([`climb_point`]), as it climbs when there is none. So no body sits where its rise would be refused.
+    /// Whether a body of `build` held in place `spot` of seat `at`, sitting or standing (`stance`), has somewhere to
+    /// rise to on `floor` (#1960), as [`Slots::stand`] will look: a rise point on the seat's exit; or one off it (#6607)
+    /// with a way out to it from the body's own place in the seat, else a climb out from there ([`climb_point`]). So no
+    /// body is seated where its rise would be refused. The rise point is the one [`Slots::stand`] takes: from the
+    /// place's own stand point for a body standing in a seat of several places (#5883), else the seat's.
+    #[allow(clippy::too_many_arguments)]
     fn can_rise(
         &self,
         floors: &dyn Floors,
         floor: &Surface,
         at: &PlaceAt,
+        spot: u32,
+        stance: Stance,
         body: Id,
         build: Build,
     ) -> R<bool> {
-        let Some((p, on_exit)) = rise_point_by(floor, at, body, build, &|_| false)? else {
+        let place = at.facing.rotate(at.spot(spot)).map_err(|e| Refusal {
+            name: e.name(),
+            detail: "a seat's place".into(),
+        })?;
+        let mut from = at.clone();
+        if stance == Stance::Stand && at.most() > 1 {
+            from.point.x += place.x;
+            from.point.z += place.z;
+        }
+        let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &|_| false)? else {
             return Ok(false);
         };
         if on_exit {
             return Ok(true);
+        }
+        // Where the step or the climb starts: the body's own place in the seat (E16), as [`Slots::stand`] takes it.
+        let mut here = at.clone();
+        if !at.more.is_empty() {
+            here.point.x += place.x;
+            here.point.z += place.z;
         }
         let own = self
             .footprints
@@ -1118,15 +1138,15 @@ impl Slots {
             body,
             node: at.floor,
             facing: at.facing,
-            from: Vec3::new(at.point.x, 0, at.point.z),
-            base: at.point.y - at.place.height,
+            from: Vec3::new(here.point.x, 0, here.point.z),
+            base: here.point.y - at.place.height,
             build,
         };
         Ok(clear.way_out(p)
             || climb_point(
                 floor,
                 floors,
-                at,
+                &here,
                 self.places_of(at.thing),
                 own,
                 &|_| false,
@@ -1455,7 +1475,7 @@ impl Slots {
             detail: show(r.body),
         })?;
         if let Some(floor) = floors.for_build(build).and_then(|f| f.get(&at.floor))
-            && !self.can_rise(floors, floor, at, r.body, build)?
+            && !self.can_rise(floors, floor, at, spot, r.stance, r.body, build)?
         {
             return refuse(
                 "place-no-stand-point",
