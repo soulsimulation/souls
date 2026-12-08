@@ -182,7 +182,7 @@ fn setdown(
     tree: &Tree,
     what: sim::setdown::What,
     word: replica::kinds::place::Word,
-    bodies: &[Vec3],
+    bodies: &[(Vec3, replica::kinds::sizes::Size)],
 ) -> sim::setdown::SetDown {
     setdown_result(tree, what, word, bodies).unwrap()
 }
@@ -191,7 +191,7 @@ fn setdown_result(
     tree: &Tree,
     what: sim::setdown::What,
     word: replica::kinds::place::Word,
-    bodies: &[Vec3],
+    bodies: &[(Vec3, replica::kinds::sizes::Size)],
 ) -> Result<sim::setdown::SetDown, replica::effects::Refusal> {
     setdown_with(
         tree,
@@ -207,7 +207,7 @@ fn setdown_with(
     tree: &Tree,
     what: sim::setdown::What,
     word: replica::kinds::place::Word,
-    bodies: &[Vec3],
+    bodies: &[(Vec3, replica::kinds::sizes::Size)],
     facing: replica::kinds::place::Facing,
     clear: [i64; 2],
 ) -> Result<sim::setdown::SetDown, replica::effects::Refusal> {
