@@ -121,6 +121,13 @@ impl TestClock {
         let mut b8 = [0u8; 8];
         s.read_exact(&mut b8).expect("the test clock's tick");
         self.tick = i64::from_be_bytes(b8);
+        let mut state = [0u8; 32];
+        s.read_exact(&mut state)
+            .expect("the test clock's state hash");
+        if std::env::var_os("SERVED_CLOCK_TRACE").is_some() {
+            let hex: String = state[..6].iter().map(|b| format!("{b:02x}")).collect();
+            eprintln!("clock tick {} sent {} state {hex}", self.tick, self.sent);
+        }
         let mut b4 = [0u8; 4];
         s.read_exact(&mut b4).expect("the test clock's answers");
         for _ in 0..u32::from_be_bytes(b4) {
