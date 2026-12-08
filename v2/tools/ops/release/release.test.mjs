@@ -216,7 +216,7 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /the directory and the origin$/m);
   // #6558: last, the front door's files beside the library's others; no front door on this machine, nothing to compare
   assert.equal(read(join(ok.lib, 'proxy/frontdoor-install.sh')), read(join(here, '../proxy/frontdoor-install.sh')));
-  assert.match(moved.stdout, /warn: |front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
+  assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
   assert.doesNotMatch(moved.stdout, /warn: /);
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // #6198: the chat-app connector, installed by its first release: its unit, its copy of the client's modules (which
@@ -934,8 +934,10 @@ test('front-door: plan names what the live file lacks and prints no line of eith
 
   const plan = run(['front-door', 'plan', sha], env);
   assert.equal(plan.status, 0, plan.stdout + plan.stderr);
-  assert.equal(plan.stdout.trim().split('\n').length, 1, plan.stdout);
-  assert.match(plan.stdout.trim(), /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds \S+\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \(\/w\/<slug>\/v1\/bootstrap\); 1 world line differs$/);
+  const [verdict, command, ...more] = plan.stdout.trim().split('\n');
+  assert.deepEqual(more, [], plan.stdout);
+  assert.match(verdict, /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds \S+\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \(\/w\/<slug>\/v1\/bootstrap\); 1 world line differs$/);
+  assert.equal(command, `front-door: to install it, as root, once this release's move is done: sudo bash ${lib}/proxy/frontdoor-install.sh`);
   assert.doesNotMatch(plan.stdout, /\/s\/\*/, 'the live file has the streams');
   printsNoLine(plan.stdout + plan.stderr);
   // the release's file live: the same; a world added to the table since: only its line differs
@@ -943,7 +945,7 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   assert.equal(run(['front-door', 'plan', sha], env).stdout, 'front-door: same\n');
   table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true }, hamlet: { gateway: 'http://127.0.0.1:7432' } });
   const added = run(['front-door', 'plan', sha], env);
-  assert.equal(added.stdout, 'front-door: differs: the live file lacks no path family; 1 world line differs\n');
+  assert.match(added.stdout, /^front-door: differs: the live file lacks no path family; 1 world line differs\nfront-door: to install it/);
   printsNoLine(added.stdout);
   // a table that does not render: the reason, its addresses hidden, and a plan that cannot compare exits 1
   table({ eden: { gateway: 'http://127.0.0.1:7431/x' } });
@@ -957,7 +959,7 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   // The move, compare (the default): the release's files at $LIB/proxy, the verdict, and the one root command
   const compared = run(['front-door', 'move', sha], env);
   assert.equal(compared.status, 0, compared.stdout + compared.stderr);
-  assert.match(compared.stdout, /^move: the front door's files are 1220[0-9a-f]{12}… \(\S+\/lib\/proxy\)\nfront-door: differs: the live file lacks .*connector.*; 1 world line differs\nfront-door: install it, as root: sudo bash \S+\/lib\/proxy\/frontdoor-install\.sh\n$/);
+  assert.match(compared.stdout, /^move: the front door's files are 1220[0-9a-f]{12}… \(\S+\/lib\/proxy\)\nfront-door: differs: the live file lacks .*connector.*; 1 world line differs\nfront-door: to install it, as root, once this release's move is done: sudo bash \S+\/lib\/proxy\/frontdoor-install\.sh\n$/);
   printsNoLine(compared.stdout);
   assert.equal(readFileSync(livePath, 'utf8'), live);
   for (const f of ['soul-game-moved.caddy', 'moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) assert.equal(readFileSync(join(lib, 'proxy', f), 'utf8'), readFileSync(join(proxy, f), 'utf8'), f);

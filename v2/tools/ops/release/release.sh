@@ -82,8 +82,9 @@
 #                                  release's file (frontdoor-install.sh render) and compares it with the live one
 #                                  ($CADDY_ETC/sites/soul-game.caddy): `front-door: same`, or `front-door: differs`
 #                                  with the path families (front-paths.json) the live file lacks and how many world
-#                                  lines differ; it never prints a line of either file (the live one holds the
-#                                  machine's port and proxy ranges, and a run's log is public). move unpacks proxy.tar
+#                                  lines differ, then the one root command that installs it; it never prints a line of
+#                                  either file (the live one holds the machine's port and proxy ranges, and a run's log
+#                                  is public). move unpacks proxy.tar
 #                                  to $LIB/proxy, then by RELEASE_FRONT_DOOR: `compare` (the default) compares as plan
 #                                  does and, when they differ, prints the one root command that installs it;
 #                                  `install` runs that command, frontdoor-install.sh (it checks first, changes nothing
@@ -959,6 +960,8 @@ front_door_compare() {
   rm -rf "$tmp"
   return $rc
 }
+# The one root command that installs the release's front door, from where its move puts it.
+front_door_command() { echo "front-door: to install it, as root, once this release's move is done: sudo bash $LIB/proxy/frontdoor-install.sh"; }
 # front-door plan|move <sha>: plan compares, read only, from the release's staged proxy.tar (not a checkout); move is
 # the move's last step (front_door_move). A plan that cannot compare exits 1.
 front_door() {
@@ -980,6 +983,7 @@ front_door() {
   tar --no-same-owner -xf "$WORLDS_ROOT/builds/$h/proxy.tar" -C "$tmp"
   front_door_compare "$tmp" || rc=$?
   rm -rf "$tmp"
+  [ "$rc" != 1 ] || front_door_command
   [ "$rc" != 2 ]
 }
 # front_door_move <release>: after the connector, the release's proxy.tar unpacked to $LIB/proxy (once per release,
@@ -1025,7 +1029,7 @@ front_door_step() {
   case $mode in
     compare)
       front_door_compare "$LIB/proxy" || rc=$?
-      [ "$rc" != 1 ] || echo "front-door: install it, as root: sudo bash $LIB/proxy/frontdoor-install.sh"
+      [ "$rc" != 1 ] || front_door_command
       return 0
       ;;
     install) ;;
