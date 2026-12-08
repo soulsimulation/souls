@@ -1873,7 +1873,9 @@ fn dance_a_dancer_who_walks_off_the_floor_leaves_the_dance_and_joins_again() {
 }
 
 /// Every `souls:activity-ended` the log holds, in order: (the node it is told at, its cause, field 1, field 2, field 3).
-fn told_over(store: &Mem) -> Vec<(Id, Cause, Option<Value>, Option<Value>, Option<Value>)> {
+type Told = (Id, Cause, Option<Value>, Option<Value>, Option<Value>);
+
+fn told_over(store: &Mem) -> Vec<Told> {
     let mut out = Vec::new();
     for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
         if sim::recorder::is_input(&rec) {
