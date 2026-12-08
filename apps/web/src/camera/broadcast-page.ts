@@ -145,5 +145,5 @@ export class BroadcastStage {
 
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
-/** #6509: the sequences' programme (the default since #6977; not with `?shots=timetable`), its own chunk. */
+/** #6509: the sequences' programme (`?shots=sequences`), loaded only when asked for: the camera chunk stays as it was. */
 export const sequences = async (seed: number): Promise<Sequences> => new (await import('./broadcast-sequences.ts')).Sequences(seed);
