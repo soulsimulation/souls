@@ -107,6 +107,12 @@ entry's own shape (`looks.shape`, in its state: the parts its `when`s pick and i
 size its entry gives (`take-parts.ts`, from `source/kind-bounds.ts`, which the build fills from `content/kinds`; the
 shapes come in one data file beside the bundle, `KIND_LOOKS_URL`, fetched once, and replace the boxes when it lands).
 
+A building plan is not drawn for viewers (#5508). A kind is a plan when a place in its entry's slots lists `joins` that
+name another place of the same entry (`plan-entry.ts`); its name and tags play no part. Its marks, its frame and its
+bounds box are left out, and the parts in it are drawn in their places. A plan with its own model or kit parts
+(`geometry.parts`) is still drawn. The frame, marks or box is drawn as usual while the creator has God Mode's Build open,
+because Build picks a thing by what is drawn (`CreatorKinds.showPlans`).
+
 A thing's state (a fire lit or out, a lamp on or off, a door open, a basket's fruit) is its node's kind state fields,
 by number. `world-state.ts` names them by the thing's entry (`kind-state.json`, a second data file the build writes
 from `content/kinds`: each kind's fields, numbers and defaults; a field the node never set is its default) and gives

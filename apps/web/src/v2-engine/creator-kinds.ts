@@ -20,6 +20,7 @@ import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-com
 import { KIT_ROLES } from '@souls/generators';
 import { drawnState, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
 import { layerDraws } from './layer-draws.ts';
+import { planPlaces } from './plan-entry.ts';
 import { placedDef, shapeOf } from './source/stream-scene.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
@@ -137,8 +138,10 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
  *  not a `souls-entry/1` record. The def's name is the kind's, with its revision's hash, so a changed definition is a
  *  new def and the things placed from the old one keep theirs. Its look, in order: an uploaded model, its kit parts
  *  (`geometry.parts`), its own shape (`looks.shape`, with the state its `when`s and looks table read: `fields`), else its
- *  bounds as one box, named `…-box`, so a look that arrives later for the same kind is a new def. */
-export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; fields?: Record<string, EntryField>; texts?: Record<string, number>; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
+ *  bounds as one box, named `…-box`, so a look that arrives later for the same kind is a new def. `plan`: the record is
+ *  a building plan's (plan-entry.ts) and it draws only what stands for the plan: its marks, its frame (take-parts.ts
+ *  `holderFrame`) or its bounds, never a model or kit parts of its own. */
+export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
   if (!entry || entry.format !== 'souls-entry/1') return null;
@@ -165,7 +168,8 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
   const texts = own ? Object.fromEntries(textFaces(entry).map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
-  return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null,
+  const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
+  return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
     ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
@@ -210,6 +214,9 @@ export class CreatorKinds {
   private readonly onModel: (sha: string, url: string) => void;
   /** #5766: where a thing's text field goes (its faces: slide.ts `showText`), as its node holds it. */
   private readonly onWords: (entity: string, field: string, held: string | null | undefined) => void;
+  /** #5508: whether plans are drawn (`kindDef`'s `plan`). No viewer sees one (Gene, 29 Nov); its creator does while God
+   *  Mode's Build is open (use-v2-souls.ts), where a thing is picked by what is drawn (god-ui/BuildBar.tsx). */
+  showPlans = false;
   constructor(uploadUrl: (hash: string) => string = (h) => `/v2/uploads/${h}`, onModel: (sha: string, url: string) => void = () => {}, onWords: (entity: string, field: string, held: string | null | undefined) => void = showText) {
     this.uploadUrl = uploadUrl;
     this.onModel = onModel;
@@ -341,6 +348,7 @@ export class CreatorKinds {
       const lib = own || old || isBody(n) ? undefined : placedDef(n.kind);
       const d = own ?? (lib ? { def: lib, model: null } : old ? undefined : this.shapes.get(n.kind));
       if (!d && !old) continue;
+      if (d && 'plan' in d && !this.showPlans) continue; // never sent, or removed below; its parts are placed by its node, not its drawing
       const to = placedOf(this.nodes, id);
       if (!to) continue;
       // a kind drawn from its own shape shows its state: the parts its `when`s and looks table pick; one drawn by a library

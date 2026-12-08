@@ -16,6 +16,12 @@ test('physical entries with roles retain their shape, state and declared slot po
   assert.deepEqual(table('KIND_SLOTS')['eden:hall_lecture'], [{row: [1, 0, 0, -520, 0, 1], posture: 'stand'}]);
   assert.equal(table('KIND_SLOTS')['eden:chair'][0].posture, 'sit');
   const looks = JSON.parse(emitted.get('kind-looks.json')!);
+  // #5508: what says a kind is a building plan goes with its size and its looks, and no other kind's places do
+  const plans = table('KIND_PLANS'), KINDS = ['mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:rack_bay', 'mars:shade_site'];
+  assert.deepEqual(Object.keys(plans).sort(), KINDS);
+  assert.deepEqual(plans['mars:shade_site'], {bent_a: {}, bent_b: {}, rail_l: {joins: [{to: 'bent_a'}, {to: 'bent_b'}]}});
+  assert.deepEqual(Object.keys(looks).filter(k => looks[k].slots).sort(), KINDS);
+  for (const k of KINDS) assert.deepEqual(looks[k].slots, plans[k]);
   assert.ok(looks['eden:hall_lecture'].looks.shape.shapes.length);
   assert.equal(looks['eden:lecture'], undefined);
   assert.equal(JSON.parse(emitted.get('kind-state.json')!)['eden:hall_lecture'].phase[0], 28);
