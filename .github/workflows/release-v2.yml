@@ -125,6 +125,23 @@ jobs:
           [[ "$DATE" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]$ ]] || { echo "::error::date must be YYYY-MM-DD"; exit 1; }
           { echo "sha=$SHA"; echo "date=$DATE"; } >> "$GITHUB_OUTPUT"
           echo "release-v2 $VERSION at ${SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
+      # #6559: the release head's client pin against soul's newest release (and, to read, soul's kit pin against the
+      # newest kit). A real run stops when soul has a newer release and the pin holds no "hold": "<reason>"; a dry run
+      # prints the same line and goes on (v2/client/pin.mjs stale --release). Once per release: not in part=move.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ inputs.part != 'move' }}
+        with: { node-version: 22 }
+      - name: The client pin against soul's releases
+        if: ${{ inputs.part != 'move' }}
+        env:
+          # soul's releases and kit pin; while soulsimulation/soul is internal, SOUL_READ_TOKEN reads it
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SHA: ${{ steps.refs.outputs.sha }}
+        run: |
+          set -o pipefail
+          git show "$SHA:v2/client/release.json" > "$RUNNER_TEMP/release.json"
+          node v2/client/pin.mjs stale --release --pin "$RUNNER_TEMP/release.json" | tee "$RUNNER_TEMP/pin.txt"
       - name: The checks a release head must pass (v2/docs/release.md)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,6 +152,19 @@ jobs:
           status=${PIPESTATUS[0]}
           { echo '```'; cat "$RUNNER_TEMP/checks.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
+
+  # #6559: the world kit for the commit this release ships, by kit.yml's own job (called): built beside the release's
+  # build, so the release waits no longer for it. A dry run builds and checks the kit and publishes nothing. Once per
+  # release: not in part=move.
+  kit:
+    needs: preflight
+    if: ${{ inputs.part != 'move' }}
+    permissions:
+      contents: write   # the kit-<version> tag and its release
+    uses: ./.github/workflows/kit.yml
+    with:
+      sha: ${{ needs.preflight.outputs.sha }}
+      dry_run: ${{ inputs.dry_run }}
 
   release:
     needs: preflight

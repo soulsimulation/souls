@@ -22,7 +22,7 @@ The world owns the floor, in the client pin:
 - `version` is the client the world recommends.
 - `supported` is the one before it, each `{version, sha256, bytes}`.
 - `minVersion` is the oldest client this Souls release accepts: that one's version.
-- `hold: "<reason>"`, when present, says why the pin is held (read by #6399).
+- `hold: "<reason>"`, when present, says why the pin is held (a release on a pin behind soul goes on).
 
 `pin.mjs pin <x.y.z>` moves all three at once: the release pinned before becomes `supported[0]` and `minVersion`.
 Pinning the same version again changes nothing in the window.
@@ -41,6 +41,17 @@ in `v2/client/test/compat/` run against each.
 - **A Souls release** (`0.N`, patches `0.N.x`; 1.0 is kept for the first stable release) is named by the release
   owner. `release.sh bundle` lays the pinned client into the served set with a copy of the pin naming that release
   (`pin.mjs served --release <n>`); the tag `v<n>` and the GitHub Release follow ([release](../release.md)).
+
+## Keeping the pins in step
+
+`node v2/client/pin.mjs stale [--site <origin>]` answers three comparisons as JSON, each `equal`, `behind`, `ahead`
+or `unknown`: the client pin against soul's newest release; what `<origin>/w/eden/v1/config` serves against the pin;
+soul's kit pin against the newest kit here. A release's preflight (`release-v2.yml`) runs it on the release head's pin:
+when soul has a newer release and the pin holds no `hold`, a real run stops with one line naming both versions and
+`pin.mjs pin <x.y.z>`, and a dry run prints that line and goes on. The same release builds the kit for its commit
+(`kit.yml`, called) and publishes it unless it is a dry run. Once a day `pin-watch.yml` runs the three against
+soul.game; any difference opens or comments on the one issue titled "client and world are out of step", and it closes
+that issue when all three are equal.
 
 ## How a home learns of it
 
