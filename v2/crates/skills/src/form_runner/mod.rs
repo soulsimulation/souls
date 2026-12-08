@@ -958,10 +958,12 @@ fn field_n(entry: &Value, field: &str) -> Result<u64, Refusal> {
         Some(Value::Int(n)) => u64::try_from(*n).ok(),
         _ => None,
     };
-    n.ok_or_else(|| Refusal {
+    n.ok_or_else(|| {
+        eprintln!("DEBUG6822 field_n {field}");
+        Refusal {
         name: "field-unknown",
         detail: field.to_owned(),
-    })
+    }})
 }
 
 /// A thing an effect names: `"this"` (or nothing), or `{"arg": name}` bound from `args` (`arg-missing` when not).
