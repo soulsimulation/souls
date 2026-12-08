@@ -52,6 +52,7 @@ jobs:
     outputs:
       matrix: ${{ steps.scope.outputs.matrix }}
       any: ${{ steps.scope.outputs.any }}
+      unscoped: ${{ steps.scope.outputs.unscoped }}
       scope: ${{ steps.scope.outputs.scope }}
       smoke: ${{ steps.scope.outputs.smoke }}
       deferred: ${{ steps.scope.outputs.deferred }}
@@ -275,6 +276,7 @@ jobs:
           V2_LEG: ${{ matrix.leg }}
           SERVER_SHARD: ${{ matrix.shard }}
           TEST_LEG: ${{ matrix.shard }}
+          TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
@@ -333,6 +335,19 @@ jobs:
               list=$(node .github/scripts/test-legs.mjs launcher "$TEST_LEG"); mapfile -t files <<< "$list"
               echo "launcher leg $TEST_LEG: ${#files[@]} files"
               node --test --test-concurrency=1 "${files[@]}"
+              ;;
+            launcher-fast)
+              # #6362: the launcher's light leg on a change: the files ci-scope.mjs picked (launcherFastFiles: those
+              # measured under 10 s, launcher, cutover and create-new-engine, and the ones the change touches), one at
+              # a time as in the launcher legs, within 10 minutes.
+              read -ra files <<< "$TESTS"
+              echo "launcher-fast: ${#files[@]} files"
+              timeout 600 node --test --test-concurrency=1 "${files[@]}"
+              ;;
+            ops-tools)
+              # #6362: the release and operations tools' own tests (ci-scope.mjs OPS_PATHS).
+              shopt -s globstar nullglob
+              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
               ;;
             client-cli)
               # V3-client-cli
@@ -623,6 +638,7 @@ jobs:
           REPO: ${{ needs.repo.result }}
           QUALIFY: ${{ needs.qualify.result }}
           ANY: ${{ needs.scope.outputs.any }}
+          UNSCOPED: ${{ needs.scope.outputs.unscoped }}
           SMOKE: ${{ needs.smoke.result }}
           SMOKE_SELECTED: ${{ needs.scope.outputs.smoke }}
           GREEN: ${{ needs.scope.outputs.green }}
@@ -632,6 +648,11 @@ jobs:
         run: |
           echo "scope=$SCOPE repo=$REPO qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
           if [ "$EVENT" = merge_group ]; then echo "merge group: the PR's own ci-ok passed at its head; the combined code compiles: group-check=$GROUP"; test "$GROUP" = success; exit 0; fi
+          # #6362: changed files no job here checks (ci-scope.mjs unscopedFiles); with no job run at all, that fails.
+          if [ -n "$UNSCOPED" ]; then
+            echo "changed and checked by nothing:"; printf '  %s\n' $UNSCOPED
+            if [ "$GREEN" != true ] && [ "$ANY" != true ] && [ "$SMOKE_SELECTED" != true ]; then echo "::error title=Checked by nothing::No job ran, and these changed files are checked by nothing: $UNSCOPED"; exit 1; fi
+          fi
           test "$SCOPE" = success
           case "$CLIENT_MOVED" in failure|cancelled) echo "client-moved: $CLIENT_MOVED (#6216: client work goes to soulsimulation/soul)"; exit 1;; esac
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
