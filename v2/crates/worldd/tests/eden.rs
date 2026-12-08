@@ -3004,8 +3004,7 @@ fn i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising() {
     // A bed's slot (#3791's lying bodies): the beds of the houses west of the library, nearest first (today's ids),
     // the first one the Soul can walk to and lie in.
     let (mut bed, mut to_bed, mut lay) = (armchair, Err(String::new()), Err(String::new()));
-    let order = std::env::var("V2_BEDS").unwrap_or("e_9857eaa7,e_09de188a,e_6487ccc5,e_c57cbb07".into());
-    for b in order.split(',') {
+    for b in ["e_9857eaa7", "e_09de188a", "e_6487ccc5", "e_c57cbb07"] {
         bed = im.nodes[b];
         to_bed = soul.act("eden:walk", Some(bed), BTreeMap::new());
         lay = soul.act("eden:lie", Some(bed), BTreeMap::new());
