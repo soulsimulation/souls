@@ -119,9 +119,15 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     if (seek !== null) {
       // #5365 (run.mjs --past): back to tick `seek` as a viewer goes, on the time panel's bar, Follow kept; the live
       // frames before are dropped from the log, so the take starts in the past
-      // Follow on first, the flight to the Soul ended (the chip says Following during the flight too; a seek during it ends
-      // the flight in the past and leaves the camera free): the camera log's last row in Follow mode (1)
-      await page.waitForFunction(() => { const d = window.__soulsCameraLog?.peek(), r = d?.rows.at(-1); return !!r && r[d.frame.indexOf('mode')] === 1; }, null, { timeout: 60_000, polling: 250 });
+      // Follow on first, every flight to the Soul ended (the chip says Following during a flight too; a seek during one
+      // ends it in the past and leaves the camera free; the page's link and the take each ask for one): the camera log
+      // in Follow mode (1) for the last 5 s
+      await page.waitForFunction(() => {
+        const d = window.__soulsCameraLog?.peek(), m = d?.frame.indexOf('mode'), t = d?.frame.indexOf('t'), rows = d?.rows ?? [], last = rows.at(-1);
+        if (!last || last[t] - rows[0][t] < 5000) return false;
+        for (let i = rows.length - 1; i >= 0 && last[t] - rows[i][t] <= 5000; i--) if (rows[i][m] !== 1) return false;
+        return true;
+      }, null, { timeout: 90_000, polling: 500 });
       await page.locator('button.time-pill').click();
       const bar = page.locator('input[aria-label="Every moment since the world began"]');
       await bar.waitFor({ timeout: 60_000 });
