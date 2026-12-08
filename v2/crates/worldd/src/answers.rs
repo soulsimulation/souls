@@ -7958,31 +7958,6 @@ pub fn start<S: Storage + 'static>(
         .transpose()?
         .unwrap_or_default();
     let engine_parts = cfg.engine.take();
-    // The initial Town was cut from this same pure geometry projection. Resolve and validate its canonical
-    // facts before starting the clock; it records them before admitting any restored body or first intent.
-    let startup_solids = match &engine_parts {
-        Some((engine_rules, engine_kinds)) => {
-            let engine = Engine::new(
-                engine_header.clone(),
-                engine_rules.clone(),
-                engine_kinds.clone(),
-                engine_scope,
-            )
-            .with_loads(&engine_entries);
-            let mut effects = engine.resting_solids(world.tree(), body_start)?;
-            for (k, effect) in effects.iter_mut().enumerate() {
-                effect.envelope.sequence = world.version() + k as u64;
-            }
-            if !effects.is_empty() {
-                world
-                    .tree()
-                    .frozen()
-                    .apply(world.header(), &part_of(world.header(), &effects)?)?;
-            }
-            effects
-        }
-        None => Vec::new(),
-    };
     let (events, rx) = channel();
     // The edit checker's thread checks edits (with a creator), wear, and set-downs (with the engine's rules, #3604).
     let editing = cfg.edits.is_some();
@@ -8239,14 +8214,6 @@ pub fn start<S: Storage + 'static>(
             sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
             let beat = thread_beat;
             let mut c = build();
-            if !startup_solids.is_empty()
-                && let Err(reason) = c.try_own(startup_solids)
-            {
-                // The exact unchanged pre-state was checked before spawn. Never admit a body against a
-                // projected map if its canonical facts could not be recorded.
-                eprintln!("worldd: startup geometry was not written: {reason}");
-                return;
-            }
             // With joins (C3), a body the log placed is stood again only while its node is in the tree: a retired
             // body's last row outlives it.
             let mut placed = placed;
