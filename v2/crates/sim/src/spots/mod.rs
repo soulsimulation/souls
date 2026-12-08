@@ -1681,14 +1681,15 @@ impl Spots {
                             dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
                         })
                         // A body at rest there that asks for no place holds the place it stands on, by the same
-                        // room as a holder of another target (#5617); a crew's member is not among them, nor a
-                        // member of the activity whose place is asked (#6950), as a holder of one of its places is not.
+                        // room as a holder of another target (#5617); a crew's member is not among them. A member of
+                        // the activity whose place is asked keeps the room a holder of one of its places keeps (#6950):
+                        // none between two standard bodies off a fine place, both radii and 140 mm else.
                         || {
                             let fine = p.ring == 0 && p.k > 0;
                             let mine = self.places_of.get(&a.who);
                             still.iter().any(|&(who, w, s)| {
-                                (mine.is_none() || self.places_of.get(&who) != mine)
-                                    && room(s, fine, false).is_some_and(|c| {
+                                let co = mine.is_some() && self.places_of.get(&who) == mine;
+                                room(s, fine, co).is_some_and(|c| {
                                     (w.y - p.world.y).abs() < LEVEL && flat(w, p.world) < c
                                 })
                             })

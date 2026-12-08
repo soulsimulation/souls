@@ -210,8 +210,9 @@ fn a_body_standing_with_no_place_keeps_its_room_from_an_asker() {
     assert_eq!(seated, Vec3::ZERO, "a seated body holds no ground place");
 }
 
-/// #6950: a member of the activity whose place is asked, at rest on that place, keeps no room from it, as a holder
-/// of one of its places keeps none; a stranger at rest there, or a member of another activity, still does (#5617).
+/// #6950: a member of the activity whose place is asked, at rest on that place, keeps the room a holder of one of its
+/// places keeps: none for two standard bodies, both radii and 140 mm for a larger one; a stranger at rest there, or a
+/// member of another activity, keeps both radii (#5617).
 #[test]
 fn a_co_member_at_rest_keeps_no_room_from_its_activitys_place() {
     let id = |n| Id::new(replica::ids::Scope([0x69; 16]), n).unwrap();
@@ -225,17 +226,17 @@ fn a_co_member_at_rest_keeps_no_room_from_its_activitys_place() {
         carried: false,
     };
     let room = 2 * Size::Standard.radius_mm() * 1000;
-    let resting = [(id(2), node(), Vec3::new(300_000, 0, 0), Size::Standard)];
-    let at = |of: &[(Id, Id)]| {
+    let resting = |size| [(id(2), node(), Vec3::new(300_000, 0, 0), size)];
+    let at = |of: &[(Id, Id)], size| {
         let mut spots = Spots::new();
         spots.places_of = of.iter().copied().collect();
         spots
-            .write_sized(&mut Open6040, &[(ask, Size::Standard)], &resting, 0)
+            .write_sized(&mut Open6040, &[(ask, Size::Standard)], &resting(size), 0)
             .unwrap();
         spots.of(ask.who, &ask.target).unwrap().unwrap()
     };
     assert_eq!(
-        at(&[(id(1), activity), (id(2), activity)]),
+        at(&[(id(1), activity), (id(2), activity)], Size::Standard),
         Vec3::ZERO,
         "a co-member"
     );
@@ -251,9 +252,19 @@ fn a_co_member_at_rest_keeps_no_room_from_its_activitys_place() {
             "a member, asked by one of no activity",
         ),
     ] {
-        let p = at(&of);
-        assert!(flat(p, resting[0].2) >= room, "{why}: {p:?}");
+        let p = at(&of, Size::Standard);
+        assert!(
+            flat(p, resting(Size::Standard)[0].2) >= room,
+            "{why}: {p:?}"
+        );
     }
+    // A larger co-member keeps the room any other pair keeps, as a holder of one of the activity's places does.
+    let p = at(&[(id(1), activity), (id(2), activity)], Size::Large);
+    let large = (Size::Standard.radius_mm() + Size::Large.radius_mm() + 140) * 1000;
+    assert!(
+        flat(p, resting(Size::Large)[0].2) >= large,
+        "a larger co-member: {p:?}"
+    );
 }
 
 /// #6040: open ground, every walk straight.
