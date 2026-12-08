@@ -2643,26 +2643,8 @@ impl Bodies {
                                         .view_for(body)
                                         .is_ok_and(|v| v.stand_reached(t, p, from).is_some())
                                 }));
-                    let mut mm = mm;
                     if crowd {
                         self.short.insert(id);
-                        // Held off its place by a body standing off its own (one the world stepped aside, or one a
-                        // walk keeping its whole room could not pass), it may end within that body's room: it is
-                        // stepped back out of it, as a walk refused `goal-unreachable` is (#5711), so no two bodies
-                        // rest nearer than both their radii (#6185). How short it ended is read where that step ends.
-                        let thing = self.runner.thing_of(body);
-                        if let Some(to) = self.unstuck.ladder.step_back(
-                            &mut self.runner,
-                            &self.town,
-                            body,
-                            id,
-                            WALK,
-                            p,
-                            thing,
-                        ) {
-                            let far = i128::from(p.x - to.x).pow(2) + i128::from(p.z - to.z).pow(2);
-                            mm = u64::try_from(far.isqrt() / 1000).unwrap_or(mm);
-                        }
                     }
                     self.stopped_short.insert(id, (mm, crowd));
                 }
