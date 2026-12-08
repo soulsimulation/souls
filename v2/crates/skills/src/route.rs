@@ -25,8 +25,7 @@
 //!   behind a body waiting for the same link within [`BEHIND`] and nearer. Those waiting push only each other. A
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
-//!   a mouth or walls a walker in. Standing aside for a walker let in, it names that one as the body it gives way to
-//!   ([`F_GIVES_WAY`]): held where it stands (an edge to the side), it is passed one radius and slack off (#6185). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
+//!   a mouth or walls a walker in. A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
@@ -643,7 +642,6 @@ impl Skill for Route {
                 .filter(|n| dist(n) < BEHIND)
                 .any(|n| mark_of(host, n.id).is_some_and(|(l, g)| Some(l) == leg.link && g < gap));
             if gap < KEEP && gap > 0 {
-                self.name_way(host, body, None);
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
                 // let in next reaches the end (N8's keep-clear, A2-2).
                 let o = [p.x - leg.to.x, p.z - leg.to.z];
@@ -682,15 +680,9 @@ impl Skill for Route {
                         });
                 let Some(n) = by else {
                     self.aside = None;
-                    self.name_way(host, body, None);
                     walk(host, [0, 0]);
                     return Progress::Going;
                 };
-                // It gives way to the walker let in ([`F_GIVES_WAY`]): held where it stands (an edge each side, or
-                // a body), it is passed one radius and slack off, as any body giving way is, and never walls in the
-                // only walker that may enter (#6185).
-                let let_in = mark_of(host, n.id).is_some();
-                self.name_way(host, body, let_in.then_some(n.id));
                 let o = [p.x - n.position.x, p.z - n.position.z];
                 let o = if o == [0, 0] {
                     if body < n.id { [1, 0] } else { [-1, 0] }
@@ -724,7 +716,6 @@ impl Skill for Route {
                 walk(host, step);
                 return Progress::Going;
             }
-            self.name_way(host, body, None);
         }
         match leg.link {
             // Held a step short of the end by a body standing by the mouth: it asks from there (A2-2).
