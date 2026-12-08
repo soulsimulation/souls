@@ -1107,29 +1107,20 @@ impl Route {
         } else {
             1
         };
-        // Past it by PASS beyond two rooms; where no such point is clear (a gap between two standing bodies too
-        // narrow for that margin), by two rooms and slack, the guard's own bound, so a gap two bodies fit is never
-        // a wall (#6185).
-        for by in [pass, 2 * self.room + 2 * SLACK] {
-            for side in [first, -first] {
-                for k in 1..=3 {
-                    let s = Vec3::new(
-                        b.x + side * r[0] * k * by / l + d[0] * by / 2 / l,
-                        p.y,
-                        b.z + side * r[1] * k * by / l + d[1] * by / 2 / l,
-                    );
-                    // A walker on its way to wait its turn keeps closing on its link: a way round never takes it
-                    // back.
-                    if !self.clear_to(p, s, near) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l)
-                    {
-                        continue;
-                    }
-                    match host.ask(&Ask::Toward { from: body, to: s }) {
-                        Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => {
-                            return Some((s, false));
-                        }
-                        _ => break,
-                    }
+        for side in [first, -first] {
+            for k in 1..=3 {
+                let s = Vec3::new(
+                    b.x + side * r[0] * k * pass / l + d[0] * pass / 2 / l,
+                    p.y,
+                    b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
+                );
+                // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
+                if !self.clear_to(p, s, near) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
+                    continue;
+                }
+                match host.ask(&Ask::Toward { from: body, to: s }) {
+                    Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => return Some((s, false)),
+                    _ => break,
                 }
             }
         }
