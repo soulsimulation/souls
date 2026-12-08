@@ -462,7 +462,50 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
             .filter(|e| matches!(e, Turn::Change { .. }))
             .count()
     );
-    assert_eq!(r.arrived, 100, "the walkers pass it");
+    // A walker no longer slides on along an edge into a standing body's space (#6185). The walker let in last here
+    // is held at the floor's edge by an arrived body standing 315 mm beside it, as A1 to A3's seed 2 is walled in:
+    // with no ladder in this run nothing steps that body aside, and those waiting behind it wait on. 90 of 100
+    // arrive (100 before, the nearest two bodies on one floor 154 mm apart); none is left on the stair.
+    let held: Vec<(i64, u64, bool, bool)> = st
+        .granted
+        .and_then(|g| r.c.controller.body(g))
+        .map(|g| {
+            let mut near: Vec<_> = r
+                .c
+                .controller
+                .bodies()
+                .filter(|o| o.id != g.id && (o.pose.position.y - g.pose.position.y).abs() < LEVEL)
+                .map(|o| {
+                    (
+                        dist(o.pose.position, g.pose.position) / 1000,
+                        o.id.counter(),
+                        r.c.running(o.id),
+                        waiting(r.c.fields.get(&o.id)).is_some(),
+                    )
+                })
+                .collect();
+            near.sort();
+            near.truncate(4);
+            near
+        })
+        .unwrap_or_default();
+    println!(
+        "A5: {} arrived; the walker let in last is {:?}, {:?}; nearest it (mm, body, walking, waiting): {held:?}",
+        r.arrived,
+        st.granted.map(|g| g.counter()),
+        st.granted.and_then(|g| r.c.controller.body(g)).map(|b| (
+            b.pose.position.x / 1000,
+            b.pose.position.y / 1000,
+            b.pose.position.z / 1000
+        )),
+    );
+    assert!(r.arrived >= 90, "the walkers pass it: {}", r.arrived);
+    assert!(
+        r.c.controller
+            .bodies()
+            .all(|b| r.c.controller.carrying(b.id).is_none()),
+        "none is left on the stair"
+    );
     assert!(!named && !r.first_mark.contains_key(&who));
     assert_eq!(w.pose.position, at, "it stays");
 }

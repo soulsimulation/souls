@@ -2667,6 +2667,19 @@ impl Bodies {
                                 }));
                     if crowd {
                         self.short.insert(id);
+                        // Held off its place by a body standing off its own (one the world stepped aside), it ended
+                        // within that body's room: it is stepped back out of it, as a walk refused `goal-unreachable`
+                        // is (#5711), so no two bodies rest nearer than both their radii (#6185).
+                        let thing = self.runner.thing_of(body);
+                        let _ = self.unstuck.ladder.step_back(
+                            &mut self.runner,
+                            &self.town,
+                            body,
+                            id,
+                            WALK,
+                            p,
+                            thing,
+                        );
                     }
                     self.stopped_short.insert(id, (mm, crowd));
                 }
