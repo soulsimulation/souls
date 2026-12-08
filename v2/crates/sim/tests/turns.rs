@@ -464,6 +464,12 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
             println!("DBG {} at ({}, {}, {}) node {} carrying {} mark {:?} f51 {:?}", b.id.counter(), p.x / 1000, p.y / 1000, p.z / 1000, show(sim::walk::node_of(b)), r.c.controller.carrying(b.id).is_some(), waiting(r.c.fields.get(&b.id)), r.c.fields.get(&b.id).and_then(|f| f.get(&51)));
         }
     }
+    if let Some(g) = st.granted.and_then(|g| r.c.controller.body(g)) {
+        let mut ns: Vec<_> = r.c.controller.bodies().filter(|o| o.id != g.id && (o.pose.position.y - g.pose.position.y).abs() < LEVEL).map(|o| (dist(o.pose.position, g.pose.position) / 1000, o.id.counter(), o.pose.position.x / 1000, o.pose.position.z / 1000, r.c.running(o.id))).collect();
+        ns.sort();
+        ns.truncate(5);
+        println!("DBG near granted {:?}", ns);
+    }
     println!("DBG state dir {:?} since {} entered {} granted {:?} waits {:?}", st.dir, st.since, st.entered, st.granted.map(|g| g.counter()), st.waits.iter().map(|(k, v)| (k.counter(), *v)).collect::<Vec<_>>());
     assert_eq!(r.arrived, 100, "the walkers pass it");
     assert!(!named && !r.first_mark.contains_key(&who));
