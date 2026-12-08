@@ -5079,6 +5079,12 @@ impl<S: ObjectStore> PublicWriter<S> {
     pub fn reached(&mut self, to: Micros) {
         self.reached = Some(self.reached.map_or(to, |r| r.max(to)));
     }
+    /// #6893: after a start, before the world says how far it has handed: what the recovered stream holds (its newest
+    /// part's end, else nothing). The log's catch-up records queued behind it may still belong to its open half
+    /// second, so until [`PublicWriter::reached`] says more an idle cuts nothing and calls nothing still past it.
+    pub fn reached_restored(&mut self) {
+        self.reached(self.last_to.unwrap_or(Micros::MIN));
+    }
     /// [`PublicWriter::idle`]: whether it wrote the pointer quiet.
     fn quiet_now(&mut self, real: i64) -> R<bool> {
         self.whole_on_disk()?;
@@ -5102,6 +5108,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         // Every PUBLIC_QUIET_EVERY_US of world time (rule 11); a sleeping world's pointer is written when asked for.
         let quiet = settled;
+        // #6893: a fresh start before the world's first word holds nothing to call still.
+        if quiet == Micros::MIN {
+            return Ok(false);
+        }
         if self.asleep.is_none()
             && self
                 .quiet_from

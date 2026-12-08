@@ -4941,6 +4941,9 @@ fn serve(args: &[String]) -> R<()> {
                 while let Ok((_, answer)) = sleep_rx.try_recv() {
                     let _ = answer.send(Err("stream-recovering: asked before it served".to_owned()));
                 }
+                // #6893: until the world says how far it handed (`taken_to`, once the catch-up queued meanwhile is
+                // taken), an idle stays within what the recovered stream holds.
+                writer.reached_restored();
                 measures::STREAM.serving();
                 if tries > 0 {
                     eprintln!("worldd: the public stream recovered after {tries} refused tries");
@@ -6432,6 +6435,36 @@ mod tests {
         let h = handover.lock();
         assert_eq!((h.queued, h.queued_bytes, h.left), (0, 0, None));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6893: the stream is told how far the world got only once it has taken every record handed: never while one is
+    /// in the channel or left in the log, and never before the hander says.
+    #[test]
+    fn taken_to_waits_for_every_record_handed() {
+        let handover = Handover::gauged(4, &measures::STREAM_QUEUE);
+        let (tx, rx) = channel();
+        assert_eq!(handover.taken_to(), None, "the hander has said nothing");
+        handover.hand(&tx, 7, 7, b"one".to_vec());
+        handover.handed_to(1_000);
+        assert_eq!(handover.taken_to(), None, "a record is in the channel");
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), Some(1_000));
+        handover.hand(&tx, 8, 8, b"two".to_vec());
+        handover.hand(&tx, 9, 9, b"three".to_vec());
+        handover.handed_to(2_000);
+        assert_eq!(
+            handover.lock().left,
+            Some((9, 9)),
+            "the second is left in the log"
+        );
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), None, "one is still left in the log");
+        handover.read_to(10, 10).unwrap();
+        assert_eq!(handover.taken_to(), Some(2_000), "all taken");
+        handover.handed_to(1_500);
+        assert_eq!(handover.taken_to(), Some(2_000), "never back");
     }
 
     /// A record sent and not yet taken comes before the records left in the log: nothing is read from the log until

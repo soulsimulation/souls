@@ -6999,25 +6999,6 @@ fn answer_loop<S: Storage + 'static>(
     // #6893: how far the world got, said to `synced`'s reader (Config::synced_to): a batch's newest tick once its
     // records are sent; with no tick waiting, the clock's newest tick (one with no record sends none here).
     let mut next: Option<Tick> = None;
-    let said = |next: &mut Option<Tick>, to: Option<Micros>| {
-        let Some((ticked, synced_to)) = &progress else {
-            return;
-        };
-        if let Some(to) = to {
-            synced_to.fetch_max(to, std::sync::atomic::Ordering::Release);
-        }
-        if next.is_some() {
-            return;
-        }
-        // Read before the queue is looked at: every tick the clock sent before it raised this is in the queue.
-        let clock = ticked.load(std::sync::atomic::Ordering::Acquire);
-        match ticks.try_recv() {
-            Ok(t) => *next = Some(t),
-            Err(_) => {
-                synced_to.fetch_max(clock, std::sync::atomic::Ordering::Release);
-            }
-        }
-    };
     loop {
         let first = match next.take() {
             Some(t) => t,
@@ -7028,7 +7009,9 @@ fn answer_loop<S: Storage + 'static>(
             None => match ticks.recv_timeout(PROGRESS_EVERY) {
                 Ok(t) => t,
                 Err(RecvTimeoutError::Timeout) => {
-                    said(&mut next, None);
+                    if let Some(p) = &progress {
+                        pass_progress(p, &ticks, &mut next, None);
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -7166,12 +7149,46 @@ fn answer_loop<S: Storage + 'static>(
         }
         let left = measures.as_ref().map_or(0, |m| m.log_waiting.bytes());
         give_back.after_batch(bytes, left);
-        said(&mut next, batch_to);
+        if let Some(p) = &progress {
+            pass_progress(p, &ticks, &mut next, batch_to);
+        }
     }
 }
 
 /// #6893: how often the answers thread, with no tick to take, says how far the clock got (Config::synced_to).
 const PROGRESS_EVERY: Duration = Duration::from_millis(10);
+
+/// The clock's newest tick's end, and [`Config::synced_to`].
+type Progress = (
+    Arc<std::sync::atomic::AtomicI64>,
+    Arc<std::sync::atomic::AtomicI64>,
+);
+
+/// #6893: after a batch (`to`, its newest tick's end, its records sent) or a wait with no tick: raises `synced_to` to
+/// what every record sent covers. The clock's mark only when no tick waits, read before the queue is looked at, so
+/// a tick the clock sent before raising it is never passed; a tick found waiting is kept in `next` for the next batch.
+fn pass_progress(
+    progress: &Progress,
+    ticks: &Receiver<Tick>,
+    next: &mut Option<Tick>,
+    to: Option<Micros>,
+) {
+    use std::sync::atomic::Ordering;
+    let (ticked, synced_to) = progress;
+    if let Some(to) = to {
+        synced_to.fetch_max(to, Ordering::Release);
+    }
+    if next.is_some() {
+        return;
+    }
+    let clock = ticked.load(Ordering::Acquire);
+    match ticks.try_recv() {
+        Ok(t) => *next = Some(t),
+        Err(_) => {
+            synced_to.fetch_max(clock, Ordering::Release);
+        }
+    }
+}
 
 /// The most bytes of waiting ticks one batch takes to the disk (see [`answer_loop`]).
 const BATCH_BYTES: u64 = 8 << 20;
@@ -9084,6 +9101,57 @@ mod tests {
 
     /// K2 (#3934): a link is named a new id when the edit is lowered, so it is reserved at intake as a place is. Before,
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.
+    /// #6893: the answers thread never says the world got past a tick whose records it has not sent. A tick waiting
+    /// in the queue holds the clock's mark back until its batch is sent; a batch's own end is passed at once.
+    #[test]
+    fn synced_to_never_passes_a_tick_not_yet_sent() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let tick = |to: Micros| Tick {
+            inputs: None,
+            record: Some(vec![1]),
+            replies: Vec::new(),
+            started: None,
+            handed: None,
+            parts: Vec::new(),
+            words: 0,
+            bare: Vec::new(),
+            ran: None,
+            size: 1,
+            to: Some(to),
+        };
+        let progress: Progress = (
+            Arc::new(AtomicI64::new(Micros::MIN)),
+            Arc::new(AtomicI64::new(Micros::MIN)),
+        );
+        let said = || progress.1.load(Ordering::Acquire);
+        let (tx, rx) = channel();
+        let mut next = None;
+        // The clock sent the tick ending at 1.05 s, then raised its mark; the answers thread has not taken it yet.
+        tx.send(tick(1_050_000)).unwrap();
+        progress.0.store(1_050_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(
+            said(),
+            Micros::MIN,
+            "a tick in the queue holds the mark back"
+        );
+        assert!(next.is_some(), "and is kept for the next batch");
+        // Its batch sent: its end is said, and with nothing waiting, the clock's mark (no newer tick sent).
+        let t = next.take().unwrap();
+        pass_progress(&progress, &rx, &mut next, t.to);
+        assert_eq!(said(), 1_050_000);
+        // Still ticks with no record (none sent): the clock's mark is passed once no tick waits.
+        progress.0.store(1_200_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(said(), 1_200_000);
+        // A tick sent while a batch was on the disk: the batch's end is said, never the clock's past the waiting tick.
+        tx.send(tick(1_300_000)).unwrap();
+        progress.0.store(1_300_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, Some(1_250_000));
+        assert_eq!(said(), 1_250_000);
+        assert_eq!(next.as_ref().and_then(|t| t.to), Some(1_300_000));
+    }
+
     #[test]
     fn k2_a_links_id_is_reserved_at_intake() {
         let id = |n| Id::new(Scope([0x42; 16]), n).unwrap();

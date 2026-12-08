@@ -3189,6 +3189,104 @@ fn a_stretch_waits_for_what_the_world_has_handed_and_no_two_parts_share_a_span()
     );
 }
 
+/// #6893 review: after a start the world has said nothing yet, and the log's catch-up records are queued. Until it
+/// says how far it handed, an idle cuts nothing and calls nothing still past what the recovered stream holds, so a
+/// half second whose records are still being caught up is not cut early (two parts for one span).
+#[test]
+fn after_a_restart_idle_stays_within_the_recovered_stream_until_the_world_says() {
+    let h = header();
+    let d = scratch("restart-reached");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let start = |actual: &Replica, record: u64, checkpoint| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial: actual.frozen(),
+        record,
+        checkpoint,
+        text: None,
+        names: None,
+        clock_seed: Some(mapping),
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(&actual, 0, Some(cp)), &store).unwrap();
+    let thing = Id::new(Scope([61; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    drop(out);
+    let cp = w3e_checkpoint(&d.join("cp-1"), &h, &mut actual, 1);
+    let mut out = PublicWriter::open(start(&actual, 1, Some(cp)), &store).unwrap();
+    out.reached_restored();
+    let parts = out.public_player().next();
+    let quiet = |out: &PublicWriter<_>| {
+        Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap())
+            .unwrap()
+            .quiet_until
+    };
+    let still = quiet(&out);
+    let set = |seq: u64, at: i64, to: u64| {
+        let mut e = w3e_effect(
+            seq,
+            thing,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: 40,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+        );
+        e.envelope.at = at;
+        w3e_packet(&h, vec![e])
+    };
+    // Catch-up: the half second [5.0, 5.5) s, its first record taken, the rest still queued; the clock is at 5.7 s.
+    let a = set(2, 5_000_000, 7);
+    actual.apply_bytes(&a).unwrap();
+    out.push(1, &a).unwrap();
+    out.idle(real + 5_700_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        parts,
+        "nothing cut before the world says how far it handed"
+    );
+    assert_eq!(quiet(&out), still, "nor called still");
+    let b = set(3, 5_400_000, 8);
+    actual.apply_bytes(&b).unwrap();
+    out.push(2, &b).unwrap();
+    out.reached(6_000_000);
+    out.idle(real + 6_200_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        parts + 1,
+        "one part for the half second, both records in it"
+    );
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+}
+
 /// #3822: parts played deferred (no digest worked out each) make the same state as parts played checked, and one
 /// `verify` refuses a deferred run whose state is not the one the newest part claims.
 #[test]
