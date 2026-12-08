@@ -9,8 +9,13 @@
 //!   less [`START_US`] for each other world due within a second either side of it, so 100 worlds due in one second
 //!   are started in order and each is up before its due change. A woken world waits for
 //!   its due time; it never commits early.
-//! - **By an intent:** `wake <world>` (the gateway holds an intent for it) starts the world now. Nothing else wakes
-//!   one: a viewer never reaches this socket.
+//! - **By an intent:** `wake <world>` (the gateway holds an intent for it) starts the world now, if it is asleep.
+//!   Nothing else wakes one: a viewer never reaches this socket.
+//! - **Only a world it knows is asleep (#6377):** a world is asleep from the alarm the daemon acknowledged until it
+//!   says `awake`, or an operator says `stopped <world>` (`supervisor stopped`, sent by `world-stop.sh`): its line in
+//!   the record. `wake` for a world with no line is answered `no not-asleep` and starts nothing, so a world an
+//!   operator stopped stays stopped while its gateway holds intents. A removed line is written at the daemon's next
+//!   idle second ([`Record::flush`]), so a crowd waking costs one write.
 //! - **Idle:** with nothing to fire it blocks on its queue, re-reading the wall clock at least every
 //!   [`RECHECK_US`], so a stepped clock moves an alarm by at most that much (clock jumps are O10's).
 //!
@@ -98,6 +103,8 @@ pub enum Msg {
     Wake(String, Sender<String>),
     /// A world up, with how long its own start took (µs) when it says.
     Awake(String, Option<i64>),
+    /// An operator stopping a world: it is not asleep, so no intent starts it.
+    Stopped(String, Sender<String>),
 }
 
 /// Reads one line from each connection to `socket` and hands it on; answers what comes back.
@@ -123,6 +130,7 @@ pub fn listen(socket: &Path, to: Sender<Msg>) -> std::io::Result<()> {
                         .ok()
                         .map(|d| Msg::Alarm(world.into(), Some(d), tx)),
                     ["wake", world] => Some(Msg::Wake(world.into(), tx)),
+                    ["stopped", world] => Some(Msg::Stopped(world.into(), tx)),
                     ["awake", world] => {
                         let _ = to.send(Msg::Awake(world.into(), None));
                         let _ = s.write_all(b"ok\n");
@@ -231,20 +239,43 @@ impl<S: Store> Daemon<S> {
                 let _ = answer.send(r.map_or_else(|e| format!("no {e}"), |()| "ok".into()));
             }
             Msg::Wake(world, answer) => {
+                // Only a world asleep is started: one stopped, or up, has no line (#6377).
+                if !self.record.alarms.contains_key(&world) {
+                    let _ = answer.send("no not-asleep".into());
+                    return;
+                }
                 waker.wake(std::slice::from_ref(&world));
                 self.fired.entry(world).or_insert(now);
                 let _ = answer.send("ok".into());
             }
             Msg::Awake(world, took) => {
                 // Measured from the daemon's wake when it woke the world, else the world's own start (0.133 S3b).
-                let measured = self.fired.get(&world).map(|at| now - at).or(took);
+                let measured = self.fired.remove(&world).map(|at| now - at).or(took);
                 if let Some(m) = measured {
                     self.wakes.push_back(m);
                     if self.wakes.len() > MEASURED {
                         self.wakes.pop_front();
                     }
                 }
+                // Up: no longer asleep. Written at the next idle second, never one write per world.
+                self.record.forget(&world);
             }
+            Msg::Stopped(world, answer) => {
+                // In memory at once, so no wake after this answer starts it. Written now too: an operator's stop is
+                // rare, and a daemon restarted before an idle second would read the line back. A failed write is
+                // tried again at each idle second.
+                self.record.forget(&world);
+                self.fired.remove(&world);
+                self.flush();
+                let _ = answer.send("ok".into());
+            }
+        }
+    }
+
+    /// Writes the record if a line was removed since its last write; a failure is tried again at the next.
+    fn flush(&mut self) {
+        if let Err(e) = self.record.flush() {
+            eprintln!("alarms: record not written, tried again: {e}");
         }
     }
 
@@ -256,8 +287,11 @@ impl<S: Store> Daemon<S> {
             let wait = next.map_or(RECHECK_US, |n| (n - t).clamp(0, RECHECK_US));
             match rx.recv_timeout(Duration::from_micros(wait as u64)) {
                 Ok(msg) => self.handle(msg, now(), waker),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => self.flush(),
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.flush();
+                    return;
+                }
             }
         }
     }
@@ -323,10 +357,14 @@ mod tests {
         let mut d = daemon(&store);
         let mut w = Woken::default();
         let (tx, _rx) = mpsc::channel();
+        d.record.set("a", None).expect("asleep");
         d.handle(Msg::Wake("a".into(), tx), 0, &mut w);
         d.handle(Msg::Awake("a".into(), None), 900_000, &mut w);
         assert_eq!(d.lead(), 1_125_000);
         assert_eq!(w.0, ["a"]);
+        // Up again later by its unit (not by the daemon): its own start is measured, not the time since that wake.
+        d.handle(Msg::Awake("a".into(), Some(100_000)), 9_000_000_000, &mut w);
+        assert_eq!(d.lead(), 1_125_000);
     }
 
     #[test]
@@ -343,5 +381,140 @@ mod tests {
             12_500_000,
             "an awake with no measure measures nothing"
         );
+    }
+
+    /// A store that counts its writes.
+    struct Counted<'a>(&'a Memory, std::cell::Cell<usize>);
+
+    impl Store for Counted<'_> {
+        fn get(
+            &self,
+            key: &str,
+        ) -> directoryd::directory::store::R<Option<directoryd::directory::store::Object>> {
+            self.0.get(key)
+        }
+
+        fn put(
+            &self,
+            key: &str,
+            bytes: &[u8],
+            when: directoryd::directory::store::When,
+        ) -> directoryd::directory::store::R<String> {
+            self.1.set(self.1.get() + 1);
+            self.0.put(key, bytes, when)
+        }
+    }
+
+    /// Sends `msg` built with an answer channel; returns the answer.
+    fn ask<S: Store>(
+        d: &mut Daemon<S>,
+        w: &mut Woken,
+        msg: impl FnOnce(Sender<String>) -> Msg,
+    ) -> String {
+        let (tx, rx) = mpsc::channel();
+        d.handle(msg(tx), 0, w);
+        rx.recv().expect("answered")
+    }
+
+    fn alarm(world: &str) -> impl FnOnce(Sender<String>) -> Msg {
+        let world = world.to_owned();
+        move |tx| Msg::Alarm(world, None, tx)
+    }
+
+    fn wake(world: &str) -> impl FnOnce(Sender<String>) -> Msg {
+        let world = world.to_owned();
+        move |tx| Msg::Wake(world, tx)
+    }
+
+    fn stopped(world: &str) -> impl FnOnce(Sender<String>) -> Msg {
+        let world = world.to_owned();
+        move |tx| Msg::Stopped(world, tx)
+    }
+
+    /// #6377 A1: a world the daemon does not know is asleep is not started by an intent.
+    #[test]
+    fn a_wake_for_a_world_with_no_line_starts_nothing() {
+        let store = Memory::default();
+        let mut d = daemon(&store);
+        let mut w = Woken::default();
+        assert_eq!(ask(&mut d, &mut w, wake("up")), "no not-asleep");
+        assert!(w.0.is_empty(), "the waker is not called");
+    }
+
+    /// #6377 A2: after its alarm a world is started by an intent; after `awake` or an operator's `stopped` it is not.
+    #[test]
+    fn only_a_world_asleep_is_woken_by_an_intent() {
+        let store = Memory::default();
+        let mut d = daemon(&store);
+        let mut w = Woken::default();
+
+        assert_eq!(ask(&mut d, &mut w, alarm("a")), "ok");
+        assert_eq!(ask(&mut d, &mut w, wake("a")), "ok");
+        assert_eq!(w.0, ["a"]);
+
+        assert_eq!(ask(&mut d, &mut w, alarm("b")), "ok");
+        d.handle(Msg::Awake("b".into(), None), 0, &mut w);
+        assert_eq!(ask(&mut d, &mut w, wake("b")), "no not-asleep");
+
+        assert_eq!(ask(&mut d, &mut w, alarm("c")), "ok");
+        assert_eq!(ask(&mut d, &mut w, stopped("c")), "ok");
+        assert_eq!(ask(&mut d, &mut w, wake("c")), "no not-asleep");
+        assert_eq!(w.0, ["a"], "only the sleeper was started");
+
+        // A world woken and then stopped before it said `awake` is not asleep either.
+        assert_eq!(ask(&mut d, &mut w, stopped("a")), "ok");
+        assert_eq!(ask(&mut d, &mut w, wake("a")), "no not-asleep");
+
+        // `stopped` for a world it never knew is answered too: the operator's stop goes on.
+        assert_eq!(ask(&mut d, &mut w, stopped("never")), "ok");
+
+        // A restarted daemon reads what the loop wrote before it ended: none of them is asleep.
+        let (tx, rx) = mpsc::channel::<Msg>();
+        drop(tx);
+        d.run(&rx, &mut w, || 0);
+        assert!(daemon(&store).record.alarms.is_empty());
+    }
+
+    /// #6377 A5: a crowd waking costs one write of the record, at the daemon's next idle second.
+    #[test]
+    fn twenty_worlds_awake_in_a_row_are_one_write() {
+        let memory = Memory::default();
+        let counted = Counted(&memory, std::cell::Cell::new(0));
+        let mut d = Daemon::new(Record::load(&counted, "m").expect("loaded"));
+        let mut w = Woken::default();
+        for k in 0..20 {
+            assert_eq!(ask(&mut d, &mut w, alarm(&format!("w{k:02}"))), "ok");
+        }
+        let before = counted.1.get();
+        let (tx, rx) = mpsc::channel();
+        for k in 0..20 {
+            tx.send(Msg::Awake(format!("w{k:02}"), None)).expect("sent");
+        }
+        // The loop handles the twenty, then is idle: one write. Ends once the sender is gone.
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1_500));
+            drop(tx);
+        });
+        d.run(&rx, &mut w, || 0);
+        sender.join().expect("joined");
+        assert_eq!(counted.1.get() - before, 1, "one write for twenty");
+        assert!(
+            Record::load(&memory, "m")
+                .expect("loaded")
+                .alarms
+                .is_empty()
+        );
+    }
+
+    /// #6377: a world that tried to sleep and stayed up says `awake` again, so its acknowledged alarm is no sleep.
+    #[test]
+    fn a_world_that_stayed_up_is_not_asleep() {
+        let store = Memory::default();
+        let mut d = daemon(&store);
+        let mut w = Woken::default();
+        assert_eq!(ask(&mut d, &mut w, alarm("a")), "ok");
+        d.handle(Msg::Awake("a".into(), None), 0, &mut w);
+        assert_eq!(ask(&mut d, &mut w, wake("a")), "no not-asleep");
+        assert!(w.0.is_empty());
     }
 }

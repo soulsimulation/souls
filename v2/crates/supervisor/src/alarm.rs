@@ -6,6 +6,11 @@
 //! ([`crate::wake`]) is its one writer: a world asks the daemon to set its alarm and sleeps only once the write is
 //! acknowledged. Each write is conditional on the version last read (the store's `If-Match`), so a second writer
 //! is refused by name, never silently lost.
+//!
+//! A line is the daemon's knowledge that the world is asleep (#6377): it is set by the world's acknowledged alarm and
+//! removed ([`Record::forget`]) when the world says `awake` or an operator says `stopped`. A removal is written with
+//! the record's next write, or by [`Record::flush`] at the daemon's next idle second, so a crowd waking costs one
+//! write, not one per world.
 
 use std::collections::BTreeMap;
 
@@ -54,6 +59,8 @@ pub struct Record<S: Store> {
     key: String,
     etag: Option<String>,
     pub alarms: Alarms,
+    /// Lines removed in memory and not yet written.
+    changed: bool,
 }
 
 impl<S: Store> Record<S> {
@@ -72,6 +79,7 @@ impl<S: Store> Record<S> {
             key,
             etag,
             alarms,
+            changed: false,
         })
     }
 
@@ -79,17 +87,41 @@ impl<S: Store> Record<S> {
     pub fn set(&mut self, world: &str, due: Option<i64>) -> Result<(), String> {
         let mut next = self.alarms.clone();
         next.insert(world.to_owned(), due);
-        let bytes = write(&next);
+        self.put(&next)?;
+        self.alarms = next;
+        Ok(())
+    }
+
+    /// Removes `world`'s line: in memory at once, written with the next write ([`Record::set`] or
+    /// [`Record::flush`]). Whether it had one.
+    pub fn forget(&mut self, world: &str) -> bool {
+        let had = self.alarms.remove(world).is_some();
+        self.changed |= had;
+        had
+    }
+
+    /// Writes the record when a line was removed since the last write. A write that fails leaves the mark, so the
+    /// next flush tries again.
+    pub fn flush(&mut self) -> Result<(), String> {
+        if !self.changed {
+            return Ok(());
+        }
+        let now = self.alarms.clone();
+        self.put(&now)
+    }
+
+    /// Writes `alarms` conditional on the version last read or written; clears the mark once written.
+    fn put(&mut self, alarms: &Alarms) -> Result<(), String> {
         let when = match &self.etag {
             Some(e) => When::Is(e),
             None => When::Absent,
         };
         let etag = self
             .store
-            .put(&self.key, &bytes, when)
+            .put(&self.key, &write(alarms), when)
             .map_err(|r| format!("{}: {}", r.name, r.detail))?;
         self.etag = Some(etag);
-        self.alarms = next;
+        self.changed = false;
         Ok(())
     }
 }
@@ -136,5 +168,39 @@ mod tests {
         store.set_reachable(false);
         assert!(r.set("a", Some(1)).is_err());
         assert!(r.alarms.is_empty());
+    }
+
+    #[test]
+    fn a_forgotten_line_is_written_at_the_next_flush_and_a_failed_one_is_tried_again() {
+        let store = Memory::default();
+        let mut r = Record::load(&store, "m").expect("loaded");
+        r.set("a", Some(1)).expect("set");
+        r.set("b", None).expect("set");
+        assert!(r.forget("a"));
+        assert!(!r.forget("gone"), "no line, nothing to forget");
+        // In memory at once; not yet written.
+        assert_eq!(r.alarms, Alarms::from([("b".into(), None)]));
+        assert_eq!(Record::load(&store, "m").expect("loaded").alarms.len(), 2);
+        store.set_reachable(false);
+        assert!(r.flush().is_err());
+        store.set_reachable(true);
+        r.flush().expect("tried again");
+        assert_eq!(
+            Record::load(&store, "m").expect("loaded").alarms,
+            Alarms::from([("b".into(), None)])
+        );
+    }
+
+    #[test]
+    fn a_set_writes_a_forgotten_line_too() {
+        let store = Memory::default();
+        let mut r = Record::load(&store, "m").expect("loaded");
+        r.set("a", Some(1)).expect("set");
+        r.forget("a");
+        r.set("b", Some(2)).expect("set");
+        assert_eq!(
+            Record::load(&store, "m").expect("loaded").alarms,
+            Alarms::from([("b".into(), Some(2))])
+        );
     }
 }
