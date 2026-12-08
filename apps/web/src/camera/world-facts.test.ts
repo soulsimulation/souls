@@ -196,6 +196,25 @@ test('#6510: a first part with no snapshot before it is the first look; changes 
   assert.deepEqual(f.changesSince(-1).map((x) => x.id), ['late'], 'older than 30 s of world time: let go');
 });
 
+test('#6510: a field set the part names is a change though the thing\'s record is not sent again', () => {
+  const f = new WorldFacts();
+  f.snapshot({ removed: [], nodes: [...world.nodes, node('lamp', 'core/lamp@1', 'ground', { pos: [4_000_000, 0, 2_000_000] })] });
+  f.part(part(1, []));
+  const v = f.version;
+  f.part(part(2, [], { happened: [{ at: 2_000_000, node: 'lamp', field: 28, to: 1 }, { at: 2_000_000, node: 'a', name: 'pressed' }] }));
+  assert.deepEqual(f.changesSince(v).map((x) => [x.id, x.what, x.place]), [['lamp', 'state', [4, 0, 2]]], 'a named event alone, or a body, is not');
+});
+
+test('#6510: a big whole number in a record is state like any other, and never stops a part being read', () => {
+  const f = new WorldFacts();
+  const big = (v: bigint) => node('clock', 'core/clock@1', 'ground', { fields: { 4: v } as unknown as NodeRec['fields'] });
+  f.snapshot({ removed: [], nodes: [...world.nodes, big(1n << 60n)] });
+  f.part(part(1, []));
+  const v = f.version;
+  f.part(part(2, [big((1n << 60n) + 1n), node('crate', 'core/crate@1', 'ground')]));
+  assert.deepEqual(f.changesSince(v).map((x) => [x.id, x.what]).sort(), [['clock', 'state'], ['crate', 'added']]);
+});
+
 test('#6510: a change is placed when the world\'s root above the ground is not held', () => {
   const f = new WorldFacts();
   f.snapshot({ removed: [], nodes: [node('ground', 'eden:ground@1', 'root', { pos: [1_000_000, 0, 0] })] });

@@ -204,7 +204,8 @@ export class Sequences {
     if (!cur) this.startedAt = t;
     const last = Math.max(lastCutAt, this.startedAt);
     // #6509: a close held through a spoken line is left for nothing until the line ends, its Soul leaves or `line` passes
-    if (cur && this.speaks(cur, t, drawn)) return this.shown(cur, t);
+    // (#6510: except for a Soul and a thing (tier 2) the director has chosen: it takes Souls together at their close)
+    if (cur && (cur.key === choice.key || choice.tier !== 2) && this.speaks(cur, t, drawn)) return this.shown(cur, t);
     // #5708: a group of three or more filmed whole runs its scene beat's length; one not shown whole for `whole` seconds
     // is cut to from a running shot once it has had `shot` seconds (a new choice is shown first)
     if (cur?.group && t < cur.until && drawn(cur.lead)) return this.shown(cur, t);

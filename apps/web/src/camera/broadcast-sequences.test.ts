@@ -287,3 +287,15 @@ test('#6510: a Soul and a thing: the Soul, the thing (act or not), then the plac
   // a Soul alone (no thing) never gets the place beat
   assert.ok(!film(new Programme(6), choice('soul:a', 'a'), null, 0, 60).some((b) => b.why === 'place'));
 });
+
+test('#6510: a close held through a spoken line gives way to a Soul and a thing the director chose (tier 2)', () => {
+  const p = new Programme(3), talk = story(['a', 'b']), g = group('g1', 10, ['a', 'b']);
+  const speaking = (): ProgrammeTalk => ({ speaking: new Map([['a', 0]]) });
+  // run the talk into its close on the speaker
+  let b: ReturnType<Programme['next']> | null = null;
+  for (let t = 0; t < 40; t += 0.25) { b = p.next(t, talk, { ...g, age: 10 + t }, -Infinity, 0, () => true, [], speaking()); if (isBeat(b) && b.why === 'close') break; }
+  assert.ok(b && isBeat(b) && b.why === 'close' && b.lead === 'a', JSON.stringify(b));
+  // a Soul and a thing, the director's next choice: filmed at once (any other choice waits for the line, #6509)
+  const next = p.next(41, { ...choice('made:shrub', 'x'), tier: 2, story: { things: ['shrub'] } }, null, -Infinity, 0, () => true, [], speaking());
+  assert.ok(isBeat(next) && next.lead === 'x', JSON.stringify(next));
+});

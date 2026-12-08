@@ -41,6 +41,7 @@
 // for any point the camera has interpolated itself. Units: positions µm in node records and samples, mm in outlines,
 // solids and every answer here.
 import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import type { Happened } from '../v2-engine/source/sound-record.ts';
 import { mul, rotate } from './space-map/inputs.ts';
 
 export type Member = { body: string; role: string | null; soul: string | null };
@@ -102,8 +103,9 @@ const nameOf = (kind: string) => plainOf(kind) || null;
 const PLACES = new Set(['world', 'ground', 'floor', 'room', 'window', 'place', 'doorway']);
 /** #6510: changes are kept CHANGES_FOR seconds of world time, at most CHANGES_MOST of them. */
 export const CHANGES_FOR = 30, CHANGES_MOST = 200;
-/** #6510: a value as text, its keys in order (a field's value is whole numbers, texts, timed values or lists of them). */
-const canon = (v: unknown): string => v instanceof Uint8Array ? `b${[...v].join(',')}` : Array.isArray(v) ? `[${v.map(canon).join(',')}]`
+/** #6510: a value as text, its keys in order (a field's value is whole numbers, big ones too, texts, timed values or
+ *  lists of them). */
+const canon = (v: unknown): string => typeof v === 'bigint' ? `${v}n` : v instanceof Uint8Array ? `b${[...v].join(',')}` : Array.isArray(v) ? `[${v.map(canon).join(',')}]`
   : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${k}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v) ?? 'u';
 
 function slim(n: NodeRec): Node {
@@ -197,7 +199,7 @@ export class WorldFacts {
   /** A baseline (a first look, a catch-up): what it holds is no change. */
   snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); }
 
-  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to); }
+  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); }
 
   /** #6510: the changes told after `version` (a `version` read earlier; -1 or less for every one kept), oldest first.
    *  The first look is no change: nothing is told until a part has been read after it. */
@@ -208,8 +210,10 @@ export class WorldFacts {
   }
 
   /** `t`: a part's end (world µs); null for a snapshot, whose records are no change. */
-  private apply(nodes: NodeRec[], removed: string[], samples: SampleRec[], said: SaidRec[], t: number | null): void {
-    if (!nodes.length && !removed.length && !samples.length && !said.some((x) => x.private)) return;
+  /** `happened`: the part's field sets (sound-record.ts): a thing's field set where its record is not sent again (a
+   *  light switched on keeps its record) is a change of its state all the same. */
+  private apply(nodes: NodeRec[], removed: string[], samples: SampleRec[], said: SaidRec[], t: number | null, happened: readonly Happened[] = []): void {
+    if (!nodes.length && !removed.length && !samples.length && !said.some((x) => x.private) && !happened.length) return;
     const at = this.version + 1, told: Change[] = [];
     const tell = (id: string, what: Change['what']) => { if (t !== null) told.push({ id, what, at, t, place: this.pose(id, true)?.p ?? null }); };
     for (const id of removed) {
@@ -227,6 +231,10 @@ export class WorldFacts {
       if (n.links) this.linked.add(n.id);
       if (n.crew) this.crews.add(n.id);
       if (n.plain === 'room' && n.parent) { let r = this.rooms.get(n.parent); if (!r) this.rooms.set(n.parent, r = new Set()); r.add(n.id); }
+    }
+    for (const h of happened) {
+      const n = h.field !== undefined ? this.nodes.get(h.node) : undefined;
+      if (n && toldOf(n) && !added.some(([id]) => id === h.node)) added.push([h.node, 'state']);
     }
     // (placed once every record of the part is in: a thing added with its parent)
     for (const [id, what] of added) tell(id, what);
