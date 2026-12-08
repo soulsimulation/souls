@@ -15,7 +15,7 @@
 //            /v1/auth/config answers the list's issuer
 //   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
-//   list     / (the home), /v1/worlds, /v1/auth/config and /v1/account/session are today's
+//   list     / (the home), /v1/worlds and /v1/auth/config are today's (/v1/account/* is the directory's since #6338: pairing)
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
 //   site     /changelog, /changelog.md, /v1/feed and /ops answer from today's launcher
 //   stream   <stream>pointer (--stream, default /s/<v2>/) answers 200 from the new system
@@ -129,7 +129,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       const home = await done(await page('/'));
       seen.push(`list: / -> ${home.status} ${system(home)}`);
       if (home.status !== 200 || system(home) !== 'today') bad('list', `/ answered ${home.status} from ${system(home)}, want today's home (200)`);
-      for (const path of ['/v1/worlds', '/v1/auth/config', '/v1/account/session']) {
+      for (const path of ['/v1/worlds', '/v1/auth/config']) {
         const r = await done(await get(pub + path, { headers: { accept: 'application/json' } }));
         seen.push(`list: ${path} -> ${r.status} ${system(r)}`);
         if (system(r) !== 'today' || r.status >= 500) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
