@@ -782,6 +782,10 @@ function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
+    if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
+      if (!(isInt(r) && r > 0)) err('roles.lasts_s', 'how long a proposal lasts: a whole number of seconds above zero');
+      continue;
+    }
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }

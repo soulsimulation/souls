@@ -135,6 +135,12 @@ test('#6760: standing places on open ground expand to their hand-written entries
   }
   const {rules, effects} = casesOf(e);
   assert.equal(rules.cases.length + effects.cases.length, 0);
+  // #6481: a kind may say how long its proposal lasts, carried from the short file; it is no role.
+  const lasting = expand({...s, roles: {...s.roles, lasts_s: 120}});
+  assert.equal(lasting.roles.lasts_s, 120);
+  assert.deepEqual(validateEntry(lasting), []);
+  assert.deepEqual(casesOf(lasting), casesOf(e));
+  assert.ok(validateEntry({...lasting, roles: {...lasting.roles, lasts_s: 0}}).some((x) => x.path === 'roles.lasts_s'));
   // A standing place takes no join, leave or how-to, and needs its distance.
   s.roles.starter.join = {};
   s.roles.starter.howto = {lead: 'Lead.'};

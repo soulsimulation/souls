@@ -492,6 +492,81 @@ fn i6481_twenty_stand_in_rows() {
     println!("i6481: twenty in rows, 1.5 m apart, facing one way");
 }
 
+/// The read of #6917: each shaped entry filled to its most, a lead and thirty, with the entry's own `within` (a ring
+/// 0.9 m apart from within 3 m, rows 1.5 m apart from within 5 m). Full, the ring is 4.4 m round its middle and the
+/// rows' corners 5.3 m out, past `within`; a member is still walked from within `within` beyond the shape's reach, so
+/// after each of ten leaves every member left takes its place again and the shape closes up.
+#[test]
+fn i6481_a_ring_and_rows_full_to_their_most_close_up_after_leaves() {
+    use replica::arrange::Shape;
+    for (shape, step, within) in [
+        (Shape::Ring, 900_000, 3_000_000),
+        (Shape::Rows, 1_500_000, 5_000_000),
+    ] {
+        let mut w = world(31, 0x66);
+        shaped(&mut w, shape, step, 30);
+        for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
+            r.within = Some(within);
+        }
+        // All 31 stand close together, 0.6 m apart.
+        let mut at: At = w
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let (x, z) = ((i % 6) as i64, (i / 6) as i64);
+                (*b, Vec3::new(x * 600_000 - 1_500_000, 0, z * 600_000 - 1_500_000))
+            })
+            .collect();
+        let act = w.propose(0, 1_000);
+        w.join_at(0, act, "test:first", 1_000).expect("the lead");
+        for who in 1..31 {
+            w.join_at(who, act, "souls:any", 1_000).expect("a member");
+        }
+        let ask = w.ask(0, 2_000);
+        w.acts
+            .start(&mut w.tree, &mut w.c, ask, act)
+            .expect("started");
+        assert_eq!(take(&mut w, &mut at).len(), 31, "{shape:?}: all 31 placed");
+        let mut middle = None;
+        let shaped_up = |w: &World, at: &At, middle: &mut Option<Vec3>| match shape {
+            Shape::Ring => on_ring(w, act, at, middle),
+            _ => {
+                let all: Vec<Vec3> = w
+                    .acts
+                    .members(act)
+                    .expect("live")
+                    .iter()
+                    .map(|m| at[&m.body])
+                    .collect();
+                for (i, a) in all.iter().enumerate() {
+                    let nearest = all
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| *j != i)
+                        .map(|(_, b)| apart(*a, *b))
+                        .min()
+                        .unwrap();
+                    assert!(
+                        (nearest - step).abs() <= 5_000,
+                        "{} in rows: a place's nearest is {nearest} µm off",
+                        all.len()
+                    );
+                }
+            }
+        };
+        shaped_up(&w, &at, &mut middle);
+        for who in [1, 3, 5, 7, 9, 11, 13, 15, 17, 19] {
+            w.leave(who, act, 4_000);
+            let moved = take(&mut w, &mut at);
+            let left = w.acts.members(act).expect("live").len();
+            assert_eq!(moved.len(), left, "{shape:?}: every member left takes its place again");
+            shaped_up(&w, &at, &mut middle);
+        }
+        println!("i6481: {shape:?} full to 31 closed up to 21");
+    }
+}
+
 /// Issue step 5: a place that cannot be taken is skipped and its member keeps where it stands (today's rule: one
 /// farther from the middle than its role's `within`); the rest take theirs. A member of a shape on the beat whose move
 /// still plays takes its place once it ends.

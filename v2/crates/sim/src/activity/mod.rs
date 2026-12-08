@@ -1903,7 +1903,8 @@ impl Activities {
     /// (`sim::index::place_of`). An activity's frame is set once, from where its members stand, and only when they
     /// all stand on one node; otherwise, or when the frame cannot be set, every member keeps where it stands and is
     /// taken as placed, as is a member on another node than the frame's, farther from its middle than its role's
-    /// `within`, or with no stand left in its role. A member
+    /// `within` (in a shape, that far beyond the shape's reach at the count now), or with no stand left in its role. A
+    /// member
     /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds. A member
     /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; one on the beat whose move
     /// still plays waits for it to end.
@@ -1934,12 +1935,20 @@ impl Activities {
                 })
                 .collect();
             let in_shape = places::in_shapes(&arranged);
+            // How far the shape reaches from its middle at the count now: a member in it is walked from within its
+            // role's `within` beyond that (a ring of thirty is wider than a small ring's `within`).
+            let reach = in_shape
+                .iter()
+                .flatten()
+                .map(|(p, _)| (i128::from(p.x).pow(2) + i128::from(p.z).pow(2)).isqrt())
+                .max()
+                .map_or(0, |r| i64::try_from(r).unwrap_or(i64::MAX));
             // Each member's stand: the one it holds, else the first of its role no other member holds.
             let held = self.stands.entry(*activity).or_default();
             let mut stands = Vec::new();
             for (i, m) in l.node.members.iter().enumerate() {
                 if arranged[i].1.is_some() {
-                    stands.push((m.clone(), in_shape[i]));
+                    stands.push((m.clone(), in_shape[i], reach));
                     continue;
                 }
                 let role = kind.role(&m.role).map_or(&[][..], |r| r.stands.as_slice());
@@ -1961,7 +1970,7 @@ impl Activities {
                     }
                     None => None,
                 };
-                stands.push((m.clone(), k.and_then(|k| role.get(k).copied())));
+                stands.push((m.clone(), k.and_then(|k| role.get(k).copied()), 0));
             }
             let frame = *self.frames.entry(*activity).or_insert_with(|| {
                 let pos: Option<Vec<(Id, Vec3)>> =
@@ -1973,12 +1982,12 @@ impl Activities {
                 }
                 let first = stands
                     .iter()
-                    .find_map(|(_, s)| s.map(|s| s.0))
+                    .find_map(|(_, s, _)| s.map(|s| s.0))
                     .unwrap_or(Vec3::ZERO);
                 let pts: Vec<Vec3> = pos.iter().map(|p| p.1).collect();
                 places::Frame::of(&pts, first).ok().map(|f| (node, f))
             });
-            for (m, s) in stands {
+            for (m, s, reach) in stands {
                 if !bodies.contains(&m.body) {
                     continue;
                 }
@@ -1988,8 +1997,11 @@ impl Activities {
                     continue;
                 }
                 // On the frame's node, and near enough its middle where the role says how near (never walked from
-                // far away).
-                let within = kind.role(&m.role).and_then(|r| r.within);
+                // far away); in a shape, that far beyond the shape's reach.
+                let within = kind
+                    .role(&m.role)
+                    .and_then(|r| r.within)
+                    .map(|w| w.saturating_add(reach));
                 let place = frame.filter(|(node, f)| {
                     at(m.body).is_some_and(|(n, p)| {
                         let (dx, dz) = (i128::from(p.x - f.origin.x), i128::from(p.z - f.origin.z));

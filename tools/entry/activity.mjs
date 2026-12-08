@@ -24,6 +24,9 @@ import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
 import {canonical, loadDir, parseEntry, validateEntry} from './format.mjs';
 
+/** The members of an activity's roles that are not roles: its now line and how long a proposal lasts (#6481). */
+const NOT_ROLES = ['now', 'lasts_s'];
+
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ACTIVITY_FORMAT = 'souls-activity/1';
 export const ACTIVITIES_DIR = join(ROOT, 'content/activities');
@@ -57,11 +60,11 @@ export function shortErrors(s) {
   if (!(typeof s.category === 'string' && NAME.test(s.category))) err('category', 'the card\'s category, one word of lower-case letters and "_"');
   if (s.synonyms !== undefined && !(Array.isArray(s.synonyms) && s.synonyms.every((w) => typeof w === 'string' && NAME.test(w)))) err('synonyms', 'a list of words of lower-case letters and "_", or left out');
   if (!isObj(s.geometry)) err('geometry', 'the entry\'s geometry, as written in an entry');
-  if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => r !== 'now')) { err('roles', 'an object of at least one role'); return errors; }
+  if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => !NOT_ROLES.includes(r))) { err('roles', 'an object of at least one role'); return errors; }
   const verbs = new Set();
-  const anyShape = Object.entries(s.roles).some(([n, r]) => n !== 'now' && r?.places?.shape !== undefined);
+  const anyShape = Object.entries(s.roles).some(([n, r]) => !NOT_ROLES.includes(n) && r?.places?.shape !== undefined);
   for (const [name, r] of Object.entries(s.roles)) {
-    if (name === 'now') continue; // the activity's now line, carried as written
+    if (NOT_ROLES.includes(name)) continue; // the activity's now line and how long a proposal lasts, carried as written
     const p = `roles.${name}`;
     if (!NAME.test(name)) err(p, 'a role\'s name is lower-case letters, digits and "_"');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "most", "places"}'); continue; }
@@ -131,7 +134,7 @@ export function shortErrors(s) {
 /** The full entry for short file `s` (already free of shortErrors). `from` is the short file's path from the repository
  *  root; given, it is the entry's first key. */
 export function expand(s, {from} = {}) {
-  const roles = Object.entries(s.roles).filter(([n]) => n !== 'now');
+  const roles = Object.entries(s.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const links = {}, points = {}, slots = {}, entryRoles = {}, forms = {}, howtos = {}, howtoText = {};
   const anyShape = roles.some(([, r]) => r.places.shape !== undefined);
   roles.forEach(([name, r], i) => {
@@ -190,7 +193,7 @@ export function expand(s, {from} = {}) {
       howtos[verb] = {text: `howto_${verb}`, steps: [{form: `join_${name}`}, {form: `leave_${name}`}]};
     }
   });
-  if (s.roles.now !== undefined) entryRoles.now = s.roles.now;
+  for (const k of NOT_ROLES) if (s.roles[k] !== undefined) entryRoles[k] = s.roles[k];
   const words = [s.category, ...(s.synonyms ?? [])];
   const entry = {
     ...(from !== undefined && {from}),
@@ -237,7 +240,7 @@ export function expandFile(file, {activities = ACTIVITIES_DIR} = {}) {
 export function casesOf(entry) {
   const ns = entry.kind.split(':')[0], local = entry.kind.split(':')[1];
   const body = () => ({hands: {left: null, right: null}});
-  const roles = Object.entries(entry.roles).filter(([n]) => n !== 'now');
+  const roles = Object.entries(entry.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const rules = [], effects = [];
   const base = (seated) => ({room: {loose: ['b1', 't1', ...(seated ? ['c1'] : [])]}, t1: {kind: entry.kind}, ...(seated && {c1: {kind: 'eden:chair'}}), b1: body()});
   for (const [name, role] of roles) {
