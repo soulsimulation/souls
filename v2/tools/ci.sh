@@ -175,7 +175,7 @@ tests_worldd_slots() {
 small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
 step front-paths node --test tools/ops/proxy/front-paths.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
@@ -328,6 +328,9 @@ step client-sync node --test client/src/sync/*.test.mjs
 step client-daemon bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && node --test client/src/daemon/*.test.mjs'
 # The world's clock on every copy (E7b, #3516): world now from the root's fields, against `worldd serve` across a rate change.
 step client-clock bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && node --test client/src/clock/*.test.mjs'
+# Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
+# gateway and its own origin, behind one front origin and one relay.
+step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
 # The thin command, the brief and find (R7, #2701): 100 scripted command sequences against the same gateway and world.
 step client-command bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
   node --test --test-timeout=600000 client/src/away/*.test.mjs client/src/brief/*.test.mjs client/src/find/*.test.mjs client/src/cli/*.test.mjs client/src/shoot/*.test.mjs client/src/view/*.test.mjs client/src/home/*.test.mjs'

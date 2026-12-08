@@ -483,16 +483,17 @@ export async function openLauncher(cfg = {}) {
     const n = directory.rows.get(v2)?.souls;
     return Number.isSafeInteger(n) && n >= 0 ? n : null;
   };
-  /** #6381: whether a world the new engine runs answers at its gateway (its route's loopback port, cutover.mjs
-   *  `gatewayPort`), by port: `{ ok, at, flight }`. Any HTTP answer is one; a refused, reset or silent connection (1.5 s)
+  /** #6381: whether a world the new engine runs answers at its gateway (its route's host and port, cutover.mjs
+   *  `gatewayAt`; #6537: its machine's listed address when it is on another), by `host:port`: `{ ok, at, flight }`. Any HTTP answer is one; a refused, reset or silent connection (1.5 s)
    *  is none. Asked at most every `gatewayLookMs` (10 s) per port, whatever the page asks. */
   const GATEWAY_LOOK_MS = cfg.gatewayLookMs ?? 10_000, gatewayLooks = new Map();
-  function lookGateway(port) {
-    let g = gatewayLooks.get(port);
-    if (!g) gatewayLooks.set(port, g = { ok: null, at: -Infinity, flight: null });
+  const gatewayKey = (to) => `${to.host}:${to.port}`;
+  function lookGateway(to) {
+    let g = gatewayLooks.get(gatewayKey(to));
+    if (!g) gatewayLooks.set(gatewayKey(to), g = { ok: null, at: -Infinity, flight: null });
     if (!g.flight && Date.now() - g.at >= GATEWAY_LOOK_MS) {
       g.at = Date.now();
-      g.flight = fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual', signal: AbortSignal.timeout(1500) })
+      g.flight = fetch(`http://${gatewayKey(to)}/`, { redirect: 'manual', signal: AbortSignal.timeout(1500) })
         .then((r) => { r.body?.cancel().catch(() => {}); return true; }, () => false)
         .then((ok) => { g.ok = ok; g.at = Date.now(); g.flight = null; });
     }
@@ -500,12 +501,12 @@ export async function openLauncher(cfg = {}) {
     return g.ok === null ? g.flight : null;
   }
   /** Asks the gateways of `worlds` that the new engine runs (moved or route-only), once each port is due. */
-  const lookGateways = (worlds) => Promise.all(worlds.filter(oldCold).map((w) => { const port = cutover?.gatewayPort(w); return port ? lookGateway(port) : null; }));
+  const lookGateways = (worlds) => Promise.all(worlds.filter(oldCold).map((w) => { const to = cutover?.gatewayAt(w); return to ? lookGateway(to) : null; }));
   /** #6381: a new-engine world's `status` and `state` in the world list: `running` while its gateway answers, else
    *  `not-answering` (stopped, or its route names no gateway here). Never a constant: the list once said `running` of
    *  every moved world, whatever its state. */
   const v2Status = (w) => {
-    const port = cutover?.gatewayPort(w), ok = port ? gatewayLooks.get(port)?.ok === true : false;
+    const to = cutover?.gatewayAt(w), ok = to ? gatewayLooks.get(gatewayKey(to))?.ok === true : false;
     const st = ok ? 'running' : 'not-answering';
     return { status: st, state: st };
   };
@@ -1421,13 +1422,13 @@ export async function openLauncher(cfg = {}) {
    *  reaches a world. */
   function mcpNotHere(req, res) { json(res, 404, { code: 'mcp.not-here', message: 'This server does not answer MCP: the front door routes it to the chat-app connector.' }); }
   function robotsOf(slug, headers) { const w = slug ? registry.get(slug) : null; return w && isUnlisted(w) ? { ...headers, 'x-robots-tag': NOINDEX } : headers; }
-  function proxyHttp(req, res, targetPort, { tee, path, retry, soul, maxBody = 0, slug = null, noindex = false, onData, keep, pageStream = null, pageBodies = null } = {}) {
+  function proxyHttp(req, res, targetPort, { tee, path, retry, soul, maxBody = 0, slug = null, noindex = false, onData, keep, pageStream = null, pageBodies = null, host = '127.0.0.1' } = {}) {
     if (clientGone(req, res)) return;
     const sent = performance.now();
     // Behind Caddy (a public origin other than our own) keep the visitor's x-forwarded-for, so per-person limits in
     // the worlds see people, not the proxy; locally it is set to the connecting address as before.
     const xff = behindProxy && req.headers['x-forwarded-for'] ? req.headers['x-forwarded-for'] : (req.socket.remoteAddress ?? '127.0.0.1');
-    const up = request({ agent: WORLD_AGENT, hostname: '127.0.0.1', port: targetPort, path: path ?? req.url, method: req.method, headers: { ...hopless(req.headers), 'x-forwarded-for': xff } }, (r) => {
+    const up = request({ agent: WORLD_AGENT, hostname: host, port: targetPort, path: path ?? req.url, method: req.method, headers: { ...hopless(req.headers), 'x-forwarded-for': xff } }, (r) => {
       if (res.headersSent) { r.resume(); return; }   // #2299: answered here meanwhile ("nothing new" as its world unloaded)
       // hop-by-hop headers stay on their hop: an upstream `connection: keep-alive` would turn this server's own choice
       // back on (forward() closes after its response; Node lets a user connection header override that)
@@ -1869,7 +1870,7 @@ export async function openLauncher(cfg = {}) {
       const v2Slug = !cutoverWorld || !agentish ? null : cutoverWorld.routeOnly ? cutoverWorld.slug : cutover.v2World(cutoverWorld);
       const agent = v2Slug ? cutover.agent(v2Slug, agentsRest) : null;
       if (agent?.bootstrap) { if (req.method === 'GET' || req.method === 'HEAD') json(res, 200, agent.bootstrap, { 'x-content-type-options': 'nosniff' }); else json(res, 405, { refused: 'read-only' }); return; }
-      if (agent) { if (agent.port) proxyHttp(req, res, agent.port, { path: agentsRest + url.search, noindex: true }); else json(res, 503, { refused: 'world-routing-unconfigured' }); return; }
+      if (agent) { if (agent.port) proxyHttp(req, res, agent.port, { path: agentsRest + url.search, noindex: true, host: agent.host }); else json(res, 503, { refused: 'world-routing-unconfigured' }); return; }
       if (cutoverWorld && cutover.handle(req, res, cutoverWorld, url, { cold: oldCold(cutoverWorld), config: () => movedConfig(cutoverWorld) })) return;
       if (url.pathname === '/ops' || path === '/ops' || url.pathname.startsWith('/ops/') || path.startsWith('/ops/')) {
         await overview.handle(req, res, url); return;
@@ -2191,9 +2192,9 @@ export async function openLauncher(cfg = {}) {
   server.requestTimeout = 0; server.timeout = 0; server.keepAliveTimeout = KEEP_ALIVE_MS; server.headersTimeout = KEEP_ALIVE_MS + 5_000;
   server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
   /** Pipe an upgrade to a port; `refused` (optional) runs instead when nothing answers there before the pipe starts. */
-  function pipeUpgrade(req, socket, head, p, refused) {
+  function pipeUpgrade(req, socket, head, p, refused, host = '127.0.0.1') {
     let piped = false;
-    const up = connect(p, '127.0.0.1', () => {
+    const up = connect(p, host, () => {
       piped = true;
       up.write(`${req.method} ${req.url} HTTP/${req.httpVersion}\r\n${Object.entries(req.headers).flatMap(([k, v]) => Array.isArray(v) ? v.map((x) => `${k}: ${x}`) : [`${k}: ${v}`]).join('\r\n')}\r\n\r\n`);
       if (head.length) up.write(head);
@@ -2216,7 +2217,7 @@ export async function openLauncher(cfg = {}) {
     const ws = /^\/w\/([a-z0-9][a-z0-9-]{0,62})\/v2\/ws(\?free=1)?$/.exec(rel);
     const v2Slug = !ws ? null : w ? cutover?.v2World(w) : routeOnlyWorld(ws[1]) ? ws[1] : null;
     const agent = v2Slug ? cutover?.agent(v2Slug, '/v2/ws') : null;
-    if (agent?.port) { req.url = `/v2/ws${ws[2] ?? ''}`; pipeUpgrade(req, socket, head, agent.port); return; }
+    if (agent?.port) { req.url = `/v2/ws${ws[2] ?? ''}`; pipeUpgrade(req, socket, head, agent.port, undefined, agent.host); return; }
     if (agent && w) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
     if (!w) { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
     // lane L1: WebSockets count toward the address's concurrent ceiling

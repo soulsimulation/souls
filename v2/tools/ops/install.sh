@@ -478,6 +478,7 @@ origin_files() {
   mkdir -p "$out"
   cp "$HERE/../origin/origin.mjs" "$HERE/../origin/cache.mjs" "$HERE/../origin/site.mjs" "$HERE/../origin/ops.mjs" "$HERE/../origin/owner-auth.mjs" "$HERE/../origin/world-routes.mjs" "$HERE/../origin/upgrade-refusal.mjs" "$HERE/../origin/agents.mjs" "$HERE/../../client/served/serve.mjs" "$out/"
   cp "$HERE/../../../tools/world-launcher/owner-overview-data.mjs" "$out/"
+  cp "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/"
 }
 
 # The placement and archive scripts (and give-world.mjs, an operator's, docs/operations.md), as the install and each release (release.sh placement) put them in $LIB/ops.
@@ -510,14 +511,17 @@ watch_files() {
 # $LIB/mcp for souls-mcp.service: app/ is the client's modules in the repository's layout (v2/client/served/build.mjs
 # payloadFiles: every file of v2/client/src and what it imports, with the packages they import by name under
 # app/node_modules), so app/v2/client/src/mcp/server.mjs and the daemons it starts run as they do in a checkout; pkg/
-# the daemon's library (replica's wasm-bindgen package); proxy/mcp-worlds.mjs (with is-main.mjs) writes the
-# connector's worlds from the placement's record; version.env the release's version, for the connector's card.
+# the daemon's library (replica's wasm-bindgen package); ops/proxy/mcp-worlds.mjs writes the connector's worlds from
+# the placement's record, with what it imports beside it as in the repository (ops/is-main.mjs, and
+# origin/world-routes.mjs with world-machines.mjs, the one check of a route's gateway, #6537), so the connector's tree
+# needs no other tree;
+# version.env the release's version, for the connector's card.
 mcp_files() {
   local out=${1:?mcp <out> <wasm pkg dir> <version>} pkg=${2:?mcp <out> <wasm pkg dir> <version>} version=${3:?mcp <out> <wasm pkg dir> <version>}
   [ -f "$pkg/replica.js" ] || die "mcp: no replica package (replica.js) at $pkg"
   [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "mcp: the version is x.y or x.y.z"
   rm -rf "$out"
-  mkdir -p "$out/app" "$out/pkg" "$out/proxy"
+  mkdir -p "$out/app" "$out/pkg" "$out/ops/proxy" "$out/origin"
   MCP_BUILD="$HERE/../../client/served/build.mjs" MCP_REPO="$(cd "$HERE/../../.." && pwd)" MCP_OUT="$out/app" node --input-type=module -e '
     import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
     import { dirname, join } from "node:path";
@@ -530,8 +534,9 @@ mcp_files() {
     if (!text["v2/client/src/mcp/server.mjs"]) throw Error("mcp: the payload has no v2/client/src/mcp/server.mjs");
   '
   cp "$pkg"/replica* "$out/pkg/"
-  cp "$HERE/is-main.mjs" "$out/"
-  cp "$HERE/proxy/mcp-worlds.mjs" "$out/proxy/"
+  cp "$HERE/is-main.mjs" "$out/ops/"
+  cp "$HERE/proxy/mcp-worlds.mjs" "$out/ops/proxy/"
+  cp "$HERE/../origin/world-routes.mjs" "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/origin/"
   printf 'MCP_VERSION=%s\n' "$version" > "$out/version.env"
 }
 

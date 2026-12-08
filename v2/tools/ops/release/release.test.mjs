@@ -223,7 +223,7 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(mcpLoads.stdout.trim(), 'function', mcpLoads.stderr);
   const routes = join(t, 'routes.json'), mcpWorlds = join(t, 'mcp-worlds.json');
   writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:7330' }, gone: { gateway: 'http://127.0.0.1:7501', archived: true } } }));
-  const wrote = spawnSync(process.execPath, [join(ok.lib, 'mcp/proxy/mcp-worlds.mjs'), routes, mcpWorlds], { encoding: 'utf8' });
+  const wrote = spawnSync(process.execPath, [join(ok.lib, 'mcp/ops/proxy/mcp-worlds.mjs'), routes, mcpWorlds], { encoding: 'utf8' });
   assert.equal(wrote.status, 0, wrote.stderr);
   assert.deepEqual(JSON.parse(read(mcpWorlds)), { eden: 'ws://127.0.0.1:7330/v2/ws' }, 'each world not archived, at its own gatewayd');
   assert.equal(statSync(mcpWorlds).mode & 0o777, 0o600);
