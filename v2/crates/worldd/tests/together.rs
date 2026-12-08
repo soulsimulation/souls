@@ -3043,9 +3043,17 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
         let ((pa, qa), (pb, qb)) = (run.last(a), run.last(b));
         let d = apart(pa, pb);
         let (oa, ob) = (off(qa, pa, pb), off(qb, pb, pa));
-        println!("i6491: Souls {a} and {b} {d} µm apart, off each other by {oa:.1} and {ob:.1} degrees");
-        assert!((d - 600_000).abs() <= 100_000, "Souls {a} and {b}: {d} µm apart");
-        assert!(oa <= 10.0 && ob <= 10.0, "Souls {a} and {b} face each other: {oa:.1}, {ob:.1}");
+        println!(
+            "i6491: Souls {a} and {b} {d} µm apart, off each other by {oa:.1} and {ob:.1} degrees"
+        );
+        assert!(
+            (d - 600_000).abs() <= 100_000,
+            "Souls {a} and {b}: {d} µm apart"
+        );
+        assert!(
+            oa <= 10.0 && ob <= 10.0,
+            "Souls {a} and {b} face each other: {oa:.1}, {ob:.1}"
+        );
     };
     facing(&run, 1, 2);
     facing(&run, 3, 4);
