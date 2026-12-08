@@ -201,7 +201,8 @@ fn stalled_by(
 /// body walked on into the second body.
 #[test]
 fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() {
-    let (kept, walked) = cut_when_a_body_walks_into_its_way("A1", &|b| send(b, w1(), id(6188), out()));
+    let (kept, walked) =
+        cut_when_a_body_walks_into_its_way("A1", &|b| send(b, w1(), id(6188), out()));
     assert!(kept.is_some(), "the ladder keeps a sent walk");
     assert!(walked > 0, "the first walker's walk ends, done or by name");
 }
