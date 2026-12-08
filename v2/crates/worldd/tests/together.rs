@@ -2928,8 +2928,13 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
     };
     // One leaves: the three left close up on the ring for three, its frame and order derived again where they stand.
     let from = run.poses().len();
-    c[1].act("activity:leave", Some(ring), &[]).expect("left");
+    let l0 = run.lefts();
+    let said = c[1].act("activity:leave", Some(ring), &[]).expect("left");
     std::thread::sleep(Duration::from_millis(4_000));
+    println!("i6481: the leave {said:?}: {} left since", run.lefts() - l0);
+    for (b, p) in run.poses().into_iter().skip(from) {
+        println!("i6481: after the leave {} at {:?}", b.counter(), p.position);
+    }
     check(&run, &[1, 3, 4], 600_000, None);
     walked(&run, from);
     run.stop();
