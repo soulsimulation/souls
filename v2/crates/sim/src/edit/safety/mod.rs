@@ -19,7 +19,8 @@
 //! - **In use** (`edit.in-use`): the change removes, moves or sets a thing a body is using: the thing whose slot its
 //!   pose is in (what it sits or lies in), a surface other than its own floor that supports it (a perch: a counter, a
 //!   table, a stair), or a thing in one of its body's slots (in its hand: a child of the slot, not a link). Removing or
-//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down).
+//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down). Setting a
+//!   thing's words ([`replica::fields::WORDS`]: its title, other names, description, uses) touches nothing (#6905).
 //! - **Cut off** (`edit.would-cut-off`): N10's meaning of a way out (`crate::ground::exits`: a doorway that still
 //!   passes a centre, another usable link's end, the open ground going on) followed piece to piece through N5's map
 //!   for the body's own abilities ([`crate::routes::Map::parts`], a door counted as needing hands): a body has a way
@@ -522,6 +523,8 @@ impl Guard {
                             subtree(before, *node, &mut creator_changed);
                         }
                     }
+                    // A thing's words are not what a body uses: a naming pass on a seat in use is safe (#6905).
+                    Change::Set { field, .. } if replica::fields::WORDS.contains(field) => {}
                     Change::Set {
                         node, field, to, ..
                     } => {

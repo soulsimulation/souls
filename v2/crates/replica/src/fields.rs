@@ -139,6 +139,11 @@ const RESERVED: &[Reserved] = &[
     ),
 ];
 
+/// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
+/// (101), its description (106), a labelled part's box (108) and its uses (109). The world moves, supports and seats
+/// nothing by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905).
+pub const WORDS: [u64; 5] = [4, 101, 106, 108, 109];
+
 /// Every engine-reserved node field number above the import's, in the order listed.
 pub fn reserved() -> &'static [Reserved] {
     RESERVED
