@@ -49,7 +49,7 @@ mkdirSync(templatesDir);
 writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${PUBLIC}`,
   `SIM_TEST_JWKS_FILE=${join(dir, 'jwks.json')}`, `NODE_OPTIONS=--import=${join(repo, 'tools/lib/clerk-jwks-preload.mjs')}`, 'BRAIN_MODE=fake', ''].join('\n'));
 const launcherCfg = { port: port.launcher, range: [P0, P0 + 8], dataDir, templatesDir, webDir: todayWeb, authEnvFile: envFile, publicOrigin: PUBLIC,
-  eager: 0, log: () => {} };
+  eager: 0, oldEngine: true, log: () => {} };
 let L = await openLauncher(launcherCfg);
 const slugs = [];
 for (const name of ['Eden 2026', 'Mars College 2027', 'Rehearsal (scratch)']) {
