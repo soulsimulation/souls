@@ -556,11 +556,13 @@ fn c17_a1_a_seeded_eden_registers_its_seats_and_the_gateway_sits_on_one() {
     let mut on_things: Vec<Id> = mine.iter().map(|s| s.thing).collect();
     on_things.dedup();
     // The world adds today's rowing punts to the facts it is built from (#3603), each with its entry's riders' seats:
-    // the facts read here have none.
+    // the facts read here have none. Each punt once by its name: `worldd seed` and `worldd serve` each name it (#6983).
     let punts = lines
         .iter()
         .filter(|l| l.starts_with("punt: rowing-punt-") && l.contains(" is "))
-        .count();
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     let riders = found
         .iter()
         .find(|(k, _)| k == "eden:rowing_punt")
@@ -569,7 +571,8 @@ fn c17_a1_a_seeded_eden_registers_its_seats_and_the_gateway_sits_on_one() {
     println!("{punts} rowing punts added by the world, {riders} seats each");
     // The world gives each ride that flies a loop its course (`with_rides`, #4795), and a ride on its course whose own
     // def declares no seats takes its entry's seats as they are (Eden's launch balloon, an `eden:balloon` by Eden's
-    // map): the facts read here have no course, so `body_slots` gives it none.
+    // map): the facts read here have no course, so `body_slots` gives it none. One `body_slots` already seats is
+    // counted there, not again here (Eden's launch balloon, by its own def, #6983).
     let (mut aloft, mut aloft_things) = (0, 0);
     let all = replica::rules::json::parse(&text).unwrap();
     let kind_of: BTreeMap<&str, String> = all
@@ -599,8 +602,14 @@ fn c17_a1_a_seeded_eden_registers_its_seats_and_the_gateway_sits_on_one() {
         let Some((_, e)) = found.iter().find(|(k, _)| k == entry) else {
             continue;
         };
+        let counted = t
+            .get("id")
+            .and_then(|i| i.str())
+            .and_then(|i| im.nodes.get(i))
+            .is_some_and(|id| mine.iter().any(|s| s.thing == *id));
         if !on_ground
             || own_slots
+            || counted
             || kind_of.get(def).is_some_and(|k| k == entry)
             || !sim::courses::rides::Ride::of(e).is_some_and(|r| r.loops_aloft())
         {
