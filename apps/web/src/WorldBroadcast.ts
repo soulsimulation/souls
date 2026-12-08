@@ -12,7 +12,8 @@ import { speakingNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './camera/stream-tap.ts';
-import type { BroadcastStage } from './camera/broadcast-page.ts';
+import type { BroadcastStage, StageRound } from './camera/broadcast-page.ts';
+import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
@@ -56,6 +57,8 @@ export function rideEntry(yaw: number, from: number, clear: (azimuth: number) =>
 const RIDER_DRIFT = .03;
 /** #5366: a choice nothing has filmed for this long (the planner's part not loaded, or it answers null) is rejected. */
 export const STAGE_WAIT = 3;
+/** #6577: how long a move round a story may be planned (the view on screen held meanwhile) before it is refused (s). */
+export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
 const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
@@ -110,9 +113,11 @@ export type RundownScale = 'A' | 'W' | 'M' | 'C';
 export type RundownRecord = { t0: number; t1: number; cut: boolean; key: string; tier: number | null; why: string; souls: string[]; things: string[];
   scale: RundownScale | null; ask?: RundownScale; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
 /** The framing on screen: which path filmed it (a change of path is a cut), its identity, and what the record keeps. */
-export type Framing = { path: 'planner' | 'view' | 'ride'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string; tier?: number | null; mine?: boolean;
+export type Framing = { path: 'planner' | 'view' | 'ride' | 'track'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string; tier?: number | null; mine?: boolean;
   /** #6509: the scale the programme asked (the planner's shots only). */
-  ask?: RundownScale };
+  ask?: RundownScale;
+  /** #6577: the scale it is recorded at, not measured (a move round a story: W, or A from AERIAL_ABOVE m up). */
+  scale?: RundownScale };
 export const RUNDOWN_KEEP = 400, SCALE_AFTER = 2, AERIAL_ABOVE = 25;
 /** A shot's scale from its pose and its first subject (`subject` null: a town view, or a subject not in the frame data). */
 export function shotScale(pose: CameraPose, aspect: number, subject: { p: readonly number[]; height: number } | null): RundownScale {
@@ -135,12 +140,12 @@ export class Rundown {
     const r = this.list.at(-1), o = this.open;
     if (r && o && o.id === f.id && o.path === f.path && !f.cut) {
       r.t1 = now; r.eye1 = at2(pose.position); r.look1 = at2(pose.target); o.pose = pose;
-      if (r.scale === null && now - r.t0 >= SCALE_AFTER) r.scale = scale(pose, r.souls[0] ?? null);
+      if (r.scale === null && now - r.t0 >= SCALE_AFTER) r.scale = f.scale ?? scale(pose, r.souls[0] ?? null);
       return null;
     }
-    if (r && o) { r.t1 = now; if (r.scale === null) r.scale = scale(o.pose, r.souls[0] ?? null); }
+    if (r && o) { r.t1 = now; if (r.scale === null) r.scale = o.framing.scale ?? scale(o.pose, r.souls[0] ?? null); }
     const cut = !o || f.cut || o.path !== f.path || f.path === 'ride';
-    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: f.tier ?? null, why: f.why, souls: [...f.souls], things: [], scale: null, ...(f.ask ? { ask: f.ask } : {}), move: f.move, ...(f.mine ? { mine: true } : {}),
+    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: f.tier ?? null, why: f.why, souls: [...f.souls], things: [], scale: f.scale ?? null, ...(f.ask ? { ask: f.ask } : {}), move: f.move, ...(f.mine ? { mine: true } : {}),
       eye0: at2(pose.position), look0: at2(pose.target), eye1: at2(pose.position), look1: at2(pose.target) });
     if (this.list.length > RUNDOWN_KEEP) this.list.shift();
     this.open = { path: f.path, id: f.id, pose, framing: f };
@@ -162,6 +167,7 @@ export class WorldBroadcast {
     broadcastLog('mount', '');
     this.rundown = new Rundown(rundownList());
     this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
+    this.tracker = new Tracker(seed);
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
     const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
@@ -184,6 +190,11 @@ export class WorldBroadcast {
   private mine: ReadonlySet<string> = new Set();
   /** The drawn scenery, for the ride shot's and the town views' checks. */
   private rendered=new WorldRenderedVisibility();
+  /** #6577: the group tracker, for the establish beat that is a move round a story; the beat it films (and since when,
+   *  whether its move has shown), and when the drawn scenery was last gathered for it (10 Hz). */
+  private tracker: Tracker;
+  private round: { key: string; since: number; begun: boolean } | null = null;
+  private trackPrepared = -Infinity;
   private lastTick = -Infinity;
   private picker: WorldDirector;
   private tour = new WorldTour(TOUR_VIEWS);
@@ -247,6 +258,7 @@ export class WorldBroadcast {
     this.lastTick = -Infinity;
     this.stage?.leave(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null;
+    this.tracker.reset(); this.round = null; this.trackPrepared = -Infinity;
   }
 
   /** The shot for this frame, its aim lifted toward the horizon (C1, broadcast-horizon.ts). */
@@ -259,7 +271,8 @@ export class WorldBroadcast {
     const framing = this.framing as Framing | null;
     if (framing && this.mine.size && this.choice?.kind === 'subjects' && this.choice.members.some(id => this.mine.has(id))) this.framing = { ...framing, mine: true };
     const held = !!shot && 'held' in shot;
-    if (!shot || !('planned' in shot) && !held) this.stage?.leave();
+    // (#6577: a move round a story is the stage's beat, filmed by the tracker)
+    if (!shot || !('planned' in shot) && !held && !('round' in shot)) this.stage?.leave();
     if (this.stage && shot?.pose && !held) {
       // C21 fix round: one cut clock for every path (a hold is no cut)
       const planned = 'planned' in shot, key = this.choice?.key ?? null;
@@ -336,9 +349,18 @@ export class WorldBroadcast {
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      const film = () => this.stage!.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      let out = film();
+      if (out && out !== 'reject' && 'round' in out) {
+        // #6577: a move round the story; none clear: refused, and the stage gives its wide this frame
+        const moving = this.roundShot(choice, out, frame, tick, wallSeconds, renderRoots);
+        if (moving) return moving;
+        this.stage.refuse(); this.round = null; this.tracker.reset();
+        out = film();
+      }
       if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; }
-      else if (out) {
+      else if (out && !('round' in out)) {
+        if (this.round) { this.round = null; this.tracker.reset(); }
         this.lastTick = tick; this.opening = null; this.blank = null; this.staged = out.lead;
         const b = out.beat, last = this.lastBeat;
         if (!last || last.lead !== b.lead || last.kind !== b.kind || last.wide !== b.wide) {
@@ -362,6 +384,33 @@ export class WorldBroadcast {
     if (this.onScreen) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:hold`, held: true as const }; }
     const hints = this.hints?.(), v = this.viewsOf(hints);
     return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
+  }
+  /** #6577: the establish beat as a move round the story, by the group tracker over the drawn scenery (gathered at 10 Hz,
+   *  one evaluate a frame). While its first move is planned the view on screen holds, for at most ROUND_WAIT s; null: no
+   *  clear move (refused), or the tracker cut away mid-beat (a second cut; held until MIN_CUT after the first). */
+  private roundShot(choice: DirectorChoice & { kind: 'subjects' }, r: StageRound, frame: Record<string, SampledEntity>, tick: number, now: number, roots: readonly THREE.Object3D[]) {
+    if (this.round?.key !== choice.key) { this.round = { key: choice.key, since: now, begun: false }; this.tracker.reset(); }
+    const at = r.souls.flatMap(id => frame[id] ? [frame[id].p] : []);
+    if (!at.length) return null;
+    const centre = [0, 1, 2].map(i => at.reduce((a, p) => a + p[i], 0) / at.length), spread = Math.max(...at.map(p => Math.hypot(p[0] - centre[0], p[2] - centre[2])));
+    if (now - this.trackPrepared >= .1 || now < this.trackPrepared) { this.rendered.prepare(roots); this.trackPrepared = now; }
+    const moving = this.rendered.evaluate(() => this.tracker.pose(choice.key, centre, spread, now, { clear: p => this.rendered.clear(p, .8), reach: (a, b) => this.rendered.reach(a, b) }));
+    if (moving === 'pending') {
+      if (now - this.round.since >= ROUND_WAIT || !this.onScreen) return null;
+      this.framing = this.rundownHeld();
+      return { pose: this.onScreen, shot: `${choice.label}:round-planning`, held: true as const };
+    }
+    if (!moving || (moving.cut && this.round.begun)) {
+      // (a move that stops mid-beat holds its last frame until a cut is allowed on Broadcast's one clock)
+      if (this.round.begun && this.onScreen && now - this.cutClock < MIN_CUT) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:round-held`, held: true as const }; }
+      return null;
+    }
+    if (!this.round.begun) { this.round.begun = true; this.stage?.begun(now); }
+    this.lastTick = tick; this.opening = null; this.blank = null; this.staged = r.lead;
+    const first = frame[r.souls[0]]?.p;
+    this.framing = { path: 'track', id: `${choice.key}|round`, cut: moving.cut, key: choice.key, why: choice.why ?? r.round.why, tier: choice.tier ?? null, souls: r.souls, move: moving.type, ask: 'W',
+      scale: first && moving.pose.position[1] - first[1] >= AERIAL_ABOVE ? 'A' : 'W' };
+    return { pose: moving.pose, shot: `${choice.label}:round-${moving.type}`, round: true as const };
   }
   /** #6505: a held view is the framing already open (no record of its own). */
   private rundownHeld(): Framing | null { return this.rundown.current; }
