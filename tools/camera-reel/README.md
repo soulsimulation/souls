@@ -10,7 +10,7 @@ the same moment, and a scorecard worked out from a per-frame camera log.
 
 ## Scenes
 
-49 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
+50 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
 length, the camera mode, portrait or landscape, the light, and its set.
 
 | Group | Kinds | Scenes |
@@ -20,7 +20,7 @@ length, the camera mode, portrait or landscape, the light, and its set.
 | Still | bench, activity with an object, two talking, circle of four | 8 |
 | Rides | balloon, cable car, big wheel, boat, carousel | 6 |
 | Groups | six in a line, carry crew, field game, others crossing | 6 |
-| Broadcast | three-minute sessions: quiet, busy, medium, still; the five-minute live yardstick | 5 |
+| Broadcast | three-minute sessions: quiet, busy, medium, still, eventful; the five-minute live yardstick | 6 |
 
 Round a building, the carousel and the medium Broadcast session are kinds added to the plan's list. Stairs inside a
 building (scenes 46 and 47, added 29 November 2026) take a Soul up flights of indoor stairs, a pause on an upper
@@ -50,7 +50,7 @@ world's map (`worlds` in the file names each). The stock launcher passes a map o
 
 ## Tuning set and held-out set
 
-Scenes are numbered in file order and every third is held out: 16 of 49. The order was fixed on 28 November 2026,
+Scenes are numbered in file order and every third is held out: 16 of 50. The order was fixed on 28 November 2026,
 before any camera ran on any scene, so that the held-out set covers all six worlds and all six groups, each named
 failure keeps at least two tuning scenes, and no kind the plan asks for is only held out. `set` never changes. A new
 scene goes at the end and takes the next number. Held-out scenes run only at gates.
@@ -110,7 +110,10 @@ The live director's tasks (#6506 onward) are measured on one scene, n. 49 `broad
 then dancing with a third, a jogger who ends on a bench, three at the fire for a story circle, a solo dance, and 40 s
 with nothing new). The step that begins an event names it (`event`), and the scene's `events` give each event its
 Souls, its time and its tier (1 social, 2 eventful). N. 48 `broadcast-still-eden` (six Souls who never move) is held
-out for the tranche's close; the quiet world is n. 43 `broadcast-quiet-hamlet`.
+out for the tranche's close; the quiet world is n. 43 `broadcast-quiet-hamlet`. N. 50 `broadcast-events-hamlet` (#6510)
+measures eventful Souls: two talk on the lane while the world's creator places things beside the others and beside
+them, and a Soul switches a light on and off. Its creator steps (`who: "creator"`) are the creator client's `batch`,
+paired once per world by the runner, with `{ground}` the world's open ground.
 
 ```sh
 node tools/camera-reel/run.mjs --scene broadcast-live-eden --variants new

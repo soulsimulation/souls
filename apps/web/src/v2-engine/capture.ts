@@ -104,7 +104,11 @@ export function aimAt(nodes: Nodes, body: (n: CaptureNode) => Drawn | null, spot
     const eye: V3 = [centre[0] + dir[0] * EYE_AHEAD, centre[1] + EYE_UP, centre[2] + dir[2] * EYE_AHEAD];
     return { eye, target: [eye[0] + dir[0] * 10, eye[1] - 0.6, eye[2] + dir[2] * 10] };
   }
-  const target: V3 = [centre[0], centre[1] + (spot.role === 'soul' ? 1.3 : 0.8), centre[2]];
+  return aimOnThing(centre, spot.role === 'soul' ? 1.3 : 0.8);
+}
+/** The camera for a thing (or a Soul, `up` 1.3) standing at `centre`: about 5 m back and 2.5 m up, looking at it. */
+export function aimOnThing(centre: readonly number[], up = 0.8): Aim {
+  const target: V3 = [centre[0], centre[1] + up, centre[2]];
   return { eye: [target[0] + 3.5, target[1] + 2.5, target[2] + 3.5], target };
 }
 

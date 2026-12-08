@@ -551,9 +551,9 @@ fn give() -> R<ActivityKind> {
 /// The activity kinds a world's entries declare (C30, #3556): one for each entry whose `roles` (SA-G1a) name two or
 /// more roles (B5 refuses a kind of one), `<entry kind>_activity`, pinned by the hash of its entry's roles. A role
 /// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
-/// so a member walks, sits and talks while it plays; an offer lapses after a minute and a leave takes at most 0.4 s,
-/// as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
-/// member when the activity starts. The `now` line (SA-G1b) is not a role.
+/// so a member walks, sits and talks while it plays; an offer lapses after the kind's `lasts_s`, else a minute (three
+/// for a kind whose members stand in a shape, #6481), and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
+/// member when the activity starts. The `now` line (SA-G1b) and `lasts_s` are not roles.
 pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
     let mut by_kind = BTreeMap::new();
     for (kind, entry) in entries {
@@ -634,6 +634,37 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                     .collect(),
                 None => Vec::new(),
             };
+            // #6481: a shape sized by the count of its members (`places.shape`, `apart_mm`, `facing`), in place of
+            // slots; its facing is its shape's own when the entry gives none.
+            let shape = match v.get("places").and_then(|p| p.get("shape")) {
+                None => None,
+                Some(sh) => {
+                    use replica::arrange::{Arrange, Facing, Shape};
+                    const FACING: &str = "a role's facing is front, centre or partner (pairs)";
+                    let p = v.get("places").ok_or("a role's places")?;
+                    let shape = match sh.str() {
+                        Some("ring") => Shape::Ring,
+                        Some("rows") => Shape::Rows,
+                        Some("line") => Shape::Line,
+                        Some("pairs") => Shape::Pairs,
+                        _ => return Err("a role's shape is ring, rows, line or pairs".into()),
+                    };
+                    let facing = match p.get("facing").and_then(Json::str) {
+                        None if shape == Shape::Ring => Facing::Centre,
+                        None if shape == Shape::Pairs => Facing::Partner,
+                        None | Some("front") => Facing::Front,
+                        Some("centre") => Facing::Centre,
+                        Some("partner") if shape == Shape::Pairs => Facing::Partner,
+                        _ => return Err(FACING.into()),
+                    };
+                    Some(Arrange {
+                        shape,
+                        apart: mm(p.get("apart_mm")),
+                        row: None,
+                        facing,
+                    })
+                }
+            };
             // B10 (#4239): a role is one of the entry's links (SA-G1a); a member holds it on the entry's own thing
             // while it is a member of an activity offered or proposed there.
             let link = match entry
@@ -672,6 +703,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 claims: vec![Want::One(Class::Manipulator)],
                 mv,
                 stands,
+                shape,
                 within,
                 link,
                 least,
@@ -695,21 +727,41 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
         } else {
             String::new()
         };
+        // #6481: so is each role's shape; a kind with none keeps its pin.
+        let shapes = if out.iter().any(|r| r.shape.is_some()) {
+            let role = |r: &Role| r.shape.map_or(String::new(), |a| format!("{a:?}"));
+            format!(
+                "/shapes/{}",
+                out.iter().map(role).collect::<Vec<_>>().join("|")
+            )
+        } else {
+            String::new()
+        };
         let pin = to_hex(&sha256(
             format!(
-                "souls/activity/{kind}/{}{stands}",
+                "souls/activity/{kind}/{}{stands}{shapes}",
                 Json::Obj(roles.into_iter().cloned().collect()).to_json()
             )
             .as_bytes(),
         ));
         let name = Name::new(&format!("{kind}_activity@1220{pin}")).ok_or("an activity's name")?;
+        // #6481: how long a proposal lasts, as the kind says (`roles.lasts_s`, a member of its activity section as
+        // `now` is); else three minutes for a kind with a shape (an agent's turn often takes longer than a minute),
+        // one for the rest.
+        const LASTS: &str = "a kind's lasts_s is a whole number of seconds above zero";
+        let lasts_s: i64 = match entry.get("roles").and_then(|r| r.get("lasts_s")) {
+            Some(Json::Int(n)) => i64::try_from(*n).ok().filter(|n| *n > 0).ok_or(LASTS)?,
+            Some(_) => return Err(LASTS.into()),
+            None if out.iter().any(|r| r.shape.is_some()) => 180,
+            None => 60,
+        };
         by_kind.insert(
             kind.clone(),
             ActivityKind {
                 name,
                 revision: 1,
                 roles: out,
-                proposal_lasts: 60_000_000,
+                proposal_lasts: lasts_s.saturating_mul(1_000_000),
                 leave_within: 400_000,
                 most,
                 beat,
@@ -5386,6 +5438,44 @@ mod tests {
         // Every declared slot is offered or named: 5 declared, 3 offered, 2 named.
         let named: usize = not_on.iter().map(|t| t.slots.len()).sum();
         assert_eq!((all, found.len() + named), (5, 5));
+    }
+
+    /// #6481: the two shaped entries read their shapes, and a proposal lasts what the kind says (`roles.lasts_s`), else
+    /// three minutes for a kind with a shape; a `lasts_s` that is not a whole number of seconds above zero is refused.
+    #[test]
+    fn i6481_a_kind_says_how_long_its_proposal_lasts() {
+        let read = |t: &str| json::parse(t).unwrap();
+        let ring = read(include_str!(
+            "../../../../content/kinds/story_circle/oral_story_circle.json"
+        ));
+        let rows = read(include_str!(
+            "../../../../content/kinds/calisthenics/group_jumping_jacks.json"
+        ));
+        let kinds = activity_kinds(&[
+            ("eden:a".to_owned(), ring.clone()),
+            ("eden:b".to_owned(), rows),
+        ])
+        .unwrap();
+        for k in &kinds {
+            assert!(
+                k.roles.iter().any(|r| r.shape.is_some()),
+                "{}",
+                k.name.as_str()
+            );
+            assert_eq!(k.proposal_lasts, 180_000_000);
+        }
+        let with = |v: &str| {
+            let mut e = ring.clone();
+            if let Json::Obj(top) = &mut e
+                && let Some((_, Json::Obj(roles))) = top.iter_mut().find(|(k, _)| k == "roles")
+            {
+                roles.push(("lasts_s".to_owned(), json::parse(v).unwrap()));
+            }
+            activity_kinds(&[("eden:a".to_owned(), e)])
+        };
+        assert_eq!(with("90").unwrap()[0].proposal_lasts, 90_000_000);
+        assert!(with("0").is_err());
+        assert!(with("\"long\"").is_err());
     }
 
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at

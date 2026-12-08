@@ -4,8 +4,17 @@
 //! turned so the first member's place lies the way that member stands from the middle (so nobody crosses over).
 //! Each member then walks to its place by an ordinary walk and turns to its facing (worldd's `Bodies::take_places`);
 //! the activity's moves begin once every member has taken its place ([`super::Activities::placed`]).
+//!
+//! A role may instead stand its members in a shape sized by how many it has (#6481, [`replica::activity::Role::shape`]):
+//! a ring, rows, a line or pairs, worked out by [`replica::arrange::around`] for the members it has now ([`in_shapes`]).
+//! When one joins or leaves such an activity after it started, every member takes its place again, so the shape closes
+//! up; the frame stays the one set at the start.
 
+use std::collections::BTreeSet;
+
+use replica::activity::Role;
 use replica::effects::Refusal;
+use replica::encode::Name;
 use replica::pose::{Quat, Vec3};
 
 type R<T> = Result<T, Refusal>;
@@ -92,19 +101,63 @@ impl Frame {
     }
 }
 
+/// The stands of the members of `members` that stand in a shape (#6481), in the order the activity holds them: each
+/// member's own role's name and the role whose shape it stands in ([`replica::activity::ActivityKind::arranged`]),
+/// none for a member that stands in none (then its stand here is none). The members of one shape stand in it in the
+/// order the activity holds them, those of other roles first (a lead at a ring's first place), each the place of its
+/// index among them in the shape [`replica::arrange::around`] works out for their count: so a leave moves every later
+/// member up one place and leaves no gap, and a restart, holding the members in the same order, gives each the same.
+pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3, i64)>> {
+    let mut out = vec![None; members.len()];
+    let mut seen = BTreeSet::new();
+    for (_, s) in members {
+        let Some(s) = s.filter(|s| seen.insert(s.name.clone())) else {
+            continue;
+        };
+        let Some(shape) = s.shape else {
+            continue;
+        };
+        let mut group: Vec<usize> = (0..members.len())
+            .filter(|&i| members[i].1.is_some_and(|a| a.name == s.name))
+            .collect();
+        group.sort_by_key(|&i| (members[i].0 == Some(&s.name), i));
+        let all = replica::arrange::around(&shape, group.len() as u64);
+        for (k, i) in group.into_iter().enumerate() {
+            out[i] = all.get(k).copied();
+        }
+    }
+    out
+}
+
 /// Where each member of a pair will stand once it has taken its place, before the pair starts (0.134 T1's accept
 /// reads a touch's reach from there). `members` are in the order the activity will hold them, each with its role
 /// and where it stands now (its node and position, `sim::index::place_of`; none when not known). The rule is
 /// [`super::Activities::pending_places`]' for members none of whom holds a stand yet: the k-th member of a role takes
 /// its role's k-th stand; the frame is set from where all of them stand, on one node, turned by the first member
-/// given a stand. A member keeps where it stands (none) when its role names no stand or none is left, when the
+/// given a stand; members in a shape (#6481) take theirs as [`in_shapes`] gives them, the shape the first of the
+/// members' roles with one. A member keeps where it stands (none) when its role names no stand or none is left, when the
 /// members are not all on one node, when the frame cannot be set, or when it stands farther from the middle than its
 /// role's `within`.
-pub fn ahead(
-    members: &[(&replica::activity::Role, Option<(replica::ids::Id, Vec3)>)],
-) -> Vec<Option<Vec3>> {
+pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Option<Vec3>> {
+    let shaped = members.iter().map(|m| m.0).find(|r| r.shape.is_some());
+    let arranged: Vec<(Option<&Name>, Option<&Role>)> = members
+        .iter()
+        .map(|(r, _)| {
+            let a = match (r.shape, r.stands.is_empty()) {
+                (Some(_), _) => Some(*r),
+                (None, true) => shaped,
+                (None, false) => None,
+            };
+            (Some(&r.name), a)
+        })
+        .collect();
+    let in_shape = in_shapes(&arranged);
     let mut stands = Vec::new();
     for (i, (role, _)) in members.iter().enumerate() {
+        if arranged[i].1.is_some() {
+            stands.push(in_shape[i]);
+            continue;
+        }
         let k = members[..i]
             .iter()
             .filter(|(r, _)| r.name == role.name)
