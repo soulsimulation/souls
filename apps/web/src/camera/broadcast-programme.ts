@@ -17,7 +17,11 @@
 //   the timetable goes on to a member not yet shown, and a choice with nothing new left is answered `{ why: 'spent' }`
 //   (the caller rejects it, and the director, whose memory holds the same bound, chooses something else); a choice
 //   of Souls together (tier 1) is never spent while it lasts: the shot on screen goes on from a fresh angle.
+// - #6512: the trajectory each shot asks of the planner (`Trajectories`): a walker's travelling shot where the view
+//   rose shows room beside its next stretch, an arc round a still subject on a medium beat, with the rhythm.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
+import type { Prefer, Subject, SubjectIn } from './planner/subject.ts';
+import type { Preferred } from './planner/planner.ts';
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
@@ -243,4 +247,113 @@ export class Programme {
     if (!this.back(souls(group.members), t)) return { ...base, kind: 'scene', lead: group.id, why: 'back', until: t + this.length('scene', group.id, n) };
     return null;
   }
+}
+
+/** #6512: the trajectories Broadcast asks of the planner. A walker's travelling shot needs room beside it for the next
+ *  `stretch` metres (and on to its reserved thing), a camera `distance` m off; a still subject's arc is for a medium beat
+ *  of `medium` seconds or more. */
+export const TRAJECTORY = { stretch: 12, distance: 5, medium: 10 };
+/** #6512: what the stage knows when a shot's trajectory is chosen. `room`: whether the view rose shows room beside the
+ *  walker for the stretch, left and right of its line of travel (null: it is not walking); `on`: the side the camera is
+ *  on now; `medium`, `length`: the beat is a medium one, and how long it runs (seconds); `prior`: the last two shots on
+ *  screen (oldest first); `draw`: a number in [0, 1) from the seed. */
+export type TrajectoryIn = { room: { left: boolean; right: boolean } | null; still: boolean; on: 'left' | 'right'; medium: boolean; length: number;
+  prior: readonly { move: string }[]; draw: number };
+/** #6512, with the rhythm (#6507 bound 3: never more than two still shots in a row, no move type twice in a row): the
+ *  trajectory a shot is asked to make (the planner's `SubjectIn.prefer`), or null for the planner's own. A walker with
+ *  room beside it: a travelling shot, `track`, `lead` or `trail` (a track twice as likely), never the move of the shot
+ *  before, on the side with room (the camera's own side where both have it); with none: a lead (an alley). A still
+ *  subject on a medium beat of `medium` seconds or more, or after two still shots: an arc round it, or a push in after
+ *  an arc. */
+export function trajectory(o: TrajectoryIn): { kind?: 'track' | 'lead' | 'trail'; side?: 'left' | 'right'; move?: 'arc' | 'push' } | null {
+  const last = o.prior.at(-1)?.move ?? null, stills = o.prior.length >= 2 && o.prior.slice(-2).every((r) => r.move === 'still');
+  if (o.room) {
+    if (!o.room.left && !o.room.right) return last === 'lead' ? null : { kind: 'lead' };
+    const side = o.room[o.on] ? o.on : o.room.left ? 'left' : 'right';
+    const kinds = (['track', 'lead', 'trail'] as const).filter((k) => k !== last), weights = kinds.map((k) => (k === 'track' ? 2 : 1));
+    let x = o.draw * weights.reduce((a, b) => a + b, 0), i = 0;
+    while (i < kinds.length - 1 && x >= weights[i]) x -= weights[i++];
+    return { kind: kinds[i], side };
+  }
+  if (o.still && ((o.medium && o.length >= TRAJECTORY.medium) || stills)) return { move: last === 'arc' ? 'push' : 'arc' };
+  return null;
+}
+
+/** #6512: Broadcast's stage's part (broadcast-page.ts): the trajectory each frame asks of the planner, chosen once a beat
+ *  from the planner's own last view of the subject (its forecast: no prediction of the stage's own) and the rhythm
+ *  (`trajectory`). A walker: a travelling shot while the view rose shows room beside its next stretch (looked at twice
+ *  a second); when the room ends, the planner's own shot. A still subject on a medium beat (on the programme, any beat
+ *  but a high wide): an arc, asked until the planner takes it or says why not. None on a close, a high wide or a ride. */
+export class Trajectories {
+  /** The beat, when it began, the ask (undefined: not chosen yet) and for what (a walker, or a still subject: a Soul
+   *  that starts or stops walking mid-beat is asked afresh), when the room was last looked at, the move taken. */
+  private cur: { beat: object; at: number; ask: Prefer | null | undefined; walker: boolean; roomAt: number; took: 'arc' | 'push' | null; done: boolean } | null = null;
+  private readonly seed: number;
+  constructor(seed = 0) { this.seed = seed | 0; }
+  reset(): void { this.cur = null; }
+  /** The move the planner took for this beat's ask (null: none). */
+  get took(): 'arc' | 'push' | null { return this.cur?.took ?? null; }
+
+  /** This frame's ask. `beat`: the running beat (a new object is a new beat; `until` its end, when it has one);
+   *  `step`: the scale and movement it asks (sequences), or null: none but a medium still shot is given a trajectory
+   *  (a beat that moves already is not moved twice); `last`: the planner's subject as the last frame had it;
+   *  `walking`: the lead is drawn walking (for the first frame of a new lead, before the planner has seen it); `eye`:
+   *  the camera; `prior`: the last two shots on screen; `space`: the view rose's `trackRoom`. */
+  ask(beat: object & { wide?: boolean }, step: { scale: string; move: string } | null, input: SubjectIn, last: Subject | null, walking: boolean, eye: readonly number[], now: number,
+    prior: readonly { move: string }[], space: { trackRoom?(path: ArrayLike<number>, side: 'left' | 'right', distance: number): number }): Prefer | null {
+    if (!this.cur || this.cur.beat !== beat) this.cur = { beat, at: now, ask: undefined, walker: false, roomAt: -Infinity, took: null, done: false };
+    const tr = this.cur, lead = input.members[0];
+    if (tr.done || !lead || beat.wide || input.close || input.rider || input.carrier || input.kind === 'ride' || (step && (step.scale !== 'M' || step.move !== 'still'))) return null;
+    const s = last && last.id === lead.id ? last : null, moving = s ? s.moving : walking;
+    if (tr.ask !== undefined && tr.walker !== moving) { tr.ask = undefined; tr.roomAt = -Infinity; }
+    tr.walker = moving;
+    // (on the first frame of a new lead the planner has not seen it yet: its stretch is then the page's own known
+    // future of it, the planner's input, straight on past its end as the planner's forecast goes)
+    const w = s ?? (moving ? known(input) : null);
+    const on = w && Math.sin(Math.atan2(eye[2] - w.path[2], eye[0] - w.path[0]) - w.front) > 0 ? 'right' as const : 'left' as const;
+    const until = (beat as { until?: number }).until ?? Infinity, base = { on, medium: true, length: until - tr.at, prior, draw: unit(this.seed, `${lead.id}@${tr.at}`) };
+    if (moving) {
+      if (!w || input.kind !== 'soul' || !space.trackRoom || now - tr.roomAt < 0.5) return tr.ask ?? null;
+      tr.roomAt = now;
+      const room = stretchRoom(w, space.trackRoom.bind(space));
+      if (tr.ask === undefined) tr.ask = trajectory({ ...base, room, still: false });
+      else if (tr.ask?.side && !room[tr.ask.side]) { tr.ask = null; tr.done = true; }
+      return tr.ask ?? null;
+    }
+    if (tr.ask === undefined) tr.ask = trajectory({ ...base, room: null, still: true });
+    return tr.ask?.move ? tr.ask : null;
+  }
+
+  /** The planner's answer this frame (`FollowPlanner.preferred`): a move taken or refused ends the asking. */
+  answer(said: Preferred | null): void {
+    const tr = this.cur;
+    if (!tr || !tr.ask?.move || !said?.move || said.why === 'wait') return;
+    tr.done = true; if (said.taken) tr.took = said.move;
+  }
+}
+
+/** #6512: a walker's stretch from the page's own known future of it (`MemberIn.future`) and its goal: what the planner
+ *  is given, before it has a forecast of its own. Null when it holds no way of travel. */
+function known(input: SubjectIn): Pick<Subject, 'path' | 'goal' | 'goalDist' | 'front'> | null {
+  const m = input.members[0], f = m.future ?? [], path = [m.p[0], m.p[1], m.p[2]];
+  for (let i = 0; i + 3 < f.length; i += 4) path.push(f[i + 1], f[i + 2], f[i + 3]);
+  const n = path.length - 3, dx = path[n] - path[0], dz = path[n + 2] - path[2];
+  if (Math.hypot(dx, dz) < 0.2) return null;
+  const goal = input.goal ?? null;
+  return { path: Float64Array.from(path), goal, goalDist: goal ? Math.hypot(goal[0] - m.p[0], goal[2] - m.p[2]) : Infinity, front: Math.atan2(dz, dx) };
+}
+
+/** #6512: whether the view rose shows room for a camera TRAJECTORY.distance m beside the walker's next stretch, left
+ *  and right of its line of travel: its forecast (the planner's), then straight on, or on to its reserved thing when
+ *  that is near, to TRAJECTORY.stretch m (to the thing, when it is farther). */
+export function stretchRoom(s: Pick<Subject, 'path' | 'goal' | 'goalDist' | 'front'>, trackRoom: (path: ArrayLike<number>, side: 'left' | 'right', distance: number) => number): { left: boolean; right: boolean } {
+  const p = s.path, out: number[] = [p[0], p[1], p[2]], g = s.goal && s.goalDist <= 2 * TRAJECTORY.stretch ? s.goal : null, far = g ? Math.max(TRAJECTORY.stretch, s.goalDist) : TRAJECTORY.stretch;
+  let along = 0;
+  for (let i = 3; i + 2 < p.length && along < far; i += 3) { along += Math.hypot(p[i] - p[i - 3], p[i + 2] - p[i - 1]); out.push(p[i], p[i + 1], p[i + 2]); }
+  if (along < far) {
+    const n = out.length - 3, dx = g ? g[0] - out[n] : Math.cos(s.front), dz = g ? g[2] - out[n + 2] : Math.sin(s.front), d = Math.hypot(dx, dz);
+    if (d > 0.5) { out.push(out[n] + (dx / d) * (far - along), out[n + 1], out[n + 2] + (dz / d) * (far - along)); along = far; }
+  }
+  const need = along - 0.5;
+  return { left: trackRoom(out, 'left', TRAJECTORY.distance) >= need, right: trackRoom(out, 'right', TRAJECTORY.distance) >= need };
 }

@@ -53,7 +53,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
    their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
-   them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below).
+   them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below), and the
+   front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
    `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
    and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
@@ -94,6 +95,23 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
    `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
+   move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
+   (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or
+   `front-door: differs` with the path families of `front-paths.json` the live file lacks and how many world lines
+   differ, then the one root command that installs it. It never prints a line of either file: the live one holds the
+   machine's port and proxy ranges, and the run's log is public. Its section leads the move's summary. Last of the
+   move, after the connector, `proxy.tar` goes to `/usr/local/lib/souls/proxy`, then by the input `front_door`:
+   `compare` (the default until the owner says otherwise) compares again and prints that command
+   (`sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh`); when the files differ the plan's section, first in
+   the move's summary, begins with it, and the run carries it as a warning;
+   `install` runs it, which checks first, changes nothing on a failed check and puts the file before back on a failed
+   check after the write (done once per release, `moved/front-door`). Its failure is `warn: release.front-door: <the
+   script's last line>` in the move's output and summary, never the release's stop: the worlds have moved by then, and
+   today's launcher relays a world's agent paths through a stale front door (#6553). When the connector's move ended
+   in its warning, the install (which asks the connector first) is not run, and the warning names the connector's
+   reason. The script's full output, which names the machine's addresses, stays on the machine
+   (`releases/<sha>/front-door.out`); a rerun of the move retries it. Nobody installs the front door by hand.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
    is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
    restarted): it keeps its build, is named, and the other worlds move; the move then stops with
