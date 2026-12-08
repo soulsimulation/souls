@@ -2,7 +2,7 @@
 //! stepped aside by `Bodies::make_way`, which `crate::acts` calls once when that walk stalls. It is now the ladder's own
 //! make-way (`sim::unstick::Ladder::make_way_for`): its steps are guarded each tick, and it keeps clear of the places
 //! granted to walkers still on their way. Both tests drive the bodies directly, so the make-way is asked at a chosen
-//! tick: the first walker, ringed in, stalls behind a still body in the ring's only gap, south.
+//! tick: the first walker, ringed in, stalls behind a still body in the ring's only gap, east.
 
 use super::*;
 use replica::kinds::sizes::Size;
@@ -14,18 +14,18 @@ fn still() -> Id {
     id(80)
 }
 
-/// Where the still body stands: in the ring's gap, 0.6 m south of the first walker.
+/// Where the still body stands: in the ring's gap, 0.6 m east of the first walker.
 fn gap() -> Vec3 {
-    Vec3::new(at1().x, 0, at1().z - 600_000)
+    Vec3::new(at1().x + 600_000, 0, at1().z)
 }
 
-/// Where the first walker is sent: 3 m south, through the gap.
+/// Where the first walker is sent: 5 m east, through the gap.
 fn out() -> Vec3 {
-    Vec3::new(at1().x, 0, at1().z - 3_000_000)
+    Vec3::new(at1().x + 5_000_000, 0, at1().z)
 }
 
-/// The first walker ringed 0.6 m round by bodies staying by their own orders (ids 81 to 87), every way but south;
-/// south, the still body stands in the gap, with no order of its own. The second body stands at `third`.
+/// The first walker ringed 0.6 m round by bodies staying by their own orders (ids 81 to 87), every way but east;
+/// east, the still body stands in the gap, with no order of its own. The second body stands at `third`.
 fn ringed_south(third: Vec3) -> Bodies {
     let (town, ground) = town();
     let frame = Frame {
@@ -43,12 +43,12 @@ fn ringed_south(third: Vec3) -> Bodies {
         (still(), place(still(), gap())),
     ];
     let ring = [
-        (600_000, 0),
         (424_264, 424_264),
         (0, 600_000),
         (-424_264, 424_264),
         (-600_000, 0),
         (-424_264, -424_264),
+        (0, -600_000),
         (424_264, -424_264),
     ];
     let mut staying = Vec::new();
@@ -115,7 +115,10 @@ fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
         place(&b, w1()),
         b.runner.running(w1()),
         b.town.next_corner_toward(w1()),
-        b.runner.controller.claims(still()).map(|c| c.running().len())
+        b.runner
+            .controller
+            .claims(still())
+            .map(|c| c.running().len())
     );
     (b, ended, entries)
 }
@@ -128,7 +131,7 @@ fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
 #[test]
 fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() {
     // Where the step aside goes with nobody in its way: the same ring, the second body far off.
-    let far = Vec3::new(at1().x + 10_000_000, 0, at1().z - 900_000);
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
     let (mut b, _, _) = stalled(far);
     let [(s, from, to)] = b.make_way(w1())[..] else {
         panic!("one body stepped aside")
@@ -226,7 +229,7 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
 /// main the form's make-way read the bodies where they stood, not the places granted, and put it there.
 #[test]
 fn a2_6188_a_step_aside_for_a_form_walk_never_lands_on_a_granted_place() {
-    let far = Vec3::new(at1().x + 10_000_000, 0, at1().z - 900_000);
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
     let (mut b, _, _) = stalled(far);
     let [(_, _, to)] = b.make_way(w1())[..] else {
         panic!("one body stepped aside")
