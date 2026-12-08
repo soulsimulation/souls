@@ -13,9 +13,9 @@
 //!   behind it waits on the queue stepping aside: it comes later there.
 //! - **A turn taken back** (#6911). A grant whose walker has not come [`NEARER`] nearer its end within [`HELD`] (one
 //!   walled in by standing bodies, or held at an edge) is taken back ([`Turn::TakenBack`]): the walker waits again,
-//!   is not let in again nor counted waiting at its end until the direction next changes (or none else waits), and
-//!   the link lets in the next walker at that end (the time held and that grant are not counted against the run) or
-//!   changes direction. A held walker never holds both ends.
+//!   behind every other at its end (it is let in, or counted waiting, only when none else waits there), and the link
+//!   lets in the next walker at that end or, the run spent, changes direction. The time held counts against the run,
+//!   so the other end, waiting, is let in within [`RUN_TIME`] + [`HELD`]. A held walker never holds both ends.
 //! - **A turn.** The direction changes when the link is empty and the other side waits, or, while the other side
 //!   waits, after [`RUN`] walkers or [`RUN_TIME`] in one direction (then no more are let in, and it changes once the
 //!   link is empty).
@@ -104,7 +104,7 @@ pub enum Turn {
 pub struct State {
     /// The end it lets in from.
     pub dir: Option<u8>,
-    /// When the direction last changed, µs, moved later by the time a turn taken back was held with no progress.
+    /// When the direction last changed, µs.
     pub since: Micros,
     /// Walkers let in since then.
     pub entered: u32,
@@ -113,7 +113,8 @@ pub struct State {
     /// When the walker let in last came [`NEARER`] nearer its end (or was let in), µs, and how far from it it was then,
     /// µm.
     pub nearer: (Micros, i64),
-    /// Walkers whose grant was taken back since the direction last changed: not let in, nor counted waiting.
+    /// Walkers whose grant was taken back, while they wait: let in, or counted waiting, only when none else waits at
+    /// their end.
     pub taken: BTreeSet<Id>,
     /// Every change, grant and grant taken back, in order.
     pub timeline: Vec<Turn>,
@@ -185,10 +186,6 @@ impl Turns {
             if gap + NEARER <= s.nearer.1 {
                 s.nearer = (at, gap);
             } else if at - s.nearer.0 >= HELD {
-                // The time it held the turn with no progress is not counted against the run, nor is its grant: the
-                // next at its end is let in, not passed over for the other side.
-                s.since += at - s.nearer.0;
-                s.entered = s.entered.saturating_sub(1);
                 s.granted = None;
                 s.taken.insert(g);
                 s.timeline.push(Turn::TakenBack { at, who: g, end });
@@ -202,14 +199,15 @@ impl Turns {
         }
         s.taken
             .retain(|w| f.waiting.iter().flatten().any(|x| x.1 == *w));
-        // Those whose turn was taken back wait behind the rest; with none else waiting they may be let in again.
-        if f.waiting.iter().flatten().all(|w| s.taken.contains(&w.1)) {
-            s.taken.clear();
-        }
-        let waiting: [Vec<(i64, Id)>; 2] = f
-            .waiting
-            .clone()
-            .map(|v| v.into_iter().filter(|w| !s.taken.contains(&w.1)).collect());
+        // Those whose turn was taken back wait behind every other at their end.
+        let waiting: [Vec<(i64, Id)>; 2] = f.waiting.clone().map(|v| {
+            let rest: Vec<(i64, Id)> = v
+                .iter()
+                .copied()
+                .filter(|w| !s.taken.contains(&w.1))
+                .collect();
+            if rest.is_empty() { v } else { rest }
+        });
         let waits = [!waiting[0].is_empty(), !waiting[1].is_empty()];
         let empty = f.inside.is_empty() && s.granted.is_none();
         let spent = |s: &State, d: u8| {
@@ -229,7 +227,6 @@ impl Turns {
                 s.dir = to;
                 s.since = at;
                 s.entered = 0;
-                s.taken.clear();
                 if let Some(to) = to {
                     s.timeline.push(Turn::Change {
                         at,
