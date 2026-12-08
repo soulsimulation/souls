@@ -17,7 +17,10 @@
 //!   reaches clear of every body; hemmed in, it steps back and looks again from there; with no step back either, at a
 //!   ground edge it slid along and not waiting its turn, it walks to the middle of a gap ahead, between that body
 //!   and another standing ahead by it, that two bodies' rooms fit, sliding round that body at the
-//!   guard's bound (#6185), once for each body while it stays near. A standing body never pushes it
+//!   guard's bound (#6185); with no gap either, it steps back the way it came ([`TRAIL`] points [`TRAIL_STEP`]
+//!   apart), to a point a straight walk reaches clear and farther from that body. Held to no step [`DETOUR_AFTER`]
+//!   ticks on a way round at such an edge, it gives that way up for the same step back (#6185). Each is tried
+//!   once for each body while it stays near. A standing body never pushes it
 //!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
 //!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
