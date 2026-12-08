@@ -121,6 +121,11 @@ on:
       nightly_red_reason:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
+      front_door:
+        description: 'Engine v2 only, the front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
+        type: choice
+        options: [compare, install]
+        default: compare
 permissions:
   contents: read
 concurrency:
@@ -723,6 +728,7 @@ jobs:
       called: true
       part: stage
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      front_door: ${{ inputs.front_door }}
 
   v2-move:
     needs: [preflight, v2]
@@ -744,6 +750,7 @@ jobs:
       called: true
       part: move
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      front_door: ${{ inputs.front_door }}
 
   # Once both have moved (or, in a dry run, both stayed): Eden's page answers at its address and names the build it
   # should. A real ship: today's system's we-<sha12>; a dry run: the live build, unchanged.

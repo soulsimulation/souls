@@ -4,6 +4,7 @@
     "drawing-contact.cpu.mjs",
     "drawing-layout.cpu.mjs",
     "eat-pose.cpu.mjs",
+    "eden-expansion-slices.cpu.mjs",
     "humanoid-kit.cpu.mjs",
     "shore-bank-backdrop.cpu.mjs",
     "world-eden-interiors.cpu.mjs",

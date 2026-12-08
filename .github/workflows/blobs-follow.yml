@@ -1,0 +1,101 @@
+# The static and campus manifests the front proxy serves at /mars-assets/ are restaged from the cleaned copies this
+# commit holds in tools/assets/mars-web/ (#6555), for a release activated before activate.sh did this itself (0.158). It
+# sends those two files, deploy/blobs-follow.mjs and the stager it calls to a temporary folder on the host. It first
+# says where a copy of either manifest is on the host and how many of its lines carry a path key (never a value), and
+# which folders the proxy's own /mars-assets rules name. Then a staged name whose bytes differ from the committed file
+# is relinked to the committed bytes in the content-addressed store. The old bytes stay in the store, nothing else is
+# changed, and no service is restarted or reloaded.
+#   gh workflow run blobs-follow.yml --ref main                    (dry run: names what is stale, changes nothing)
+#   gh workflow run blobs-follow.yml --ref main -f dry_run=false
+name: blobs-follow
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Name the stale manifests only; change nothing
+        type: boolean
+        default: true
+      root:
+        description: The blobs folder the proxy serves from
+        default: /srv/sim-blobs
+permissions:
+  contents: read
+concurrency:
+  group: blobs-follow
+  cancel-in-progress: false
+env:
+  SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+  NAMES: static-manifest.json,campus-manifest.json
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Inputs
+        env:
+          REF: ${{ github.ref }}
+          ROOT: ${{ inputs.root }}
+          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+        run: |
+          [ -z "$SIM_DEPLOY_HOST" ] || echo "::add-mask::$SIM_DEPLOY_HOST"
+          [ -z "$SIM_DEPLOY_USER" ] || echo "::add-mask::$SIM_DEPLOY_USER"
+          [ "$REF" = refs/heads/main ] || { echo "::error::blobs-follow runs from main only (got $REF)"; exit 1; }
+          [[ "$ROOT" =~ ^/srv/sim-[a-z0-9-]+(/[a-z0-9-]+)*$ ]] || { echo "::error::root: a folder under /srv/sim-*"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SIM_DEPLOY_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS }}
+          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SIM_DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          printf 'Host %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' \
+            "$SIM_DEPLOY_HOST" "$SIM_DEPLOY_USER" > ~/.ssh/config && chmod 600 ~/.ssh/config
+      - name: Served before
+        run: |
+          for n in ${NAMES//,/ }; do
+            curl -fsS --max-time 30 "$SIM_ORIGIN/mars-assets/$n?v=$(date +%s)" -o "$RUNNER_TEMP/$n"
+            line="$n: $(grep -cE 'sourcePath|localPath' "$RUNNER_TEMP/$n" || true) lines with a path key"
+            echo "$line"; echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: blobs-follow.mjs on the host
+        env:
+          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ROOT: ${{ inputs.root }}
+        run: |
+          flags="--root $ROOT --only $NAMES"; [ "$DRY_RUN" != true ] || flags="$flags --dry-run"
+          # the files go to a temporary folder on the host, laid out as in this repository, and are removed afterwards
+          remote='set -eu; d="$(mktemp -d)"; trap '\''rm -rf "$d"'\'' EXIT; tar -xf - -C "$d"
+            rel="$(readlink -f /srv/sim-worlds/production)"; echo "live release: $(cat "$rel/BUILD")"
+            for c in $(grep -rlE "mars-assets" /etc/caddy 2>/dev/null); do grep -hoE "root +([*] +)?/[^ ]+" "$c" || true; done | sort -u | sed "s/^/proxy rule: /"
+            for f in $(find '"$ROOT"' /srv/sim-worlds -maxdepth 4 \( -name static-manifest.json -o -name campus-manifest.json \) -not -path "/srv/sim-worlds/releases/*" 2>/dev/null) "$rel/mars-web/static-manifest.json" "$rel/mars-web/campus-manifest.json"; do
+              if [ -f "$f" ]; then echo "$f: $(grep -cE "sourcePath|localPath" "$f" || true) lines with a path key, $(stat -c "%h links, changed %y" "$f")"; else echo "$f: absent"; fi
+            done
+            node "$d/tools/world-launcher/deploy/blobs-follow.mjs" "$d/tools/assets/mars-web" '"$flags"
+          set +e
+          tar -cf - tools/world-launcher/deploy/blobs-follow.mjs tools/blobs/eden2-stage.mjs tools/assets/mars-web/static-manifest.json tools/assets/mars-web/campus-manifest.json \
+            | ssh -o BatchMode=yes -o ConnectTimeout=20 "$SIM_DEPLOY_HOST" "$remote" 2>&1 \
+            | sed -u -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g' | tee "$RUNNER_TEMP/follow.txt"
+          status=${PIPESTATUS[1]}
+          { echo "blobs-follow exit $status (dry run: $DRY_RUN)"; echo '```'; tail -12 "$RUNNER_TEMP/follow.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: Served after
+        if: ${{ !inputs.dry_run }}
+        run: |
+          bad=0
+          for n in ${NAMES//,/ }; do
+            curl -fsS --max-time 30 "$SIM_ORIGIN/mars-assets/$n?v=$(date +%s)" -o "$RUNNER_TEMP/$n"
+            c="$(grep -cE 'sourcePath|localPath' "$RUNNER_TEMP/$n" || true)"
+            echo "$n: $c lines with a path key"; echo "$n: $c lines with a path key" >> "$GITHUB_STEP_SUMMARY"; [ "$c" = 0 ] || bad=1
+          done
+          [ "$bad" = 0 ] || { echo "::error::a served manifest still carries a path key"; exit 1; }
+      - name: Remove deploy credentials
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
