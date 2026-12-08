@@ -552,6 +552,55 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
     let u = [path[4][0] - path[3][0], path[4][1] - path[3][1]];
     let lead_goal = to(path[4]);
     let follow_goal = to(xz(along(Vec3::new(path[4][0], 0, path[4][1]), u, -SPAN)));
+    {
+        // DIAG (lane 13, not for commit)
+        let m = &s.town.map;
+        println!(
+            "DIAG door out {:?} inside {:?} path3 {:?} path4 {:?} frame pos {:?} rot {:?} width {}",
+            s.door.out, s.door.inside, path[3], path[4], goal.pos, goal.rot, s.door.width
+        );
+        println!("DIAG lead_goal {lead_goal:?} follow_goal {follow_goal:?}");
+        for g in [lead_goal, follow_goal] {
+            println!(
+                "DIAG spot {:?} near1m {:?} near5m {:?}",
+                m.spot(s.door.floor, g),
+                m.spot_near(s.door.floor, g, 1_000),
+                m.spot_near(s.door.floor, g, 5_000)
+            );
+        }
+        for q in 0..m.counts().0 as u32 {
+            if m.patch_of(q).node != s.door.floor {
+                continue;
+            }
+            let pc = m.piece(q);
+            let (mut lo, mut hi) = ([i64::MAX; 3], [i64::MIN; 3]);
+            for v in &pc.vertices {
+                for c in 0..3 {
+                    lo[c] = lo[c].min(i64::from(v[c]));
+                    hi[c] = hi[c].max(i64::from(v[c]));
+                }
+            }
+            println!(
+                "DIAG piece {q} ground {:?} tris {} lo {lo:?} hi {hi:?}",
+                pc.ground,
+                pc.triangles.len()
+            );
+        }
+        let fh = s.town.tree.handle(s.door.floor).expect("floor");
+        let mut stack = vec![fh];
+        while let Some(h) = stack.pop() {
+            for &c in s.town.tree.children(h).expect("kids").iter() {
+                let nd = s.town.tree.node(c).expect("node");
+                println!(
+                    "DIAG child {} kind {} place {:?}",
+                    nd.id().counter(),
+                    nd.kind().as_str(),
+                    nd.place().map(|p| p.position)
+                );
+                stack.push(c);
+            }
+        }
+    }
     let mut r = Runner::new(TICK);
     for (b, g) in [(lb, lead_goal), (fb, follow_goal)] {
         let legs = s.town.plan(&b, s.door.floor, g).expect("planned");
