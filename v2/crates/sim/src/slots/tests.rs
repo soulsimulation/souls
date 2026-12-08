@@ -880,6 +880,16 @@ fn rises_from_clearance_chair(footprint: bool) {
         footprint,
         "steps off along a way out, else stands at once"
     );
+    if !footprint {
+        // #6185: stood at once, it takes no step, and is among the near where it stands, not where #6995 marked it
+        // held: a rise beside it keeps its landing room from it there (Eden's cafe: 145 mm from a body so stood).
+        let p = w.c.body(b).unwrap().pose;
+        assert_eq!(
+            w.c.near().body(b),
+            Some((p.frame.node, [p.position.x, p.position.z])),
+            "a body stood at once is among the near where it stands"
+        );
+    }
     let p = stepped_off(&mut w, b, contact);
     assert!(
         matches!(p.support, Support::Surface { .. }),
