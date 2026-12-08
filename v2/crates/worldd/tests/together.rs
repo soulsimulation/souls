@@ -170,6 +170,22 @@ fn group_at() -> ActivityKind {
     k
 }
 
+/// [`group`] whose second role stands in a ring sized by its count (#6481), facing its middle, the first on it too.
+fn ring() -> ActivityKind {
+    let mut k = ActivityKind {
+        name: name(&full(RING)),
+        proposal_lasts: 180_000_000,
+        ..group()
+    };
+    k.roles[1].shape = Some(replica::arrange::Arrange {
+        shape: replica::arrange::Shape::Ring,
+        apart: Some(900_000),
+        row: None,
+        facing: replica::arrange::Facing::Centre,
+    });
+    k
+}
+
 /// A conversation: two members and no moves, as content's.
 fn talk() -> ActivityKind {
     let mut k = touch(TALK, 60_000_000, "souls:none");
@@ -198,6 +214,8 @@ const TALK: &str = "souls:conversation";
 /// stand on [`dance_at`]'s 1 m ring, walked there only from within 0.5 m of its middle.
 const GROUP: &str = "test:group";
 const GROUP_AT: &str = "test:group_at";
+/// A group whose second role stands in a ring sized by its count, 0.9 m apart, the first role on it too (#6481).
+const RING: &str = "test:ring";
 /// Content's handshake, hug, high-five and holding hands, standing where their entries place them (0.134 item 5).
 const W_HANDSHAKE: &str = "test:w_handshake";
 const W_HUG: &str = "test:w_hug";
@@ -245,6 +263,7 @@ fn kinds() -> Vec<(&'static str, String)> {
         (TALK, pinned(TALK, 21)),
         (GROUP, pinned(GROUP, 22)),
         (GROUP_AT, pinned(GROUP_AT, 23)),
+        (RING, pinned(RING, 24)),
     ]
 }
 
@@ -780,6 +799,7 @@ fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
             talk(),
             group(),
             group_at(),
+            ring(),
             content_touch(W_HANDSHAKE, "handshake", "souls:handshake"),
             content_touch(W_HUG, "hug", "souls:hug"),
             content_touch(W_HIGH_FIVE, "high_five", "souls:high_five"),
@@ -846,6 +866,7 @@ impl Run {
                             TALK,
                             GROUP,
                             GROUP_AT,
+                            RING,
                         ]
                         .iter()
                         .any(|k| kind.as_str() == full(k))
@@ -2802,5 +2823,87 @@ fn a_member_left_where_it_stands_faces_its_groups_middle() {
         );
         assert!(d <= 5.0, "Soul {n} faces the middle: {d:.1} degrees off");
     }
+    run.stop();
+}
+
+/// #6481 A1 and A3 on a served world: a ring of three (a lead and two) stands round one middle facing it; a fourth
+/// joins after it started and all four take their places again on the ring for four; the world restarts and each keeps
+/// where it stands; then one leaves and the three left close up on the ring for three round the same middle. Each
+/// place is walked to (never more than 0.2 m a tick).
+#[test]
+fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart() {
+    let run = serve("ring");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    let asked = Value::Array((2..=4).map(|n| soul(n).to_value()).collect());
+    let offered = c[0]
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(RING)))),
+                (2, Value::Text(name(GIVER))),
+                (3, asked),
+            ],
+        )
+        .expect("offered to three");
+    let ring = run.created(&offered);
+    for cl in c.iter_mut().skip(1).take(2) {
+        cl.act("activity:accept", Some(ring), &[]).expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(4_000));
+    // A ring of `who`, `radius` µm round `middle` (their middle, once known), each facing it, no two nearer than a
+    // body's clearance.
+    let check = |run: &Run, who: &[u64], radius: i64, middle: Option<Vec3>| -> Vec3 {
+        let ps: Vec<(Vec3, Quat)> = who.iter().map(|n| run.last(*n)).collect();
+        let k = ps.len() as i64;
+        let m = middle.unwrap_or_else(|| {
+            let s = ps.iter().fold((0, 0), |s, (p, _)| (s.0 + p.x, s.1 + p.z));
+            Vec3::new(s.0 / k, 0, s.1 / k)
+        });
+        for (n, (p, q)) in who.iter().zip(&ps) {
+            let r = apart(*p, m);
+            let f = ahead(*q);
+            let inward = i128::from(f.0) * i128::from(m.x - p.x) + i128::from(f.1) * i128::from(m.z - p.z);
+            println!("i6481: {} of {k}: Soul {n} {r} µm from the middle, facing {f:?}", who.len());
+            assert!((r - radius).abs() <= 60_000, "Soul {n} on the ring of {radius}: {r} µm");
+            assert!(inward > i128::from(r) * 900_000, "Soul {n} faces the middle: {f:?}");
+        }
+        for (i, (a, _)) in ps.iter().enumerate() {
+            for (b, _) in &ps[i + 1..] {
+                assert!(apart(*a, *b) >= 500_000, "two {} µm apart", apart(*a, *b));
+            }
+        }
+        m
+    };
+    let middle = check(&run, &[1, 2, 3], 600_000, None);
+    // A fourth joins: all four take their places again.
+    c[3].act("activity:accept", Some(ring), &[]).expect("the fourth");
+    let from = run.poses().len();
+    std::thread::sleep(Duration::from_millis(4_000));
+    check(&run, &[1, 2, 3, 4], 600_000, Some(middle));
+    let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let mut step = 0;
+    for (b, p) in run.poses().into_iter().skip(from) {
+        if let Some(l) = last.insert(b, p.position) {
+            step = step.max(apart(p.position, l));
+        }
+    }
+    assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    // The restart: nobody is moved by it.
+    let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let store = run.store.clone();
+    drop(c);
+    run.stop();
+    let run = serve_on("ring-2", store);
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    std::thread::sleep(Duration::from_millis(1_500));
+    for n in 1..=4u64 {
+        let d = apart(run.last(n).0, before[n as usize - 1]);
+        assert!(d <= 50_000, "Soul {n} kept its place over the restart: {d} µm off");
+    }
+    // One leaves: the three left close up round the same middle, the ring's frame and order derived again.
+    c[1].act("activity:leave", Some(ring), &[]).expect("left");
+    std::thread::sleep(Duration::from_millis(4_000));
+    check(&run, &[1, 3, 4], 600_000, Some(middle));
     run.stop();
 }
