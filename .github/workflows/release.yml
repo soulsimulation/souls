@@ -17,8 +17,8 @@
 #              activation, checked against the build that stays live; nothing goes live and publish does not run.
 #              The web build renders the public changelog page from CHANGELOG.md with this release's section already
 #              compiled in (a copy outside the tree, SIM_CHANGELOG_FILE; #393), so the page shows the release it ships.
-#              Once the activation and healthz pass, a real ship posts one `release` item to the site feed (#1969),
-#              whatever the browser checks say; a failed verdict still fails the job and prints the rollback command
+#              A failed verdict fails the job and prints the rollback command. The release's item on the site feed
+#              (#1969) waits for publish's tag (job `feed`, #6353)
 #   eyes       (eyes=gpu-runner, the default) the browser checks (probe, walks, poster, stall) on a `souls-timed` runner
 #              with its GPU: ship/eyes.mjs --gpu hardware, handed over by commit status exactly as on a workstation (#1438).
 #              It refuses SwiftShader: no hardware GL renderer fails the checks. The release-probe god folder comes from
@@ -497,26 +497,6 @@ jobs:
             node tools/world-launcher/deploy/ship/handover.mjs post "$SHA" release/ship success "run=$RUN released" --url "$URL" || echo "::warning::could not tell the eyes the release is done; its verdict will time out (fail closed)"
           fi
           exit $status
-      - name: Feed
-        # A2: after the activation and healthz, whatever the browser checks say (they come after, in the verdict below)
-        if: ${{ !cancelled() && !inputs.dry_run }}
-        continue-on-error: true   # the release is live and stays live; a failed post is a warning with the command to retry
-        env:
-          VERSION: ${{ inputs.version }}
-          LABEL: ${{ needs.preflight.outputs.label }}
-          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
-          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
-        run: |
-          # #1969: the health checks passed. One `release` item (the client version, the changelog link, minClient when the
-          # minimum was raised) on the site feed, through the operator route on the host, which answers loopback only. A retry
-          # finds the item already posted for this version and posts nothing.
-          steps="$RUNNER_TEMP/ship/$LABEL/STEPS.txt"
-          if ! grep -qE '^activate ok ' "$steps" 2>/dev/null || ! grep -qE '^healthz ok ' "$steps"; then echo "no feed item: the activation or healthz did not pass"; exit 0; fi
-          set +e
-          node tools/world-launcher/deploy/ship/release-client.mjs feed --version "$VERSION" --origin "$SIM_ORIGIN" --ssh "$SIM_DEPLOY_USER@$SIM_DEPLOY_HOST" 2>&1 | sed -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g'
-          rc=${PIPESTATUS[0]}
-          [ "$rc" = 0 ] || echo "::warning::the release item was not posted to the feed. Retry from a checkout of this head: node tools/world-launcher/deploy/ship/release-client.mjs feed --version $VERSION --origin $SIM_ORIGIN --ssh <deploy target>. Once v$VERSION is tagged: gh workflow run release.yml --ref main -f version=$VERSION -f feed_only=true"
-          exit "$rc"
       - name: The eyes' verdict
         if: ${{ inputs.eyes != 'runner' && !cancelled() }}
         env:
@@ -879,12 +859,14 @@ jobs:
         if: always()
         run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'
 
-  # feed_only: the feed item of a release already live and tagged, by itself (A3 of the 0.127 follow-up). The tag's tree
-  # with this workflow's release-client.mjs, which compares with the release before the tag. Idempotent: the item's link
-  # (<origin>/changelog#v<version>) is its id, so a second run finds it and posts nothing.
+  # The release's feed item (#1969), once publish has tagged it (#6353: an item posted at ship outlived the releases
+  # abandoned after it), and by itself for feed_only, a release already live and tagged (A3 of the 0.127 follow-up). The
+  # tag's tree with this workflow's release-client.mjs, which compares with the release before the tag. Idempotent: the
+  # item's link (<origin>/changelog#v<version>) is its id, so a second run finds it and posts nothing. A failed post
+  # leaves the release live and published; feed_only is the retry.
   feed:
-    needs: preflight
-    if: ${{ inputs.feed_only && needs.preflight.result == 'success' }}
+    needs: [preflight, publish]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.feed_only || needs.publish.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
@@ -910,13 +892,14 @@ jobs:
           printf 'Host %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' \
             "$SIM_DEPLOY_HOST" "$SIM_DEPLOY_USER" > ~/.ssh/config && chmod 600 ~/.ssh/config
       - name: Feed
+        continue-on-error: ${{ !inputs.feed_only }}   # after publish the release is live and tagged; a failed post is the summary line below, and feed_only the retry
         env:
           VERSION: ${{ inputs.version }}
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
         run: |
-          C=tools/world-launcher/deploy/ship/release-client.mjs
-          git show "$GITHUB_SHA:$C" > "$C"
+          D=tools/world-launcher/deploy/ship C=tools/world-launcher/deploy/ship/release-client.mjs
+          for f in release-client.mjs release-item.mjs; do ! git cat-file -e "$GITHUB_SHA:$D/$f" 2>/dev/null || git show "$GITHUB_SHA:$D/$f" > "$D/$f"; done
           set +e
           node $C feed --version "$VERSION" --origin "$SIM_ORIGIN" --ssh "$SIM_DEPLOY_USER@$SIM_DEPLOY_HOST" 2>&1 | sed -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g'
           rc=${PIPESTATUS[0]}
