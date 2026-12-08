@@ -550,21 +550,43 @@ impl Runtime {
                     }
                 }
                 frame = async { match &mut subscription { Some((_,rx)) => rx.recv().await, None => std::future::pending().await } } => {
-                    let Some(frame) = frame else { subscription = None; recipient = None; self.gap(grant); continue };
-                    let Some(r) = &recipient else { continue };
-                    let Some(item) = source_item(&frame) else { self.gap(grant); continue };
-                    // First discard everything except addressed candidates; ordinary scene detail is never stored.
-                    let dummy = Hash::of(Purpose::Header,b"candidate");
-                    let Some(_) = r.extract(&dummy,&item) else { continue };
-                    let sequence = source_sequence(&item).unwrap_or(u64::MAX);
-                    let fresh = self.resolve(gw,grant,&r.name,sequence).await;
-                    if !self.valid(gw,grant) { continue; }
-                    if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
-                        if let Some(item) = checked.extract(&stream,&item)
-                            && !self.hand(gw, Job::Word(gw.clone(),grant,item,tokio::runtime::Handle::current())) {
-                            self.gap(grant);
+                    // #7045: every item already queued is taken with it, and ownership is proven once for them all,
+                    // at the newest one's sequence: a proof for each kept the queue waiting while it filled.
+                    let mut frames: Vec<Vec<u8>> = frame.into_iter().collect();
+                    let mut ended = frames.is_empty();
+                    if let Some((_, rx)) = &mut subscription {
+                        loop {
+                            match rx.try_recv() {
+                                Ok(f) => frames.push(f),
+                                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => { ended = true; break }
+                            }
                         }
-                    } else { self.gap(grant); }
+                    }
+                    if let Some(r) = &recipient {
+                        // First discard everything except addressed candidates; ordinary scene detail is never stored.
+                        let dummy = Hash::of(Purpose::Header,b"candidate");
+                        let mut candidates = Vec::new();
+                        for frame in &frames {
+                            let Some(item) = source_item(frame) else { self.gap(grant); continue };
+                            if r.extract(&dummy,&item).is_some() { candidates.push(item); }
+                        }
+                        let newest = candidates.iter().map(|i| source_sequence(i).unwrap_or(u64::MAX)).max();
+                        if let Some(sequence) = newest {
+                            let fresh = self.resolve(gw,grant,&r.name,sequence).await;
+                            if self.valid(gw,grant) {
+                                if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
+                                    for item in &candidates {
+                                        if let Some(item) = checked.extract(&stream,item)
+                                            && !self.hand(gw, Job::Word(gw.clone(),grant,item,tokio::runtime::Handle::current())) {
+                                            self.gap(grant);
+                                        }
+                                    }
+                                } else { self.gap(grant); }
+                            }
+                        }
+                    }
+                    if ended { subscription = None; recipient = None; self.gap(grant); }
                 }
             }
         }
