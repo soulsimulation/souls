@@ -110,3 +110,9 @@ test('#6515: --span --camera names a camera of the page\'s own in the shot file,
   assert.equal(shotCameraMeta(follow, 'follow:v2_w_3').fallback, undefined);
   assert.deepEqual(shotCameraMeta(follow, 'wide:fallback:w-3'), { mode: 'follow', body: 'w-3', fallback: 'wide', why: 'the body was not drawn within 2 s of the start: a wide of its first known place' });
 });
+
+test('#6992: a stepped take is a range of history; a live track or no shot is refused before a browser starts', async () => {
+  const url = 'http://127.0.0.1:1/w/x/';
+  await assert.rejects(capture({ url, out: '/nonexistent/x.mp4', step: true }), /--step: a range of history/);
+  await assert.rejects(capture({ url, out: '/nonexistent/x.mp4', step: true, shot: { schema: 'souls-shot/1', live: true, seconds: 5 } }), /--step: a range of history/);
+});

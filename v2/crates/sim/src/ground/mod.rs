@@ -611,6 +611,7 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
     }
     let mut boxes = Vec::with_capacity(s.solids.len());
     let mut flat = Vec::with_capacity(s.solids.len());
+    let tops: BTreeSet<(i64, &[[i64; 2]])> = s.tops.iter().map(|t| (t.y, &t.ring[..])).collect();
     for b in &s.solids {
         let r: Vec<P> = b.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?;
         let gr = match grow_box(&b.ring, d) {
@@ -637,7 +638,9 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         // a load) it is walked round, or stepped over when no higher than a stride.
         let (top, stood) = if s.open {
             let over = scene::box_over_lowest(s.terrain.as_ref(), b);
-            let stood = s.terrain.is_some() && !b.loose && scene::wide(b) && scene::low(over);
+            // A collision envelope of an oblique box is not a horizontal supporting face. A box's top is its own
+            // ring at its top (`replica::kinds::solid::tops`), so one lookup finds it.
+            let stood = !b.loose && tops.contains(&(b.y1, &b.ring[..]));
             ((b.y1 - lift).max(over), stood)
         } else {
             (b.y1, false)

@@ -1,0 +1,10 @@
+{
+ "name": "proof-walk-eden",
+ "seconds": 20,
+ "hour": "15:00",
+ "world": { "template": "worlds/templates/eden-2026.json" },
+ "souls": [{ "id": "ada", "body": "look:adventurer" }],
+ "setup": [{ "each": { "ada": ["walk", "15,27", "--wait"] } }],
+ "beats": [{ "at": 0, "souls": ["ada"], "do": ["walk", "28,27", "--wait"], "then": [["walk", "15,27", "--wait"], ["walk", "28,27", "--wait"]] }],
+ "camera": { "fixed": { "position": [21.5, 3.2, 36], "target": [21.5, 1, 26.5], "fov": 50 } }
+}
