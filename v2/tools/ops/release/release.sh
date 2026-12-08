@@ -948,7 +948,30 @@ for (const [family, list] of [["gateway", P.gateway.paths],
   if (missing.length) lacks.push(family === "connector" ? "connector" : `${family} (${missing.join(" ")})`);
 }
 const n = [...R.worlds].filter((l) => !L.worlds.has(l)).length + [...L.worlds].filter((l) => !R.worlds.has(l)).length;
-console.log(`front-door: differs: the live file lacks ${lacks.length ? lacks.join(", ") : "no path family"}; ${n} world line${n === 1 ? "" : "s"} differ${n === 1 ? "s" : ""}`);'
+// #7079: folders the live file serves files from that the release'"'"'s does not, which go at install; a /mars-assets
+// rule among them is named, since the release'"'"'s file leaves /mars-assets to the blobs folder and the launcher
+const roots = (t) => new Set([...code(t).matchAll(/^\s*root\s+(?:\*\s+)?(\/\S+)/gm)].map((m) => m[1]));
+const mars = (t) => /\/mars-assets\b/.test(code(t));
+const RR = roots(rendered), extra = [...roots(live)].filter((r) => !RR.has(r)).length;
+const goes = extra ? `; the live file serves ${extra} folder${extra === 1 ? "" : "s"} the release'"'"'s does not${mars(live) && !mars(rendered) ? ", with a /mars-assets rule" : ""} (gone at install)` : "";
+console.log(`front-door: differs: the live file lacks ${lacks.length ? lacks.join(", ") : "no path family"}; ${n} world line${n === 1 ? "" : "s"} differ${n === 1 ? "s" : ""}${goes}`);'
+# FRONT_DOOR_MARS <Caddy folder> <the live file>: one line for each other Caddy file whose rules serve /mars-assets from
+# a folder no release writes (#7079), which installing the front door does not change. Only the file's name under the
+# Caddy folder and a count: never a line or a folder. The release writes the blobs folder (activate.sh's blobs-follow),
+# the live release and the install's library.
+FRONT_DOOR_MARS='
+const fs = require("fs"), path = require("path");
+const [etc, live] = process.argv.slice(1);
+const ours = /^\/(srv\/sim-blobs|srv\/sim-worlds\/production|usr\/local\/lib\/souls)(\/|$)/;
+const files = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? files(path.join(d, e.name)) : e.isFile() ? [path.join(d, e.name)] : []); } catch { return []; } };
+for (const f of files(etc).sort()) {
+  if (path.resolve(f) === path.resolve(live) || /\.before-/.test(path.basename(f))) continue;
+  let t; try { t = fs.readFileSync(f, "utf8"); } catch { continue; }
+  const c = t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  if (!/\/mars-assets\b/.test(c)) continue;
+  const n = new Set([...c.matchAll(/^\s*root\s+(?:\*\s+)?(\/\S+)/gm)].map((m) => m[1]).filter((r) => !ours.test(r))).size;
+  if (n) console.log(`front-door: ${path.relative(etc, f)} also serves /mars-assets from ${n} folder${n === 1 ? "" : "s"} no release writes: installing the front door does not change it`);
+}'
 # front_door_compare <proxy dir>: the release's file (rendered from that folder) against the live one, one line.
 # Returns 0 same, 1 differs, 2 could not compare, 3 no front door on this machine.
 front_door_compare() {
@@ -970,6 +993,7 @@ front_door_compare() {
     node -e "$FRONT_DOOR_CMP" "$d/front-paths.json" "$tmp/rendered" "$live" || echo "front-door: differs (its path families could not be read)"
     rc=1
   fi
+  node -e "$FRONT_DOOR_MARS" "$CADDY_ETC" "$live" || true
   rm -rf "$tmp"
   return $rc
 }
