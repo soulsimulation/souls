@@ -4827,6 +4827,13 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
+    // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
+    // stream's first flush, which "listening" waits for, is its records (#6999).
+    if test_clock {
+        let (done, ran) = std::sync::mpsc::channel();
+        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
+        let _ = ran.recv();
+    }
     stamp("replay");
     println!(
         "restart: checkpoint {:?}, {} records read, {} applied",

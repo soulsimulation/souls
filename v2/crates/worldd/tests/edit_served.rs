@@ -103,10 +103,18 @@ fn clock_of(dir: &Path) -> Option<Arc<std::sync::Mutex<TestClock>>> {
 impl TestClock {
     /// Runs the world `ticks` ticks on, once every intent sent has reached it; notes the intents those ticks answered.
     fn run(&mut self, ticks: i64) {
-        let s = self.s.get_or_insert_with(|| {
-            UnixStream::connect(&self.path).expect("the test clock's socket")
-        });
-        let mut ask = (self.tick + ticks).to_be_bytes().to_vec();
+        if self.s.is_none() {
+            // Connected, it first asks where the world stands (a run to a tick already run runs none).
+            self.s = Some(UnixStream::connect(&self.path).expect("the test clock's socket"));
+            self.ask(i64::MIN);
+        }
+        self.ask(self.tick + ticks);
+    }
+
+    /// Runs the world to tick `to` (none when it stands there or past it), as [`TestClock::run`] says.
+    fn ask(&mut self, to: i64) {
+        let s = self.s.as_mut().expect("connected");
+        let mut ask = to.to_be_bytes().to_vec();
         ask.extend(self.sent.to_be_bytes());
         s.write_all(&ask).expect("the test clock asked");
         let mut b8 = [0u8; 8];
