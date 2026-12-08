@@ -716,8 +716,9 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
 test('placement: New world on the release\'s build, the templates republished and dry-run forked first, nothing changed by a check or a failure', () => {
   const m = join(dir, 'placement'), bins = join(m, 'bins'), page = join(m, 'page'), client = join(m, 'client'), pkg = join(m, 'pkg');
   const out = join(m, 'bundle'), data = join(m, 'data'), etc = join(m, 'etc'), lib = join(m, 'lib'), shim = join(m, 'shim');
-  const tpl = join(lib, 'templates'), log = join(m, 'systemctl.log');
-  for (const d of [page, pkg, etc]) mkdirSync(d, { recursive: true });
+  const tpl = join(lib, 'templates'), log = join(m, 'systemctl.log'), units = join(m, 'units');
+  for (const d of [page, pkg, etc, units]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(units, 'souls-host.service'), '# the host agent unit an older install laid\n');
   standInClient(client);
   writeFileSync(join(page, 'index.html'), '<!doctype html>');
   // The release's worldd: its seed pins `new` in the support's boot (entry.json from --at, truncated as worldd does), and
@@ -745,7 +746,7 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   const bundled = run(['bundle', out, sha, '0.143.0', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
-    RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', PATH: `${shim}:${process.env.PATH}` };
+    RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
   const pinOf = (f) => `1220${createHash('sha256').update(readFileSync(f)).digest('hex')}`;
   const built = pinOf(join(bins, 'worldd'));
@@ -830,7 +831,10 @@ esac`);
   assert.equal(busy.status, 3, busy.stdout + busy.stderr);
   assert.match(busy.stdout, /refused: release\.placement-busy: souls-place\.service was still placing a world after 1 s; nothing renamed/);
   unchanged('a placement in flight');
-  assert.deepEqual(restarts(), ['stop souls-host.service', 'start souls-host.service']);
+  // The release's host agent unit is laid before it is stopped, so the stop waits for a placement in flight.
+  assert.deepEqual(restarts(), ['daemon-reload', 'stop souls-host.service', 'start souls-host.service']);
+  assert.equal(readFileSync(join(units, 'souls-host.service'), 'utf8'), readFileSync(join(here, '../units/souls-host.service'), 'utf8'));
+  assert.match(readFileSync(join(units, 'souls-host.service'), 'utf8'), /^KillMode=mixed$/m);
   rmSync(log);
 
   // A host agent systemd failed for its start limit is cleared and started again, even when nothing is renamed.

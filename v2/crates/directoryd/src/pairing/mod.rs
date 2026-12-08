@@ -1075,7 +1075,9 @@ impl Pairing {
                     )?;
                     // The exact world's files are built from this transaction (only that world's) and sent once the
                     // store is released, before the token is handed over: a failed write puts the request back to
-                    // approved, and the daemon is told to keep polling for the same request.
+                    // approved, and the daemon is told to keep polling for the same request. Built last, so only a
+                    // failed commit leaves a text waiting that the store does not hold: it names a token never handed
+                    // out, and the world's next text replaces it.
                     match &authority {
                         Some(authority) => self.publish_world(&tx, authority),
                         None => self.write_tokens(&tx),
@@ -1107,10 +1109,13 @@ impl Pairing {
                 {
                     self.owe(Some(&authority.world));
                     let db = self.db.lock().expect("the store");
-                    let _ = db.execute(
+                    if let Err(e) = db.execute(
                         "UPDATE pair_requests_v1 SET state = 'approved' WHERE secret_hash = ?1 AND state = 'delivered'",
                         params![to_hex(&hash)],
-                    );
+                    ) {
+                        // Its token is in no file its world reads, so the request is lost, not unsafe: asked again.
+                        eprintln!("directoryd: degraded: pair-request not put back to approved: {e}");
+                    }
                     return Poll::Pending;
                 }
                 Poll::Token { token, grant }

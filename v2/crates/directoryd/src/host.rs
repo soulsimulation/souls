@@ -73,6 +73,19 @@ impl Hosts {
 
     /// `verb` of `machine`'s host agent (`None`: this machine), within the verb's [`limit`].
     pub fn call(&self, machine: Option<&str>, verb: &str, body: &Json) -> Result<Json, String> {
+        self.call_within(machine, verb, body, limit(verb))
+    }
+
+    /// [`Hosts::call`] within `within` at most: a call cut shorter than its verb's limit that runs out leaves the
+    /// machine as it was (only a full limit unanswered marks it down).
+    pub fn call_within(
+        &self,
+        machine: Option<&str>,
+        verb: &str,
+        body: &Json,
+        within: Duration,
+    ) -> Result<Json, String> {
+        let within = within.min(limit(verb));
         let machine = self.machine(machine).to_owned();
         if !self.machines.iter().any(|(name, _)| *name == machine) {
             return Err("host-machine-unlisted".into());
@@ -87,8 +100,8 @@ impl Hosts {
                 return Err(UNREACHABLE.into());
             }
         }
-        let answer = (self.call)(&machine, verb, body, limit(verb));
-        if answer.as_ref().is_err_and(|e| e == UNREACHABLE) {
+        let answer = (self.call)(&machine, verb, body, within);
+        if within == limit(verb) && answer.as_ref().is_err_and(|e| e == UNREACHABLE) {
             eprintln!(
                 "directoryd: degraded: machine {machine}: its host agent did not answer {verb}"
             );

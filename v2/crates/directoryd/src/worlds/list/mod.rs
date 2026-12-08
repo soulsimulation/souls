@@ -366,12 +366,18 @@ impl<S: Store> Worlds<S> {
                         let mut counts = Vec::new();
                         for folder in folders {
                             #[allow(clippy::disallowed_methods)]
-                            let late = started.elapsed() >= crate::host::limit("souls");
-                            let answer = if late {
+                            let left =
+                                crate::host::limit("souls").saturating_sub(started.elapsed());
+                            let answer = if left.is_zero() {
                                 Counts::default()
                             } else {
                                 hosts
-                                    .call(Some(machine), "souls", &json!({"world": folder}))
+                                    .call_within(
+                                        Some(machine),
+                                        "souls",
+                                        &json!({"world": folder}),
+                                        left,
+                                    )
                                     .map(|a| counts_of_answer(&a))
                                     .unwrap_or_default()
                             };

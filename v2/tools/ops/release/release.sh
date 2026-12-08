@@ -120,7 +120,8 @@ ETC=${RELEASE_ETC:-/etc/souls}
 UNITS=${RELEASE_UNITS:-/etc/systemd/system}
 export WORLDS_ROOT
 # The artifacts of a release, by their names under builds/<hash>/; worldd's hash is its build (O1, O7). directoryd,
-# origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service) are the directory,
+# origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service, souls-mcp.service,
+# souls-host.service: the placement step lays the last) are the directory,
 # the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
@@ -207,7 +208,8 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/origin" -cf "$out/artifacts/origin.tar" .
   mkdir -p "$out/units"
   cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" \
-    "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" "$out/units/"
+    "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" \
+    "$(dirname "$0")/../units/souls-host.service" "$out/units/"
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
@@ -1406,6 +1408,17 @@ placement() {
   # it read at its start, is down until it reads the new catalogue (a create under the old lineage is refused for good).
   # The host agent (#6591) places the directory's creates and runs the library's ops/: stopped for the renames, so it
   # takes no request meanwhile and starts again on the new ones.
+  # The release's host agent unit (units.tar) is laid first, so the stop below waits for a placement in flight
+  # (KillMode=mixed, TimeoutStopSec) on a machine installed before it; the previous one is kept in the release's prev/.
+  mkdir -p "$rel/units" "$rel/prev"
+  tar --no-same-owner -xf "$WORLDS_ROOT/builds/$(artifact "$rel/manifest.json" units.tar)/units.tar" -C "$rel/units"
+  if [ -f "$rel/units/souls-host.service" ] && ! cmp -s "$rel/units/souls-host.service" "$UNITS/souls-host.service"; then
+    if [ -f "$UNITS/souls-host.service" ]; then cp -p "$UNITS/souls-host.service" "$rel/prev/souls-host.service"; fi
+    install -m 644 "$rel/units/souls-host.service" "$UNITS/.souls-host.service.new"
+    mv "$UNITS/.souls-host.service.new" "$UNITS/souls-host.service"
+    systemctl daemon-reload
+    echo "placement: souls-host.service's unit is the release's"
+  fi
   # A host agent that was never started is started now; one that does not come up stops the release, nothing renamed.
   if ! systemctl is-active --quiet souls-host.service 2> /dev/null && ! systemctl is-failed --quiet souls-host.service 2> /dev/null; then
     echo "placement: souls-host.service was not running: enabled and started"

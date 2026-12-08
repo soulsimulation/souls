@@ -182,7 +182,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
    creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
-   once the placement it is running finishes (it drains on stop, up to 300 s), an operator's placement in flight
+   once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
+   `units.tar` first, so this holds on a machine installed before), an operator's placement in flight
    (`souls-place.service`) waited for (`release.placement-busy` after 300 s; a host
    agent systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
    start and would take a create under the old lineage, is down from just before the renames until just after, when
