@@ -5,7 +5,8 @@ The classes, concepts and contracts that make up a Soul world, and how data move
 contracts, performance and feature integration.
 For the proposed extraction boundaries and direct imports, see the [Mars dependency inventory](mars-import-inventory.md); for a destination per Mars-specific behaviour, asset and tool, the [world-as-data inventory](world-as-data-inventory.md).
 
-This detailed source map was assembled before the public cutover. Line numbers, defaults, performance observations
+This detailed source map was assembled before the public cutover. Its god surface (`eden-god.mjs`, `tools/god-skill`,
+`/v1/god/*`) is the old engine's and is retired: [god mode](godmode.md) describes the new one. Line numbers, defaults, performance observations
 and the comparisons with older docs below are historical leads, not current measurements or operational instructions.
 Verify the named source at the working commit. Use [operations](../operations.md) and [release](../release.md) for the
 current root-only topology, and [repository layout](../development/repository-layout.md) for extraction boundaries.

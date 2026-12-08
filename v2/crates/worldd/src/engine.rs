@@ -1645,6 +1645,15 @@ impl Engine {
         let kinds = self.kinds.clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
+        // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
+        // read is left in the tree. Each is named here.
+        for (id, kind, why) in self.activities.take_unrestored() {
+            eprintln!(
+                "worldd: activity {} of {} not restored: {why}",
+                show(id),
+                plain(kind.as_str())
+            );
+        }
         if let Some(e) = &self.joining {
             self.activities.structure = sim::structure::Structure::from_entries(e);
         }

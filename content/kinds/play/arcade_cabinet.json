@@ -53,7 +53,9 @@
     "game": "game",
     "arcade": "arcade",
     "video_game": "video game",
-    "play": "play"
+    "arcade_machine": "arcade machine",
+    "joystick": "joystick",
+    "power_button": "power button"
   },
-  "card": { "text": "card", "category": "game", "synonyms": ["arcade", "video_game", "play"] }
+  "card": { "text": "card", "category": "game", "synonyms": ["arcade", "video_game", "arcade_machine"], "parts": [{ "name": "joystick", "at": "joystick" }, { "name": "power_button", "at": "power" }] }
 }

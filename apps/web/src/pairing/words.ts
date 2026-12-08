@@ -34,12 +34,28 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { dat
  *  `device: false` leaves out the computer's name (the world page never shows it). */
 export function answeredLine(a: Answered, { device = true }: { device?: boolean } = {}): string {
   if (a.state === 'declined') return `Already declined, ${when(a.at)}. Nothing joined the world; to connect, ask the agent for a new code.`;
+  // #6304 A3: a newer request from the same agent's folder replaced it
+  if (a.state === 'refused' && a.refusal === 'superseded') return `Replaced, ${when(a.at)}: the agent asked again with a new code. Approve the newer request instead (it shows on the world page, or open its new link).`;
+  if (a.state === 'refused' && a.refusal === 'soul-connected') return `Not approved, ${when(a.at)}: ${CONNECTED_FIX}`;
   if (a.state === 'refused') return `Already answered: refused (${a.refusal ?? 'no reason given'}), ${when(a.at)}. To try again, ask the agent for a new code.`;
   const who = `${a.label || 'The agent'}${device && a.device ? ` on ${a.device}` : ''}`;
   const as = a.scope === 'creator' ? "this world's creator" : a.name ? a.name : 'your Soul';
   return a.connected
     ? `Already approved: ${who} is connected as ${as} since ${when(a.at)}.`
     : `Already approved, ${when(a.at)}: ${who} connects as ${as} when it next asks.`;
+}
+
+/** What an older directory's `soul-connected` means (#6304 G2: a current one moves the seat on approval instead). */
+const CONNECTED_FIX = 'it was connected on another computer. Ask the agent to pair again; approving the new request moves it.';
+
+/** #6304 G3: an approval's refusal in one plain sentence, with what fixes it. */
+export function refusedLine(refused: unknown): string {
+  const already = alreadyLine(refused);
+  if (already) return already;
+  if (refused === 'soul-connected') return `Not approved: ${CONNECTED_FIX}`;
+  if (refused === 'not-the-creator') return 'Not approved: only this world\'s creator, signed in, can approve its agent.';
+  if (refused === 'unknown-code') return 'Not approved: this code is no longer waiting. Ask the agent for a new code.';
+  return `Not approved: ${String(refused ?? 'refused')}. Ask the agent for a new code.`;
 }
 
 /** The line for an approval or decline refused because the code was answered already (#5914), or null for another
@@ -51,16 +67,16 @@ export function alreadyLine(refused: unknown): string | null {
   return null;
 }
 
-/** The card's words for a request of `scope` (the directory's `/v1/pair/show` answer). */
-export function pairWords(scope: unknown): PairWords {
+/** #6304 G1 (Gene, 6 Dec): what a creator's request says, on the /pair page and the world page's card alike, and
+ *  nothing more: this heading, then Code, Device and Asked, then Approve this device and Decline. */
+export const godHeading = (world?: string | null) => `An agent is asking for godmode in ${world?.trim() || 'your world'}`;
+export const GOD_APPROVED = 'Approved. The agent now has godmode in your world.';
+
+/** The card's words for a request of `scope` (the directory's `/v1/pair/show` answer); `world`, the world's name. */
+export function pairWords(scope: unknown, world?: string | null): PairWords {
   if (scope === 'creator') {
-    return {
-      heading: 'An agent is asking to build your world as its creator',
-      warn: `${CHECK} Anyone who sent you this link can be asking to change your world.`,
-      term: 'Asks for',
-      what: 'your world, as its creator: to place, move and remove things, and to set its weather and sky',
-      approved: 'Approved. The agent can now build your world as its creator.',
-    };
+    // #6304 G1: no warning, no "Asks for" row
+    return { heading: godHeading(world), warn: '', term: '', what: null, approved: GOD_APPROVED };
   }
   return {
     heading: 'A device is asking to act as your Soul',

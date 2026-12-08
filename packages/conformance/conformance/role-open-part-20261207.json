@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-07 #6592 a role says `open` and `part`: new revisions of nine kinds, roles only. `open: true` on the player roles of eden:chess_table (white, black), eden:card_table (player), eden:pool_table (player), eden:petanque_piste (player), eden:tennis_court (player), eden:see_saw (rider) and eden:frisbee (end_a, end_b, corner), so a plain join may take one; `part` {act dance, while playing is true, on_beat} on the dancer of eden:dance_hall and eden:dance_floor, what a dancer does while it holds the role. No form, link, slot, state, point or shape changes. Each kind's reference changes with its bytes, and the activity pins of the four with two or more roles (chess table, frisbee, dance hall, dance floor) change with their roles. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

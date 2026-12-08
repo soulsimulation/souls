@@ -1120,9 +1120,21 @@
                   0,
                   1
                 ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
           }
         },
         {
@@ -1223,6 +1235,178 @@
       }
     },
     {
+      "name": "market_stall_restocks_600_s_after_the_last_take",
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:market_stall"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "take_apple"
+          },
+          "now_us": 0,
+          "receipt": "rs1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rs1.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "apples",
+                "n": 28,
+                "to": 23,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:apple_taken",
+                "node": "t1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "take_apple"
+          },
+          "now_us": 100000000,
+          "receipt": "rs2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rs2.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b1",
+                  "hand": "right"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "apples",
+                "n": 28,
+                "to": 22,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:apple_taken",
+                "node": "t1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "restock"
+          },
+          "now_us": 700000000,
+          "receipt": "rs3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "apples",
+                "n": 28,
+                "to": 24
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:restocked",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:market_stall",
+          "fields": {
+            "apples": 24
+          }
+        }
+      }
+    },
+    {
       "name": "shop_counter_two_apples_then_hands_full",
       "state": {
         "actor": "b1",
@@ -1281,9 +1465,21 @@
                   0,
                   1
                 ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
           }
         },
         {
@@ -1322,9 +1518,21 @@
                   0,
                   1
                 ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
           }
         },
         {
@@ -1408,9 +1616,21 @@
                   0,
                   1
                 ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
           }
         }
       ],
@@ -1420,6 +1640,180 @@
             "b1",
             "t1"
           ]
+        }
+      }
+    },
+    {
+      "name": "shop_counter_restocks_600_s_after_the_last_take",
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:shop_counter"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "take_apple"
+          },
+          "actor": "b1",
+          "now_us": 0,
+          "receipt": "rsc1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rsc1.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 11,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:apple_taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take_apple"
+          },
+          "actor": "b1",
+          "now_us": 100000000,
+          "receipt": "rsc2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "create",
+                "node": "rsc2.0",
+                "kind": "eden:apple",
+                "to": {
+                  "node": "b1",
+                  "hand": "right"
+                },
+                "stock": "apples"
+              },
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 10,
+                "by": -1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:apple_taken",
+                "node": "x1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:restock_due",
+                "node": "x1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "x1",
+                "form": "restock",
+                "after_us": 600000000,
+                "event": 1
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "restock"
+          },
+          "now_us": 700000000,
+          "receipt": "rscr",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "apples",
+                "n": 28,
+                "to": 12
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:restocked",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:shop_counter",
+          "fields": {
+            "apples": 12
+          }
         }
       }
     }

@@ -40,6 +40,12 @@ node tools/client-eval/errands.mjs run --seat stand-in --out .local/client-eval/
 SEAT_CONFIG_DIR=$HOME/.claude node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 \
   --out .local/client-eval/sonnet-baseline --write tools/client-eval/results/errands-v1-sonnet-baseline.json
 
+# on the new engine (each item on its own run.sh world, Moss as a scripted Soul): add --engine v2
+node tools/client-eval/errands.mjs run --engine v2 --seat stand-in --out .local/client-eval/stand-in-v2
+SEAT_CONFIG_DIR=$HOME/.claude node tools/client-eval/errands.mjs run --engine v2 --seat haiku --max-usd 1 --out .local/client-eval/haiku-v2
+# the live path and its cap at $0: a stand-in provider that reports $0.15 a turn and makes no call
+node tools/client-eval/errands.mjs run --engine v2 --seat tools/client-eval/seats/cost-stand-in.json --max-usd 0.8 --out .local/client-eval/cap-v2
+
 # score (again) a finished or stopped run
 node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline
 
@@ -54,6 +60,9 @@ does: only the shell basics, `CLAUDE_CONFIG_DIR` set to `SEAT_CONFIG_DIR`, and t
 worlds have no launcher to restart them, so the runner raises their watchdogs for a loaded host:
 `SIM_HANG_KILL_MS=120000` (a world whose main thread is stuck that long ends itself; default 10 s) and
 `SIM_LOAD_BLACK_MS=900000`; set either to override. The run stops before an episode once the seat's spend reaches `--max-usd`.
+On the new engine (`--engine v2`) each turn also reserves its worst case from the cap before its provider call, and is
+not made when that would pass it; the run stops before an episode whose first turn would not fit, and its result
+records `maxUsd` and `spentUsd`.
 `--items a,b` runs a subset, `--repeats n` repeats, `--port` moves the episode worlds (default 18795). The run folder
 keeps each episode's seat folder and transcript: it stays local. Check a results file with
 `node tools/proof/publication.mjs <file>` before it leaves the machine.

@@ -1,0 +1,48 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:card_game: one Soul deals at the deck, others sit in to play on seats of the place the game is in (a chair beside it). A case where every need of each form is met, and one per need unmet (the deck taken; the seat taken). Stopping and leaving need nothing.",
+  "cases": [
+    {
+      "name": "take_the_deck_every_need_met",
+      "act": { "this": "g1", "form": "take_the_deck", "args": { "place": "at_the_deck" } },
+      "state": { "actor": "b1", "nodes": { "room": { "loose": ["b1", "g1"] }, "g1": { "kind": "eden:card_game" }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "take_the_deck_someone_deals",
+      "act": { "this": "g1", "form": "take_the_deck", "args": { "place": "at_the_deck" } },
+      "state": { "actor": "b1", "nodes": { "room": { "loose": ["b1", "g1"] }, "g1": { "kind": "eden:card_game", "slots": { "at_the_deck": ["b2"] } }, "b1": { "hands": {} }, "b2": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "g1", "slot": "at_the_deck" } }
+    },
+    {
+      "name": "sit_in_to_play_every_need_met",
+      "act": { "this": "g1", "form": "sit_in_to_play", "args": { "seat": { "node": "c1", "slot": "seat" } } },
+      "state": { "actor": "b1", "nodes": { "room": { "loose": ["b1", "g1", "c1"] }, "g1": { "kind": "eden:card_game" }, "c1": { "kind": "eden:chair" }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "sit_in_to_play_the_seat_is_taken",
+      "act": { "this": "g1", "form": "sit_in_to_play", "args": { "seat": { "node": "c1", "slot": "seat" } } },
+      "state": { "actor": "b1", "nodes": { "room": { "loose": ["b1", "g1", "c1"] }, "g1": { "kind": "eden:card_game" }, "c1": { "kind": "eden:chair", "slots": { "seat": ["b2"] } }, "b1": { "hands": {} }, "b2": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "c1", "slot": "seat" } }
+    },
+    {
+      "name": "stop_dealing_every_need_met",
+      "act": { "this": "g1", "form": "stop_dealing" },
+      "state": { "actor": "b1", "nodes": { "room": { "loose": ["g1"] }, "g1": { "kind": "eden:card_game", "links": { "dealer": ["b1"] }, "slots": { "at_the_deck": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "leave_the_game_every_need_met",
+      "act": { "this": "g1", "form": "leave_the_game" },
+      "state": { "actor": "b1", "nodes": { "room": { "loose": ["g1", "c1"] }, "g1": { "kind": "eden:card_game", "links": { "player": ["b1"] } }, "c1": { "kind": "eden:chair", "slots": { "seat": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    }
+  ]
+}

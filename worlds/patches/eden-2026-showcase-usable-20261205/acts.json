@@ -1,0 +1,9 @@
+[
+  {"body": 2, "do": ["act", "take_the_lectern:?book stand"]},
+  {"body": 3, "do": ["act", "pin:?note on the commons board", "words=Dance at the dome tonight", "--wait"]},
+  {"body": 4, "do": ["act", "take_down:?clothesline", "--wait"]},
+  {"body": 1, "do": ["act", "write:?school desk", "--wait"]},
+  {"body": 1, "do": ["act", "sit_at:?school desk", "--wait"]},
+  {"do": ["sleep", 150]},
+  {"body": 2, "do": ["receipt", "4"]}
+]

@@ -6,12 +6,12 @@
   "links": { "player": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } },
   "points": {
     "by_break_end": { "role": "stand", "at_mm": [-1600, 0, 0] },
-    "by_side": { "role": "stand", "at_mm": [0, 0, 1100] },
+    "by_side": { "role": "stand", "at_mm": [-600, 0, 1100] },
     "cue_ball": { "role": "contact", "at_mm": [-600, 800, 0] }
   },
   "slots": {
     "break_end": { "admits": "body", "most": 1, "at_mm": [-1350, 0, 0], "stand": "by_break_end" },
-    "side": { "admits": "body", "most": 1, "at_mm": [0, 0, 750], "stand": "by_side" }
+    "side": { "admits": "body", "most": 1, "at_mm": [-600, 0, 750], "stand": "by_side" }
   },
   "geometry": { "bounds_mm": [2554, 912, 1352] },
   "forms": {
@@ -60,7 +60,7 @@
       "effects": [{ "change": "set", "field": "racked", "to": false, "event": "shot_taken" }]
     }
   },
-  "roles": { "player": { "need": "required", "places": { "in": "this", "slots": ["break_end", "side"] } } },
+  "roles": { "player": { "need": "required", "open": true, "places": { "in": "this", "slots": ["break_end", "side"] } } },
   "motion": { "how": "two_souls" },
   "loose": { "ever": true },
   "looks": {
@@ -74,9 +74,11 @@
     "billiards": "billiards",
     "snooker": "snooker",
     "play": "play",
-    "howto_game": "Two join, one racks the balls, then each shoots in turn."
+    "howto_game": "Two join, one racks the balls, then each shoots in turn.",
+    "cue_ball": "cue ball",
+    "break_end": "break end"
   },
-  "card": { "text": "card", "category": "game", "synonyms": ["billiards", "snooker", "play"] },
+  "card": { "text": "card", "category": "game", "synonyms": ["billiards", "snooker"], "parts": [{ "name": "cue_ball", "at": "cue_ball" }, { "name": "break_end", "at": "break_end" }] },
   "howtos": {
     "game": {
       "text": "howto_game",

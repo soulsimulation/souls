@@ -91,3 +91,12 @@ test('a fire whose def says lit, put out, glows no more (its light and glow read
   assert.equal(glowKind(new THREE.Group(), e({ lit: false }), fire), 'off', 'put out');
   assert.equal(glowKind(new THREE.Group(), e({ on: false }), newest('core-campfire')), 'off');
 });
+
+test('#5436: a television switched on by its entry (`showing` leaves off) is on for its old def, and off again', () => {
+  const tv1 = lib.get('core-television@1')!;
+  assert.deepEqual(drawnState(thingState(node('n', 'eden:television', 'e_x', {}), TABLE)!, tv1), { on: false }, 'off by default');
+  assert.deepEqual(drawnState(thingState(node('n', 'eden:television', 'e_x', { 28: 'eden:garden' }), TABLE)!, tv1), { on: true }, 'switched on: the garden');
+  assert.deepEqual(drawnState(thingState(node('n', 'eden:television', 'e_x', { 28: 'eden:off' }), TABLE)!, tv1), { on: false }, 'switched off');
+  assert.equal(look('eden:television', 'core-television', { 28: 'eden:sea' }).on, true, 'the newest def too');
+  assert.equal(thingState(node('n', 'eden:radio', 'e_x', { 28: 1, 29: 'eden:jazz' }), TABLE)!.running, undefined, 'a kind with its own power bool is not given another');
+});

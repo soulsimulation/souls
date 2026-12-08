@@ -56,6 +56,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::host::F_HELD, "host::F_HELD", On::Body),
     r(crate::host::F_SETTLED, "host::F_SETTLED", On::Body),
     r(crate::host::F_LINE, "host::F_LINE", On::Body),
+    r(crate::host::F_GIVES_WAY, "host::F_GIVES_WAY", On::Body),
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),
     r(crate::sky::F_CIVIL_ORIGIN, "sky::F_CIVIL_ORIGIN", On::World),
@@ -111,6 +112,10 @@ const RESERVED: &[Reserved] = &[
     r(106, "catalog F_DESCRIPTION (#6051)", On::Thing),
     r(107, "catalog F_PLACE_IN (#6051)", On::Place),
     r(108, "catalog F_PART_BOX (#6051)", On::Thing),
+    // A creator's uses of any node, one a line (#6447), and the world's own words for a kind (#6449). Kept on things so
+    // no kind's state takes either; the engine reads neither.
+    r(109, "catalog F_USES (#6447)", On::Thing),
+    r(110, "catalog F_KIND_WORDS (#6449)", On::Thing),
     // E107: a thing whose kind's entry says `geometry.under: "open"`, given no box under its slots.
     r(
         crate::kinds::defined::F_UNDER_OPEN,
@@ -133,6 +138,19 @@ const RESERVED: &[Reserved] = &[
         On::Thing,
     ),
 ];
+
+/// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
+/// (101), its description (106), a labelled part's box (108) and its uses (109). The world moves, supports and seats
+/// nothing by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905). They are a thing's numbers
+/// only: see [`sets_words`].
+pub const WORDS: [u64; 5] = [4, 101, 106, 108, 109];
+
+/// Whether setting `field` on a node whose fields are `on` sets a thing's [`WORDS`]. An activity's node is not a
+/// thing: it is read as one by its own fields 1 to 4 ([`crate::activity::Node::from_fields`]), and its field 4 is its
+/// members ([`crate::activity::F_MEMBERS`]), never words.
+pub fn sets_words(on: &std::collections::BTreeMap<u64, crate::encode::Value>, field: u64) -> bool {
+    WORDS.contains(&field) && crate::activity::Node::from_fields(on).is_err()
+}
 
 /// Every engine-reserved node field number above the import's, in the order listed.
 pub fn reserved() -> &'static [Reserved] {
@@ -161,6 +179,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn words_are_a_things_and_an_activitys_members_are_not_words() {
+        use crate::activity::{F_EXPIRES, F_MEMBERS, F_REVISION, F_STATE};
+        use crate::encode::Value;
+        use std::collections::BTreeMap;
+        let thing = BTreeMap::from([(2, Value::Bytes(b"eden-bench".to_vec()))]);
+        for field in WORDS {
+            assert!(sets_words(&thing, field), "{field} on a thing");
+        }
+        assert!(!sets_words(&thing, 13), "a thing's slots are not words");
+        let activity = BTreeMap::from([
+            (F_REVISION, Value::Uint(1)),
+            (F_STATE, Value::Uint(2)),
+            (F_EXPIRES, Value::Uint(0)),
+            (F_MEMBERS, Value::Array(Vec::new())),
+        ]);
+        assert_eq!(F_MEMBERS, 4);
+        assert!(!sets_words(&activity, F_MEMBERS), "an activity's members");
     }
 
     #[test]

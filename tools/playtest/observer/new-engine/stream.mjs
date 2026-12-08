@@ -94,7 +94,7 @@ export async function streamViewer({ world = null, stream = null, pkg = REPLICA_
         v.parts++; v.played = m.p.to;
         for (const id of m.p.removed) v.nodes.delete(id);
         for (const node of m.p.nodes) v.nodes.set(node.id, node);
-        for (const s of m.p.said ?? []) v.saidRecs.push({ ...s, speaker: s.speaker });
+        for (const s of m.p.said ?? []) v.saidRecs.push({ ...s, speaker: s.speaker, seenAt: Date.now() });
       } else if (m.t === 'snapshot') { for (const id of m.s.removed) v.nodes.delete(id); for (const node of m.s.nodes) v.nodes.set(node.id, node); }
       else if (m.t === 'error') v.errors.push(m.message);
     },
@@ -110,8 +110,8 @@ export async function streamViewer({ world = null, stream = null, pkg = REPLICA_
     node: (id) => v.nodes.get(pageKey(id)) ?? null,
     /** A node's links by its client id (`linksOf`), as last played; [] when none were read. */
     links: (id) => linkTable.get(String(id)) ?? [],
-    /** What was said in public since this viewer started: [{speaker (client id), at, words}] */
-    said: () => v.saidRecs.map((s) => ({ speaker: clientKey(s.speaker), at: s.at, words: s.words, private: !!s.private })),
+    /** What was said in public since this viewer started: [{speaker (client id), at, seenAt (local ms it was played), words}] */
+    said: () => v.saidRecs.map((s) => ({ speaker: clientKey(s.speaker), at: s.at, seenAt: s.seenAt, words: s.words, private: !!s.private })),
     /** Waits until `pred(v)` holds (or the viewer errs); → true, or false at the timeout. */
     async until(pred, ms = 30_000) {
       const end = Date.now() + ms;

@@ -11,6 +11,50 @@ fn seating_entry(kind: &str) -> Json {
     replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+/// A standing place's tie carries the links the thing's own leave takes down with it: a panellist's place holds its
+/// `speaker` link and the `floor` its `step_down` ends too; a dancer's holds `dancer` alone; a pool player's `player`.
+#[test]
+fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
+    let entry = |path: &str| {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds")
+            .join(path);
+        replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap()
+    };
+    let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    for (path, form, arg, place, want) in [
+        (
+            "hall/panel.json",
+            "take_a_place",
+            "place",
+            "place_1",
+            vec!["eden:speaker", "eden:floor"],
+        ),
+        (
+            "together/dance_floor.json",
+            "join_the_dance",
+            "spot",
+            "on_the_floor",
+            vec!["eden:dancer"],
+        ),
+        (
+            "play/pool_table.json",
+            "play",
+            "place",
+            "side",
+            vec!["eden:player"],
+        ),
+    ] {
+        let all = skills::form_runner::Args::from([(
+            arg.to_owned(),
+            skills::form_runner::Arg::Name(place.to_owned()),
+        )]);
+        let t = tie_of(&entry(path), form, &all, node).expect("a tie");
+        assert!(t.stand, "{path}: a standing place");
+        assert_eq!(t.links, want, "{path}");
+    }
+}
+
 #[test]
 fn fixture_sit_dispatch_uses_only_the_declared_approach_without_explicit_args() {
     use replica::encode::Value;
@@ -218,6 +262,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     let kinds = Json::Obj(Vec::new());
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([(id, body)])),
         carrying: Arc::new(BTreeSet::new()),
@@ -235,6 +280,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::clone(&map),
     };
     sim::commit::mark_clock_thread();
@@ -652,6 +698,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = |point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -669,6 +716,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     // A point 1 m along the building's own x, 0.1 m up, in the ground's frame.
@@ -729,6 +777,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
     let kinds = Json::Obj(Vec::new());
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -746,6 +795,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         walk_moves: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let up = Vec3::new(1_000_000, room_y + 1_000_000, 0);
@@ -923,6 +973,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
     let id = Id::new(Scope([0xca; 16]), 1).unwrap();
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = |thing: Id, point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -940,6 +991,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let on = sight(square, "east")
@@ -1188,6 +1240,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
     let split = town.split(1);
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([below, on, outside, beside])),
         carrying: Arc::new(BTreeSet::new()),
@@ -1210,6 +1263,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let at_point = |body: Id, thing: Id, p: &str| {
@@ -1286,6 +1340,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
     );
     let toward = BTreeMap::from([(me, room), (you, building)]);
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let aimed = |entry: &Json, body: Id, point: &str| {
         let kinds = Json::Obj(vec![(plain(b.kind()).to_owned(), entry.clone())]);
         Sight {
@@ -1305,6 +1360,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             goals: BTreeSet::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
+            makes: &makes,
             map: Arc::new(Versions::default()),
         }
         .aimed(body, &Name::new(point).unwrap())
@@ -1409,6 +1465,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
     }
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
         carrying: Arc::new(BTreeSet::new()),
@@ -1426,6 +1483,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     // The press move's reach (content/moves/press.json), the move a motorboat's key and a narrowboat's hatch take.
@@ -1556,6 +1614,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
     let split = town.split(1);
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
         carrying: Arc::new(BTreeSet::new()),
@@ -1573,6 +1632,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let d = |from: u64, to: u64| {
@@ -1918,4 +1978,53 @@ fn a_here_selector_ranks_the_same_from_the_cells_on_all_of_eden() {
         found * 2 >= compared,
         "most lists find something: {found} of {compared}"
     );
+}
+
+/// #6520: a run that ended keeps nothing of its places. With no run at the asking cursor any more, the tick drops its
+/// ask and a plan already made for it, and an answer that comes back from the checker after the run ended is not kept.
+#[test]
+fn i6520_an_answer_for_a_run_that_ended_is_dropped_with_its_ask_and_plan() {
+    let generated = testworld::generate(1, 0).unwrap();
+    let imported = import_eden::load(&generated.text).unwrap();
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let body = Id::new(Scope([0x73; 16]), 1).unwrap();
+    let mut acts = Acts::new(Json::Obj(Vec::new()), Vec::new(), header, body.scope());
+    let key = |step| MakeKey {
+        body,
+        intent: Id::new(Scope([0x74; 16]), 9).unwrap(),
+        stage: 0,
+        step,
+    };
+    let pose = replica::pose::Pose {
+        frame: Frame {
+            node: body,
+            slot: None,
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: replica::pose::Support::Slot,
+    };
+    {
+        let mut m = acts.makes.borrow_mut();
+        m.asked.insert(
+            key(1),
+            MakeAsked {
+                pose,
+                kinds: vec![Name::new("test:piece").unwrap()],
+                again: false,
+                sent: true,
+            },
+        );
+        m.ready.insert(key(2), MakePlan::Places(Vec::new()));
+    }
+    // The checker's answer for the ended run arrives.
+    acts.made(key(1), Err(refusal("setdown.no-room", "late")));
+    acts.judge_makes(None);
+    let m = acts.makes.borrow();
+    assert!(m.asked.is_empty(), "the ask is dropped");
+    assert!(
+        m.ready.is_empty(),
+        "no plan is kept, the late answer's nor the earlier one"
+    );
+    assert!(m.back.is_empty(), "the answer is taken off the queue");
 }

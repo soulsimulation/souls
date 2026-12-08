@@ -148,6 +148,26 @@
           "kind": "eden:pie",
           "into": "actor_hand",
           "event": "took_a_pie"
+        },
+        {
+          "change": "timer",
+          "form": "restock",
+          "after_us": 600000000,
+          "event": "restock_due"
+        }
+      ]
+    },
+    "restock": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "pies",
+          "to": 3,
+          "event": "restocked"
         }
       ]
     }
@@ -205,7 +225,9 @@
     "refrigerator": "refrigerator",
     "icebox": "icebox",
     "cooler": "cooler",
-    "kitchen": "kitchen"
+    "kitchen": "kitchen",
+    "handle": "handle",
+    "fridge_door": "fridge door"
   },
   "card": {
     "text": "card",
@@ -214,6 +236,15 @@
       "refrigerator",
       "icebox",
       "cooler"
+    ],
+    "parts": [
+      {
+        "name": "handle",
+        "aka": [
+          "fridge_door"
+        ],
+        "at": "handle"
+      }
     ]
   }
 }

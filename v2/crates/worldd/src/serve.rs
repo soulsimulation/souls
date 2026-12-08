@@ -658,6 +658,14 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 }),
                 _ => None,
             };
+            // #6373: how many it needs to start (`least`; else none when `optional`, one otherwise) and whether its
+            // members are turned to face the others (`turns: false` when hands hold a load).
+            let least = match v.get("least") {
+                Some(Json::Int(n)) => usize::try_from(*n).map_err(|_| "a role's least")?,
+                Some(_) => return Err("a role's least is a whole number".into()),
+                None => usize::from(v.get("need").and_then(Json::str) != Some("optional")),
+            };
+            let turns = v.get("turns") != Some(&Json::Bool(false));
             out.push(Role {
                 name: Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?,
                 place: Name::new(&place).ok_or("a role's place")?,
@@ -666,6 +674,8 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 stands,
                 within,
                 link,
+                least,
+                turns,
             });
         }
         // 0.135 G3: the stands its roles resolve to (from the entry's slots and points) are part of what is pinned; a
@@ -833,18 +843,9 @@ fn served_activities(entries: &[(String, Json)], kinds: &[ActivityKind], moves: 
             .filter_map(|mv| moves.iter().find(|m| m.name == *mv))
             .map(|m| m.reach)
             .min();
-        // Offered (`activity:offer`) only as the engine takes an offer: a pair's kind, or a crew's three roles, the
-        // third taken by several (`sim::activity::offer`); any other is proposed at its thing, and has no offerer.
-        let crew = roles.len() == 3 && a.most > 3;
-        let offerer = (roles.len() == 2 || crew)
-            .then(|| {
-                roles
-                    .iter()
-                    .take(2)
-                    .find(|(_, m)| *m == 1)
-                    .map(|(n, _)| n.clone())
-            })
-            .flatten();
+        // Offered (`activity:offer`) only as the engine takes an offer (#6373): its first role takes one place, and
+        // the offerer takes it; any other is proposed at its thing, and has no offerer.
+        let offerer = a.offerer().map(|r| r.name.as_str().to_owned());
         let asks: i128 = roles
             .iter()
             .filter(|(n, _)| Some(n) != offerer.as_ref())
@@ -1048,14 +1049,19 @@ fn build_from(
         Some(data) => {
             let w =
                 worldd::stock::World::of(data, &json::parse(facts)?, &im.nodes, &im.tree, entries)?;
-            // A placed copy of a yielded kind carries its row from the world's start: in its import's create.
+            // A placed copy of a yielded kind carries its row from the world's start, and a stocked copy starts with
+            // its row's count (#6369): both in its import's create.
             for e in &mut im.effects {
                 if let replica::effects::Body::Changes(cs) = &mut e.body {
                     for c in cs {
                         if let replica::effects::Change::Create { node, fields, .. } = &mut c.change
-                            && let Some(f) = w.placed.get(node)
                         {
-                            fields.extend(f.clone());
+                            if let Some(f) = w.placed.get(node) {
+                                fields.extend(f.clone());
+                            }
+                            if let Some((field, count)) = w.counts.get(node) {
+                                fields.insert(*field, count.clone());
+                            }
                         }
                     }
                 }
@@ -3392,14 +3398,56 @@ fn archiving(
     waits: &'static [u64],
 ) -> std::thread::JoinHandle<Result<(), Refusal>> {
     measures::ARCHIVE.recovering();
+    // #5731: at a stop (SIGTERM, SIGINT) the archiver is asked first, before the stream's drain, and publishes its open
+    // window as it stands beside that drain; after the drain the stop waits for it in what time the stop has left, never
+    // more than [`LAST_WINDOW_WITHIN`]. A store that does not answer loses the last seconds, and the line says so.
+    let last = Arc::new(LastWindow::default());
+    // The order matters: this ask is set on the serve thread before the world listens, so before the stream's hook (set
+    // on its own thread once it serves); asked after the drain instead, the archiver would have no time left.
+    {
+        let last = Arc::clone(&last);
+        crate::stopped::on_stop(move |_| {
+            last.asked.store(true, std::sync::atomic::Ordering::Release)
+        });
+    }
+    {
+        let last = Arc::clone(&last);
+        crate::stopped::on_stop_after(move |by| {
+            let until = by.min(std::time::Instant::now() + LAST_WINDOW_WITHIN);
+            while !last.done.load(std::sync::atomic::Ordering::Acquire)
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            eprintln!(
+                "worldd: the history's last window {} before the stop",
+                if last.done.load(std::sync::atomic::Ordering::Acquire) {
+                    "is written"
+                } else {
+                    "is not written"
+                }
+            );
+        });
+    }
     std::thread::spawn(move || {
         // The open is the world's start too: its reads are patient (#1960), and tried again until answered (R17).
         let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?;
         // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
         // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
-        persistently(waits, || archive_parts(a, &mut feed, &text, &closed))
+        persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
             .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))
     })
+}
+
+/// The longest a stop waits for the archiver's last window after the stream's drain (#5731).
+const LAST_WINDOW_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A stop's ask of the archiver (#5731): `asked` once the stop has come, `done` once its open window as it stood then is
+/// written.
+#[derive(Default)]
+struct LastWindow {
+    asked: std::sync::atomic::AtomicBool,
+    done: std::sync::atomic::AtomicBool,
 }
 
 /// The archiver's loop once open ([`archiving`]).
@@ -3408,6 +3456,7 @@ fn archive_parts(
     feed: &mut Feed,
     text: &sim::text::Store,
     closed: &impl Fn(u64),
+    last: &LastWindow,
 ) -> Result<(), Refusal> {
     // How far its closed objects reach, for the log's compactor (#3837).
     let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
@@ -3417,6 +3466,32 @@ fn archive_parts(
     // Whether the last batch read from the log moved on: the next is read at once.
     let mut reading = false;
     loop {
+        // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
+        // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
+        // signal. Looked at each pass, at least every `POLL * 20`.
+        if last.asked.load(std::sync::atomic::Ordering::Acquire) {
+            while let Ok((n, bytes)) = feed.rx.try_recv() {
+                feed.handover.took(bytes.len());
+                if a.is_based() {
+                    a.refresh_redactions(text.redactions())?;
+                }
+                a.push(n, bytes)?;
+            }
+            while from_log(&mut a, feed, text)? {}
+            if a.is_based() {
+                a.refresh_redactions(text.redactions())?;
+            }
+            a.publish_open()?;
+            for (k, v) in a.open_views()? {
+                a.shelf.put_view(&k, &v)?;
+            }
+            a.shelf.flush()?;
+            publish(&a);
+            last.done.store(true, std::sync::atomic::Ordering::Release);
+            loop {
+                std::thread::park();
+            }
+        }
         if a.is_based() && a.refresh_redactions(text.redactions())? {
             fresh = true;
         }
@@ -4962,7 +5037,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
                 if let Some(d) = writer.drainer() {
                     let stopping = Arc::clone(&stopping);
-                    crate::stopped::on_stop(move || {
+                    crate::stopped::on_stop(move |_| {
                         use std::sync::atomic::Ordering;
                         stopping.0.store(true, Ordering::Release);
                         let parked = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -5504,6 +5579,84 @@ mod tests {
             Some("eden:harvest_together"),
             "a harvest is played at its basket"
         );
+    }
+
+    /// #6373: what a role needs, whether it turns and who may offer are read from the entry, never from its shape. The
+    /// carry offers in its front, needs none at its side and turns nobody; the hall panel (three roles, 125 members, as
+    /// the carry's shape was) is not offered, its first role taking four places; frisbee's three one each take is.
+    #[test]
+    fn roles_least_turns_and_offerer_come_from_the_entry() {
+        let read = |t: &str| json::parse(t).unwrap();
+        let entries = [
+            (
+                "mars:carry".to_owned(),
+                read(include_str!(
+                    "../../../../content/kinds/construction/carry.json"
+                )),
+            ),
+            (
+                "eden:hall_panel".to_owned(),
+                read(include_str!("../../../../content/kinds/hall/panel.json")),
+            ),
+            (
+                "eden:frisbee".to_owned(),
+                read(include_str!("../../../../content/kinds/play/frisbee.json")),
+            ),
+        ];
+        let kinds = activity_kinds(&entries).unwrap();
+        let of = |k: &str| {
+            kinds
+                .iter()
+                .find(|a| a.name.as_str().starts_with(&format!("{k}_activity@")))
+                .unwrap()
+        };
+        let facts = |k: &ActivityKind| -> Vec<(String, usize, usize, bool)> {
+            k.roles
+                .iter()
+                .map(|r| (r.name.as_str().to_owned(), k.places(r), r.least, r.turns))
+                .collect()
+        };
+        let row = |n: &str, p, l, t| (n.to_owned(), p, l, t);
+        let carry = of("mars:carry");
+        assert_eq!(
+            facts(carry),
+            [
+                row("mars:front", 1, 1, false),
+                row("mars:back", 1, 1, false),
+                row("mars:side", 4, 0, false)
+            ]
+        );
+        let offerer = |k: &ActivityKind| k.offerer().map(|r| r.name.as_str().to_owned());
+        assert_eq!(offerer(carry).as_deref(), Some("mars:front"));
+        let panel = of("eden:hall_panel");
+        assert_eq!(
+            facts(panel),
+            [
+                row("eden:speaker", 4, 1, true),
+                row("eden:listener", 120, 0, true),
+                row("eden:moderator", 1, 1, true)
+            ]
+        );
+        assert_eq!((panel.most, offerer(panel)), (125, None));
+        let frisbee = of("eden:frisbee");
+        assert_eq!(offerer(frisbee).as_deref(), Some("eden:end_a"));
+        assert_eq!(
+            frisbee.roles.iter().map(|r| r.least).collect::<Vec<_>>(),
+            [1, 1, 0]
+        );
+        // The served facts say the same: the panel has no offerer.
+        let served = served_activities(&entries, &kinds, &worldd::moves::library().unwrap());
+        let list = served.get("activities").and_then(Json::arr).unwrap();
+        let said = |k: &str| {
+            list.iter()
+                .find(|a| a.get("kind").and_then(Json::str) == Some(k))
+                .and_then(|a| a.get("offerer"))
+                .and_then(Json::str)
+                .map(str::to_owned)
+        };
+        assert_eq!(said("mars:carry").as_deref(), Some("mars:front"));
+        assert_eq!(said("eden:hall_panel"), None);
+        assert_eq!(said("eden:frisbee").as_deref(), Some("eden:end_a"));
     }
 
     #[test]

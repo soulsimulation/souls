@@ -12,7 +12,8 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { turn } from '../adapters/claude-headless.mjs';
+import { turn as claudeTurn } from '../adapters/claude-headless.mjs';
+import { turnReservation } from '../world-budget.mjs';
 import { pairSeat, CLI, REPLICA_PKG, lastJson } from './seat.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 
@@ -108,16 +109,51 @@ export function refusalRate(intents) {
   return { intents: n, refused, per1000: r(refused), causes: [...causes].sort((a, b) => b[1] - a[1]).map(([cause, k]) => ({ cause, n: k, per1000: r(k) })) };
 }
 
-/** A live battery seat: the interface battery.mjs's episode uses (onboard, deliver, commands, skipped, cli, stop). */
-export async function liveSeat({ world, dir, label = 'wren', name = 'Wren', model = 'sonnet', effort = null, maxWallSec = 300, log = () => {} }) {
+const round = (x) => Math.round(x * 1e6) / 1e6;
+/** The run's paid cap (`--max-usd`) as a ledger with the world budget's calls (arena/world-budget.mjs, #1098): before
+ *  each provider call a turn reserves its worst case (`turnReservation`), and one that would take what is spent and
+ *  reserved past `maxUsd` is refused before the call; after it, the reservation is settled with the turn's real cost (an
+ *  unknown cost counts as the whole reservation). */
+export function runCap(maxUsd) {
+  if (!(maxUsd > 0)) throw new Error('a live seat needs --max-usd (the run\'s paid cap)');
+  let spent = 0, reserved = 0;
+  return {
+    maxUsd, get spentUsd() { return round(spent); }, get reservedUsd() { return round(reserved); },
+    /** Whether a session's first turn (no context known, the largest reservation) still fits: the run stops before an
+     *  episode whose first turn would be refused. */
+    fitsFirstTurn: () => spent + reserved + turnReservation(null).usd <= maxUsd + 1e-9,
+    reserve(seat, { contextTokens = null } = {}) {
+      const plan = turnReservation(contextTokens);
+      if (spent + reserved + plan.usd > maxUsd + 1e-9) return { ok: false, reason: `run cap: spent $${round(spent)} + this turn's worst case $${plan.usd} would pass $${maxUsd}` };
+      reserved += plan.usd;
+      return { ok: true, seat, usd: plan.usd, capUsd: plan.capUsd, basis: plan.basis };
+    },
+    settle(r, costUsd) {
+      if (!r?.ok || r.settled) return; r.settled = true;
+      reserved = Math.max(0, reserved - r.usd); spent += Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : r.usd;
+    },
+  };
+}
+
+/** The context a session's next call starts from: its last call's input, cache and output tokens (world-budget.mjs). */
+export const lastContext = (stream) => {
+  const u = (stream ?? []).filter((e) => e?.type === 'assistant' && e.message?.usage).at(-1)?.message.usage;
+  return u ? (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0) : null;
+};
+
+/** A live battery seat: the interface battery.mjs's episode uses (onboard, deliver, commands, skipped, cli, stop).
+ *  `budgets`: ledgers each turn reserves its worst case from before its provider call (the episode world's budget, the
+ *  run's cap); a turn any of them refuses is not made, and `budgetRefused` says why. `turn`: the provider
+ *  (claude-headless's), or a stand-in with its interface. */
+export async function liveSeat({ world, dir, label = 'wren', name = 'Wren', model = 'sonnet', effort = null, maxWallSec = 300, budgets = [], turn = claudeTurn, log = () => {} }) {
   const seatDir = join(dir, 'seats', label);
   mkdirSync(seatDir, { recursive: true });
-  let v2 = null, sessionId = randomUUID(), turns = 0;
+  let v2 = null, sessionId = randomUUID(), turns = 0, contextTokens = null;
   const transcript = join(seatDir, 'turns.jsonl'), skipped = [], usage = { turns: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, wallMs: 0, denied: 0 };
   const note = (rec) => appendFileSync(transcript, JSON.stringify({ t: new Date().toISOString(), ...rec }) + '\n');
   let running = null;
   const self = {
-    info: { id: label, soulName: name, adapter: 'claude-headless', model }, dir: seatDir, skipped, usage,
+    info: { id: label, soulName: name, adapter: 'claude-headless', model }, dir: seatDir, skipped, usage, budgetRefused: null,
     commands: () => join(seatDir, 'commands.jsonl'),
     cli: (...words) => v2.cli(...words),
     async onboard() {
@@ -132,19 +168,41 @@ export async function liveSeat({ world, dir, label = 'wren', name = 'Wren', mode
     },
     /** One owner message: one turn (the kickoff first, in the same prompt, on the session's first turn). */
     deliver(m) {
+      running = (running ?? Promise.resolve()).then(() => self.turn(m));
+      return running;
+    },
+    /** One turn: reserved from every budget before the provider call, settled with its cost after. → the turn, or null */
+    async turn(m) {
       const text = (turns === 0 ? `${kickoffText(name)}\n\n` : '') + messageText(m);
-      const resume = turns++ > 0;
-      running = turn({ cwd: self.folder, sessionId, resume, model, effort, text, allowedTools: LIVE_ALLOWED, maxWallSec, ctxMax: 0 }).then((r) => {
+      const holds = [];
+      for (const b of budgets) {
+        const h = await b.reserve(label, { contextTokens });
+        if (!h.ok) {
+          holds.forEach((x, k) => budgets[k].settle(x, 0));
+          self.budgetRefused = h.reason; note({ message: m.id, refused: 'budget', reason: h.reason });
+          log(`${label}: turn refused before the call: ${h.reason}`);
+          return null;
+        }
+        holds.push(h);
+      }
+      const capUsd = holds.length ? Math.min(...holds.map((h) => h.capUsd)) : null;
+      const resume = turns++ > 0, before = usage.costUsd;
+      return turn({ cwd: self.folder, sessionId, resume, model, effort, text, allowedTools: LIVE_ALLOWED, maxWallSec, ctxMax: 0,
+        ...(capUsd != null ? { maxBudgetUsd: capUsd, maxOutputTokens: 4_096 } : {}) }).then((r) => {
         sessionId = r.sessionId ?? sessionId;
-        usage.turns++; usage.costUsd = r.usage?.costUsd ?? usage.costUsd; usage.wallMs += r.wallMs ?? 0;
+        // `claude -p --resume` reports the session's total so far (#1098): this turn's cost is the difference; a turn killed
+        // at its wall limit has no known cost, and its whole reservation counts
+        const total = r.usage?.costUsd ?? null, cost = r.timedOut || total == null || total < before ? null : round(total - before);
+        holds.forEach((h, k) => budgets[k].settle(h, cost));
+        contextTokens = lastContext(r.stream) ?? contextTokens;
+        usage.turns++; usage.costUsd = round(before + (cost ?? Math.max(0, ...holds.map((h) => h.usd)))); usage.wallMs += r.wallMs ?? 0;
         usage.tokensIn += (r.usage?.inputTokens ?? 0) + (r.usage?.cachedTokens ?? 0) + (r.usage?.cacheCreationTokens ?? 0); usage.tokensOut += r.usage?.outputTokens ?? 0;
         usage.denied += r.stream.filter((e) => e.type === 'user').flatMap((e) => e.message?.content ?? []).filter((c) => c.type === 'tool_result' && /requires approval|permission/i.test(String(c.content ?? ''))).length;
         writeFileSync(join(seatDir, `turn-${usage.turns}.jsonl`), r.stream.map((e) => JSON.stringify(e)).join('\n') + '\n');
-        note({ turn: usage.turns, message: m.id, wallMs: r.wallMs, exit: r.exit, timedOut: r.timedOut, final: String(r.finalText ?? '').slice(0, 600), tools: r.toolCalls.map((c) => c.cmd ?? c.name) });
-        log(`${label}: turn ${usage.turns} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s (${r.toolCalls.length} tools)`);
+        note({ turn: usage.turns, message: m.id, wake: text, wallMs: r.wallMs, exit: r.exit, timedOut: r.timedOut, costUsd: cost, final: String(r.finalText ?? '').slice(0, 600), tools: r.toolCalls.map((c) => c.cmd ?? c.name) });
+        log(`${label}: turn ${usage.turns} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s (${r.toolCalls.length} tools, $${cost ?? '?'})`);
         return r;
-      }).catch((e) => { note({ turn: turns, error: e.message }); return null; });
-      return running;
+      }).catch((e) => { holds.forEach((h, k) => budgets[k].settle(h, null)); note({ turn: turns, error: e.message }); return null; });
     },
     wakeLoop() {},
     settle: () => running ?? Promise.resolve(null),

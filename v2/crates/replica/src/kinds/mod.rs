@@ -436,6 +436,17 @@ impl Kinds {
         self.by_hash.get(self.by_name.get(full)?)
     }
 
+    /// Reads `full` as the loaded kind `loaded` from now on (#6520): a world's header pins a kind by a hash of its own
+    /// making, and a reader of these definitions is asked for it by that name. False, and nothing changes, when
+    /// `loaded` is not loaded.
+    pub fn also_named(&mut self, full: &str, loaded: &str) -> bool {
+        let Some(hash) = self.by_name.get(loaded).copied() else {
+            return false;
+        };
+        self.by_name.insert(full.to_owned(), hash);
+        true
+    }
+
     /// The kind with this hash, if it is loaded.
     pub fn by_hash(&self, hash: &Hash) -> Option<&KindDef> {
         self.by_hash.get(hash)

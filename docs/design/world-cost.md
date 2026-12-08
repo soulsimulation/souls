@@ -1,5 +1,20 @@
 # World cost
 
+## Decisions of 6 Dec 2026
+
+Binding, from the server lane's tracker [#6395](https://github.com/soulsimulation/souls/issues/6395). This page measures the earlier server (one Node program per
+world, and shards of several) and is kept as a record.
+
+- The order is: measure, guard, sleep, then more machines on a trigger. #6526 reads what a world costs on the new
+  engine; its numbers replace this page's.
+- Sleep is the way an empty world costs in proportion to its activity: a planned exit, every owed tick run on
+  waking, each due change committed at its due world time. A sleeping world that nobody is connected to or
+  watching is not started for its own due changes (#6531).
+- A full machine refuses a new world in one plain line. Nothing is killed for memory (#5491).
+- Not built before a measurement asks for it: several worlds in one program or behind one gateway, and sharing a
+  template's bytes between awake worlds. The recommendation below to build shards is withdrawn; the shard program
+  leaves with the earlier server (#6403).
+
 ## Several worlds in one program (#2300)
 
 Today every world in memory is its own program. About 210 MB of each is the program rather than the world (#1973):
@@ -96,6 +111,8 @@ in the program. The load gauges are one per program.
 | `apps/server/src/moderation/classifier.ts` (`selected`), `god/context-timing.ts` (`emitted`) | The upload classifier and the timing budget are per program | Form 2 |
 
 ### Recommendation
+
+*Withdrawn on 6 Dec 2026: see the decisions at the top of this page.*
 
 Build form 2 as **shards**: one program holding up to *k* worlds. Form 1 saves only 5 to 12 % because each isolate
 keeps its own code and state, and that does not pay for a supervisor. Form 2 roughly halves an Eden world and

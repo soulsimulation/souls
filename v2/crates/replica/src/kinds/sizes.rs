@@ -62,6 +62,23 @@ impl Size {
         }
     }
 
+    /// How much further than a standard body this class reaches, mm (#6521): every reach is counted from the body's
+    /// edge, so it grows by the class's radius less the standard radius. Never below 0: a small body reaches as far
+    /// as a standard one.
+    pub const fn reach_more_mm(self) -> i64 {
+        let more = self.radius_mm() - Size::Standard.radius_mm();
+        if more > 0 { more } else { 0 }
+    }
+
+    /// The least distance between the centres of a body of this class and one of `other` at rest, mm: both radii,
+    /// a small body counted as standard (two standard bodies, or a small and a standard, keep 560 mm). Births, the
+    /// make-way's step aside and step back, and a restart's placing keep each pair of bodies this far apart.
+    pub const fn apart_mm(self, other: Size) -> i64 {
+        let least = Size::Standard.radius_mm();
+        let (a, b) = (self.radius_mm(), other.radius_mm());
+        (if a > least { a } else { least }) + (if b > least { b } else { least })
+    }
+
     /// The class's name, as a kind's `size` field gives it.
     pub fn name(self) -> &'static str {
         match self {
@@ -159,6 +176,28 @@ impl Build {
         Support::Surface {
             surface,
             height: self.hover_mm * 1000,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Size;
+
+    /// #6376: two bodies' least distance at rest is both radii, a small body counted as standard.
+    #[test]
+    fn apart_is_both_radii_a_small_body_counted_as_standard() {
+        for (a, b, mm) in [
+            (Size::Standard, Size::Standard, 560),
+            (Size::Medium, Size::Medium, 780),
+            (Size::Standard, Size::Large, 780),
+            (Size::Small, Size::Small, 560),
+            (Size::Small, Size::Standard, 560),
+            (Size::Standard, Size::Giant, 1_580),
+            (Size::Large, Size::Medium, 890),
+        ] {
+            assert_eq!(a.apart_mm(b), mm, "{a:?} with {b:?}");
+            assert_eq!(b.apart_mm(a), mm, "{b:?} with {a:?}");
         }
     }
 }

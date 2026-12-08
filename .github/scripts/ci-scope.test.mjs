@@ -5,20 +5,21 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { FULL_EVENTS, GOD_SKILL_TESTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
+import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
-// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly).
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
-/** BY_DIFF less the pick-up check, which only the pin's own paths select (K36b). */
-const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup');
+/** BY_DIFF less the pick-up check and the playtest tests, which only their own paths select (K36b, #6669). */
+const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest');
 
 /** The parallel legs of a kind split by test-legs.mjs (launcher-0 ...), in matrix order. */
 const LEGS = kind => JOBS.filter(j => j.kind === kind).map(j => j.name);
 
 test('docs and plain tools changes run no job', () => {
-  assert.deepEqual(names(['README.md', 'docs/TESTING.md', 'tools/playtest/x.mjs']), []);
+  assert.deepEqual(names(['README.md', 'docs/TESTING.md', 'tools/coordinator/x.mjs']), []);
   assert.equal(jobsFor(['docs/a.md']).scope, 'none');
 });
 
@@ -79,7 +80,7 @@ test('routing: the server shards and the long legs go to CI_HEAVY_RUNNER; the sh
 
 test('routing: the short legs go to CI_LIGHT_RUNNER when set; native and latency keep their wall-time budgets hosted', () => {
   const light = JOBS.filter(j => j.light).map(j => j.name).sort();
-  assert.deepEqual(light, ['client-cli', 'kinds', 'pickup', 'soul-tools', 'types-web', 'web']);
+  assert.deepEqual(light, ['client-cli', 'kinds', 'pickup', 'playtest', 'playtest-nightly', 'soul-tools', 'types-web', 'web']);
   for (const job of JOBS) assert.deepEqual(runnerFor(job, 'souls-heavy', 'souls-light'), job.heavy ? 'souls-heavy' : job.light ? 'souls-light' : 'ubuntu-latest', job.name);
   for (const kind of ['native', 'latency']) assert.equal(runnerFor(JOBS.find(j => j.kind === kind), 'souls-heavy', 'souls-light'), 'ubuntu-latest', kind);
   assert.ok(jobsFor(['package.json']).include.some(j => j.light === true), 'the flag reaches the matrix');
@@ -104,7 +105,7 @@ test('the soul-tools job runs on its own paths, full scope included, and on noth
 });
 
 test('the kinds job (case files) runs only when a kind, the form rules or the entry tools change; full scope never adds it (F1)', () => {
-  for (const f of ['content/kinds/chair.json', 'packages/form-rules/cases/kettle.json', 'packages/form-rules/src/rules.ts', 'tools/entry/check.mjs']) assert.ok(names([f]).includes('kinds'), f);
+  for (const f of ['content/kinds/chair.json', 'packages/form-rules/cases/kettle.json', 'packages/form-rules/src/rules.ts', 'tools/entry/check.mjs', 'content/activities/party.json']) assert.ok(names([f]).includes('kinds'), f);
   for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'apps/server/src/world.ts', 'content/worlds/eden/map.json', 'content/asks/a.json', 'tools/world-launcher/soul/eden.mjs']) assert.ok(!names([f]).includes('kinds'), f);
   assert.ok(names(['pnpm-lock.yaml', 'content/kinds/chair.json']).includes('kinds'), 'full scope with a kind in it still runs the kinds');
   assert.ok(names(null).includes('kinds'), 'the daily and manual full runs run them');
@@ -120,7 +121,7 @@ test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; 
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
 });
 
-const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client'];
+const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-edit', 'v2-wasm', 'v2-client'];
 test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing else (K15, #2637)', () => {
   for (const files of [['v2/x.rs'], ['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock']]) {
     assert.deepEqual(names(files), V2_NAMES, files.join());
@@ -160,6 +161,11 @@ test('affected paths: content the v2 world loads runs every v2 leg; other conten
   for (const f of ['content/asks/a.json', 'content/tunes/a.json', 'content/library/a.json']) assert.ok(V2_LEGS.every(leg => !V2_PATHS[leg].test(f)), f);
   // content/worlds stays unmapped for today's gate (today's server loads it), so every job runs
   assert.deepEqual(names(['content/worlds/eden/map.json']), FULL);
+});
+test('affected paths: a Soul Actions case runs the rust and sim legs, which check it on the Rust rules (#6364)', () => {
+  for (const f of ['packages/form-rules/cases/kettle.json', 'packages/form-rules/cases/who/vehicles.json'])
+    assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-rust', 'v2-sim'], f);
+  assert.equal(V2_PATHS.rust.test('packages/form-rules/src/rules.ts'), false);
 });
 test('affected paths: v2 docs run no leg except the MCP page the client reads', () => {
   assert.deepEqual(names(['v2/docs/TRUNK.md']), []);
@@ -358,8 +364,6 @@ test('ci-ok: a ready pull_request with only light legs green passes; a failed le
   assert.equal(verdict(needs), 'pass');
   assert.equal(verdict({ ...needs, QUALIFY: 'failure' }), 'fail', 'a light leg that failed');
   assert.equal(verdict({ ...needs, SMOKE: 'failure' }), 'fail');
-  assert.equal(verdict({ ...needs, CODEX_FILES: 'failure' }), 'fail', 'a PR that changes Codex files (#5068)');
-  assert.equal(verdict({ ...needs, CODEX_FILES: 'success' }), 'pass');
   const none = run('--files', 'tools/world-launcher/a.test.mjs', '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
   assert.equal(verdict({ ...needs, ANY: none.any, QUALIFY: 'skipped', SMOKE_SELECTED: none.smoke, SMOKE: 'skipped' }), 'pass', 'nothing of its own to run');
   assert.match(ok, /if: needs\.scope\.outputs\.deferred == 'true'[\s\S]*?exit 1/, 'outside the window a deferred run still fails');
@@ -436,7 +440,7 @@ test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and the
   const plan = jobsFor(LOW);
   assert.equal(plan.scope, 'low-risk');
   assert.deepEqual(plan.include.map(j => j.name), ['soul-tools', 'kinds', ...V2_NAMES]);
-  assert.deepEqual(names(LOW.filter(f => !/^content\/(kinds|moves)\//.test(f))), ['soul-tools', 'kinds']);
+  assert.deepEqual(names(LOW.filter(f => !/^(?:content\/(?:kinds|moves)|packages\/form-rules\/cases)\//.test(f))), ['soul-tools', 'kinds']);
   for (const n of SKIPPED) assert.ok(!names(LOW).includes(n), n);
   assert.equal(smokeFor(LOW), false);
   for (const f of LOW) assert.deepEqual(names([f]).filter(n => SKIPPED.includes(n)), [], f);
@@ -485,13 +489,15 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'apps/server/src/world.ts', 'changes/server.md'].join(','), '--event', 'merge_group');
-  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && j.name !== 'pickup').map(j => j.name), 'true']);
+  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && j.name !== 'pickup' && j.name !== 'playtest').map(j => j.name), 'true']);
 });
 
-test('v2-worldd-nightly runs only in the daily and manual full runs, the runs where ci.sh runs the nightly tests', () => {
-  for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes('v2-worldd-nightly'), event);
-  for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes('v2-worldd-nightly'), event);
-  for (const f of ['v2/crates/worldd/tests/edit_served.rs', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes('v2-worldd-nightly'), f);
+test('v2-worldd-nightly and v2-worldd-slots run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots']) {
+    for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
+    for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
+    for (const f of ['v2/crates/worldd/tests/edit_served.rs', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
+  }
 });
 
 
@@ -646,6 +652,38 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, codex-files, qualify, smoke, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
+});
+
+test('client-moved (#6216): under v2/client/ a PR changes only the world\'s side; anything else fails with one line naming soul', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  client-moved:'), workflow.indexOf('\n  qualify:'));
+  const side = new RegExp(/WORLD_SIDE: '([^']+)'/.exec(job)[1].replace(/\\\\/g, '\\'));
+  const refused = (f) => f.startsWith('v2/client/') && !side.test(f);
+  for (const f of ['v2/client/release.json', 'v2/client/README.md', 'v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/served/serve.mjs',
+    'v2/client/served/switch.mjs', 'v2/client/served/served.test.mjs', 'v2/client/served/switch.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'apps/web/src/main.tsx']) assert.equal(refused(f), false, f);
+  for (const f of ['v2/client/src/cli/souls.mjs', 'v2/client/skill/SKILL.md', 'v2/client/skills/creator.md', 'v2/client/served/build.mjs', 'v2/client/served/eden.mjs',
+    'v2/client/pin.mjs.bak', 'v2/client/test/other.test.mjs']) assert.equal(refused(f), true, f);
+  assert.equal(job.match(/::error/g).length, 1, 'one line');
+  assert.match(job, /::error[^\n]*soulsimulation\/soul/);
+  assert.doesNotMatch(job, /label/i, 'by path, with no label');
+  assert.match(workflow.slice(workflow.indexOf('\n  ci-ok:')), /case "\$CLIENT_MOVED" in failure\|cancelled\)/);
+});
+
+test('the playtest job runs on tools/playtest changes and the full runs; playtest-nightly only in the full runs (#6669)', () => {
+  for (const f of ['tools/playtest/runs/cast.mjs', 'tools/playtest/scenarios/casts/smoke-duo.json']) assert.deepEqual(names([f]), ['playtest'], f);
+  assert.ok(names(['.github/scripts/playtest-tests.mjs']).includes('playtest'), 'the list itself (and, as .github, every job)');
+  for (const f of ['pnpm-lock.yaml', 'apps/server/src/world.ts', 'tools/coordinator/x.mjs']) assert.ok(!names([f]).includes('playtest'), f);
+  assert.ok(jobsFor(null).include.some(j => j.name === 'playtest') && jobsFor(null).include.some(j => j.name === 'playtest-nightly'));
+  assert.ok(!names(['tools/playtest/x.mjs', 'package.json']).includes('playtest-nightly'));
+});
+
+test('every tools/playtest test file is in exactly one of the playtest sets or left out with a reason (#6669)', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const all = playtestTestFiles(root), ci = playtestSet('ci', root), nightly = playtestSet('nightly', root), out = Object.keys(LEFT_OUT);
+  for (const f of [...NIGHTLY, ...out]) assert.ok(all.includes(f), `${f} is listed but does not exist`);
+  for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
+  assert.deepEqual([...ci, ...nightly, ...out].sort(), all);
+  assert.ok(ci.length > 100, `${ci.length} files in the playtest job`);
 });

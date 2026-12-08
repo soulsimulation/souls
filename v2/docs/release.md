@@ -16,7 +16,7 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the six v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the seven v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
@@ -25,9 +25,10 @@ that tree (`cargo check`).
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the six CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the seven CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
+- `v2-worldd-long`: another of those legs (worldd's long test files, ci.sh `WORLDD_LONG`)
 - `v2-worldd-edit`: another of those legs (worldd's tests/edit_served.rs)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
@@ -74,7 +75,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `gateway-upgrade` (never in the same step as a world's deploy: the step lock), after `mailbox apply` gave the
    owner's messages their settings where missing (the mailbox key, made once; `--mailbox-key` in `directory.args`;
    `--mailbox <directory> --mailbox-key` in each `gateway-<world>.env`; a rerun restarts a gateway or the directory
-   that had already moved when its file changed); then the page (`/usr/local/lib/souls/web`);
+   that had already moved when its file changed) and `inbox apply` gave each gateway without it `--inbox-dir <the
+   folder of its --tokens>/inbox` (words kept for an away Soul, #6535; `inbox plan` in the summary); then the page (`/usr/local/lib/souls/web`);
    then the served client (`/usr/local/lib/souls/client`, which a world's address answers from, `v2/client/served/serve.mjs`);
    last the directory (`souls-directory`), then the viewers' origin (`souls-origin`). For each, the release's program
    (`/usr/local/lib/souls/directoryd`, the folder `/usr/local/lib/souls/origin`) and unit file go in beside the old ones

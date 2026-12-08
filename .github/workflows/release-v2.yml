@@ -169,6 +169,13 @@ jobs:
           npm --prefix v2/web ci
           node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets"
           node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: ${{ inputs.part != 'move' }}
+      - name: The chat-app connector's packages
+        if: ${{ inputs.part != 'move' }}
+        # The bundle's mcp.tar (install.sh mcp, #6236) carries the connector's named imports, and refuses one that is
+        # not installed: zod, through @souls/ground. Only that package is installed.
+        run: pnpm install --frozen-lockfile --filter @souls/ground
       - name: Bundle and its manifest
         if: ${{ inputs.part != 'move' }}
         env:
@@ -245,6 +252,12 @@ jobs:
         run: |
           bash v2/tools/ops/release/release.sh remote mailbox plan 2>&1 | tee "$RUNNER_TEMP/mailbox.txt"
           { echo "Mailbox settings ($([ "$DRY_RUN" != false ] && echo 'dry run: not applied' || echo 'applied by the move'))"; echo '```'; cat "$RUNNER_TEMP/mailbox.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # #6535: which gateways lack --inbox-dir (words kept for an away Soul), read only; the move adds it.
+      - name: The kept inbox (plan)
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+        run: bash v2/tools/ops/release/release.sh remote inbox plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       # #6199: what the move would do to the Eden alias in the world-authority map, read only; a held one is a warning.
       - name: The Eden alias (plan)
         if: ${{ inputs.part != 'stage' }}

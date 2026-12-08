@@ -9,11 +9,13 @@
 //!   members: for each, its role, its body, its Soul, the membership link and the intent that joined it, so a resent
 //!   join is answered from the node and makes no second membership.
 //! - **A role has places** (#5372): as many as its link's `most` ([`ActivityKind::places`]); a join names one by its
-//!   role's name or takes [`ANY`] free place.
+//!   role's name or takes [`ANY`] free place ([`ActivityKind::next_role`]). A role needs `least` members before the
+//!   activity starts, and says whether its members are turned to face the others (`turns`, #6373).
 //! - **Membership is a link** from the body to the activity, owned by the activity's end (T1: the activity is a node
 //!   with one owner, `v2/docs/zones.md` rule 4), so the node and its links are in the log and survive a restart.
 //!
-//! A kind is decoded from `{1: name, 2: revision, 3: [{1: role, 2: place, 3: [want, ...]}, ...], 4: proposal lasts
+//! A kind is decoded from `{1: name, 2: revision, 3: [{1: role, 2: place, 3: [want, ...], 4?: move, 5?: stands,
+//! 6?: within, 7?: least (one when absent), 8?: turns (1 or 0, 1 when absent)}, ...], 4: proposal lasts
 //! µs, 5: leave within µs, 6?: members at most (two when absent), 7?: 1 when its moves go on the world's beat, 8?: the role that follows}`, a want as in a move (`replica::moves`): `{1: 1 every | 2 one | 3 named, 2: class number
 //! or resource name}`.
 
@@ -57,7 +59,7 @@ pub const F_MEMBERS: u64 = 4;
 /// reader takes these rows from an activity's node only, never as field 15 of any node.
 pub const F_RIDES: u64 = 15;
 
-/// A join's place that takes any free place (#5372): the first role, in the kind's order, with a place left. A name, as
+/// A join's place that takes any free place (#5372): the role [`ActivityKind::next_role`] gives. A name, as
 /// an intent's text parameter must be (a text with no namespace is words, `text-not-a-name`).
 pub const ANY: &str = "souls:any";
 
@@ -81,6 +83,12 @@ pub struct Role {
     /// The link a member of this role holds on the activity's thing while it is a member (B10, #4239): the entry's
     /// link of the role's name, which its forms' `who: {link}` and `linked` needs read. None: no link is written.
     pub link: Option<RoleLink>,
+    /// How many members it needs before the activity starts (#6373, the entry's `least`; else 1 for a `required` or
+    /// `replaceable` role, 0 for an `optional` one): a start with fewer is refused `roles-unfilled`.
+    pub least: usize,
+    /// Whether its members are turned to face the others (#423); false when they must not be (#6373, the entry's
+    /// `turns: false`: hands on a load).
+    pub turns: bool,
 }
 
 /// A role's link on the activity's thing (B10, #4239). The activity's thing is the node its offer or proposal was
@@ -170,11 +178,11 @@ impl ActivityKind {
             let Value::Map(r) = r else {
                 return refuse(
                     "not-an-activity",
-                    "a role is {1: name, 2: place, 3: [want, ...], 4?: move, 5?: [[x, y, z, yaw], ...], 6?: within}",
+                    "a role is {1: name, 2: place, 3: [want, ...], 4?: move, 5?: [[x, y, z, yaw], ...], 6?: within, 7?: least, 8?: turns}",
                 );
             };
-            if r.keys().any(|k| *k == 0 || *k > 6) {
-                return refuse("not-an-activity", "a role has fields 1 to 6");
+            if r.keys().any(|k| *k == 0 || *k > 8) {
+                return refuse("not-an-activity", "a role has fields 1 to 8");
             }
             let rname = text(r.get(&1), "a role's name")?;
             let place = text(r.get(&2), "a role's place")?;
@@ -220,6 +228,14 @@ impl ActivityKind {
                     Ok,
                 )?),
             };
+            let least = match r.get(&7) {
+                None => 1,
+                v => usize::try_from(uint(v, "a role's least")?).unwrap_or(usize::MAX),
+            };
+            let turns = match r.get(&8) {
+                None => true,
+                v => uint(v, "a role's turns")? == 1,
+            };
             roles.push(Role {
                 name: rname,
                 place,
@@ -227,6 +243,8 @@ impl ActivityKind {
                 mv,
                 stands,
                 within,
+                least,
+                turns,
                 link: None,
             });
         }
@@ -294,14 +312,32 @@ impl ActivityKind {
     }
 
     /// How many members `role` takes in one activity, its places (#5372): its link's `most` on the entry (a carry's
-    /// sides four, a dance's others seven); a crew's several role (a kind of three roles that takes more than three,
-    /// 0.135 C5) with no link, what the other two leave of the kind's `most`; else one.
+    /// sides four, a dance's others seven); one when it has no link. A role of several places is any with more than one
+    /// (#6373): no other fact says so.
     pub fn places(&self, role: &Role) -> usize {
-        if let Some(most) = role.link.as_ref().and_then(|l| l.most) {
-            return usize::try_from(most).unwrap_or(usize::MAX).max(1);
-        }
-        let several = self.roles.len() == 3 && self.most > 3 && self.roles[2].name == role.name;
-        if several { self.most - 2 } else { 1 }
+        role.link
+            .as_ref()
+            .and_then(|l| l.most)
+            .map_or(1, |most| usize::try_from(most).unwrap_or(usize::MAX).max(1))
+    }
+
+    /// The role one more member takes when it names none (#6373: an accept, a join with [`ANY`]), given how many hold
+    /// each role now (`held`): of the roles with a place free, the one with the fewest members, then the first in the
+    /// kind's order. No role is special. None when every place is held.
+    pub fn next_role(&self, held: impl Fn(&Name) -> usize) -> Option<&Role> {
+        self.roles
+            .iter()
+            .map(|r| (r, held(&r.name)))
+            .filter(|(r, n)| *n < self.places(r))
+            .min_by_key(|(_, n)| *n)
+            .map(|(r, _)| r)
+    }
+
+    /// The role an offer's asker takes (#6373): the kind's first, when it takes one place. None: the kind is not
+    /// offered (its first role takes several places), only proposed. An offer in another of its roles is taken too: the
+    /// accepts fill the rest by [`ActivityKind::next_role`].
+    pub fn offerer(&self) -> Option<&Role> {
+        self.roles.first().filter(|r| self.places(r) == 1)
     }
 
     /// The claim role `role` makes on its body, as a skill's shape (T9 rule 3): it blocks and gives way to nothing.

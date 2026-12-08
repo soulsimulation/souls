@@ -16,8 +16,10 @@ async function worlds(t) {
   const souls = new Map();
   const server = createServer((req, res) => {
     let raw = ''; req.on('data', (c) => { raw += c; }); req.on('end', () => {
-      const m = /^\/w\/([ab])(\/[^?]*)/.exec(req.url); if (!m) return json(res, 404, {});
+      const m = /^\/w\/([abn])(\/[^?]*)/.exec(req.url); if (!m) return json(res, 404, {});
       const [, slug, path] = m, body = raw ? JSON.parse(raw) : {}, auth = req.headers.authorization ?? '';
+      // #6304 A4: world n runs on the new engine; its config names its stream
+      if (slug === 'n') return path === '/v1/config' ? json(res, 200, { worldId: 'w_n', worldName: 'New World', v2Stream: '/s/w/n/' }) : json(res, 404, { code: 'world.new-engine' });
       if (path === '/v1/config') return json(res, 200, { devAuth: true, worldId: `w_${slug}`, worldName: `World ${slug}` });
       if (path === '/v1/god/mint') return auth ? json(res, 200, { token: `god_${slug}_tok`, world: slug }) : json(res, 401, {});
       if (path === '/v1/god/status') return auth === `Bearer god_${slug}_tok` ? json(res, 200, { you: 'god', world: slug, entities: 0, seq: 1, versions: {} }) : json(res, 401, { code: 'unauthorized' });
@@ -142,6 +144,15 @@ test('register: a flag is not a world, and a world that never answers leaves no 
   assert.match((await godCli('a', 'status')).out, /\/w\/a/, 'seat a still speaks to world a');
   assert.equal((await godCli('@a', 'register', `${base}/a`, 'dev:owner')).code, 0, 'its own world again is fine');
   assert.match((await godCli('@b', 'status')).out, /\/w\/b/);
+});
+
+test('#6304 A4: register refuses a new-engine world with the eden.mjs god pair line, and writes nothing', async (t) => {
+  const base = await worlds(t), dir = folder(t), godCli = runner(dir, god);
+  const before = readdirSync(dir);
+  const r = await godCli('register', `${base}/n`);
+  assert.notEqual(r.code, 0);
+  assert.match(r.out + r.err, /New World runs on the new engine.*nothing was written.*node eden\.mjs god pair .*\/w\/n --creator <grant>/s);
+  assert.deepEqual(readdirSync(dir), before, 'no seat folder, no file');
 });
 
 test('a helper sits in its own world\'s seat, and a legacy file does not hide another seat', async (t) => {

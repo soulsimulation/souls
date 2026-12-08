@@ -88,7 +88,7 @@ pub const F_WHILE_JOINED: u64 = 104;
 pub use replica::kinds::defined::F_UNDER_OPEN;
 
 pub const GROUND: &str = "eden:ground";
-pub const FLOOR: &str = "eden:floor";
+pub use replica::kinds::ways::FLOOR;
 pub const ROOM: &str = "eden:room";
 pub const WINDOW: &str = "eden:window";
 pub const PLACE: &str = "eden:place";

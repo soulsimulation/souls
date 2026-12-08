@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +23,10 @@ test('one command switches the old page to the v2 stream and --back switches it 
   const webDir = join(dir, 'web');
   for (const d of [data, client, join(bodies, 'models'), webDir]) mkdirSync(d, { recursive: true });
   writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>');
-  writeFileSync(join(client, 'replica.js'), 'test module'); writeFileSync(join(client, 'replica_bg.wasm'), 'test wasm');
+  // #6341: a world serves the client files its release's soul-client.json lists, so the folder carries one as a release writes it
+  const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(client, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
+  const soul = described('eden.mjs', 'test client'), skill = described('skill.md', 'test skill');
+  writeFileSync(join(client, 'soul-client.json'), JSON.stringify({ ...soul, contract: 'souls-v2/1', version: '3.0.0', skill, files: [soul, skill, described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')] }));
   writeFileSync(join(bodies, 'bodies.json'), '{"format":"souls/bodies/1","bodies":[]}');
   const model = `models/${'a'.repeat(64)}.glb`; writeFileSync(join(bodies, model), 'glb bytes');
   writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));

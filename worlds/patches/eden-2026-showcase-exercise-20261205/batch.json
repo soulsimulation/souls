@@ -1,0 +1,26 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "note": "Eden showcase S14 (#6231, plan #6217): an exercise yard on the commons' mown lawn, the open lawn at the heart of the village where Souls arrive, in its empty south-east quarter: east of the sleeping mats, south of where new bodies stand, west of the chess table, clear of the frisbee field (S08) and of the camp evening (S10). The yard's north-west corner (x -2 to 5, z 16 to 21) is left empty for eight to do group jumping jacks together (the group's 5.8 x 3.6 m). East of it an interval station and the dumbbell kit; then three yoga mats and two meditation mats; the exercise circuit; the lap course; and the carry course, its two carry weights on a bench beside it. The south of the village (houses 3 and 4) was tried first: its lawn is the allotments' garden beds. Every kind is in the catalog since 0.156. Only adds; nothing in Eden moves.",
+  "ops": [
+    {"op": "place", "name": "showcase-exercise-interval-station", "kind": "eden:interval_station", "in": "ground", "at": [7.5, 0, 16.5], "yaw": 0, "title": "Interval station"},
+    {"op": "place", "name": "showcase-exercise-dumbbell-kit", "kind": "eden:dumbbell_kit", "in": "ground", "at": [10.5, 0, 16.5], "yaw": 0, "title": "Dumbbell kit"},
+    {"op": "place", "name": "showcase-exercise-yoga-mat-1", "kind": "eden:yoga_mat", "in": "ground", "at": [5.5, 0, 22.5], "yaw": 0, "title": "Yoga mat"},
+    {"op": "place", "name": "showcase-exercise-yoga-mat-2", "kind": "eden:yoga_mat", "in": "ground", "at": [6.7, 0, 22.5], "yaw": 0, "title": "Yoga mat"},
+    {"op": "place", "name": "showcase-exercise-yoga-mat-3", "kind": "eden:yoga_mat", "in": "ground", "at": [7.9, 0, 22.5], "yaw": 0, "title": "Yoga mat"},
+    {"op": "place", "name": "showcase-exercise-meditation-mat-1", "kind": "eden:meditation_mat", "in": "ground", "at": [9.8, 0, 22.5], "yaw": 0, "title": "Meditation mat"},
+    {"op": "place", "name": "showcase-exercise-meditation-mat-2", "kind": "eden:meditation_mat", "in": "ground", "at": [11.8, 0, 22.5], "yaw": 0, "title": "Meditation mat"},
+    {"op": "place", "name": "showcase-exercise-circuit", "kind": "eden:exercise_circuit", "in": "ground", "at": [1.5, 0, 23.5], "yaw": 0, "title": "Exercise circuit"},
+    {"op": "place", "name": "showcase-exercise-lap-course", "kind": "eden:lap_course", "in": "ground", "at": [2.5, 0, 28.0], "yaw": 0, "title": "Lap course"},
+    {"op": "place", "name": "showcase-exercise-carry-course", "kind": "eden:carry_course", "in": "ground", "at": [12.0, 0, 27.5], "yaw": 0, "title": "Carry course"},
+    {"op": "place", "name": "showcase-exercise-weights-bench", "kind": "eden:bench", "in": "ground", "at": [9.4, 0, 26.0], "yaw": 1.5708, "title": "Weights bench"},
+    {"op": "place", "name": "showcase-exercise-carry-weight-1", "kind": "eden:carry_weight", "in": "showcase-exercise-weights-bench", "at": [-0.4, 0.47, 0.05], "title": "Carry weight"},
+    {"op": "place", "name": "showcase-exercise-carry-weight-2", "kind": "eden:carry_weight", "in": "showcase-exercise-weights-bench", "at": [0.4, 0.47, 0.05], "title": "Carry weight"}
+  ],
+  "views": [
+    {"name": "yard-from-north-west", "from": [-4.0, 6.0, 12.0], "at": [6.0, 0.0, 23.0], "fov": 65},
+    {"name": "yard-from-south-east", "from": [15.5, 4.5, 29.5], "at": [5.0, 0.5, 21.0], "fov": 70},
+    {"name": "jumping-jacks-ground", "from": [1.5, 4.5, 10.0], "at": [1.5, 0.5, 18.5], "fov": 60},
+    {"name": "stations", "from": [9.0, 3.5, 11.0], "at": [8.5, 0.3, 21.0], "fov": 65}
+  ]
+}

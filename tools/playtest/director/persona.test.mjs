@@ -15,9 +15,9 @@ function fakeModel(answers) {
 }
 function shown(dir) { const p = join(dir, 'shot.png'); writeFileSync(p, PNG_1x1); return { elapsedSec: 12, screenshotPath: p, legible: { signs: ['Mill'] }, cardView: null, chatRendered: '', lastRequests: [] }; }
 
-test('all twelve sheets parse, stay short, carry the contract and no internals', () => {
+test('every sheet parses, stay short, carry the contract and no internals', () => {
   const names = readdirSync(PERSONA_DIR).filter((f) => f.endsWith('.md')).map((f) => f.replace('.md', '')).sort();
-  assert.deepEqual(names, ['boundary', 'casual', 'expert', 'first-timer', 'newcomer', 'pinkteam', 'pinkteam-god', 'social', 'spectator', 'storyteller', 'storyteller-god', 'tinkerer']);
+  assert.deepEqual(names, ['boundary', 'casual', 'expert', 'first-timer', 'newcomer', 'owner-1724', 'pinkteam', 'pinkteam-god', 'social', 'spectator', 'storyteller', 'storyteller-god', 'tinkerer']);
   for (const n of names) {
     const { text } = loadSheet(n); const { meta, body } = parseSheet(text);
     assert.equal(meta.persona, n); assert.ok(meta.axis >= 0 && meta.axis <= 1); assert.equal(meta.glanceSec.length, 2);

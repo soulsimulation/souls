@@ -1,0 +1,13 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:helter_skelter. Anyone walks in at the door, climbs and slides down the spiral to the bottom; it needs nothing and the helter-skelter does not change.",
+  "cases": [
+    {
+      "name": "slide_down_every_need_met",
+      "act": { "this": "t1", "form": "slide_down" },
+      "state": { "actor": "b1", "nodes": { "t1": { "kind": "eden:helter_skelter" }, "b1": { "hands": { "left": null, "right": null } } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    }
+  ]
+}

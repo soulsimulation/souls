@@ -49,6 +49,7 @@
  "roles": {
   "front": {
    "need": "required",
+   "turns": false,
    "places": {
     "in": "here",
     "within_mm": 4000
@@ -56,6 +57,7 @@
   },
   "back": {
    "need": "required",
+   "turns": false,
    "places": {
     "in": "here",
     "within_mm": 4000
@@ -63,6 +65,7 @@
   },
   "side": {
    "need": "optional",
+   "turns": false,
    "places": {
     "in": "here",
     "within_mm": 4000

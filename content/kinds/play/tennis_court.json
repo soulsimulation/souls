@@ -47,6 +47,7 @@
   "roles": {
     "player": {
       "need": "required",
+      "open": true,
       "places": { "in": "this", "slots": ["side_a_1", "side_b_1", "side_a_2", "side_b_2"] }
     }
   },
@@ -61,7 +62,10 @@
     "sport": "sport",
     "tennis": "tennis",
     "court": "court",
-    "play": "play"
+    "side_a_first": "side A first",
+    "side_a_second": "side A second",
+    "side_b_first": "side B first",
+    "side_b_second": "side B second"
   },
-  "card": { "text": "card", "category": "sport", "synonyms": ["tennis", "court", "play"] }
+  "card": { "text": "card", "category": "sport", "synonyms": ["tennis", "court"], "parts": [{ "name": "side_a_first", "at": "side_a_1" }, { "name": "side_a_second", "at": "side_a_2" }, { "name": "side_b_first", "at": "side_b_1" }, { "name": "side_b_second", "at": "side_b_2" }] }
 }

@@ -62,8 +62,8 @@ use replica::bodies::Family;
 use replica::effects::{Change, Event, Refusal, read_id};
 use replica::encode::{Name, Value};
 use replica::host::{
-    Answer, Ask, F_CROSSING, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER, F_WAITING, Host,
-    Near, Progress, Seen, Skill, WalkPlan,
+    Answer, Ask, F_CROSSING, F_GIVES_WAY, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER,
+    F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
 use replica::pose::{ControllerInput, Vec3};
@@ -96,6 +96,11 @@ pub trait Geometry {
                 WalkPlan::Legs(legs.into_iter().map(|l| (l.to, l.link)).collect())
             })
     }
+    /// Places for the things of `kinds` `body`'s form step `step` makes where it stands ([`Host::plan_makes`], #6520);
+    /// refused by default.
+    fn plan_makes(&self, _body: Id, _step: usize, _kinds: &[Name]) -> MakePlan {
+        MakePlan::Refused(Name::new("effect-not-built").unwrap_or_else(|| unreachable!("a name")))
+    }
     /// A node the world holds outside the tree for now (a body's pose in the controller, a link's turn state, T9b
     /// A3), as of the tick's start; `None` reads the tree.
     fn read(&self, _node: Id) -> Option<Seen> {
@@ -109,6 +114,10 @@ pub trait Geometry {
     /// Such a node's position as [`Geometry::read`] shows it; `None` reads the tree.
     fn position(&self, node: Id) -> Option<Vec3> {
         self.read(node).map(|s| s.position)
+    }
+    /// How much further than a standard body `body` reaches, µm ([`Host::reach_more`], #6521); 0 by default.
+    fn reach_more(&self, _body: Id) -> i64 {
+        0
     }
     /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086); `None` by default.
     fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
@@ -341,9 +350,19 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.plan_walk(self.body, step, node, at, reach)
     }
 
+    fn plan_makes(&self, step: usize, kinds: &[Name]) -> MakePlan {
+        self.count();
+        self.geometry.plan_makes(self.body, step, kinds)
+    }
+
     fn within_reach(&self, node: Id) -> Option<bool> {
         self.count();
         self.geometry.within_reach(self.body, node)
+    }
+
+    fn reach_more(&self) -> i64 {
+        self.count();
+        self.geometry.reach_more(self.body)
     }
 
     fn set_timer(&mut self, after: Micros, name: Name) -> Id {
@@ -1235,6 +1254,7 @@ impl Runner {
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_ROUTE);
             f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
             f.remove(&F_SHOULDER);
             f.remove(&F_SHORT);
         }
@@ -1414,6 +1434,7 @@ impl Runner {
         let _ = self.controller.release(body, r.driver);
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
             f.remove(&F_SHOULDER);
         }
         self.asks.remove(&body);
@@ -1429,10 +1450,18 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
+        self.gives_way_no_more(body);
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
+    }
+
+    /// A body whose run is over gives way to nobody: its mark goes (`F_GIVES_WAY`, #6775).
+    fn gives_way_no_more(&mut self, body: Id) {
+        if let Some(f) = self.fields.get_mut(&body) {
+            f.remove(&F_GIVES_WAY);
+        }
     }
 
     /// `body` stays where it is by its own order: its run, if any, ends unrecorded.
@@ -1441,6 +1470,7 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
+        self.gives_way_no_more(body);
         self.route_metrics.remove(&body);
         self.staying.insert(body);
     }
@@ -1795,6 +1825,7 @@ impl Runner {
                 let _ = self.controller.release(*who, d);
             }
             self.route_metrics.remove(who);
+            self.gives_way_no_more(*who);
             // A walk that ended short of its granted spot, as near as the crowd allows, never stood on it: the spot is
             // released (its ask goes), and the body is not settled (A2-4). One that arrived on an overflow point round
             // a crowded target keeps it, and ends as near as the crowd allows too (A2-5).

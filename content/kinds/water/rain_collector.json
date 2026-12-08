@@ -94,9 +94,12 @@
     "put_down_first": "Put down what you hold before working on the rain inlet.",
     "uncover_first": "Uncover the rain inlet first.",
     "no_room": "The collector has less than one litre of room; draw some water first.",
-    "no_rain": "There is no collectable rain now; wait for authoritative rainy weather."
+    "no_rain": "There is no collectable rain now; wait for authoritative rainy weather.",
+    "rain_barrel": "rain barrel",
+    "water_butt": "water butt",
+    "tap": "tap"
   },
-  "card": { "text": "card", "category": "water", "synonyms": ["barrel", "rain"] },
+  "card": { "text": "card", "category": "water", "synonyms": ["rain_barrel", "water_butt", "barrel"], "parts": [{ "name": "tap", "at": "tap" }] },
   "howtos": {
     "draw": { "text": "howto_draw", "steps": [{ "form": "draw" }] },
     "collect": { "text": "howto_collect", "steps": [{ "form": "uncover" }, { "form": "collect" }] }

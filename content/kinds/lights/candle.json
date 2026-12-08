@@ -47,7 +47,8 @@
     "light": "light",
     "candlestick": "candlestick",
     "taper": "taper",
-    "chamberstick": "chamberstick"
+    "chamberstick": "chamberstick",
+    "wick": "wick"
   },
-  "card": { "text": "card", "category": "light", "synonyms": ["candlestick", "taper", "chamberstick"] }
+  "card": { "text": "card", "category": "light", "synonyms": ["candlestick", "taper", "chamberstick"], "parts": [{ "name": "wick", "at": "wick" }] }
 }

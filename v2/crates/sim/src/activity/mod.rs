@@ -11,7 +11,7 @@
 //!   last member leaves. Every step is one effect whose actor is the Soul and whose cause is its intent, with an event
 //!   naming the step (`souls:activity-proposed`, `-joined`, `-started`, `-left`).
 //! - **Open activities, joined at a place (#5372).** A join names a place: a role, by its name, or
-//!   [`ANY`], the first role in the kind's order with a place free. A role has [`ActivityKind::places`] places,
+//!   [`ANY`], the role [`ActivityKind::next_role`] gives. A role has [`ActivityKind::places`] places,
 //!   counted among the activity's own members, and the kind's `most` caps them all; a join at a full role is refused
 //!   `role-taken` naming who holds it and the free places, one at a full activity `activity-full`. An activity is open
 //!   while it has a free place: proposed and not past its expiry (its kind's `proposal_lasts`, unchanged; a lapsed one
@@ -267,6 +267,16 @@ struct Live {
     under: Id,
 }
 
+/// The members of `l` (of `kind`) who are turned to face the others (#423): those whose role turns (#6373).
+fn turners(kind: &ActivityKind, l: &Live) -> Vec<Id> {
+    l.node
+        .members
+        .iter()
+        .filter(|m| kind.role(&m.role).is_none_or(|r| r.turns))
+        .map(|m| m.body)
+        .collect()
+}
+
 /// What `role` of `kind` claims on its member's body: its claims, or nothing when its activity is bound to its thing
 /// (B10): it is played through the thing's own forms, whose runs take what they use, so its members' hands stay theirs.
 fn shape_of(kind: &ActivityKind, role: &replica::activity::Role, bound: bool) -> SkillShape {
@@ -346,6 +356,9 @@ pub struct Activities {
     /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
     to_face: Vec<Id>,
     unplaced: Vec<(Id, Id)>,
+    /// What a restart did not bring back whole ([`Activities::restore`]): each activity node, its kind and why. Read
+    /// once by [`Activities::take_unrestored`].
+    unrestored: Vec<(Id, Name, Refusal)>,
 }
 
 impl Activities {
@@ -374,6 +387,7 @@ impl Activities {
             leaders: BTreeMap::new(),
             to_face: Vec::new(),
             unplaced: Vec::new(),
+            unrestored: Vec::new(),
         }
     }
 
@@ -960,8 +974,8 @@ impl Activities {
     }
 
     /// The role a join naming `place` takes in `activity` (live as `l`), of `kind` (#5372): the role of that name while
-    /// one of its places is free, or with [`ANY`] the first role in the kind's
-    /// order with a place free. A role has [`ActivityKind::places`] places. `role-unknown`, `role-taken` (who holds it,
+    /// one of its places is free, or with [`ANY`] the role [`ActivityKind::next_role`] gives (a free place, the
+    /// fewest members, then the kind's order). A role has [`ActivityKind::places`] places. `role-unknown`, `role-taken` (who holds it,
     /// and the free places by the names a join sends: `free: mars:back, mars:side (4)`), `activity-full`.
     fn place_in(kind: &ActivityKind, activity: Id, l: &Live, place: &Name) -> R<Name> {
         let free = |r: &replica::activity::Role| {
@@ -978,7 +992,8 @@ impl Activities {
             );
         }
         if place.as_str() == ANY {
-            return match kind.roles.iter().find(|r| free(r) > 0) {
+            let held = |r: &Name| l.node.members.iter().filter(|m| m.role == *r).count();
+            return match kind.next_role(held) {
                 Some(r) => Ok(r.name.clone()),
                 None => refuse(
                     "activity-full",
@@ -1083,11 +1098,11 @@ impl Activities {
             return refuse("activity-expired", show(activity));
         }
         let kind = &self.kinds[&l.kind];
+        // #6373: each role needs its `least` members (none for an optional role).
         let open: Vec<&str> = kind
             .roles
             .iter()
-            .filter(|r| Some(&r.name) != offer::several(kind))
-            .filter(|r| !l.node.members.iter().any(|m| m.role == r.name))
+            .filter(|r| l.node.members.iter().filter(|m| m.role == r.name).count() < r.least)
             .map(|r| r.name.as_str())
             .collect();
         if !open.is_empty() {
@@ -1717,11 +1732,11 @@ impl Activities {
     }
 
     /// Who turns to face its activity's middle (#423), read once. The members of an activity whose
-    /// roles say nowhere to stand (a conversation; a follow and a crew apart) turn as it begins, and again whenever
+    /// roles say nowhere to stand (a conversation; a follow apart) turn as it begins, and again whenever
     /// another joins it (a group's later accept), so two face each other (trial of 25 Nov: two Souls talking faced
     /// different ways) and a group of three or more faces its middle. A member of an activity with places that is left
     /// where it stands ([`Activities::pending_places`]) faces the activity's middle. Members given places face as their
-    /// stands say (0.135 G3), and a crew's carriers as their carry says.
+    /// stands say (0.135 G3). A member whose role says `turns: false` (#6373: hands on a load) is never turned.
     pub fn turns(&mut self) -> Vec<Turn> {
         let to_face = std::mem::take(&mut self.to_face);
         let unplaced = std::mem::take(&mut self.unplaced);
@@ -1733,13 +1748,15 @@ impl Activities {
                 continue;
             };
             let kind = &self.kinds[&l.kind];
+            // #6373: a member of a role that says it does not turn (hands on a load) is not turned.
+            let turning = turners(kind, l);
             if kind.follows.is_none()
-                && offer::several(kind).is_none()
                 && kind.roles.iter().all(|r| r.stands.is_empty())
                 && l.node.members.len() > 1
+                && !turning.is_empty()
             {
                 out.push(Turn {
-                    bodies: bodies(l),
+                    bodies: turning,
                     members: bodies(l),
                     middle: None,
                 });
@@ -1749,7 +1766,7 @@ impl Activities {
             if let Some(l) = self
                 .live
                 .get(&a)
-                .filter(|l| offer::several(&self.kinds[&l.kind]).is_none())
+                .filter(|l| turners(&self.kinds[&l.kind], l).contains(&body))
             {
                 let middle = self.frames.get(&a).copied().flatten();
                 out.push(Turn {
@@ -2538,8 +2555,12 @@ impl Activities {
     }
 
     /// The activities of `tree` after a restart, read from their nodes and membership links: each started one takes
-    /// its members' role claims again through `c`, all or none. A member whose link is not in the tree is dropped.
-    /// No move is restored, since none is stored.
+    /// its members' role claims again through `c`, all or none for that activity. One whose claims cannot all be
+    /// taken again holds none and ends alone at the first tick ([`Activities::finish`]), each member leaving by the
+    /// ordinary leave, unless a node is under it (then it is only named); the others are restored. A node that does
+    /// not read as an activity, and an activity of a kind with no entry, are left in the tree. Each of these is named
+    /// in [`Activities::take_unrestored`]. A member whose link is not in the tree is dropped. No move is restored,
+    /// since none is stored.
     pub fn restore(
         header: Header,
         rules: Rules,
@@ -2551,9 +2572,32 @@ impl Activities {
         let mut a = Activities::new(header, rules, state.next, kinds);
         for (id, n) in &state.nodes {
             if !a.kinds.contains_key(&n.kind) {
+                // An activity (its rules say so, or members are linked to it) whose kind has no entry.
+                let activity = a
+                    .rules
+                    .kinds
+                    .get(n.kind.as_str())
+                    .is_some_and(|k| k.owner == "activity")
+                    || tree.links_at(*id).iter().any(|e| {
+                        tree.link(e.link)
+                            .is_some_and(|(ty, ends, ..)| ty.as_str() == MEMBER && ends[1] == *id)
+                    });
+                if activity {
+                    let why = Refusal {
+                        name: "activity-kind-unknown",
+                        detail: n.kind.as_str().to_owned(),
+                    };
+                    a.unrestored.push((*id, n.kind.clone(), why));
+                }
                 continue;
             }
-            let mut node = Node::from_fields(&n.fields)?;
+            let mut node = match Node::from_fields(&n.fields) {
+                Ok(node) => node,
+                Err(r) => {
+                    a.unrestored.push((*id, n.kind.clone(), r));
+                    continue;
+                }
+            };
             let links: BTreeSet<Id> = tree.links_at(*id).iter().map(|e| e.link).collect();
             node.members.retain(|m| links.contains(&m.link));
             let mut drivers = BTreeMap::new();
@@ -2570,29 +2614,50 @@ impl Activities {
                 if !kind.beat && kind.roles.iter().any(|r| r.mv.is_some()) {
                     a.ending.insert(*id);
                 }
+                let mut failed = None;
                 for m in &node.members {
-                    let role = kind.role(&m.role).ok_or_else(|| Refusal {
-                        name: "role-unknown",
-                        detail: m.role.as_str().to_owned(),
-                    })?;
-                    let shape = shape_of(kind, role, bound);
-                    match c.claim(m.body, &shape) {
+                    let claimed = kind
+                        .role(&m.role)
+                        .ok_or_else(|| Refusal {
+                            name: "role-unknown",
+                            detail: m.role.as_str().to_owned(),
+                        })
+                        .and_then(|role| c.claim(m.body, &shape_of(kind, role, bound)));
+                    match claimed {
                         Ok(d) => {
                             drivers.insert(m.body, d);
-                            // Fields apart (`kind` borrows the kinds): as [`Activities::hold`].
-                            if talk(&n.kind) {
-                                a.talking.insert(m.body, *id);
-                            } else {
-                                a.holding.insert(m.body, *id);
-                            }
                         }
                         Err(r) => {
-                            for (b, d) in drivers {
-                                let _ = c.release(b, d);
-                            }
-                            return Err(r);
+                            failed = Some(r);
+                            break;
                         }
                     }
+                }
+                if let Some(r) = failed {
+                    // A member that cannot hold its role is not in the activity: it holds nothing and ends alone at
+                    // the first tick. Not one with a node under it (a thing riding it): its end would take that
+                    // node out with it, so it is only named and holds nothing, its members free to leave it.
+                    for (b, d) in std::mem::take(&mut drivers) {
+                        let _ = c.release(b, d);
+                    }
+                    let under_it = tree
+                        .handle(*id)
+                        .and_then(|h| tree.children(h))
+                        .is_some_and(|k| !k.is_empty());
+                    if under_it {
+                        a.ending.remove(id);
+                    } else {
+                        a.ending.insert(*id);
+                    }
+                    a.unrestored.push((*id, n.kind.clone(), r));
+                } else {
+                    // Fields apart (`kind` borrows the kinds): as [`Activities::hold`].
+                    let held = if talk(&n.kind) {
+                        &mut a.talking
+                    } else {
+                        &mut a.holding
+                    };
+                    held.extend(drivers.keys().map(|b| (*b, *id)));
                 }
             }
             a.live.insert(
@@ -2609,6 +2674,13 @@ impl Activities {
             );
         }
         Ok(a)
+    }
+
+    /// What the restart did not bring back whole, read once: each activity node, its kind and why. A started
+    /// activity named here holds nothing, and ends at the first tick unless a node is under it; any other is left in
+    /// the tree.
+    pub fn take_unrestored(&mut self) -> Vec<(Id, Name, Refusal)> {
+        std::mem::take(&mut self.unrestored)
     }
 }
 

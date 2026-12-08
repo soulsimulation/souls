@@ -106,7 +106,8 @@ prove interrupted pending operations or crash replay.
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
    its run starts, its route is planned or its move starts, `{.., 3: 3, 4: intent id, 5: µs left}` (W11, #4087: not at
-   the deadline it got on arrival), and its receipt or refusal follows by its own deadline.
+   the deadline it got on arrival), and its receipt or refusal follows by its own deadline. A walk's also carries
+   `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.
@@ -180,8 +181,12 @@ seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, whi
 wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
 (#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
 steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
-Only this step off ends them: a present player walking off its place in one of the thing's own forms (a pool table's
-`rack`, a pétanque `gather`) keeps its links. In a slot of several places (a pétanque circle) only the away body leaves.
+A present body that leaves such a place by any other act (its own walk or rise, a form of another thing, an activity's
+place walk) leaves its links too, in the tick it leaves, as the thing's own leave would take them down, with any
+other link of its that leave ends (a panellist's `floor` goes with its `speaker`, as `step_down` takes both): a dancer
+who walks off the dance floor is no longer one of its dancers and can join again. Only a present body walking off its
+place in one of the thing's own forms (a pool table's `rack`, a pétanque `gather`) keeps its links. In a slot of
+several places (a pétanque circle) only the body that leaves loses them.
 Once off, the world walks the body about 1 m on, away from the slot's thing (else to its left or right, else it stays),
 by the walk every walk intent takes, so it is not left where the next Soul stands to take the slot (a lectern's or a
 card game's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
@@ -249,7 +254,11 @@ where it stepped off.
     judges it off the clock thread (E4's `sim::setdown` and G2's rule, on the edit checker's thread), then commits it
     at a tick with lookups only (still in the same hand, its new parent still there, the bodies judged by the kept
     guard) as one transfer under the intent: one receipt, or a refusal by name (`not-held`, `setdown.no-room`,
-    `edit.would-bury`, ...). Code: `worldd::setdown`; the daemon's `set-down` command sends it.
+    `edit.would-bury`, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
+    that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
+    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
+    near, the refusal says to move and try again, or to set it down on a surface. Code: `worldd::setdown`; the
+    daemon's `set-down` command sends it.
 
 **Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.
 Taking part runs only the activity entry's listed work under the member's join; it adds no start-time or

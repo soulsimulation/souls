@@ -98,7 +98,7 @@ export async function refreshEntries({ home, world, gateway, token, within = 100
   if (r.status === 304) return { entries: held.files?.length ?? 0, changed: false };
   if (!r.ok) {
     let code = `entries-${r.status}`;
-    try { code = (await r.json()).refused ?? code; } catch { /* not JSON */ }
+    try { const b = await r.json(); code = b.refused ?? b.code ?? code; } catch { /* not JSON */ }
     throw new Refused(code, `the gateway answered ${r.status} for the world's entries`);
   }
   const list = await r.json();
@@ -154,7 +154,9 @@ export async function refreshKindsText({ home, world, gateway, token, within = 1
   if (r.status === 304) return { changed: false };
   if (!r.ok) {
     let code = `kinds-${r.status}`;
-    try { code = (await r.json()).refused ?? code; } catch { /* not JSON */ }
+    // #6304 A5: a front door that sends /v2/kinds to the old server (not the world's gateway) answers its own
+    // `{code: "world.new-engine"}`: named as it is, not as a bare 404
+    try { const b = await r.json(); code = b.refused ?? b.code ?? code; } catch { /* not JSON */ }
     throw new Refused(code, `the gateway answered ${r.status} for the world's kinds`);
   }
   const text = await r.text();
@@ -172,6 +174,13 @@ export async function refreshKindsText({ home, world, gateway, token, within = 1
  */
 export const localId = (grant) => grant.startsWith('creator-') ? `c_${grant.slice('creator-'.length)}` : `s_${grant.slice('soul-'.length)}`;
 
+/** #6304 G3: what a refusal at `pair` means, in one plain sentence with what fixes it. */
+export const ASK_REFUSED = {
+  'not-a-creator': 'the creator grant is malformed: copy the line from God Mode\'s Connect your agent again',
+  name: 'the device or agent name is not plain text of at most 64 characters',
+  world: 'that world is not one this directory knows: check the world\'s address',
+};
+
 /**
  * Asks, waits for the owner's approval, and keeps the token. `onAsk({link, code})` is called once the directory has
  * given the code, after `onAsked({secret, link, code, interval, polled})`, which a caller that may wait again keeps
@@ -181,7 +190,7 @@ export const localId = (grant) => grant.startsWith('creator-') ? `c_${grant.slic
  * resolves to `{pending: true, interval, polled}`. Resolves to `{soul, grant}`; rejects with a `Refused` naming why
  * (and the device, for `soul-connected`).
  */
-export async function pair({ home, directory, world, gateway, device, label, soul, creator, force = false, onAsk, onAsked, unit = 1000, sleep, onPoll, advert, name, resume, until, now = Date.now }) {
+export async function pair({ home, directory, world, gateway, device, label, soul, creator, force = false, replaces, onAsk, onAsked, unit = 1000, sleep, onPoll, advert, name, resume, until, now = Date.now }) {
   const wait = sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   // The token comes back in the poll's answer: over https, or plain http to this machine only.
   const at = new URL(directory);
@@ -199,8 +208,10 @@ export async function pair({ home, directory, world, gateway, device, label, sou
     // the directory needs the world to check that world's owner at the approval (a created world, 26 Nov).
     // A new Soul's name (`--name`) goes with the request, so the owner's approval card shows it (trial of 0.137).
     device, label, force, world, ...(creator ? { scope: 'creator', soul: creator } : { scope: 'soul', ...(soul ? { soul } : { new: true, ...(name ? { name } : {}) }) }),
+    // #6304 A3: the request this home waited on before, which this one supersedes (its secret proves the same home)
+    ...(replaces ? { replaces } : {}),
   });
-  if (asked.refused) throw new Refused(asked.refused, 'the directory refused the request');
+  if (asked.refused) throw new Refused(asked.refused, ASK_REFUSED[asked.refused] ?? 'the directory refused the request');
   let interval = asked.interval ?? 5, polled = resume?.polled ?? now();
   if (!resume) onAsked?.({ secret, link: asked.link, code: asked.code, interval, polled });
   onAsk?.({ link: asked.link, code: asked.code });

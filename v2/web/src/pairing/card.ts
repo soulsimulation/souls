@@ -10,7 +10,6 @@ function invalidate() {
   generation++; session = null; unsubscribe?.(); unsubscribe = undefined;
   $('card').hidden = true; $('signin').hidden = false;
   $('who').hidden = !localTestSignIn(location.href);
-  $<HTMLInputElement>('match').checked = false;
   $<HTMLButtonElement>('approve').disabled = true; $('decline').hidden = true;
   for (const id of ['code', 'device', 'label', 'soul', 'age', 'connected']) $(id).textContent = '';
 }
@@ -44,14 +43,15 @@ async function show() {
     $('code').textContent = body.code; $('device').textContent = body.device; $('label').textContent = body.label;
     $('soul').textContent = body.soul ?? (body.former ? `${body.former}, brought over from today's client` : 'a new Soul');
     $('age').textContent = age(body.age);
-    $('connected').textContent = body.connected ? `${body.connected}${body.force ? ' (this request replaces it)' : ' (this request will be refused unless the agent forces it)'}` : 'no device';
-    $('card').hidden = false; $('decline').hidden = false;
+    // #6304 G2: the owner's approval moves the seat to this device
+    $('connected').textContent = body.connected ? `${body.connected} (approving moves it to this device)` : 'no device';
+    // #6304: Approve is one click; the code stays shown to compare, with no box to tick first
+    $('card').hidden = false; $('decline').hidden = false; $<HTMLButtonElement>('approve').disabled = false;
   }
   $('who').hidden = true;
 }
-$('match').onchange = () => { $<HTMLButtonElement>('approve').disabled = !$<HTMLInputElement>('match').checked; };
 $('approve').onclick = async () => {
-  if (!session || !$<HTMLInputElement>('match').checked) return;
+  if (!session) return;
   $<HTMLButtonElement>('approve').disabled = true;
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });

@@ -2,7 +2,7 @@
 // One command for a local Eden with the showcase plans applied (#6219, the Eden showcase #6217), so every area lane
 // walks its plan the same way:
 //
-//   node tools/playtest/eden-showcase/showcase.mjs [--only <area>] [--bodies <n>] [--act <file>] [--shots] [--exit]
+//   node tools/playtest/eden-showcase/showcase.mjs [--only <area>] [--bodies <n>] [--presets <a,b,…>] [--act <file>] [--shots] [--exit]
 //
 // 1. Eden's facts are exported from its template with Eden's map (`v2/tools/import-eden/export/export.ts`), and a world
 //    is started from them with the product page (apps/web) in front of it, as `arena/new-engine/old-page.mjs` brings
@@ -11,7 +11,8 @@
 //    `worlds/patches/eden-2026-showcase-<area>-<yyyymmdd>/batch.json` (only that area's with --only), with
 //    `souls-god.mjs apply-batch`, in folder order. Each op's outcome is in the run's record.
 // 3. --bodies <n>: n test bodies, no minds, each paired and joined through the normal client (`seat.mjs`) and each
-//    wearing a different body preset from the catalogue `v2/tools/import-body/presets.ts` builds into the run folder.
+//    wearing a different body preset from the catalogue `v2/tools/import-body/presets.ts` builds into the run folder;
+//    --presets names them, one per body, in order (#5848: three medium bodies).
 // 4. --act <file>: acts for those bodies, through the normal client, one after another, each to its end, e.g.
 //      [{"body": 1, "do": ["act", "?dance floor", "--wait"]}, {"body": 2, "do": ["sit:?bench", "--wait"]},
 //       {"body": "*", "do": ["say", "hello"]}, {"do": ["sleep", 3]}]
@@ -93,10 +94,15 @@ export function actsOf(list, n) {
   return list;
 }
 
-/** n different presets from a built catalogue's `bodies.json`, spread evenly over it: its families (the Little
+/** n different presets from a built catalogue's `bodies.json` (`named`, when given), else spread evenly over it: its families (the Little
  *  Martians, the authored bodies, the creatures) come in runs, so a few bodies are not all of one. */
-export function presetsFor(n, catalogue) {
+export function presetsFor(n, catalogue, named = null) {
   const all = [...new Set((catalogue.bodies ?? []).map((b) => b.preset).filter(Boolean))];
+  if (named) {
+    const missing = named.filter((p) => !all.includes(p));
+    if (named.length !== n || missing.length) throw Error(`--presets: ${n} presets from the catalogue (${missing.join(', ') || `${named.length} named`})`);
+    return named;
+  }
   if (n > all.length) throw Error(`--bodies ${n}: the catalogue has ${all.length} presets`);
   return Array.from({ length: n }, (_, k) => all[Math.floor((k * all.length) / n)]);
 }
@@ -139,9 +145,9 @@ async function takeShots({ page: url, views, out, log }) {
 
 async function main() {
   const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
-  const known = new Set(['--only', '--bodies', '--act', '--shots', '--exit']);
-  const unknown = argv.filter((w, i) => w.startsWith('--') && !known.has(w) && !['--only', '--bodies', '--act'].includes(argv[i - 1]));
-  if (unknown.length) { console.error('usage: showcase.mjs [--only <area>] [--bodies <n>] [--act <file>] [--shots] [--exit]'); process.exit(2); }
+  const known = new Set(['--only', '--bodies', '--presets', '--act', '--shots', '--exit']);
+  const unknown = argv.filter((w, i) => w.startsWith('--') && !known.has(w) && !['--only', '--bodies', '--presets', '--act'].includes(argv[i - 1]));
+  if (unknown.length) { console.error('usage: showcase.mjs [--only <area>] [--bodies <n>] [--presets <a,b,…>] [--act <file>] [--shots] [--exit]'); process.exit(2); }
   const log = (s) => console.error(`showcase: ${s}`);
   const n = Number(opt('bodies') ?? 0);
   if (!Number.isInteger(n) || n < 0) throw Error('--bodies: a whole number');
@@ -163,7 +169,7 @@ async function main() {
     catch (e) { throw Error(`the body catalogue was not built (${join(dir, 'bodies.log')}): ${e.message.split('\n')[0]}`); } finally { closeSync(said); }
     catalogue = join(dir, 'bodies');
   }
-  const presets = n ? presetsFor(n, JSON.parse(readFileSync(join(catalogue, 'bodies.json'), 'utf8'))) : [];
+  const presets = n ? presetsFor(n, JSON.parse(readFileSync(join(catalogue, 'bodies.json'), 'utf8')), opt('presets')?.split(',')) : [];
   const facts = exportFacts(TEMPLATE, join(dir, 'eden.facts.json'), MAP);
   const { startOldPage, releaseBin } = await import('../arena/new-engine/old-page.mjs');
   // the engine's shared build (its programs and replica's package) into this checkout first: a new worktree has neither

@@ -30,9 +30,12 @@ permit work and the necessary resources and authority exist. `agent:ready` means
 `agent:claimed` records that someone is working on it. Imported or old issues need a current-main check before
 they become ready. An old failure is a finding to verify, not proof that a rewrite is needed.
 
-The owner selects a few issues by user impact, urgency, cost and what they unblock. Check open PRs and claimed
-issues for overlapping contracts, assumptions and resources before dispatch. Prefer fewer workers with independent
-outcomes over filling every available slot. Keep coupled changes sequential or agree their interface first.
+Under the plan ([#6385](https://github.com/soulsimulation/souls/issues/6385)) the selection is already made: a lane
+takes the next unchecked task of its tracker, in the plan's order across lanes, and the
+[coordinator](development-coordinator.md#dispatch) keeps at least six lanes running. Outside the plan, the owner
+selects a few issues by user impact, urgency, cost and what they unblock. Check open PRs and claimed
+issues for overlapping contracts, assumptions and resources before dispatch. Give each worker an independent
+outcome. Keep coupled changes sequential or agree their interface first.
 The [workflow](agent-workflow.md) describes isolation and integration; the [lifecycle](agent-lifecycle.md)
 defines required proof. These checks remain the same for a five-minute fix and a multi-day investigation.
 
@@ -43,16 +46,17 @@ contracts are durable; the agents assigned to them need not be.
 ## Bounded execution
 
 An issue worker owns the requested outcome, not an open-ended engineering domain. Record the authorized endpoint
-(for example, a reviewed PR or a released change), acceptance and exclusions before editing. Prefer slices that
-normally take a single-digit number of hours including relevant checks and proof. This is a sizing guide, not a
-deadline or permission to omit evidence. Split larger outcomes into useful, independently reviewable slices; do not
+(for example, a reviewed PR or a released change), acceptance and exclusions before editing. A task carries a ceiling
+in agent-hours from the plan's measured ladder, at most 4 hours: the hour at which it stops and reports, finished
+or not ([ceilings](development-coordinator.md#ceilings)). It is not permission to omit evidence. Split larger
+outcomes into useful, independently reviewable slices; do not
 silently narrow the requested result or open every speculative child up front.
 
 Finish one active implementation before pulling another. A completed PR waiting for Gene's batch review does not
 prevent the next independent authorized item. Keep necessary stacks shallow and explicit; do not build on an
 unresolved product assumption. Review findings and routine compatibility repairs within the acceptance belong to
-the current task. Optional cleanup, general frameworks and substantial out-of-scope prerequisites need Gene's
-approval before implementation. Explain the exact blocker, smallest addition and cost; continue independent
+the current task. Optional cleanup, general frameworks and substantial out-of-scope prerequisites need the
+coordinator's approval before implementation; Gene is asked only where it changes a priority or spend. Explain the exact blocker, smallest addition and cost; continue independent
 authorized work while that decision is pending. Record unrelated findings without starting them.
 
 For sustained work, use the executor's available goal mechanism with this same bounded endpoint. Resume an existing
@@ -90,7 +94,9 @@ a short issue/PR checkpoint with:
 For long work, include an ETA range with its scope, confidence and observation time, or state what prevents an
 estimate. Update when new evidence changes the result, blocker or estimate; do not spend model turns refreshing
 unchanged status. The proposed [private project overview](../design/project-visibility.md) renders these checkpoints
-and links existing proof. It is not a second task database or a scheduled agent. Keep execution, review and approval
+and links existing proof. It is not a second task database or a scheduled agent. The coordinator's board (the
+master view) is a different thing and is kept: the coordinator brings it up to date after every wave
+([the board](development-coordinator.md#the-board)). Keep execution, review and approval
 distinct using [contribution attribution](contribution-attribution.md).
 
 Confirm the outgoing writer has stopped before reusing its workspace. Resume existing jobs and valid evidence;
@@ -102,8 +108,9 @@ Use laptops for required native/browser/audio proof and quiet measurements; use 
 gate. Share read-only assets/caches, isolate mutable data and ports, and serialize scarce measurement resources.
 Clean up a workspace only after its source and evidence are durable and its owner has finished.
 
-Use a workhorse model by default, a cheaper model for narrow mechanical work with objective checks, and a frontier
-model for a specific ambiguous or unusually hard question. Honor the maintainer's model/quota policy; verify actual
+Implementers are Opus. Fable is used sparingly: design, a consequential decision, judgment or taste, tranche
+design, and the review of a change where a mistake is expensive ([models](development-coordinator.md#models)).
+The weekly usage quota is not a reason to slow down (Gene, 6 December 2026); verify actual
 availability and authentication. Unknown usage is not zero. Cross-provider delegation is optional, bounded and
 recorded; never silently fall back to separately billed API access or start recursive worker pools.
 

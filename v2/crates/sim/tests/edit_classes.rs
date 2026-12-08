@@ -5,6 +5,10 @@
 //!   `guard_kept_classes` (each class's own map and what the rebuild cut again for it) and by `guard_for` (each
 //!   class's whole ground cut on both sides); their verdicts for bodies spread over the ground are the same, and the
 //!   standard class's, the reference G2b compares with, too.
+//! - **#6290** (`ring_to_crate_kept_guard_judges_as_the_whole_rebuild`, in CI): the ring, which holds the open ground's
+//!   east edge, set to a crate: the edge moves in, and the verdicts are the same. `eden_edge_edits_timed`
+//!   (`--ignored`, the Eden facts file): edits on the things at Eden's four edges, the kept guard for all four classes
+//!   timed (`cargo test -p sim --release --test edit_classes eden_edge -- --ignored --nocapture`).
 //! - **A1** (`eden_edit_classes_timed`, `--ignored`, needs the exported Eden facts file): the same on Eden, timed: the
 //!   guard for the standard class alone (an edit with no other body class present), the guard as `plan_classes` made it
 //!   before #6285 (the standard class kept, each other class built whole), and the kept guard for all four classes.
@@ -76,6 +80,11 @@ fn set_box(t: &Town, node: Id, hx: u64, hz: u64) -> Part {
 
 /// `node` moved 1.5 m along x on its parent.
 fn moved(t: &Town, node: Id) -> Part {
+    moved_by(t, node, 1_500_000, 0)
+}
+
+/// `node` moved `dx` by `dz` µm on its parent.
+fn moved_by(t: &Town, node: Id, dx: i64, dz: i64) -> Part {
     let n = t.tree.node(t.tree.handle(node).unwrap()).unwrap();
     let place = n.place().unwrap();
     let from = Frame {
@@ -85,9 +94,9 @@ fn moved(t: &Town, node: Id) -> Part {
     let pose = Pose {
         frame: from,
         position: Vec3::new(
-            place.position.x + 1_500_000,
+            place.position.x + dx,
             place.position.y,
-            place.position.z,
+            place.position.z + dz,
         ),
         orientation: place.orientation,
         support: place.support,
@@ -211,6 +220,46 @@ fn each_class_kept_guard_judges_as_the_whole_rebuild() {
     );
 }
 
+/// #6290: the ring (22 m across, the open ground's east edge) set to a 1 m crate moves the edge in from x 96 m to 80 m.
+/// A whole build cuts no squares past it, so the bodies standing there have no ground after the change; every class's
+/// kept guard judges as its whole rebuild and names them.
+#[test]
+fn ring_to_crate_kept_guard_judges_as_the_whole_rebuild() {
+    let (mut t, names) = common::town(b"souls/edit-classes-test/1");
+    t.prepare_classes(CLASSES).unwrap();
+    let who = bodies(&t, 64);
+    let p = set_box(&t, names["ring"], 500, 500);
+    let header = t.doors.header.clone();
+    let known = Known::of(&t);
+    let (standard, mut kept, r) =
+        guard_kept_classes(&t.tree, &header, &p, &known, CLASSES).expect("the kept guard");
+    drop(known);
+    kept.insert(Size::Standard, standard);
+    for (&size, guard) in &kept {
+        let whole = guard_for(&t.tree, &header, Some(t.ground), &p, size).expect("the whole guard");
+        let v = guard.judge(&who);
+        assert_eq!(
+            v,
+            whole.judge(&who),
+            "{size:?}'s kept guard judges as its whole rebuild"
+        );
+        assert!(
+            !v.is_empty(),
+            "{size:?}: bodies past the new edge are named"
+        );
+        for u in &v {
+            println!(
+                "{size:?}: {} at x {} mm, z {} mm",
+                u.name,
+                u.at.x / 1000,
+                u.at.z / 1000
+            );
+        }
+    }
+    t.install(r, &p)
+        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+}
+
 fn eden() -> Town {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -227,6 +276,65 @@ fn eden() -> Town {
 
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
+}
+
+/// #6290: on Eden, four small things standing on the open ground, each moved into the middle of a square at the edge of
+/// the open ground's cut (west, east, south, north) in turn, guarded for all four classes on the kept basis and timed: a
+/// change on a square at the edge reads the edge again.
+#[test]
+#[ignore = "needs the exported Eden facts file"]
+fn eden_edge_edits_timed() {
+    const SQ: i64 = 16_000_000;
+    let mut t = eden();
+    t.prepare_classes(CLASSES).unwrap();
+    let header = t.doors.header.clone();
+    let mut e = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+    for q in 0..t.map.counts().0 as u32 {
+        if let Some((i, j)) = t.map.patch_of(q).square {
+            e = [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)];
+        }
+    }
+    let mid = |k: i32| i64::from(k) * SQ + SQ / 2;
+    let on_ground: Vec<(Id, Vec3)> = things(&t)
+        .into_iter()
+        .filter_map(|id| {
+            let n = t.tree.node(t.tree.handle(id)?)?;
+            let p = n.place()?.position;
+            (n.parent() == Some(t.ground)).then_some((id, p))
+        })
+        .take(4)
+        .collect();
+    println!("Eden's open ground: squares {e:?}");
+    let mut times = Vec::new();
+    for (k, &(node, at)) in on_ground.iter().enumerate() {
+        let (dx, dz) = match k {
+            0 => (mid(e[0]) - at.x, 0),
+            1 => (mid(e[2]) - at.x, 0),
+            2 => (0, mid(e[1]) - at.z),
+            _ => (0, mid(e[3]) - at.z),
+        };
+        let p = moved_by(&t, node, dx, dz);
+        let at = Vec3::new(at.x + dx, at.y, at.z + dz);
+        let known = Known::of(&t);
+        let s = Instant::now();
+        let (_, _, r) = guard_kept_classes(&t.tree, &header, &p, &known, CLASSES).unwrap();
+        times.push(ms(s));
+        drop(known);
+        println!(
+            "  edge edit at x {} m, z {} m: {:.0} ms, whole {:?}",
+            at.x / 1_000_000,
+            at.z / 1_000_000,
+            times[times.len() - 1],
+            r.why
+        );
+        t.install(r, &p)
+            .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    }
+    println!(
+        "#6290 Eden, {} edge edits, 4 classes kept: mean {:.0} ms",
+        times.len(),
+        times.iter().sum::<f64>() / times.len() as f64
+    );
 }
 
 #[test]

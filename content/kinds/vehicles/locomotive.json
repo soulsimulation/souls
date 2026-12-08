@@ -111,8 +111,10 @@
     "train": "train",
     "engine": "engine",
     "steam_train": "steam train",
-    "howto_drive": "With the fire lit, take the driver’s seat: the train sets off along its line."
+    "howto_drive": "With the fire lit, take the driver’s seat: the train sets off along its line.",
+    "regulator": "regulator",
+    "throttle": "throttle"
   },
-  "card": {"text":"card","category":"getting_around","synonyms":["train","engine","steam_train"]},
+  "card": { "text": "card", "category": "getting_around", "synonyms": ["train", "engine", "steam_train"], "parts": [{ "name": "regulator", "aka": ["throttle"], "at": "regulator" }] },
   "howtos": {"drive":{"text":"howto_drive","steps":[{"form":"light_fire"},{"form":"drive"}]}}
 }

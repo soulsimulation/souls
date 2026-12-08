@@ -195,6 +195,7 @@ import { definedIn, kindsHeld, stateOf } from '../check/state.mjs';
 import { activityHelp } from '../help/activity.mjs';
 import { folderStamp, keptKinds, keptOne } from '../check/kept.mjs';
 import { actWords, nearestOffers, offerNamed } from '../check/offers.mjs';
+import { answerOf, CODES as WRONG_FORMS } from '../check/wrong-form.mjs';
 import { Table } from '../reflex/reflex.mjs';
 import { Wakes } from '../wake/wake.mjs';
 import { soulDirOf } from '../memory/memory.mjs';
@@ -214,7 +215,7 @@ import { filterAnswer, filterChanged } from '../schedule/filter.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
 import { answerParts, readableDetail } from './refusal.mjs';
 import { reconnectWait } from './reconnect.mjs';
-import { actsOf, formOf, ID, keyAnswered, keyed, KEYED, keyOk, repeatsFor, sendIntent, standsFromSeat, towardOf, bind as bindIntents } from './intents.mjs';
+import { actsOf, formHelp, formOf, ID, keyAnswered, keyed, KEYED, keyOk, repeatsFor, sendIntent, standsFromSeat, towardOf, bind as bindIntents } from './intents.mjs';
 import { creatorOp, EDIT_WITHIN, worldNowOrReal, bind as bindCreator } from './ops-creator.mjs';
 import { onPrayerText, prayerOp, bind as bindPrayers } from './ops-prayers.mjs';
 import { historyAnswer, inspect, suggestionFor, thingOf, bind as bindInspect } from './ops-inspect.mjs';
@@ -1048,7 +1049,7 @@ function connect() {
       const edit = { ...(names !== '-' ? { names: Object.fromEntries(names.split(',').map((p) => p.split('='))) } : {}), ...(op !== '-' ? { op: Number(op) } : {}) };
       // A refusal's own words (the world's detail: how far apart, what it reaches), after the seven fields.
       // An act's progress answer (accepted) says how long the world gives it at most, `left_us=<µs>`: a dance's minute.
-      const left = Number(c) === 3 ? /^left_us=(\d+)$/.exec(said) : null;
+      const left = Number(c) === 3 ? /^left_us=(\d+)(?: expected_us=\d+)?$/.exec(said) : null;
       const detail = said && !left ? readableDetail(said, rowsOf(copy).values()) : '';
       const answered = { kind: 'answer', sequence: a === '-' ? null : Number(a), version: b === '-' ? null : b, answer: Number(c), ...(d !== '-' ? { reason: d } : {}), ...(detail ? { detail } : {}), ...(left ? { left_ms: Math.round(Number(left[1]) / 1000) } : {}), ...edit };
       awayControl.received(Number(a), { phase: Number(c) === 1 ? 'done' : Number(c) === 2 ? 'refused' : Number(c) === 3 ? 'accepted' : Number(c) === 4 ? (achievedOf(Number(c), d) ? 'done' : 'ended') : 'unread', ...(d !== '-' ? { code: d } : {}) });
@@ -1073,7 +1074,8 @@ function connect() {
       ws = null; signedIn = false;
       laggingAt = null;
       cutAt ??= performance.now();
-      cutWhy = behind ? 'behind' : 'not-connected';
+      // #6304: a refused token (the seat moved to another device, or was retired or revoked) says so in `status`
+      cutWhy = behind ? 'behind' : refusals > 0 ? 'token-refused' : 'not-connected';
       if (syncing) { clearTimeout(syncing.timer); for (const w of syncing.waiters) w(false); syncing = null; }
       for (const w of carried.splice(0)) w(false);
     }
@@ -1460,7 +1462,11 @@ function groupWork(rows, metres) {
 async function ageAfter({ now = false } = {}) {
   // A gateway that does not answer leaves the copy as it is, and the answer says it is stale, since when and why.
   const asking = performance.now();
-  const current = now ? signedIn && !syncing : await Promise.race([refresh(), new Promise((ok) => setTimeout(ok, REFRESH_WITHIN, false))]);
+  // A sync still waiting for its hashes has not touched the copy: it is the copy confirmed at `confirmedAt`, and the
+  // age says how old (past FRESH_MS, `unconfirmed`). Before, the beat's own confirm of a still copy, under way, made
+  // an act answered meanwhile stale, `syncing` (#4700's daemon test, in CI).
+  const untouched = !syncing || (syncing.step === 'hashes' && confirmedAt !== null);
+  const current = now ? signedIn && untouched : await Promise.race([refresh(), new Promise((ok) => setTimeout(ok, REFRESH_WITHIN, false))]);
   if (!now && !current && cutAt === null) { cutAt = asking; cutWhy = signedIn ? 'no-answer' : 'not-connected'; }
   const age = ageOf({ now: performance.now(), startedAt, confirmedAt, changedAt, cutAt, why: cutWhy, asked: !now });
   return !current && !age.gap ? { ...age, stale: true, gap: { ms: 0, why: signedIn ? 'syncing' : 'not-connected' } } : age;
@@ -2198,6 +2204,10 @@ async function answer(req, conn = null) {
       if (why) got.receipt.why = why;
       const instead = r.answers.at(-1)?.answer === 'refused' && !stuck ? suggestionFor(r) : null;
       if (instead) got.receipt.try = instead;
+      // K49: a refusal with a code and no detail (none, or one bare word: `form-unknown` says `eat`): the help the client
+      // gives the same act before it is sent
+      const help = r.answers.at(-1)?.answer === 'refused' && !/\s/.test(String(r.answers.at(-1)?.detail ?? '').trim()) && !stuck ? formHelp(r) : null;
+      if (help) Object.assign(got.receipt, { detail: help.detail }, help.try ? { try: help.try } : {});
       // 0.133: a walk that ended says how far from its target it stood, metres (a fact: 0 is on or in it)
       // By sequence: its end is an entry after the newest seen when it went and before the receipt's version (the
       // version after an entry is its sequence and one). That entry can trail the receipt: it is waited for until the
@@ -2287,7 +2297,8 @@ const server = createServer((c) => {
         op = !OPS.has(req.op) ? 'unknown' : req.op === 'pending' && req.list ? 'pending-list' : req.op; // a listing is the agent's
         return requestAuthority.run(req.away ?? null, () => answer(req, c));
       })
-        .catch((e) => ({ ok: false, code: e.code ?? 'refused', detail: String(e.message ?? e).slice(0, 200), ...(e.choices ? { choices: e.choices } : {}), ...(e.did_you_mean ? { did_you_mean: e.did_you_mean } : {}) }))
+        // K49: a wrong act form keeps the shape the same act was answered in before, its help on top (`answerOf`)
+        .catch((e) => (WRONG_FORMS.includes(e.code) ? answerOf(e) : { ok: false, code: e.code ?? 'refused', detail: String(e.message ?? e).slice(0, 200), ...(e.choices ? { choices: e.choices } : {}), ...(e.did_you_mean ? { did_you_mean: e.did_you_mean } : {}) }))
         .then((out) => {
           // R20: a scheduler's check is not the agent: it takes nothing an answer to the agent would carry.
           // #6110: the owner's dashboard reads `status` with `peek`: a page, not the agent, so it takes nothing either.
@@ -2634,7 +2645,10 @@ const daemon = {
   get signedIn() { return signedIn; },
   get ws() { return ws; },
 };
-bindIntents({ ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
+// K49: `find` on the copy as the find command answers it, for a wrong act form's `try`.
+const findRows = (words, verb) => { const rows = rowsOf(copy); return find(rowsWithPlaces(namedRows(rows), heldKinds()), words, { verb, kinds: heldKinds(),
+  metres: metresFrom(rows, [...rows.values()].find((r) => r.soul === ME)?.id, { placed: true }) ?? undefined }).found ?? []; };
+bindIntents({ ageNow, answer, awayControl, copy, findRows, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
   requestAuthority, save, scope, seat, send, state, unhex, wire, daemon });
 bindCreator({ ageAfter, answer, closing, copy, creatorTrace, editsWaiting, home, INTENT_MOST, queued, save, scope,
   seat, send, sendBulk, state, unhex, wire, daemon });

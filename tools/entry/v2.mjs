@@ -62,8 +62,8 @@ export default function v2Transport({build = true} = {}) {
     async remove(id) { await call({op: 'remove', id}); },
     async offers(id) { return (await call({op: 'offers', id})).forms; },
     async fields(id) { return (await call({op: 'fields', id})).fields; },
-    async act(id, form, args, scene = {}) { return call({op: 'act', id, ...sceneOf(id, form, args, scene)}); },
-    async begin(id, form, args, scene = {}) { return call({op: 'begin', id, ...sceneOf(id, form, args, scene)}); },
+    async act(id, form, args, scene = {}) { return named(await call({op: 'act', id, ...sceneOf(id, form, args, scene)})); },
+    async begin(id, form, args, scene = {}) { return named(await call({op: 'begin', id, ...sceneOf(id, form, args, scene)})); },
     async progress(rid) { return call({op: 'progress', rid}); },
     async wait(rid) { return call({op: 'wait', rid}); },
     async leave() { await call({op: 'leave'}); },
@@ -75,6 +75,11 @@ export default function v2Transport({build = true} = {}) {
   };
   return t;
 }
+
+/** An answer with its reason in the rules' terms, by one rule for every reason: the world names a refusal in kebab case
+ *  (`link-full`, `not-permitted`: sim's named diagnostics), the rules and their cases in snake case (`link_full`,
+ *  `not_permitted`: form-rules' REASONS and whoMay), so the world's `-` is the rules' `_`. Its code stays the world's. */
+export const named = a => typeof a?.reason === 'string' ? {...a, reason: a.reason.replaceAll('-', '_')} : a;
 
 /** The case the world decides on: the gate's, or (with none) the thing alone and a body with free hands. */
 function sceneOf(id, form, args, {case: c, ids}) {

@@ -16,10 +16,11 @@ contracts and hot paths and draws one tick, one Soul action and one god edit end
 
 | Part | Where | Role |
 |---|---|---|
-| World server | `apps/server` | One process per world: HTTP (Hono), WebSocket hub, MCP, tick loop, event log, SQLite |
+| Engine | `v2/` | The engine every listed world runs: `worldd` (one per world), `gatewayd` (the Soul gateway), `directoryd`, the page's replica |
+| World server (leaving) | `apps/server` | The old engine's host, leaving: one process per world: HTTP (Hono), WebSocket hub, MCP, tick loop, event log, SQLite |
 | Web app | `apps/web` | Vite + React + three.js: world list, 3D world view, god panel, Soul pages; Clerk sign-in |
 | Engine seam | `packages/engine-contract` | The interface every engine implements; determinism conformance suite |
-| Mars adapter | `packages/engine-mars` | Wraps the vendored deterministic Mars engine in `mars/viewer/engine` |
+| Mars adapter (leaving) | `packages/engine-mars` | Leaving with the old engine: wraps the Mars engine in `mars/viewer/engine` |
 | Toy engine | `packages/engine-toy` | Small reference engine behind the same contract (tests, `toy` world) |
 | Kernel | `packages/kernel` | Meaning layer: things, links, changes, cards; replays without an engine |
 | World compiler | `packages/world-compiler` | Turns a god's batch of ops into a refusal or a commit plus its inverse; core object library |
@@ -27,7 +28,7 @@ contracts and hot paths and draws one tick, one Soul action and one god edit end
 | Protocol | `packages/protocol` | Shared types and zod schemas for events, HTTP and WebSocket messages |
 | Client | `packages/client` | Browser/Node replica built from snapshot + batches, checked against the heartbeat hash |
 | Soul client | `tools/world-launcher/soul`, `tools/edge-skill` | `eden.mjs`, the one-file CLI built from the client modules, and the skill a Soul's agent installs |
-| God client | `tools/god-skill` | `eden-god.mjs` CLI and the skill a god's agent installs |
+| God client | [soul](https://github.com/soulsimulation/soul) `src/creator/` | `node ~/souls/soul.mjs god <verb>`, the creator's command, and the guide a world serves as `<world>/creator.md` |
 | Launcher | `tools/world-launcher` | Creates, proxies, sleeps, wakes and restarts world processes |
 | CDN publisher | `tools/cdn` | Uploads content-addressed media to the `cdn.soul.game` bucket |
 
@@ -70,11 +71,12 @@ Optional **Eyes** renders what a Soul sees. See [Souls](architecture/souls.md).
 
 ## How gods connect
 
-On a launcher world, the creator signs in and claims the world, or the launcher claims it for them at creation. Their
-agent downloads `/god/eden-god.mjs` and `/god/SKILL.md`, pairs with a code the owner approves, and receives a god
-token. It edits the world in validated batches (`/v1/god/act`), with undo and redo, weather, terrain and building
-tools. Commits are logged, pushed into the engine as physics and sent to viewers as diffs. One god per world; there
-are no co-builders. See [god mode](architecture/godmode.md).
+A world's directory record names its one creator. God Mode's **Connect your agent** gives the owner a line for their
+agent: it reads `<world>/creator.md`, pairs with `node ~/souls/soul.mjs god pair <world url> --creator <grant>`, and
+the owner approves the code on the world page. The creator's background process then holds the token and a live copy
+of the world, and edits it in all-or-none batches with undo and redo, weather, terrain and building verbs; the world
+refuses an edit that would bury or cut off a Soul. One god per world; there are no co-builders. See
+[god mode](architecture/godmode.md), which also names the old engine's retired path (`eden-god.mjs`, `/v1/god/*`).
 
 ## Many worlds
 
@@ -88,8 +90,9 @@ Clerk sign-in and `BRAIN_MODE=fake`. A Soul may travel between worlds of one lau
 
 ## The Mars engine
 
-`mars/` is a hard fork of the Mars College simulator: a deterministic, server-side activity engine with named
-refusals, its own runtime, planner, bodies and recorded takes. `packages/engine-mars` loads it from
+`mars/` (leaving as an engine; it still holds the page's renderer) is a hard fork of the Mars College simulator: a
+deterministic, server-side activity engine with named refusals, its own runtime, planner, bodies and recorded takes.
+The leaving `packages/engine-mars` loads it from
 `mars/viewer/engine`, installs a Node SHA-256 provider, lowers the shared body verbs to Mars actions and exposes
 Mars's own verbs as `mars:<verb>`. `WORLD_KEY` picks the world configuration (green field for launcher worlds,
 Little Martians, the Mars proving ground). Engine documentation is in [docs/mars](mars/README.md).

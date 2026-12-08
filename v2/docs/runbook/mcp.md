@@ -91,11 +91,13 @@ The unit runs as `souls` in `souls.slice`, `MemoryMax=2G` with `--max-mb 1536` b
 gatewayd on loopback. A world placed after the start is reached after the next start (each release restarts it).
 `/etc/souls/mcp.env` may set `MCP_ORIGIN` (default `https://soul.game`) and `MCP_MAX_MB`.
 
-The front door is `v2/tools/ops/proxy/soul-game-moved.caddy` (and `soul-game.caddy` after the switch): every path
+The front door is `v2/tools/ops/proxy/soul-game-moved.caddy` (the local world's is `soul-game.caddy`): every path
 listed above goes to `localhost:7360` with `X-Forwarded-For` replaced by `{client_ip}`; the file writes no access log,
-so no path or query is logged. It is installed by hand, not by a release: `sudo bash moved-install.sh install` checks
-the service on loopback first, and after the reload that its card and a world's tokenless `/mcp` (401) come through
-the front door from it. The old server no longer answers 410 for MCP: a path that reaches it anyway is 404
+so no path or query is logged. One command installs it, `sudo bash frontdoor-install.sh` (same folder): it checks the
+connector on loopback and the CDN's `trusted_proxies` in Caddy's global options, fills the file's world lines from the
+routes table, says `unchanged` when the live file is already that file, and otherwise installs it and checks, through
+the front door, each world's `/v2/ws` and `/v2/kinds`, the card and a tokenless `/w/<world>/mcp` (401); it prints one
+last line, OK, unchanged, or what failed. The old server no longer answers 410 for MCP: a path that reaches it anyway is 404
 `mcp.not-here`, never a world's. Caddy has no rate limiter of its own, so `/w/*/oauth/*` is not rate-limited at the
 front door; the service's own limits per source (above) stand. `eden_news` needs nothing more: soul.game serves
 `GET /v1/feed`.

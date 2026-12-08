@@ -344,9 +344,13 @@
   "ever": true
  },
  "text": {
-  "card": "A 3.7 m (12 ft) rack frame: two carry, raise and hold it for its beams."
+   "card": "A 3.7 m (12 ft) rack frame: two carry, raise and hold it for its beams.",
+   "frame": "frame"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "frame"
+   ]
  }
 }

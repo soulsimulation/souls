@@ -7,15 +7,16 @@ import {publicSoulLink} from './soul-link.ts';
 import {apiPath,worldKey,worldPath} from './world-path.ts';
 import {BASE} from './base-path.ts';
 import './SoulCard.css';
-import {SoulMessageBox,soulStartPrompt,useSoulInbox,useWindowCode,type AgentInbox} from './AgentMessageBox.tsx';
-import {useV2AccountSouls,v2Act,v2World} from './v2-engine/owner-mailbox.ts';
+import {SoulMessageBox,soulStartPrompt,useSoulInbox,type AgentInbox} from './AgentMessageBox.tsx';
+import {useV2AccountSouls,v2Act,v2PageWorldName,v2World} from './v2-engine/owner-mailbox.ts';
+import {worldTitle} from './world-title.ts';
 import {VisitorFrom} from './SoulTravel.tsx';
 import {clockAt,clockTitle,useAgentPresence,type AgentHere} from './agent-presence.ts';
 import {ApprovalCard} from './god-ui/ApprovalDialog.tsx';
 import {retireQuestion,retireSoul} from './soul-retire.ts';
 import {doingText} from './place-names.ts';
 import {v2Stream} from './v2-engine/use-v2-souls.ts';
-import {WAITING_PROMPT_MS,ageText,bodyPhrase,bodyWord,holderLine,newest,ownerLink,placeOf,readBody,readNow,reconnectSentence,readSlowed,slowedText,visitorPhrase,type Body,type Link,type Now} from './soul-state.ts';
+import {WAITING_PROMPT_MS,ageText,bodyPhrase,bodyWord,holderLine,newest,ownerLink,placeOf,readBody,readNow,reconnectSentence,readSlowed,slowedText,visitorPhrase,whyAway,type Body,type Link,type Now} from './soul-state.ts';
 
 /** LINK (spec SOUL-LINK r3 §4, canvas v5): one Soul card, one frame, the status line changes shape.
  * Owner: Connected (link details inline, the agent's `now`, message box + receipt, Follow) · Disconnected (the body as a
@@ -46,7 +47,9 @@ function usePublicRecord(api:Api,soulId:string):Rec{
 /** The fade colour of an older server, as a body (green = present and awake); nothing new reads `fade` otherwise. */
 const fadeBody=(rec:PublicRecord|null):Body|null=>rec?.fade&&['green','yellow','red'].includes(rec.fade.colour)?{state:'awake',doing:null,since:0}:null;
 
-export type SoulCardProps={api:Api;soul:PublicSoul;owner:boolean;signedIn?:boolean;bodyEvent?:Body|null;camera?:Camera;activity?:string|null};
+export type SoulCardProps={api:Api;soul:PublicSoul;owner:boolean;signedIn?:boolean;bodyEvent?:Body|null;camera?:Camera;activity?:string|null;
+ /** owner only (#6518): things to ask under an empty message box (soul-asks.ts) */
+ asks?:readonly string[]};
 export function SoulCard(props:SoulCardProps){
  const rec=usePublicRecord(props.api,props.soul.id),r=rec==='loading'||rec==='unavailable'?null:rec;
  // COMMON-LINK §2 addendum: the replica's `now` is optional (present only when set); the record always carries it (or null)
@@ -56,8 +59,8 @@ export function SoulCard(props:SoulCardProps){
  const place=placeOf(r?.self?.placePath);
  return props.owner?<OwnerCard {...props} body={body} now={now} place={place}/>:<SoulCardView soul={props.soul} view="visitor" body={body} now={now} place={place} camera={props.camera} story={r?.timeline} doing={doingNow(props.soul,props.activity)}/>;
 }
-function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity}:SoulCardProps&{body:Body|null;now:Now|null;place:string|null}){
- const {inbox,send}=useSoulInbox(api,soul.id),here=useAgentPresence(soul.id),code=useWindowCode();
+function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity,asks}:SoulCardProps&{body:Body|null;now:Now|null;place:string|null}){
+ const {inbox,send}=useSoulInbox(api,soul.id),here=useAgentPresence(soul.id);
  const link=ownerLink(here?.link??null,here);
  // 0.137: on a world the new engine runs, the directory retires it, and its agent's ask (`souls retire`) opens the question here
  const retireAsked=useV2AccountSouls().some(s=>s.id===soul.id&&s.retireAsked);
@@ -65,7 +68,7 @@ function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity}:SoulC
  const disconnect=async()=>{const v2=v2Act('revoke');if(v2)return v2(soul.id);const r=await api(`/v1/souls/${encodeURIComponent(soul.id)}/revoke`,{});return r.status===200&&r.data?.ok===true;};
  const keep=async()=>{const v2=v2Act('keep');return v2?v2(soul.id):true;};
  return <SoulCardView soul={soul} view="owner" link={link} here={here} inbox={inbox} send={send} body={body} now={newest(now,readNow(inbox?.now))} place={place} mailbox={!!v2World()} unavailable={inbox?.unavailable===true} doing={doingNow(soul,activity)}
-  prompt={soulStartPrompt(location.origin+apiPath(''),soul.id,soul.name,code)} camera={camera} signedIn={signedIn} disconnect={disconnect} retire={()=>retireSoul(api,soul,()=>true,v2Act('retire'))} retireAsked={retireAsked} keep={keep}/>;
+  prompt={soulStartPrompt(location.origin+apiPath(''),soul.name,worldTitle(v2PageWorldName(),worldKey),soul.id)} camera={camera} signedIn={signedIn} disconnect={disconnect} retire={()=>retireSoul(api,soul,()=>true,v2Act('retire'))} retireAsked={retireAsked} keep={keep} asks={asks}/>;
 }
 
 export type SoulCardViewProps={soul:PublicSoul;view:'owner'|'visitor';body:Body|null;now:Now|null;place:string|null;camera?:Camera;
@@ -89,8 +92,10 @@ export type SoulCardViewProps={soul:PublicSoul;view:'owner'|'visitor';body:Body|
  /** B3-3: what it is doing now ("Walking"), shown in the status line while it is awake; null when not known */
  doing?:string|null;
  /** owner only, fixtures and shots: when the card began waiting for its agent's state (else when it first rendered without one) */
- checkingSince?:number};
-export function SoulCardView({soul,view,body,now,place,camera,story,link=null,here=null,inbox=null,send,prompt='',signedIn=true,disconnect,retire,retireAsked=false,keep,clock,open,mailbox=false,unavailable=false,doing=null,checkingSince}:SoulCardViewProps){
+ checkingSince?:number;
+ /** owner only (#6518): things to ask, under the message box while it is empty and can send */
+ asks?:readonly string[]};
+export function SoulCardView({soul,view,body,now,place,camera,story,link=null,here=null,inbox=null,send,prompt='',signedIn=true,disconnect,retire,retireAsked=false,keep,clock,open,mailbox=false,unavailable=false,doing=null,checkingSince,asks}:SoulCardViewProps){
  const t=clock??Date.now();
  const [copied,setCopied]=useState<''|'ok'|'failed'>('');
  const [details,setDetails]=useState(!!open?.details);
@@ -126,7 +131,10 @@ export function SoulCardView({soul,view,body,now,place,camera,story,link=null,he
  const waiting=disconnected&&link!.reason==='approved-waiting'&&body?.state!=='zombie'&&body?.state!=='asleep';
  const sleeping=owner?disconnected:body?.state==='zombie'||body?.state==='asleep';
  const state=!owner?(body?.state??'unknown'):down?'unavailable':link?(waiting?'approved-waiting':link.state):'checking';
- const followShown=camera&&(owner?connected||camera.following:true);
+ // #6518: an owner's card always has the camera on its Soul's body (it is in the world: the card is drawn from it); with
+ // its agent not connected it reads "Show where it is", and does what Follow does
+ const followShown=camera&&(owner?!down||camera.following:true),showWhere=owner&&!connected;
+ const why=owner&&!down?whyAway(body,soul.name):null;
  return <article className="soul-card" aria-labelledby="soul-card-name" data-soul-state={state} data-body={body?.state} data-sleeping={sleeping?'1':undefined}>
   <Head soul={soul} title={title} share={share} copied={copied}/>
   <p className="soul-meta">
@@ -134,6 +142,7 @@ export function SoulCardView({soul,view,body,now,place,camera,story,link=null,he
    <StatusPlace text={down?'':doing&&(!body||body.state==='awake')?`${doing}${place?` at ${place}`:''}`:!owner?visitorPhrase(body,place,t):waiting?(link?.since&&t-link.since<WAITING_PROMPT_MS?'approved just now':'approved'):disconnected&&!body?(link?.since?`since ${clockAt(link.since,t)}`:''):bodyPhrase(body,place,t)} title={body?.since?clockTitle(body.since):undefined}/>
    <VisitorFrom soulId={soul.id}/>
   </p>
+  {why&&<p className="soul-dim soul-why" data-why-away={body!.state}>{why}</p>}
   {waited&&<p className="soul-dim soul-checking" role="status" data-checking-why={inbox?'agent':'mailbox'}>{checkingNote(!!inbox)}</p>}
   {slowedNow&&<p className="soul-slowed soul-dim" role="status" data-slowed={slowed!.reason}>{slowedNow}</p>}
   {connected&&details&&<LinkDetails name={soul.name} link={link!} here={here} prompt={prompt} disconnect={disconnect} clock={t} pairOpen={!!open?.pair}/>}
@@ -142,9 +151,9 @@ export function SoulCardView({soul,view,body,now,place,camera,story,link=null,he
   {disconnected&&!waiting&&<ReconnectBox name={soul.name} link={link!} prompt={prompt} clock={t}/>}
   {!owner&&story&&story.length>0&&<SoulStory story={story}/>}
   <div className="soul-card-thread" data-soul-thread={soul.id}/>
-  {(connected||(owner&&(mailbox||down)))&&send&&<SoulMessageBox name={soul.name} inbox={inbox} send={send} draftKey={`soul:${worldKey}:${soul.id}`}/>}
+  {(connected||(owner&&(mailbox||down)))&&send&&<SoulMessageBox name={soul.name} inbox={inbox} send={send} draftKey={`soul:${worldKey}:${soul.id}`} asks={asks}/>}
   {followShown&&<div className="soul-actions">
-   <button className={camera.following?'soul-follow on':'soul-follow'} aria-pressed={camera.following} title={camera.following?'Stop following':'Keep the camera on this Soul'} onClick={camera.following?camera.stop:camera.follow}><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.6" fill="currentColor"/><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4"/></svg>{camera.following?'Following':camera.held?'Follow again':'Follow'}</button>
+   <button className={camera.following?'soul-follow on':'soul-follow'} aria-pressed={camera.following} title={camera.following?'Stop following':showWhere?'Move the camera to this Soul and keep it there':'Keep the camera on this Soul'} onClick={camera.following?camera.stop:camera.follow}><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.6" fill="currentColor"/><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4"/></svg>{camera.following?'Following':showWhere?'Show where it is':camera.held?'Follow again':'Follow'}</button>
   </div>}
   {owner&&retire&&<RetireRow name={soul.name} retire={retire} asked={retireAsked} keep={keep}/>}
  </article>;

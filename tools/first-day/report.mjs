@@ -48,11 +48,48 @@ export function confusingOf(turns) {
 
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, ' ');
 
+const PATHS = [['watch', 'Watch'], ['soul', 'Soul'], ['world', 'World']];
+const num = (v, unit = '') => (v == null ? '-' : `${v}${unit}`);
+
+/** The three paths in one table (#6411): the two headline numbers first (prompts, clicks), then typed replies, the
+ *  clocks in seconds, the bytes read before the first act; then the targets, met or missed, and commands by shape. */
+export function pathsTable(rep) {
+  const P = rep.paths ?? {}, L = [];
+  const row = (what, f) => L.push(`| ${what} | ${PATHS.map(([k]) => (P[k] ? cell(f(P[k])) : '-')).join(' | ')} |`);
+  L.push(`Mode: ${rep.mode === 'auto' ? 'auto (dialogs not counted)' : 'counted (the app\'s default permission setting; the person\'s hand answers each dialog)'}.`, '');
+  L.push(`| | ${PATHS.map(([, h]) => h).join(' | ')} |`, `|---|${PATHS.map(() => '---').join('|')}|`);
+  row('**Prompts**', (p) => (p.skipped && p.clicks == null ? `skipped: ${p.skipped}` : num(p.prompts)));
+  row('**Clicks**', (p) => num(p.clicks));
+  row('Typed replies', (p) => num(p.typed));
+  for (const k of ['tLanding', 'tLive', 'tDrawn', 'tCard', 'tConnected', 'tVisible', 'tMoving', 'tActing', 'tPlaced']) if (PATHS.some(([x]) => P[x]?.[k] !== undefined)) row(`${k} (s)`, (p) => (k in p ? num(p[k]) : ''));
+  row('Bytes read before the first act', (p) => num(p.bytesBeforeFirstAct));
+  L.push('');
+  if (rep.targets?.length) {
+    L.push('| Target | Path | At most | Measured | |', '|---|---|---|---|---|');
+    for (const t of rep.targets) L.push(`| ${cell(t.what)} | ${t.path} | ${t.max} | ${num(t.value)} | ${t.met == null ? 'not measured' : t.met ? 'met' : 'missed'} |`);
+    L.push('');
+  }
+  for (const [k, h] of PATHS) {
+    const p = P[k];
+    if (!p) continue;
+    const parts = [];
+    if (p.skipped && p.clicks != null) parts.push(`stopped: ${p.skipped}`);
+    if (p.pageClicks?.length) parts.push(`clicks on the page: ${p.pageClicks.map((c) => c.what).join(', ')}`);
+    if (p.dialogs?.length) parts.push(`dialogs: ${p.dialogs.map((d) => `${d.tool} \`${String(d.target).slice(0, 80)}\``).join('; ')}`);
+    if (p.typedReplies?.length) parts.push(`typed: ${p.typedReplies.map((t) => `"${t.text}"`).join(', ')}`);
+    if (p.commandsByShape && Object.keys(p.commandsByShape).length) parts.push(`commands by shape: ${Object.entries(p.commandsByShape).map(([c, n]) => `\`${c}\` ${n}`).join(', ')}`);
+    if (p.firstAct) parts.push(`first act: \`${p.firstAct}\``);
+    if (parts.length) L.push(`- **${h}:** ${cell(parts.join('. '))}`);
+  }
+  return L.join('\n');
+}
+
 export function markdown(rep, { root }) {
   const rel = (f) => (f ? relative(root, f) : '');
   const L = [];
   L.push(`# First day: ${rep.target}`, '', `Run ${rep.stamp}. ${rep.passed}/${rep.steps.length} steps pass. Build: ${rep.build ?? 'unknown'}.`, '');
   if (rep.aborted) L.push(`**Stopped:** ${rep.aborted}`, '');
+  if (rep.paths) L.push('## Paths', '', pathsTable(rep), '');
   L.push('## Steps', '', '| Step | What | Eye | Checks | Seconds | Screenshot |', '|---|---|---|---|---|---|');
   for (const s of rep.steps) {
     const failed = (s.checks ?? []).filter((c) => !c.ok).map((c) => `${c.check}`);

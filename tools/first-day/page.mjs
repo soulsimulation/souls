@@ -78,3 +78,58 @@ export async function shot(page, file) {
   await page.screenshot({ path: file }).catch(() => {});
   return file;
 }
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Opens `url` in `page` (a new, blank tab) and times the first frame that differs from the one before (#6411
+ *  `tLanding`). → {sec (null when nothing changed in `sec`), response} */
+export async function openTimed(page, url, { sec = 15, everyMs = 100 } = {}) {
+  let prev = await page.screenshot().catch(() => null);
+  const t0 = Date.now();
+  const nav = page.goto(url, { waitUntil: 'load', timeout: 30_000 }).catch((e) => ({ status: () => `error ${e.message.slice(0, 80)}` }));
+  let at = null;
+  while (Date.now() - t0 < sec * 1000) {
+    const b = await page.screenshot({ timeout: 3000 }).catch(() => null);
+    if (b && prev && !b.equals(prev)) { at = Math.round((Date.now() - t0) / 100) / 10; break; }
+    if (b) prev = b;
+    await pause(everyMs);
+  }
+  return { sec: at, response: await nav };
+}
+
+/** The pending approval card on the page, the new engine's (`data-pair-request`, `scope` soul or creator) or the account
+ *  card (`data-approval`). → {code, scope, name, text} or null */
+export function readCard(page, scope = 'soul') {
+  return page.evaluate((scope) => {
+    const shown = (el) => el.getClientRects().length > 0;
+    for (const c of document.querySelectorAll('[data-pair-request][data-pair-state="pending"]')) {
+      if (!shown(c) || (scope && c.dataset.pairScope !== scope)) continue;
+      return { code: c.dataset.pairRequest, scope: c.dataset.pairScope, name: c.querySelector('.ap-name')?.textContent?.trim() ?? null, button: `[data-pair-approve="${c.dataset.pairRequest}"]` };
+    }
+    if (scope === 'soul') {
+      for (const c of document.querySelectorAll('[data-approval][data-approval-status="pending"]')) {
+        if (!shown(c)) continue;
+        return { code: c.dataset.approval, scope: 'soul', name: c.querySelector('[data-approval-name]')?.textContent?.trim() ?? null, button: `[data-approve-agent="${c.dataset.approval}"]` };
+      }
+    }
+    return null;
+  }, scope).catch(() => null);
+}
+
+/** Clicks the card's Approve. → 'the card on the page' or null */
+export async function approveCard(page, card) {
+  try { await page.locator(card.button).first().click({ timeout: 5000 }); return 'the card on the page'; } catch { return null; }
+}
+
+/** The ids of the things in the page's state (the world's entities). */
+export function thingIds(page) {
+  return page.evaluate(() => {
+    const e = window.__soulsEntity ?? window.__simEntity;
+    try { return Object.keys(e?.transportFrame?.()?.entities ?? {}); } catch { return []; }
+  }).catch(() => []);
+}
+
+/** Whether God mode says the creator's agent is connected (its panel no longer shows the gateway). */
+export function godConnected(page) {
+  return page.evaluate(() => { const p = document.querySelector('[data-god-panel]'); return !!p && !p.hasAttribute('data-gateway'); }).catch(() => false);
+}

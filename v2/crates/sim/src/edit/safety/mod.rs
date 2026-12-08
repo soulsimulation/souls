@@ -11,13 +11,16 @@
 //! - **Only what a change can affect** (G2b, #3488). In a zone with a town, [`guard_on`] takes the map before the
 //!   change from the town and cuts again only the squares and floors G3b's rebuild cuts again; [`guard`] cuts the
 //!   whole world on both sides and is the reference its verdicts are compared with.
-//! - **Bury** (`edit.would-bury`): a standing body on ground before the change and on none after it. The would-be
-//!   ground is cut with every box grown by the body's radius and margin (N3), so a new or moved solid whose grown
-//!   footprint holds the body, a floor shrunk or moved from under it, or its node removed, all bury it.
+//! - **Bury** (`edit.would-bury`): a standing body on ground before the change (within [`AT_EDGE`]) and on none after
+//!   it: at its exact point, as the mover holds it, when it stood there before ([`crate::routes::Map::spot_exact`],
+//!   #6708), else within [`AT_EDGE`]. The would-be ground is cut with every box grown by the body's radius and margin
+//!   (N3), so a new or moved solid whose grown footprint holds the body, a floor shrunk or moved from under it, or its
+//!   node removed, all bury it.
 //! - **In use** (`edit.in-use`): the change removes, moves or sets a thing a body is using: the thing whose slot its
 //!   pose is in (what it sits or lies in), a surface other than its own floor that supports it (a perch: a counter, a
 //!   table, a stair), or a thing in one of its body's slots (in its hand: a child of the slot, not a link). Removing or
-//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down).
+//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down). Setting a
+//!   thing's words ([`replica::fields::sets_words`]: its title, other names, description, uses) touches nothing (#6905).
 //! - **Cut off** (`edit.would-cut-off`): N10's meaning of a way out (`crate::ground::exits`: a doorway that still
 //!   passes a centre, another usable link's end, the open ground going on) followed piece to piece through N5's map
 //!   for the body's own abilities ([`crate::routes::Map::parts`], a door counted as needing hands): a body has a way
@@ -520,6 +523,13 @@ impl Guard {
                             subtree(before, *node, &mut creator_changed);
                         }
                     }
+                    // A thing's words are not what a body uses: a naming pass on a seat in use is safe (#6905). An
+                    // activity's node is no thing: its field 4 is its members.
+                    Change::Set { node, field, .. }
+                        if before
+                            .handle(*node)
+                            .and_then(|h| before.node(h))
+                            .is_some_and(|n| replica::fields::sets_words(n.fields(), *field)) => {}
                     Change::Set {
                         node, field, to, ..
                     } => {
@@ -641,8 +651,16 @@ impl Guard {
             }
             return None;
         }
+        // On ground before within `AT_EDGE`, as a route starts. A body on ground at its exact point before, as the mover
+        // holds it, is judged there after too (#6708): one the change leaves even a micrometre inside a cut is buried.
+        // A point only near the ground before (a walk's corner at a link's end) keeps `AT_EDGE` after.
         let b = s.before.map.spot_near(frame.node, at, AT_EDGE)?;
-        let Some(a) = s.after.map.spot_near(frame.node, at, AT_EDGE) else {
+        let a = if s.before.map.spot_exact(frame.node, at).is_some() {
+            s.after.map.spot_exact(frame.node, at)
+        } else {
+            s.after.map.spot_near(frame.node, at, AT_EDGE)
+        };
+        let Some(a) = a else {
             return fail(BURIES, None);
         };
         if s.before.out(b, w.has) && !s.after.out(a, w.has) {

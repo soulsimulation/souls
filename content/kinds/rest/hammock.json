@@ -133,8 +133,7 @@
   },
   "text": {
     "card": "A canvas hammock slung between two posts; one lies or sleeps in it and it sways.",
-    "bed": "bed",
-    "swing": "swing"
+    "bed": "bed"
   },
-  "card": { "text": "card", "category": "bed", "synonyms": ["swing"] }
+  "card": { "text": "card", "category": "bed" }
 }

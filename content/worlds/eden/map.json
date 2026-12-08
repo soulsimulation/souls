@@ -58,7 +58,7 @@
     {"def": "core/cottage@3", "placed": 60, "entry": "eden:cottage", "forms": "own", "pr": 3072, "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}},
     {"def": "eden-pendant@1", "placed": 60, "entry": "eden:pendant", "forms": "own", "pr": 3034, "state": {"on": {"from": "on"}}},
     {"def": "core/planter-box@1", "placed": 46, "entry": "eden:planter", "forms": "own", "state": {"stage": "default", "water": "default"}, "note": "a raised planter box borrows the planter's forms (sow, plant, weed, feed, water, pick): its soil point (0.37 m up, the middle) is in the box and its stand point (0.6 m out) clear of the box's 0.68 m depth; no seat or bed. Today's shrubs are the look; the entry starts bare"},
-    {"def": "core/school-desk@1", "placed": 41, "entry": "eden:school_desk", "forms": "base", "pr": 3039},
+    {"def": "core/school-desk@1", "placed": 41, "entry": "eden:school_desk", "forms": "own", "pr": 3039, "issue": 6232, "state": {"pages": "default"}},
     {"def": "core/bench@1", "placed": 40, "entry": "eden:bench", "forms": "own", "pr": 3039},
     {"def": "core/bookcase@1", "placed": 34, "entry": "eden:bookcase", "forms": "own", "pr": 3043, "state": {"books": "default", "neat": "default"}},
     {"def": "eden-sleeping-mat@1", "placed": 30, "entry": "eden:sleeping_mat", "forms": "own", "pr": 3039, "state": {"rolled": "default"}},
@@ -140,7 +140,7 @@
     {"def": "core/bird-table@1", "placed": 3, "entry": "eden:bird_table", "forms": "base", "base": "scenery", "card": "description"},
     {"def": "core/cow@1", "placed": 3, "entry": "eden:cow", "forms": "base", "base": "animal", "card": "description"},
     {"def": "core/lake@1", "placed": 3, "entry": "eden:lake", "forms": "base", "note": "placed as an area", "pr": 3076},
-    {"def": "core/laundry-line@1", "placed": 3, "entry": "eden:laundry_line", "forms": "base", "base": "scenery", "card": "description"},
+    {"def": "core/laundry-line@1", "placed": 3, "entry": "eden:laundry_line", "forms": "own", "issue": 6232},
     {"def": "core/log@1", "placed": 3, "entry": "eden:log", "forms": "own", "pr": 3039},
     {"def": "core/rain-barrel@1", "placed": 3, "entry": "eden:rain_collector", "forms": "own", "pr": 3024, "state": {"water": "default", "covered": "default"}, "dropped": {"level": "a share of a 1 m barrel; the collector holds grams of water and starts empty"}, "note": "eden:rain_collector is a 4 l collector, not today's 1 m barrel: its fill is collect (in rain) and its empty is draw (into a pitcher)"},
     {"def": "core/roundhouse@3", "placed": 3, "entry": "eden:roundhouse", "forms": "own", "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}, "pr": 3076},
@@ -204,7 +204,7 @@
     {"def": "core/kettle@1", "placed": 1, "entry": "eden:kettle", "forms": "own", "pr": 3024, "state": {"water": "default", "heating": "default", "heat": "default"}},
     {"def": "core/kiosk@1", "placed": 1, "entry": "eden:kiosk", "forms": "own", "pr": 3038, "state": {"open": {"from": "open"}, "locked": {"from": "locked"}, "open_times": "default"}},
     {"def": "core/ladder@1", "placed": 1, "entry": "eden:ladder", "forms": "base", "base": "scenery", "card": "description"},
-    {"def": "core/lectern@1", "placed": 1, "entry": "eden:lectern", "forms": "base", "pr": 3045, "state": {"book": "default"}},
+    {"def": "core/lectern@1", "placed": 1, "entry": "eden:lectern", "forms": "own", "pr": 3045, "issue": 6232, "state": {"book": "default"}},
     {"def": "core/lighthouse@3", "placed": 1, "entry": "eden:lighthouse", "forms": "own", "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}, "pr": 3076},
     {"def": "core/locomotive@1", "placed": 1, "entry": "eden:locomotive", "forms": "own", "pr": 3049, "state": {"fire": {"from": "on"}, "under_way": "default"}},
     {"def": "core/motorboat@1", "placed": 1, "entry": "eden:motorboat", "forms": "own", "pr": 3049, "state": {"running": {"from": "on"}}},
@@ -269,8 +269,7 @@
       "entry": "eden:hall_lecture",
       "forms": "own",
       "state": {
-        "phase": "default",
-        "left_us": "default"
+        "phase": "default"
       }
     }
   ]

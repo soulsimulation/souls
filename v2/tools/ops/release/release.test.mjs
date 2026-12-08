@@ -37,7 +37,7 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   const env = { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' };
   const refused = run(['checks', sha], { ...env, QUEUED: '0' });
   assert.equal(refused.status, 3, refused.stdout + refused.stderr);
-  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
+  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-edit', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
   const passed = run(['checks', sha], { ...env, QUEUED: '1' });
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
   assert.match(passed.stdout, /merge queue's ci run passed/);
@@ -230,6 +230,8 @@ test('move: the directory and the origin go on the release once, after the world
   // R13: the move gave the directory the mailbox key before it restarted it, and checked the gateways (none here)
   assert.match(read(join(ok.env.RELEASE_ETC, 'directory.args')), / --mailbox-key \S+mailbox\.key\n$/);
   assert.match(moved.stdout, /mailbox: add --mailbox-key [\s\S]*mailbox: no gateway here to check/);
+  // #6535: the move adds the kept inbox after the mailbox, before the gateway (none here)
+  assert.match(moved.stdout, /mailbox: add --mailbox-key [\s\S]*inbox: no gateway here\n[\s\S]*move: gateway-upgrade/);
   // #6199: the move set the Eden alias, after the mailbox and before the gateway
   assert.match(moved.stdout, /mailbox: [\s\S]*eden-alias: created: eden-2026 -> eden\n[\s\S]*move: gateway-upgrade/);
   assert.equal(JSON.parse(read(okMap)).aliases['eden-2026'], 'eden');
@@ -443,6 +445,38 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
   assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
   assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
+});
+
+test('inbox: plan names each gateway file without --inbox-dir and changes nothing; apply adds it once, last; a placed world is left alone and still resumes', () => {
+  const root = join(dir, 'inbox-root'), etc = join(root, 'etc/souls'), env = { RELEASE_ETC: etc };
+  const read = (f) => readFileSync(f, 'utf8');
+  const place = (name) => spawnSync('bash', [join(here, '..', 'place-world.sh'), '--configuration-only', '--instance', name, '--port', '7500', '--resume'], { encoding: 'utf8', env: { ...process.env, PLACE_ROOT: root } });
+  const fresh = `${'a'.repeat(32)}-${'1'.repeat(32)}-0`, old = `${'b'.repeat(32)}-${'2'.repeat(32)}-0`;
+  assert.match(run(['inbox', 'plan'], env).stdout, /no gateway here\nchanged: *\n?$/);
+  for (const w of [fresh, old]) { const p = place(w); assert.equal(p.status, 0, p.stderr); }
+  const freshFile = join(etc, `gateway-${fresh}.env`), oldFile = join(etc, `gateway-${old}.env`), placed = read(oldFile), freshText = read(freshFile);
+  assert.match(placed, new RegExp(` --inbox-dir /var/lib/souls/worlds/worlds/${old}/inbox\n$`), 'place-world.sh writes it last');
+  // a world placed before #6535: the same line without the flag; and a file with no tokens to place it beside
+  writeFileSync(oldFile, placed.replace(/ --inbox-dir \S+\n$/, '\n')); chmodSync(oldFile, 0o640);
+  writeFileSync(join(etc, 'gateway-odd.env'), 'GATEWAYD_ARGS=--listen 127.0.0.1:7502\n');
+  const before = read(oldFile), plan = run(['inbox', 'plan'], env);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, new RegExp(`inbox: would add --inbox-dir /var/lib/souls/worlds/worlds/${old}/inbox to \\S+gateway-${old}\\.env`));
+  assert.match(plan.stdout, /gateway-odd\.env has no --tokens; left as it is/);
+  assert.match(plan.stdout, new RegExp(`^changed: ${old}$`, 'm'), 'only the file without it');
+  assert.equal(read(oldFile), before, 'a plan changes nothing');
+  const applied = run(['inbox', 'apply'], env);
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(applied.stdout, new RegExp(`^changed: ${old}$`, 'm'));
+  assert.equal(read(oldFile), placed, 'apply adds the flag at the end: the line place-world.sh writes');
+  assert.equal(statSync(oldFile).mode & 0o777, 0o640, 'the file keeps its mode');
+  assert.equal(read(freshFile), freshText, 'a world placed with the flag is left alone');
+  assert.equal(read(join(etc, 'gateway-odd.env')), 'GATEWAYD_ARGS=--listen 127.0.0.1:7502\n');
+  const again = run(['inbox', 'apply'], env);
+  assert.match(again.stdout, /every gateway already has --inbox-dir\nchanged: *\n?$/);
+  assert.equal(read(oldFile), placed, 'a second apply changes nothing');
+  const resumed = place(old);
+  assert.equal(resumed.status, 0, `place-world.sh --resume accepts the file apply changed: ${resumed.stderr}`);
 });
 
 test('eden-alias: created, unchanged, a stale one of Eden\'s replaced, one held by another world refused; plan changes nothing', () => {
@@ -757,9 +791,9 @@ esac`);
   assert.match(check.stdout, /^placement: eden-2026 republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   assert.match(check.stdout, /^placement: mars-camp republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   // E105: the repository's empty template, which the catalogue does not hold yet, made from its facts and the kinds
-  assert.match(check.stdout, /templates: eden-2026 empty mars-camp \(from the repository: empty\)$/m);
+  assert.match(check.stdout, /templates: eden-2026 empty mars-camp pond-village \(from the repository: empty pond-village\)$/m);
   assert.match(check.stdout, /^placement: empty republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
-  assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 empty mars-camp; check only, nothing changed/);
+  assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 empty mars-camp pond-village; check only, nothing changed/);
   unchanged('a check');
   assert.deepEqual(restarts(), []);
 
@@ -818,7 +852,7 @@ esac`);
   assert.equal(statSync(join(etc, 'placement.json')).mode & 0o777, 0o640);
   assert.equal(JSON.parse(readFileSync(join(etc, '.placement.json.prev'), 'utf8')).build, config.build);
   // Only the three templates beside the aside folder: nothing stray the directory would list.
-  assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp']);
+  assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp', 'pond-village']);
   assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'mars-camp', 'mars-camp.20261126']);
   assert.equal(existsSync(join(lib, '.templates.next')), false);
   for (const n of ['eden-2026', 'mars-camp']) {
@@ -837,6 +871,10 @@ esac`);
   const kinds = (d) => readdirSync(d, { recursive: true }).filter((f) => f.endsWith('.json')).sort();
   assert.deepEqual(kinds(join(tpl, 'empty/entries')), kinds(join(repo, 'content/kinds')));
   for (const k of ['construction/rack_beam.json', 'seating/bench.json', 'lights/desk_lamp.json']) assert.ok(existsSync(join(tpl, 'empty/entries', k)), k);
+  // #6606: the repository's starter, Pond village, is made the same way from its own facts and entry point
+  assert.equal(readFileSync(join(tpl, 'pond-village/facts.json'), 'utf8'), readFileSync(join(repo, 'worlds/templates/pond-village/facts.json'), 'utf8'));
+  assert.equal(readFileSync(join(tpl, 'pond-village/entry.json'), 'utf8'), '[0, 0]');
+  assert.deepEqual(kinds(join(tpl, 'pond-village/entries')), kinds(join(repo, 'content/kinds')));
 
   // Once per release: a second run changes and restarts nothing.
   const again = run(['placement', sha, 'run'], env);

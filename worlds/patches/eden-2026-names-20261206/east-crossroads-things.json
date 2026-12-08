@@ -1,0 +1,23 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6458, first sitting: a label for the things a Soul can use in the Crossroads Pub that had only an import name; scenery, doors, lamps, rugs and plain repeated furniture are left as they are. Apply after the places batches; see README.md.",
+ "counts": {
+  "about": 10,
+  "with_uses": 4,
+  "bytes": 340
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6288","kind":"eden:dartboard","at":[291.315,0.447,-8.51],"node":"bar-darts","title":"dartboard","aliases":["darts","bar-darts"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6295","kind":"eden:arcade_cabinet","at":[290.294,0.447,-19.339],"node":"bar-jukebox","title":"arcade machine","aliases":["arcade game","jukebox","bar-jukebox"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6287","kind":"eden:pool_table","at":[293.532,0.447,-16.232],"node":"bar-pool","title":"pool table","aliases":["billiards table","snooker table","bar-pool"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6289","kind":"eden:round_table","at":[292.329,0.447,-14],"node":"bar-table-1","title":"west table","aliases":["pub table","bar-table-1"],"uses":["have a drink","meet friends"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6292","kind":"eden:round_table","at":[294.632,0.447,-14.001],"node":"bar-table-2","title":"east table","aliases":["pub table","bar-table-2"],"uses":["have a drink","meet friends"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6300","kind":"eden:dartboard","at":[291.315,3.347,-8.51],"node":"bar-1-darts","title":"dartboard","aliases":["darts","bar-1-darts"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6307","kind":"eden:arcade_cabinet","at":[290.294,3.347,-19.339],"node":"bar-1-jukebox","title":"arcade machine","aliases":["arcade game","jukebox","bar-1-jukebox"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6299","kind":"eden:pool_table","at":[293.532,3.347,-16.232],"node":"bar-1-pool","title":"pool table","aliases":["billiards table","snooker table","bar-1-pool"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6301","kind":"eden:round_table","at":[292.329,3.347,-14],"node":"bar-1-table-1","title":"west table","aliases":["pub table","bar-1-table-1"],"uses":["have a drink","meet friends"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6304","kind":"eden:round_table","at":[294.632,3.347,-14.001],"node":"bar-1-table-2","title":"east table","aliases":["pub table","bar-1-table-2"],"uses":["have a drink","meet friends"],"merge":true}
+ ]
+}

@@ -3,8 +3,7 @@
   "kind": "eden:hall_panel",
   "owner": "thing",
   "state": {
-    "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking"], "default": "announced", "audience": { "rule": "everyone" } },
-    "left_us": { "n": 29, "type": "timed", "unit": "us", "default": { "value": 3600000000, "per_s": -1000000, "set_us": 0 }, "min": 0, "audience": { "rule": "everyone" } }
+    "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking"], "default": "announced", "audience": { "rule": "everyone" } }
   },
   "links": {
     "speaker": { "n": 1, "from": "body", "most": 4, "audience": { "rule": "everyone" } },
@@ -38,7 +37,7 @@
     "speaker": { "need": "required", "places": { "in": "this", "slots": ["place_1", "place_2", "place_3", "place_4"] } },
     "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
     "moderator": { "need": "replaceable", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
-    "now": { "floor": "floor", "stage": "phase", "ends": "left_us" }
+    "now": { "floor": "floor", "stage": "phase" }
   },
   "forms": {
     "take_a_place": {
@@ -163,18 +162,6 @@
         { "change": "unlink", "link": "moderator", "from": "actor", "event": "stopped_moderating" },
         { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
       ]
-    },
-    "lapse": {
-      "who": "world",
-      "starts": "timer",
-      "needs": [
-        { "need": "state", "field": "left_us", "at_most": 0 },
-        { "need": "unlinked", "link": "speaker" },
-        { "need": "unlinked", "link": "listener" },
-        { "need": "unlinked", "link": "moderator" }
-      ],
-      "steps": [],
-      "effects": [{ "change": "remove", "what": "this", "event": "lapsed" }]
     }
   },
   "motion": { "how": "fixed" },

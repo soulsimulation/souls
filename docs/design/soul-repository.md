@@ -1,5 +1,9 @@
 # The `soul` repository: what moves, the world kit, and a release in minutes
 
+**Done (#6216): client work happens in [soulsimulation/soul](https://github.com/soulsimulation/soul).** This
+repository pins the release it serves (`v2/client/release.json`), and CI refuses other changes under `v2/client/`
+([v2/client/README.md](../../v2/client/README.md)).
+
 **Design intent and planning baseline, not implemented API documentation.** Task K05
 ([#6055](https://github.com/soulsimulation/souls/issues/6055)) of the Soul client tranche
 ([#6050](https://github.com/soulsimulation/souls/issues/6050)). Read from main `45a7c9a1c`, 5 December 2026. The

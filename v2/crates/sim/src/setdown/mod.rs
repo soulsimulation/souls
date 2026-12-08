@@ -48,6 +48,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::place::{Facing, Outlines, Word};
+use replica::kinds::sizes::Size;
 use replica::kinds::solid;
 use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Track, Vec3};
 use replica::select::{self, Anchor, Spot};
@@ -57,8 +58,8 @@ use replica::world_model::{Audience, show};
 
 use crate::activity::carry::yaw_toward;
 use crate::edit::safety::{self, Who};
+use crate::ground::cut_round;
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
-use crate::ground::{HUMAN_RADIUS, MARGIN};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -100,8 +101,9 @@ pub enum What {
     Make(Name),
 }
 
-/// A set-down as asked: by whom, what, the words, and the bodies standing (each a Soul's body and where it stands,
-/// µm in the root's frame), which no place is chosen under.
+/// A set-down as asked: by whom, what, the words, and the bodies standing (each a Soul's body, where it stands, µm in
+/// the root's frame, and its size class), which no place is chosen under: each kept clear by its own class's radius,
+/// as its class's ground is cut round the thing (#6320).
 #[derive(Clone, Debug)]
 pub struct Ask<'a> {
     pub soul: Id,
@@ -110,7 +112,7 @@ pub struct Ask<'a> {
     pub word: Word,
     pub anchor: Option<Id>,
     pub facing: Facing,
-    pub bodies: &'a [Vec3],
+    pub bodies: &'a [(Vec3, Size)],
 }
 
 /// The engine's choice: the thing, its new parent, its pose there, what it rests on, and the place taken (its ring
@@ -612,7 +614,6 @@ fn on_ground(
         .map_or(o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000, |b| {
             (b.y1 - b.y0).max(LOW * 1000)
         });
-    let clear = (HUMAN_RADIUS + MARGIN) * 1000;
     let near: Vec<&Foot> = feet
         .iter()
         .filter(|f| f.base < h)
@@ -664,10 +665,10 @@ fn on_ground(
         if near.iter().any(|f| f.meets(lo, hi)) {
             continue;
         }
-        let body = |b: &&Vec3| {
-            b.x > lo[0] - clear && b.x < hi[0] + clear && b.z > lo[1] - clear && b.z < hi[1] + clear
-        };
-        if a.bodies.iter().any(|b| body(&b)) {
+        if a.bodies
+            .iter()
+            .any(|(b, size)| !keeps_clear(lo, hi, *b, *size))
+        {
             continue;
         }
         let parent = parent_at(w, node, p)?;
@@ -683,10 +684,24 @@ fn on_ground(
     refuse(
         "setdown.no-room",
         format!(
-            "no place within {} m of the spot fits",
+            "no place within {} m of the spot fits; move and try again, or set it down on a surface",
             RINGS * PITCH / 1_000_000
         ),
     )
+}
+
+/// Whether a thing whose footprint is the box `lo`..`hi` (root µm) leaves a body of class `size` standing at `b` on
+/// its class's ground (#6320). The map step cuts each class's ground round the thing by that class's radius, the cut's
+/// room and the grid's rounding ([`cut_round`]), so a wider body needs a wider clearance, and a place kept here is
+/// never refused `off-surface` there.
+pub(crate) fn keeps_clear(lo: [i64; 2], hi: [i64; 2], b: Vec3, size: Size) -> bool {
+    let ring = [
+        [lo[0], lo[1]],
+        [hi[0], lo[1]],
+        [hi[0], hi[1]],
+        [lo[0], hi[1]],
+    ];
+    !cut_round(&ring, [b.x, b.z], size.radius_mm())
 }
 
 /// The nearest place on the anchor's top (its highest box the thing fits on, or a window's sill) that fits.

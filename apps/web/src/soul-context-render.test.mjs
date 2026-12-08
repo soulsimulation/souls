@@ -10,8 +10,8 @@ const dir=await mkdtemp(join(tmpdir(),'souls-soul-context-'));
 globalThis.location={origin:'https://sim.eden.art',pathname:'/w/eden/',hash:''};
 globalThis.sessionStorage={getItem:()=>null};
 const outfile=join(dir,'context.cjs');
-await build({stdin:{contents:`export {SoulFocus} from './SoulFocus.tsx';export {SoulAccount} from './SoulAccount.tsx';export {connectionSetupPrompt} from './connection-prompt.ts';export {SoulCardView} from './SoulCard.tsx';export {CARD_FIXTURES} from './soul-card-fixtures.ts';export {readLink} from './soul-state.ts';export {pollInbox} from './inbox-poll.ts';export {createElement} from 'react';export {renderToStaticMarkup} from 'react-dom/server';`,resolveDir:new URL('.',import.meta.url).pathname,loader:'tsx'},outfile,bundle:true,format:'cjs',platform:'node',jsx:'automatic',loader:{'.css':'empty'},logLevel:'silent'});
-const {SoulFocus,SoulAccount,connectionSetupPrompt,SoulCardView,CARD_FIXTURES,readLink,pollInbox,createElement:h,renderToStaticMarkup:render}=require(outfile);
+await build({stdin:{contents:`export {SoulFocus} from './SoulFocus.tsx';export {SoulAccount} from './SoulAccount.tsx';export {SoulCardView} from './SoulCard.tsx';export {CARD_FIXTURES} from './soul-card-fixtures.ts';export {readLink} from './soul-state.ts';export {pollInbox} from './inbox-poll.ts';export {createElement} from 'react';export {renderToStaticMarkup} from 'react-dom/server';`,resolveDir:new URL('.',import.meta.url).pathname,loader:'tsx'},outfile,bundle:true,format:'cjs',platform:'node',jsx:'automatic',loader:{'.css':'empty'},logLevel:'silent'});
+const {SoulFocus,SoulAccount,SoulCardView,CARD_FIXTURES,readLink,pollInbox,createElement:h,renderToStaticMarkup:render}=require(outfile);
 const soul={id:'s_A',entityId:'h_A',name:'Mutable Name',description:'Curious artist',doing:'',energy:'fine'};
 const auth=(id=null)=>({authed:!!id,ready:true,label:id,debug:{accountIdentity:id,privyUserId:null},login(){},logout(){}});
 const me={userId:'acct_A',souls:['s_A'],role:'user',invited:true};
@@ -71,10 +71,5 @@ test('private polling pauses when hidden and cancels stale in-flight grant reads
 test('multiple stable Soul IDs remain selectable despite mutable duplicate names',()=>{
  const s2={...soul,id:'s_B',entityId:'h_B'};const state={...sim,me:{...me,souls:['s_A','s_B']},conn:{...sim.conn,replica:{...sim.conn.replica,souls:new Map([['s_A',soul],['s_B',s2]])}}};
  const html=render(h(SoulAccount,{sim:state,auth:auth('acct_A'),api,select(){},pairCode:null,clearPair(){}}));assert.equal((html.match(/Mutable Name/g)??[]).length,2);assert.equal(calls,0);
-});
-test('published reconnect prompt preserves exact ID/world and accepts names only as data',()=>{
- const prompt=connectionSetupPrompt('https://sim.eden.art/w/mars','s_A','Changed name');assert.match(prompt,/node eden\.mjs pair/);assert.match(prompt,/start listening/);assert.doesNotMatch(prompt,/pair-soul|approval wait|auto mode/);assert.match(prompt,/instructions.md/);assert.match(prompt,/"soulId":"s_A"/);assert.match(prompt,/"currentName":"Changed name"/);assert.doesNotMatch(prompt,/Start connect|OS store|plaintext|skill.md/);assert.match(prompt,/Do not create another/);
- for(const base of ['https://evil.example/w/unknown','https://sim.eden.art/w/mars?secret=x','https://user:pass@sim.eden.art/w/eden'])assert.equal(connectionSetupPrompt(base,'s_A'),null);
- assert.equal(connectionSetupPrompt('https://sim.eden.art/w/eden','bad ID'),null);
 });
 test.after(async()=>rm(dir,{recursive:true,force:true}));

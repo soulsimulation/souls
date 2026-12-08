@@ -43,7 +43,12 @@ entries (`--entries <world>/entries`), which the gateway serves to the world's p
 and the world's kinds text beside them (`<world>/world.kinds`) at `/v2/kinds`, which a creator's client keeps to check
 its edits against; a gateway whose entries folder is missing or empty refuses to start. It ends with the world's
 uploads folder (`--uploads <world>/uploads`, #1960), where the creator's checked models and pictures are kept and
-served by hash; the gateway refuses to start without `assets-check` beside it.
+served by hash; the gateway refuses to start without `assets-check` beside it. A world holds at most 200 uploads
+and 200 MB of them, allowed and held together (refused `upload.quota` before the check), so one world cannot fill the
+disk every world's log shares; `--uploads-most-files <n>` and `--uploads-most-bytes <n>` on the gateway's arguments
+change them for one world, and its god lists and removes them (`GET /v2/uploads`, `DELETE /v2/uploads/<hash>`).
+The gateway counts them from the folder (and its `held` folder) at each start, a file sent twice once, and keeps no
+upload in memory (#6583).
 
 A world placed before 25 Nov 2026 has no `--uploads`, so its creator's uploads are refused `upload.off`. Once a
 release with `assets-check` has moved (it is then at `/usr/local/lib/souls/assets-check`), add it on the host as the
@@ -65,6 +70,21 @@ apply`, [release.md](../release.md)): the key made once (0600, the services' use
 before the gateways and the directory restart on the release; after them it sends one owner's message through each
 world's gateway and stops with `release.mailbox-unreachable` unless each is accepted. `release.sh mailbox plan` (the
 release workflow's plan step) shows what it would change and changes nothing.
+
+**Kept words (#6535).** Each world's gateway keeps the words said to a Soul whose owner's agent is away (a whisper,
+speech by name, an invitation) until that agent reads them with `pending`: `--inbox-dir <world>/inbox`, last on the
+line `place-world.sh` writes, so in `/var/lib/souls/worlds/worlds/<world>/inbox/`, one file per Soul, 0600 in a 0700
+folder, the services' user's. Limits (`gatewayd/src/inbox_store.rs`): 64 words and 64 KiB per Soul, 128 MiB for one
+gateway, each word for 24 hours. No word is ever logged or counted in a metric. A world placed before 8 Dec 2026 has
+no `--inbox-dir`; nothing is done by hand: every release's move adds it (`release.sh inbox apply`) before the gateways
+restart, and `release.sh inbox plan` (the release workflow's plan step) names each gateway file that lacks it. To empty
+one world's kept words: stop its gateway, remove the folder's files, start it.
+
+```sh
+sudo systemctl stop "souls-gateway@$w"
+sudo find "/var/lib/souls/worlds/worlds/$w/inbox" -mindepth 1 -delete
+sudo systemctl start "souls-gateway@$w"
+```
 
 **Does it fit beside today's system?** Production: 8 cores, 30.6 GB of memory, about 173 GB of disk free. Today's
 worlds use 6.3 GB, and their unit may use at most 26 GB (O14, `v2/docs/machines.md`). With the new system's 3 GB

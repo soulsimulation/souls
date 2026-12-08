@@ -112,6 +112,23 @@ function materialize(dir, target, key) {
   writeFileSync(stamp, key + '\n');
 }
 
+/** Makes `target` this checkout's before a build (#6691). Cargo judges a unit fresh by time alone, not by which
+ *  checkout's files it was built from: in a target another checkout built last (one CARGO_TARGET_DIR for two
+ *  checkouts), this checkout's older files look built, and cargo leaves the other's programs in release/, which a
+ *  publish would share under this checkout's key. (Main's key held an unmerged branch's worldd on 7 Dec 2026, and
+ *  Eden and Mars could not be read.) So a target last built by another checkout, or by nobody this file knows, has its
+ *  release builds removed first; sccache makes the rebuild cheap. A plain cargo run in a shared target is not seen. */
+function ownTarget(checkout, target) {
+  const stamp = join(target, 'engine-build.checkout');
+  let last = null;
+  try { last = readFileSync(stamp, 'utf8').trim(); } catch { /* none yet */ }
+  if (last !== checkout) {
+    if (last != null || existsSync(join(target, 'release'))) say(`${target} was last built by ${last ?? 'another build'}: its release builds are removed first`);
+    for (const d of ['release', 'wasm32-unknown-unknown/release', 'wasm-load']) rmSync(join(target, d), { recursive: true, force: true });
+  }
+  mkdirSync(target, { recursive: true });
+  writeFileSync(stamp, checkout + '\n');
+}
 /** This checkout's engine version, ready to run: from the shared folder, or built (through sccache) and shared.
  *  `compile` is the build (tests pass a stand-in).
  *  → {key, shared: its folder, bin: target/release, pkg: target/wasm-load/pkg, built: true when this call compiled} */
@@ -135,6 +152,7 @@ export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, c
       writeFileSync(join(lock, 'pid'), String(process.pid));
       if (complete(dir)) break;
       say(`no shared build of this engine version (${key.slice(0, 12)}): building it once, in ${target}`);
+      ownTarget(checkout, target);
       compile(checkout, target, sccacheEnv(root));
       // a checkout edited during the build is not the version it was asked for: that build is not shared
       if (engineKey(checkout) !== key) { say('v2/ or content/ changed during the build: kept in this checkout, not shared'); return answer(true); }

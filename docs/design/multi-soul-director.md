@@ -98,9 +98,27 @@ turn. One gap: words of others (`called`, `invite`) are handed but not yet charg
 wakes and plans count against it.
 
 **Memory on the machine.** Each Soul's background process keeps its own copy of the world, so its size follows the
-world's. In the kit's small district world five took 303 MB; three read in Eden on a busy laptop held 240 to 430 MB
-each, so five Souls in Eden are 1.2 to 2.1 GB. That is acceptable for five and not for twenty. Sharing one copy
-between a home's Souls of the same world is a later task, measured first (K58).
+world's. Measured on 6 December (K58, `tools/client-eval/director/copies.mjs` in soulsimulation/soul: one home, a
+local world, fake minds, two repeats, a busy laptop), after a minute of every Soul walking and speaking:
+
+| Souls of one home | District template: each / in all | Eden (eden-2026): each / in all | Eden: start, each (all) |
+|---|---|---|---|
+| 1 | 123 MB / 123 MB | 238 MB / 238 MB | 5.2 s |
+| 5 | 134 MB / 670 MB | 281 MB / 1.4 GB | 4.1 s (7.6 s) |
+| 10 | 146 MB / 1.5 GB | 288 MB / 2.9 GB | 10.9 s (45 s); 4 of 20 did not answer in time |
+
+A fresh process starts at 57 to 76 MB in the district and about 280 MB in Eden, and grows as the world moves. Each
+process holds one TCP connection and moves its own sync: in the district, 1.5 KB a minute idle and 0.96 MB a minute
+for one walking Soul, 2.2 MB each (22 MB in all) for ten; in Eden, 1 to 53 KB idle and 130 to 220 KB busy each. The
+copies are of one scope (their roots matched whenever read in the same instant), so every process holds and follows
+the same world. One shared copy per world and home would keep memory near one process's (about 0.3 GB in Eden
+instead of 2.9 GB for ten), sync the world once instead of n times, and start once. It is not under 100 lines: the
+background process is one Soul's module-wide state (`daemon.mjs`, 2,776 lines), so sharing means a world part (the
+copy, its sync, its saved copy) and a Soul part (token, gateway socket, intents, events, wakes, inbox, Unix socket and
+lock) held n times in one process. Proposed as its own task (about 12 agent-hours, T3); until then five Souls in Eden
+are about 1.4 GB, and ten are 2.9 GB and slow to start together.
+
+**The size this holds to (#6437).** Alpha's fleet is ten Souls of one home in one world on one machine, one process each, started at most three at a time and tried again up to three times; on 7 December (Eden, a busy laptop) ten started together all answered in about 4 s, 20 of 20, with about 2.1 GB in all. One process per world and home (#6444) becomes necessary past twenty Souls of one home in one world (over 4 GB at about 210 MB each in Eden), or as soon as ten staggered cannot all answer within 60 s.
 
 ## 4. The loop
 

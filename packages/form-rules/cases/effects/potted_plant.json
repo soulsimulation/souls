@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:potted_plant over days, by the rules alone. The soil dries 15 mg a second, a third of 4 L a world day, as today's (god/garden.ts, #3717). Sown moist it sprouts and leafs a world day apart, and on day 3 it is too dry to flower, naming water (a pot has no fruit). Carried: a Soul holding a watering can in its right hand picks the pot up in its free left hand (it is carried in one hand); at day 1 the soil, 1 L drying from 0, is empty, under the dry line, so the pot cannot flower; watered in the hand it is soaked full and its three stage timers armed, and a day later only the flower timer, the one for its stage, is done.",
+ "about": "eden:potted_plant over days, by the rules alone. The soil dries 15 mg a second, a third of 4 L a world day, as today's (god/garden.ts, #3717). Sown moist it sprouts and leafs a world day apart, and on day 3 it is too dry to flower, naming water (a pot has no fruit). Carried: a Soul holding a watering can in its right hand picks the pot up in its free left hand (it is carried in one hand); at day 1 the soil, 1 L drying from 0, is empty, under the dry line, so the pot cannot flower; watered in the hand it is soaked full and its three stage timers armed, and a day later only the flower timer, the one for its stage, is done. With the world's timers kept (#6372): a leafy pot never sown, watered once, flowers a day later.",
  "cases": [
   {
    "name": "potted_sown_moist_too_dry_to_flower_on_day_3_with_no_soul",
@@ -515,6 +515,144 @@
       }
      }
     }
+   }
+  },
+  {
+   "name": "a3_leafy_never_sown_watered_once_flowers_a_day_later",
+   "world_timers": true,
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "pp1"
+      ]
+     },
+     "pp1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "leafy",
+       "water": {
+        "value": 1000000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "pp1",
+      "form": "water"
+     },
+     "now_us": 0,
+     "receipt": "rw1",
+     "expect": {
+      "verdict": "yes",
+      "timers": [
+       {
+        "node": "pp1",
+        "form": "sprout",
+        "after_us": 86400000000,
+        "event": 1
+       },
+       {
+        "node": "pp1",
+        "form": "leaf",
+        "after_us": 86400000000,
+        "event": 2
+       },
+       {
+        "node": "pp1",
+        "form": "flower",
+        "after_us": 86400000000,
+        "event": 3
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "pp1",
+      "form": "sprout"
+     },
+     "now_us": 86400000000,
+     "receipt": "rs1",
+     "due": true,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1
+     }
+    },
+    {
+     "act": {
+      "this": "pp1",
+      "form": "leaf"
+     },
+     "now_us": 86400000000,
+     "receipt": "rs2",
+     "due": true,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1
+     }
+    },
+    {
+     "act": {
+      "this": "pp1",
+      "form": "flower"
+     },
+     "now_us": 86400000000,
+     "receipt": "rs3",
+     "due": true,
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "pp1",
+        "field": "stage",
+        "n": 29,
+        "to": "flowering"
+       },
+       {
+        "change": "set",
+        "node": "pp1",
+        "field": "ripening",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1,
+         "set_us": 86400000000
+        }
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "pending_after": {
+    "pp1": []
    }
   }
  ]

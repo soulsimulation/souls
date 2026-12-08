@@ -1,0 +1,1 @@
+{ "adapter": "claude-headless", "model": "haiku", "turnModule": "tools/client-eval/seats/cost-stand-in.mjs", "note": "#6639: a live seat's path with a stand-in provider (cost-stand-in.mjs): no model runs, each turn closes its owner's message failed and reports $0.15. Proves --max-usd and the live scorer on the new engine at $0." }

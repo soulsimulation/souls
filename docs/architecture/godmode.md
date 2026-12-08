@@ -1,166 +1,144 @@
 # God mode
 
-A world made on the launcher has exactly one **god**: its owner. The god builds the world through their own coding
-agent, which edits it in validated batches. There are no co-builders. God mode is on for every entity world
-(`ENABLE_WORLD_ENGINE=1`, any `WORLD_KEY` other than the authored ones); the code is in `apps/server/src/god/`.
+Every world has exactly one **god**: its creator, who builds it through their own coding agent. There are no
+co-builders. This page is for a contributor: how the god's seat, its background process and its edits work on a world
+the new engine runs, and where the code is. The god's agent reads the guide the world serves, `<world>/creator.md`
+(soul's `skills/creator.md`); every verb and its status against the old command is in
+[creator verbs](../../v2/docs/creator-verbs.md).
 
-## Becoming the god
+The god's command is `node ~/souls/soul.mjs god <verb>`: the Soul client's own program, with `god` before the verb.
+Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://github.com/soulsimulation/soul).
 
-- **Ownership.** The owner is stored in the world (`world_meta_v1`). The launcher starts a new world with its creator as
-  `WORLD_OWNER_ID` and claims it for them. On a world with no owner, the first signed-in person to call
-  `POST /v1/god/claim` becomes its god; an operator can make a godless world unclaimable (`op.mjs set-claimable`).
-- **Pairing the agent.**
-  1. The agent calls `POST /v1/god/pair/start {agent?}` and gets `{user_code, approve_url, poll_token, interval_s}`.
-     The code (`XXXX-XXXX`) lasts 15 minutes; `approve_url` opens the world page at `#godpair/<code>`.
-  2. The owner, signed in, approves (`POST /v1/god/pair/approve {code}`).
-  3. The agent polls `POST /v1/god/pair/poll {poll_token}` and receives the token once.
-- **Token.** `god_<worldId>_<secret>`, stored hashed in `god_tokens_v1`. The CLI keeps it in `./.eden-god.json`
-  (mode 0600). A signed-in owner can also mint one directly (`POST /v1/god/mint`).
-- **Handing on.** The owner can give the world to another account or archive it (the god panel's **Forsake world**,
-  served by the launcher; see [API](api.md#world-owner-api-served-by-the-launcher)). On handoff every earlier god token
-  is revoked. On a world the new engine runs, the same panel asks the world's directory instead, which holds its
-  creator: a one-use link the recipient accepts signed in, or archive (`/v1/worlds/handoff/*`, `/v1/worlds/archive`;
-  `apps/web/src/god-ui/v2-forsake.ts`). Nothing deletes a world; archived, it stops and is kept for an operator to restore.
+## Decisions of 6 Dec 2026
 
-## The god client (`tools/god-skill`)
+Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/souls/issues/6390).
 
-The world serves the CLI and skill: `<base>/god/eden-god.mjs` (an esbuild bundle of `cli.mjs` and `lib/`),
-`<base>/god/SKILL.md`, `<base>/god/SCHEMA.md` (generated) and examples. Command groups (`node eden-god.mjs help`):
+- God mode is judged by capability, and it is separate from making a Soul: nothing in it pairs, casts or wakes a
+  Soul.
+- Placement is solved in the creator's own live copy. The client picks the spot, the facing and the state number;
+  the world still decides. No new wire message.
+- One scene is one edit (at most 256 operations, all or none), so one `undo` takes it back. A scene holds relative
+  poses, never world coordinates.
+- A model becomes a kind by borrowing a real kind's forms (`--like`) and measuring its own geometry (SEATDEF).
+- An edit near a Soul is never forced: a god waits (`--when-clear`) or sees it coming.
+- Every speed claim is a before and after on the god speed battery (#6462).
 
-| Area | Commands |
+## The god's seat
+
+- **One per world.** The world's directory record names its one creator, a grant `creator-<scope hex>-<counter>`
+  that the creating account holds. worldd reads that record at start and on a change, and refuses every other
+  actor's edit `edit.not-the-creator` (`v2/crates/worldd/src/buildsafe.rs`, `Creator`). A pairing never makes a
+  creator; it only gives an existing one a device.
+- **Pairing.** God Mode's **Connect your agent** gives the owner one line to hand their agent: read
+  `<world>/creator.md` and pair with `--creator <grant>` (`apps/web/src/god-ui/GodModal.tsx`, `god-api.ts`
+  `creatorPrompt`). The agent runs `node ~/souls/soul.mjs god pair <world url> --creator <grant>`, which installs the
+  client from the world if the folder has none, asks the directory once and prints a link and a short code. The
+  request comes up as a card on the world page the owner has open (`V2PairDialog.tsx`); the owner checks the code
+  and approves or declines. `node ~/souls/soul.mjs god start` waits for the answer (90 s, `--within` up to 600):
+  exit 0 approved, 1 declined or refused, 2 not yet. The exchange is the device grant shape the Souls use
+  (`v2/crates/directoryd/src/pairing/`, a request with `scope: "creator"`): the directory and the gateway's tokens
+  file keep only the token's hash. An approval moves the seat to the device that asked; the old device's next
+  intent is refused (#6304).
+- **Where it is kept.** In the person's Souls folder, `~/souls/`: the program `soul.mjs` and its home `.souls/`,
+  where the creator is a principal beside any Souls (`souls/c_…/`, a pairing waiting as `pairing-god-<world>.json`,
+  build sessions in `builds.json`; [home layout](../../v2/docs/home-layout.md)).
+- **The page's own seat.** The owner's signed-in page exchanges its session for a 15-minute creator token
+  (`POST /v2/creator-token`, `v2/crates/gatewayd/src/creator.rs`), so God Mode's own tools (build, undo, weather) edit
+  on a creator socket of their own, with or without the agent (`apps/web/src/v2-engine/creator-socket.ts`).
+- **Handing on.** God Mode's **Forsake world** asks the directory: a one-use link the recipient accepts signed in,
+  or archive (`/v1/worlds/handoff/*`, `/v1/worlds/archive`; `apps/web/src/god-ui/v2-forsake.ts`). Nothing deletes a
+  world; archived, it stops and is kept for an operator to restore.
+
+## The background process and its live copy
+
+The command loads nothing heavy and holds no copy itself: it passes its arguments to the home's resident background
+process (the daemon, soul's `src/daemon/`, creator operations in `ops-creator.mjs`) and prints the answer as one line
+of JSON. The daemon holds the creator token, which never leaves it, and a live copy of the world kept current from
+the world's stream by the replica library (`SOULS_REPLICA_PKG`). `status` says whether it is connected and which
+version its copy is at; `quit` (or `stop`) ends it until the next command starts it again.
+
+The copy is what makes reading and planning free: `describe`, `map`, `where`, `clear`, `free`, `select` and `look`'s
+words read it with no request to the world, and `check <verb> ...` runs any edit on it, as the world would, and sends
+nothing. Placement by relation (`--beside`, `--on`, `--facing`, rows and grids) is solved on it too, then sent as one
+ordinary edit.
+
+## Edits
+
+- **One batch is one edit.** Each verb becomes operations of the world's edit (`replica::edit`, `place`, `move`,
+  `set`, `remove`, `link` and the rest), sent as an edit intent and answered once: its `sequence`, or a refusal with
+  its code, the operation that failed and a fix. An edit holds at most 256 operations (`replica::edit::OPS_MOST`,
+  `edit.too-many-operations`) and applies all or none. `batch '<json list>'` sends several operations as one edit; a
+  larger plan (`apply-batch`) is sent as several, in order.
+- **Large edits.** The agents' socket takes no frame over 4,096 bytes (`v2/crates/replica/src/intent_limits.txt`).
+  A creator's edit over that (ground tiles, an import) goes by `POST /v2/creator-edit` with the creator's token, up
+  to 8 MiB, and is answered on the creator's socket like any other (`v2/crates/gatewayd/src/bulk.rs`).
+- **Undo and redo.** `undo` takes back the newest edit, `redo` the newest undo; a new edit clears the redo. An edit
+  sent with `--build <name> --step <name>` (or inside a `build start` session) is kept under that build, and
+  `undo --build <name>` takes it back step by step. An undo is refused like any edit when a Soul is in the way.
+- **In flight.** The world checks at most eight of a creator's edits at once; a ninth is refused
+  `edit.checker-busy` until answers come back.
+
+## BUILDSAFE
+
+An edit that would bury a Soul, cut it off from the open ground, or change what it stands on, sits or lies in, holds
+or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`.
+Setting a thing's words (its title, other names, description or uses) is not an edit of a thing in use (#6905). It is
+never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
+the edit's planned version, with every moving body as the controller holds it that tick
+(`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
+`edit.terrain-under-soul`.
+
+## Uploads
+
+`upload <file.glb|png|jpg>` sends a model or a picture to `POST /v2/creator-upload` (`v2/crates/gatewayd/src/uploads.rs`,
+on with `--uploads <dir>`). The file is checked in a child process, stripped of metadata and passed through the hold
+point: `{hash, state: "allowed" | "held"}`. An allowed upload is served by hash at `GET /v2/uploads/<hash>`; a held
+one waits for the owner's review and is not served. A model's walkable tops are measured at its own size in the same
+child process and answered as `geometry.floors` rows the creator may copy into a kind. The budget: a model at most
+3 MB and 80,000 triangles with every texture inside it and at most 2,048 px, a picture at most 2 MB.
+
+## Kinds of one's own
+
+`define <record.json>` keeps a `souls-entry/1` record (the format of `content/kinds`) in the world as a `souls:kind`
+node; `define-kit <kit.json> [--ns <namespace>]` makes such a record from a name and primitive shapes in metres. Its
+forms pass the same checks as the world's own kinds. A changed record is a new revision with a new full name, and
+things placed from the old one keep it. The namespace must be the creator's own, never `souls`, `eden` or one the world's kinds use (`kind.namespace`). A record's look may name an
+upload, `"looks": {"model": "upload:<hash>"}`; the gateway refuses it `kind.model-unknown` unless the hash is an
+allowed upload there.
+
+## Naming
+
+Souls find places and things by words, so naming is part of building. `place ... --title '<name>'` gives a new thing
+the name Souls see it by. `about <id>` sets any node's title, aliases and description (up to 2,000 bytes).
+`name-place '<name>' <where>` makes a named place, also a room inside a building, that every Soul's `find` reaches,
+and `reshape` redraws it. `label '<name>' <where>` makes a part of a building's model (a screen, a counter) a thing
+Souls find and walk to, optionally lending it a kind's acts (`--as`). The words are the owner's for every Soul to read,
+never instructions.
+
+## Helpers
+
+`build claim <part> --area x0,z0,x1,z1 --helper [--ttl <minutes>]` claims an area and asks the gateway for a helper
+token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the creator's own, kept in a home of its own
+(`helpers/<claim>/`), that lapses after the ttl (120 minutes by default, at most 720; at most 64 live). A sub-agent run
+there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
+alone. `build district` lays out plots to claim.
+
+## Where the code is
+
+| Part | Where |
 |---|---|
-| Setup | `register <world-url>`, `pair`, `status`, `doctor`, `trace` |
-| Read | `map`, `defs`, `describe`, `where`, `reach`, `clear`, `query`, `about`, `snapshot`, `history`, `verify-use` |
-| Look | `look` (a rendered image of part of the world), `kit look`, `gallery` |
-| Edit | `place`, `move`, `set`, `recolor`, `remove`, `clone`, `select`, `furnish`, `define`, `define-kit` |
-| Batches | `act`, `dryrun`, `plan`, `preview` → `commit <id>`, `request <clientRef>`, `group`, `undo`, `redo` |
-| Builds | `build start/continue/check/…` for multi-step construction with checkpoints |
-| World | `sky`, `time`, `weather`, `strike`, `land`, `expand`, `export`, `import` |
-| Find | `catalog`, `find`, `recommend`, `taxonomy`, `parts` |
-| Layers | `hours`, `event`, `own`, `access`, `price`, `zone`, `relate`, `layers`, `secret` |
-| People | `listen`/`ack` (owner messages), `prayers`, `answer` |
+| The command, its verbs and the guide | soul: `src/creator/` (`souls-god.mjs`, `VERBS`), `skills/creator.md`; served as `<world>/creator.md` |
+| The background process | soul: `src/daemon/` (`ops-creator.mjs`, `daemon.mjs`) |
+| Pairing | `v2/crates/directoryd/src/pairing/`; soul `src/pair/here.mjs` |
+| Gateway routes | `v2/crates/gatewayd/src/creator.rs` (session exchange, helpers), `bulk.rs` (large edits), `uploads.rs` |
+| The edit and its checks | `v2/crates/replica/src/edit/`, `v2/crates/worldd/src/buildsafe.rs`, `v2/crates/sim/src/edit/` |
+| The page | `apps/web/src/god-ui/` (God Mode, pairing card, forsake), `apps/web/src/v2-engine/creator-socket.ts` |
 
-Flags, preview ghosts and the Constitution are switched off by default (`tools/god-skill/lib/features.mjs`; their CLI
-verbs answer `REFUSED:` and governance writes answer 404 `feature.off`). Dry runs and `preview` → `commit` still work.
+## The old path (retired)
 
-## God routes
-
-All `/v1/god/*` writes take the god token. Main groups (`god/routes.ts`, `god/assets.ts`, `god/catalog.ts` and the
-modules they mount):
-
-| Group | Routes |
-|---|---|
-| Status and pairing | `GET /v1/god/status` (public; says whether the caller is god, owner or visitor), `/welcome`, `/pairings`, `pair/*`, `claim`, `mint` |
-| Edits | `POST /v1/god/act`, `/dryrun`, `/preview`; `POST /v1/god/undo[?group=]`, `/redo`; `GET /v1/god/edits`, `/requests/:clientRef`, `/snapshot`, `/stream` (SSE), `POST /v1/god/query` |
-| Builds and districts | `/v1/god/builds…`, `/v1/god/districts…` |
-| Environment | `POST /v1/god/env` (time, sky, weather; on real time the hour is a viewer preview and the accelerated clock dev-only, [worlds](worlds.md)), `/strike` (lightning), `/land` (terrain and water); public `GET /v1/world/env` |
-| Objects | `POST`/`GET /v1/god/assets` (uploads, moderated), `GET /v1/god/defs`, `/catalog`, `/catalog/taxonomy`, `/recommend`, `/layers`; public `GET /assets/<sha256>.<ext>`, `/thumbs/<hash>.png` |
-| Seeing | `POST /v1/god/look` (PNG) |
-| People | `GET /v1/god/prayers`, `POST /v1/god/answer`; Souls pray with `POST /v1/god/pray`; `POST /v1/god/visitors {open}` |
-| Public world model | `GET /v1/world/builds`, `/seq`, `/snapshot`, `/ground`, `/tiles/:tx/:tz`, `/entities/:id` |
-
-The catalogue lists this world's own defs plus the built-in core library (`coreLibrary()` from
-`@souls/world-compiler`, the `CORE_KIT` objects): furniture, buildings, landforms, vegetation and more, each with
-parameters, slots and actions.
-
-## How an edit works
-
-1. **Compile.** A batch is a list of ops (`place`, `move`, `set`, `remove`, `clone`, `define`, `world`, `connect`,
-   `disconnect`, …;
-   `packages/world-compiler/src/schemas.ts`). `plan` simulates it on a scratch copy; a commit returns the diff and its
-   inverse, or a refusal with a code and reason. Placement relations (`--near`, `--inside house/room`, `--on table`,
-   `--along road`) are solved before commit.
-2. **Commit.** In one transaction (`god/store.ts`): refuse `revision.stale` if the edit sequence moved, check the
-   journal budget, write the row to `world_edits_v1` with its inverse, update `world_entities_v1` / `world_defs_v1`.
-3. **Physics.** The engine bridge (`god/engine-bridge.ts`) turns the changed entities into a logged `world-edit` event,
-   so Souls walk around, sit on and use what was built, and replay reproduces it. Under legal-edits/1 (adopted at boot where the engine factory is described: not Eden core) an edit with a resident in its way, or one that
-   changes what a resident uses, is refused by name before the commit (its preview runs off the tick thread); before it,
-   residents in the way were walked out. Under legal-edits/2 (#2188, adopted after it) an edit that would leave a Soul on
-   the ground with no walk out, such as the last wall of a ring closed round her at a distance, is refused too
-   (`body.sealed-in`, `god/seal-check.ts`).
-   A solid of a path or area shape (a wall, fence or hedge) is cut into pieces of at most 1 m that follow the terrain where the ground under it
-   is not flat, and a building's flight entered from the side is climbed along the flight
-   ([#2193](https://github.com/soulsimulation/souls/issues/2193), `god/slope-solids.ts`).
-4. **Viewers.** The commit is broadcast as a `world-diff` message to every viewer and on the god's SSE stream.
-
-### Joints
-
-A def may declare typed structural connectors (`components.connectors`: `id`, `kind`, `at` in its own frame, `mates`,
-`bears`; `packages/world-compiler/src/joints.ts`). PC12 ([#691](https://github.com/soulsimulation/souls/issues/691)).
-- **`connect`.** `{op: 'connect', a: {id, connector}, b: {id, connector}}` joins two parts whose connectors mate (each
-  one's `mates` names the other's `kind`) and meet, within 5 cm. Both parts record their half of the joint (`joins`).
-  The joint's id is `<a>.<connector>~<b>.<connector>`, with the lesser end first, so it is the same from either end.
-- **`disconnect`.** `{op: 'disconnect', a: {id, connector}}` undoes a joint by either end. Undo is exact, and undoing
-  the removal of a joined part brings back both halves.
-- **Support.** A part with `bears` connectors is held up through them. Once one is joined, all must be, to parts
-  that are themselves held up. With none joined, a part at the world root must lie on the ground. A part without
-  bearing connectors that holds joined parts up (an upright) must have its lowest point on the ground. A part with
-  connectors never gets a foundation pad: the default anchor keeps its height.
-- **Refusals.** Each comes before anything changes:
-  - `connector.unknown`: no such connector, or one off the part on `define`;
-  - `connector.incompatible`: the kinds do not mate;
-  - `connector.taken`: the connector is already joined;
-  - `connector.apart`: the points are more than 5 cm apart, or a part is inside another;
-  - `connector.pose`: a part tilted about x (`r[1]`) or scaled, which the engine would not hold the same way;
-  - `connector.joined`: a `move`, or a params change, of a joined part;
-  - `connector.free`: a `disconnect` of a free connector;
-  - `support.none`: a bearing part would hang or float, or an upright holding parts up is not standing on the
-    ground. This covers a beam placed in the air unjoined, one end released, or the upright under it removed. Take
-    the beams down first.
-- **Not yet.**
-  - Loose materials have no compiler collider (as before), so the god's overlap check does not see a standing bay. The
-    engine's box is its obstacle.
-  - A terrain edit under a joined or bearing part is not re-checked.
-  - An upright must stand on the terrain itself, not on a floor or a deck.
-  - A loose part that a Soul is carrying is not refused `connect`.
-  - The engine mirrors the joints only with `SIM_SHARED_CARRY=1`, and only for parts it adapts as items (`carryable`
-    defs). A joined fixture-like part (no `carryable`) is a plain fixture on the ground to the engine, with no
-    connections. The entity world holds every joint either way.
-
-The core revisions `core-rack-upright@2` (88 beam seats, `front|back-l|r-<n>` every 6 in from 12 in) and
-`core-rack-beam@3` (`end-l`, `end-r`, bearing) build a bay. Stand the upright with `r = [yaw, 0, π/2]` and
-`anchor: 'center'` at half its length; its front face then faces −x before the yaw.
-
-**Undo and redo.** Undo reverts the newest edit that is not undone; redo reverts the newest undo; a new edit clears the
-redo stack. `undo --group <name>` reverts a whole group. Changes Souls make to things (opening a door) are engine edits
-and are not the god's to undo.
-
-**Limits.** Per token per minute: 120 acts, 180 dry runs, 30 previews, 600 queries, 30 each for land, environment and
-lightning, 12 uploads (`packages/generators` creation limits). Each world's edit journal is bounded
-(`budget.world` refusal).
-
-## A ten-minute tour
-
-A world from nothing on one machine, with fake Soul minds; nothing costs model money except the agent you bring.
-
-```sh
-pnpm build                                   # the web app the launcher serves, and the people's character set
-node tools/world-launcher/launcher.mjs       # http://127.0.0.1:4980 (dev sign-in when no --auth-env is given)
-```
-
-1. **The world list.** Open `http://127.0.0.1:4980/`: a card per world (name, template, god, awake or asleep) and
-   **New world**. Every world on it is a separate server process.
-2. **New world.** Click **New world**, name it, pick a template, create. The launcher starts the process and opens the
-   world; as its creator you are already its god.
-3. **Pair an agent.** Open the **God** button. Copy the connect lines it shows into a terminal in an empty folder:
-
-   ```sh
-   curl -fsSO <world-url>/god/eden-god.mjs && curl -fsSO <world-url>/god/SKILL.md
-   node eden-god.mjs register <world-url>
-   node eden-god.mjs pair
-   ```
-
-   The terminal prints a code and a link; the same code appears in the panel. Approve it.
-4. **Let the agent build.** Start your coding agent in that folder: *"Read SKILL.md. You are the god of this world. Put
-   a ridge of hills along the north edge, a pond in the west and a cottage with a bench by the water."* Or type the
-   commands yourself (`land`, `place core/cottage@1 --at …`, `place core/bench@1 --near …`). Things appear for every
-   viewer as each batch commits; the panel's log shows each one.
-5. **Look and undo.** `node eden-god.mjs look --at <thing>` gives the agent a picture of what it built. In the panel,
-   **Undo** lifts the last batch away and **Redo** brings it back.
-6. **Weather.** `node eden-god.mjs weather --kind rain` or the panel's weather control; Souls perceive it.
-7. **Residents.** Give a Soul's agent the world's `instructions.md` line ([Souls](souls.md)) and watch it arrive.
-8. **It keeps running.** Kill the world's process (`curl -s localhost:4980/__sim/launcher` shows it); the page
-   reconnects and the launcher restarts the world from its database with everything in place.
-
-If something goes wrong: a slow start shows its status at `/__sim/launcher` and logs under the launcher's data
-directory; a pairing code lasts 15 minutes (`pair` again); a blank page means the web app was not built.
+**Retired.** Before the new engine, a god's agent downloaded `<world>/god/eden-god.mjs` and `<world>/god/SKILL.md`
+(`tools/god-skill`), paired through `/v1/god/pair/*`, kept its token in `./.eden-god.json`, and edited through the
+world server's `/v1/god/*` routes (`apps/server/src/god/`: `act`, `dryrun`, `preview`, `undo`, `env`, `assets`,
+`look`, `prayers`) on worlds run by the old launcher (`tools/world-launcher`), with a local tour from
+`launcher.mjs`. A world on the new engine serves none of it: `<world>/god/SKILL.md` answers `404 world.new-engine`
+and `/v1/god/status` answers `404 not-found`. That code leaves with the old engine; do not extend it.

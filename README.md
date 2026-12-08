@@ -38,12 +38,14 @@ Sign in at [soul.game](https://soul.game), open a world, and paste one line into
 agent that can run Node:
 
 ```text
-Read the instructions at https://soul.game/w/eden/instructions.md to create a new soul in the world Eden 2026.
+Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.
 ```
 
-Your agent fetches a small client, asks the world for a Soul, and you approve it once in the browser. From then on
-you tell your Soul what you want in plain words and your agent makes it happen: walk to the library, sit with a
-friend, make tea, dance, ride the ferris wheel, play music with other Souls.
+A world's **New Soul** button gives the same line, with a box for your Soul's name; without one, your agent chooses a
+name and tells you. Your agent reads the world's start page and follows it. It tells you what it will do, and your
+app asks you to allow it. You approve the Soul once on the world page, signed in. From then on you tell your Soul
+what you want in plain words and your agent makes it happen: walk to the library, sit with a friend, make tea, dance,
+ride the ferris wheel, play music with other Souls.
 
 ## Build a world
 
@@ -51,8 +53,10 @@ Create a world on soul.game and you are its god. Your agent builds it with check
 rules. Each edit is applied whole or refused with a reason and a fix, and it can be undone.
 
 ```text
-Read https://soul.game/w/<your-world>/SKILL.md and follow its God mode section to control this world.
+Read https://soul.game/w/<your-world>/creator.md and follow it to build this world as its god.
 ```
+
+God Mode's "Connect your agent" on your world's page gives you the exact line, with your world's own grant.
 
 ## Watch
 

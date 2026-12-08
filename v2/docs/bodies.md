@@ -102,7 +102,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    a body (B7, `[x, y, z]` in its floor's frame). **Crowds (0.133 A2-4).** A wide link is taken in turns too while
    its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
    (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
-   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Giving way (#6775).**
+   Two walkers that met head-on (each came toward the other while in the other's sight) and hold each other where neither has a way round (a passage narrower than two bodies' room) and no third body
+   is within two rooms of them: the
+   higher id stands and sets field 51 on its own body, the id of the one it gives way to (`[]` when it stops); the one
+   named passes it one radius and 15 mm off, and the one standing walks on once that one is past, or has stood 20
+   ticks without passing, or after 100 ticks in all, and does not give way to that body again while it stays near.
+   The world takes the field off when the walk ends, however it ends. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it; the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
    off a point it may stand on and reach clear of every doorway and stair while another body has taken the point
@@ -125,7 +131,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    **A walk to a clear point (#5592).** A point that is clear ground, that no body holds and that is not kept for
    another body's room, is granted itself when the walk reaches it, however long the walk is, and whether or not it
    goes through doorways. Of bodies sent to it in one tick, the lowest id gets it; the others, and a walk to any
-   other point, are given the place that costs least by walk and gap. A body that holds another place for that point
+   other point, are given the place that costs least by walk and gap. **What that cost is, in plain words (#5609):**
+   the walk to the place, as the engine measures it, plus 3 times the place's straight distance to the point. So a
+   Soul sent to a point no body can stand on (inside a bench's clearance, in water) ends on clear ground beside it:
+   the nearest such ground, unless reaching it means walking round an obstacle (a pond, a bench, a wall) for 3 m or
+   more for each metre nearer; then it stops on its own side. A place is never chosen through a wall. Crowds are
+   served in id order, each body taking the least-cost free place. There is no second step that sends a body farther
+   round for a smaller gain. A body that holds another place for that point
    keeps it while the same order is sent again (the world's own resends of a walk); a new order to the point is
    checked once the same way, and the body is given the point if it passes, else keeps its place. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every

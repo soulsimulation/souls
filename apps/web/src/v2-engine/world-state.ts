@@ -88,9 +88,17 @@ function kindFields(n: NodeLike, kinds?: Record<string, KindFields>): Record<str
   if (n.origin) for (const [key, [f, type]] of Object.entries(defs)) if (type === 'text') showText(n.origin, key, n.texts?.[f]);
   let out: Record<string, boolean | number | string> | null = null;
   // a field the node does not hold is its entry's default (a campfire never lit is out), where the table has one
-  for (const [key, [f, type, dflt]] of Object.entries(defs)) {
+  // #5436: an enum with an `off` value says whether the thing runs (a television's `showing`, a record player's
+  // `playing`); with no power bool of its own, it is also given as `running`, which an older def's `on` draws
+  const runsBy = !Object.entries(defs).some(([k, [, t]]) => t === 'bool' && POWER.includes(k));
+  for (const [key, [f, type, dflt, values]] of Object.entries(defs)) {
     const held = fields[f] ?? dflt ?? undefined;
-    if (type === 'enum') { if (typeof held === 'string') (out ??= {})[key] = plainName(held); continue; }
+    if (type === 'enum') {
+      if (typeof held !== 'string') continue;
+      (out ??= {})[key] = plainName(held);
+      if (runsBy && values?.includes('off')) out.running = plainName(held) !== 'off';
+      continue;
+    }
     const v = whole(held);
     if (v !== null) (out ??= {})[key] = type === 'bool' ? v !== 0 : v;
   }

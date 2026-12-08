@@ -81,6 +81,19 @@ after a failure or a kill (a detached watcher removes a killed audit's copy); `-
 The fixtures are part of the `test` media set (`pnpm assets:pull --set test`). A baseline change, better or worse, is
 its own reviewed commit before the final gate.
 
+## Crowd gate
+
+`v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden 2026 in lockstep in one process, with standard, medium and
+large bodies (5 : 5 : 1), and runs three scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`) over three
+seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
+close at rest and walking, walked length, sunk or off-ground bodies, the same digest twice) and one line,
+`crowd-gate: PASS` or `crowd-gate: FAIL`, and writes `.local/crowd-gate/crowd-gate.json`. It needs Eden's facts
+(`node v2/tools/import-eden/export/export.ts`), so it is a local and nightly command, not part of a pull request's `ci`.
+The bars live in `v2/crates/worldd/tests/acts/crowd_gate.rs`; one changes only with one line saying why.
+
+- A walking or crowd pull request quotes the gate's table before and after the change.
+- A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
+
 ## Bundle gate
 
 `tools/test-harness/bundle-budget/` measures the web build's code chunks (keyed by name without the content hash, raw
@@ -115,7 +128,11 @@ the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when 
 day it read below it with every day between read, the day is not after the world's own today, and the world had no
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
 events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
-are reported as `skipped-after-load-failure`, which fails the world as a failed step does. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
+are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
+context (`webglcontextlost` on a connected canvas) fails its world with one line, "the GPU runner lost the WebGL
+context (<slug>, during "<step>")", in place of the step timeouts that follow (the rest are
+`skipped-after-webgl-context-lost`): a runner fault, not a code fault; in the release it is also the job's error
+annotation. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
 401, `/mars-assets/static-manifest.json` is 200. It only clicks: it never submits a form or signs in, so run it against
 production any time:
 
@@ -219,8 +236,13 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
   target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
   the daily full run and the remote gate are the net after merging.
+- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest` changes, and
+  in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
+  in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
+- **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/contracts/check.mjs`): one line
+  per contract whose files it touches, with the owner lane; a warning, never a failure, when the description lacks `Contract: C<n>`.
 - **The full battery runs daily at 06:23 UTC and before each release, not per change** (Gene, 18 Nov: startup mode,
   merge no slower than lanes implement). No `pull_request` or push run runs the `qualify` legs that `ci-scope.mjs`
   marks `heavy: true` (`packages`, which includes the walk, the `launcher-*` legs, the server shards and the
@@ -276,17 +298,18 @@ removed with the old engine (#2839).
 `tools/soul-trace`, `tools/world-launcher/soul`, `apps/server`) and by every full-scope run, and a failure blocks through
 `ci-ok`. Like `soul-actions`, it is not a gate step.
 
-**Engine v2 (`v2/`).** Six parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+**Engine v2 (`v2/`).** Seven parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
 restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
 worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
-worldd's tests came within minutes of the 45-minute limit). A test over about 5 minutes is
+worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
+`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a seventh leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
 to 23 minutes, and the real-grips step-out, about 15 (on 2 Dec, after edit_served's 23 minutes in one job, they ran
-into its 45-minute limit). On those runs only, `v2-worldd` also runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
-for their own world each, one at a time (about 14 minutes; #5695); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
+into its 45-minute limit). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
 wait on an open fix run under a named `PENDING #<issue>` marker: printed while they fail, and failing the run once
@@ -314,6 +337,14 @@ representative Eden world through the real pairing and join path on every v2 PR 
 sit, gesture, say and whisper, a malformed word, a restart) against the public stream and the client's copy. With a
 full-Eden served smoke on every release head, it is the gate for what no unit test reaches: a real body through the
 world loop to the public stream.
+
+<a id="object-state"></a>**Object state: the test of record.** `v2/crates/worldd/tests/visible_state.rs` (#5436, in the
+`v2-worldd` leg, about 45 s) is the test of record for a thing's state: on a served N2 world with the library's own
+entries, a Soul switches a desk lamp on, opens a door and switches a screen on; each field is read under the thing's id,
+kept over a restart from the log, and switched back by the restarted world (which its entry allows only from on). Then
+the lamp, lit, is carried into another room and set down, and is there and lit after a second restart. What the page
+draws of the same three (lit and unlit, open and shut, on and off, held while carried, again after a reload) is judged
+by looking, on a local Eden on the old page; the pull request names the stills.
 
 **Self-hosted runners.** The `qualify` legs that `ci-scope.mjs` marks `heavy: true` (the server shards and the legs
 whose hosted median is over about 8 minutes: `packages`, `launcher-*`, `soul-actions-*`) run on the runners named by the

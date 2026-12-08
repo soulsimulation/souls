@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OUTLINE, SITE, frontmatter, lintPage, lintTree, urlOf } from './lint.mjs';
+import { OUTLINE, ROOT, SITE, WORLD_FILE, frontmatter, lintPage, lintReadme, lintTree, urlOf } from './lint.mjs';
+import { SERVED_WORLD_FILES } from '../world-launcher/served-files.mjs';
 
 const page = (fm, body) => `---\n${fm}\n---\n\n${body}\n`;
 const FM = 'title: A page\ndescription: One line.\naudience: agents\nupdated: 2026-11-05\nsources:\n  - docs/design/vision.md\ngenerated: false';
@@ -30,7 +31,7 @@ test('urls: index is /docs, nested pages keep their folder', () => {
 });
 
 test('refusals: each broken page names its problem', () => {
-  assert.deepEqual(codes(page(FM, '# A page\n\nFine. [x](/docs/concepts) [y](https://soul.game/w/eden-2026/SKILL.md) [z](/changelog) [w](/llms.txt)')), []);
+  assert.deepEqual(codes(page(FM, '# A page\n\nFine. [x](/docs/concepts) [y](https://soul.game/w/eden-2026/creator.md) [z](/changelog) [w](/llms.txt)')), []);
   assert.ok(codes('# no frontmatter').includes('frontmatter.missing'));
   assert.ok(codes(page(FM.replace('audience: agents\n', ''), '# A page')).includes('frontmatter.field'));
   assert.ok(codes(page(FM.replace('agents', 'robots'), '# A page')).includes('frontmatter.audience'));
@@ -42,6 +43,11 @@ test('refusals: each broken page names its problem', () => {
   assert.ok(codes(page(FM, '# A page\n\nSee [it](concepts.md).')).includes('link.relative'));
   assert.ok(codes(page(FM, '# A page\n\nSee [it](https://example.com/x).')).includes('link.host'));
   assert.ok(codes(page(FM, '# A page\n\nRun it from /Users/someone/souls.')).includes('private.local-path'));
+  // the Souls client's own place is the one path under `~/` a page may name
+  assert.deepEqual(codes(page(FM, '# A page\n\nEvery client command is `node ~/souls/soul.mjs <command>`, from any folder.')), []);
+  assert.ok(codes(page(FM, '# A page\n\nKeep it in `~/projects/x`.')).includes('private.local-path'));   // scrub-guard: allow (a made-up path the docs check must refuse)
+  assert.ok(codes(page(FM, '# A page\n\nKeep it in ~/soulsmith/x or ~/souls-old/x.')).includes('private.local-path'));   // scrub-guard: allow (a made-up path the docs check must refuse)
+  assert.ok(codes(page(FM, '# A page\n\nRun `node ~/souls/soul.mjs look` from /home/someone/souls/.')).includes('private.local-path'));
   assert.ok(codes(page(FM, '# A page\n\n```\ncurl http://127.0.0.1:4980/\n```')).includes('private.local-host'));
   assert.ok(codes(page(FM, '# A page\n\nThe box at 192.168.1.20.')).includes('private.ip'));
   assert.ok(codes(page(FM, '# A page\n\nWrite to someone@example.com.')).includes('private.email'));
@@ -76,4 +82,22 @@ test('a tree missing an outline page fails', () => {
     const { problems } = lintTree(dir);
     assert.ok(problems.some((p) => p.code === 'outline.missing' && p.message.includes('/docs/concepts')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a world file resolves only when the one served list holds it; README addresses are checked too', () => {
+  for (const f of SERVED_WORLD_FILES) assert.ok(WORLD_FILE.test(`/w/eden${f}`), f);
+  assert.ok(WORLD_FILE.test('/w/eden/') && WORLD_FILE.test('/w/<slug>/creator.md'));
+  for (const f of ['SKILL.md', 'cards.md', 'nowhere.md']) {
+    assert.ok(!WORLD_FILE.test(`/w/eden/${f}`), f);
+    assert.ok(codes(page(FM, `# A page\n\nSee [it](https://soul.game/w/eden/${f}).`)).includes('link.unresolved'), f);
+  }
+  const OLD = '```text\nRead https://soul.game/w/<your-world>/SKILL.md and follow its God mode section to control this world.\n```\n';
+  const NEW = '```text\nRead https://soul.game/w/<your-world>/creator.md and follow it to build this world as its god.\n```\n';
+  assert.deepEqual(lintReadme(OLD).map((p) => p.code), ['link.unresolved']);
+  assert.deepEqual(lintReadme(NEW), []);
+  assert.deepEqual(lintReadme('See https://soul.game, [docs](https://soul.game/docs/for-agents), [x](docs/README.md) and https://cdn.soul.game/a.mp4.'), []);
+  assert.deepEqual(lintReadme('See https://soul.game/docs/nowhere.').map((p) => p.code), ['link.unresolved']);
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  assert.match(readme, /soul\.game\/w\/<your-world>\/creator\.md/);
+  assert.deepEqual(lintReadme(readme), []);
 });

@@ -57,7 +57,12 @@
     "computer": "computer",
     "office": "office",
     "computer_on": "computer on",
-    "computer_off": "The computer is off: switch it on first."
+    "computer_off": "The computer is off: switch it on first.",
+    "computer_desk": "computer desk",
+    "workstation": "workstation",
+    "power_button": "power button",
+    "keyboard": "keyboard",
+    "keys": "keys"
   },
-  "card": { "text": "card", "category": "work", "synonyms": ["computer", "office"] }
+  "card": { "text": "card", "category": "work", "synonyms": ["computer_desk", "computer", "workstation"], "parts": [{ "name": "power_button", "at": "power" }, { "name": "keyboard", "aka": ["keys"], "at": "keys" }] }
 }
