@@ -2078,9 +2078,9 @@ fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
     assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
 }
 
-/// #6995: a body is marked among the near where it is held, the seat's point on its floor, whether it sat there or a
-/// restart handed it back in: one path. Before, a restart added it standing at its seat's stand point and handed it in
-/// with its mark left there, where a rise from another seat with that stand point found it and climbed out instead.
+/// #6995: a body is marked among the near where it is held, its place's point on the floor, whether it sat there or a
+/// restart handed it back in: one path. Before, a restart handed it in with its mark left where it had been added
+/// standing; added at the chair's stand point, it took the landing of the chair's own rise, which climbed out instead.
 #[test]
 fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     let sit = mv("souls:sit");
@@ -2089,11 +2089,11 @@ fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
     run_near(&mut w, i64::MAX);
     let floor = w.slots.place(w.chair).unwrap().floor;
-    let seat = w.slots.place(w.chair).unwrap().point;
+    let held = w.slots.place(w.chair).unwrap().point;
     assert_eq!(
         w.c.near().body(b),
-        Some((floor, [seat.x, seat.z])),
-        "a body that sat is marked at its seat"
+        Some((floor, [held.x, held.z])),
+        "a body that sat is marked where it is held"
     );
     let (other, bench) = (w.mint.mint().expect("id"), w.mint.mint().expect("id"));
     let frame = Frame {
@@ -2104,18 +2104,19 @@ fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     let placed = w.floors[&fixture(1)]
         .place(other, frame, stand, Quat::IDENTITY)
         .expect("placed");
-    w.c.add(family(), placed).expect("added standing at the chair's stand point");
+    w.c.add(family(), placed)
+        .expect("added standing at the chair's stand point");
     let mut second = w.slots.place(w.chair).unwrap().clone();
     second.thing = bench;
     second.point = Vec3::new(3_000_000, second.point.y, 0);
-    w.slots.add(second).expect("a second seat");
+    w.slots.add(second).expect("a second place");
     w.slots
         .restore(&mut w.c, other, (bench, None), None, Stance::Sit, 1_000_000)
-        .expect("restored into the second seat");
+        .expect("restored into the second place");
     assert_eq!(
         w.c.near().body(other),
         Some((floor, [3_000_000, 0])),
-        "a restored body is marked at its seat, not where it was added"
+        "a restored body is marked where it is held, not where it was added"
     );
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");

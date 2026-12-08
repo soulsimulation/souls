@@ -253,7 +253,9 @@ fn souls_on_a_stage_step_down_after_a_restart() {
     let before = on(&dir);
     assert_eq!(before.len(), UP as usize, "all on the stage: {before:?}");
     assert!(
-        before.iter().all(|r| r.1.is_some() && r.2 == Some(Stance::Stand)),
+        before
+            .iter()
+            .all(|r| r.1.is_some() && r.2 == Some(Stance::Stand)),
         "each standing in a spot: {before:?}"
     );
 
