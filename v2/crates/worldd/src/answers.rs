@@ -4939,21 +4939,29 @@ impl Clock {
             events: None,
             rest: Rest::new(),
         };
+        let first = self.parts.len();
         if self.try_own(vec![effect(creates.clone())]).is_ok() {
             println!("kinds defined: {} [{}]", names.len(), names.join(", "));
-            return;
+        } else {
+            let mut written = Vec::new();
+            for (create, name) in creates.into_iter().zip(names) {
+                match self.try_own(vec![effect(vec![create])]) {
+                    Ok(()) => written.push(name),
+                    Err(r) => eprintln!(
+                        "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
+                        r.name, r.detail
+                    ),
+                }
+            }
+            println!("kinds defined: {} [{}]", written.len(), written.join(", "));
         }
-        let mut written = Vec::new();
-        for (create, name) in creates.into_iter().zip(names) {
-            match self.try_own(vec![effect(vec![create])]) {
-                Ok(()) => written.push(name),
-                Err(r) => eprintln!(
-                    "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
-                    r.name, r.detail
-                ),
+        // The edit checker's town takes the definitions too, as a set-down's commit (#6802): a creator's first place of
+        // an added kind is committed on it before any other edit has rebuilt it.
+        if let Some(w) = &self.walkers {
+            for part in &self.parts[first..] {
+                w.committed(Arc::clone(part), self.replica.version(), None);
             }
         }
-        println!("kinds defined: {} [{}]", written.len(), written.join(", "));
     }
 
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
