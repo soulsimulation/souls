@@ -755,6 +755,9 @@ impl Building {
                 // A doorway to the open ground: its other end is where its passage meets the ground's squares. Each
                 // patch holds one end, so there is no one passage through a patch to ask for.
                 let to_ground = open.filter(|o| nodes.contains(&o.ground));
+                // The ground end's middle, lifted where it lies (#6817): an end across a top's edge (a path 40 mm up)
+                // has one corner on the top and one off it, and the mean of their heights is neither.
+                let mut ground_middle = None;
                 if let Some(o) = to_ground
                     && let Some(k) = (0..2).find(|&k| ends[k].is_none())
                 {
@@ -770,6 +773,9 @@ impl Building {
                         let y = ends[1 - k]
                             .and_then(|f| o.place.point(f.middle()).ok())
                             .map_or(0, |p| p.y);
+                        let m = e.middle();
+                        ground_middle =
+                            Some(Vec3::new(m.x, Terrain::ground(o.terrain, m.x, m.z, y), m.z));
                         ends[k] = Some(lift(e, o.terrain, y));
                         width_left = gm.iter().map(|m| m.width_left).fold(width_left, i64::min);
                         through = true;
@@ -783,7 +789,9 @@ impl Building {
                     None
                 };
                 let local = |e: End| match to_ground {
-                    Some(o) if e.floor == o.ground => back(&o.place, e.middle()),
+                    Some(o) if e.floor == o.ground => {
+                        back(&o.place, ground_middle.unwrap_or_else(|| e.middle()))
+                    }
                     _ => Ok(e.middle()),
                 };
                 // A step that cannot be crossed is an edge with nothing to step down to (a wall, a rail, water): no

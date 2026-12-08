@@ -4659,8 +4659,11 @@ impl Town {
                     },
                     (false, true) => stand,
                 };
-                if let Some(p) = line.last_mut() {
-                    *p = last;
+                // Followed to the link's own end, then onto where the far surface stands the body (#6817): the body
+                // keeps to the line the link publishes, and a landing off its end by the grid's rounding is the
+                // crossing's last short move.
+                if line.last().is_some_and(|p| *p != last) {
+                    line.push(last);
                 }
                 arrive = Some(stand);
             }
