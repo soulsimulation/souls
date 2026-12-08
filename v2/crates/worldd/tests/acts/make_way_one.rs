@@ -136,12 +136,38 @@ fn sit(b: &mut Bodies, who: Id, intent: Id, thing: Id) {
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
 }
 
+/// The first walker's walk as a form's own: a walk run on the body with its one leg east through the gap, started as a
+/// form starts its walk (no order sent, so no place asked and none granted). The ladder keeps no such walk: the make-way
+/// finds no order or speed of its for it and takes the walker's own and a walk's.
+fn form_walk(b: &mut Bodies) {
+    let legs = vec![skills::route::Leg {
+        to: out(),
+        link: None,
+    }];
+    let tick = b.runner.tick;
+    b.runner
+        .start(
+            w1(),
+            Box::new(skills::route::Route::new(legs, worldd::bodies::WALK, tick)),
+        )
+        .expect("the form's walk runs");
+}
+
 /// The first walker's walk, sent, stalled behind the still body; the second body sent walking to `sent` with it, if
 /// anywhere.
 fn stalled(third: Vec3, sent: Option<Vec3>) -> (Bodies, Vec<Ended>, Vec<Effect>) {
+    stalled_by(third, sent, |b| send(b, w1(), id(6188), out()))
+}
+
+/// [`stalled`], the first walker's walk started by `walk`.
+fn stalled_by(
+    third: Vec3,
+    sent: Option<Vec3>,
+    walk: impl FnOnce(&mut Bodies),
+) -> (Bodies, Vec<Ended>, Vec<Effect>) {
     let mut b = ringed_south(third);
     let (mut ended, mut entries) = (Vec::new(), Vec::new());
-    send(&mut b, w1(), id(6188), out());
+    walk(&mut b);
     if let Some(to) = sent {
         send(&mut b, w2(), id(6189), to);
     }
@@ -175,9 +201,31 @@ fn stalled(third: Vec3, sent: Option<Vec3>) -> (Bodies, Vec<Ended>, Vec<Effect>)
 /// body walked on into the second body.
 #[test]
 fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() {
+    let (kept, walked) = cut_when_a_body_walks_into_its_way("A1", &|b| send(b, w1(), id(6188), out()));
+    assert!(kept.is_some(), "the ladder keeps a sent walk");
+    assert!(walked > 0, "the first walker's walk ends, done or by name");
+}
+
+/// A1 for a walk the ladder does not keep (#6188): the first walker's walk is a form's own ([`form_walk`]), with no
+/// order the ladder keeps, so the make-way takes the walker's own order and a walk's speed, and the guard that cuts the
+/// step reads them back. The same scene and the same asserts as A1: the step is cut short on legal ground, the
+/// world's entry names where it stopped, no two bodies come within [`APART`], and the walk ends.
+#[test]
+fn a1_6188_form_walk_a_step_aside_for_a_walk_the_ladder_does_not_keep_is_cut() {
+    let (kept, walked) = cut_when_a_body_walks_into_its_way("A1 form walk", &form_walk);
+    assert_eq!(kept, None, "the ladder keeps no form's walk");
+    assert!(walked > 0, "the form's walk ends, done or by name");
+}
+
+/// A1's scene, the first walker's walk started by `walk`: the order the ladder keeps that walk for, if any, and when it
+/// ended (an intent's answer, or a form's walk run no more; 0 if it did not), after every other assert held.
+fn cut_when_a_body_walks_into_its_way(
+    label: &str,
+    walk: &dyn Fn(&mut Bodies),
+) -> (Option<Id>, replica::time::Micros) {
     // Where the step aside goes with nobody in its way: the same ring, the second body far off.
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
-    let (mut b, _, _) = stalled(far, None);
+    let (mut b, _, _) = stalled_by(far, None, walk);
     let [(s, from, to)] = b.make_way(w1())[..] else {
         panic!("one body stepped aside")
     };
@@ -187,14 +235,16 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let d = gap_of(from, to).max(1);
     let third = Vec3::new(to.x + dx * 600_000 / d, 0, to.z + dz * 600_000 / d);
-    let (mut b, mut ended, mut entries) = stalled(third, None);
+    let (mut b, mut ended, mut entries) = stalled_by(third, None, walk);
+    let kept = b.unstuck.ladder.order(w1());
+    println!("{label} #6188: the ladder keeps the first walk for {kept:?}");
     let [(s, from, to)] = b.make_way(w1())[..] else {
         panic!("one body stepped aside, the second body standing by")
     };
     assert_eq!((s, from), (still(), gap()), "the still body steps aside");
     send(&mut b, w2(), id(6189), to);
     println!(
-        "A1 #6188: the still body steps aside from {from:?} to {to:?}; the second body walks there from {third:?}"
+        "{label} #6188: the still body steps aside from {from:?} to {to:?}; the second body walks there from {third:?}"
     );
     let ids: Vec<Id> = [w1(), w2(), still()]
         .into_iter()
@@ -224,7 +274,9 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
                 }
             }
         }
-        if ended.iter().any(|(i, _)| *i == id(6188)) && walked == 0 {
+        let done = ended.iter().any(|(i, _)| *i == id(6188))
+            || (kept.is_none() && !b.runner.running(w1()));
+        if done && walked == 0 {
             walked = b.runner.now;
         }
     }
@@ -249,10 +301,12 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
         })
         .collect();
     println!(
-        "A1 #6188: the still body stands at {stood:?} ({} um short of {to:?}); entries naming it {cut:?}; closest \
-         {closest:?}; the first walk ended {:?} at {walked} us",
+        "{label} #6188: the still body stands at {stood:?} ({} um short of {to:?}); entries naming it {cut:?}; \
+         closest {closest:?}; the first walk ended {:?} (its run's end {:?}) at {walked} us; first walker at {:?}",
         gap_of(stood, to),
-        ended
+        ended,
+        b.runner.ended.get(&w1()),
+        place(&b, w1())
     );
     assert!(gap_of(stood, to) > 0, "the step aside was cut short");
     assert!(
@@ -267,10 +321,7 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
         closest.0 >= APART,
         "no two bodies within two bodies' room: {closest:?}"
     );
-    assert!(
-        ended.iter().any(|(i, _)| *i == id(6188)),
-        "the first walker's walk ends, done or by name: {ended:?}"
-    );
+    (kept, walked)
 }
 
 /// A2 (#6188): a body stepped aside for a form's walk never lands on a place granted to a walker still on its way. The
