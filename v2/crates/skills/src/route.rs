@@ -1146,6 +1146,19 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if probe_on(body, host.now()) {
+            let nb: Vec<String> = near
+                .iter()
+                .map(|n| format!("{}@({},{})v({},{})d{}", n.id.counter(), n.position.x / 1000, n.position.z / 1000, n.velocity.x / 1000, n.velocity.z / 1000, dist(n) / 1000))
+                .collect();
+            eprintln!(
+                "PROBE t {} b {} p ({},{}) aim ({},{}) leg ({},{}) link {} want ({},{}) step ({},{}) slide {} detour {:?} blocked {} wait {} trail {} giving {:?} yielding {:?} near {:?}",
+                host.now() / 50_000, body.counter(), p.x / 1000, p.z / 1000, aim.x / 1000, aim.z / 1000, leg.to.x / 1000, leg.to.z / 1000,
+                leg.link.is_some(), want[0] / 1000, want[1] / 1000, step[0] / 1000, step[1] / 1000,
+                self.slide.is_some(), self.detour.map(|(s, _, l)| (s.x / 1000, s.z / 1000, l)), self.blocked, wait, self.trail.len(),
+                self.giving.map(|g| g.0.counter()), self.yielding.map(|g| g.0.counter()), nb
+            );
+        }
         if self
             .trail
             .last()
@@ -1160,6 +1173,20 @@ impl Skill for Route {
         walk(host, step);
         Progress::Going
     }
+}
+
+/// WIP probe (#6185, to be removed): ROUTE_PROBE=c1:c2,t0,t1
+#[allow(clippy::disallowed_methods)]
+fn probe_on(body: Id, now: Micros) -> bool {
+    let Ok(s) = std::env::var("ROUTE_PROBE") else {
+        return false;
+    };
+    let v: Vec<&str> = s.split(',').collect();
+    let t = now / 50_000;
+    v.len() == 3
+        && v[0].split(':').any(|c| c.parse::<u64>().ok() == Some(body.counter()))
+        && t >= v[1].parse().unwrap_or(0)
+        && t <= v[2].parse().unwrap_or(0)
 }
 
 impl Route {
