@@ -2060,13 +2060,13 @@ fn a_rise_is_not_kept_off_its_stand_point_by_a_body_restored_into_another_seat()
         .place(other, frame, stand, Quat::IDENTITY)
         .expect("placed");
     w.c.add(family(), placed).expect("added");
-    let mut seat = w.slots.place(w.chair).unwrap().clone();
-    seat.thing = bench;
-    seat.point = Vec3::new(3_000_000, seat.point.y, 0);
-    w.slots.add(seat).expect("a second seat");
+    let mut place = w.slots.place(w.chair).unwrap().clone();
+    place.thing = bench;
+    place.point = Vec3::new(3_000_000, place.point.y, 0);
+    w.slots.add(place).expect("a second place");
     w.slots
         .restore(&mut w.c, other, (bench, None), None, Stance::Sit, 1_000_000)
-        .expect("restored into the other seat");
+        .expect("restored into the other thing's slot");
     assert_eq!(w.c.body(other).unwrap().pose.frame.node, bench);
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
