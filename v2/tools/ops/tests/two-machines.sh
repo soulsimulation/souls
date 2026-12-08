@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Worlds on more than one machine, the stand-in (#6537): two "machines" on this one, each with a world (worldd), its
+# gateway (gatewayd) and its own viewers' origin over its own folder, and in front of them, as on machine 1, one
+# viewers' origin and one agents' relay that read the routes file and the machines list. Through that one address, for
+# the world on each machine: an agent's socket signs in, a creator's call (`kinds`) answers, and a viewer reads the
+# stream's head (two-machines.mjs). The later tasks of the plan (placing, moving, install) reuse this.
+#
+# Machine 2's address is a second loopback address, 127.0.0.2, which Linux has (CI runs this there). A system without
+# one (macOS) prints `two-machines: skipped` and ends 0: a machines list names each address once, so the two cannot
+# share 127.0.0.1. Machine 2's files are in machine 2's folder only, and the front origin is given no path to them but
+# machine 2's origin.
+#
+#   bash v2/tools/ops/tests/two-machines.sh <folder with worldd, gatewayd and testworld> <replica's wasm package> [--keep]
+#   (cargo build -p worldd -p gatewayd -p testworld; outside CI: node v2/tools/dev/engine-build.mjs --env names both)
+# Local only: loopback, fake nothing (no mind runs), its own scratch folder (removed after a pass unless --keep).
+set -euo pipefail
+B=$(cd "${1:?a folder with worldd, gatewayd and testworld}" && pwd)
+PKG=$(cd "${2:?replica\'s wasm package (replica.js)}" && pwd)
+KEEP=${3:-}
+V2=$(cd "$(dirname "$0")/../../.." && pwd)
+for b in worldd gatewayd testworld; do [ -x "$B/$b" ] || { echo "two-machines: no $b in $B" >&2; exit 2; }; done
+[ -f "$PKG/replica.js" ] || { echo "two-machines: no replica.js in $PKG" >&2; exit 2; }
+A1=127.0.0.1 A2=127.0.0.2
+node -e 's=require("net").createServer().on("error",()=>process.exit(1)).listen(0,process.argv[1],()=>s.close())' "$A2" \
+  || { echo "two-machines: skipped (no second loopback address, $A2, on this system)"; exit 0; }
+# A short folder: a socket's path has at most 107 bytes.
+R=$(mktemp -d /tmp/tmXXXXXX); R=$(cd "$R" && pwd)
+free() { node -e 's=require("net").createServer().listen(0,process.argv[1],()=>{console.log(s.address().port);s.close()})' "$1"; }
+PIDS=()
+finish() {
+  status=$?
+  trap - EXIT
+  [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2> /dev/null || true
+  wait 2> /dev/null || true
+  if [ $status = 0 ] && [ "$KEEP" != --keep ]; then rm -rf "$R"; else echo "two-machines: kept $R"; fi
+  exit $status
+}
+trap finish EXIT
+die() { echo "two-machines: $*" >&2; exit 1; }
+# until <what> <log> <test command...>: up to 60 s
+until_ready() {
+  local what=$1 log=$2 pid=${PIDS[${#PIDS[@]} - 1]}; shift 2
+  for _ in $(seq 600); do
+    "$@" > /dev/null 2>&1 && return 0
+    kill -0 "$pid" 2> /dev/null || die "$what did not start: $(tail -n 3 "$log")"
+    sleep 0.1
+  done
+  die "$what was not ready in 60 s: $(tail -n 3 "$log")"
+}
+
+# machine <n> <address> <world>: a seeded world with one Soul, served, its gateway and its folder of public files
+machine() {
+  local n=$1 at=$2 world=$3 D=$R/m$1
+  mkdir -p "$D/seed/entries" "$D/public/w/$world"
+  "$B/testworld" --seed "$n" --things 0 --out "$D/seed" > "$D/seed.log"
+  cp "$V2/../content/kinds/body/humanoid.json" "$D/seed/entries/"
+  "$B/worldd" seed --facts "$D/seed/testworld-s$n-t0.facts.json" --dir "$D/world" --souls 1 --at 0,0 --entries "$D/seed/entries" >> "$D/seed.log" 2>&1 \
+    || die "machine $n: worldd seed failed: $(tail -n 3 "$D/seed.log")"
+  "$B/worldd" serve --dir "$D/world" --socket "$D/w.sock" > "$D/worldd.log" 2>&1 &
+  PIDS+=($!)
+  until_ready "machine $n's worldd" "$D/worldd.log" test -S "$D/w.sock" -a -f "$D/world/views/world.json" -a -f "$D/world/world.kinds"
+  local gp; gp=$(free "$at")
+  "$B/gatewayd" --listen "$at:$gp" --world "$D/w.sock" --tokens "$D/world/tokens" --build "1220$(printf '%064d' 0)" --entries "$D/world/entries" > "$D/gatewayd.log" 2>&1 &
+  PIDS+=($!)
+  until_ready "machine $n's gatewayd" "$D/gatewayd.log" grep -Fq "listening $at:$gp" "$D/gatewayd.log"
+  ln -sfn "$D/world/views" "$D/public/w/$world/views"
+  ln -sfn "$D/world/history" "$D/public/w/$world/history"
+  echo "$gp" > "$D/gateway.port"
+  node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).stream.replace(/\/$/, "")' "$D/world/views/world.json" > "$D/stream"
+}
+machine 1 "$A1" one
+machine 2 "$A2" two
+
+# Machine 2's own origin, over machine 2's folder alone: no routes, no machines list.
+O2=$(free "$A2")
+SOULS_WORLD_ROUTES=$R/m2/none.json SOULS_MACHINES=$R/m2/none.json node "$V2/tools/origin/origin.mjs" "$R/m2/public" "$O2" "$A2" > "$R/m2/origin.log" 2>&1 &
+PIDS+=($!)
+until_ready "machine 2's origin" "$R/m2/origin.log" grep -q '^origin' "$R/m2/origin.log"
+
+# Machine 1: the two root-owned files, then the front origin (machine 1's own, over machine 1's folder) and the relay.
+O1=$(free "$A1") AG=$(free "$A1")
+cat > "$R/machines.json" << JSON
+{"schema": "souls/machines/1", "machines": {
+  "m1": {"address": "$A1", "memory_bytes": 68719476736, "accepts": false, "origin_port": $O1},
+  "m2": {"address": "$A2", "memory_bytes": 68719476736, "accepts": true, "origin_port": $O2}}}
+JSON
+cat > "$R/routes.json" << JSON
+{"schema": "souls/world-routes/1", "worlds": {
+  "one": {"gateway": "http://$A1:$(cat "$R/m1/gateway.port")", "stream": "/s/w/one/$(cat "$R/m1/stream")/", "history": "/s/w/one/history/", "canonical": true},
+  "two": {"machine": "m2", "gateway": "http://$A2:$(cat "$R/m2/gateway.port")", "stream": "/s/w/two/$(cat "$R/m2/stream")/", "history": "/s/w/two/history/", "canonical": true}}}
+JSON
+export SOULS_WORLD_ROUTES=$R/routes.json SOULS_MACHINES=$R/machines.json SOULS_MACHINE=m1
+ORIGIN_STATS=$R/origin-stats.json ORIGIN_STATS_MS=500 ORIGIN_PROCESSES=1 node "$V2/tools/origin/origin.mjs" "$R/m1/public" "$O1" "$A1" > "$R/origin.log" 2>&1 &
+PIDS+=($!)
+until_ready "the front origin" "$R/origin.log" grep -q '^origin' "$R/origin.log"
+node "$V2/tools/origin/agents.mjs" "$AG" "$A1" > "$R/agents.log" 2>&1 &
+PIDS+=($!)
+until_ready "the relay" "$R/agents.log" grep -q '^agents' "$R/agents.log"
+
+echo "two-machines: machine 1 at $A1, machine 2 at $A2"
+node "$(dirname "$0")/two-machines.mjs" --pkg "$PKG" --origin "http://$A1:$O1" --relay "$A1:$AG" --stats "$R/origin-stats.json" \
+  --world "one=$R/m1/world=http://$A1:$O1" --world "two=$R/m2/world=http://$A2:$O2"
