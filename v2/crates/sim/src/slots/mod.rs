@@ -1107,7 +1107,7 @@ impl Slots {
     ) -> R<bool> {
         let place = at.facing.rotate(at.spot(spot)).map_err(|e| Refusal {
             name: e.name(),
-            detail: "a seat's place".into(),
+            detail: "a slot's place".into(),
         })?;
         let mut from = at.clone();
         if stance == Stance::Stand && at.most() > 1 {
