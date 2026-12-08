@@ -109,3 +109,11 @@ test('#6510: a thing alone (no Soul within 10 m) is shown 6 to 8 s, from the pag
   const near=film(new WorldDirector(4,{cast:true,stories:true}),t=>({input:{bodies:[body('a',59,0,'idle')],speaking:new Map(),now:t,landmarks:L},changes:once(20,change('lamp','state',60,0,1))(t)}),0,30);
   assert.ok(!keys(near).includes('thing:lamp')&&keys(near).includes('change:lamp'));
 });
+
+test('#6510: a fresh event in the place just filmed twice is still taken (the place-run bound is for the draw)', () => {
+  const d=new WorldDirector(5,{cast:true,stories:true});
+  d.remember({key:'soul:a',souls:['a'],t0:0,t1:5,scale:'M',move:'still',view:null,place:'0,0',tier:null});
+  d.remember({key:'soul:b',souls:['b'],t0:5,t1:9,scale:'M',move:'still',view:null,place:'0,0',tier:null});
+  const shot=film(d,t=>({input:{bodies:[body('a',1,3,'idle'),body('b',3,3,'idle')],speaking:new Map(),now:t,landmarks:L},changes:once(30,change('shrub','added',4,6,1))(t)}),10,40);
+  assert.equal(shot.find(x=>x.t>=30)!.c?.key,'made:shrub',keys(shot).join());
+});

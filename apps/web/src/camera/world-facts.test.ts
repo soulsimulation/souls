@@ -195,3 +195,10 @@ test('#6510: a first part with no snapshot before it is the first look; changes 
   f.part(part(40, [node('late', 'core/stone@1', 'ground')]));
   assert.deepEqual(f.changesSince(-1).map((x) => x.id), ['late'], 'older than 30 s of world time: let go');
 });
+
+test('#6510: a change is placed when the world\'s root above the ground is not held', () => {
+  const f = new WorldFacts();
+  f.snapshot({ removed: [], nodes: [node('ground', 'eden:ground@1', 'root', { pos: [1_000_000, 0, 0] })] });
+  f.part(part(1, [node('shrub', 'core/shrub@1', 'ground', { pos: [4_000_000, 0, 6_000_000] })]));
+  assert.deepEqual(f.changesSince(-1).map((c) => c.place), [[5, 0, 6]]);
+});

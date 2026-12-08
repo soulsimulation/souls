@@ -764,13 +764,14 @@ export class WorldDirector {
     return best.key === cur?.key ? this.keep(best) : best;
   }
   /** #6510: the tier-2 story that takes the camera now, or null: fresh (begun within FRESH seconds and not on screen
-   *  since), within the hard bounds, while no story of Souls together is fresh, and once a shot of Souls on screen has
+   *  since), no return too soon, while no story of Souls together is fresh, and once a shot of Souls on screen has
    *  had TIER2_AFTER seconds. The best of them by its heat. */
   private eventful(input: DirectorInput, all: SubjectChoice[], held: number): SubjectChoice | null {
     const now = input.now, cur = this.current;
     if (cur?.kind === 'subjects' && held < TIER2_AFTER) return null;
     if (all.some(c => c.tier === 1 && c.story && c.key !== cur?.key && freshness(c.story, now) > 0)) return null;
-    const fresh = all.filter(c => c.tier === 2 && c.key !== cur?.key && this.fresh(c, now) && !this.allowed(c, input));
+    // (of the hard bounds, a return too soon (1): a fresh event in the place just filmed is still news, bound 5 aside)
+    const fresh = all.filter(c => c.tier === 2 && c.key !== cur?.key && this.fresh(c, now) && this.allowed(c, input) !== 1);
     if (!fresh.length) return null;
     return this.marked(fresh.sort((a, b) => this.effective(b, now) - this.effective(a, now) || a.key.localeCompare(b.key))[0], 0, now);
   }

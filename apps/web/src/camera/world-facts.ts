@@ -211,7 +211,7 @@ export class WorldFacts {
   private apply(nodes: NodeRec[], removed: string[], samples: SampleRec[], said: SaidRec[], t: number | null): void {
     if (!nodes.length && !removed.length && !samples.length && !said.some((x) => x.private)) return;
     const at = this.version + 1, told: Change[] = [];
-    const tell = (id: string, what: Change['what']) => { if (t !== null) told.push({ id, what, at, t, place: this.pose(id)?.p ?? null }); };
+    const tell = (id: string, what: Change['what']) => { if (t !== null) told.push({ id, what, at, t, place: this.pose(id, true)?.p ?? null }); };
     for (const id of removed) {
       const n = this.nodes.get(id);
       if (n && toldOf(n)) tell(id, 'removed');
@@ -357,11 +357,13 @@ export class WorldFacts {
       seat: n.slot !== null && !!p.seats?.includes(n.slot), pose: this.pose(p.id), frame: this.pose(p.parent) };
   }
 
-  /** Where node `id` was placed in the world (a course moves it on from there); the world's own frame for null. */
-  private pose(id: string | null): Pose | null {
+  /** Where node `id` was placed in the world (a course moves it on from there); the world's own frame for null.
+   *  `loose` (#6510): an ancestor the page does not hold (the world's root is not published) is taken as the world's
+   *  frame, rather than no answer. */
+  private pose(id: string | null, loose = false): Pose | null {
     let p: Pose['p'] = [0, 0, 0], q: Pose['q'] = [1, 0, 0, 0];
     for (let n = id === null ? undefined : this.nodes.get(id), depth = 0; id !== null; depth++) {
-      if (!n || depth > 32) return null;
+      if (!n || depth > 32) return loose && !n && depth > 0 ? { p, q } : null;
       const nq: Pose['q'] = n.rot.every((v) => v === 0) ? [1, 0, 0, 0] : [n.rot[0] / 2 ** 30, n.rot[1] / 2 ** 30, n.rot[2] / 2 ** 30, n.rot[3] / 2 ** 30];
       const r = rotate(nq, p);
       p = [n.pos[0] / 1e6 + r[0], n.pos[1] / 1e6 + r[1], n.pos[2] / 1e6 + r[2]]; q = mul(nq, q);
