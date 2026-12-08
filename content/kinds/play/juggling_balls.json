@@ -47,11 +47,10 @@
       ],
       "steps": [
         {
-          "step": "use_held"
-        },
-        {
-          "step": "wait",
-          "us": 20000000
+          "step": "move",
+          "move": "juggle",
+          "at": "grip",
+          "for_s": 20
         }
       ],
       "effects": [
