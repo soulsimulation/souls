@@ -192,6 +192,8 @@ pub struct Pairing {
     owners: std::sync::Arc<Mutex<authority::Owners>>,
     /// The world files a slow store kept back, for the copier ([`Pairing::copy_owed`]) to write.
     owed: Mutex<authority::Owed>,
+    /// World files built under the store's lock, waiting to be sent to their machines once it is released.
+    outbox: Mutex<authority::Outbox>,
     /// Per account, the times of its wrong short codes.
     guesses: Mutex<BTreeMap<String, Vec<u64>>>,
     /// Per secret hash, the last poll and the interval.
@@ -328,6 +330,7 @@ impl Pairing {
             owner_reader: std::sync::OnceLock::new(),
             owners: std::sync::Arc::default(),
             owed: Mutex::default(),
+            outbox: Mutex::default(),
             guesses: Mutex::default(),
             polls: Mutex::default(),
             askers: Mutex::default(),
@@ -1053,17 +1056,6 @@ impl Pairing {
                         tx.execute("INSERT INTO paired_world_tokens_v1(grant_text,world,device,token_hash) VALUES(?1,?2,?3,?4)
                             ON CONFLICT(grant_text,world) DO UPDATE SET device=excluded.device,token_hash=excluded.token_hash", params![grant, authority.world, device, token_hash])?;
                     }
-                    // Publish the exact world's authority before the request can become delivered. A failed file
-                    // write rolls back the SQL approval transition and the same request remains recoverable: the
-                    // daemon is told to keep polling. Only that world's files are written.
-                    match &authority {
-                        Some(authority) => self.publish_world(&tx, authority),
-                        None => self.write_tokens(&tx),
-                    }
-                    .map_err(|e| {
-                        unpublished.set(true);
-                        rusqlite::Error::ToSqlConversionFailure(Box::new(e))
-                    })?;
                     // Of two polls at once, one delivers.
                     if tx.execute(
                         "UPDATE pair_requests_v1 SET state = 'delivered' WHERE secret_hash = ?1 AND state = 'approved'",
@@ -1081,9 +1073,21 @@ impl Pairing {
                              < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
                         params![grant, code, now as i64],
                     )?;
+                    // The exact world's files are built from this transaction (only that world's) and sent once the
+                    // store is released, before the token is handed over: a failed write puts the request back to
+                    // approved, and the daemon is told to keep polling for the same request.
+                    match &authority {
+                        Some(authority) => self.publish_world(&tx, authority),
+                        None => self.write_tokens(&tx),
+                    }
+                    .map_err(|e| {
+                        unpublished.set(true);
+                        rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+                    })?;
                     tx.commit()?;
                     Ok(())
                 })();
+                drop(db);
                 if let Some(authority) = authority.as_ref().filter(|a| !a.fresh) {
                     self.owe(Some(&authority.world));
                 }
@@ -1097,6 +1101,17 @@ impl Pairing {
                     Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
                     Err(_) => return refused("store"),
                     Ok(()) => {}
+                }
+                if let Some(authority) = &authority
+                    && self.flush(&authority.instance, false).is_err()
+                {
+                    self.owe(Some(&authority.world));
+                    let db = self.db.lock().expect("the store");
+                    let _ = db.execute(
+                        "UPDATE pair_requests_v1 SET state = 'approved' WHERE secret_hash = ?1 AND state = 'delivered'",
+                        params![to_hex(&hash)],
+                    );
+                    return Poll::Pending;
                 }
                 Poll::Token { token, grant }
             }
@@ -1168,7 +1183,9 @@ impl Pairing {
         .map_err(|_| "store")?;
         self.publish_removal(&db, &worlds, false, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")
-        })
+        })?;
+        drop(db);
+        self.flush_worlds(&worlds, true).map_err(|_| "tokens-file")
     }
 
     /// Every hash the store holds for a Soul's token, for a test to read.

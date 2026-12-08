@@ -61,6 +61,25 @@ pub(super) fn retried(mut write: impl FnMut() -> std::io::Result<()>) -> std::io
     result
 }
 
+/// World files built under the pairing store's lock and sent once it is released ([`Pairing::flush`]), so a machine
+/// that is slow to take them never holds the store, nor another machine's worlds. By (instance, file): the newest text,
+/// its sequence and machine, and for `tokens` the owner it names. Each world has one writer at a time, which always
+/// sends the newest text: an older one is never sent after a newer.
+#[derive(Default)]
+pub(super) struct Outbox {
+    next: u64,
+    files: BTreeMap<(String, &'static str), Outgoing>,
+    writers: BTreeMap<String, std::sync::Arc<std::sync::Mutex<()>>>,
+}
+
+#[derive(Clone)]
+struct Outgoing {
+    seq: u64,
+    machine: Option<String>,
+    text: String,
+    owner: Option<(String, u64)>,
+}
+
 /// The world files owed: every world's (`full`, as at start-up) or these worlds'.
 #[derive(Default)]
 pub(super) struct Owed {
@@ -80,7 +99,7 @@ pub(super) struct Authority {
     pub creator: String,
     pub generation: u64,
     /// The registry's instance and founding creator, checked against the world's current owner record.
-    instance: String,
+    pub(super) instance: String,
     founder: String,
     /// The owner was read from the world store just now, not taken from the last read.
     pub fresh: bool,
@@ -215,36 +234,155 @@ impl Pairing {
             .map_err(|_| "world-starting")
     }
 
-    /// The owner `authority`'s tokens file was last written with, as its host agent took it.
+    /// The owner `authority`'s tokens file names: the one of the text waiting to be sent, else the one its host agent
+    /// last took. Kept in memory only.
     fn header(&self, authority: &Authority) -> Option<(String, u64)> {
-        self.owners
+        let waiting = self
+            .outbox
             .lock()
             .ok()?
-            .written
-            .get(&authority.instance)
-            .cloned()
+            .files
+            .get(&(authority.instance.clone(), "tokens"))
+            .and_then(|o| o.owner.clone());
+        waiting.or_else(|| {
+            self.owners
+                .lock()
+                .ok()?
+                .written
+                .get(&authority.instance)
+                .cloned()
+        })
     }
 
-    /// One world's files, handed whole to its machine's host agent (`tokens`): `tokens`, `souls` or both. Its answer
-    /// comes after the files are on that machine's disk; no answer, a refusal or a timeout is a failed write.
-    pub(super) fn send_files(
+    /// One of a world's files (`tokens` or `tokens.souls`) built from the store, under its lock: kept as the newest
+    /// text to send, which [`Pairing::flush`] sends once the lock is released.
+    pub(super) fn queue(
         &self,
         authority: &Authority,
-        tokens: Option<&str>,
-        souls: Option<&str>,
-    ) -> std::io::Result<()> {
-        let mut body = serde_json::json!({"world": authority.instance});
-        if let Some(t) = tokens {
-            body["tokens"] = t.into();
+        file: &'static str,
+        text: String,
+        owner: Option<(String, u64)>,
+    ) {
+        let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        outbox.next += 1;
+        let seq = outbox.next;
+        outbox.files.insert(
+            (authority.instance.clone(), file),
+            Outgoing {
+                seq,
+                machine: authority.machine.clone(),
+                text,
+                owner,
+            },
+        );
+    }
+
+    /// Sends the newest text waiting for each of `instance`'s files to its machine's host agent (`tokens`), outside the
+    /// pairing store's lock, one writer per world. The agent answers after the files are on that machine's disk; no
+    /// answer, a refusal or a timeout is a failed write, and the text stays waiting. `removal`: tried again after each
+    /// of [`REMOVAL_RETRIES`] while it fails.
+    pub(super) fn flush(&self, instance: &str, removal: bool) -> Result<(), String> {
+        let writer = {
+            let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+            outbox
+                .writers
+                .entry(instance.to_owned())
+                .or_default()
+                .clone()
+        };
+        let _one = writer.lock().unwrap_or_else(|e| e.into_inner());
+        let waiting: Vec<_> = {
+            let outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+            ["tokens", "tokens.souls"]
+                .into_iter()
+                .filter_map(|file| {
+                    let key = (instance.to_owned(), file);
+                    outbox.files.get(&key).cloned().map(|out| (key, out))
+                })
+                .collect()
+        };
+        let Some((_, first)) = waiting.first() else {
+            return Ok(());
+        };
+        let mut body = serde_json::json!({"world": instance});
+        for ((_, file), out) in &waiting {
+            body[if *file == "tokens" { "tokens" } else { "souls" }] = out.text.as_str().into();
         }
-        if let Some(s) = souls {
-            body["souls"] = s.into();
+        let hosts = self.hosts().map_err(str::to_owned)?;
+        let send = || {
+            hosts
+                .call(first.machine.as_deref(), "tokens", &body)
+                .map(|_| ())
+                .map_err(std::io::Error::other)
+        };
+        if removal { retried(send) } else { send() }.map_err(|e| e.to_string())?;
+        let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        for (key, out) in &waiting {
+            if outbox.files.get(key).is_some_and(|o| o.seq == out.seq) {
+                outbox.files.remove(key);
+            }
         }
-        let hosts = self.hosts().map_err(std::io::Error::other)?;
-        hosts
-            .call(authority.machine.as_deref(), "tokens", &body)
-            .map(|_| ())
-            .map_err(std::io::Error::other)
+        drop(outbox);
+        let owner = waiting.into_iter().find_map(|(_, out)| out.owner);
+        if let (Some(owner), Ok(mut owners)) = (owner, self.owners.lock()) {
+            owners.written.insert(instance.to_owned(), owner);
+        }
+        Ok(())
+    }
+
+    /// [`Pairing::flush`] for the worlds `worlds` names (by name, instance or alias), each on its own: one whose
+    /// machine does not take its files is owed to the copier and the others are still sent. The first failure.
+    pub(super) fn flush_worlds(
+        &self,
+        worlds: &BTreeSet<String>,
+        removal: bool,
+    ) -> Result<(), String> {
+        if self.authority_file.is_none() {
+            return Ok(());
+        }
+        let rows = self.registry().map_err(str::to_owned)?.unwrap_or_default();
+        let mut first = Ok(());
+        let mut done = BTreeSet::new();
+        for world in worlds {
+            let Some(row) = rows.get(world) else {
+                continue;
+            };
+            if !done.insert(row.instance.clone()) {
+                continue;
+            }
+            if let Err(e) = self.flush(&row.instance, removal) {
+                eprintln!(
+                    "directoryd: degraded: world-files {}: {e}; owed to the copier",
+                    row.world
+                );
+                self.owe(Some(&row.world));
+                if first.is_ok() {
+                    first = Err(e);
+                }
+            }
+        }
+        first
+    }
+
+    /// Every text still waiting, sent (the copier's backstop); true while some still wait.
+    fn flush_all(&self) -> bool {
+        let instances: BTreeSet<String> = self
+            .outbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .files
+            .keys()
+            .map(|(i, _)| i.clone())
+            .collect();
+        for instance in &instances {
+            let _ = self.flush(instance, false);
+        }
+        !self
+            .outbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .files
+            .is_empty()
     }
 
     /// The registry as the root-owned file names it, without asking the world store: enough to know a world is
@@ -568,8 +706,8 @@ impl Pairing {
         Ok(())
     }
 
-    /// One world's tokens file, from the store: written whole, then renamed into place. Every writer holds the
-    /// pairing store's lock, and under it the owner written is never older than the one the file names, so an owner
+    /// One world's tokens file, from the store, queued whole for its machine ([`Pairing::queue`]). Every writer holds
+    /// the pairing store's lock, and under it the owner written is never older than the one the file names, so an owner
     /// read before a handoff never takes the world back ([`newer`]). Only an owner read just now may put a pending
     /// handoff's `none` over its named recipient (a handoff whose final step never came is undone); the world is then
     /// owed, so the recipient is named again from the next read once the handoff is finished.
@@ -610,13 +748,8 @@ impl Pairing {
                 text.push_str(&format!("{grant} {hash}\n"));
             }
         }
-        self.send_files(authority, Some(&text), None)?;
-        if let Ok(mut owners) = self.owners.lock() {
-            owners.written.insert(
-                authority.instance.clone(),
-                (authority.creator.clone(), authority.generation),
-            );
-        }
+        let owner = (authority.creator.clone(), authority.generation);
+        self.queue(authority, "tokens", text, Some(owner));
         Ok(())
     }
 
@@ -694,11 +827,12 @@ impl Pairing {
 
     /// After a revoke or a retire (`retire`) of Souls in `worlds`, already kept in the store: lines only leave the
     /// files, so each world's files are rewritten at once with the owner its tokens file already names, and no owner
-    /// is read. A write that fails is tried again ([`REMOVAL_RETRIES`]); one that still fails is owed to the copier,
-    /// which rewrites the world from the store. A revoke is then refused by name (`tokens-file`, `souls-file`), since
-    /// the gateway must stop accepting its token before it answers; a retire stands, as the store already holds it,
-    /// and its other worlds are still written. A world whose file names no owner yet, or with a token from before the
-    /// registry still to bind, is written as [`Pairing::publish`] writes it.
+    /// is read. The files are queued here, under the store's lock, and sent by the caller once it is released
+    /// ([`Pairing::flush_worlds`], `removal`): a send that fails is tried again ([`REMOVAL_RETRIES`]); one that still
+    /// fails is owed to the copier, which rewrites the world from the store. A revoke is then refused by name
+    /// (`tokens-file`), since the gateway must stop accepting its token before it answers; a retire stands, as the
+    /// store already holds it, and its other worlds are still written. A world whose file names no owner yet is
+    /// written as [`Pairing::publish`] writes it.
     pub(super) fn publish_removal(
         &self,
         db: &Connection,
@@ -734,11 +868,11 @@ impl Pairing {
                 generation,
                 ..row.clone()
             };
-            if retried(|| self.world_tokens(db, &authority)).is_err() {
+            if self.world_tokens(db, &authority).is_err() {
                 owe(Some(world), "tokens-file")?;
                 continue;
             }
-            if retire && retried(|| self.world_souls(db, &rows, &authority)).is_err() {
+            if retire && self.world_souls(db, &rows, &authority).is_err() {
                 owe(Some(world), "souls-file")?;
             }
         }
@@ -775,8 +909,9 @@ impl Pairing {
         for world in &owed.worlds {
             self.publish_placed(world);
         }
+        let waiting = self.flush_all();
         let owed = self.owed.lock().unwrap_or_else(|e| e.into_inner());
-        owed.full || !owed.worlds.is_empty()
+        waiting || owed.full || !owed.worlds.is_empty()
     }
 
     /// One world's files, from its owner read now (before the pairing store is locked), or owed to the copier when
@@ -787,7 +922,9 @@ impl Pairing {
         let written = match self.authority(Some(world)) {
             Ok(Some(a)) => {
                 let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
-                self.publish_world(&db, &a).is_ok() && a.fresh
+                let queued = self.publish_world(&db, &a).is_ok();
+                drop(db);
+                queued && self.flush(&a.instance, false).is_ok() && a.fresh
             }
             Ok(None) | Err("world-unplaced") => true,
             Err(_) => false,
@@ -854,6 +991,17 @@ impl Pairing {
         self.all_world_tokens(&db, &rows)
             .and_then(|()| self.all_world_souls(&db, &rows))
             .map_err(|_| "world-authority-publication".to_owned())?;
+        drop(db);
+        let mut failed = None;
+        for (key, authority) in &rows {
+            if key == &authority.world && self.flush(&authority.instance, false).is_err() {
+                self.owe(Some(key));
+                failed.get_or_insert("world-authority-publication".to_owned());
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
         for (key, authority) in &rows {
             if key == &authority.world && !authority.fresh {
                 self.owe(Some(key));
@@ -941,6 +1089,9 @@ impl Pairing {
         let mut next = authority;
         next.creator = crate::accounts::principal_text(pending.creator);
         self.world_tokens(&db, &next)
+            .map_err(|_| "world-authority-publication".to_owned())?;
+        drop(db);
+        self.flush(&next.instance, false)
             .map_err(|_| "world-authority-publication".to_owned())?;
         // The recipient is the owner last read from now on: a store that stalls before the finished handoff is read
         // never writes the pending `none` back over it.

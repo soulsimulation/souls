@@ -334,7 +334,8 @@ impl<S: Store> Worlds<S> {
     /// Rule 9: each world's counts (`(folder, machine)`), asked again once [`SOULS_EVERY`] seconds have passed since
     /// the last asking, or the clock went back past it (a world not asked before is asked now). Each machine is asked
     /// on its own thread, so one that does not answer never holds the others; once one of its worlds gets no answer,
-    /// its other worlds are not asked this time ([`crate::host`] marks it down) and list no Souls.
+    /// its other worlds are not asked this time ([`crate::host`] marks it down) and list no Souls; nor are those past one
+    /// call's limit (2 s) of asking it in all.
     fn counts_of(&self, worlds: &[(String, Option<String>)], now: u64) -> BTreeMap<String, Counts> {
         let Some(hosts) = &self.hosts else {
             return BTreeMap::new();
@@ -357,17 +358,26 @@ impl<S: Store> Worlds<S> {
                 .into_iter()
                 .map(|(machine, folders)| {
                     scope.spawn(move || {
-                        folders
-                            .into_iter()
-                            .map(|folder| {
-                                let answer =
-                                    hosts.call(Some(machine), "souls", &json!({"world": folder}));
-                                (
-                                    folder.to_owned(),
-                                    answer.map(|a| counts_of_answer(&a)).unwrap_or_default(),
-                                )
-                            })
-                            .collect::<Vec<_>>()
+                        // One machine's worlds are asked within one call's limit in all: a machine that answers
+                        // slowly lists no Souls for the worlds past it, this pass.
+                        // A wall-time bound on the asking, not world time.
+                        #[allow(clippy::disallowed_methods)]
+                        let started = std::time::Instant::now();
+                        let mut counts = Vec::new();
+                        for folder in folders {
+                            #[allow(clippy::disallowed_methods)]
+                            let late = started.elapsed() >= crate::host::limit("souls");
+                            let answer = if late {
+                                Counts::default()
+                            } else {
+                                hosts
+                                    .call(Some(machine), "souls", &json!({"world": folder}))
+                                    .map(|a| counts_of_answer(&a))
+                                    .unwrap_or_default()
+                            };
+                            counts.push((folder.to_owned(), answer));
+                        }
+                        counts
                     })
                 })
                 .collect();

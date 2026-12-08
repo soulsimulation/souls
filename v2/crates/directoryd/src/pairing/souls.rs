@@ -401,6 +401,8 @@ impl Pairing {
         let _ = self.publish(&db, &worlds, || {
             self.write_souls(&db).map_err(|_| "souls-file")
         });
+        drop(db);
+        let _ = self.flush_worlds(&worlds, false);
         Ok(())
     }
 
@@ -529,7 +531,10 @@ impl Pairing {
         let worlds = Self::worlds_of(&db, grant)?;
         self.publish(&db, &worlds, || {
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, false);
+        Ok(())
     }
 
     /// The owner of the unretired Soul `grant`, if it is `account`'s; refused by name otherwise.
@@ -599,7 +604,8 @@ impl Pairing {
                 ));
             }
         }
-        self.send_files(authority, None, Some(&text))
+        self.queue(authority, "tokens.souls", text, None);
+        Ok(())
     }
 
     /// Writes the Souls file beside the gateway's tokens file (W11b), when there is one.
@@ -697,7 +703,10 @@ impl Pairing {
         let worlds = Self::worlds_of(&db, grant)?;
         self.publish(&db, &worlds, || {
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, false);
+        Ok(())
     }
 
     /// `account` sets its Soul's picture: G6's check with a portrait's limits, then the hold point. The stripped
@@ -859,7 +868,10 @@ impl Pairing {
         self.publish_removal(&db, &worlds, true, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")?;
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, true);
+        Ok(())
     }
 
     /// Retires each of `grants` as [`Pairing::retire`] does, in one transaction, then writes each world's files once
@@ -880,7 +892,10 @@ impl Pairing {
         self.publish_removal(&db, &worlds, true, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")?;
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, true);
+        Ok(())
     }
 
     /// The store's half of a retire: the token's hash and world tokens go, the profile is marked retired. The worlds

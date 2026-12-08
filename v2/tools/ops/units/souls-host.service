@@ -18,6 +18,9 @@ Environment=SOULS_HOST_PORT=7340
 ExecStart=/usr/bin/env node /usr/local/lib/souls/ops/host-agent/host.mjs
 Restart=always
 RestartSec=1s
+# A stop waits for a placement in flight (the agent drains on SIGTERM; its children are not signalled until it exits).
+KillMode=mixed
+TimeoutStopSec=300
 CPUWeight=100
 MemoryMax=2G
 MemorySwapMax=0

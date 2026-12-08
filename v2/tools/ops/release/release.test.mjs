@@ -778,11 +778,16 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
     library: lib, placement: join(etc, 'placement-data'), portFirst: 7500, portLast: 7999 };
   writeFileSync(join(etc, 'placement.json'), `${JSON.stringify(config)}\n`);
   chmodSync(join(etc, 'placement.json'), 0o640);
+  // No host key: the directory could reach no world here, so even a check stops by name.
+  const keyless = run(['placement', sha, 'check'], env);
+  assert.equal(keyless.status, 3, keyless.stdout + keyless.stderr);
+  assert.match(keyless.stdout, /refused: release\.host-agent-missing: no .*host\.key/);
+  writeFileSync(join(etc, 'host.key'), 'ab'.repeat(32));
   // systemctl: the host agent and the directory run, souls-place.service is placing a world only while BUSY is set; it
   // logs every other call. curl answers the directory 401, or 500 while BAD_DIRECTORY is set.
   exe(join(shim, 'systemctl'), `case "$*" in
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
-  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] ;;
+  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
   "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
   "is-active --quiet "*) exit 0 ;;
   *) echo "$*" >> ${log} ;;
@@ -836,6 +841,14 @@ esac`);
   // The shim keeps it failed: the release names that it did not come back.
   assert.match(revived.stdout, /^placement: warning: souls-host\.service is not active after its reset/m);
   assert.deepEqual(restarts(), ['reset-failed souls-host.service', 'start souls-host.service']);
+  rmSync(log);
+
+  // A host agent never started (a machine installed before #6591) is started; one that does not come up stops it.
+  const down = run(['placement', sha, 'run'], { ...env, HOST_DOWN: '1' });
+  assert.equal(down.status, 3, down.stdout + down.stderr);
+  assert.match(down.stdout, /refused: release\.host-agent-missing: souls-host\.service does not start .*; nothing renamed/);
+  unchanged('a host agent that does not start');
+  assert.deepEqual(restarts(), ['enable --now souls-host.service']);
   rmSync(log);
 
   // A directory that does not answer on the new catalogue: all of it goes back, and it is restarted on the previous one.

@@ -1878,6 +1878,11 @@ fn a_store_stall_right_after_a_handoff_keeps_the_new_owners_creator_line() {
         )
         .unwrap();
     }
+    p.flush_worlds(
+        &std::collections::BTreeSet::from(["garden".to_owned()]),
+        false,
+    )
+    .unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
         text.contains(&format!(
@@ -3404,6 +3409,34 @@ fn t6591_worlds_on_two_machines_pair_and_revoke_through_their_own_host_agents_an
         approved.is_some(),
         "the same request is approved once the machine answers again"
     );
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // The pairing is held to a wall-time bound.
+fn t6591_a_machine_slow_to_take_its_files_holds_no_pairing_on_another_machine() {
+    let (mut p, _) = store();
+    let (garden, forest, stand_in) = two_machines(&mut p);
+    p.reconcile_current_authority().unwrap();
+    let there = pair_in(&p, "acct_owner", "forest");
+    let read = |f: &PathBuf| std::fs::read_to_string(f).unwrap();
+    // The second machine's agent takes its time with `tokens`; a revoke there waits for it, outside the store.
+    stand_in.held.lock().unwrap().insert("m2".into());
+    std::thread::scope(|s| {
+        let revoke = s.spawn(|| p.revoke("acct_owner", &there.1));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!revoke.is_finished(), "the revoke waits on its machine");
+        let started = std::time::Instant::now();
+        let here = pair_in(&p, "acct_owner", "garden");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "a pairing on the first machine waited {:?}",
+            started.elapsed()
+        );
+        assert!(read(&garden).contains(&token_line(&here)));
+        stand_in.held.lock().unwrap().clear();
+        assert_eq!(revoke.join().unwrap(), Ok(()));
+    });
+    assert!(!read(&forest).contains(&token_line(&there)));
 }
 
 #[test]

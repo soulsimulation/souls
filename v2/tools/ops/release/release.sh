@@ -1349,6 +1349,8 @@ placement() {
   [ -x "$rel/bin/templates" ] && [ -d "$rel/ops" ] || refuse "release.no-placement: release ${sha:0:12} carries no publish-template or ops/ (staged by an older release-v2)"
   lib=$(conf "$cfg" library) tpl=$(conf "$cfg" templates) pin=$(conf "$cfg" build)
   [ -n "$lib" ] && [ -n "$tpl" ] || refuse "release.placement-config: $cfg names no library or templates"
+  # The directory reaches this machine's worlds only through its host agent (#6591), which takes a call only with its key.
+  [ -f "$ETC/host.key" ] || refuse "release.host-agent-missing: no $ETC/host.key: the directory reaches no world here (install.sh apply makes it)"
   h=$(artifact "$rel/manifest.json" worldd) w=$WORLDS_ROOT/builds/$h/worldd
   # Made beside the catalogue, never in it (the directory would list a stray folder there), on its disk: each swap
   # below is a rename. Whatever is left of it, or of a new file not renamed into place, goes when this ends.
@@ -1404,6 +1406,13 @@ placement() {
   # it read at its start, is down until it reads the new catalogue (a create under the old lineage is refused for good).
   # The host agent (#6591) places the directory's creates and runs the library's ops/: stopped for the renames, so it
   # takes no request meanwhile and starts again on the new ones.
+  # A host agent that was never started is started now; one that does not come up stops the release, nothing renamed.
+  if ! systemctl is-active --quiet souls-host.service 2> /dev/null && ! systemctl is-failed --quiet souls-host.service 2> /dev/null; then
+    echo "placement: souls-host.service was not running: enabled and started"
+    systemctl enable --now souls-host.service || true
+    systemctl is-active --quiet souls-host.service 2> /dev/null \
+      || refuse "release.host-agent-missing: souls-host.service does not start (journalctl -u souls-host.service); nothing renamed"
+  fi
   quiet souls-host.service || true
   # A host agent failed by systemd's start limit is cleared here and started again with the others, so each release
   # leaves New world placing.

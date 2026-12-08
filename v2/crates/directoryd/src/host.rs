@@ -107,8 +107,9 @@ impl Hosts {
         std::thread::spawn(move || {
             let nothing = json!({"name": "probe", "lineage": "0".repeat(32)});
             loop {
+                // Any answer, a refusal too, is the agent answering: only no answer keeps the machine down.
                 if call(&machine, "status", &nothing, limit("status"))
-                    .is_ok_and(|a| a.get("state").is_some())
+                    .map_or_else(|e| e != UNREACHABLE, |_| true)
                 {
                     down.lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -244,8 +245,11 @@ pub fn machines(file: &Path, here: Option<&str>, owner: u32) -> Result<Option<Li
 
 /// The calls over plain HTTP: `reach` is each machine's base address and key.
 fn http(reach: BTreeMap<String, (String, String)>) -> Call {
+    // A machine that does not take the connection fails within 2 s whatever the verb: a request's 300 s are for the
+    // placement, not for a machine that is off.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(2)))
         .build()
         .into();
     Arc::new(move |machine, verb, body, within| {
@@ -291,6 +295,8 @@ pub mod stand_in {
         pub roots: BTreeMap<String, PathBuf>,
         /// Machines whose agent does not answer.
         pub stopped: Mutex<BTreeSet<String>>,
+        /// Machines whose agent is slow to take `tokens`: it answers once the machine leaves this set.
+        pub held: Mutex<BTreeSet<String>>,
         /// Machines whose agent refuses `tokens` (`host-tokens-failed`).
         pub failing: Mutex<BTreeSet<String>>,
         /// What every gateway says of a grant (`connected`, `disconnected`, ...); empty: `unavailable`.
@@ -329,6 +335,9 @@ pub mod stand_in {
             match verb {
                 "tokens" => {
                     let folder = folder()?;
+                    while self.held.lock().unwrap().contains(machine) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                     if self.failing.lock().unwrap().contains(machine) {
                         return Err("host-tokens-failed".into());
                     }

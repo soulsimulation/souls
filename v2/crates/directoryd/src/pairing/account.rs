@@ -331,7 +331,10 @@ impl Pairing {
                  WHERE t.grant_text=?2 AND t.world=?3 AND t.token_hash=?4 AND s.account=?5
                  AND p.retired_at IS NULL AND a.account=?5 AND a.ended IS NULL)",
                 params![login.id,grant,authority.world,hash(&token),login.account],|r|r.get(0))).map_err(err)?;
+            // A replay after a write its machine did not take sends what is still waiting first.
             return if current {
+                self.flush(&authority.instance, false)
+                    .map_err(|_| err("tokens-file"))?;
                 Ok((grant, token))
             } else {
                 Err(err("pair-superseded"))
@@ -481,8 +484,15 @@ impl Pairing {
         self.publish_world(&tx, &authority)
             .map_err(|_| err("tokens-file"))?;
         sql(tx.commit()).map_err(err)?;
+        drop(db);
         if !authority.fresh {
             self.owe(Some(&authority.world));
+        }
+        // Sent once the store is released: a machine slow to take it holds no other pairing. One that does not take
+        // it is owed to the copier and refused by name; the same request (its key) gets the same token once it does.
+        if self.flush(&authority.instance, false).is_err() {
+            self.owe(Some(&authority.world));
+            return Err(err("tokens-file"));
         }
         Ok((grant, token))
     }
