@@ -83,8 +83,8 @@ export function keySeen(w: ViewWedge, key: ViewKey, r: number): boolean {
 /** The first `n` things of `list` (the near ones) that `seen` keeps come first (`first` = how many); then the seen ones of
  *  the next `ahead` things (the fill draws what the camera sees before what is behind it), then the unseen near ones, the
  *  unseen of those `ahead`, and the rest, each part in its old order. */
-export function viewFirst<T>(list: readonly T[], n: number, seen: (e: T) => boolean, ahead = 0): { list: T[]; first: number } {
+export function viewFirst<T>(list: readonly T[], n: number, seen: (e: T) => boolean, ahead = 0): { list: T[]; first: number; inView: number } {
   const shown: T[] = [], hidden: T[] = [], next: T[] = [], later: T[] = [], m = Math.min(list.length, n + ahead);
   for (let i = 0; i < m; i++) (seen(list[i]) ? i < n ? shown : next : i < n ? hidden : later).push(list[i]);
-  return { list: [...shown, ...next, ...hidden, ...later, ...list.slice(m)], first: shown.length };
+  return { list: [...shown, ...next, ...hidden, ...later, ...list.slice(m)], first: shown.length, inView: shown.length + next.length };
 }
