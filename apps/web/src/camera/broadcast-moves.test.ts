@@ -178,7 +178,7 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
       const t = i * dt, back = t >= backAt - dt / 2, c = t >= cAt - dt / 2 && !back, first = (c && t - cAt < dt / 2) || (back && t - backAt < dt / 2);
       const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(c ? { close: true as const } : {}), ...(first ? { fresh: true as const } : {}) }, view);
       const o = lens.apply({ t, pose, aspect: ASPECT, beat: c ? close : medium, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: c ? { scale: 'C', move: 'push-in' } : { scale: 'M', move: 'still' } });
-      out.push({ t, c, ...o, d: Math.hypot(o.eye[0], o.eye[2]), share: share(o.eye, o.fov), at: Math.atan2(pose.eye[2], pose.eye[0]) });
+      out.push({ t, c, ...o, d: Math.hypot(o.eye[0], o.eye[2]), share: share(o.eye, o.fov), at: Math.atan2(pose.eye[2], pose.eye[0]), cut: pose.cut });
       view = { ...view, eye: pose.eye, look: pose.look };
     }
     return out;
@@ -198,6 +198,8 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
   const back = film(6, 24, 14), medium = back.find((f) => f.c)!, after = back.at(-1)!, i = back.indexOf(medium) - 1;
   const turn = Math.abs(Math.atan2(Math.sin(after.at - back[i].at), Math.cos(after.at - back[i].at)));
   assert.ok(turn >= Math.PI / 4 - 1e-6, `another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
+  // #6977: by a cut (a move would open where the close stood)
+  assert.ok(back.some((f) => f.t >= 14 - 1e-9 && f.t < 14.1 && f.cut), 'the shot back from the close opens with a cut');
   // with the lens alone (no nearer camera), 15 m off, a lens of 0.5 holds the Soul near 30%: it would measure M
   assert.ok(share([0, 0, 15], FOV * 0.5) < 0.35);
 });

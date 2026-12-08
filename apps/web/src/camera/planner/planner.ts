@@ -339,7 +339,9 @@ export class FollowPlanner {
   private begin(t: number, s: Subject, view: View, jumped: boolean): void {
     // (#5771: a new angle on what is on screen is a move from the shot in hand: the rig keeps running it, so it moves
     // to the new shot and makes no cut of its own, unless the way there is blocked: the hard rules keep that cut)
-    const glide = jumped && this.glide && !!this.shot;
+    // (#6977: leaving an asked close for a fresh shot is a cut, from another side: a move would open where the close
+    // stood, on the side of the medium before it, and read as that shot again)
+    const glide = jumped && this.glide && !!this.shot && !(this.fresh && !this.near && this.shot.kind === 'close' && !!this.beforeClose);
     if (!glide) this.rig.reset();
     this.rig.adopt(view.eye, view.look);
     if (glide) this.rig.calm = true;
