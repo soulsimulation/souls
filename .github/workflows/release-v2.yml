@@ -379,3 +379,35 @@ jobs:
       - name: Remove deploy credentials
         if: always()
         run: rm -f ~/.ssh/deploy_key
+  # #6339: the release checks the site from outside, last (v2/tools/ops/front-check.mjs): every listed world's agent
+  # paths, the client's files, a Soul's feedback and reports, and the rest of the check's points. A PROBLEM fails this
+  # job by name; the worlds stay on the release and the release stays published (a red front-check is a broken site,
+  # said within minutes, not a reason to move back). A dry run reads agents, files and directory only and never fails:
+  # it shows what the release is about to fix. Read-only (GETs and HEADs); no install, the check needs Node alone.
+  front-check:
+    needs: [preflight, release]
+    if: ${{ inputs.part != 'stage' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Front check (the site from outside)
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          points=(); [ "$DRY_RUN" != false ] && points=(--points agents,files,directory)
+          set +e
+          node v2/tools/ops/front-check.mjs --public "$SIM_ORIGIN" --v2 eden --alias eden-2026=eden "${points[@]}" > "$RUNNER_TEMP/front-check.txt" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/front-check.txt"
+          { echo "Front check, $SIM_ORIGIN from outside$([ "$DRY_RUN" != false ] && echo ' (dry run: agents, files and directory; never fails)')"
+            echo '```'; cat "$RUNNER_TEMP/front-check.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep '^  PROBLEM ' "$RUNNER_TEMP/front-check.txt" | sed 's/^  PROBLEM /::error title=front-check::/' || true
+          grep '^  WARNING ' "$RUNNER_TEMP/front-check.txt" | sed 's/^  WARNING /::warning title=front-check::/' || true
+          if [ "$DRY_RUN" != false ]; then exit 0; fi
+          exit $status
