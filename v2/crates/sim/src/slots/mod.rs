@@ -185,6 +185,34 @@ pub fn rise_point_by(
     Ok(None)
 }
 
+/// Hands `body` into place `key.2` of seat `at` under driver `d` at `now`, held turned as its place faces (#6774), and
+/// marks it among the near where it is held: the place's point on the seat's floor. A sit at its contact and a restart
+/// handing a body back into its seat both take this one path, so a body restored into a seat is seen where it sits, as
+/// one that sat there is, never where the restart first added it standing (#6995).
+fn hand_in(
+    c: &mut Controller,
+    at: &PlaceAt,
+    key: Spot,
+    body: Id,
+    d: Driver,
+    now: Micros,
+) -> R<HandOff> {
+    let frame = Frame {
+        node: key.0,
+        slot: Some(key.1),
+    };
+    let spot = at.spot(key.2);
+    // Everything that can refuse is worked out first: a body is handed in and marked, or neither.
+    let turn = at.turn(key.2)?;
+    let o = at.facing.rotate(spot).map_err(|e| Refusal {
+        name: e.name(),
+        detail: "a place's offset".into(),
+    })?;
+    let h = c.slot_in_turned(body, d, frame, spot, turn, now)?;
+    c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+    Ok(h)
+}
+
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
 /// the seat faces, at the stand point's height.
 fn spot_stand(at: &PlaceAt, k: u32) -> Option<Vec3> {
@@ -1609,7 +1637,6 @@ impl Slots {
             return refuse("place-unknown", show(thing));
         };
         let n = place.place.slot;
-        let position = |k| place.spot(k);
         let own = was.and_then(|p| {
             (0..place.most())
                 .find(|&k| place.spot(k) == p && !self.held.contains_key(&(thing, n, k)))
@@ -1621,18 +1648,12 @@ impl Slots {
                 format!("{}: held by {}", show(thing), by.join(", ")),
             );
         };
-        let position = position(spot);
         if self.by_body.contains_key(&body) {
             return refuse("place-already-held", show(body));
         }
         let key = (thing, n, spot);
-        let frame = Frame {
-            node: thing,
-            slot: Some(n),
-        };
-        let turn = place.turn(spot)?;
         let d = c.claim(body, &seated_shape())?;
-        c.slot_in_turned(body, d, frame, position, turn, at)?;
+        hand_in(c, place, key, body, d, at)?;
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,
@@ -1902,14 +1923,8 @@ impl Slots {
         let (body, now) = (hold.body, t.due);
         let handed = match (&fired, hold.state) {
             (Fired::Phase { phase: 1, .. }, State::Lowering { .. }) => {
-                let frame = Frame {
-                    node: key.0,
-                    slot: Some(key.1),
-                };
                 let d = moves.driver(instance).unwrap_or(0);
-                let h = at
-                    .turn(key.2)
-                    .and_then(|turn| c.slot_in_turned(body, d, frame, at.spot(key.2), turn, now))
+                let h = hand_in(c, &at, key, body, d, now)
                     .and_then(|h| c.set(body, d, Part::Stance(hold.stance)).map(|()| h));
                 match &h {
                     Ok(_) => self.set(
