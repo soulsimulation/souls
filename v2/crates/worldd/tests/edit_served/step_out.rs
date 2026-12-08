@@ -2192,3 +2192,41 @@ fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64,
         fields: BTreeMap::new(),
     }
 }
+
+/// #5620 (A1): after a lone walk ends, where the body rests by its last row in the whole log ([`body_at`], through
+/// [`logged_all`]), by the old reader that read only the entries with effects ([`body_at_last_effect`]), and by the
+/// running world's own copy ([`rest`]: the live sync, twice, and [`last_row`]), each printed with its tick. The new
+/// reader is the live place to the micrometre; the old one's difference is printed, as the miss it was.
+#[test]
+fn step_out_body_at_reads_a_walks_last_rows() {
+    let f = testworld::generate(1, 0).unwrap().text;
+    let d = scratch("body-at-rows");
+    let w = seed_entries(&d, &f, 1, (-40, 30), None);
+    let bucket = d.join("bucket");
+    let (c, _) = creator(0x56);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let mut souls = connect_socket(&socket);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    walk(&mut souls, &w, w.souls[0], 1, -36 * M, 31 * M);
+    let got = socket_end(&mut souls);
+    assert_eq!(got.kind, 1, "the walk ends done: {got:?}");
+    let body = body_of(&w, w.souls[0]);
+    let at = rest(&w, &[body])[0];
+    let new = last_row_in(&logged_all(&w), body).expect("a body row");
+    let old = body_at_last_effect(&w, body);
+    say!(
+        "at rest (live, twice, and its last row) {at:?}; body_at {:?} at tick {}; the old reader {:?} at tick {}, {} µm off",
+        new.0,
+        new.1,
+        old.0,
+        old.1,
+        plan(at, old.0)
+    );
+    assert_eq!(body_at(&w, body), at, "body_at reads where the body rests");
+    assert_eq!(new.0, at);
+}

@@ -56,7 +56,7 @@ fn refused_as(got: &Got, name: &str, what: &str) {
 /// Where body `body` last was, as the log's body rows have it: the node it stands on and its place there.
 fn body_on(w: &Seeded, body: Id) -> (Id, Vec3) {
     let mut at = None;
-    for p in logged(w) {
+    for p in logged_all(w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 if b == body {
