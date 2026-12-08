@@ -1055,6 +1055,10 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             for (j, k) in [a, b].into_iter().enumerate() {
                 while ia[j] < tr[k].len() && tr[k][ia[j]].tick <= t {
                     cur[j] = tr[k][ia[j]].at;
+                    if t >= t1 - 60 && t <= t1 {
+                        let r = tr[k][ia[j]];
+                        println!("TRACE frame t {t} body {k} node {:?} local ({},{}) seated {}", r.frame, r.local.x / 1000, r.local.z / 1000, r.seated);
+                    }
                     ia[j] += 1;
                 }
                 if cur[j] != last[j] {

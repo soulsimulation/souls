@@ -1096,10 +1096,33 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if probe_on(body, host.now()) {
+            let nb: Vec<String> = near
+                .iter()
+                .map(|n| format!("{}@({},{})v({},{})d{}", n.id.counter(), n.position.x / 1000, n.position.z / 1000, n.velocity.x / 1000, n.velocity.z / 1000, dist(n) / 1000))
+                .collect();
+            eprintln!(
+                "PROBE t {} b {} p ({},{}) aim ({},{}) leg ({},{}) link {} want ({},{}) step ({},{}) turn {} slide {:?} detour {:?} blocked {} wait {} short {} rounded {:?} near {:?}",
+                host.now() / 50_000, body.counter(), p.x / 1000, p.z / 1000, aim.x / 1000, aim.z / 1000, leg.to.x / 1000, leg.to.z / 1000,
+                leg.link.is_some(), want[0] / 1000, want[1] / 1000, step[0] / 1000, step[1] / 1000, turn,
+                self.slide.map(|(t, n, k)| (t, n, k)), self.detour.map(|(s, _, l)| (s.x / 1000, s.z / 1000, l)), self.blocked, wait, self.short,
+                self.rounded.iter().map(|i| i.counter()).collect::<Vec<_>>(), nb
+            );
+        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
     }
+}
+
+/// WIP probe (#6185, to be removed): ROUTE_PROBE=counter,t0,t1
+#[allow(clippy::disallowed_methods)]
+fn probe_on(body: Id, now: Micros) -> bool {
+    let Ok(s) = std::env::var("ROUTE_PROBE") else {
+        return false;
+    };
+    let v: Vec<i64> = s.split(',').filter_map(|x| x.parse().ok()).collect();
+    v.len() == 3 && body.counter() == v[0] as u64 && now / 50_000 >= v[1] && now / 50_000 <= v[2]
 }
 
 impl Route {

@@ -2221,6 +2221,14 @@ impl Slots {
                 })
         };
         if let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &taken)? {
+            #[allow(clippy::disallowed_methods)]
+            if std::env::var("RISE_PROBE").is_ok() {
+                eprintln!(
+                    "RISEPROBE body {} floor {:?} stood {stood} from ({},{}) p ({},{}) on_exit {on_exit} within1m {:?}",
+                    body.counter(), at.floor, from.point.x / 1000, from.point.z / 1000, p.x / 1000, p.z / 1000,
+                    near.bodies_within(at.floor, [p.x, p.z], 1_000_000)
+                );
+            }
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
             // never through another cut (a table in front of the chair); else it stands at the stand point at once.
