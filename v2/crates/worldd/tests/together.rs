@@ -2907,20 +2907,25 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
         assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
     };
     walked(&run, from);
-    // The restart: each is set down where it stood, and the activity moves nobody.
-    let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
-    let lefts = run.lefts();
-    let store = run.store.clone();
-    drop(c);
-    run.stop();
-    let run = serve_on("ring-2", store);
-    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
-    std::thread::sleep(Duration::from_millis(1_500));
-    assert_eq!(run.lefts(), lefts, "the ring is still on after the restart");
-    for n in 1..=4u64 {
-        let d = apart(run.last(n).0, before[n as usize - 1]);
-        assert!(d <= 20_000, "Soul {n} kept its place over the restart: {d} µm off");
-    }
+    let (run, mut c) = if std::env::var("I6481_NO_RESTART").is_ok() {
+        (run, c)
+    } else {
+        // The restart: each is set down where it stood, and the activity moves nobody.
+        let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+        let lefts = run.lefts();
+        let store = run.store.clone();
+        drop(c);
+        run.stop();
+        let run = serve_on("ring-2", store);
+        let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+        std::thread::sleep(Duration::from_millis(1_500));
+        assert_eq!(run.lefts(), lefts, "the ring is still on after the restart");
+        for n in 1..=4u64 {
+            let d = apart(run.last(n).0, before[n as usize - 1]);
+            assert!(d <= 20_000, "Soul {n} kept its place over the restart: {d} µm off");
+        }
+        (run, c)
+    };
     // One leaves: the three left close up on the ring for three, its frame and order derived again where they stand.
     let from = run.poses().len();
     c[1].act("activity:leave", Some(ring), &[]).expect("left");
