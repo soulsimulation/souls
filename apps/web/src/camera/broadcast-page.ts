@@ -17,7 +17,7 @@ import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 
-/** `souls` (#6883): the Souls the shot films. `scale` (#6509, `?shots=sequences` only): the scale its beat asked. `move`:
+/** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. `move`:
  *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the
  *  stage and taken this beat. */
 export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | 'arc' | 'push' | null; souls: string[]; scale?: Scale };
@@ -57,7 +57,7 @@ export class BroadcastStage {
   /** #6512: the trajectories asked of the planner, beat by beat. */
   private readonly traj: Trajectories;
 
-  /** `sequences` (#6509, `?shots=sequences`): a choice is covered by sequences of scales and moves
+  /** `sequences` (#6509, unless `?shots=timetable`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
   constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
   /** #6507: the choice the last beat filmed. */
@@ -204,5 +204,5 @@ export class BroadcastStage {
 
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
-/** #6509: the sequences' programme (`?shots=sequences`), loaded only when asked for: the camera chunk stays as it was. */
+/** #6509: the sequences' programme (unless `?shots=timetable`), loaded apart: the camera chunk stays as it was. */
 export const sequences = async (seed: number): Promise<Sequences> => new (await import('./broadcast-sequences.ts')).Sequences(seed);
