@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
+import { browsersPath, launchArgs } from '../lib/platform.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
 import { cameraShot } from '../../launch-video/scene.mjs';
 import { takeUrl } from '../../launch-video/capture.mjs';
@@ -42,7 +43,8 @@ async function find(seat, words, kind) {
 /** The page on the band view, recording; stills on request. */
 async function pageOn(page, dir, log) {
   const chromium = createRequire(resolve(REPO_ROOT, 'mars/viewer/package.json'))('@playwright/test').chromium;
-  const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+  browsersPath();
+  const args = [...launchArgs().args, '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
   const ctx = await browser.newContext({ viewport: { width: SIZE[0], height: SIZE[1] }, deviceScaleFactor: 1, serviceWorkers: 'block', recordVideo: { dir, size: { width: SIZE[0], height: SIZE[1] } } });
   const tab = await ctx.newPage();
