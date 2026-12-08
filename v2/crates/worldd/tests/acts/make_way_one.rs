@@ -108,6 +108,17 @@ fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
     send(&mut b, w1(), id(6188), out());
     for _ in 0..40 {
         tick(&mut b, &mut ended, &mut entries);
+        let p = place(&b, w1());
+        println!(
+            "#6188 probe t {} w1 ({}, {}) corner {:?}",
+            b.runner.now,
+            p.x - at1().x,
+            p.z - at1().z,
+            b.town.next_corner_toward(w1()).map(|(_, c, to)| (
+                (c[0] - at1().x, c[1] - at1().z),
+                to.map(|t| (t[0] - at1().x, t[1] - at1().z))
+            ))
+        );
     }
     assert!(ended.is_empty(), "the walk is held, not ended: {ended:?}");
     println!(
