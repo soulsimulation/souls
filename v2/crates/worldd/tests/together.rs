@@ -3074,7 +3074,10 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
     let on_beat = |t: Micros| line.beat_of(t).and_then(|k| line.beat_time(k)) == Ok(t);
     let together = |starts: &[(Id, Micros)], a: u64, b: u64| {
         let at = |n: u64| starts.iter().find(|s| s.0 == soul(n)).map(|s| s.1);
-        assert!(at(a).is_some() && at(a) == at(b), "Souls {a} and {b} on one beat: {starts:?}");
+        assert!(
+            at(a).is_some() && at(a) == at(b),
+            "Souls {a} and {b} on one beat: {starts:?}"
+        );
         assert!(on_beat(at(a).unwrap_or(1)), "a whole beat: {starts:?}");
     };
     let starts = run.starts(dance);
@@ -3094,7 +3097,11 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
         .filter(|(_, how)| how == "released")
         .map(|(b, _)| b)
         .collect();
-    assert_eq!(freed, BTreeSet::from([soul(3), soul(4)]), "the pair's hands only");
+    assert_eq!(
+        freed,
+        BTreeSet::from([soul(3), soul(4)]),
+        "the pair's hands only"
+    );
     assert_eq!(run.lefts(), 1, "Soul 3 stays a member");
     assert_eq!(run.last(3).0, stood3, "Soul 3 waits where it stands");
 
