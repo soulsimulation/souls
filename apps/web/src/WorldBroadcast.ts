@@ -44,6 +44,14 @@ export function riderPose(c: CarrierPose, azimuth: number): CameraPose {
 }
 /** The side of the basket: perpendicular to the carrier's heading, then the other side, then the diagonals and ends. */
 export const riderAzimuths = (yaw: number) => [.5, -.5, .25, -.25, .75, -.75, 0, 1].map(k => yaw + k * Math.PI);
+/** #6977: the side a ride shot opens on. Each time the ride is shown again it starts from the next side of
+ *  `riderAzimuths` after the one it last opened on (`from`), so coming back to a ride is not the same shot again; the
+ *  first clear side from there. `next` is where the following entry starts. */
+export function rideEntry(yaw: number, from: number, clear: (azimuth: number) => boolean): { azimuth: number; next: number } {
+  const sides = riderAzimuths(yaw), n = sides.length;
+  for (let k = 0; k < n; k++) { const i = (from + k) % n; if (clear(sides[i])) return { azimuth: sides[i], next: (i + 1) % n }; }
+  return { azimuth: sides[from % n], next: (from + 1) % n };
+}
 /** The ride shot drifts slowly round the basket (radians per second) so a long ride is not a still. */
 const RIDER_DRIFT = .03;
 /** #5366: a choice nothing has filmed for this long (the planner's part not loaded, or it answers null) is rejected. */
@@ -182,6 +190,8 @@ export class WorldBroadcast {
   private choice: DirectorChoice | null = null;
   private lastPick = -Infinity;
   private ride: { azimuth: number; checked: number } | null = null;
+  /** #6977: where the next ride shot starts in `riderAzimuths` (rideEntry). */
+  private rideSide = 0;
   /** C21: the planner's beat last frame, for the cut log. */
   private lastBeat: { kind: string; lead: string; wide: boolean } | null = null;
   /** C21 fix round: the one cut clock, the wall second of the last cut on screen whatever made it (the planner's own,
@@ -236,7 +246,7 @@ export class WorldBroadcast {
     this.rendered.reset();
     this.lastTick = -Infinity;
     this.stage?.leave(); this.staged = null;
-    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.choice = null; this.lastPick = -Infinity; this.ride = null; this.shown = this.onScreen = null; this.blank = null;
+    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null;
   }
 
   /** The shot for this frame, its aim lifted toward the horizon (C1, broadcast-horizon.ts). */
@@ -363,7 +373,7 @@ export class WorldBroadcast {
     const clear = (azimuth: number) => { if (!prepared) { this.rendered.prepare(renderRoots); prepared = true; }
       const eye = riderPose(c, azimuth).position, length = Math.hypot(eye[0] - head[0], eye[1] - head[1], eye[2] - head[2]);
       return this.rendered.evaluate(() => this.rendered.clear(eye, .8) && this.rendered.reach(eye, head) >= length - .6); };
-    if (!this.ride) this.ride = { azimuth: riderAzimuths(c.yaw).find(clear) ?? riderAzimuths(c.yaw)[0], checked: wallSeconds };
+    if (!this.ride) { const e = rideEntry(c.yaw, this.rideSide, clear); this.rideSide = e.next; this.ride = { azimuth: e.azimuth, checked: wallSeconds }; }
     else {
       this.ride.azimuth += RIDER_DRIFT * Math.max(0, Math.min(.1, step));
       if (wallSeconds - this.ride.checked >= 1) { this.ride.checked = wallSeconds;
