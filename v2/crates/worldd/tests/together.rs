@@ -518,6 +518,7 @@ fn tree_rules() -> TreeRules {
                         TALK,
                         GROUP,
                         GROUP_AT,
+                        RING,
                     ],
                 ),
             ),
