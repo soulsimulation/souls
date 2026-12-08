@@ -1,33 +1,47 @@
 #!/usr/bin/env node
-// local-smoke — quick proof that the app works on this machine: boots an isolated world launcher, opens the world list
-// and one world in headless Chromium, checks that a person is drawn, writes a summary, and tears everything down.
-// The scenario it runs: e2e/scenarios/local-smoke.md. How to run it: docs/testing/e2e.md#local-smoke.
+// local-smoke — quick proof that the app works on this machine: starts the new engine's local world
+// (v2/tools/dev/run.sh) with the page in front of it as on soul.game, makes a world through New world, pairs one Soul
+// and joins it, opens the world in headless Chromium, checks that the Soul is drawn, writes a summary, and tears
+// everything down. The scenario it runs: e2e/scenarios/local-smoke.md. How to run it: docs/testing/e2e.md#local-smoke.
 //
 //   node e2e/local-smoke.mjs [--port N] [--out <dir>] [--clip] [--build] [--mars-web <dir>] [--keep-data] [--timeout-seconds N]
 //
-// --port      the launcher's port; its one world runs on the next two ports. Default: $E2E_PORT, else a free port.
-// --out       the run directory. Default: .local/e2e/<UTC timestamp>/ (summary.json, shots/, launcher.log, clip).
+// --port      the page's port (the front door); the run uses it and the next seven (SMOKE_PORTS). Default: $E2E_PORT,
+//             else a free block.
+// --out       the run directory. Default: .local/e2e/<UTC timestamp>/ (summary.json, shots/, start.log, clip).
 // --clip      also record the whole browser session as one uncut, real-speed video (clip.webm; clip.mp4 with ffmpeg).
 // --build     build missing web assets and, when selected, the viewer's static build (/modular).
-// --mars-web  use this explicit complete static overlay; default: launcher selection, then MARS_WEB_DIR or viewer build.
+// --mars-web  use this explicit complete static overlay; default: .lane/mars-web, then MARS_WEB_DIR or viewer build.
 // --keep-data keep the run's data dir (<out>/data); by default it is removed after a pass.
 // Exit 0: pass. 1: a check failed. 2: a precondition is missing (the message says which command fixes it).
 //
-// Isolation: the launcher's worlds always run with fake minds (BRAIN_MODE=fake) and dev sign-in; data lives under the
-// run directory; Chromium comes from PLAYWRIGHT_BROWSERS_PATH, /opt/pw-browsers, or this checkout's .e2e/browsers,
-// never a personal profile. Teardown stops the launcher and the world processes by their exact PIDs.
+// What it starts (tools/playtest/arena/new-engine/old-page.mjs `--create`, #6564): run.sh's world, gateway, directory
+// with the dev sign-in and origin; the launcher with no old world (it serves the page, apps/web, and makes worlds through
+// the directory); the front door (v2/tools/ops/proxy/soul-game.caddy) on the port. run.sh alone serves no page at
+// /w/<slug>/. The engine's programs: V2_BIN and V2_REPLICA_PKG when set (CI builds them), else this engine version's
+// shared build (v2/tools/dev/engine-build.mjs). Needs caddy on PATH (CADDY names another).
+//
+// Isolation: no model runs (the engine has no mind; the Soul is driven only by this script's commands); dev sign-in on
+// loopback; data lives under the run directory; Chromium comes from PLAYWRIGHT_BROWSERS_PATH, /opt/pw-browsers, or this
+// checkout's .e2e/browsers, never a personal profile. Teardown stops the Soul's client and every process group the
+// start made, and checks each of the run's ports is free again.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { config } from './config.mjs';
+import { pairSeat } from '../tools/playtest/arena/new-engine/seat.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCENARIO = 'local-smoke';
 const WORLD = { name: 'Smoke Hamlet', template: 'hello-hamlet', slug: 'smoke-hamlet' };
-const SOUL = { name: 'Ada', description: 'A smoke-test Soul who likes the pond.' };
-const DEV = 'dev:smoke';
+/** The Soul: paired by the test person Ada (run.sh's world's creator, who makes the world on New world) and named Ada. */
+const SOUL = { name: 'Ada', owner: 'Ada', label: 'smoke' };
+const DEV = `dev:${SOUL.owner}`;
+/** The ports a run uses from its page port: the front door, the launcher, two spare, then run.sh's four (page,
+ *  directory, gateway, origin), as old-page.mjs places them. */
+export const SMOKE_PORTS = 8;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function parseArgs(argv, env = process.env) {
@@ -45,18 +59,19 @@ export function parseArgs(argv, env = process.env) {
     else throw new UsageError(`unknown argument ${k}`);
   }
   if (a.port == null && env.E2E_PORT) a.port = env.E2E_PORT;
-  if (a.port != null) a.port = checkPort(a.port);
+  if (a.port != null) a.port = checkPort(a.port, undefined, SMOKE_PORTS);
   if (!(a.timeoutSeconds > 0)) throw new UsageError('--timeout-seconds must be a positive number');
   return a;
 }
 
 export class UsageError extends Error {}
 
-/** A launcher port plus its two world ports, inside 1024–65533 and clear of the ports e2e/config.mjs reserves. */
-export function checkPort(value, reserved = Object.values(config.ports)) {
+/** A port plus the `span - 1` after it (default: a launcher and its two world ports; the smoke's own: SMOKE_PORTS), inside
+ *  1024–65535 and clear of the ports e2e/config.mjs reserves. */
+export function checkPort(value, reserved = Object.values(config.ports), span = 3) {
   const port = Number(value);
-  if (!Number.isInteger(port) || port < 1024 || port > 65533) throw new UsageError(`port ${value}: use an integer from 1024 to 65533`);
-  const taken = [port, port + 1, port + 2].filter((p) => reserved.includes(p));
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 - (span - 1)) throw new UsageError(`port ${value}: use an integer from 1024 to ${65535 - (span - 1)}`);
+  const taken = Array.from({ length: span }, (_, k) => port + k).filter((p) => reserved.includes(p));
   if (taken.length) throw new UsageError(`port ${port}: ${taken.join(', ')} reserved by e2e/config.mjs for the client fixture`);
   return port;
 }
@@ -66,14 +81,27 @@ export const portFree = (port) => new Promise((done) => {
   s.listen(port, '127.0.0.1');
 });
 
-/** A port whose next two ports are free too (the launcher and its world range). */
+const portsFree = async (port, span = SMOKE_PORTS) => { for (let k = 0; k < span; k++) if (!(await portFree(port + k))) return false; return true; };
+
+/** A free port whose next SMOKE_PORTS - 1 ports are free too. */
 async function freePort() {
   for (let i = 0; i < 20; i++) {
     const port = await new Promise((done, fail) => { const s = createServer().once('error', fail).listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => done(p)); }); });
-    try { checkPort(port); } catch { continue; }
-    if ((await portFree(port + 1)) && (await portFree(port + 2))) return port;
+    try { checkPort(port, undefined, SMOKE_PORTS); } catch { continue; }
+    if (await portsFree(port)) return port;
   }
-  throw new Error('no free port with two free neighbours');
+  throw new Error(`no free block of ${SMOKE_PORTS} ports`);
+}
+
+/** The engine's programs and replica's WASM package: V2_BIN and V2_REPLICA_PKG when both are set (CI builds them), else
+ *  this engine version's shared build (engine-build.mjs builds it once per v2/ version on this machine). → {bin, pkg} */
+export function enginePrograms(env = process.env, run = spawnSync) {
+  if (env.V2_BIN && env.V2_REPLICA_PKG) return { bin: resolve(env.V2_BIN), pkg: resolve(env.V2_REPLICA_PKG) };
+  if (env.CI) throw new UsageError('V2_BIN and V2_REPLICA_PKG: in CI the job builds the engine and names them (.github/workflows/ci.yml, smoke)');
+  const r = run(process.execPath, [join(ROOT, 'v2/tools/dev/engine-build.mjs'), '--checkout', ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  if (r.status !== 0) throw new UsageError('the engine\'s shared build failed: node v2/tools/dev/engine-build.mjs');
+  const { bin, pkg } = JSON.parse(r.stdout);
+  return { bin, pkg };
 }
 
 /** PLAYWRIGHT_BROWSERS_PATH when set, else /opt/pw-browsers (cloud images), else this checkout's .e2e/browsers. */
@@ -88,7 +116,7 @@ const BUILDS = [
   { what: 'the web app', file: 'apps/web/dist/index.html', args: ['--filter', '@souls/web', 'build'] },
 ];
 
-/** Match launcher selection, then pin it with --mars-web so preflight and serving use the same directory. */
+/** The static overlay (.lane/mars-web, MARS_WEB_DIR, else the viewer build), pinned so preflight and serving use one directory. */
 export function smokeMarsWeb(root, explicit, env = process.env, exists = existsSync) {
   return resolve(explicit ?? (exists(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : env.MARS_WEB_DIR ?? join(root, 'mars/viewer/dist/client')));
 }
@@ -97,7 +125,7 @@ export function missingSmokeKit(marsWeb, exists = existsSync) {
   return ['modular/humanoid/kit.json', 'modular/environment/clips-ual.glb'].filter((p) => !exists(join(marsWeb, p)));
 }
 
-export function preflight(a, marsWeb, { root = ROOT, exists = existsSync, spawnCmd = spawnSync } = {}) {
+export function preflight(a, marsWeb, { root = ROOT, exists = existsSync, spawnCmd = spawnSync, env = process.env } = {}) {
   const missing = [];
   for (const b of BUILDS) {
     if (exists(join(root, b.file))) continue;
@@ -116,6 +144,8 @@ export function preflight(a, marsWeb, { root = ROOT, exists = existsSync, spawnC
   if (kit.length) missing.push(`selected smoke overlay ${marsWeb} lacks ${kit.join(', ')}; pass --mars-web <complete isolated overlay> (or build the viewer and select it)`);
   const media = spawnCmd(process.execPath, ['tools/assets/pull.mjs', '--check', '--quiet', '--set', 'web,runtime'], { cwd: root, encoding: 'utf8' });
   if (media.status !== 0) missing.push('media is missing: pnpm assets:pull --set web,runtime');
+  const caddy = env.CADDY ?? 'caddy';
+  if (spawnCmd(caddy, ['version'], { encoding: 'utf8' }).status !== 0) missing.push(`caddy is not on PATH (${caddy} version failed; CADDY names another): https://caddyserver.com/docs/install`);
   return missing;
 }
 
@@ -145,11 +175,21 @@ async function waitFor(fn, ms, what) {
   }
 }
 
-async function api(base, path, body) {
-  const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${DEV}` }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.ok === false) throw new Error(`POST ${path} → ${r.status} ${JSON.stringify(j).slice(0, 300)}`);
-  return j;
+/** New world as the page's dialog makes it: POST /__sim/worlds as the signed-in person, asked again with the key and
+ *  slug the launcher gave back while it answers 202 world.starting (the directory places the world). → the 201 body */
+async function newWorld(base, body, ms) {
+  const until = Date.now() + ms;
+  let ask = { ...body }, last = null;
+  for (;;) {
+    const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${DEV}` }, body: JSON.stringify(ask) });
+    last = { status: r.status, body: await r.json().catch(() => ({})) };
+    if (r.status === 201) return last.body;
+    if (r.status !== 202 && r.status !== 503) throw new Error(`POST /__sim/worlds → ${r.status} ${JSON.stringify(last.body).slice(0, 300)}`);
+    if (!last.body.key) throw new Error(`POST /__sim/worlds → ${r.status} with no key to ask again with: ${JSON.stringify(last.body).slice(0, 300)}`);
+    if (Date.now() > until) throw new Error(`POST /__sim/worlds still ${r.status} ${last.body.code} after ${Math.round(ms / 1000)} s`);
+    ask = { ...body, key: last.body.key, slug: last.body.slug };
+    await sleep(Math.min(2000, (last.body.retry_after ?? 1) * 1000));
+  }
 }
 
 /** Each step collects asserts; `check` records one and throws on a red one so the run stops there. */
@@ -164,10 +204,12 @@ function stepper(summary) {
   };
 }
 
-// What the page reports about the drawn scene. Reads only; every action in the run is real input.
-const SCENE_PROBE = (entityId) => {
+// What the page reports about the drawn scene: the Soul `soulId` among its residents and the figure drawn for that
+// resident's body (named after it). Reads only; every action in the run is real input.
+const SCENE_PROBE = (soulId) => {
   const e = window.__soulsEntity;
   if (!e?.scene) return { ready: false };
+  const entityId = e.residents().find((r) => r.id === soulId)?.body;
   let figure = null;
   e.scene.traverse((o) => {
     if (figure || o.name !== entityId) return;
@@ -178,7 +220,7 @@ const SCENE_PROBE = (entityId) => {
   });
   const canvas = e.renderer?.domElement;
   const gl = canvas?.getContext('webgl2') ?? canvas?.getContext('webgl');
-  return { ready: true, residents: e.residents().length, figure, stats: e.stats(), webgl: !!gl && !gl.isContextLost() };
+  return { ready: true, residents: e.residents().length, body: entityId ?? null, figure, stats: e.stats(), webgl: !!gl && !gl.isContextLost() };
 };
 
 // Reports what the page had when its entry (main-*.js) finished, thrown or not, and counts the app's pages put in #root.
@@ -200,29 +242,26 @@ export async function run(a) {
   const summary = {
     id: SCENARIO, scenario: 'e2e/scenarios/local-smoke.md', status: 'running', commit: git('rev-parse', 'HEAD'),
     dirty: (git('status', '--porcelain', '--untracked-files=no') ?? '') !== '', startedAt: startedAt.toISOString(),
-    node: process.version, platform: `${process.platform}-${process.arch}`, port: null, worldPorts: null, url: null,
-    world: { ...WORLD }, soul: { ...SOUL }, dataDir: rel(data), fakeMinds: true, steps: [], timings: {},
+    node: process.version, platform: `${process.platform}-${process.arch}`, port: null, ports: null, url: null,
+    world: { ...WORLD }, soul: { name: SOUL.name, owner: SOUL.owner }, dataDir: rel(data), fakeMinds: true, steps: [], timings: {},
     consoleErrors: [], pageErrors: [], failedRequests: [], cancelledRequests: [], httpErrors: [], screenshots: [], clip: null,
-    processes: { launcher: null, worlds: [] }, teardown: null, error: null,
+    processes: { engine: null }, teardown: null, error: null,
   };
   const write = () => writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
   const { start, check } = stepper(summary);
 
-  let launcher = null, browser = null, context = null, page = null, tornDown = false;
+  let stack = null, seat = null, browser = null, context = null, page = null, tornDown = false;
   const teardown = async () => {
     if (tornDown) return; tornDown = true;
-    const t = { browserClosed: false, launcherExit: null, worldsLeft: [], killed: [] };
+    const t = { browserClosed: false, soulClient: null, engineLeft: false, portsLeft: [] };
     try { if (context) await context.close(); if (browser) await browser.close(); t.browserClosed = true; } catch (e) { t.browserError = String(e.message ?? e); }
-    if (launcher && launcher.exitCode === null && launcher.signalCode === null) {
-      const exited = new Promise((r) => launcher.once('exit', (code, sig) => r(sig ?? code)));
-      launcher.kill('SIGTERM');                                           // the launcher stops its worlds, then exits
-      t.launcherExit = await Promise.race([exited, sleep(20_000).then(() => null)]);
-      if (t.launcherExit === null && alive(launcher.pid)) { process.kill(launcher.pid, 'SIGKILL'); t.killed.push(launcher.pid); t.launcherExit = 'SIGKILL'; }
-    } else if (launcher) t.launcherExit = launcher.signalCode ?? launcher.exitCode;
-    for (const { pid } of summary.processes.worlds) {                    // only the exact PIDs this run started
-      for (let i = 0; i < 50 && alive(pid); i++) await sleep(100);
-      if (alive(pid)) { process.kill(pid, 'SIGKILL'); t.killed.push(pid); await sleep(200); }
-      if (alive(pid)) t.worldsLeft.push(pid);
+    if (seat) t.soulClient = (await seat.stop())?.ok === true ? 'quit' : 'no answer';   // the Soul's client daemon ends
+    // the start's own stop: each process group it made (launcher, front door, run.sh's, which stops what it started)
+    if (stack) { await stack.stop().catch((e) => { t.stopError = String(e?.message ?? e); }); t.engineLeft = alive(stack.world.pid); }
+    if (summary.port) for (let k = 0; k < SMOKE_PORTS; k++) {            // nothing of the run still listens
+      const p = summary.port + k;
+      for (let i = 0; i < 50 && !(await portFree(p)); i++) await sleep(100);
+      if (!(await portFree(p))) t.portsLeft.push(p);
     }
     summary.teardown = t;
   };
@@ -241,31 +280,36 @@ export async function run(a) {
     summary.browser = `chromium ${browser.version()}`;
     check(s, 'browser', true, `${summary.browser} from ${pwFrom}; browsers in ${rel(process.env.PLAYWRIGHT_BROWSERS_PATH)}`);
 
-    s = start('Boot an isolated launcher with one fresh world and one Soul');
+    s = start('Start the new engine\'s local world with the page in front of it, make a world on New world, join one Soul');
     const port = a.port ?? await freePort();
-    summary.port = port; summary.worldPorts = [port + 1, port + 2];
-    for (const p of [port, port + 1, port + 2]) if (!(await portFree(p))) throw new UsageError(`port ${p} is in use; pick another --port (the run needs it and the next two)`);
-    const base = `http://127.0.0.1:${port}`;
+    summary.port = port; summary.ports = [port, port + SMOKE_PORTS - 1];
+    for (let k = 0; k < SMOKE_PORTS; k++) if (!(await portFree(port + k))) throw new UsageError(`port ${port + k} is in use; pick another --port (the run needs it and the next ${SMOKE_PORTS - 1})`);
+    const { bin, pkg } = enginePrograms();
+    Object.assign(process.env, { V2_BIN: bin, V2_REPLICA_PKG: pkg });   // what old-page.mjs's helpers read (register-world)
+    const startLog = join(out, 'start.log');
+    // Loaded here, not at the top: old-page.mjs reaches the world compiler (zod), and the repo job runs
+    // local-smoke.test.mjs without the workspace's packages installed.
+    const { startOldPage } = await import('../tools/playtest/arena/new-engine/old-page.mjs');
+    stack = await startOldPage({ create: true, maker: SOUL.owner, dir: data, marsWeb, bin, pkg, port, log: (line) => writeFileSync(startLog, `${line}\n`, { flag: 'a' }) })
+      .catch((e) => { throw new Error(`${e.message} (see ${rel(startLog)} and ${rel(join(data, 'world/logs'))})`); });
+    summary.timings.startMs = Date.now() - t0;
+    const base = stack.base;
     summary.url = `${base}/`;
-    const logFd = openSync(join(out, 'launcher.log'), 'a');
-    launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', `${port + 1}-${port + 2}`, '--data', data, '--eager', '0', '--mars-web', marsWeb],
-      { cwd: ROOT, env: { ...process.env, BRAIN_MODE: 'fake' }, stdio: ['ignore', logFd, logFd] });
-    summary.processes.launcher = launcher.pid;
-    const health = await waitFor(async () => { if (launcher.exitCode !== null) throw new Error('launcher exited'); const r = await fetch(`${base}/__sim/healthz`); return r.ok && r.json(); }, 30_000, 'the launcher /__sim/healthz')
-      .catch((e) => { throw new Error(`${e.message} (launcher exit ${launcher.exitCode ?? 'none'}; see ${rel(join(out, 'launcher.log'))})`); });
-    summary.timings.launcherBootMs = Date.now() - t0;
+    summary.processes.engine = { runSh: stack.world.pid, world: stack.world.world, page: stack.world.page };
+    check(s, 'expect-api', true, `run.sh ready: world ${stack.world.world} at ${stack.world.page} (${(stack.world.bootMs / 1000).toFixed(1)} s); the page at ${base}/`);
+    const health = await fetch(`${base}/__sim/healthz`).then((r) => r.json());
     check(s, 'expect-api', health.ok && health.auth === 'dev', `GET /__sim/healthz ok, auth ${health.auth}, build ${health.build}`);
     const t1 = Date.now();
-    const made = await api(base, '/__sim/worlds', { name: WORLD.name, template: WORLD.template });
+    const made = await newWorld(base, { name: WORLD.name, template: WORLD.template }, a.timeoutSeconds * 1000);
     summary.timings.worldCreateMs = Date.now() - t1;
-    summary.world.slug = made.slug;
-    check(s, 'expect-api', made.world?.status === 'running', `POST /__sim/worlds → ${made.slug} (${made.world?.entities} entities, ${made.bootMs} ms boot)`);
-    const soul = await api(base, `/w/${made.slug}/v1/souls`, SOUL);
-    summary.soul = { ...SOUL, id: soul.soul.id, entityId: soul.soul.entityId };
-    check(s, 'expect-api', !!soul.soul.entityId, `POST /w/${made.slug}/v1/souls → ${soul.soul.id} (body ${soul.soul.entityId})`);
-    const diag = await fetch(`${base}/__sim/launcher`).then((r) => r.json());
-    summary.processes.worlds = (diag.children ?? []).map((c) => ({ slug: c.slug, port: c.port, pid: c.pid }));
-    check(s, 'processes', summary.processes.worlds.length === 1, `launcher pid ${launcher.pid}; world ${summary.processes.worlds.map((w) => `${w.slug} pid ${w.pid} :${w.port}`).join(', ')}`);
+    summary.world.slug = made.slug; summary.world.engine = made.engine; summary.world.engineWorld = stack.world.world;
+    check(s, 'expect-api', made.engine === 'new' && made.slug === WORLD.slug, `POST /__sim/worlds as ${SOUL.owner} → ${made.slug} on the ${made.engine} engine (${summary.timings.worldCreateMs} ms)`);
+    const t2 = Date.now();
+    seat = await pairSeat({ world: stack.world, dir: join(data, 'seats'), label: SOUL.label, owner: SOUL.owner, name: SOUL.name, pkg });
+    const joined = await seat.join({ ms: a.timeoutSeconds * 1000 });
+    summary.timings.soulJoinMs = Date.now() - t2;
+    summary.soul = { ...summary.soul, id: seat.soul, body: joined.body };
+    check(s, 'expect-api', joined.answer?.ok === true && !!joined.body, `${SOUL.name} paired by ${SOUL.owner} (${seat.soul}) and joined: body ${joined.body ?? 'none'}`);
     write();
 
     s = start('Open the world with its code in before #root (main.css held back)');
@@ -316,36 +360,24 @@ export async function run(a) {
     // A screenshot waits for a fresh frame; software GL on a small CI runner can take tens of seconds for one.
     const shot = async (name) => { const p = join(shots, name), ts = Date.now(); await page.screenshot({ path: p, timeout: 120_000 }); (summary.timings.screenshotMs ??= {})[name] = Date.now() - ts; summary.screenshots.push(rel(p)); };
 
-    s = start('Open the world list');
+    s = start('Open the world and wait for the Soul to be drawn');
     let from = since();
-    await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
-    const card = page.locator(`a[href*="/w/${made.slug}/"]`).first();
-    await card.waitFor({ state: 'visible', timeout: 30_000 });
-    check(s, 'expect', (await card.innerText()).includes(WORLD.name), `the world list shows "${WORLD.name}" with a link to /w/${made.slug}/`);
-    await page.waitForLoadState('load');
-    await sleep(500);
-    await shot('1-world-list.png');
-    clean(s, from);
-
-    s = start('Enter the world from its card and wait for a person to be drawn');
-    from = since();
-    const t2 = Date.now();
-    await card.click();                                                   // real input
-    await page.waitForURL(new RegExp(`/w/${made.slug}/`), { timeout: 30_000 });
+    const t3 = Date.now();
+    await page.goto(`${base}/w/${made.slug}/`, { waitUntil: 'domcontentloaded' });
     check(s, 'expect-url', true, `${new URL(page.url()).pathname}${new URL(page.url()).search}`);
     await page.locator('canvas').first().waitFor({ state: 'visible', timeout: 30_000 });
-    const entityId = soul.soul.entityId;
-    const drawn = await waitFor(async () => { const p = await page.evaluate(SCENE_PROBE, entityId); return p.ready && p.figure?.skinned > 0 && p; }, a.timeoutSeconds * 1000, `${SOUL.name}'s figure (${entityId}) in the scene`)
+    const soulId = seat.soul;
+    const drawn = await waitFor(async () => { const p = await page.evaluate(SCENE_PROBE, soulId); return p.ready && p.figure?.skinned > 0 && p; }, a.timeoutSeconds * 1000, `${SOUL.name}'s figure (Soul ${soulId}) in the scene`)
       .catch(async (e) => {
         await shot('2-world-failed.png').catch(() => {});
         const notice = await page.getByText(/could not be prepared/i).first().innerText({ timeout: 1000 }).catch(() => null);
         throw Object.assign(new Error(`${e.message}${notice ? `; the page says: ${notice.slice(0, 200)}` : ''}`), { assertion: true });
       });
-    summary.timings.enterToPersonMs = Date.now() - t2;
+    summary.timings.enterToPersonMs = Date.now() - t3;
     const prep = await page.getByText(/could not be prepared/i).count();
     check(s, 'expect', prep === 0, prep ? 'the page says the world could not be prepared' : 'no "could not be prepared" notice');
     check(s, 'expect', drawn.webgl, 'the world canvas has a live WebGL context');
-    check(s, 'expect', drawn.residents >= 1 && drawn.figure.visible, `${drawn.residents} resident(s); ${SOUL.name}'s figure has ${drawn.figure.skinned} skinned meshes, visible`);
+    check(s, 'expect', drawn.residents >= 1 && drawn.figure.visible, `${drawn.residents} resident(s); ${SOUL.name}'s figure (${drawn.body}) has ${drawn.figure.skinned} skinned meshes, visible`);
     summary.scene = drawn.stats;
     check(s, 'expect', drawn.stats.entities > 0 && drawn.stats.draws > 0, `scene drawn: ${drawn.stats.entities} entities, ${drawn.stats.draws} draw calls, ${drawn.stats.tris} triangles`);
     await sleep(1000);
@@ -367,7 +399,7 @@ export async function run(a) {
     await page.keyboard.press('Enter');                                   // picks the first result, as a click would
     await page.getByText(new RegExp(`Following\\s*${SOUL.name}`)).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: slow });
     check(s, 'expect', true, `the "Following ${SOUL.name}" chip shows`);
-    const framed = await waitFor(async () => { const p = await page.evaluate(SCENE_PROBE, entityId); const [x, y, z] = p.figure?.ndc ?? [9, 9, 9]; return Math.abs(x) < 0.9 && Math.abs(y) < 0.9 && z < 1 && p; }, slow, `${SOUL.name} in view`).catch(() => null);
+    const framed = await waitFor(async () => { const p = await page.evaluate(SCENE_PROBE, soulId); const [x, y, z] = p.figure?.ndc ?? [9, 9, 9]; return Math.abs(x) < 0.9 && Math.abs(y) < 0.9 && z < 1 && p; }, slow, `${SOUL.name} in view`).catch(() => null);
     check(s, 'expect', !!framed, framed ? `${SOUL.name} is in frame (screen position ${framed.figure.ndc.slice(0, 2).join(', ')})` : `${SOUL.name} never came into view`);
     await sleep(1500);
     await shot('3-person.png');
@@ -394,9 +426,9 @@ export async function run(a) {
         else { const webm = join(out, 'clip.webm'); spawnSync('mv', [raw, webm]); rmSync(join(out, 'video'), { recursive: true, force: true }); summary.clip = rel(webm); }
       }
     }
-    if (summary.teardown && (summary.teardown.worldsLeft.length || (launcher && summary.teardown.launcherExit === null))) {
+    if (summary.teardown && (summary.teardown.engineLeft || summary.teardown.portsLeft.length)) {
       summary.status = summary.status === 'pass' ? 'fail' : summary.status;
-      summary.error = summary.error ?? `teardown left processes running: ${summary.teardown.worldsLeft.join(', ')}`;
+      summary.error = summary.error ?? `teardown left the run going: ${summary.teardown.engineLeft ? `run.sh pid ${summary.processes.engine?.runSh}; ` : ''}ports ${summary.teardown.portsLeft.join(', ') || 'none'} still answer`;
     }
     summary.durationSec = +((Date.now() - t0) / 1000).toFixed(1);
     if (summary.status === 'pass' && !a.keepData) { rmSync(data, { recursive: true, force: true }); summary.dataDir = null; }
