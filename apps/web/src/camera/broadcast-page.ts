@@ -16,7 +16,7 @@ import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 
-/** `souls` (#6883): the Souls the shot films. `scale` (#6509, `?shots=sequences` only): the scale its beat asked. */
+/** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. */
 export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | null; souls: string[]; scale?: Scale };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
@@ -43,7 +43,7 @@ export class BroadcastStage {
   private planned: Pose | null = null; private moved: Pose | null = null;
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
 
-  /** `sequences` (#6509, `?shots=sequences`): a choice is covered by sequences of scales and moves
+  /** `sequences` (#6509; the default since #6939): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
   constructor(seed: number, sequences?: Sequences) { this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
   /** #6507: the choice the last beat filmed. */
@@ -117,7 +117,11 @@ export class BroadcastStage {
     const souls = input.members.filter((m) => !!f.entities[m.id]);
     const asked = 'scale' in b ? b as Step : null;
     const opens = asked ? seq!.opens(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
-    if ((b.fresh || opens) && b !== this.beat) input.fresh = true;
+    // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
+    // its beat runs, and chosen afresh on its first frame
+    const close = asked?.scale === 'C' && b.kind !== 'scene';
+    if (close) input.close = true;
+    if ((b.fresh || opens || close) && b !== this.beat) input.fresh = true;
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     this.beat = b; this.shownKey = choice.key;
@@ -139,5 +143,5 @@ export class BroadcastStage {
 
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
-/** #6509: the sequences' programme (`?shots=sequences`), loaded only when asked for: the camera chunk stays as it was. */
+/** #6509: the sequences' programme (the default since #6939), in its own chunk: the camera chunk stays as it was. */
 export const sequences = async (seed: number): Promise<Sequences> => new (await import('./broadcast-sequences.ts')).Sequences(seed);

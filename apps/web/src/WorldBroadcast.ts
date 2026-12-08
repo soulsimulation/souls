@@ -52,7 +52,7 @@ export const STAGE_WAIT = 3;
 const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
 export type StageLoader = { load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
-  /** #6509: `?shots=sequences` only. */
+  /** #6509: the sequences (the default since #6939; not with `?shots=timetable`). */
   sequences?: (seed: number) => Promise<Sequences> }>; retryMs?: number };
 
 /** VF1: Broadcast's opening and "nothing is happening" views: authored establishing views of Eden's town
