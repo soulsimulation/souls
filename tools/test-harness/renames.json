@@ -657,6 +657,8 @@
     {"step": "V3-launcher-unit", "from": "A1, A2: a shard of 3 loads and stops one world alone; a fault in one ends the shard and every world reloads exactly", "removed": true, "reason": "fork and shard are removed from the launcher (#6403)", "pr": "#6971"},
     {"step": "V3-launcher-unit", "from": "A5: two worlds at different loads in one shard keep their own edits, day, level and state", "removed": true, "reason": "fork and shard are removed from the launcher (#6403)", "pr": "#6971"},
     {"step": "V3-launcher-unit", "from": "review, \\#2469 A2: a world dropped while it loads stops alone, whatever its boot time; its program and the world beside it run on; one writer per data dir", "removed": true, "reason": "fork and shard are removed from the launcher (#6403)", "pr": "#6971"},
-    {"step": "V3-launcher-unit", "from": "\\#2469 A1: a failed shard's worlds reload into fresh programs, never into a running shard that has room", "removed": true, "reason": "fork and shard are removed from the launcher (#6403)", "pr": "#6971"}
+    {"step": "V3-launcher-unit", "from": "\\#2469 A1: a failed shard's worlds reload into fresh programs, never into a running shard that has room", "removed": true, "reason": "fork and shard are removed from the launcher (#6403)", "pr": "#6971"},
+    {"step": "V3-launcher-unit", "from": "the switch: the launcher's own check unless the file says old; read on every check", "removed": true, "reason": "the old creator check and its switch are removed from the launcher (#6380); only the launcher's own check remains", "pr": "#6934"},
+    {"step": "V3-launcher-unit", "from": "new and old checks agree: the same account for a good session, null for bad ones", "removed": true, "reason": "the old creator check and its switch are removed from the launcher (#6380); only the launcher's own check remains", "pr": "#6934"}
   ]
 }
