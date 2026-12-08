@@ -148,6 +148,7 @@ async fn upgrade(
         .iter()
         .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()))
         .map(str::to_owned);
+    // Checked before the sign-in, so a view socket that sent `soul/<x.y.z>` would be refused too: a page sends none.
     let too_old = gw.floor.get().is_some_and(|f| {
         f.refuses(
             headers.get("souls-client").and_then(|v| v.to_str().ok()),
