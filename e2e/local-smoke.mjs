@@ -31,7 +31,6 @@ import { createServer } from 'node:net';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { config } from './config.mjs';
-import { startOldPage } from '../tools/playtest/arena/new-engine/old-page.mjs';
 import { pairSeat } from '../tools/playtest/arena/new-engine/seat.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -288,6 +287,9 @@ export async function run(a) {
     const { bin, pkg } = enginePrograms();
     Object.assign(process.env, { V2_BIN: bin, V2_REPLICA_PKG: pkg });   // what old-page.mjs's helpers read (register-world)
     const startLog = join(out, 'start.log');
+    // Loaded here, not at the top: old-page.mjs reaches the world compiler (zod), and the repo job runs
+    // local-smoke.test.mjs without the workspace's packages installed.
+    const { startOldPage } = await import('../tools/playtest/arena/new-engine/old-page.mjs');
     stack = await startOldPage({ create: true, maker: SOUL.owner, dir: data, marsWeb, bin, pkg, port, log: (line) => writeFileSync(startLog, `${line}\n`, { flag: 'a' }) })
       .catch((e) => { throw new Error(`${e.message} (see ${rel(startLog)} and ${rel(join(data, 'world/logs'))})`); });
     summary.timings.startMs = Date.now() - t0;
