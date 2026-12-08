@@ -452,3 +452,16 @@ test('#7010: never a third medium in a row where the rule has another scale: a s
   assert.equal(`${soul({ ...two, acting: new Map([['a', -30]]) }).why}:${soul({ ...two, acting: new Map([['a', -30]]) }).scale}`, 'act:C');
   assert.equal(soul(two).scale, 'M');
 });
+
+test('#7010: the closing wide runs its length when its Souls are chosen under another key for a moment', () => {
+  // (on main the other key opened the scene anew for a frame, and the closing began again)
+  const p = new Programme(4), g = group('group:1', 5, ['a', 'b']), c = story(['a', 'b']), other = { ...choice('pair:a', 'a', ['a', 'b']), tier: 1 };
+  const seen: string[] = [];
+  for (let t = 0; t < 9.5; t += 0.25) {
+    const flick = t === 6;
+    const b = p.next(t, flick ? other : c, { ...g, age: g.age + t }, 0, 0, () => true, [], flick ? {} : { ended: t >= 4 });
+    if (!isBeat(b)) break;
+    if (t >= 4 && seen.at(-1) !== b.why) seen.push(b.why);
+  }
+  assert.deepEqual(seen, ['closing'], seen.join());
+});

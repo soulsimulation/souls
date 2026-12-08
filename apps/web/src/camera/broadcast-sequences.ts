@@ -355,6 +355,9 @@ export class Sequences {
     // (#7010: the scene on screen chosen under another key, the same Souls as another story of theirs, goes on with its
     // sequence, as one Soul's does: opened again, each change of key began its close anew, 30 s on one face)
     if (cur && cur.key !== choice.key && cur.scene === group.id && cur.seq === 'scene' && cur.why !== 'whole' && cur.why !== 'closing') cur.key = choice.key;
+    // (#7010: and the closing wide on screen runs its length under whichever key its Souls are chosen: a key that came
+    // for one frame opened the scene anew and the closing began again, three records of one wide)
+    if (cur && cur.key !== choice.key && cur.why === 'closing' && cur.scene === group.id && t < cur.until && drawn(cur.lead)) return cur;
     if (!cur || cur.key !== choice.key || cur.scene !== group.id || cur.seq !== 'scene') {
       // a new scene: its members in order, the choice's focus first (else the most active), then the rest of the cast
       // from a seeded place, so the order differs from session to session
