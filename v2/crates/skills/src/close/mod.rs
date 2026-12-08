@@ -384,8 +384,7 @@ impl Skill for Near {
 
 // --- Follow ------------------------------------------------------------------------------------------------------
 
-/// Walks `leader`'s trail, keeping the distance along it within `band` (µm, nearest and furthest); until replaced,
-/// cancelled or `until`.
+/// How a Follow ends at its place: ordinary (within `THERE`), or exactly on it for a world-run activity's follower.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FollowArrival {
     #[default]
@@ -394,6 +393,8 @@ pub enum FollowArrival {
     Exact { tick: Micros },
 }
 
+/// Walks `leader`'s trail, keeping the distance along it within `band` (µm, nearest and furthest); until replaced,
+/// cancelled or `until`.
 pub struct Follow {
     arrival: FollowArrival,
     pub leader: Id,
