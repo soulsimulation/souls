@@ -586,7 +586,11 @@ fn landing(b: &Bodies) -> Option<(i64, Value, (i64, i64, i64))> {
             let Value::Array(p) = &l[&3] else {
                 panic!("a position")
             };
-            Some((int(&l[&1]), l[&2].clone(), (int(&p[0]), int(&p[1]), int(&p[2]))))
+            Some((
+                int(&l[&1]),
+                l[&2].clone(),
+                (int(&p[0]), int(&p[1]), int(&p[2])),
+            ))
         })
 }
 
@@ -615,10 +619,17 @@ fn a_rise_is_written_again_with_where_and_when_its_step_off_lands() {
         "the step off's own time"
     );
     assert!(at > end, "lands after the record's own end");
-    assert_eq!(on, pose(&b).frame.node.to_value(), "in the frame it stands in");
+    assert_eq!(
+        on,
+        pose(&b).frame.node.to_value(),
+        "in the frame it stands in"
+    );
     assert_eq!((x, z), (stand().x, stand().z), "at the stand point");
     while now < at {
-        assert!(b.runner.controller.carried(body()), "carried until {at}, at {now}");
+        assert!(
+            b.runner.controller.carried(body()),
+            "carried until {at}, at {now}"
+        );
         now += TICK;
         b.step(now);
     }
@@ -626,7 +637,11 @@ fn a_rise_is_written_again_with_where_and_when_its_step_off_lands() {
     b.step(now);
     let p = pose(&b);
     assert!(!b.runner.controller.carried(body()), "landed");
-    assert_eq!((p.position.x, p.position.y, p.position.z), (x, y, z), "where the record said");
+    assert_eq!(
+        (p.position.x, p.position.y, p.position.z),
+        (x, y, z),
+        "where the record said"
+    );
 }
 
 /// A restart from a checkpoint taken four ticks into a glide (onto the seat, or off it) stands the body on legal floor
