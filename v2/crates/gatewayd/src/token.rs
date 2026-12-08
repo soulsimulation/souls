@@ -605,8 +605,13 @@ mod tests {
     }
 
     /// #6379 A2: someone else's pairing (the file replaced, same marker) never refuses the god.
+    ///
+    /// The god's calls run until they have overlapped `REPLACES` whole replaces as well as `CALLS` calls (#7037): on a
+    /// loaded machine the calls alone can finish before the writer's first replace lands, which proved nothing.
     #[test]
     fn a2_a_file_replaced_in_a_loop_never_refuses_the_god() {
+        const CALLS: u64 = 10_000;
+        const REPLACES: u64 = 1_000;
         let dir = creator_dir("a2");
         write_creator_file(&dir, 4, god(1), 1);
         let (source, read) = Source::open(&dir.join("tokens")).unwrap();
@@ -616,17 +621,31 @@ mod tests {
             owner: Some(god(1)),
         };
         let stop = std::sync::atomic::AtomicBool::new(false);
+        let replaces = AtomicU64::new(0);
         std::thread::scope(|s| {
-            s.spawn(|| {
+            let writer = s.spawn(|| {
                 let mut n = 0;
                 while !stop.load(Ordering::Relaxed) {
                     n = n % 50 + 1;
                     write_creator_file(&dir, 4, god(1), n);
+                    replaces.fetch_add(1, Ordering::Relaxed);
                 }
             });
-            let bad = (0..10_000)
-                .map(|_| source.creator(&tokens, god(7), true))
-                .find(|got| *got != Ok(mark));
+            let start = replaces.load(Ordering::Relaxed);
+            let mut calls = 0;
+            let bad = loop {
+                let got = source.creator(&tokens, god(7), true);
+                calls += 1;
+                if got != Ok(mark) {
+                    break Some(got);
+                }
+                // A writer that stopped on its own panicked; its panic fails the test when the scope joins it.
+                if writer.is_finished()
+                    || (calls >= CALLS && replaces.load(Ordering::Relaxed) - start >= REPLACES)
+                {
+                    break None;
+                }
+            };
             stop.store(true, Ordering::Relaxed);
             assert_eq!(bad, None, "a replace in progress never refuses");
         });
