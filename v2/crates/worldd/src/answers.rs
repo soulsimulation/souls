@@ -8414,7 +8414,7 @@ fn edit_checker(
             let mut town = buildsafe::TownCopy::new(kinds.clone());
             let structure = sim::structure::Structure::from_entries(&entries);
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
-            let made_kinds = acts::loaded(&entries);
+            let mut made_kinds = acts::loaded(&entries);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -8586,7 +8586,7 @@ fn edit_checker(
                     // A form's things made where its body stands (#6520): E4's makes and G2's rule on the town, off
                     // the clock, as a set-down's; flat things only, so no walkers' maps.
                     CheckJob::Make(job) => {
-                        let (key, mut a) = *job;
+                        let (key, a) = *job;
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
                             Ok(s) => (s, false),
                             Err(s) => (s, true),
@@ -8598,19 +8598,15 @@ fn edit_checker(
                             .max(a.planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
-                        // Each kind by its name in the kinds loaded here: a form pins it by the world's header.
-                        for k in &mut a.kinds {
+                        // Each kind as the world's header pins it, read as the one loaded here of its plain name.
+                        for k in &a.kinds {
                             if made_kinds.get(k.as_str()).is_none()
-                                && let Some(n) = made_kinds
-                                    .admits()
-                                    .into_keys()
-                                    .find(|n| {
-                                        replica::world_model::plain(n)
-                                            == replica::world_model::plain(k.as_str())
-                                    })
-                                    .and_then(|n| Name::new(&n))
+                                && let Some(n) = made_kinds.admits().into_keys().find(|n| {
+                                    replica::world_model::plain(n)
+                                        == replica::world_model::plain(k.as_str())
+                                })
                             {
-                                *k = n;
+                                made_kinds.also_named(k.as_str(), &n);
                             }
                         }
                         let checked = match &mut set_downs {
@@ -8643,10 +8639,7 @@ fn edit_checker(
                                 detail: String::new(),
                             }),
                         };
-                        if events
-                            .send(Event::Made(Box::new((key, checked))))
-                            .is_err()
-                        {
+                        if events.send(Event::Made(Box::new((key, checked)))).is_err() {
                             break;
                         }
                         continue;

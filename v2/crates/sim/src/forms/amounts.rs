@@ -528,7 +528,8 @@ impl Cx<'_> {
     /// planner's and those its `create` sets (#4104, read against the kind's own; one refused, nothing is made). The
     /// planner's id is the one committed, so no id is minted here. Refused `thing-missing` when the parent is gone.
     pub fn made_here(&self, kind: &Name, inits: &[(Name, Init)], place: Made) -> R<Vec<Entry>> {
-        if self.view.at(place.parent).is_none() && self.view.tree.root() != place.parent {
+        let root = self.view.tree.handle(place.parent) == Some(self.view.tree.root());
+        if self.view.at(place.parent).is_none() && !root {
             return refuse("thing-missing", show(place.parent));
         }
         let inits = inits

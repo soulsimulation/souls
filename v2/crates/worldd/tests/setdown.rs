@@ -83,13 +83,37 @@ const CRATE: &str = "test:crate";
 const BENCH: &str = "test:bench";
 /// K10's body kind, as a birth writes it.
 const BODY: &str = "souls:body";
+/// #6520: two families whose forms make things where the body stands, with the kinds they make (their entries are
+/// the library's own, `content/kinds`).
+const LOAF: &str = "eden:loaf";
+const LOAF_HALF: &str = "eden:loaf_half";
+const LOAF_QUARTER: &str = "eden:loaf_quarter";
+const SHEET: &str = "eden:cutting_sheet";
+const PAPER_HALF: &str = "eden:paper_half";
+const PAPER_QUARTER: &str = "eden:paper_quarter";
+const PAPER_THREE_QUARTER: &str = "eden:paper_three_quarter";
 
 fn kinds() -> Vec<(&'static str, String)> {
-    [PLACE, VESSEL, RACK, PAIR, BODY, CRATE, BENCH]
-        .iter()
-        .enumerate()
-        .map(|(i, k)| (*k, full(k, i as u8 + 1)))
-        .collect()
+    [
+        PLACE,
+        VESSEL,
+        RACK,
+        PAIR,
+        BODY,
+        CRATE,
+        BENCH,
+        LOAF,
+        LOAF_HALF,
+        LOAF_QUARTER,
+        SHEET,
+        PAPER_HALF,
+        PAPER_QUARTER,
+        PAPER_THREE_QUARTER,
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, k)| (*k, full(k, i as u8 + 1)))
+    .collect()
 }
 
 fn fullname(plain: &str) -> String {
@@ -139,10 +163,10 @@ fn town() -> (Town, Id) {
     (town, ground)
 }
 
-/// The bodies' town: the world as built (its things, its header and rules), as a world builds it from its replica,
+/// The bodies' town: the world `built` builds (its things, its header and rules), as a world builds it from its replica,
 /// so a part the world writes installs on it (G3).
-fn world_town() -> (Town, Id) {
-    let r = world();
+fn world_town_on(built: fn() -> Replica) -> (Town, Id) {
+    let r = built();
     let ground = ground();
     let doors = Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next);
     let town = Town::new(r.tree().frozen(), ground, doors).expect("the town");
@@ -233,6 +257,13 @@ fn ours() -> BTreeMap<String, Kind> {
             (fullname(PAIR), k("activity", &[], &[], None)),
             (fullname(CRATE), k("thing", &[], &[], Some(2))),
             (fullname(BENCH), k("thing", &[], &[1], None)),
+            (fullname(LOAF), k("thing", &[], &[], Some(1))),
+            (fullname(LOAF_HALF), k("thing", &[], &[], Some(1))),
+            (fullname(LOAF_QUARTER), k("thing", &[], &[], Some(1))),
+            (fullname(SHEET), k("thing", &[], &[], Some(1))),
+            (fullname(PAPER_HALF), k("thing", &[], &[], Some(1))),
+            (fullname(PAPER_QUARTER), k("thing", &[], &[], Some(1))),
+            (fullname(PAPER_THREE_QUARTER), k("thing", &[], &[], Some(1))),
         ])
     }
 }
@@ -291,11 +322,52 @@ fn entries() -> Json {
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] } } }"#,
     )
     .unwrap();
+    let library = |text: &str| parse(text).expect("a library entry");
     Json::Obj(vec![
         (VESSEL.into(), vessel),
         (RACK.into(), rack),
         (CRATE.into(), crate_),
         (BENCH.into(), bench_entry()),
+        (
+            LOAF.into(),
+            library(include_str!("../../../../content/kinds/food/loaf.json")),
+        ),
+        (
+            LOAF_HALF.into(),
+            library(include_str!(
+                "../../../../content/kinds/food/loaf_half.json"
+            )),
+        ),
+        (
+            LOAF_QUARTER.into(),
+            library(include_str!(
+                "../../../../content/kinds/food/loaf_quarter.json"
+            )),
+        ),
+        (
+            SHEET.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/cutting_sheet.json"
+            )),
+        ),
+        (
+            PAPER_HALF.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/paper_half.json"
+            )),
+        ),
+        (
+            PAPER_QUARTER.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/paper_quarter.json"
+            )),
+        ),
+        (
+            PAPER_THREE_QUARTER.into(),
+            library(include_str!(
+                "../../../../content/kinds/paper_cutting/paper_three_quarter.json"
+            )),
+        ),
     ])
 }
 
@@ -429,9 +501,9 @@ fn world_with(rules: &TreeRules) -> Replica {
     r
 }
 
-/// The world's bodies: none; one seat, its stand point at the first birth's spot.
-fn bodies() -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = world_town();
+/// The bodies of the world `built` builds: none; one seat, its stand point at the first birth's spot.
+fn bodies_on(built: fn() -> Replica) -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = world_town_on(built);
     let mut b = Bodies::new(town, 50_000)?;
     let chair_def = decode(&fixture_bytes(CHAIR)?).unwrap();
     let s = first_spot();
@@ -550,6 +622,8 @@ struct Run {
     world: answers::World,
     store: Mem,
     path: std::path::PathBuf,
+    /// The world as built, which the log is replayed on.
+    built: fn() -> Replica,
 }
 
 fn serve(tag: &str) -> (Run, Client, Client) {
@@ -562,9 +636,19 @@ fn serve_on(
     store: Mem,
     text: Option<std::sync::Arc<sim::text::Store>>,
 ) -> (Run, Client, Client) {
+    serve_built(tag, store, text, world)
+}
+
+/// [`serve_on`] on the world `built` builds.
+fn serve_built(
+    tag: &str,
+    store: Mem,
+    text: Option<std::sync::Arc<sim::text::Store>>,
+    built: fn() -> Replica,
+) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| bodies_on(built)));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
         entry: (ground(), entry()),
@@ -576,7 +660,7 @@ fn serve_on(
         kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(built(), rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("e4c-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -593,7 +677,16 @@ fn serve_on(
         Client(s, soul, 0)
     };
     let (a, b) = (client(ada()), client(bo()));
-    (Run { world, store, path }, a, b)
+    (
+        Run {
+            world,
+            store,
+            path,
+            built,
+        },
+        a,
+        b,
+    )
 }
 
 impl Run {
@@ -614,7 +707,7 @@ impl Run {
 
     /// The world's replica as of now: the world as built with every logged part applied.
     fn replay(&self) -> Replica {
-        let mut r = world();
+        let mut r = (self.built)();
         for p in self.log() {
             if !p.effects.is_empty() {
                 r.apply(&p).expect("the log replays");
@@ -1422,5 +1515,227 @@ mod makes {
             feet.iter().all(near),
             "made at the controller's pose: {feet:?}"
         );
+    }
+}
+
+/// #6520: the form's half of a `create` into `here`. Served: a Soul's form whose effects make things where its body
+/// stands asks the world for their places when its steps are done, waits for the edit checker's answer, and commits
+/// the whole form in one part, or ends by the answer's refusal with nothing changed. Both families the library has:
+/// a loaf halved and quartered at a meal, a sheet cut at a makers' table.
+mod served_makes {
+    use super::*;
+
+    fn loaf() -> Id {
+        id(30)
+    }
+    fn sheet() -> Id {
+        id(31)
+    }
+    fn cover() -> Id {
+        id(32)
+    }
+
+    /// Where the loaf lies: open ground 4 m south and 2 m west of the first birth's spot, clear of the world's things.
+    fn loaf_at() -> Vec3 {
+        let s = first_spot();
+        Vec3::new(s.x - 2_000_000, 0, s.z + 4_000_000)
+    }
+
+    /// Where the sheet lies: 2 m east of the first birth's spot and 4 m south.
+    fn sheet_at() -> Vec3 {
+        let s = first_spot();
+        Vec3::new(s.x + 2_000_000, 0, s.z + 4_000_000)
+    }
+
+    /// [`world`] with `more` written after it as one part.
+    fn with(more: impl FnOnce(u64) -> Vec<Value>) -> Replica {
+        let mut r = world();
+        let next = r.tree().to_state().next;
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(r.header().hash().to_bytes())),
+            (2, Value::Array(more(next))),
+        ])))
+        .unwrap();
+        r.apply(&Part::read(&part).unwrap())
+            .expect("the things as placed");
+        r
+    }
+
+    /// The world with a loaf and a cutting sheet on the open ground.
+    fn world_makes() -> Replica {
+        with(|next| {
+            vec![
+                create(next, loaf(), LOAF, ground(), loaf_at()),
+                create(next + 1, sheet(), SHEET, ground(), sheet_at()),
+            ]
+        })
+    }
+
+    /// The world with the loaf alone, under a low sheet 8 m square laid round it (10 mm high: walked over, but no
+    /// piece may overlap it), so no place within the planner's rings is free.
+    fn world_boxed() -> Replica {
+        let rows = vec![Value::Array(
+            [0u64, 0, 4000, 4000, 0, 0, 10].map(Value::Uint).to_vec(),
+        )];
+        with(|next| {
+            vec![
+                create(next, loaf(), LOAF, ground(), loaf_at()),
+                create_with(
+                    next + 1,
+                    cover(),
+                    RACK,
+                    ground(),
+                    loaf_at(),
+                    BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(rows))]),
+                ),
+            ]
+        })
+    }
+
+    /// The things of plain kind `kind` on the open ground: each one's id and place.
+    fn made(r: &Replica, kind: &str) -> Vec<(Id, Vec3)> {
+        let t = r.tree();
+        let g = t.handle(ground()).expect("the ground");
+        t.children(g)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .filter(|n| replica::world_model::plain(n.kind().as_str()) == kind)
+            .map(|n| (n.id(), n.place().expect("placed").position))
+            .collect()
+    }
+
+    /// Whether `node` is in the tree.
+    fn there(r: &Replica, node: Id) -> bool {
+        r.tree().handle(node).is_some()
+    }
+
+    /// Where `body` stands at the end of the log (its last row).
+    fn stands(run: &Run, body: Id) -> Vec3 {
+        *track(run, body).last().expect("the body's track")
+    }
+
+    /// The pieces' outlines (half width and depth, µm, as the body faces) never overlap, and none is under the body.
+    fn apart(pieces: &[(Id, Vec3)], half: [i64; 2], body: Vec3) {
+        for (i, (_, a)) in pieces.iter().enumerate() {
+            let from_body = ((a.x - body.x).pow(2) + (a.z - body.z).pow(2)).isqrt();
+            assert!(
+                from_body > 200_000,
+                "a piece under the body: {from_body} um"
+            );
+            assert!(from_body < 3_500_000, "a piece by the body: {from_body} um");
+            for (_, b) in &pieces[i + 1..] {
+                let clear = (a.x - b.x).abs() >= 2 * half[0] || (a.z - b.z).abs() >= 2 * half[1];
+                assert!(clear, "two pieces overlap: {a:?} and {b:?}");
+            }
+        }
+    }
+
+    /// A1 and A6: a seeded body halves a loaf: the loaf is gone and two halves lie by the body, each takeable; the log
+    /// replays to the same pieces after a restart.
+    #[test]
+    fn a1_a6_halve_makes_two_halves_by_the_body_kept_across_a_restart() {
+        let (run, mut a, _b) = serve_built("m6520-halve", Mem::with(Vec::new()), None, world_makes);
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let halved = a.act("eden:halve", Some(loaf()), BTreeMap::new());
+        println!("#6520 A1 halve: {halved:?}");
+        halved.expect("the halve lands: one receipt");
+        let r = run.replay();
+        assert!(!there(&r, loaf()), "the loaf is gone");
+        let halves = made(&r, LOAF_HALF);
+        println!("#6520 A1 halves: {halves:?}");
+        assert_eq!(halves.len(), 2, "two halves");
+        let at = stands(&run, body);
+        // A half is 170 by 200 mm.
+        apart(&halves, [85_000, 100_000], at);
+        for (h, _) in &halves {
+            let n = r.tree().node(r.tree().handle(*h).unwrap()).unwrap();
+            assert!(
+                matches!(n.place().unwrap().support, Support::Surface { surface, .. } if surface == ground()),
+                "on the ground"
+            );
+        }
+        // Each takeable: the first into a hand, then the second into the other.
+        for (h, _) in &halves {
+            let taken = a.act("eden:take", Some(*h), BTreeMap::new());
+            println!("#6520 A1 take {h:?}: {taken:?}");
+            taken.expect("a half is taken");
+            assert_eq!(super::at(&run.replay(), *h).0, Some(body), "held");
+        }
+        // A6: a restart from the log replays to the same state.
+        let before = run.replay();
+        let bytes = run.bytes();
+        run.stop();
+        let (again, _a2, _b2) =
+            serve_built("m6520-halve-restart", Mem::with(bytes), None, world_makes);
+        let after = again.replay();
+        assert!(!there(&after, loaf()), "the loaf is still gone");
+        for (h, _) in &halves {
+            assert_eq!(
+                super::at(&after, *h),
+                super::at(&before, *h),
+                "a half is where it was"
+            );
+        }
+        assert_eq!(
+            after.tree().to_state(),
+            before.tree().to_state(),
+            "the same state"
+        );
+        again.stop();
+    }
+
+    /// A2: a quartered loaf gives four pieces, no two overlapping.
+    #[test]
+    fn a2_quarter_makes_four_pieces_never_overlapping() {
+        let (run, mut a, _b) =
+            serve_built("m6520-quarter", Mem::with(Vec::new()), None, world_makes);
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let done = a.act("eden:quarter", Some(loaf()), BTreeMap::new());
+        println!("#6520 A2 quarter: {done:?}");
+        done.expect("the quarter lands");
+        let r = run.replay();
+        assert!(!there(&r, loaf()), "the loaf is gone");
+        let quarters = made(&r, LOAF_QUARTER);
+        println!("#6520 A2 quarters: {quarters:?}");
+        assert_eq!(quarters.len(), 4, "four quarters");
+        // A quarter is 170 by 100 mm.
+        apart(&quarters, [85_000, 50_000], stands(&run, body));
+        run.stop();
+    }
+
+    /// A3: the other family: a cut sheet makes its paper piece where the cutter stands, and the sheet is cut.
+    #[test]
+    fn a3_cut_half_makes_the_paper_piece() {
+        let (run, mut a, _b) = serve_built("m6520-cut", Mem::with(Vec::new()), None, world_makes);
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let body = run.body_of(ada()).expect("born");
+        let cut = a.act("eden:cut_half", Some(sheet()), BTreeMap::new());
+        println!("#6520 A3 cut_half: {cut:?}");
+        cut.expect("the cut lands");
+        let r = run.replay();
+        assert!(there(&r, sheet()), "the sheet stays, cut");
+        let pieces = made(&r, PAPER_HALF);
+        println!("#6520 A3 pieces: {pieces:?}");
+        assert_eq!(pieces.len(), 1, "one paper piece");
+        apart(&pieces, [150_000, 200_000], stands(&run, body));
+        run.stop();
+    }
+
+    /// A4: with no clear place for a piece (the body's ground covered round it) the form is refused
+    /// `setdown.no-room`, and nothing changes: the loaf is still there and nothing is made.
+    #[test]
+    fn a4_no_clear_place_refuses_whole_and_the_loaf_remains() {
+        let (run, mut a, _b) = serve_built("m6520-boxed", Mem::with(Vec::new()), None, world_boxed);
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        let refused = a.act("eden:halve", Some(loaf()), BTreeMap::new());
+        println!("#6520 A4 halve, boxed in: {refused:?}");
+        assert_eq!(refused, Err("setdown.no-room".to_owned()));
+        let r = run.replay();
+        assert!(there(&r, loaf()), "the loaf remains");
+        assert!(made(&r, LOAF_HALF).is_empty(), "nothing is made");
+        run.stop();
     }
 }

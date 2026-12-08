@@ -3759,7 +3759,9 @@ impl Acts {
                             })
                             .collect(),
                     ),
-                    Err(r) => MakePlan::Refused(Name::new(r.name).unwrap_or_else(|| name("setdown.no-room"))),
+                    Err(r) => MakePlan::Refused(
+                        Name::new(r.name).unwrap_or_else(|| name("setdown.no-room")),
+                    ),
                 },
             };
             makes.ready.insert(key, plan);

@@ -2241,9 +2241,11 @@ impl Runner {
                     match host.plan_makes(self.at, &self.makes) {
                         replica::host::MakePlan::Pending => {
                             if self.timer.is_none() {
-                                self.timer = Some(
-                                    host.set_timer(self.limits.step_move, name("souls:form-deadline")),
-                                );
+                                self.timer =
+                                    Some(host.set_timer(
+                                        self.limits.step_move,
+                                        name("souls:form-deadline"),
+                                    ));
                             }
                             self.planning = true;
                             return Next::Planning;

@@ -262,6 +262,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     let kinds = Json::Obj(Vec::new());
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([(id, body)])),
         carrying: Arc::new(BTreeSet::new()),
@@ -279,6 +280,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::clone(&map),
     };
     sim::commit::mark_clock_thread();
@@ -696,6 +698,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = |point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -713,6 +716,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     // A point 1 m along the building's own x, 0.1 m up, in the ground's frame.
@@ -773,6 +777,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
     let kinds = Json::Obj(Vec::new());
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -790,6 +795,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         walk_moves: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let up = Vec3::new(1_000_000, room_y + 1_000_000, 0);
@@ -967,6 +973,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
     let id = Id::new(Scope([0xca; 16]), 1).unwrap();
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = |thing: Id, point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -984,6 +991,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let on = sight(square, "east")
@@ -1232,6 +1240,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
     let split = town.split(1);
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([below, on, outside, beside])),
         carrying: Arc::new(BTreeSet::new()),
@@ -1254,6 +1263,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let at_point = |body: Id, thing: Id, p: &str| {
@@ -1330,6 +1340,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
     );
     let toward = BTreeMap::from([(me, room), (you, building)]);
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let aimed = |entry: &Json, body: Id, point: &str| {
         let kinds = Json::Obj(vec![(plain(b.kind()).to_owned(), entry.clone())]);
         Sight {
@@ -1349,6 +1360,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             goals: BTreeSet::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
+            makes: &makes,
             map: Arc::new(Versions::default()),
         }
         .aimed(body, &Name::new(point).unwrap())
@@ -1453,6 +1465,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
     }
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
         carrying: Arc::new(BTreeSet::new()),
@@ -1470,6 +1483,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     // The press move's reach (content/moves/press.json), the move a motorboat's key and a narrowboat's hatch take.
@@ -1600,6 +1614,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
     let split = town.split(1);
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
         carrying: Arc::new(BTreeSet::new()),
@@ -1617,6 +1632,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let d = |from: u64, to: u64| {
