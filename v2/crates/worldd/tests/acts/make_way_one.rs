@@ -167,8 +167,20 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
         .collect();
     let mut closest = (i64::MAX, w1(), w1(), 0);
     let mut walked = 0;
+    // `MAKE_WAY_TRACE=1`: every body's place each tick, relative to the first walker's start, for a drawing of it.
+    let trace = std::env::var_os("MAKE_WAY_TRACE").is_some();
     for _ in 0..600 {
         tick(&mut b, &mut ended, &mut entries);
+        if trace {
+            let row: Vec<String> = ids
+                .iter()
+                .map(|&n| {
+                    let p = place(&b, n);
+                    format!("{},{}", p.x - at1().x, p.z - at1().z)
+                })
+                .collect();
+            println!("TRACE {} {}", b.runner.now, row.join(" "));
+        }
         for (i, &p) in ids.iter().enumerate() {
             for &q in &ids[i + 1..] {
                 let g = gap_of(place(&b, p), place(&b, q));
