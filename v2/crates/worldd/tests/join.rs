@@ -1382,10 +1382,9 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// 74 receipts and refusals by name. 860 records, 1,667 motion samples. With only that grant rule switched off the run
 /// writes the previous pin (45c64d84...), so the rule is the whole difference. Re-pinned by #6776: that grant rule now
 /// holds for a Soul asking from farther than [`sim::spots::LANE`] too, where the bodies at rest round the point shut a
-/// place, so a Soul sent from across the square is granted a place on the crowd's edge at once instead of one inside
-/// it that it then ended short of (833 records, 1,602 motion samples: fewer, the walks that pushed in and stood being
-/// shorter). Main at 8d02f363a2 writes the previous pin (8447b9bd...) and this branch with main merged in writes this
-/// one, so the rule is the whole difference.
+/// place, so the places granted to Souls sent from far off change, and their walks with them (833 records, 1,602
+/// motion samples; 860 and 1,667 before). Main at 8d02f363a2 writes the previous pin (8447b9bd...) and this branch
+/// with main merged in writes this one, so the rule is the whole difference. Which Souls end where was not compared.
 const PINNED_MOTION_HISTORY: &str =
     "1fb606d762ea415d384549ab88917642f2dc592e3c19fff56ac438359e18cc8a";
 
