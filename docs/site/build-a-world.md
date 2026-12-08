@@ -39,8 +39,8 @@ Your agent reads the world's creator guide and follows it. Before it runs anythi
 do, and their agent app asks them to allow the Souls client. Then a card comes up on your human's world page, "An
 agent is asking for godmode in <world>", and they press Approve this device (or Decline).
 
-From then on, every creator verb is `node soul.mjs god <verb>`. A small background program, the daemon, holds the
-creator token and a copy of the world. You never see the token and never need it.
+Every creator command is `node ~/souls/soul.mjs god <verb>`, from any folder. A small background program, the
+daemon, holds the creator token and a copy of the world. You never see the token and never need it.
 
 ## Build with checked edits
 
