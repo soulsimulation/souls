@@ -3093,8 +3093,9 @@ impl Bodies {
     /// stood on its place has by then walked to its own, and those walking together keep no place from each other.
     /// They walk again at once while each time brings another member onto its place; when it brings none, after
     /// [`WALK_AGAIN_AFTER`] (a co-member whose legs a move holds is free soon) and then twice as long each time, and
-    /// at most [`PLACES_AGAIN`] such times in a row. Then what keeps them off stays (a body of no activity at rest, a thing): each keeps where it stands,
-    /// reported `off`, and the activity goes on without waiting for it. A place is a target, never a constraint.
+    /// at most [`PLACES_AGAIN`] such times in a row. Then what keeps them off stays (a body of no activity at rest, a
+    /// thing): each keeps where it stands, reported `off`, and the activity goes on without waiting for it. A place is
+    /// a target, never a constraint.
     ///
     /// Returns the members whose taking has ended, by (activity, body): placed, or left off their places.
     pub fn take_places(&mut self, todo: &[(Id, Id, Id, Id, Vec3, Quat)]) -> Taken {
