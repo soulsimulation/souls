@@ -223,6 +223,9 @@ export class V2Bridge {
 
   stop(): void { this.worker?.terminate(); this.worker = null; }
 
+  /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
+  hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
+
   /** #4535: reload the page for a stream format its bundle cannot read (stream-format.ts); a test replaces it. */
   reloadFor: (format: number) => boolean = (format) => reloadForFormat(format);
 
