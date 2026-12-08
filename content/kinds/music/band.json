@@ -508,7 +508,7 @@
           "true": 700,
           "false": 0
         },
-        "tune": "tune:sunday_stroll",
+        "tune_from": "tune",
         "link": "player",
         "reach_mm": 24000
       }

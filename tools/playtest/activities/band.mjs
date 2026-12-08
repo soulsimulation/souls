@@ -57,6 +57,8 @@ async function pageOn(page, dir, log) {
   const canvas = tab.locator('canvas[aria-label="Live 3D view of the world"]');
   return {
     still: (file) => canvas.screenshot({ path: file }),
+    /** A2 (#6484): the tune rows the page hears now (thing, row, piece, link ends, gain) and the notes it scheduled. */
+    sound: () => tab.evaluate(() => { const s = window.__edenSound; s?.unlock?.(); const st = s?.state?.(); return { ctx: st?.ctx ?? null, rows: st?.tunes?.rows ?? [], notes: s?.tuneLog?.() ?? [] }; }),
     async close() { const v = tab.video(); await ctx.close(); await browser.close(); return v ? v.path() : null; },
   };
 }
@@ -136,9 +138,12 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     out.hearing = { control, line, seats: rows };
     log(`hearing: control ${JSON.stringify(control)}; ${JSON.stringify(rows)}`);
     const t0 = Date.now();
+    if (tab) await tab.sound(); // the audio clock starts on the page's first gesture
     for (const at of [20, 45]) { await sleep(Math.max(0, t0 + at * 1000 - Date.now())); if (tab) await tab.still(join(dir, 'shots', `band-playing-${at}.png`)); }
+    if (tab) out.sound = { playing: await tab.sound() };
     await sleep(Math.max(0, t0 + playS * 1000 - Date.now()));
     out.ended = await lead.cli('act', `end_tune:${band.id}`, '--wait');
+    if (tab) { await sleep(1000); out.sound.ended = await tab.sound(); log(`sound: playing ${JSON.stringify(out.sound.playing.rows)}; a second after the end ${JSON.stringify(out.sound.ended.rows)}`); }
     await sleep(5000);
     if (tab) await tab.still(join(dir, 'shots', 'band-ended.png'));
     out.after = await seats[0].cli('look');
