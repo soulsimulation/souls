@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { juggledHands, recordedJuggles } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
-import { juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle.ts';
+import { juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { cut, gestureFrom, juggleAt, juggleFrom, type Gesture } from './take-gestures.ts';
 import { chunkOf, TICKS, TICK_US, type Body } from './takes.ts';
 

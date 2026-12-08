@@ -1,5 +1,5 @@
 import type {SampledEntity} from '../../engine/take/replay.ts';
-import {juggleBalls,juggleHand,type JuggleV1} from '../../engine/items/juggle.ts';
+import {juggleBalls,juggleHand,type JuggleV1} from '../../engine/items/juggle-pattern.ts';
 export type RecordedGame={kind:'frisbee'|'petanque'|'volleyball';group:string;players:string[];flightPolicy?:'clear-v1';since?:number;joinedAt?:number;releaseTick?:number;releaseFrameTick?:number;releaseFrom?:number;waiting?:boolean;from?:string;to?:string|null;throwTick?:number;landTick?:number;turn?:number;end?:number;jack?:[number,number];at?:[number,number];boules?:{by:string;at:[number,number]}[]};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
