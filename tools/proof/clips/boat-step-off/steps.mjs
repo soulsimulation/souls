@@ -10,6 +10,15 @@ await cast({ souls: [{ name: 'Ana', owner: 'admin' }] });
 const boat = await find('Ana', 'harbour-rowing-boat-1');
 if (!boat) throw Error('kit: harbour-rowing-boat-1 not found');
 log(`Ana ride ${boat.id}`, await soul('Ana').cli('act', `ride:${boat.id}`, '--wait'));
+// The ride is answered once it is under way: wait (off camera) until her own copy has her in the boat, at most 5 min.
+const ana = soul('Ana'), t0 = Date.now();
+for (let i = 0; ; i++) {
+  const at = await ana.cli('inspect', ana.info().body);
+  if ([boat.id, boat.name].includes(at.parent?.id ?? at.parent)) { log('Ana in the boat', { parent: at.parent, slot: at.slot ?? null }); break; }
+  if (i % 10 === 0) log('Ana not in the boat yet', at);
+  if (Date.now() - t0 > 300_000) throw Error('kit: Ana never sat in the rowing boat');
+  await new Promise((r) => setTimeout(r, 2000));
+}
 
 export default async function steps(page, { mark }) {
   await page.waitForTimeout(2000);
