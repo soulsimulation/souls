@@ -2097,8 +2097,11 @@ if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone buildi
     ) -> Result<Assembled, String> {
         // One cut of the open ground and one read of its buildings, shared with the map (S5, 0.133): the squares cut
         // on at most `threads` threads, and the buildings the map read, in the same order as reading them again gave.
+        let pt = std::time::Instant::now();
         let open = OpenGround::of(tree, ground, size.radius_mm())?;
+        let p1 = pt.elapsed().as_micros();
         let cuts = open.cut_all(threads);
+        let p2 = pt.elapsed().as_micros();
         // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
         let terrain = open.terrain().cloned().map(Arc::new);
         // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
@@ -2152,8 +2155,10 @@ if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone buildi
         } else {
             (map_of(), ground_of())
         };
+        let p3 = pt.elapsed().as_micros();
         let (map, mut read, joins) = built?;
         let (surface, meets, squares, square_pieces, square_flags) = ground_part;
+        eprintln!("edit-prof assemble {size:?} open_of {p1} cut_all {} ({} squares) index+map+ground {} us", p2 - p1, cuts.len(), p3 - p2);
         let mut surfaces = BTreeMap::new();
         let gdoors = ground_doors(tree, ground)?;
         surfaces.insert(ground, surface);
