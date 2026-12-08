@@ -638,7 +638,7 @@ mod tests {
     }
     fn burst_dir(name: &str) -> PathBuf {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../.local/inbox-7045")
+            .join("../../../.local/inbox-7045-store")
             .join(name);
         let _ = fs::remove_dir_all(&path);
         path
