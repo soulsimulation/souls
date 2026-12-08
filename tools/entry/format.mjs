@@ -1134,7 +1134,14 @@ function form(f, path, ctx, err) {
       };
       if ('to' in e) {
         if (!isObj(e.to)) err(`${p}.to`, '{"next": <a role of this kind>}');
-        else { only(e.to, ['next'], `${p}.to`, err); nextRole(e.to.next, `${p}.to.next`); }
+        else {
+          only(e.to, ['next'], `${p}.to`, err); nextRole(e.to.next, `${p}.to.next`);
+          // The pass reads the actor's place in the role (#7028): after the actor's own unlink of that role it holds
+          // none, so the pass finds no next holder and only takes the link down, ending the round.
+          const at = f.effects.indexOf(e);
+          const first = f.effects.findIndex((o, j) => j < at && isObj(o) && o.change === 'unlink' && o.link === e.to.next && (o.from === 'actor' || o.from === 'all'));
+          if (first >= 0) err(`${p}.to.next`, `pass-after-role-unlink: passed on after effects.${first} unlinks the actor's ${e.to.next}, so it finds no next holder and the round ends; put it first`);
+        }
         if (e.from !== 'actor') err(`${p}.from`, 'actor: only the actor\'s own link is passed on');
       }
       // An unlink may free every end of the link on this thing (`all`: anyone takes down an out-of-date poster); it
