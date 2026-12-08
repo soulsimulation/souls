@@ -32,9 +32,9 @@
 // shot is probed at every decision and a successor before it is taken; a place the scene contradicts is not trusted
 // for a while.
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
-import { SAMPLES, STEP, SubjectModel, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
+import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import { INTERIOR, lensFor, type Interior } from '../interior.ts';
-import { arriving, BAND, BEAT, candidates, DEG, eyeOf, judge, kindOf, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
+import { arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, judge, kindOf, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
 
 /** The camera as the page has it. `safe`: the part of the frame no panel covers (-1 to 1 across and up; the whole
  *  frame without), which the subject is sized for and composed in. */
@@ -43,6 +43,11 @@ export type View = {
   /** Toward the sun, a unit vector, by day (C15: the sun is kept out of the lens); null or unset when not known. */
   sun?: Vec3 | null;
 };
+/** #6512: the planner's answer to the stage's preference (`SubjectIn.prefer`) on the frame it was given: taken (the
+ *  running shot is the travelling shot asked, or the move asked has begun or begins on the next frame), or refused
+ *  and why: `moving` / `still` (it does not fit what the subject does), `none` (no shot of that kind passes the
+ *  planner's checks), `path` (none whose whole path is clear), `wait` (the camera is still on its way to its shot). */
+export type Preferred = { taken: boolean; kind?: Prefer['kind']; move?: 'arc' | 'push'; why: string | null };
 export type Reason = 'start' | 'ahead' | 'better' | 'wait' | 'ease' | 'replan' | 'cut' | 'stuck' | 'enter' | 'exit' | 'recover';
 export type Pose = {
   eye: Vec3; look: Vec3; fov: number;
@@ -126,6 +131,10 @@ const tmp: Vec3 = [0, 0, 0], tmp2: Vec3 = [0, 0, 0];
 const ASIDE = 45 * DEG;
 /** #6977: how long where the camera stood for a subject is remembered (seconds: the rundown's repeat window). */
 const RECENT = 180;
+/** #6512: a moving shot's whole path is checked every `step` seconds of it. An arc goes this far round a still subject
+ *  (degrees, the likeliest first), a push in to this share of its distance; a move waits at most `settle` seconds for
+ *  the camera to reach its shot. */
+export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2 };
 
 export class FollowPlanner {
   /** The running shot and its successor (null before the first frame, or when nothing else stands). */
@@ -182,6 +191,11 @@ export class FollowPlanner {
    *  only (`direct`). */
   private stood: { key: string; eye: Vec3; t: number; close: boolean }[] = [];
   private subjectKey = '';
+  /** #6512: this frame's preference (`SubjectIn.prefer`, with `direct` only), the answer to it (null: none this
+   *  frame), and a move that begins on the frame after a cut, from the shot cut to (`moveFrom`). */
+  private prefer: Prefer | null = null;
+  preferred: Preferred | null = null;
+  private moveNext: Shot | null = null; private moveFrom: Shot | null = null;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -198,6 +212,10 @@ export class FollowPlanner {
     this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = null;
     this.sceneIn = null; this.sceneId = null; this.sceneSide = 0;
   }
+
+  /** #6512: the subject as the last frame had it (null before one): its forecast is what Broadcast's stage checks a
+   *  walker's stretch on, so the stage makes no prediction of its own. */
+  get last(): Subject | null { return this.subject; }
 
   /** C19: the side of the scene's line a shot's camera stands on, seen from the scene's centre (0 without a line). */
   private sceneSideOf(s: Subject, shot: Shot): number {
@@ -246,7 +264,7 @@ export class FollowPlanner {
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
     // C19: the scene this subject belongs to; a new one (or none) forgets the side of the last one's line
-    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
+    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close; this.prefer = this.direct ? input.prefer ?? null : null; this.preferred = null; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
     // (#5771: the scene on screen stays the scene: a beat from it to one of its members, or back, is no change of scene)
     this.glide = this.direct && (this.same || this.fresh || (!!this.sceneIn && this.sceneIn.id === this.sceneId));
     if ((this.sceneIn?.id ?? null) !== this.sceneId) { this.sceneId = this.sceneIn?.id ?? null; this.sceneSide = 0; }
@@ -259,6 +277,8 @@ export class FollowPlanner {
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) return indoors;
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
+    // (#6512: a move asked on the frame of a cut begins now, from where the cut set the camera down)
+    if (this.moveNext) { if (this.shot === this.moveFrom && !s.jumped && !this.fresh) this.take(t, this.moveNext, 'better'); this.moveNext = this.moveFrom = null; }
     this.rig.line = s.line;
     // (C15: no cut of the executor's own with the Soul about to go into a room, or walking up to its destination: the
     // cut inside, or the beat, is coming, and two cuts fell 1.2 s apart at a church door)
@@ -274,6 +294,7 @@ export class FollowPlanner {
       for (; p.at < end; p.at++) { const v = judge(this.space, p.s, p.shots[p.at], p.from, t, this.distrust, false, p.ctx); if (v.ok) p.out.push({ shot: p.shots[p.at], v }); }
       if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.decide(t, p.s, p.out.sort((a, b) => b.v.score - a.v.score), p.ctx); }
     }
+    if (this.prefer?.move) this.preferMove(t, s, view);
     const shot = this.shot!;
     // C19: the camera takes the side of the scene's line its first shot off the line stands on, and keeps it (a high
     // wide is above the scene, and the way down from it chooses; a big scene's high wide is its shot, and takes it)
@@ -374,7 +395,16 @@ export class FollowPlanner {
     const back = !near && this.fresh ? this.beforeClose : null;
     const aside = (c: { shot: Shot }) => !back || from(back)(c);
     const fresh = this.fresh ? rest.filter((c) => this.clearly(s, c.shot, view.eye)) : [];
-    const best = near ?? (back ? pick(fresh.filter((c) => aside(c) && anew(c))) ?? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh.filter(anew)) ?? pick(fresh) : null) ?? pick(rest);
+    let best = near ?? (back ? pick(fresh.filter((c) => aside(c) && anew(c))) ?? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh.filter(anew)) ?? pick(fresh) : null) ?? pick(rest);
+    // #6512: the travelling shot the stage asks, where one passes the planner's checks and its whole path is clear (a
+    // fresh one where one stands)
+    const ask = this.prefer?.kind ? this.prefer : null;
+    if (ask && !near) {
+      const meets = (c: { shot: Shot; v: Verdict }) => this.meets(c.shot, ask) && c.v.lasts >= NEVER && this.whole(s, c.shot, eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), 0);
+      const want = s.moving ? pick(fresh.filter(meets)) ?? pick(rest.filter(meets)) : null;
+      if (want) best = want;
+      this.preferred = { taken: !!want, kind: ask.kind, why: want ? null : !s.moving ? 'still' : rest.some((c) => this.meets(c.shot, ask)) ? 'path' : 'none' };
+    }
     if (best && this.direct) this.stood.push({ key: this.subjectKey, eye: eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), t, close: best.shot.kind === 'close' });
     if (near && !this.beforeClose) this.beforeClose = [view.eye[0], view.eye[1], view.eye[2]];
     else if (!near && this.fresh) this.beforeClose = null;
@@ -488,6 +518,81 @@ export class FollowPlanner {
       px = x; py = y; pz = z;
     }
     return true;
+  }
+
+  /** #6512: whether `shot` is the travelling shot asked: its kind, on the side asked (a shot within 10 degrees of the
+   *  line of travel is on either side). */
+  private meets(shot: Shot, p: Prefer): boolean {
+    if (!p.kind) return true;
+    if (shot.anchor || shot.kind !== p.kind || shot.drop) return false;
+    const across = Math.sin(shot.az);
+    return !p.side || Math.abs(across) < Math.sin(10 * DEG) || (across > 0 ? 'right' : 'left') === p.side;
+  }
+
+  /** #6512: a moving shot's whole path, checked once before it starts: every `PREFER.step` seconds of it the camera
+   *  stands with room round it, in sight of where it stood before, and sees the subject's head where the forecast has
+   *  it then. From `from`, over `over` seconds: a hold is slid to in a straight line; a travelling shot is ridden round
+   *  the subject, and checked on to the forecast's end. */
+  private whole(s: Subject, to: Shot, from: Vec3, over: number): boolean {
+    const sp = this.space, c = s.centre, head = Math.min(s.height, 2.6) * 0.9, end = to.anchor ? over : Math.max(over, HORIZON);
+    const b0 = Math.atan2(from[2] - c[2], from[0] - c[0]), d0 = Math.hypot(from[0] - c[0], from[2] - c[2]), h0 = from[1] - c[1], db = wrap(to.frame + to.az - b0);
+    let px = from[0], py = from[1], pz = from[2];
+    for (let at = PREFER.step; at <= end + 1e-9; at += PREFER.step) {
+      const u = over > 0 ? Math.min(1, at / over) : 1, e = u * u * (3 - 2 * u), k = Math.min(SAMPLES - 1, Math.round(at / STEP)) * 3;
+      const cx = s.path[k], cy = s.path[k + 1], cz = s.path[k + 2];
+      let x: number, y: number, z: number;
+      if (to.anchor) { x = from[0] + (to.anchor[0] - from[0]) * e; y = from[1] + (to.anchor[1] - from[1]) * e; z = from[2] + (to.anchor[2] - from[2]) * e; }
+      else { const b = b0 + db * e, d = d0 + (to.dist - d0) * e; x = cx + Math.cos(b) * d; y = cy + h0 + (to.height - h0) * e; z = cz + Math.sin(b) * d; }
+      // (the sight line stops short of the subject's own shell: the thing it uses is no wall)
+      const flat = Math.hypot(x - cx, z - cz), f = flat > 1e-6 ? Math.min(0.9, s.shell / flat) : 0;
+      if (sp.clearance(x, y, z, 1) < ROOM || sp.sight(px, py, pz, x, y, z) === 1 || sp.sight(x, y, z, cx + (x - cx) * f, cy + head, cz + (z - cz) * f) === 1) return false;
+      px = x; py = y; pz = z;
+    }
+    return true;
+  }
+
+  /** #6512: the slow move the stage asks round a still subject (`Prefer.move`), checked whole before it starts: an arc
+   *  of 20 to 40 degrees round it, on the open side and never across its line of action; where none is clear, a push
+   *  in; where that is not clear either, nothing (the shot stays still). Taken at once, or on the frame after a cut
+   *  (from where the cut sets the camera down); never while a move runs. */
+  private preferMove(t: number, s: Subject, view: View): void {
+    const p = this.prefer!, shot = this.shot, T = TUNING;
+    if (!shot || this.moveNext || (shot.over && t - this.since < shot.over)) return;
+    if (s.moving || s.kind === 'ride' || s.rider || shot.high || shot.kind === 'close') { this.preferred = { taken: false, move: p.move, why: s.moving ? 'moving' : 'none' }; return; }
+    const c = s.centre, at = eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]), e = this.rig.eye;
+    // (on its way to its shot, the move waits for the camera to come to it, for `settle` seconds at most)
+    if (!this.pendingCut && Math.hypot(e[0] - at[0], e[1] - at[1], e[2] - at[2]) > 0.6 && t - this.since < PREFER.settle) { this.preferred = { taken: false, move: p.move, why: 'wait' }; return; }
+    const from: Vec3 = this.pendingCut ? at : [e[0], e[1], e[2]];
+    const ctx = this.scene(t, s, view), b0 = Math.atan2(from[2] - c[2], from[0] - c[0]), d0 = Math.max(2.4, Math.hypot(from[0] - c[0], from[2] - c[2])), h0 = from[1] - c[1];
+    const place = (b: number, d: number, move: 'arc' | 'push'): Shot => ({ kind: 'hold', az: wrap(b - s.front), frame: s.front, dist: d, height: h0, fov: shot.fov, anchor: [c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d], over: move === 'arc' ? T.arc : T.push, move });
+    const fits = (to: Shot) => {
+      if (this.crosses(s, to)) return false;
+      const v = judge(this.space, s, to, from, t, this.distrust, true, ctx);
+      if (!v.ok || v.lasts < NEVER || !this.whole(s, to, from, to.over!)) return false;
+      if (this.real(s, to.anchor!)) return true;
+      this.doubt(t, to.anchor!); return false;
+    };
+    let to: Shot | null = null;
+    if (p.move === 'arc') {
+      // the open side: the way round with more room at its far end; never across the line (a line through the
+      // subject is crossed where the sine of the bearing against it changes sign)
+      const open = (k: number) => this.space.clearance(c[0] + Math.cos(b0 + k * 40 * DEG) * d0, c[1] + h0, c[2] + Math.sin(b0 + k * 40 * DEG) * d0, 3);
+      const L = s.line;
+      for (const k of open(1) >= open(-1) ? [1, -1] : [-1, 1]) {
+        for (const deg of PREFER.arcs) {
+          const b1 = b0 + k * deg * DEG;
+          if (L !== null && Math.sin(b0 - L) * Math.sin(b1 - L) < 0) continue;
+          const arc = place(b1, d0, 'arc');
+          if (fits(arc)) { to = arc; break; }
+        }
+        if (to) break;
+      }
+    }
+    if (!to) { const push = place(b0, Math.max(CLOSE.least, d0 * PREFER.push), 'push'); if (Math.hypot(push.anchor![0] - from[0], push.anchor![2] - from[2]) > 0.6 && fits(push)) to = push; }
+    this.preferred = { taken: !!to, move: to?.move ?? p.move, why: to ? null : 'path' };
+    if (!to) return;
+    if (this.pendingCut) { this.moveNext = to; this.moveFrom = shot; }
+    else this.take(t, to, 'better');
   }
 
   private decide(t: number, s: Subject, all: { shot: Shot; v: Verdict }[], ctx: Scene): void {
@@ -606,6 +711,15 @@ export class FollowPlanner {
       }
       return;
     }
+    // #6512: the travelling shot the stage asks: taken by a slow move round the walker where one passes the planner's
+    // checks and its whole path is clear, and held while it is asked (a better shot must be one too)
+    const ask = this.prefer?.kind ? this.prefer : null, held = !!ask && this.meets(shot, ask);
+    if (ask && !held && !(shot.over && age < shot.over + 1)) {
+      const pool = s.moving ? list.filter((c) => this.meets(c.shot, ask)) : [];
+      const want = this.confirmed(t, s, pool.filter((c) => c.v.lasts >= NEVER && turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), true) && this.whole(s, c.shot, eye, T.round)), undefined, true);
+      this.preferred = { taken: !!want, kind: ask.kind, why: want ? null : !s.moving ? 'still' : pool.length ? 'path' : 'none' };
+      if (want) return this.take(t, { ...want.shot, over: T.round, move: turnTo(want.shot) > 15 * DEG ? 'arc' : 'push' }, 'better');
+    } else if (held) this.preferred = { taken: true, kind: ask!.kind, why: null };
     // a clearly better shot, for long enough, from a shot that has had its time. Here nearness only breaks ties: what
     // counts is the shot itself, so a camera left behind its subject's back comes round in its own time.
     // A view from behind is for a moment (§4.4: trail, sparingly): once the camera has been behind its subject for
@@ -655,7 +769,7 @@ export class FollowPlanner {
     // hand: from behind its subject, or with a destination coming near, the nearest are all on the wrong side)
     const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend));
     const within = tired || moment || old || settling ? [...reach, ...[...list].sort((a, b) => b.v.quality - a.v.quality).slice(0, 48).filter((c) => !reach.includes(c) && reachable(c))] : reach;
-    for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
+    for (const c of [...within, ...closes]) if (fit(c) && (!held || this.meets(c.shot, ask!)) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
     // (#5771: in Broadcast a new angle on the same subject is a move or nothing, so where no move leads to the face the
     // camera stays behind. Follow keeps this cut: without it the move it makes later on a slope climbs, C17)
     if (!better && behindTired && !this.direct && this.mayCut(t)) {
