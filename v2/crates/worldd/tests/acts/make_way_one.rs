@@ -88,6 +88,9 @@ fn tick(b: &mut Bodies, ended: &mut Vec<Ended>, entries: &mut Vec<Effect>) {
     let now = b.runner.now + b.runner.tick;
     ended.extend(b.step(now));
     entries.extend(std::mem::take(&mut b.wind_log));
+    // A sit's reach is answered off the clock: it starts once answered.
+    let started = b.start(Vec::new());
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
 }
 
 fn place(b: &Bodies, who: Id) -> Vec3 {
@@ -384,7 +387,7 @@ fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
 }
 
 /// #6188 review: a form's make-way is asked after the tick's guard ran, so each step it starts is guarded before its
-/// first tick, as every later one is. The second body stands still at each of several points ahead of the still body
+/// first tick, as every later one is. The second body stays by its own order at each of several points ahead of the still body
 /// along the way it steps when nobody is there; after the make-way and one tick, no two bodies are within two bodies'
 /// room ([`APART`]), and a step whose first tick would close on the second body is cut before it.
 #[test]
@@ -400,6 +403,8 @@ fn c1_6188_a_step_asides_first_tick_is_guarded() {
     for ahead in [340_000, 380_000, 420_000, 480_000, 560_000] {
         let third = Vec3::new(from.x + dx * ahead / d, 0, from.z + dz * ahead / d);
         let (mut b, mut ended, mut entries) = stalled(third, None);
+        // It stays by its own order: the make-way plans round it and never moves it.
+        b.runner.staying.insert(w2());
         let aside = b.make_way(w1());
         if aside.iter().any(|(s, _, _)| *s == still())
             && b.runner.controller.track_line(still()).is_some_and(|l| {
