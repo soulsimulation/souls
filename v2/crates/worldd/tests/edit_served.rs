@@ -66,8 +66,9 @@ fn scratch(tag: &str) -> PathBuf {
 ///
 /// **Writing a test on it.** Serve with [`serve_clocked`] instead of [`serve_with`]; the rest is as on the wall clock,
 /// with every wait one of these, never a sleep:
-/// - [`GwSoul`]'s `send`, `act` and `end` count the intents sent and run the world tick by tick until the intent is
-///   answered, so a walk's end comes on the tick it ended;
+/// - [`GwSoul`]'s `send` counts each intent and waits until the world has it (in the order sent, running no tick);
+///   its `act` and `end` run the world tick by tick until the intent is answered, so a walk's end comes on the tick
+///   it ended;
 /// - [`pass`] (and [`pass_async`] in an async test) runs the world on by that much world time instead of sleeping:
 ///   a poll loop that waits for bodies to settle passes the same ticks between its reads every run.
 ///
@@ -139,6 +140,17 @@ impl TestClock {
             if let Some(id) = who.get(&2) {
                 self.answered.insert((encode(id).unwrap(), *seq));
             }
+        }
+    }
+
+    /// One more intent sent: it is counted, and the world is waited for until it has it, running no tick, so intents
+    /// sent one after another on several connections reach the world in the order sent, every run.
+    fn sent_one(&mut self) {
+        self.sent += 1;
+        if self.s.is_none() {
+            self.run(0);
+        } else {
+            self.ask(self.tick);
         }
     }
 
@@ -6408,7 +6420,7 @@ impl GwSoul {
         };
         put(&mut self.ws, encode(&i.to_value()).unwrap()).await;
         if let Some(c) = &self.clock {
-            c.lock().unwrap().sent += 1;
+            c.lock().unwrap().sent_one();
         }
     }
 
