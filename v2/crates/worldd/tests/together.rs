@@ -2941,3 +2941,39 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
     walked(&run, from);
     run.stop();
 }
+
+/// Diagnosis only (#6481, to drop): a world log's activity events and its bodies' last places.
+#[test]
+#[ignore]
+fn i6481_read_a_world_log() {
+    let path = std::env::var("I6481_LOG").expect("I6481_LOG");
+    let log = std::fs::read(path).unwrap();
+    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+    for r in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = Part::read(&r).unwrap();
+        if let Some(Value::Array(rows)) = p.rest.get(&BODIES) {
+            for v in rows {
+                if let Some((b, pose, _)) = read_row(v) {
+                    last.insert(b, pose.position);
+                }
+            }
+        }
+        for e in p.effects {
+            for ev in e.events.into_iter().flatten() {
+                let n = ev.name.as_str().to_owned();
+                if n.contains("activit") || n.contains("place") || n.contains("refus") || n.contains("walk") {
+                    println!("i6481: {} {} {:?}", e.envelope.at, n, ev.fields);
+                }
+                *names.entry(n).or_default() += 1;
+            }
+        }
+    }
+    println!("i6481: {names:?}");
+    for (b, p) in &last {
+        println!("i6481: last {} at ({}, {})", b.counter(), p.x, p.z);
+    }
+}
