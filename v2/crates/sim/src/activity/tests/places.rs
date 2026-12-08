@@ -575,8 +575,8 @@ fn i6481_a_ring_and_rows_full_to_their_most_close_up_after_leaves() {
 }
 
 /// Issue step 5: a place that cannot be taken is skipped and its member keeps where it stands (today's rule: one
-/// farther from the middle than its role's `within`); the rest take theirs. A member of a shape on the beat whose move
-/// still plays takes its place once it ends.
+/// farther from the middle than its role's `within`); the rest take theirs. On the beat, while one member's move still
+/// plays nobody walks; once it ends they all take their places together.
 #[test]
 fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
     let mut w = world(5, 0x63);
@@ -619,7 +619,7 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
     assert_eq!(moved.len(), 3, "{moved:?}");
     assert!(!moved.contains(&w.bodies[4]));
     assert_eq!(at[&w.bodies[4]], Vec3::new(40_000_000, 0, 0));
-    // On the beat: body 2's move still plays when body 3 leaves, so it waits; once its move is over it takes its place.
+    // On the beat: body 2's move still plays when body 3 leaves, so all wait; once its move is over they walk together.
     w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").beat = true;
     w.acts
         .live
@@ -629,18 +629,19 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
         .insert(w.bodies[2], 7);
     w.leave(3, act, 4_000);
     let moved = take(&mut w, &mut at);
-    assert!(
-        moved.contains(&w.bodies[0]) && !moved.contains(&w.bodies[2]),
-        "{moved:?}"
-    );
+    assert!(moved.is_empty(), "{moved:?}");
     w.acts
         .live
         .get_mut(&act)
         .expect("live")
         .moves
         .remove(&w.bodies[2]);
-    assert_eq!(take(&mut w, &mut at), vec![w.bodies[2]]);
-    println!("i6481: one far off kept where it stood; one in a move took its place when it ended");
+    let moved = take(&mut w, &mut at);
+    assert!(
+        moved.contains(&w.bodies[0]) && moved.contains(&w.bodies[2]),
+        "{moved:?}"
+    );
+    println!("i6481: one far off kept where it stood; all took their places together when a move ended");
 }
 
 /// A3, as the engine holds it: a ring of six, placed, is restarted. Nobody is walked by the restart (each keeps where

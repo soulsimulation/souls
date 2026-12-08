@@ -1906,8 +1906,8 @@ impl Activities {
     /// `within` (in a shape, that far beyond the shape's reach at the count now), or with no stand left in its role. A
     /// member
     /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds. A member
-    /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; one on the beat whose move
-    /// still plays waits for it to end.
+    /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; on the beat, they all wait
+    /// until every move among them has ended, then walk together.
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
@@ -1987,13 +1987,14 @@ impl Activities {
                 let pts: Vec<Vec3> = pos.iter().map(|p| p.1).collect();
                 places::Frame::of(&pts, first).ok().map(|f| (node, f))
             });
+            // #6481: the members of a shape on the beat take their places together, once every move among them has
+            // ended (a move may hold its legs; the next waits until they have): one left standing at rest while the
+            // others walk holds the spot it stands on from their places (the spot tables, #5617).
+            if kind.beat && kind.shaped() && bodies.iter().any(|b| l.moves.contains_key(b)) {
+                continue;
+            }
             for (m, s, reach) in stands {
                 if !bodies.contains(&m.body) {
-                    continue;
-                }
-                // #6481: a member of a shape on the beat whose move still plays takes its place once that ends (its
-                // move may hold its legs); its next move waits until it has.
-                if kind.beat && kind.shaped() && l.moves.contains_key(&m.body) {
                     continue;
                 }
                 // On the frame's node, and near enough its middle where the role says how near (never walked from
