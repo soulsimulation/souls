@@ -4539,7 +4539,10 @@ fn served_family(at: &str, tag: &str, cases: &[(&str, &str, &str)]) -> Vec<Strin
 /// brighter, dimmer and off, a pendant by its pull cord and the desk lamp. Outside the café it opens the door and
 /// lights and puts out the candle on a table, and switches a pendant; at the dining green it lights the campfire and
 /// puts it out, and switches the string lights and a bollard light; by the pond, the twinkle lights. No form has a
-/// walk of its own: each walks to its point first, as today's game walks to the hand's point.
+/// walk of its own: each walks to its point first, as today's game walks to the hand's point. Eden's things start in
+/// the state its page draws (the facts' `state`, #4785): the pendants, the desk lamp, the candle, the campfire and the
+/// outdoor lights are on or lit, so the world, deciding a form's needs at commit (#3888), refuses lighting each first
+/// by its need `field_differs`, as it refuses opening a door seeded open; each is put out, then lit again.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c25_lights_fire_doors_and_locks_from_outside() {
@@ -4557,10 +4560,12 @@ fn c25_lights_fire_doors_and_locks_from_outside() {
             ("e_89d82b59", "open", "done"),
             ("e_19f5a481", "switch_on", "done"),
             ("e_19f5a481", "switch_off", "done"),
-            ("e_f20d2d83", "switch_on", "done"),
+            ("e_f20d2d83", "switch_on", "field_differs"),
             ("e_f20d2d83", "switch_off", "done"),
-            ("e_e608452b", "switch_on", "done"),
+            ("e_f20d2d83", "switch_on", "done"),
+            ("e_e608452b", "switch_on", "field_differs"),
             ("e_e608452b", "switch_off", "done"),
+            ("e_e608452b", "switch_on", "done"),
         ],
     );
     wrong.extend(served_family(
@@ -4570,30 +4575,36 @@ fn c25_lights_fire_doors_and_locks_from_outside() {
             ("e_61537992", "open", "field_differs"),
             ("e_61537992", "close", "done"),
             ("e_61537992", "open", "done"),
-            ("e_63d14e62", "light", "done"),
+            ("e_63d14e62", "light", "field_differs"),
             ("e_63d14e62", "put_out", "done"),
-            ("e_daca0b8d", "switch_on", "done"),
+            ("e_63d14e62", "light", "done"),
+            ("e_daca0b8d", "switch_on", "field_differs"),
             ("e_daca0b8d", "switch_off", "done"),
+            ("e_daca0b8d", "switch_on", "done"),
         ],
     ));
     wrong.extend(served_family(
         "27.0,-3.0",
         "c25green",
         &[
-            ("e_14db400b", "light", "done"),
+            ("e_14db400b", "light", "field_differs"),
             ("e_14db400b", "put_out", "done"),
-            ("e_718cb3ea", "switch_on", "done"),
+            ("e_14db400b", "light", "done"),
+            ("e_718cb3ea", "switch_on", "field_differs"),
             ("e_718cb3ea", "switch_off", "done"),
-            ("e_c1f76c60", "switch_on", "done"),
+            ("e_718cb3ea", "switch_on", "done"),
+            ("e_c1f76c60", "switch_on", "field_differs"),
             ("e_c1f76c60", "switch_off", "done"),
+            ("e_c1f76c60", "switch_on", "done"),
         ],
     ));
     wrong.extend(served_family(
         "-38.0,-17.0",
         "c25pond",
         &[
-            ("e_68df95e8", "switch_on", "done"),
+            ("e_68df95e8", "switch_on", "field_differs"),
             ("e_68df95e8", "switch_off", "done"),
+            ("e_68df95e8", "switch_on", "done"),
         ],
     ));
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -5040,7 +5051,8 @@ fn facts_in_room(
 }
 
 /// One Soul on a served Eden from `facts`, born at `at`, does each `(thing, form, want)` in turn: each step that does
-/// not end as wanted, named, and where the body stood after each (its node by origin key, x and z m).
+/// not end as wanted, named, and where the body stood after each (its node by origin key, x and z m). A want
+/// `<ending> on <node>` also wants the body on that node (by origin key) after the step.
 fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -> Vec<String> {
     let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
     let (served, mut soul, dir) = serve(facts, at, tag, im.nodes["world"].scope());
@@ -5059,6 +5071,10 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
             .last()
             .map(|b| (origin.get(&b.1).copied().unwrap_or("?"), b.2, b.3));
         println!("{tag}: {form} at {today}: {ended} (the body at {body:?})");
+        let ended = match (want.contains(" on "), body) {
+            (true, Some((on, _, _))) => format!("{ended} on {on}"),
+            _ => ended,
+        };
         if ended != *want {
             wrong.push(format!("{tag} {form} at {today}: {ended}, not {want}"));
         }
@@ -5069,8 +5085,11 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
 }
 
 /// A move's reach counts height. In a cottage on a served full Eden, a Soul walked to a mark on the living-room floor
-/// straight under the upstairs bathroom's toilet cannot flush it through the ceiling (`out-of-reach`); walked up to
-/// the toilet, it flushes it.
+/// straight under the upstairs bathroom's toilet never flushes it through the ceiling: the flush first walks to its
+/// handle (#3688: a form with no walk of its own walks to its point first), up the stairs, and flushes it from the
+/// bathroom. It was `out-of-reach` from below while the approach's planner found no way up and the move was tried
+/// from where the body stood; #6822 found that want stale. Flushed, the cistern is empty until it refills, so a second flush at once is
+/// refused by its need `field_differs`.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_toilet_upstairs_is_flushed_from_its_bathroom_not_from_below() {
@@ -5088,10 +5107,9 @@ fn a_toilet_upstairs_is_flushed_from_its_bathroom_not_from_below() {
         "180.0,38.0",
         "reachheight",
         &[
-            ("e_reach0001", "walk", "done"),
-            ("e_d427d095", "flush", "out-of-reach"),
-            ("e_d427d095", "walk", "done"),
-            ("e_d427d095", "flush", "done"),
+            ("e_reach0001", "walk", "done on e_1a460eb9/floor-0"),
+            ("e_d427d095", "flush", "done on e_1a460eb9/floor-1"),
+            ("e_d427d095", "flush", "field_differs"),
         ],
     );
     let _ = std::fs::remove_file(&facts);
