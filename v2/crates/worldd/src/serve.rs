@@ -4604,7 +4604,7 @@ fn serve(args: &[String]) -> R<()> {
     imported_births(&dir, initial.header(), &catalogue, &mut born, &mut looks)?;
     let mut cfg = Config::new(built.header.lineage, EPOCH);
     // #6999: a served test's clock. `WORLDD_TEST_CLOCK=1` runs the world in lockstep, its ticks run only when the test
-    // asks on `<socket>.clock` ([`test_clock`]), so each act lands on a named tick and a run repeats. Only the served
+    // asks on `<socket>.clock` (`test_clock_listen`), so each act lands on a named tick and a run repeats. Only the served
     // tests set it; a world served without it runs on the machine's clock.
     let test_clock = std::env::var_os("WORLDD_TEST_CLOCK").is_some_and(|v| v == "1");
     cfg.lockstep = test_clock;
@@ -5261,8 +5261,9 @@ fn serve(args: &[String]) -> R<()> {
 /// #6999: a served test's clock, on its own socket beside the gateway's (only with `WORLDD_TEST_CLOCK=1`). Each request
 /// is 16 bytes, big-endian: the tick to run to (`i64`) and how many intents the world must have been handed first
 /// (`u64`, every intent the test sent, so none lands a tick late). The world runs every tick up to it, in lockstep,
-/// then answers: the tick it stands at (`i64`), the state hash there (32 bytes), and each answer frame sent since the last request (`u32` count, then
-/// each as a `u32` length and its bytes). The test's waits are these runs, so a run of the test repeats tick for tick.
+/// then answers: the tick it stands at (`i64`), the state hash there (32 bytes), and each answer frame sent since the
+/// last request (`u32` count, then each as a `u32` length and its bytes). The test's waits are these runs, so a run of
+/// the test repeats tick for tick.
 fn test_clock_listen(
     path: &Path,
     events: std::sync::mpsc::Sender<answers::Event>,
