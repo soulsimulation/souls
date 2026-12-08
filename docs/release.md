@@ -98,8 +98,7 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for
    the eyes' probe, then runs [ship.sh](#shipsh) with `--no-eyes` (and `--no-switch` in a dry run). After the
    activation and healthz a real ship posts one `release` item to the site feed, whatever the browser checks then
-   say. The item names the client the worlds then serve, `v2/client/release.json`'s version and floor on the `soul`
-   line, or says it is unchanged (#6352). **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`:
+   say. **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`:
    the probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
    ship waits up to 45 minutes for the verdict and fails closed without a pass.
 6. **eden-check** and **controls**, once ship has passed. eden-check reads `/w/eden/`: it answers and names the build
