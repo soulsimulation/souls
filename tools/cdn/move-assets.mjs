@@ -52,9 +52,10 @@ function mainRoot() {
 const SECRETS = () => resolve(mainRoot(), '.local/project/team/secrets');
 export const COPIED_HEADERS = ['content-type', 'cache-control', 'content-encoding', 'content-disposition', 'content-language', 'expires'];
 export const PROOFS = 'proofs/';
-/** The CDN's CORS rule, as R2's dashboard takes it: what assets.eden.art answers today (GET and HEAD from the three app
- *  origins; ETag, Content-Length and Content-Type readable by the page, which checks length and hash). */
-export const CORS_RULE = [{ AllowedOrigins: ['https://soul.game', 'https://souls.game', 'https://sim.eden.art'], AllowedMethods: ['GET', 'HEAD'], AllowedHeaders: ['*'], ExposeHeaders: ['ETag', 'Content-Length', 'Content-Type'], MaxAgeSeconds: 86400 }];
+/** The CDN's CORS rule, as R2's dashboard takes it: GET and HEAD from the two app origins; ETag, Content-Length and
+ *  Content-Type readable by the page, which checks length and hash. sim.eden.art left it in #4972: the CDN redirects that
+ *  whole host, so no page is open there. */
+export const CORS_RULE = [{ AllowedOrigins: ['https://soul.game', 'https://souls.game'], AllowedMethods: ['GET', 'HEAD'], AllowedHeaders: ['*'], ExposeHeaders: ['ETag', 'Content-Length', 'Content-Type'], MaxAgeSeconds: 86400 }];
 export const corsXml = (rules) => `<CORSConfiguration>${rules.map((r) => `<CORSRule>${r.AllowedOrigins.map((o) => `<AllowedOrigin>${o}</AllowedOrigin>`).join('')}${r.AllowedMethods.map((m) => `<AllowedMethod>${m}</AllowedMethod>`).join('')}${r.AllowedHeaders.map((h) => `<AllowedHeader>${h}</AllowedHeader>`).join('')}${r.ExposeHeaders.map((h) => `<ExposeHeader>${h}</ExposeHeader>`).join('')}<MaxAgeSeconds>${r.MaxAgeSeconds}</MaxAgeSeconds></CORSRule>`).join('')}</CORSConfiguration>`;
 
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');

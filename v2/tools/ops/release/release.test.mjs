@@ -37,7 +37,7 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   const env = { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' };
   const refused = run(['checks', sha], { ...env, QUEUED: '0' });
   assert.equal(refused.status, 3, refused.stdout + refused.stderr);
-  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
+  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-edit', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
   const passed = run(['checks', sha], { ...env, QUEUED: '1' });
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
   assert.match(passed.stdout, /merge queue's ci run passed/);

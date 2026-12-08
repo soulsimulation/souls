@@ -663,7 +663,9 @@ impl Bodies {
         self.town.set_class(basis.moved.id, build.size);
         self.form_map = Arc::new(self.town.versions.clone());
         self.planned.keep_map(&self.form_map);
-        self.reached.clear();
+        // The reach answers already back stay (#6557): each is a straight distance between a body's spot and a
+        // place's stand point, which a wear moves for no one, and the wearer's class is read at contact. Dropping
+        // them cancelled another body's sit `out-of-reach` at its contact whenever a wear landed during it.
         self.form_answers.clear();
         Ok(value)
     }

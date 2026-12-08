@@ -6,6 +6,9 @@
 //   node tools/coordinator/status.mjs --agenda <issue> [--repo o/r] [--json]
 //        instead: each task the agenda issue lists, by lane, with its state, PR and head, who it waits on, and the
 //        hours since it was claimed against its Ceiling line; the last release and the agenda's Needs Gene section
+//   node tools/coordinator/status.mjs --plan <issue> [--repo o/r] [--json]
+//        the same, from the plan issue: its lanes table names each lane's tracker, and each tracker's checklists under
+//        "Horizon 1, in order" and "Horizon 2, in order" are that lane's tasks in order; open tasks only
 //
 // Read-only: every call is a `gh api` GET (GH_TOKEN or the gh login). The output holds only what the GitHub API says
 // about the repository: no tokens, host names or local paths.
@@ -155,6 +158,61 @@ export function parseAgenda(body) {
   return { tasks, needsGene: section('Needs Gene') };
 }
 
+// ── plan ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// `--plan <issue>`: the plan's lanes table (`| Lane | Tracker | …`) names each lane's tracker; a tracker's tasks are
+// the checklist lines `- [ ] #N title · 3 h · leverage 4 · after #M` under `## Horizon 1, in order` and
+// `## Horizon 2, in order`, ranked in that order. A ticked box is done unless GitHub shows the work still open.
+
+/** The plan's lanes in table order: [{ lane, tracker }]. */
+export function planLanes(planBody) {
+  const lanes = [];
+  let col = null;
+  for (const line of String(planBody).split(/\r?\n/)) {
+    if (!line.trim().startsWith('|')) { col = null; continue; }
+    const c = cells(line);
+    if (col == null) { const l = c.findIndex(x => /^lane$/i.test(x)), t = c.findIndex(x => /^tracker$/i.test(x)); col = l >= 0 && t >= 0 ? { l, t } : false; continue; }
+    if (!col || c.every(x => /^:?-+:?$/.test(x))) continue;
+    const tracker = refs(c[col.t])[0];
+    if (tracker && !lanes.some(x => x.tracker === tracker)) lanes.push({ lane: c[col.l], tracker });
+  }
+  return lanes;
+}
+
+/** One tracker's checklist line, or null: number, title, ceiling (`· N h`), depends (`after …`), done. */
+export function planItem(line) {
+  const m = /^\s*[-*]\s+\[([ xX])\]\s+#(\d+)\s*(.*)$/.exec(line);
+  if (!m) return null;
+  const parts = m[3].split(/\s+·\s+/);
+  const h = parts.findIndex(p => /^\d+(?:\.\d+)?\s*h$/.test(p.trim()));
+  const after = parts.find((p, i) => i > h && /^after\s/i.test(p.trim()))?.trim() ?? '';
+  return {
+    number: Number(m[2]), done: m[1] !== ' ',
+    title: (h >= 0 ? parts.slice(0, h) : parts).join(' · ').trim(),
+    ceiling: h >= 0 ? Number.parseFloat(parts[h]) : null,
+    depends: /^after\s+#/i.test(after) ? after.replace(/^after\s+/i, '') : after || 'none',
+  };
+}
+
+/** Same shape as parseAgenda: tasks by lane in tracker order, Horizon 1 before Horizon 2; the plan's Gene section. */
+export function parsePlan(planBody, trackerBodies) {
+  const tasks = [];
+  for (const { lane, tracker } of planLanes(planBody)) {
+    const body = trackerBodies instanceof Map ? trackerBodies.get(tracker) : trackerBodies?.[tracker];
+    let horizon = null;
+    const items = [];
+    for (const line of String(body ?? '').split(/\r?\n/)) {
+      const h = /^##\s+(.*)$/.exec(line);
+      if (h) { horizon = /^Horizon\s+(\d+),\s*in order/i.exec(h[1].trim())?.[1] ?? null; continue; }
+      const item = horizon && planItem(line);
+      if (item) items.push({ ...item, horizon: Number(horizon) });
+    }
+    items.sort((a, b) => a.horizon - b.horizon); // stable: list order within a horizon
+    for (const item of items) if (!tasks.some(t => t.number === item.number)) tasks.push({ ...item, lane, tracker, tier: '', source: 'plan', rank: tasks.filter(t => t.lane === lane).length });
+  }
+  const gene = String(planBody).split(/^##\s+/m).find(s => /^[^\n]*what Gene is asked/i.test(s)) ?? '';
+  return { tasks, needsGene: gene.replace(/^[^\n]*\n/, '').replace(/\n---\s*\n[\s\S]*$/, '').trim() };
+}
+
 const PR_FIELDS = 'number state isDraft headRefName headRefOid mergedAt labels(first:30){nodes{name}}';
 const TASK_FIELDS = `number title state closedAt body labels(first:30){nodes{name}}
   timelineItems(itemTypes:[LABELED_EVENT], last:50){nodes{... on LabeledEvent{createdAt label{name}}}}
@@ -170,7 +228,11 @@ export function taskRow(task, issue, openPrs = [], depState = new Map(), now = D
   const prs = [...linked, ...byBranch.filter(p => !linked.some(l => l.number === p.number))];
   const pr = prs.find(p => p.state === 'OPEN') ?? prs.find(p => p.mergedAt) ?? prs.sort((a, b) => b.number - a.number)[0];
   const labels = names(issue), prLabels = names(pr);
-  const ceiling = Number.parseFloat(/\*\*Ceiling:\*\*\s*(\d+(?:\.\d+)?)/.exec(issue?.body ?? '')?.[1]) || task.ceiling;
+  // The footer (`**ceiling N agent-hours**`, its last match: the text above may quote the pattern) first; then a plan
+  // task's checklist `· N h` before the old Ceiling line, and for an agenda task the Ceiling line before its table cell.
+  const footer = Number.parseFloat([...String(issue?.body ?? '').matchAll(/\*\*ceiling\s+(\d+(?:\.\d+)?)\s+agent-hours?\*\*/gi)].at(-1)?.[1]);
+  const line = Number.parseFloat(/\*\*Ceiling:\*\*\s*(\d+(?:\.\d+)?)/.exec(issue?.body ?? '')?.[1]);
+  const ceiling = footer || (task.source === 'plan' ? task.ceiling || line : line || task.ceiling) || null;
   const tier = prLabels.find(l => /^tier:T\d$/.test(l))?.slice(5) ?? (task.tier || null);
   const claims = (issue?.timelineItems?.nodes ?? []).filter(e => e.label?.name === 'agent:claimed').map(e => e.createdAt).sort();
   const claimedAt = claims.at(-1) ?? null;
@@ -187,15 +249,16 @@ export function taskRow(task, issue, openPrs = [], depState = new Map(), now = D
       : ['T3', 'T4'].includes(tier) && !prLabels.includes(APPROVED_LABEL) ? 'maintainer (T3+ sign-off)'
         : prLabels.includes(READY) ? 'merge train' : 'coordinator (review)';
   } else if (labels.includes('agent:claimed')) [state, waits] = ['claimed', 'lane'];
+  else if (task.done) [state, waits] = ['merged', null]; // a ticked box, and GitHub shows nothing still open
   else [state, waits] = ['ready', openDeps.length ? `deps ${openDeps.map(n => `#${n}`).join(' ')}` : /after release \d+/i.exec(task.depends)?.[0] ?? 'coordinator (dispatch)'];
+  if (task.done && state === 'merged' && !pr?.mergedAt) hours = null;
   if (state === 'ready') hours = null; // an unclaimed task's old claim (an earlier agenda) is not running time
   return { ...task, ceiling, tier, state, waits, pr: pr ? { number: pr.number, state: pr.mergedAt ? 'MERGED' : pr.state, head: pr.headRefOid?.slice(0, 8) ?? null, mergedAt: pr.mergedAt ?? null } : null, claimedAt, hours, openDeps };
 }
 
-export async function collectAgenda({ repo, agenda, api = githubApi, now = Date.now() }) {
+/** Every task's row from GitHub (its issue, PRs and dependencies), and the last release. */
+export async function collectRows({ repo, tasks, api = githubApi, now = Date.now() }) {
   const [owner, name] = repo.split('/');
-  const issue = await api.get(`repos/${repo}/issues/${agenda}`).then(p => p[0] ?? p);
-  const { tasks, needsGene } = parseAgenda(issue.body);
   const deps = [...new Set(tasks.flatMap(t => refs(t.depends)))].filter(n => !tasks.some(t => t.number === n));
   const issues = new Map(), depState = new Map();
   const all = [...tasks.map(t => ['t', t.number]), ...deps.map(n => ['d', n])];
@@ -213,7 +276,23 @@ export async function collectAgenda({ repo, agenda, api = githubApi, now = Date.
     ? (await api.graphql(`{ search(query:"repo:${repo} is:pr is:merged merged:>=${release.publishedAt}", type:ISSUE, first:1){ issueCount } }`)).search.issueCount
     : null;
   const rows = tasks.map(t => taskRow(t, issues.get(t.number), head.repository.pullRequests.nodes, depState, now));
-  return { repo, agenda: Number(agenda), at: new Date(now).toISOString(), release: release ? { tag: release.tagName, at: release.publishedAt, mergedSince: since } : null, rows, needsGene };
+  return { at: new Date(now).toISOString(), release: release ? { tag: release.tagName, at: release.publishedAt, mergedSince: since } : null, rows };
+}
+
+export async function collectAgenda({ repo, agenda, api = githubApi, now = Date.now() }) {
+  const issue = await api.get(`repos/${repo}/issues/${agenda}`).then(p => p[0] ?? p);
+  const { tasks, needsGene } = parseAgenda(issue.body);
+  return { repo, agenda: Number(agenda), ...await collectRows({ repo, tasks, api, now }), needsGene };
+}
+
+/** `--plan`: the plan issue, then each tracker its lanes table names, then the same rows as an agenda. */
+export async function collectPlan({ repo, plan, api = githubApi, now = Date.now() }) {
+  const one = n => api.get(`repos/${repo}/issues/${n}`).then(p => p[0] ?? p);
+  const issue = await one(plan);
+  const trackers = new Map();
+  for (const { tracker } of planLanes(issue.body)) trackers.set(tracker, (await one(tracker)).body);
+  const { tasks, needsGene } = parsePlan(issue.body, trackers);
+  return { repo, agenda: Number(plan), plan: true, ...await collectRows({ repo, tasks, api, now }), needsGene };
 }
 
 const fmtH = h => (h == null ? '—' : `${h.toFixed(1)}h`);
@@ -221,20 +300,22 @@ const esc = s => String(s).replace(/\|/g, '\\|');
 
 /** The agenda table as Markdown: per lane, what it is on and what goes next, then the task rows in dispatch order. */
 export function formatAgenda(a) {
-  const out = [`Agenda #${a.agenda} on ${a.repo}, computed from GitHub at ${a.at.slice(0, 16)}Z.`, ''];
+  const out = [`${a.plan ? 'Plan' : 'Agenda'} #${a.agenda} on ${a.repo}, computed from GitHub at ${a.at.slice(0, 16)}Z.`, ''];
   const r = a.release;
   const tasksSince = r ? a.rows.filter(x => x.pr?.mergedAt && x.pr.mergedAt >= r.at).map(x => `#${x.number}`) : [];
-  out.push(r ? `**Release:** last ${r.tag} at ${r.at.slice(0, 16)}Z; ${r.mergedSince} PRs merged since, ${tasksSince.length} of them agenda tasks${tasksSince.length ? ` (${tasksSince.join(', ')})` : ''}.` : '**Release:** none published.');
+  out.push(r ? `**Release:** last ${r.tag} at ${r.at.slice(0, 16)}Z; ${r.mergedSince} PRs merged since, ${tasksSince.length} of them ${a.plan ? 'plan' : 'agenda'} tasks${tasksSince.length ? ` (${tasksSince.join(', ')})` : ''}.` : '**Release:** none published.');
   const gene = a.rows.filter(x => x.waits?.startsWith('maintainer'));
   out.push('', '## Needs Gene', '', ...(gene.length ? gene.map(x => `- #${x.number} PR #${x.pr.number}: ${x.tier} sign-off`) : ['- No task PR waits on a maintainer sign-off.']));
-  if (a.needsGene) out.push('', 'From the agenda:', '', a.needsGene);
+  if (a.needsGene) out.push('', `From the ${a.plan ? 'plan' : 'agenda'}:`, '', a.needsGene);
   const lanes = [...new Set(a.rows.map(x => x.lane))];
   for (const lane of lanes) {
-    const rows = a.rows.filter(x => x.lane === lane).sort((x, y) => x.rank - y.rank);
+    const all = a.rows.filter(x => x.lane === lane).sort((x, y) => x.rank - y.rank);
+    const done = all.filter(x => ['merged', 'closed'].includes(x.state));
+    const rows = a.plan ? all.filter(x => !done.includes(x)) : all; // the plan's table lists open tasks only
     const on = rows.filter(x => ['claimed', 'draft', 'review'].includes(x.state));
     const next = rows.find(x => x.state === 'ready');
     out.push('', `## ${lane}`, '');
-    out.push(`On: ${on.length ? on.map(x => `#${x.number} (${x.state})`).join(', ') : 'nothing'}. Next: ${next ? `#${next.number}${next.depends && next.depends !== 'none' ? ` (depends on ${esc(next.depends)}${next.openDeps.length ? `; open: ${next.openDeps.map(n => `#${n}`).join(' ')}` : ''})` : ''}` : 'none'}.`, '');
+    out.push(`${a.plan ? `Done ${done.length} of ${all.length}. ` : ''}On: ${on.length ? on.map(x => `#${x.number} (${x.state})`).join(', ') : 'nothing'}. Next: ${next ? `#${next.number}${next.depends && next.depends !== 'none' ? ` (depends on ${esc(next.depends)}${next.openDeps.length ? `; open: ${next.openDeps.map(n => `#${n}`).join(' ')}` : ''})` : ''}` : 'none'}.`, '');
     out.push('| Task | State | PR @head | Waits on | Claimed / ceiling | Title |', '|---|---|---|---|---|---|');
     for (const x of rows) out.push(`| #${x.number} | ${x.state} | ${x.pr ? `#${x.pr.number} @${x.pr.head ?? '—'}` : '—'} | ${x.waits ?? '—'} | ${fmtH(x.hours)} / ${x.ceiling ?? '?'}h${x.hours != null && x.ceiling && x.hours > x.ceiling ? ' over' : ''} | ${esc(cut(x.title || '', 70))} |`);
   }
@@ -252,8 +333,8 @@ async function main(argv) {
   const opt = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   const repo = opt('--repo') ?? process.env.GITHUB_REPOSITORY ?? await repoFromGit();
   const required = process.env.MERGE_TRAIN_CHECKS ? process.env.MERGE_TRAIN_CHECKS.split(',').map(s => s.trim()).filter(Boolean) : DEFAULT_CHECKS;
-  if (opt('--agenda')) {
-    const a = await collectAgenda({ repo, agenda: opt('--agenda') });
+  if (opt('--agenda') || opt('--plan')) {
+    const a = opt('--plan') ? await collectPlan({ repo, plan: opt('--plan') }) : await collectAgenda({ repo, agenda: opt('--agenda') });
     console.log(argv.includes('--json') ? JSON.stringify(a, null, 2) : formatAgenda(a));
     return 0;
   }

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { check, checkProtocol, fetchRelease, PIN, pinTo, readPin, served, worldProtocol } from './pin.mjs';
+import { answer } from './served/serve.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-k36b-pin-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -51,11 +52,14 @@ test('a pin without its hash, its length, its kit or minVersion is refused by na
 
 test('the served set is the pinned release, checked, with the world\'s minVersion in its soul-client.json', async () => {
   const r = release('1.2.3'), out = join(dir, 'served');
-  const c = await served({ out, pin: r.pin, from: r.tar, cache: join(dir, 'cache'), protocol: 2 });
+  const c = await served({ out, pin: r.pin, from: r.tar, cache: join(dir, 'cache'), protocol: 2, release: '0.158' });
   assert.equal(c.version, '1.2.3');
   assert.equal(c.sha256, r.clientSha256);
-  assert.deepEqual(readdirSync(out).sort(), ['eden.mjs', 'skill.md', 'soul-client.json']);
+  assert.deepEqual(readdirSync(out).sort(), ['eden.mjs', 'release.json', 'skill.md', 'soul-client.json']);
   assert.equal(JSON.parse(readFileSync(join(out, 'soul-client.json'), 'utf8')).minVersion, '0.150.0');
+  // #6398: the pin's copy beside the set names the world; it is not a served file
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'release.json'), 'utf8')), { ...r.pin, world: { release: '0.158', protocol: 2, kit: '2.1' } });
+  assert.equal(answer(out, '/w/eden/release.json'), null);
   // cached by its hash: a second pick-up reads no source
   assert.ok(existsSync(join(dir, 'cache', `soul-client-1.2.3-${r.pin.sha256}.tar`)));
   const again = await fetchRelease(r.pin, { cache: join(dir, 'cache'), fetchFile: () => assert.fail('fetched again') });
@@ -87,9 +91,47 @@ test('check takes the pinned release and each supported one, by hash', async () 
   assert.deepEqual(readdirSync(join(dir, 'scratch')), [], 'the check leaves no unpacked copy');
 });
 
-test('pin <x.y.z> writes the release\'s hash, length and kit, and keeps minVersion and supported', () => {
-  const f = join(dir, 'pin.json');
-  writeFileSync(f, JSON.stringify({ version: '1.0.0', sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.1', protocol: 2 }, minVersion: '0.140.0', supported: [{ version: '0.9.0', sha256: 'b'.repeat(64), bytes: 2 }] }));
-  const p = pinTo('1.1.0', { file: f, read: () => ({ version: '1.1.0', sha256: 'c'.repeat(64), bytes: 3, clientSha256: 'd'.repeat(64), kit: { version: '2.2', sha256: 'e'.repeat(64), protocol: 2 } }) });
-  assert.deepEqual(p, { version: '1.1.0', sha256: 'c'.repeat(64), bytes: 3, kit: { version: '2.2', protocol: 2 }, minVersion: '0.140.0', supported: [{ version: '0.9.0', sha256: 'b'.repeat(64), bytes: 2 }] });
+test('A2: pin <x.y.z> writes the release\'s hash, length and kit, and moves the window: the pin before is supported[0] and minVersion', () => {
+  const f = join(dir, 'pin.json'), was = { version: '0.2.0', sha256: 'a'.repeat(64), bytes: 1 };
+  writeFileSync(f, JSON.stringify({ ...was, kit: { version: '2.1', protocol: 2 }, minVersion: '0.1.0', supported: [{ version: '0.1.0', sha256: 'b'.repeat(64), bytes: 2 }], hold: 'waiting on a fix' }));
+  const read = (v) => ({ version: v, sha256: 'c'.repeat(64), bytes: 3, clientSha256: 'd'.repeat(64), kit: { version: '2.2', sha256: 'e'.repeat(64), protocol: 2 } });
+  const p = pinTo('0.3.0', { file: f, read });
+  assert.deepEqual(p, { version: '0.3.0', sha256: 'c'.repeat(64), bytes: 3, kit: { version: '2.2', protocol: 2 }, minVersion: '0.2.0', supported: [was] });
+  assert.deepEqual(p.supported.map((r) => r.version), ['0.2.0']);
+  // the same version again keeps the window; a first pin's window is that release alone
+  assert.deepEqual(pinTo('0.3.0', { file: f, read }), p);
+  const first = join(dir, 'first-pin.json');
+  assert.deepEqual([pinTo('0.3.0', { file: first, read }).minVersion, readPin(first).supported], ['0.3.0', []]);
+});
+
+test('a pin\'s hold is a reason; an empty one is refused', () => {
+  const good = JSON.parse(readFileSync(PIN, 'utf8')), f = join(dir, 'hold.json');
+  writeFileSync(f, JSON.stringify({ ...good, hold: 'the 0.5 walk fails' }));
+  assert.equal(readPin(f).hold, 'the 0.5 walk fails');
+  writeFileSync(f, JSON.stringify({ ...good, hold: ' ' }));
+  assert.throws(() => readPin(f), { code: 'pin.bad' });
+});
+
+test('A3: check fails when a supported release cannot be fetched', async () => {
+  const pinned = release('3.0.0'), cache = join(dir, 'cache-unreachable');
+  const fetchFile = (r, to) => {
+    if (r.version !== '3.0.0') throw Object.assign(new Error(`gh release download v${r.version}: release not found`), { code: 'pin.unreachable' });
+    writeFileSync(to, readFileSync(pinned.tar));
+  };
+  const pin = { ...pinned.pin, minVersion: '2.9.0', supported: [{ version: '2.9.0', sha256: 'f'.repeat(64), bytes: 10 }] };
+  await assert.rejects(check({ pin, cache, scratch: join(dir, 'scratch-unreachable'), protocol: 2, fetchFile }), { code: 'pin.unreachable' });
+  // and when its bytes are not the pin's
+  await assert.rejects(check({ pin, cache, scratch: join(dir, 'scratch-unreachable'), protocol: 2, fetchFile: (r, to) => writeFileSync(to, readFileSync(pinned.tar)) }), { code: 'pin.hash-mismatch' });
+});
+
+test('A1: a world\'s /v1/config lays the pin\'s minVersion and supported over soulClient and names the world', async () => {
+  const r = release('4.0.0'), out = join(dir, 'served-config');
+  const pin = { ...r.pin, minVersion: '3.9.0', supported: [{ version: '3.9.0', sha256: 'f'.repeat(64), bytes: 10 }] };
+  await served({ out, pin, from: r.tar, cache: join(dir, 'cache-config'), protocol: 2, release: '0.159' });
+  const c = JSON.parse(answer(out, '/w/eden/v1/config').body);
+  assert.deepEqual([c.soulClient.version, c.soulClient.minVersion, c.soulClient.supported], ['4.0.0', '3.9.0', ['3.9.0']]);
+  assert.deepEqual(c.world, { release: '0.159', protocol: 2, kit: '2.1' });
+  // a set with no pin's copy (one a machine's switch laid alone) answers its soul-client.json as it is
+  rmSync(join(out, 'release.json'));
+  assert.deepEqual(JSON.parse(answer(out, '/w/eden/v1/config').body), { soulClient: JSON.parse(readFileSync(join(out, 'soul-client.json'), 'utf8')) });
 });

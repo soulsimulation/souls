@@ -17,9 +17,12 @@
 // #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, v2/client/src/mcp/server.mjs); the
 // install checks it, its card, discovery, registration and sign-in paths come from it through the front door, and each
 // paired Soul answers eden_find through it from its own world's gatewayd.
-// (6) frontdoor-0157.sh, release 0.157's reinstall, on the live-shaped file again, through each of its endings: not
-// root; the connector down; Caddy's global options without the CDN's trusted_proxies; a line that differs from
-// worlds.json; a file without /v2/kinds (installed, then undone); and OK, after which /w/eden/v2/kinds is gatewayd's.
+// (6) frontdoor-install.sh, the one command, on the live-shaped file again, the repository's file as it is (no world
+// named in it, its lines made from the routes table), through each of its endings: not root; the connector down; Caddy's
+// global options without the CDN's trusted_proxies; a file whose /v2/kinds check fails after the write (put back); OK,
+// after which each world's /v2/kinds is gatewayd's, /, a world's page and /pair refuse framing by another site and /ops
+// keeps its own DENY; a second run `unchanged`, with no reload; a third world added to the routes table, reached through
+// the front door after the next install with no file edited; and `undo`, which puts back the file the last install replaced.
 //   node v2/tools/ops/proxy/moved-standin.mjs     (BRAIN_MODE=fake is set for every process; nothing leaves loopback)
 // Needs caddy on the path, and directoryd, gatewayd, worldd and testworld (v2/target/debug, or DIRECTORYD=... and so
 // on) and replica's wasm-bindgen package (v2/target/wasm-load/pkg, or SOULS_REPLICA_PKG). Exit 0 when all of it holds.
@@ -77,7 +80,7 @@ const FRONT = `http://127.0.0.1:${front}`;
 // map, which needs the world store); this one keeps one, in Eden's folder, and hamlet's gatewayd reads it through a
 // link, so a token alone would open either world. Which world a join reached is told by each gateway's receipts.
 const W = {};
-for (const slug of ['eden', 'hamlet']) {
+async function startWorld(slug) {
   const world = join(dir, slug);
   const seeded = await run(bin('worldd'), ['seed', '--facts', join(dir, 'testworld-s1-t0.facts.json'), '--dir', world, '--souls', '0', '--at', '0,0']);
   if (seeded.code !== 0) throw Error(seeded.out);
@@ -90,6 +93,7 @@ for (const slug of ['eden', 'hamlet']) {
   const count = () => { try { return readdirSync(receipts).flatMap((f) => readFileSync(join(receipts, f), 'utf8').trim().split('\n')).filter(Boolean).length; } catch { return 0; } };
   W[slug] = { port, count };
 }
+for (const slug of ['eden', 'hamlet']) await startWorld(slug);
 const { m } = await run(bin('directoryd'), ['--listen', '127.0.0.1:0', '--public-url', FRONT, '--store', join(dir, 'accounts.sqlite'),
   '--test-sign-in', '--pairing', join(dir, 'pairing.sqlite'), '--gateway-tokens', join(dir, 'eden', 'tokens')], /listening on (\S+)\n/);
 const directory = m[1];
@@ -118,6 +122,10 @@ const launcherPort = await listen(createServer((req, res) => {
   if (a) { res.writeHead(a.status, { 'content-type': a.type, 'content-length': a.body.length, 'x-stand-in': 'old-launcher' }); res.end(a.body); return; }
   if (/^\/w\/(eden|hamlet)\/v2\/kinds$/.test(path)) {   // as cutover.mjs answers a moved world's path it does not serve (0.157)
     res.writeHead(404, { 'content-type': 'application/json', 'x-stand-in': 'old-launcher' }).end(JSON.stringify({ ok: false, code: 'world.new-engine', message: 'This world uses the new engine.' }));
+    return;
+  }
+  if (path === '/ops') {   // the owner's page refuses all framing itself, as the real launcher's does (launcher.mjs)
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'x-stand-in': 'old-launcher' }).end('<!doctype html><title>ops</title>');
     return;
   }
   const pageOf = /^\/w\/(eden|hamlet)\/$/.exec(path)?.[1];
@@ -201,11 +209,13 @@ await reloaded();
 
 // The repo file with this machine's worlds in its lines: eden canonical (moved-world), hamlet not (moved-gateway); one
 // that sends hamlet to Eden's gatewayd; and one that moves hamlet's bootstrap although it is not canonical
-const withLines = (rows) => readFileSync(join(here, 'soul-game-moved.caddy'), 'utf8')
-  .replace(/( {2}import moved-(world|gateway) [a-z0-9-]+ \d+\n)+/, rows.map(([kind, s, p]) => `  import moved-${kind} ${s} ${p}\n`).join(''));
-writeFileSync(join(dir, 'moved.caddy'), withLines([['world', 'eden', W.eden.port], ['gateway', 'hamlet', W.hamlet.port]]));
-writeFileSync(join(dir, 'crossed.caddy'), withLines([['world', 'eden', W.eden.port], ['gateway', 'hamlet', W.eden.port]]));
-writeFileSync(join(dir, 'kind.caddy'), withLines([['world', 'eden', W.eden.port], ['world', 'hamlet', W.hamlet.port]]));
+const at = (slug) => `127.0.0.1:${W[slug].port}`;
+const template = readFileSync(join(here, 'soul-game-moved.caddy'), 'utf8');
+check(!/^\s*import moved-(world|gateway) [a-z]/m.test(template) && /^ {2}@@WORLD_LINES@@$/m.test(template), 'the repository\'s file names no world: one @@WORLD_LINES@@ line');
+const withLines = (rows) => template.replace(/^ {2}@@WORLD_LINES@@\n/m, rows.map(([kind, s, p]) => `  import moved-${kind} ${s} ${p}\n`).join(''));
+writeFileSync(join(dir, 'moved.caddy'), withLines([['world', 'eden', at('eden')], ['gateway', 'hamlet', at('hamlet')]]));
+writeFileSync(join(dir, 'crossed.caddy'), withLines([['world', 'eden', at('eden')], ['gateway', 'hamlet', at('eden')]]));
+writeFileSync(join(dir, 'kind.caddy'), withLines([['world', 'eden', at('eden')], ['world', 'hamlet', at('hamlet')]]));
 
 // (1), (2) install, as the release owner runs it, with this machine's paths
 const env = { PATH: process.env.PATH, ETC: etc, SAVED: join(etc, 'soul-game.caddy.before-moved'), // The script checks the front door over HTTPS, where curl negotiates HTTP/2 as it does against soul.game: the installed
@@ -215,14 +225,14 @@ const env = { PATH: process.env.PATH, ETC: etc, SAVED: join(etc, 'soul-game.cadd
 // asynchronous: the origin and the launcher stand-in answer from this process while the script runs
 const sh = (a, extra = {}) => new Promise((ok) => execFile('bash', [join(here, 'moved-install.sh'), a], { env: { ...env, ...extra } }, (e, out, err) => ok({ code: e ? e.code : 0, out: `${out}${err}` })));
 const crossed = await sh('install', { SRC: join(dir, 'crossed.caddy') });
-check(crossed.code !== 0 && crossed.out.includes(`hamlet: the line says gatewayd on port ${W.eden.port}, but ${routes} says 'http://127.0.0.1:${W.hamlet.port}'`)
+check(crossed.code !== 0 && crossed.out.includes(`hamlet: the line says gatewayd at ${at('eden')}, but ${routes} says 'http://${at('hamlet')}'`)
   && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === live && !existsSync(env.SAVED), 'a line that sends hamlet to Eden\'s gatewayd is refused, nothing changed');
 const kind = await sh('install', { SRC: join(dir, 'kind.caddy') });
-check(kind.code !== 0 && kind.out.includes(`hamlet: canonical is false in ${routes}, so its line is 'import moved-gateway hamlet ${W.hamlet.port}'`)
+check(kind.code !== 0 && kind.out.includes(`hamlet: canonical is false in ${routes}, so its line is 'import moved-gateway hamlet ${at('hamlet')}'`)
   && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === live, 'a line that moves the bootstrap of a world that is not canonical is refused, nothing changed');
 const listed = await sh('lines');
 console.log(listed.out.trim());
-check(listed.out.includes(`import moved-world eden ${W.eden.port}`) && listed.out.includes(`import moved-gateway hamlet ${W.hamlet.port}`)
+check(listed.out.includes(`import moved-world eden ${at('eden')}`) && listed.out.includes(`import moved-gateway hamlet ${at('hamlet')}`)
   && listed.out.includes('# hamlet: bootstrap stays on the launcher (not canonical)'), '`moved-install.sh lines` gives eden moved-world and hamlet moved-gateway, saying why');
 const installed = await sh('install');
 console.log(installed.out.trim());
@@ -301,9 +311,10 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
   await waitFor(`${slug}'s gatewayd's receipt`, () => W[slug].count() > before.mine, 10_000).catch(() => null);
   check(W[slug].count() === before.mine + 1 && W[other].count() === before.other,
     `${slug}: the join's receipt is in ${slug}'s gatewayd (${before.mine} -> ${W[slug].count()}), none in ${other}'s (${before.other} -> ${W[other].count()})`);
-  const look = await eden(home, 'find', 'body', '--soul', soul);
-  const body = look.found?.find((r) => r.kind?.startsWith('souls:body'));
-  check(!!body, `${slug}: the Soul's body is in its copy of the world (${body?.id} ${body?.kind})`);
+  // `find` leaves out the asker's own body, so the Soul looks for a thing of the test world
+  const look = await eden(home, 'find', 'corridor', '--soul', soul);
+  const seenThing = look.found?.find((r) => /corridor/i.test(String(r.name)));
+  check(!!seenThing, `${slug}: the Soul's copy of the world holds its things (${seenThing?.id} ${seenThing?.name})`);
   await request(rt.socket, { op: 'stop' }).catch(() => {});
   // #6198: the same Soul through the connector behind the front door, its token as a connector app sends it (in the
   // path) and as a header: the connector's daemon reaches THIS world's gatewayd and sees the Soul's body
@@ -314,9 +325,11 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
   };
   const init = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stand-in', version: '0' } } }, `/w/${slug}/mcp/${encodeURIComponent(token)}`, {});
   check(init.status === 200 && init.sys === 'v2' && init.body?.result?.serverInfo?.name === 'souls', `${slug}: initialize at /w/${slug}/mcp/<token> through the front door (${init.status})`);
-  const found = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'eden_find', arguments: { words: 'body' } } });
+  const found = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'eden_find', arguments: { words: 'corridor' } } });
   const text = found.body?.result?.content?.[0]?.text ?? '';
-  check(found.status === 200 && found.body?.result?.isError === false && text.includes('souls:body'), `${slug}: eden_find through the front door, the connector's daemon on ${slug}'s gatewayd, finds the Soul's body (${found.status} ${text.slice(0, 120)})`);
+  let hits = [];
+  try { hits = JSON.parse(text).found ?? []; } catch { /* not JSON */ }
+  check(found.status === 200 && found.body?.result?.isError === false && hits.some((r) => /corridor/i.test(String(r.name))), `${slug}: eden_find through the front door, the connector's daemon on ${slug}'s gatewayd, finds the world's corridor (${found.status} ${text.slice(0, 120)})`);
   const stopped = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'eden_stop', arguments: {} } });
   check(stopped.status === 200, `${slug}: eden_stop closes the connector's session (${stopped.status})`);
 }
@@ -334,7 +347,7 @@ for (const [path, init, what] of [
   ['/w/eden/mcpx', undefined, 'a path that only begins with /mcp'],
 ]) {
   const r = await get(path, init);
-  check(r.old && r.sys === null, `${what}, ${init?.method ?? 'GET'} ${path}: today's launcher (${r.status})`);
+  check(r.old && r.sys === 'today', `${what}, ${init?.method ?? 'GET'} ${path}: today's launcher, stamped X-Souls-System today (${r.status} ${r.sys})`);
 }
 check(await upgrade('/w/mars-college-2027/v2/ws') !== 101, 'an old world\'s /v2/ws upgrade opens no new-engine socket');
 const conf = await get('/w/eden/v1/config');
@@ -342,7 +355,7 @@ check(conf.old && JSON.parse(conf.body).soulClient?.version === '0.0.0', 'Eden\'
 const s = await get('/s/eden/marker.txt');
 check(s.status === 200 && s.sys === 'v2' && s.body.startsWith('the viewers origin'), '/s/* still reaches the viewers\' origin');
 const hb = await get('/w/hamlet/v1/bootstrap');
-check(hb.old && hb.sys === null, `hamlet's bootstrap (not canonical) stays with today's launcher (${hb.status})`);
+check(hb.old && hb.sys === 'today', `hamlet's bootstrap (not canonical) stays with today's launcher (${hb.status})`);
 for (const path of ['/w/eden/v1/bootstrap', '/v1/pair/show', '/v1/account/view-token', '/v1/account/requests/x', '/v1/account/souls']) {   // the page's sign-in exchange, the card's login approval
   const r = await get(path, path.startsWith('/v1') ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' } : undefined);
   check(r.sys === 'v2' && !r.old, `${path}: the new system (${r.status})`);
@@ -361,21 +374,26 @@ const broken = await sh('install', { SRC: join(dir, 'broken.caddy') });
 check(broken.code !== 0 && /validate failed/.test(broken.out) && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === live, 'a file that fails `caddy validate` is not installed and Caddy is not reloaded');
 await pairFails('after the refused install');
 
-// (6) frontdoor-0157.sh on the live-shaped file: production's front door before release 0.157's reinstall
+// (6) frontdoor-install.sh on the live-shaped file: the repository's file as it is, its lines made from the routes table
 const asLive = () => readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === live;
-const fd = async (what, extra = {}) => {
+const reloads = join(dir, 'reloads');
+writeFileSync(join(dir, 'reload.sh'), `echo reload >> ${reloads}\nexec ${reload}\n`);
+const reloadCount = () => { try { return readFileSync(reloads, 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+const fd = async (what, extra = {}, arg = []) => {
   // its output and errors in one stream, in the order a terminal shows them: the final line must be the last
-  const r = await new Promise((ok) => execFile('bash', ['-c', 'exec bash "$0" 2>&1', join(here, 'frontdoor-0157.sh')], { env: { ...env, ROOT_UID: String(process.getuid()), ...extra } },
+  const r = await new Promise((ok) => execFile('bash', ['-c', 'exec bash "$0" "$@" 2>&1', join(here, 'frontdoor-install.sh'), ...arg],
+    { env: { ...env, SRC: join(here, 'soul-game-moved.caddy'), RELOAD: `bash ${join(dir, 'reload.sh')}`, ROOT_UID: String(process.getuid()), ...extra } },
     (e, out) => ok({ code: e ? e.code : 0, out: out.trim() })));
-  console.log(`--- frontdoor-0157.sh, ${what} (exit ${r.code}):\n${r.out}`);
+  console.log(`--- frontdoor-install.sh ${arg.join(' ')}, ${what} (exit ${r.code}):\n${r.out}`);
   return { ...r, last: r.out.split('\n').at(-1) };
 };
-const kinds = async (when, fromLauncher) => {
-  const k = await get('/w/eden/v2/kinds');
-  check(fromLauncher ? k.old && k.status === 404 && k.body.includes('world.new-engine') : k.sys === 'v2' && !k.old && !k.body.includes('world.new-engine'),
-    `${when}: GET /w/eden/v2/kinds is ${fromLauncher ? 'today\'s launcher\'s 404 world.new-engine' : 'gatewayd\'s, not world.new-engine'} (${k.status} ${k.sys ?? 'today'} ${k.body.slice(0, 60)})`);
+const kinds = async (when, slug, fromLauncher) => {
+  const k = await get(`/w/${slug}/v2/kinds`);
+  const launcher = k.old && k.status === 404 && k.sys !== 'v2';   // the live-shaped file stamps nothing; the repository's file `today`
+  check(fromLauncher ? launcher : k.sys === 'v2' && !k.old && !k.body.includes('world.new-engine'),
+    `${when}: GET /w/${slug}/v2/kinds is ${fromLauncher ? 'today\'s launcher\'s 404' : 'gatewayd\'s, not world.new-engine'} (${k.status} ${k.sys} ${k.body.slice(0, 60)})`);
 };
-await kinds('live-shaped file', true);
+await kinds('live-shaped file', 'eden', true);
 const notRoot = await fd('not root', { ROOT_UID: '0' });
 check(notRoot.code !== 0 && notRoot.last.includes('FAILED: run it as root') && notRoot.last.endsWith('nothing was changed') && asLive(), 'not root: refused, nothing changed');
 const down = await fd('connector down', { MCP: `127.0.0.1:${await freePort()}` });
@@ -383,28 +401,74 @@ check(down.code !== 0 && down.last.includes('the chat-app connector') && down.la
   'the connector does not answer on loopback: stops, says to wait for or rerun the release\'s move, nothing changed');
 const caddyfile = readFileSync(join(etc, 'Caddyfile'), 'utf8');
 const untrusted = await fd('no trusted_proxies in the global options');
-check(untrusted.code !== 0 && untrusted.out.includes(`the missing line, inside the global options block (the { … } at the very top) of ${join(etc, 'Caddyfile')}:\nfrontdoor-0157: \timport cdn-trust.snippet`)
+check(untrusted.code !== 0 && untrusted.out.includes(`the missing line, inside the global options block (the { … } at the very top) of ${join(etc, 'Caddyfile')}:\nfrontdoor-install: \timport cdn-trust.snippet`)
   && untrusted.last.endsWith('nothing was changed') && asLive() && readFileSync(join(etc, 'Caddyfile'), 'utf8') === caddyfile,
   'Caddy\'s global options without the CDN\'s trusted_proxies: stops with the missing line and where it goes; the Caddyfile and the site untouched');
 // as production's Caddyfile has it (docs/operations/cdn.md, step 1)
 copyFileSync(join(repo, 'tools/world-launcher/deploy/caddy/cdn-trust.snippet'), join(etc, 'cdn-trust.snippet'));
 writeFileSync(join(etc, 'Caddyfile'), caddyfile.replace(/^\{\n/, '{\n\timport cdn-trust.snippet\n'));
 await reloaded();
-const mismatch = await fd('a line that differs from worlds.json', { SRC: join(dir, 'crossed.caddy') });
-check(mismatch.code !== 0 && mismatch.out.includes(`only in worlds.json (moved-install.sh lines): import moved-gateway hamlet ${W.hamlet.port}`)
-  && mismatch.out.includes(`only in ${join(dir, 'crossed.caddy')}: import moved-gateway hamlet ${W.eden.port}`) && mismatch.last.endsWith('nothing was changed') && asLive(),
-  'a line that differs from `moved-install.sh lines`: both sides printed, nothing changed');
-const movedText = readFileSync(join(dir, 'moved.caddy'), 'utf8');
-writeFileSync(join(dir, 'stale.caddy'), movedText.replace('|entries|kinds|', '|entries|'));
+check(template.includes('|entries|kinds|'), 'the repository\'s file routes /v2/kinds');
+writeFileSync(join(dir, 'stale.caddy'), template.replace('|entries|kinds|', '|entries|'));
+const undoPoint = join(etc, 'soul-game.caddy.before-last-install'), pointBefore = readFileSync(undoPoint, 'utf8');
 const stale = await fd('a file without /v2/kinds', { SRC: join(dir, 'stale.caddy') });
-check(movedText.includes('|entries|kinds|') && stale.code !== 0 && stale.out.includes('moved-install: installed;') && stale.out.includes('front door GET /w/eden/v2/kinds: 404 today world.new-engine')
-  && stale.last.includes('it was undone') && asLive(), 'a file without /v2/kinds installs, its kinds check fails, and the file before is put back and reloaded');
-await kinds('after that undo', true);
+check(readFileSync(undoPoint, 'utf8') === pointBefore && !existsSync(`${undoPoint}.this-run`), 'after a failed install the undo point is the one before it');
+check(stale.code !== 0 && stale.out.includes('moved-install: installed;') && stale.out.includes('front door GET /w/eden/v2/kinds: 404 today world.new-engine')
+  && stale.last.includes('it was undone') && asLive(), 'a file whose check fails after the write (no /v2/kinds): installed, its kinds check fails, and the file before is put back and reloaded');
+await kinds('after that undo', 'eden', true);
 const ok = await fd('OK');
-check(ok.code === 0 && ok.last.startsWith('frontdoor-0157: OK') && ok.out.includes('front door GET /.well-known/mcp/server.json: 200 v2')
-  && ok.out.includes('front door POST /w/eden/mcp (no token): 401 v2'), 'frontdoor-0157.sh: OK, with the connector\'s card 200 and a tokenless /w/eden/mcp 401 through the front door');
-await kinds('after frontdoor-0157.sh', false);
-check((await get('/w/eden/mcp', { method: 'POST' })).status === 401, 'the connector\'s routes are live after frontdoor-0157.sh');
+check(ok.code === 0 && ok.last.startsWith('frontdoor-install: OK') && ok.out.includes('front door GET /.well-known/mcp/server.json: 200 v2')
+  && ok.out.includes('front door POST /w/eden/mcp (no token): 401 v2') && ['eden', 'hamlet'].every((w) => ok.out.includes(`front door /w/${w}/v2/ws: 101`)),
+  'frontdoor-install.sh: OK, with each world\'s socket, the connector\'s card 200 and a tokenless /w/eden/mcp 401 through the front door');
+const installedText = readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8');
+check(installedText.includes(`import moved-world eden ${at('eden')}`) && installedText.includes(`import moved-gateway hamlet ${at('hamlet')}`) && !/^[^#]*@@/m.test(installedText),
+  'the installed file has a line per world from the routes table, each with its own gatewayd, and no placeholder left');
+for (const slug of ['eden', 'hamlet']) await kinds('after frontdoor-install.sh', slug, false);
+// #6556: every page refuses framing by another site, the pairing card included; a page with its own headers keeps them
+for (const [path, what, sys] of [['/', 'the home page', 'today'], ['/w/eden/', 'a world\'s page', 'today'], ['/pair', 'the pairing card', 'v2']]) {
+  const r = await fetch(FRONT + path, { headers: { accept: 'text/html' } });
+  check(r.headers.get('x-frame-options') === 'SAMEORIGIN' && r.headers.get('content-security-policy') === "frame-ancestors 'self'" && r.headers.get('x-souls-system') === sys,
+    `${what}, ${path}: X-Frame-Options ${r.headers.get('x-frame-options')}, CSP ${r.headers.get('content-security-policy')}, X-Souls-System ${r.headers.get('x-souls-system')}`);
+}
+const ops = await fetch(`${FRONT}/ops`, { headers: { accept: 'text/html' } });
+check(ops.headers.get('x-frame-options') === 'DENY' && ops.headers.get('content-security-policy') === "default-src 'none'; frame-ancestors 'none'",
+  `/ops keeps its own: X-Frame-Options ${ops.headers.get('x-frame-options')}, CSP ${ops.headers.get('content-security-policy')}`);
+const k = await fetch(`${FRONT}/w/eden/v2/kinds`);
+check(k.headers.get('x-souls-system') === 'v2' && k.headers.get('x-robots-tag') === 'noindex, nofollow', `/w/eden/v2/kinds: X-Souls-System ${k.headers.get('x-souls-system')}, not indexed`);
+for (const p of ['/v1/agent/feedback', '/v1/agent/reports']) check(ok.out.includes(`front door GET ${p}: `) && !ok.out.includes(`${p} is not`), `${p}: the directory's through the front door`);
+const rendered = join(dir, 'rendered.caddy');
+const rd = await fd('render', {}, ['render', rendered]);
+check(rd.code === 0 && readFileSync(rendered, 'utf8') === installedText, 'frontdoor-install.sh render <out>: the file an install writes, byte for byte, nothing changed');
+const reloadsBefore = reloadCount();
+const again = await fd('a second run');
+check(again.code === 0 && again.last.startsWith('frontdoor-install: unchanged') && reloadCount() === reloadsBefore
+  && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText, `a second run: unchanged, no reload (${reloadsBefore} -> ${reloadCount()})`);
+// A third world, made after the install: in the routes table only; no file is edited
+await startWorld('village');
+const table = JSON.parse(readFileSync(routes, 'utf8'));
+table.worlds.village = { gateway: `http://${at('village')}`, stream: '/s/village/', canonical: false };
+writeFileSync(routes, JSON.stringify(table));
+await kinds('village, in the table but not yet installed', 'village', true);
+const third = await fd('a third world in the table');
+check(third.code === 0 && third.last.startsWith('frontdoor-install: OK') && third.out.includes('front door /w/village/v2/ws: 101')
+  && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8').includes(`import moved-gateway village ${at('village')}`),
+  'a third world added to the routes table: the next install gives it its line, to its own gatewayd, and its socket opens');
+await kinds('village, after the next install', 'village', false);
+check(await upgrade('/w/village/v2/ws') === 101, 'village: /w/village/v2/ws opens a socket through the front door');
+const undone6 = await fd('undo', {}, ['undo']);
+check(undone6.code === 0 && undone6.last.startsWith('frontdoor-install: undone') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
+  'frontdoor-install.sh undo: the file the last install replaced (two worlds) is back, validated, reloaded');
+await kinds('village, after undo', 'village', true);
+const twice = await fd('undo again', {}, ['undo']);
+check(twice.code !== 0 && twice.out.includes('nothing to undo, nothing changed') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
+  'a second undo: nothing to undo, nothing changed');
+// an undo point that fails caddy validate is never left in sites/
+const goodPoint = readFileSync(undoPoint, 'utf8');
+writeFileSync(undoPoint, goodPoint.replace('handle @card {', 'handle @card {\n    no_such_directive\n'));
+const badUndo = await fd('undo to a file that fails validate', {}, ['undo']);
+check(badUndo.code !== 0 && badUndo.out.includes('caddy validate failed') && badUndo.out.includes('nothing changed') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
+  'undo to a file that fails `caddy validate`: the live file is back as it was, nothing changed, no reload');
+writeFileSync(undoPoint, goodPoint);
 
 console.log(failures.length ? `standin: ${failures.length} failed` : 'standin: all passed');
 stopAll();

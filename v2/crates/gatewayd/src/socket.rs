@@ -467,6 +467,8 @@ async fn serve(
     let mut read = 0;
     let behind = attached.behind.clone();
     let mut let_go = false;
+    // #6585: this socket's calls to the directory, bounded where they start.
+    let mut slots = crate::mailbox::Slots::default();
     while ok {
         tokio::select! {
             _ = behind.notified() => {
@@ -499,7 +501,9 @@ async fn serve(
                                 continue;
                             }
                         }
-                        crate::mailbox::on_text(&gw, grant, attached.session, t.as_str());
+                        if let Some(busy) = crate::mailbox::on_text(&gw, &mut slots, grant, attached.session, t.as_str()) {
+                            ok = send_agent(&mut socket, Message::Text(busy.into()), &behind, &mut let_go).await;
+                        }
                         continue;
                     }
                     Some(Err(e)) => {
@@ -669,6 +673,8 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
     // #4078: how far behind its stream the socket is, and whether it fell further than the bound.
     let (mut probe, mut behind) = (Probe::new(), false);
     let refuse = binary(control(token::REFUSED));
+    // #6585: this socket's calls to the directory, bounded where they start.
+    let mut slots = crate::mailbox::Slots::default();
     while ok {
         let left = Duration::from_millis((view.expires * 1000).saturating_sub(crate::unix_ms()));
         tokio::select! {
@@ -682,7 +688,9 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
                     Some(Ok(Message::Ping(_))) => continue,
                     Some(Ok(Message::Text(t))) => {
                         if !allowed(&view,&authority) { send_view(&mut socket,&probe,&mut behind,refuse.clone()).await;break; }
-                        crate::mailbox::on_view_text(&gw, &view.grants, t.as_str(), reply.clone());
+                        if let Some(answer) = crate::mailbox::on_view_text(&gw, &mut slots, &view.grants, t.as_str(), reply.clone()) {
+                            ok = send_view(&mut socket, &probe, &mut behind, Message::Text(answer.into())).await;
+                        }
                         continue;
                     }
                     Some(Err(e)) => {

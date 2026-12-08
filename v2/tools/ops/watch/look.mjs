@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The watcher's look at one machine (Engine v2 O15, #2808): GET /ops/watch, answered from files only, so no look
-// wakes a world. The watcher off the machine (watch.mjs) asks for it three times over 20 s each minute.
+// The watcher's look at one machine (Engine v2 O15, #2808): GET /ops/watch, answered from files and the units' state; it
+// starts, stops and wakes nothing. The watcher off the machine (watch.mjs) asks for it three times over 20 s each minute.
 //
 // What it reads, under the machine's worlds root ($WORLDS_ROOT):
 // - the worlds this machine knows of and their O4 health files (../health/read.mjs: supervisor records, state folders,
@@ -24,12 +24,19 @@
 // comes from the front door's world routes (`--routes`), when there are any.
 // Unplanned starts (#5640), from the same restart record, each with when the world ended, when it started again and
 // how it ended: see unplanned(). A start after a planned stop (a release, an operator's stop, a sleep) is not one.
+// The machine itself (#6378), numbers the watcher judges:
+// - `services`: one row per unit that should be up, `{unit, active, state, restarts}`, from one `systemctl show` (which
+//   needs no rights and changes nothing): each of SERVICES whose unit file is enabled, and `souls-gateway@<world>` for
+//   each world awake or asleep (a sleeper's gateway holds its intents and asks for the wake). A unit systemd does not
+//   know is left out; `services` is null where there is no systemctl (a laptop) or with `--no-services`.
+// - `disk`: `{free_bytes, total_bytes}` of the file system that holds the worlds root.
+// - `tasks`: `{current, max}` of the slice (`pids.current`, `pids.max`; max null for no cap).
 // Each look writes `<root>/watcher.json` ({"at_unix_ms"}), which the site owner's health page shows as the watcher's
 // last look (A4). It reports; it restarts nothing.
 //
 //   node look.mjs --root <worlds root> [--alarms <directory>/alarms/<machine>] [--lag-bound-ms 5000] [--port 8091] [--host 127.0.0.1]
-//     [--cgroup /sys/fs/cgroup/souls.slice] [--routes /var/lib/souls/routes/worlds.json] [--no-mark]
-// `--no-mark` leaves watcher.json alone: a look by hand that must change nothing.
+//     [--cgroup /sys/fs/cgroup/souls.slice] [--routes /var/lib/souls/routes/worlds.json] [--no-mark] [--no-services]
+// `--no-mark` leaves watcher.json alone: a look by hand that must change nothing. `--no-services` asks systemd nothing.
 //   node look.mjs --restarts --root <worlds root> [--since <ISO time>] [--routes <file>]
 // `--restarts` prints each world's unplanned starts since a time (a release's), and their reasons, and exits: it opens
 // no port, writes nothing and reads only the records under `<root>/health` (a copy of that folder will do), the names
@@ -38,7 +45,8 @@
 // codes only: no Soul, account, token or words.
 // is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
 import { isMain } from '../is-main.mjs';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { AWAKE, healthFile, worlds } from '../health/read.mjs';
@@ -51,6 +59,10 @@ export const CGROUP = '/sys/fs/cgroup/souls.slice';
 export const ROUTES = '/var/lib/souls/routes/worlds.json';
 export const STARTS_WINDOW_MS = 15 * 60_000;
 export const KEPT_LINES = 200;      // the lines of a restart record the supervisor keeps (health.rs KEEP)
+/** The machine's own units that should be up when their unit file is enabled (v2/tools/ops/units). */
+export const SERVICES = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp'];
+export const GATEWAY = (world) => `souls-gateway@${world}`;
+const UNIT_PROPS = 'Id,LoadState,UnitFileState,ActiveState,SubState,NRestarts';
 
 const json = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
@@ -75,6 +87,46 @@ export function sliceMemory(cgroup) {
   if (anon == null) return null;
   const max = (text(join(cgroup, 'memory.max')) ?? '').trim();
   return { anon_bytes: anon, cap_bytes: /^\d+$/.test(max) ? Number(max) : null, oom_kill: field(join(cgroup, 'memory.events'), 'oom_kill') ?? 0 };
+}
+
+/** The slice's tasks: `{current, max}` (max null with no cap), or null with no slice here. */
+export function sliceTasks(cgroup) {
+  const current = (text(join(cgroup, 'pids.current')) ?? '').trim();
+  if (!/^\d+$/.test(current)) return null;
+  const max = (text(join(cgroup, 'pids.max')) ?? '').trim();
+  return { current: Number(current), max: /^\d+$/.test(max) ? Number(max) : null };
+}
+
+/** The file system that holds `root`: `{free_bytes, total_bytes}` (free to an unprivileged writer), or null. */
+export function disk(root, statfs = statfsSync) {
+  try {
+    const s = statfs(root);
+    return { free_bytes: Number(s.bavail) * Number(s.bsize), total_bytes: Number(s.blocks) * Number(s.bsize) };
+  } catch { return null; }
+}
+
+/** One `systemctl show` for every unit at once (a machine with fifty worlds must answer inside the watcher's 8 s). */
+const systemctl = (units) => execFileSync('systemctl', ['show', ...units, '-p', UNIT_PROPS, '--no-pager'],
+  { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+
+/** The rows of the units that should be up, `[{unit, active, state, restarts}]`, from `run(units)`'s `systemctl show`
+ *  text (blank-line blocks of `Key=Value`): one of SERVICES counts only when its unit file is enabled, any other unit
+ *  asked for (a gateway) always; a unit systemd does not know is left out. Null when `run` throws (no systemctl). */
+export function services(units, run = systemctl) {
+  const ids = units.map((u) => `${u}.service`);
+  let out;
+  try { out = ids.length ? run(ids) : ''; } catch { return null; }
+  const blocks = new Map();
+  for (const block of String(out).split(/\n\s*\n/)) {
+    const kv = Object.fromEntries(block.split('\n').flatMap((l) => { const i = l.indexOf('='); return i > 0 ? [[l.slice(0, i), l.slice(i + 1)]] : []; }));
+    if (kv.Id) blocks.set(kv.Id, kv);
+  }
+  return units.flatMap((unit) => {
+    const u = blocks.get(`${unit}.service`);
+    if (!u || u.LoadState === 'not-found') return [];
+    if (SERVICES.includes(unit) && u.UnitFileState !== 'enabled') return [];
+    return [{ unit, active: u.ActiveState === 'active', state: `${u.ActiveState} (${u.SubState})`, restarts: Number(u.NRestarts) || 0 }];
+  });
 }
 
 /** The supervisor's restart record, oldest first: `[{at, what, how}]` (`how` is an exit's text), or null when there
@@ -149,9 +201,10 @@ export function names(routes) {
   return out;
 }
 
-/** One look at every world on the machine: `{at_unix_ms, memory, worlds: [{world, name, state, trouble, detail,
- *  oom_kill, last_oom_ms, starts_15m, unplanned}]}`. */
-export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+/** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
+ *  trouble, detail, oom_kill, last_oom_ms, starts_15m, unplanned}]}`. `systemctl` is `services`' run (null: no rows),
+ *  `statfs` `disk`'s; tests pass stand-ins. */
+export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs } = {}) {
   const sleeping = asleep(alarms);
   const all = worlds(root);
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
@@ -177,11 +230,13 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   });
   const tmp = join(root, 'watcher.json.tmp');
   if (mark) try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: t })); renameSync(tmp, join(root, 'watcher.json')); } catch { /* the page shows the last look that was written */ }
-  return { at_unix_ms: t, memory: sliceMemory(cgroup), worlds: rows };
+  const units = [...SERVICES, ...rows.filter((w) => AWAKE.has(w.state) || w.state === 'asleep').map((w) => GATEWAY(w.world))];
+  return { at_unix_ms: t, memory: sliceMemory(cgroup), services: run === null ? null : services(units, run),
+    disk: disk(root, statfs), tasks: sliceTasks(cgroup), worlds: rows };
 }
 
 /** A server for the look alone. */
-export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = process.env.WATCH_TOKEN, pause }) {
+export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = process.env.WATCH_TOKEN, pause, systemctl, statfs }) {
   return createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -189,7 +244,7 @@ export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = 
     };
     if (new URL(req.url, 'http://x').pathname !== PATH || req.method !== 'GET') return send(404, { error: 'not-found' });
     if (token && req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'not-the-watcher' });
-    send(200, await look(root, { alarms, lagBoundMs, cgroup, routes, mark, pause }));
+    send(200, await look(root, { alarms, lagBoundMs, cgroup, routes, mark, pause, systemctl, statfs }));
   });
 }
 
@@ -206,7 +261,7 @@ if (isMain(import.meta.url)) {
     }
   } else {
     const server = serve({ root, alarms: opt('alarms', join(root, 'directory', 'alarms', process.env.SOULS_MACHINE ?? 'local')), lagBoundMs: Number(opt('lag-bound-ms', LAG_BOUND_MS)),
-      cgroup: opt('cgroup', CGROUP), routes: opt('routes', ROUTES), mark: !argv.includes('--no-mark') });
+      cgroup: opt('cgroup', CGROUP), routes: opt('routes', ROUTES), mark: !argv.includes('--no-mark'), ...(argv.includes('--no-services') ? { systemctl: null } : {}) });
     server.listen(Number(opt('port', 8091)), opt('host', '127.0.0.1'), () => console.log(`watch look ${server.address().port}`));
   }
 }

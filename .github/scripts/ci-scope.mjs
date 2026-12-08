@@ -37,10 +37,11 @@ import { TEST_LEGS } from './test-legs.mjs';
 // qualify runs-on): the server shards and the legs whose hosted median is over about 8 minutes. The short legs stay on
 // ubuntu-latest, so one run uses both pools at once (docs/testing.md#self-hosted-runners). `native` never is heavy (#1162).
 /** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
- * tests/edit_served.rs; tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests in one job ran
- * into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page tests against the
- * built binaries. */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-edit', 'wasm', 'client'];
+ * tests/edit_served.rs and the long files (ci.sh WORLDD_LONG); those long files (about 16 minutes on 7 Dec: with them
+ * the worldd leg's tests took 30, #6793); tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests
+ * in one job ran into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page
+ * tests against the built binaries. */
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-edit', 'wasm', 'client'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
@@ -54,10 +55,14 @@ const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|w
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
 // The client pin (v2/client/release.json, K36b #6094) is read by no leg: it names a `soul` release, which the pick-up
 // job checks (PICKUP_PATHS), so a pin-only change runs that job alone, with no Rust build.
+// rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
+// sim's who-may test check each case on the Rust rules (#6364).
+const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
-  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)`),
-  sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/`),
+  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
+  sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/|${FORM_CASES}`),
   worldd: v2Paths(''),
+  'worldd-long': v2Paths(''),
   'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/src/history/`),
   client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/|docs/site/)`),
@@ -104,6 +109,9 @@ export const JOBS = [
   // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
   // runs where ci.sh runs those tests.
   { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
+  // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
+  // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
+  { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a

@@ -1,0 +1,203 @@
+{
+  "from": "content/activities/raise_a_toast.json",
+  "format": "souls-entry/1",
+  "kind": "eden:raise_a_toast",
+  "owner": "thing",
+  "links": {
+    "proposer": {
+      "n": 1,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "guest": {
+      "n": 2,
+      "from": "body",
+      "most": 5,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "points": {
+    "by_head": {
+      "role": "stand",
+      "at_mm": [
+        0,
+        0,
+        -1200
+      ],
+      "yaw_mdeg": 270000
+    },
+    "by_g1": {
+      "role": "stand",
+      "at_mm": [
+        1039,
+        0,
+        -600
+      ],
+      "yaw_mdeg": 210000
+    },
+    "by_g2": {
+      "role": "stand",
+      "at_mm": [
+        1039,
+        0,
+        600
+      ],
+      "yaw_mdeg": 150000
+    },
+    "by_g3": {
+      "role": "stand",
+      "at_mm": [
+        0,
+        0,
+        1200
+      ],
+      "yaw_mdeg": 90000
+    },
+    "by_g4": {
+      "role": "stand",
+      "at_mm": [
+        -1039,
+        0,
+        600
+      ],
+      "yaw_mdeg": 30000
+    },
+    "by_g5": {
+      "role": "stand",
+      "at_mm": [
+        -1039,
+        0,
+        -600
+      ],
+      "yaw_mdeg": 330000
+    }
+  },
+  "slots": {
+    "head": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        0,
+        0,
+        -1200
+      ],
+      "stand": "by_head"
+    },
+    "g1": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        1039,
+        0,
+        -600
+      ],
+      "stand": "by_g1"
+    },
+    "g2": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        1039,
+        0,
+        600
+      ],
+      "stand": "by_g2"
+    },
+    "g3": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        0,
+        0,
+        1200
+      ],
+      "stand": "by_g3"
+    },
+    "g4": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        -1039,
+        0,
+        600
+      ],
+      "stand": "by_g4"
+    },
+    "g5": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        -1039,
+        0,
+        -600
+      ],
+      "stand": "by_g5"
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      3000,
+      100,
+      3000
+    ]
+  },
+  "roles": {
+    "proposer": {
+      "need": "required",
+      "move": "raise_glass",
+      "on_beat": true,
+      "places": {
+        "in": "here",
+        "slots": [
+          "head"
+        ],
+        "within_mm": 3000
+      }
+    },
+    "guest": {
+      "need": "required",
+      "move": "raise_glass",
+      "on_beat": true,
+      "places": {
+        "in": "here",
+        "slots": [
+          "g1",
+          "g2",
+          "g3",
+          "g4",
+          "g5"
+        ],
+        "within_mm": 3000
+      }
+    }
+  },
+  "forms": {},
+  "motion": {
+    "how": "fixed"
+  },
+  "loose": {
+    "ever": true
+  },
+  "text": {
+    "card": "A toast for two to six Souls: one proposes, all raise their glasses together.",
+    "celebration": "celebration",
+    "raise_a_toast": "raise a toast",
+    "toast": "toast",
+    "cheers": "cheers",
+    "rules": "Offer a toast to nearby standing Souls. Invited Souls may accept and walk to their places in the circle through ordinary movement admission. The proposer and each guest raise their glasses on the same beat. Anyone may leave at any time."
+  },
+  "card": {
+    "text": "card",
+    "category": "celebration",
+    "synonyms": [
+      "raise_a_toast",
+      "toast",
+      "cheers"
+    ]
+  }
+}

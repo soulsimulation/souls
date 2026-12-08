@@ -1,7 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useDraft, writeDraft} from './input-draft.ts';
 import type {Api} from './useSouls.ts';
-import {windowCode} from './god-ui/join-api.ts';
 import {clockAt,reportAgentPresence,withLink} from './agent-presence.ts';
 import {readLink} from './soul-state.ts';
 import {pollInbox} from './inbox-poll.ts';
@@ -184,25 +183,14 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
   </div>;
 }
 
-/** Lane PAIR-INWINDOW (Gene's review 2026-10-22 #1): the card's start prompt names the exact pair-soul command with this
- * window's code, like the New Soul prompt, so a fresh folder's request comes up in this window instead of only a link. */
-export function soulStartPrompt(base: string, soulId: string, name: string | undefined, code: string | null) {
-  const pair = `node eden.mjs pair ${JSON.stringify(soulId)}${code ? ` --for ${code}` : ''}`;
+/** #6837: the card's start prompt for a new chat in any folder names the one client command the start page uses,
+ * `node ~/souls/soul.mjs pair <world> --name "<Name>" --wait`, which answers `here` when the Soul already lives on this
+ * computer and otherwise asks the owner on the world page. No `eden.mjs`, no Soul id to copy, no "this folder". */
+export function soulStartPrompt(base: string, name: string) {
+  const pair = `node ~/souls/soul.mjs pair ${base} --name ${JSON.stringify(name)} --wait`;
   // PROMPT-SHORT (Gene 2026-10-23 #16): two lines; the listen mechanics live in the skill (lane LISTEN-LEAK)
-  return `Read ${base}/skill.md and resume my existing Soul ${name ? `${JSON.stringify(name)} (ID ${JSON.stringify(soulId)})` : JSON.stringify(soulId)} in this folder. Do not create another Soul.\n`
-    + `If this folder is not paired with it yet, run ${pair}${code ? ' (the request comes up in my open Sim window)' : ' (I approve it in my open Sim window or at the approval link)'}; then start listening as the skill says.`;
-}
-let codeOnce: Promise<string | null> | null = null;
-/** One window-code request per page (the server reuses a code while it has over an hour left); a failure is retried next mount. */
-export function useWindowCode() {
-  const [code, setCode] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    codeOnce ??= windowCode().then(c => { if (!c) codeOnce = null; return c; }, () => (codeOnce = null));
-    void codeOnce.then(c => { if (live && c) setCode(c); });
-    return () => { live = false; };
-  }, []);
-  return code;
+  return `Read ${base}/skill.md and resume my existing Soul ${JSON.stringify(name)}. Do not create another Soul.\n`
+    + `From any folder, run ${pair} (it answers "here" when ${name} already lives on this computer, else I approve it on my open world page); then start listening as the skill says.`;
 }
 /** The owner card's inbox: read every 2 s while the page is shown (this also feeds the page's presence and link record), and send one message. */
 export function useSoulInbox(api: Api, soulId: string) {
