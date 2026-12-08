@@ -46,7 +46,7 @@ One row per contract. A path is in this repository unless it starts with `soul:`
 | C11 | server | `v2/crates/directoryd/`, `v2/crates/gatewayd/src/token.rs`, `v2/tools/origin/owner-auth.mjs` |
 | C12 | release | `v2/tools/origin/world-routes.mjs`, `v2/tools/origin/site.mjs`, `v2/tools/ops/proxy/`, `tools/world-launcher/launcher.mjs` |
 | C13 | release | `v2/client/release.json`, `.github/workflows/release-v2.yml`, `docs/release.md`, `v2/docs/release.md`, `soul: kit.pin.json` |
-| C14 | release | `v2/tools/ci.sh`, `.github/workflows/ci.yml`, `.github/scripts/ci-scope.mjs`, `docs/testing.md`, `tools/proof/` |
+| C14 | release | `v2/tools/ci.sh`, `.github/workflows/ci.yml`, `.github/workflows/contracts.yml`, `.github/scripts/ci-scope.mjs`, `docs/testing.md`, `tools/proof/`, `tools/contracts/` |
 | C15 | speed | `tools/speed/` |
 | C16 | server | `v2/docs/runbook/`, `v2/tools/ops/install.sh`, `v2/tools/ops/runbook-check.mjs`, `v2/crates/supervisor/` |
 

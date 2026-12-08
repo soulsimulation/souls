@@ -52,9 +52,10 @@ export class BroadcastStage {
   /** #6506: the last call's stories (null before the first). */
   private told: Story[] | null = null;
   /** #6506: what Souls are doing together now (broadcast-interest.ts), from the published activities `groupsIn` reads
-   *  and the drawn bodies; called at the director's rate, filming or not. No planning, no rays. */
-  stories(entities: Record<string, Entity | undefined>, tick: number, dt: number, speaking: ReadonlyMap<string, { at: number }>, now: number): Story[] {
-    const g = groupsIn(this.follow.world, entities, [], tick, dt, null);
+   *  and the drawn bodies; called at the director's rate, filming or not. No planning, no rays. In the past (#5365) the
+   *  published activities are the present's: no story from them, only what is drawn. */
+  stories(entities: Record<string, Entity | undefined>, tick: number, dt: number, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false): Story[] {
+    const g = groupsIn(this.follow.world, entities, [], tick, dt, null, past);
     return this.told = stories({ activities: g.activities ?? [], bodies: g.bodies, speaking, now, before: this.told });
   }
 
@@ -84,7 +85,7 @@ export class BroadcastStage {
     this.follow.advance(f);
     this.t += f.step;
     const focus = f.entities[choice.focus];
-    this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null));
+    this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past));
     const g = [choice.focus, ...choice.members].map((id) => this.finder.of(id)).find((x) => !!x) ?? null;
     const group = g ? { id: g.id, age: this.t - g.since, cast: g.cast, members: g.members.map((m) => m.id) } : null;
     const pose = this.follow.pose;

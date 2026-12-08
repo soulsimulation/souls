@@ -15,7 +15,7 @@
  *   uses them for a scene's subject and group, else each row's first subject.
  *
  * Row layout (the `frame` fields, then `n` blocks of the `subject` fields; units as catalogue.json `log`):
- *   t, dt, tick, ex, ey, ez, lx, ly, lz, fov, aspect, mode, user, shot, reason, high, cut, cost, sky, blocked, n,
+ *   t, dt, tick, ex, ey, ez, lx, ly, lz, fov, aspect, mode, user, shot, reason, high, cut, cost, sky, blocked, past, n,
  *   then per subject: id, px, py, pz, fx, fz, hx, hy, hd, tx, ty, td, bx, by, hh, th, riding, indoors.
  * The primary subject comes first (the followed Soul, Broadcast's subject, or the selected Soul), then the nearest to
  * the look point, eight at most. -1 means not sampled this frame (sky, blocked, hh, th, indoors).
@@ -37,9 +37,9 @@
  *   - user is 1 while a pointer is down on the canvas or for 0.5 s after a wheel turn, and while a pulled-out Follow
  *     keeps the viewer's view. high and cut are 0 unless a camera marks them.
  *
- * For the new Follow (C08) and Broadcast: call `mark({ shot, reason, high, cut })` before the frame is drawn. It applies
+ * For the new Follow (C08) and Broadcast: call `mark({ shot, reason, high, cut, past })` before the frame is drawn. It applies
  * to the next row only (so a planner marks every frame); without a mark the row takes the page's own shot and reason,
- * high 0 and cut 0. `cost` is the time between `begin()` and `end()` in the page's render loop (from controls.update to
+ * high 0, cut 0 and past 0. `cost` is the time between `begin()` and `end()` in the page's render loop (from controls.update to
  * the viewport's projection); keep new camera code inside that span.
  */
 import * as THREE from 'three';
@@ -51,7 +51,7 @@ import { logTakesStream, takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
 
 export const LOG_FORMAT = 'camera-reel-log/1';
-export const FRAME_FIELDS = ['t', 'dt', 'tick', 'ex', 'ey', 'ez', 'lx', 'ly', 'lz', 'fov', 'aspect', 'mode', 'user', 'shot', 'reason', 'high', 'cut', 'cost', 'sky', 'blocked', 'n'] as const;
+export const FRAME_FIELDS = ['t', 'dt', 'tick', 'ex', 'ey', 'ez', 'lx', 'ly', 'lz', 'fov', 'aspect', 'mode', 'user', 'shot', 'reason', 'high', 'cut', 'cost', 'sky', 'blocked', 'past', 'n'] as const;
 export const SUBJECT_FIELDS = ['id', 'px', 'py', 'pz', 'fx', 'fz', 'hx', 'hy', 'hd', 'tx', 'ty', 'td', 'bx', 'by', 'hh', 'th', 'riding', 'indoors'] as const;
 /** Ray-based fields every EVERY-th frame. */
 export const EVERY = 5;
@@ -62,7 +62,8 @@ const MODES: Record<string, number> = { manual: 0, follow: 1, broadcast: 2 };
 const UP = new THREE.Vector3(0, 1, 0);
 const SKY_POINTS: readonly (readonly [number, number])[] = [[-0.6, 0.9], [0, 0.9], [0.6, 0.9]];
 
-export type CameraMark = { shot?: string; reason?: string; high?: boolean; cut?: boolean };
+/** `past` (#5365): the planner filmed the past, the Soul alone, without the present's facts. */
+export type CameraMark = { shot?: string; reason?: string; high?: boolean; cut?: boolean; past?: boolean };
 type Vec = readonly number[];
 /** What the page lends the log. Every getter is read once per drawn frame, after the draw. */
 export type CameraLogSource = {
@@ -193,7 +194,7 @@ export class CameraLog {
       this.lastSampledEye = (last ?? new THREE.Vector3()).copy(eye);
     }
     const row: number[] = [round(t, 100), round(dt, 100), round(tick), round(eye.x), round(eye.y), round(eye.z), round(look.x), round(look.y), round(look.z), round(cam.fov, 100), round(cam.aspect), mode, user,
-      this.index(this.table.shots, mark?.shot ?? own.shot), this.index(this.table.reasons, mark?.reason ?? own.reason), mark?.high ? 1 : 0, mark?.cut ? 1 : 0, round(this.cost), sky, blocked, ids.length];
+      this.index(this.table.shots, mark?.shot ?? own.shot), this.index(this.table.reasons, mark?.reason ?? own.reason), mark?.high ? 1 : 0, mark?.cut ? 1 : 0, round(this.cost), sky, blocked, mark?.past ? 1 : 0, ids.length];
     this.cost = 0;
     const pose = { position: eye.toArray() as [number, number, number], target: look.toArray() as [number, number, number], fov: cam.fov };
     const cover = sampled && started - this.coverAt >= 500, seconds = tick * 0.05, tree = treeOfPage();
