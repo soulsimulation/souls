@@ -23,11 +23,15 @@
 // after which each world's /v2/kinds is gatewayd's, /, a world's page and /pair refuse framing by another site and /ops
 // keeps its own DENY; a second run `unchanged`, with no reload; a third world added to the routes table, reached through
 // the front door after the next install with no file edited; and `undo`, which puts back the file the last install replaced.
+// (7) #6558: a release's front door (release.sh front-door plan, and its move's last step, front-door move) on the
+// live-shaped file, from a proxy.tar staged by hash: the plan names the families the live file lacks and prints no line
+// of either file; a move with front_door=compare changes nothing and gives the one root command; with install the new
+// routes are live; a second move reloads nothing; a release whose file fails its check is put back with the warning.
 //   node v2/tools/ops/proxy/moved-standin.mjs     (BRAIN_MODE=fake is set for every process; nothing leaves loopback)
 // Needs caddy on the path, and directoryd, gatewayd, worldd and testworld (v2/target/debug, or DIRECTORYD=... and so
 // on) and replica's wasm-bindgen package (v2/target/wasm-load/pkg, or SOULS_REPLICA_PKG). Exit 0 when all of it holds.
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect as netConnect, createServer as netServer } from 'node:net';
@@ -469,6 +473,64 @@ const badUndo = await fd('undo to a file that fails validate', {}, ['undo']);
 check(badUndo.code !== 0 && badUndo.out.includes('caddy validate failed') && badUndo.out.includes('nothing changed') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
   'undo to a file that fails `caddy validate`: the live file is back as it was, nothing changed, no reload');
 writeFileSync(undoPoint, goodPoint);
+
+// (7) the release's step: its proxy.tar staged as `release.sh stage` puts an artifact (builds/<hash>/proxy.tar, named
+// by a release's manifest), the release's own frontdoor-install.sh run on this Caddy
+const rdata = join(dir, 'release-data'), rlib = join(dir, 'release-lib');
+mkdirSync(rlib);
+const staged = (name, text) => {
+  const folder = join(dir, `proxy-${name}`), tarFile = `${folder}.tar`;
+  mkdirSync(folder);
+  for (const f of ['moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) copyFileSync(join(here, f), join(folder, f));
+  writeFileSync(join(folder, 'soul-game-moved.caddy'), text);
+  execFileSync('tar', ['-C', folder, '-cf', tarFile, '.'], { env: { PATH: process.env.PATH, COPYFILE_DISABLE: '1' } });
+  const bytes = readFileSync(tarFile), h = `1220${createHash('sha256').update(bytes).digest('hex')}`, sha = createHash('sha1').update(name).digest('hex');
+  mkdirSync(join(rdata, 'worlds/builds', h), { recursive: true });
+  writeFileSync(join(rdata, 'worlds/builds', h, 'proxy.tar'), bytes);
+  mkdirSync(join(rdata, 'releases', sha, 'moved'), { recursive: true });
+  writeFileSync(join(rdata, 'releases', sha, 'manifest.json'), `{"commit":"${sha}","version":"0.0.0","artifacts":[\n{"name":"proxy.tar","hash":"${h}","bytes":${bytes.length}}\n],"served":[\n]}\n`);
+  return sha;
+};
+const good = staged('good', template), bad = staged('stale', template.replace('|entries|kinds|', '|entries|'));
+const release = async (what, args, mode) => {
+  const r = await new Promise((ok) => execFile('bash', ['-c', 'exec bash "$0" "$@" 2>&1', join(v2, 'tools/ops/release/release.sh'), ...args],
+    { env: { ...env, RELOAD: `bash ${join(dir, 'reload.sh')}`, ROOT_UID: String(process.getuid()), RELEASE_DATA: rdata, WORLDS_ROOT: join(rdata, 'worlds'),
+      RELEASE_LIB: rlib, RELEASE_ETC: join(dir, 'souls-etc'), RELEASE_CADDY_ETC: etc, RELEASE_ROUTES: routes, ...(mode ? { RELEASE_FRONT_DOOR: mode } : {}) } },
+    (e, out) => ok({ code: e ? e.code : 0, out: out.trim() })));
+  console.log(`--- release.sh ${args.join(' ')}${mode ? ` (front_door=${mode})` : ''}, ${what} (exit ${r.code}):\n${r.out}`);
+  return r;
+};
+/** Nothing of this machine in what a release prints: no port, no proxy range, no line of the live file. */
+const quiet = (out) => [launcherPort, originPort, mcpPort, W.eden.port, W.hamlet.port, W.village.port].every((p) => !out.includes(String(p)))
+  && !out.includes('private_ranges') && live.split('\n').map((l) => l.trim()).filter((l) => l.length >= 8).every((l) => !out.includes(l));
+writeFileSync(join(etc, 'sites/soul-game.caddy'), live);
+await reloaded();
+const plan = await release('the live-shaped file', ['front-door', 'plan', good]);
+check(plan.code === 0 && /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds [^)]*\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \([^)]*\); 3 world lines differ$/m.test(plan.out) && quiet(plan.out),
+  'front-door plan: differs, naming the families the live file lacks (the creator\'s paths, feedback, reports, the connector) and 3 world lines; no line of either file, no port or range');
+const reloadsAtPlan = reloadCount();
+const compared = await release('front_door=compare', ['front-door', 'move', good], 'compare');
+check(compared.code === 0 && compared.out.includes(`front-door: to install it, as root, once this release's move is done: sudo bash ${rlib}/proxy/frontdoor-install.sh`)
+  && asLive() && reloadCount() === reloadsAtPlan && quiet(compared.out), 'a move with front_door=compare changes nothing, reloads nothing, and gives the one root command');
+await kinds('after a move with front_door=compare', 'village', true);
+const installed6558 = await release('front_door=install', ['front-door', 'move', good], 'install');
+const afterInstall = readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8');
+check(installed6558.code === 0 && /^move: the front door: OK: 3 worlds/m.test(installed6558.out) && !installed6558.out.includes('warn:') && reloadCount() > reloadsAtPlan && quiet(installed6558.out),
+  'a move with front_door=install installs the release\'s file: OK, and only its last line printed');
+for (const slug of ['eden', 'hamlet', 'village']) await kinds('after the move installed it', slug, false);
+const card6558 = await get('/.well-known/mcp/server.json');
+check(card6558.status === 200 && card6558.sys === 'v2', `after the move installed it: the connector's card through the front door (${card6558.status} ${card6558.sys})`);
+const reloadsAtInstall = reloadCount();
+const second = await release('a second move', ['front-door', 'move', good], 'install');
+check(second.code === 0 && second.out.includes('move: the front door already installed by this release') && reloadCount() === reloadsAtInstall
+  && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === afterInstall, `a second move reloads nothing (${reloadsAtInstall} -> ${reloadCount()})`);
+const same = await release('after the install', ['front-door', 'plan', good]);
+check(same.code === 0 && same.out === 'front-door: same', 'front-door plan after the install: same');
+const failed = await release('a release whose file fails its check', ['front-door', 'move', bad], 'install');
+check(failed.code === 0 && /^warn: release\.front-door: FAILED: .*\/w\/eden\/v2\/kinds is not the new system's.*it was undone/m.test(failed.out)
+  && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === afterInstall && !existsSync(join(rdata, 'releases', bad, 'moved/front-door')) && quiet(failed.out),
+  'a release whose file fails its check after the write: put back, and its move ends `warn: release.front-door`, not its stop');
+await kinds('after the failed release', 'village', false);
 
 console.log(failures.length ? `standin: ${failures.length} failed` : 'standin: all passed');
 stopAll();

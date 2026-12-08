@@ -555,6 +555,9 @@ export function useV2AccountSouls(world: string | null = v2WorldName()): readonl
         if (!res) return;
         const body = res.ok ? await res.json().catch(() => null) : null;
         if (live && body) { const list = accountSoulsOf(body, world, soulIdOf); setSouls(list); keepAccountSouls(world, s, list); }
+        // #7074: the portraits this page draws of these Souls are kept by the directory, for the home's My Souls
+        if (live && body) void import('./portrait-keeper.ts').then((k) => k.keepPortraits(k.keptPortraits(body, world, soulIdOf),
+          async (soul, portrait) => (await accountPost(place, '/v1/account/souls/portrait', { soul, portrait }))?.ok === true));
       } catch { /* the directory is unreachable now: keep the last list */ }
     })();
     return () => { live = false; };

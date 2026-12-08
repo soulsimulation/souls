@@ -6,7 +6,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';import {createHash} from 'node:crypto';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
-const require=createRequire(join(root,'mars/viewer/package.json'));
+const require=createRequire(join(root,'apps/web/package.json'));
 const T=await import(pathToFileURL(require.resolve('three').replace('/build/three.cjs','/build/three.module.js')).href);
 const {RoundedBoxGeometry}=await import(pathToFileURL(require.resolve('three').replace('/build/three.cjs','/examples/jsm/geometries/RoundedBoxGeometry.js')).href);
 export function authorPip({source=join(root,'mars/viewer/public/modular/environment/animated-casual.glb'),out}={}){

@@ -16,7 +16,7 @@ try {
   const mesh = join(root, 'apps/web/src/gen-mesh'), files = [];
   const walk = dir => { for (const n of readdirSync(dir).sort()) { const p = join(dir, n); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.mesh.ts')) files.push(p); } }; walk(mesh);
   const source = files.map(p => `import ${JSON.stringify(p)};`).join('\n') + `\nexport { meshFor } from ${JSON.stringify(join(mesh, 'registry.ts'))};\nexport { MaterialLib } from ${JSON.stringify(join(mesh, 'materials.ts'))};\nexport { removeShadowProxies } from ${JSON.stringify(join(mesh, 'shadow-proxy.ts'))};`;
-  const esbuild = createRequire(join(root, 'mars/viewer/package.json'))('esbuild'), output = join(temp, 'gallery.mjs');
+  const esbuild = createRequire(join(root, 'apps/web/package.json'))('esbuild'), output = join(temp, 'gallery.mjs');
   await esbuild.build({ stdin: { contents: source, resolveDir: root }, bundle: true, platform: 'node', format: 'esm', outfile: output, logLevel: 'error', define: { 'import.meta.env': '{}' } });
   globalThis.location = new URL('http://127.0.0.1:5366/');
   globalThis.window = globalThis;

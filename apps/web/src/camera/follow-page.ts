@@ -25,6 +25,7 @@ import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { startSpaceMap, type SpaceMapClient } from './space-map/client.ts';
 import { takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
+import { setLinkEnds } from '../gen-mesh/link-ends.ts';
 import { safeArea } from './executor.ts';
 import { Interior } from './interior.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
@@ -115,6 +116,8 @@ let shared: Shared | null = null;
 function world(): Shared {
   if (shared) return shared;
   const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(), nodeOf: new Map(), places: new RidePlaces() };
+  // #6484: the soundscape hears a tune row that names a link at that link's ends (sound.ts playTunes)
+  setLinkEnds({ ends: (thing, link) => w.facts.ends(thing, link), holders: (thing) => w.facts.holders(thing), at: (body) => w.facts.at(body) });
   takeCameraStream((m, fresh) => {
     if (fresh) { w.facts = new WorldFacts(); w.nodeOf.clear(); w.places.clear(); }
     if (m.t !== 'snapshot') w.places.keep((m.p as { courses?: Record<string, number[]> }).courses);

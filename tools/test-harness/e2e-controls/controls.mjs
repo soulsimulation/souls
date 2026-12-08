@@ -11,7 +11,7 @@
 // A world fails on any failed step, any console error on the page's own origin, or any 4xx/5xx answered by the page's own
 // origin (ALLOW below is the only exception). Per world: <out>/<slug>/verdict.json and one screenshot per step;
 // <out>/summary.json for the run. Exit 0 = every world and site probe passed, 1 = something failed, 2 = usage.
-// Playwright comes from mars/viewer (ship/browser.mjs; SHIP_PLAYWRIGHT_FROM overrides). SHIP_GPU=<label> uses the release
+// Playwright comes from apps/web (ship/browser.mjs; SHIP_PLAYWRIGHT_FROM overrides). SHIP_GPU=<label> uses the release
 // eyes' hardware GL launch; unset, Playwright's own Chromium, headless.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

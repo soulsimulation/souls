@@ -61,30 +61,15 @@
 .lh-wait { margin: 10px 0 0; font-size: 12px; text-align: right; }
 .lh-link { font: inherit; background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
 
-/* #897: the For agents prompt under the world list */
-.lh-agents { margin: 40px 0 0; padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 12px 40px; align-items: center; }
-.lh-agents .lh-h { font-size: 20px; margin: 0 0 6px; text-transform: none; letter-spacing: -.01em; color: var(--fg); }
-.lh-agents-head p { margin: 0; font-size: 14px; }
-.lh-prompt { display: flex; gap: 12px; align-items: center; padding: 14px 14px 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
-.lh-prompt-line { flex: 1; min-width: 0; margin: 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; user-select: all; }
-.lh-copy { flex: none; height: 36px; padding: 0 18px; border-radius: 18px; border: 0; background: var(--fg); color: var(--bg); font-size: 14px; font-weight: 600; cursor: pointer; }
-.lh-copy:hover { opacity: .88; }
-.lh-agents-more { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--dim); text-decoration: none; }
-.lh-agents-more:hover { color: var(--fg); text-decoration: underline; }
-/* #388, #897: changelog and docs */
+/* #897, #7073: the footer, with only Docs */
 .lh-footer { margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
 .lh-footer a { color: var(--dim); text-decoration: none; }
 .lh-footer a:hover { color: var(--fg); text-decoration: underline; }
-.lh-footer { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 24px; flex-wrap: wrap; }
 .lh-footer-links { display: flex; gap: 18px; flex-wrap: wrap; margin: 0; padding: 0; border: 0; }
-.lh-credit { margin: 0; color: var(--dim); }
-.lh-credit a { color: var(--fg); }
 
 @media (max-width: 960px) { .lh-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .lh-new { padding: 0 14px; }
   .lh-cards { grid-template-columns: 1fr; gap: 12px; }
-  .lh-agents { grid-template-columns: 1fr; padding: 20px; }
-  .lh-prompt { flex-direction: column; align-items: stretch; }
   .lh-dialog { padding: 20px 16px 16px; }
 }

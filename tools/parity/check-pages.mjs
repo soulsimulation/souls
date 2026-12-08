@@ -10,7 +10,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 if(!process.argv[2])throw Error('usage: check-pages.mjs <review-dir> [out-dir]');
 const review=resolve(process.argv[2]);
 const out=resolve(process.argv[3]??scratchDir('parity/page-check'));mkdirSync(out,{recursive:true});
-const {chromium}=createRequire(resolve(root,'mars/viewer/package.json'))('@playwright/test');
+const {chromium}=createRequire(resolve(root,'apps/web/package.json'))('@playwright/test');
 const release=await chromeLease('parity');let browser;
 const report={at:new Date().toISOString(),pages:[]};
 try{

@@ -9,7 +9,7 @@ const [src, url, runFile, from, to, cameraJson, out, size = '1280x720'] = proces
 const { takeUrl } = await import(`${src}/tools/launch-video/capture.mjs`);
 const { rangeShot } = await import(`${src}/tools/launch-video/scene.mjs`);
 const { worldArrived } = await import(`${src}/tools/playtest/lib/arrival.mjs`);
-const chromium = createRequire(`${src}/mars/viewer/package.json`)('@playwright/test').chromium;
+const chromium = createRequire(`${src}/apps/web/package.json`)('@playwright/test').chromium;
 const run = JSON.parse(readFileSync(runFile, 'utf8'));
 const t0 = run.take.startedAtMs * 1000, fromUs = t0 + Math.round(Number(from) * 1e6), toUs = t0 + Math.round(Number(to) * 1e6);
 const [w, h] = size.split('x').map(Number);

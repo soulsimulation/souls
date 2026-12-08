@@ -6898,8 +6898,12 @@ impl Clock {
             let out = self
                 .forms
                 .away_leaves(self.replica.tree(), soul, body, since, now);
+            // #7028: a leave the world refuses to write is named and asked again shortly, so the turn is not left
+            // with one who has gone; refused too often, the next ask only takes its links down.
             if !out.is_empty() {
-                self.write_own(out, "an away member's leave");
+                let written = self.try_own(out);
+                self.forms
+                    .away_leave_answered(&mut self.away, soul, since, now, written);
             }
         }
     }

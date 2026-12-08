@@ -130,7 +130,10 @@ test('move: the directory and the origin go on the release once, after the world
   writeFileSync(join(pkg, 'replica_bg.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
   const bundled = run(['bundle', out, sha, '0.135.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
-  for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar', 'mcp\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
+  for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar', 'mcp\\.tar', 'proxy\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
+  // #6558: the front door's files, as frontdoor-install.sh needs them beside it
+  const proxyTar = spawnSync('tar', ['-tf', join(out, 'artifacts/proxy.tar')], { encoding: 'utf8' }).stdout.split('\n').map((f) => f.replace(/^\.\//, '')).filter((f) => f && f !== '.');
+  assert.deepEqual(proxyTar.sort(), ['front-paths.json', 'frontdoor-install.sh', 'moved-install.sh', 'soul-game-moved.caddy']);
   const unitsDir = join(here, '../units');
   const read = (f) => readFileSync(f, 'utf8');
 
@@ -182,7 +185,7 @@ test('move: the directory and the origin go on the release once, after the world
       'esac',
     ].join('\n'));
     const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_LIB: lib, RELEASE_ETC: etc, RELEASE_UNITS: units,
-      RELEASE_HEALTH_S: '1', LOG: log, PATH: `${shim}:${process.env.PATH}`, ...extra };
+      RELEASE_CADDY_ETC: join(m, 'caddy'), RELEASE_HEALTH_S: '1', LOG: log, PATH: `${shim}:${process.env.PATH}`, ...extra };
     const staged = run(['stage', out], env);
     assert.equal(staged.status, 0, staged.stdout + staged.stderr);
     return { env, lib, units, worlds, rel: join(data, 'releases', sha), lines: () => read(log).trim().split('\n') };
@@ -211,6 +214,10 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /souls-directory\.service answers 401/);
   assert.match(moved.stdout, /souls-origin\.service answers 200/);
   assert.match(moved.stdout, /the directory and the origin$/m);
+  // #6558: last, the front door's files beside the library's others; no front door on this machine, nothing to compare
+  assert.equal(read(join(ok.lib, 'proxy/frontdoor-install.sh')), read(join(here, '../proxy/frontdoor-install.sh')));
+  assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
+  assert.doesNotMatch(moved.stdout, /warn: /);
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // #6198: the chat-app connector, installed by its first release: its unit, its copy of the client's modules (which
   // load where they are), the daemon's library and the release's version; enabled once it answered its card
@@ -324,6 +331,13 @@ test('move: the directory and the origin go on the release once, after the world
     assert.deepEqual(mcpLines(badMcp.lines().slice(before)), ['systemctl restart souls-mcp.service', 'curl http://127.0.0.1:7360/.well-known/mcp/server.json', 'systemctl stop souls-mcp.service'], attempt);
   }
   assert.equal(existsSync(join(badMcp.rel, 'moved/origin')), true);
+  // #6558: with front_door=install, the front door's install asks the connector first: the connector's warning is its
+  // reason, nothing is installed, and the release still ends moved
+  const noMcp = machine('bad-mcp-front-door', { BAD_MCP: '1', RELEASE_FRONT_DOOR: 'install' });
+  const noFront = run(['move', sha], noMcp.env);
+  assert.equal(noFront.status, 0, noFront.stdout + noFront.stderr);
+  assert.match(noFront.stdout, /warn: release\.front-door: the chat-app connector did not move \(release\.mcp-unhealthy: souls-mcp\.service answered 000, not 200, .*\), and the front door's install asks it first: nothing changed\. Retry: rerun this move once the connector answers\nmoved: /);
+  assert.equal(existsSync(join(noMcp.rel, 'moved/front-door')), false);
   assert.equal(existsSync(join(badMcp.rel, 'moved/mcp')), false);
   assert.equal(existsSync(`${badMcp.env.LOG}.mcp-enabled`), false, 'never enabled');
 
@@ -883,4 +897,148 @@ esac`);
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.match(again.stdout, /already done by this release/);
   assert.equal(restarts().length, 4);
+});
+
+// #6558: the front door, from a staged release's proxy.tar (the repository's files), on a machine whose live file is
+// shaped as production's before its first install: plan says which path families the live file lacks and how many world
+// lines differ, and never a line of either file; the move compares (default) or installs, and only warns on a failure.
+test('front-door: plan names what the live file lacks and prints no line of either file; the move compares, or installs and only warns; a rerun puts the release\'s own files back', () => {
+  const t = join(dir, 'front-door'), data = join(t, 'data'), caddy = join(t, 'caddy'), lib = join(t, 'lib'), tarDir = join(t, 'proxy');
+  const proxy = join(here, '../proxy');
+  for (const d of [join(caddy, 'sites'), join(data, 'routes'), lib, tarDir]) mkdirSync(d, { recursive: true });
+  for (const f of ['soul-game-moved.caddy', 'moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) writeFileSync(join(tarDir, f), readFileSync(join(proxy, f)));
+  const tar = join(t, 'proxy.tar');
+  assert.equal(spawnSync('tar', ['-C', tarDir, '-cf', tar, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }).status, 0);
+  const bytes = readFileSync(tar), h = `1220${createHash('sha256').update(bytes).digest('hex')}`;
+  mkdirSync(join(data, 'worlds/builds', h), { recursive: true });
+  writeFileSync(join(data, 'worlds/builds', h, 'proxy.tar'), bytes);
+  const rel = join(data, 'releases', sha);
+  mkdirSync(join(rel, 'moved'), { recursive: true });
+  writeFileSync(join(rel, 'manifest.json'), `{"commit":"${sha}","version":"0.0.1","artifacts":[\n{"name":"proxy.tar","hash":"${h}","bytes":${bytes.length}}\n],"served":[\n]}\n`);
+  // the machine's own values: the launcher's port, the proxy ranges and a world's gateway, none of which may be printed
+  const secret = ['4987', '10.9.8.0', '192.0.2.0', '7431'];
+  const live = 'https://soul.game {\n  handle_path /s/* {\n    header X-Souls-System v2\n    reverse_proxy localhost:7320\n  }\n  handle {\n    reverse_proxy 127.0.0.1:4987 {\n      trusted_proxies 10.9.8.0/24 192.0.2.0/24\n    }\n  }\n}\n';
+  const livePath = join(caddy, 'sites/soul-game.caddy'), routes = join(data, 'routes/worlds.json');
+  writeFileSync(livePath, live);
+  const table = (worlds) => writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds }));
+  table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true } });
+  const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_LIB: lib, RELEASE_CADDY_ETC: caddy, ROUTES: '/nowhere', SRC: '/nowhere' };
+  const rendered = join(t, 'rendered.caddy');
+  const render = spawnSync('bash', [join(proxy, 'frontdoor-install.sh'), 'render', rendered], { encoding: 'utf8', env: { ...process.env, ETC: caddy, ROUTES: routes } });
+  assert.equal(render.status, 0, render.stdout + render.stderr);
+  /** A4: no line of either file is in what a run prints, nor any of the machine's values. */
+  const printsNoLine = (out) => {
+    for (const l of [...live.split('\n'), ...readFileSync(rendered, 'utf8').split('\n')].map((x) => x.trim()).filter((x) => x.length >= 8 && !/^[{}]/.test(x))) assert.ok(!out.includes(l), `prints a line of a file: ${l}`);
+    for (const v of secret) assert.ok(!out.includes(v), `prints ${v}`);
+  };
+
+  const plan = run(['front-door', 'plan', sha], env);
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+  const [verdict, command, ...more] = plan.stdout.trim().split('\n');
+  assert.deepEqual(more, [], plan.stdout);
+  assert.match(verdict, /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds \S+\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \(\/w\/<slug>\/v1\/bootstrap\); 1 world line differs$/);
+  assert.equal(command, `front-door: to install it, as root, once this release's move is done: sudo bash ${lib}/proxy/frontdoor-install.sh`);
+  assert.doesNotMatch(plan.stdout, /\/s\/\*/, 'the live file has the streams');
+  printsNoLine(plan.stdout + plan.stderr);
+  // #7079: a live file that serves /mars-assets from a folder by hand says so, with a count and never the folder; the
+  // same rule in another Caddy file is named by that file, since installing the front door leaves it
+  const hand = '/srv/hand-mars-folder';
+  writeFileSync(livePath, live.replace('https://soul.game {\n', `https://soul.game {\n  handle_path /mars-assets/* {\n    root * ${hand}\n    file_server\n  }\n`));
+  const marsPlan = run(['front-door', 'plan', sha], env);
+  assert.equal(marsPlan.status, 0, marsPlan.stdout + marsPlan.stderr);
+  assert.match(marsPlan.stdout, /^front-door: differs: the live file lacks .*; 1 world line differs; the live file serves 1 folder the release's does not, with a \/mars-assets rule \(gone at install\)\nfront-door: to install it/);
+  assert.ok(!marsPlan.stdout.includes(hand), marsPlan.stdout);
+  writeFileSync(livePath, live);
+  const other = join(caddy, 'Caddyfile');
+  writeFileSync(other, `(blobs) {\n  @legacy path /mars-assets/*\n  handle @legacy {\n    root * /srv/sim-blobs/legacy\n  }\n}\nhandle_path /mars-assets/* {\n  root * ${hand}\n}\n`);
+  const elsewhere = run(['front-door', 'plan', sha], env);
+  assert.match(elsewhere.stdout, /^front-door: differs: the live file lacks .*; 1 world line differs\nfront-door: Caddyfile also serves \/mars-assets from 1 folder no release writes: installing the front door does not change it\nfront-door: to install it/);
+  assert.ok(!elsewhere.stdout.includes(hand), elsewhere.stdout);
+  // the blobs folder is the release's (activate.sh restages it): no line
+  writeFileSync(other, '(blobs) {\n  @legacy path /mars-assets/*\n  handle @legacy {\n    root * /srv/sim-blobs/legacy\n  }\n}\n');
+  assert.doesNotMatch(run(['front-door', 'plan', sha], env).stdout, /also serves/);
+  rmSync(other);
+  // the release's file live: the same; a world added to the table since: only its line differs
+  writeFileSync(livePath, readFileSync(rendered));
+  assert.equal(run(['front-door', 'plan', sha], env).stdout, 'front-door: same\n');
+  table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true }, hamlet: { gateway: 'http://127.0.0.1:7432' } });
+  const added = run(['front-door', 'plan', sha], env);
+  assert.match(added.stdout, /^front-door: differs: the live file lacks no path family; 1 world line differs\nfront-door: to install it/);
+  printsNoLine(added.stdout);
+  // a table that does not render: the reason, its addresses hidden, and a plan that cannot compare exits 1
+  table({ eden: { gateway: 'http://127.0.0.1:7431/x' } });
+  const unknown = run(['front-door', 'plan', sha], env);
+  assert.equal(unknown.status, 1, unknown.stdout + unknown.stderr);
+  assert.match(unknown.stdout, /^front-door: unknown: the release's file did not render: moved-install: eden: no line: its gateway "http:\/\/<address>\/x" is not http:\/\/<host>:<port>/);
+  printsNoLine(unknown.stdout);
+  // #7023: a name or an IPv6 address there is hidden as well
+  for (const gateway of ['http://worlds-box.example.internal:7431/x', 'http://[2001:db8::5]:7431/x']) {
+    table({ eden: { gateway } });
+    const named = run(['front-door', 'plan', sha], env);
+    assert.equal(named.status, 1, named.stdout + named.stderr);
+    assert.match(named.stdout, /^front-door: unknown: the release's file did not render: moved-install: eden: no line: its gateway "http:\/\/<(host|address)>\/x" is not http:\/\/<host>:<port>/);
+    for (const v of ['worlds-box', 'example.internal', '2001', 'db8', '7431']) assert.ok(!named.stdout.includes(v), `prints ${v}: ${named.stdout}`);
+  }
+  table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true } });
+  writeFileSync(livePath, live);
+
+  // The move, compare (the default): the release's files at $LIB/proxy, the verdict, and the one root command
+  const compared = run(['front-door', 'move', sha], env);
+  assert.equal(compared.status, 0, compared.stdout + compared.stderr);
+  assert.match(compared.stdout, /^move: the front door's files are 1220[0-9a-f]{12}… \(\S+\/lib\/proxy\)\nfront-door: differs: the live file lacks .*connector.*; 1 world line differs\nfront-door: to install it, as root, once this release's move is done: sudo bash \S+\/lib\/proxy\/frontdoor-install\.sh\n$/);
+  printsNoLine(compared.stdout);
+  assert.equal(readFileSync(livePath, 'utf8'), live);
+  for (const f of ['soul-game-moved.caddy', 'moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) assert.equal(readFileSync(join(lib, 'proxy', f), 'utf8'), readFileSync(join(proxy, f), 'utf8'), f);
+  // install, refused by the script's first check (not root here): a warning with its last line; the move still ends 0
+  const refused = run(['front-door', 'move', sha], { ...env, RELEASE_FRONT_DOOR: 'install' });
+  assert.equal(refused.status, 0, refused.stdout + refused.stderr);
+  assert.match(refused.stdout, /^move: the front door's files are already this release's\nmove: the front door: frontdoor-install\.sh \(about a minute\) …\nwarn: release\.front-door: FAILED: run it as root: sudo bash \S+\/lib\/proxy\/frontdoor-install\.sh; nothing was changed\nmove: the front door is not this release's/);
+  assert.equal(readFileSync(livePath, 'utf8'), live);
+  assert.equal(existsSync(join(rel, 'moved/front-door')), false);
+  assert.equal(statSync(join(rel, 'front-door.out')).mode & 0o777, 0o600);
+  // #7023: a mistyped choice compares, and says so
+  const odd = run(['front-door', 'move', sha], { ...env, RELEASE_FRONT_DOOR: 'yes' });
+  assert.equal(odd.status, 0);
+  assert.match(odd.stdout, /warn: release\.front-door: RELEASE_FRONT_DOOR is 'yes', not install or compare: compared, nothing installed\nfront-door: differs: .*\nfront-door: to install it/);
+  assert.equal(readFileSync(livePath, 'utf8'), live);
+
+  // #7023: a later release's move puts its own files at $LIB/proxy; a rerun of this release's move puts this one's back
+  // (what its install would run), and a second rerun leaves them
+  const later = 'b'.repeat(40), laterDir = join(t, 'proxy-later'), laterTar = join(t, 'proxy-later.tar');
+  mkdirSync(laterDir);
+  for (const f of ['moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) writeFileSync(join(laterDir, f), readFileSync(join(proxy, f)));
+  writeFileSync(join(laterDir, 'soul-game-moved.caddy'), `# a later release's front door\n${readFileSync(join(proxy, 'soul-game-moved.caddy'), 'utf8')}`);
+  assert.equal(spawnSync('tar', ['-C', laterDir, '-cf', laterTar, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }).status, 0);
+  const laterBytes = readFileSync(laterTar), lh = `1220${createHash('sha256').update(laterBytes).digest('hex')}`;
+  mkdirSync(join(data, 'worlds/builds', lh), { recursive: true });
+  writeFileSync(join(data, 'worlds/builds', lh, 'proxy.tar'), laterBytes);
+  mkdirSync(join(data, 'releases', later, 'moved'), { recursive: true });
+  writeFileSync(join(data, 'releases', later, 'manifest.json'), `{"commit":"${later}","version":"0.0.2","artifacts":[\n{"name":"proxy.tar","hash":"${lh}","bytes":${laterBytes.length}}\n],"served":[\n]}\n`);
+  const caddyFile = () => readFileSync(join(lib, 'proxy/soul-game-moved.caddy'), 'utf8');
+  assert.match(run(['front-door', 'move', later], env).stdout, /^move: the front door's files are 1220/);
+  assert.match(caddyFile(), /^# a later release's front door/);
+  const back = run(['front-door', 'move', sha], env);
+  assert.match(back.stdout, new RegExp(`^move: the front door's files are ${h.slice(0, 16)}…`));
+  assert.equal(caddyFile(), readFileSync(join(proxy, 'soul-game-moved.caddy'), 'utf8'));
+  assert.match(run(['front-door', 'move', sha], env).stdout, /^move: the front door's files are already this release's\n/);
+
+  // #7023: a proxy.tar that does not unpack: the plan says so, exits 1 and leaves no folder behind
+  const scratch = join(t, 'scratch');
+  mkdirSync(scratch);
+  writeFileSync(join(data, 'worlds/builds', lh, 'proxy.tar'), 'not a tar');
+  const broken = run(['front-door', 'plan', later], { ...env, TMPDIR: scratch });
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+  assert.match(broken.stdout, /^front-door: unknown: the release's proxy\.tar did not unpack \(above\)$/m);
+  assert.deepEqual(readdirSync(scratch), []);
+
+  // remote: the choice goes with the command to the machine
+  const ssh = join(t, 'ssh');
+  exe(ssh, 'echo "$2"');
+  const sent = run(['remote', 'front-door', 'plan', sha], { RELEASE_TARGET: 'machine', RELEASE_SSH: ssh, RELEASE_FRONT_DOOR: 'install' });
+  assert.equal(sent.stdout, `RELEASE_FRONT_DOOR=install bash -s -- front-door plan ${sha} \n`);
+  // #7023: anything else warns and compares; it never stops the move before anything moves
+  const maybe = run(['remote', 'move', sha], { RELEASE_TARGET: 'machine', RELEASE_SSH: ssh, RELEASE_FRONT_DOOR: 'maybe' });
+  assert.equal(maybe.status, 0, maybe.stdout + maybe.stderr);
+  assert.equal(maybe.stdout, `RELEASE_FRONT_DOOR=compare bash -s -- move ${sha} \n`);
+  assert.match(maybe.stderr, /warn: release\.front-door: RELEASE_FRONT_DOOR is 'maybe', not install or compare: compare/);
 });

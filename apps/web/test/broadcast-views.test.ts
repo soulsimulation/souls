@@ -132,7 +132,10 @@ test('#6511 while Souls act, a wide shot of the planner\'s is the establishing b
 
 test('#6511 the quiet world with every view shown and nobody walking: a view again, never a Soul standing idle', () => {
   const scene: Scene = t => ({ input: { bodies: [body('i', -80, -80, 'idle'), body('j', -76, -80, 'idle')], speaking: new Map(), now: t, landmarks: L3.slice(0, 2) }, activities: [] });
-  const all = film(new WorldDirector(3, { cast: true, stories: true }), scene, 0, 300);
+  // (#7048: near no view, the first choice is one of them; then views only)
+  const first = film(new WorldDirector(3, { cast: true, stories: true }), scene, 0, 300), lead = first.findIndex(x => x.c?.kind === 'landmark');
+  assert.ok(lead > 0 && first.slice(0, lead).every(x => x.c?.kind === 'subjects' && x.c.key === first[0].c?.key), 'a Soul first: ' + first[0].c?.key);
+  const all = first.slice(lead);
   assert.ok(all.every(x => x.c?.kind === 'landmark'), 'views only: ' + [...new Set(all.map(x => x.c?.key))].join());
   const starts = all.filter((x, i, a) => a[i - 1]?.c?.key !== x.c?.key).map(x => x.c?.key);
   assert.ok(starts.length >= 3 && new Set(starts).size === 2, 'both views, each again: ' + starts.join());

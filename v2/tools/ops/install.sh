@@ -46,7 +46,7 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-host.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service
@@ -243,6 +243,9 @@ install_all() {
   # The mailbox key (R13): the gateways' bearer for the directory's /v1/mailbox/*, so an owner's message from the page
   # reaches the Soul's client; without it every send is refused `no-mailbox`.
   ensure_key "$ETC/mailbox.key"
+  # The host key (#6538): what the directory sends the host agent (souls-host) with each call; the same bytes on the
+  # directory's machine and on every world machine (copying it there is the install on every machine's, #6541).
+  ensure_key "$ETC/host.key"
   ensure_once "$ETC/directory.args" 640 root "$ACCOUNT" "$args"
   ensure_once "$ETC/origin.env" 640 root "$ACCOUNT" "# Browser provider: AUTH_PROVIDER=clerk, CLERK_PUBLISHABLE_KEY, CLERK_ISSUER_URL.
 # Optional CLERK_SATELLITE_DOMAIN and CLERK_SIGN_IN_URL. Never put secrets or tokens here.
@@ -380,6 +383,12 @@ check() {
   grep -qxF "would client $LIB/client (once; a release's move replaces it)" "$tmp/plan" || die "check: the served client missing from plan"
   grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
   grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
+  # The host agent (#6538): its unit, its key and its own two files beside the placement's, laid and not started.
+  for l in "file $UNITS/souls-host.service 644 root:root" "file $ETC/host.key 640 root:$ACCOUNT (once, a new key)" \
+    "file $LIB/ops/host-agent/host.mjs 644 root:root" "file $LIB/ops/machine-facts.sh 644 root:root"; do
+    grep -qxF "would $l" "$tmp/plan" || die "check: the host agent's '$l' missing from plan"
+  done
+  ! grep -qE "^would (enable|start) souls-host" "$tmp/plan" || die "check: the install would start the host agent"
   grep -qxF "would dir $DATA/views/w 755 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: views/w is not the account's in the plan"
   # The cost meter (#6588): both units, the meter beside the ops scripts, and its timer enabled and started.
   for l in "file $UNITS/souls-cost.service 644 root:root" "file $UNITS/$COST_TIMER 644 root:root" "file $LIB/ops/cost/cost.mjs 644 root:root" \
@@ -491,6 +500,10 @@ ops_files() {
   mkdir -p "$out/proxy"
   # is-main.mjs is tools/lib's, kept beside the scripts: their import of it resolves where they are installed ($LIB/ops).
   cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$HERE/is-main.mjs" "$HERE/give-world.mjs" "$out/"
+  # The host agent (souls-host.service, #6538) beside the placement it calls, and the facts line it reads.
+  mkdir -p "$out/host-agent"
+  cp "$HERE/host-agent/host.mjs" "$out/host-agent/"
+  cp "$HERE/machine-facts.sh" "$out/"
   cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
   # The cost meter (#6588), which souls-cost.service runs as $LIB/ops/cost/cost.mjs; it imports ../is-main.mjs.
   mkdir -p "$out/cost"

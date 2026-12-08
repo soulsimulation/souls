@@ -132,6 +132,10 @@ jobs:
           tools/changelog/compile.test.mjs
           tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
+          tools/speed/intent.test.mjs
+          tools/speed/texture-storage.test.mjs
+          tools/speed/profile-arrival.test.mjs
+          tools/first-day/first-day.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
@@ -302,7 +306,7 @@ jobs:
             packages)
               # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
               # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
-              pnpm -r --no-bail --filter '!mars-campus-viewer' --filter '!@souls/server' test
+              pnpm -r --no-bail --filter '!./mars/viewer' --filter '!@souls/server' test
               ;;
             native)
               pnpm test:mars
@@ -512,7 +516,7 @@ jobs:
       # once: same packages, same browser, only the download host changes.
       - name: Install Chromium and its system libraries
         run: |
-          pw_install() { pnpm --filter mars-campus-viewer exec playwright install --with-deps --only-shell chromium; }
+          pw_install() { pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium; }
           pw_install && exit 0
           echo "::warning::apt install failed; retrying against archive.ubuntu.com"
           sudo sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' \

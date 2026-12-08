@@ -11,7 +11,7 @@ import { pssMb } from './production.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'worlds-mem-'));
 const MIN = 60_000, now = Date.now();
-const pool = (o = {}) => new ChildPool({ root: process.cwd(), range: [1, 2], logDir: join(dir, 'logs'), ...o });
+const pool = (o = {}) => new ChildPool({ root: process.cwd(), range: [1, 2], logDir: join(dir, 'logs'), oldEngine: true, ...o });
 /** A world in the pool's map as a running (or other) process would leave it; stop() is recorded instead of signalling. */
 function kid(p, slug, { status = 'running', lastUsed = now, pid = 100 + p.kids.size, world = {} } = {}) {
   const k = { slug, world: { slug, ...world }, status, port: 1, child: status === 'running' ? { pid } : null, lastUsed, restarts: 0 };

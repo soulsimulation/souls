@@ -20,7 +20,7 @@ review the diff at the source commit before using it to plan a move.
 
 ## Boundaries and contracts to preserve
 
-- `mars/viewer` is itself a private pnpm workspace (`pnpm-workspace.yaml`, `mars/viewer/package.json`). Imports in the
+- `mars/viewer` is itself a private pnpm workspace (`pnpm-workspace.yaml`, its own `package.json`). Imports in the
   table are mostly relative deep imports, not stable package exports. `packages/engine-mars/src/load.ts` loads engine
   files by path and adapts them into the `Mars` interface; `packages/engine-contract` supplies the host-facing
   `Engine`/`EngineFactory` seam. Keep deterministic stepping, snapshots, replay hashes, rules versions and take wire
@@ -29,7 +29,7 @@ review the diff at the source commit before using it to plan a move.
   means an appropriate viewer or feature boundary, not necessarily one package. Authored scenarios and content need
   their data, fixture and asset references retained; the table's content category does not mean disposable.
 - The table excludes non-module file paths and package-resolution anchors. `createRequire` calls targeting
-  `mars/viewer/package.json` resolve browser tooling; `tools/capability-stall/preload.mjs` uses a computed `imp` for
+  `apps/web/package.json` (formerly the viewer's) resolve browser tooling; `tools/capability-stall/preload.mjs` uses a computed `imp` for
   `engine/spatial/tiled.ts`. `tools/assets/mars-web.mjs` builds `mars/viewer/dist/client` from viewer inputs and checks
   generated character assets; root `build` calls it and `apps/server/src/mars-static.ts` serves the resulting static
   surface. Media is pulled separately (`tools/assets/pull.mjs`); do not treat generated output as source.

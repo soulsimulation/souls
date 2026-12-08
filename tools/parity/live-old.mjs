@@ -12,7 +12,7 @@ if(visualJson.endsWith('views.json')){const v=JSON.parse(readFileSync(visualJson
   for(const dpr of [1,2])for(const [t,hour] of Object.entries(v.timePresets))for(const w of v.views)visual.pairs.push({name:`${w.id}-${t}`,dpr,hour,old:{pose:{eye:w.eye,at:w.at}}});}
 else visual=JSON.parse(readFileSync(visualJson,'utf8'));
 mkdirSync(outDir,{recursive:true});
-const {chromium}=createRequire(resolve(root,'mars/viewer/package.json'))('@playwright/test');
+const {chromium}=createRequire(resolve(root,'apps/web/package.json'))('@playwright/test');
 const url=`https://sim.eden.art/worlds/w/${world}/?shot=1&dpr=fixed`;
 function observe(){
   globalThis.__parityFrames=0;

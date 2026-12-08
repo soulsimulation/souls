@@ -161,7 +161,7 @@ async function loadChromium() {
   for (const name of ['playwright', '@playwright/test', 'playwright-core']) {
     try { const m = await import(name); const chromium = m.chromium ?? m.default?.chromium; if (chromium) return { chromium, args: ['--enable-unsafe-swiftshader'], from: name }; } catch { /* next */ }
   }
-  throw Error('Playwright not found: run `pnpm install --frozen-lockfile` (mars/viewer depends on @playwright/test) or install playwright globally');
+  throw Error('Playwright not found: run `pnpm install --frozen-lockfile` (apps/web depends on @playwright/test) or install playwright globally');
 }
 
 // The timecode is drawn by Chromium, not ffmpeg's drawtext (#1645): an ffmpeg built without fonts has no drawtext and

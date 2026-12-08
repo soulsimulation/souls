@@ -4,7 +4,7 @@
 import {mkdirSync,writeFileSync} from 'node:fs';import {resolve} from 'node:path';import {createRequire} from 'node:module';
 const {chromeLease}=await import(process.env.CHROME_LEASE_MODULE??'../god-skill/lib/chrome-lease.mjs');
 const out=resolve(process.argv[2]);mkdirSync(out,{recursive:true});
-const {chromium}=createRequire(new URL('../../mars/viewer/package.json', import.meta.url).pathname)('@playwright/test');
+const {chromium}=createRequire(new URL('../../apps/web/package.json', import.meta.url).pathname)('@playwright/test');
 const builds=JSON.parse(process.env.WALK_BUILDS??'{"main":5411,"rec":5401}');  // label → first port of that build's eden/mars/littlemartians
 const worlds=['eden','mars','littlemartians'];const W=1352,H=780;
 const geometry=()=>{const c=document.querySelector('canvas[aria-label="Live 3D view of the world"]');const r=c?.getBoundingClientRect();return {window:[innerWidth,innerHeight],dpr:devicePixelRatio,canvasCss:r&&[Math.round(r.width),Math.round(r.height)],buffer:c&&[c.width,c.height]};};

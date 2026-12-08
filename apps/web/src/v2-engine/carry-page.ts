@@ -22,12 +22,12 @@ export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string
  return pose?-2*Math.atan2(pose.q[2],pose.q[0]):null;}
 /** A raise's holds (#5067: phase `souls:raise` or `souls:lower`, a lifter and a footer, `point:foot`) are said once, at
  *  its start; their hands are placed by rule on each frame (the engine's `raise::Spec::hold_up`, `FOOT_HOLD`): the
- *  lifter's two hands on its post where the post is 1.9 m above the foot, or at its top while that is lower, the
+ *  lifter's two hands on its post where the post is 1.65 m above the foot, or at its top while that is lower, the
  *  footer's 0.4 m up its post from the foot, each 0.1 m either side along the post, within the post's length. The
  *  same holds carried on unchanged into the phase that follows (`souls:held`, `souls:released`) keep the rule; holds
  *  the world says again are its own. */
 export const RAISE_PHASES=new Set(['souls:raise','souls:lower']);
-const LIFT_HAND=1.9,FOOT_HOLD=.4,HAND_HALF=.1;
+const LIFT_HAND=1.65,FOOT_HOLD=.4,HAND_HALF=.1;
 export function raiseRule(records:CarriedParts['recorded'],g:CarryGrips,at:number):boolean{
  if(RAISE_PHASES.has(g.phase))return true;if(!g.holds.some(h=>h.grip==='point:foot'))return false;
  const h=records.phaseHistory(g.crew,at),i=h.lastIndexOf(g),prev=i>0?h[i-1]:null;

@@ -16,7 +16,7 @@
     "site": {
       "why": "Accounts differ on purpose. Production's file sends every /v1/account path to the directory, where a moved world's page signs in and the pairing card approves an agent's login; the local world's file keeps sign-in with today's launcher and sends the directory only the owner's Souls paths (its header says so).",
       "soul-game-moved.caddy": ["/v1/account", "/v1/account/*"],
-      "soul-game.caddy": ["/v1/account/view-token", "/v1/account/souls", "/v1/account/souls/profile", "/v1/account/souls/retire", "/v1/account/souls/keep", "/v1/account/souls/revoke"]
+      "soul-game.caddy": ["/v1/account/view-token", "/v1/account/souls", "/v1/account/souls/profile", "/v1/account/souls/retire", "/v1/account/souls/keep", "/v1/account/souls/revoke", "/v1/account/souls/portrait"]
     }
   },
   "connector": {

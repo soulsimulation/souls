@@ -31,7 +31,7 @@
 // must still be the pin's. Nothing here builds the client from this tree.
 
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,24 +95,27 @@ export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchF
   const file = join(cache, `soul-client-${r.version}-${r.sha256}.tar`);
   if (existsSync(file) && sha(readFileSync(file)) === r.sha256) return file;
   mkdirSync(cache, { recursive: true });
-  const part = `${file}.part`;
-  if (from && /^https?:\/\//.test(from)) {
-    const res = await get(from, { signal: AbortSignal.timeout(120_000) }).catch((e) => refuse('pin.unreachable', `${from}: ${e.message}`));
-    if (!res.ok) refuse('pin.unreachable', `${from} answered ${res.status}`);
-    writeFileSync(part, Buffer.from(await res.arrayBuffer()));
-  } else if (from) {
-    if (!existsSync(from)) refuse('pin.unreachable', `${from}: no such file`);
-    writeFileSync(part, readFileSync(from));
-  } else {
-    fetchFile(r, part);
-  }
-  const b = readFileSync(part), hash = sha(b);
-  if (hash !== r.sha256 || b.length !== r.bytes) {
-    rmSync(part, { force: true });
-    refuse('pin.hash-mismatch', `soul-client-${r.version}.tar is ${b.length} bytes hashing to ${hash}; the pin names ${r.bytes} bytes, ${r.sha256}`);
-  }
-  renameSync(part, file);
-  return file;
+  // each fetch writes its own part file and renames it into place (#7072): two processes fetching into one cache at
+  // once (the first-day walk's two stacks) never write over each other's bytes, and the cached file is always whole
+  const part = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
+  try {
+    if (from && /^https?:\/\//.test(from)) {
+      const res = await get(from, { signal: AbortSignal.timeout(120_000) }).catch((e) => refuse('pin.unreachable', `${from}: ${e.message}`));
+      if (!res.ok) refuse('pin.unreachable', `${from} answered ${res.status}`);
+      writeFileSync(part, Buffer.from(await res.arrayBuffer()));
+    } else if (from) {
+      if (!existsSync(from)) refuse('pin.unreachable', `${from}: no such file`);
+      writeFileSync(part, readFileSync(from));
+    } else {
+      fetchFile(r, part);
+    }
+    const b = readFileSync(part), hash = sha(b);
+    if (hash !== r.sha256 || b.length !== r.bytes) {
+      refuse('pin.hash-mismatch', `soul-client-${r.version}.tar is ${b.length} bytes hashing to ${hash}; the pin names ${r.bytes} bytes, ${r.sha256}`);
+    }
+    renameSync(part, file);
+    return file;
+  } finally { rmSync(part, { force: true }); }
 }
 
 /** The served set's copy of the pin: the pin, and the world serving it (`release`, the Souls release, or null). */

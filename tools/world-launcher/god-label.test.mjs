@@ -21,7 +21,7 @@ test('the god label is display text: a second account sees a visitor view, canno
   const envFile = join(dir, 'fixture.env'), preload = new URL('../../tools/lib/clerk-jwks-preload.mjs', import.meta.url).pathname;
   writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${origin}`,
     `SIM_TEST_JWKS_FILE=${join(dir, 'jwks.json')}`, `NODE_OPTIONS=--import=${preload}`, ''].join('\n'));
-  const launcher = await openLauncher({ port: P0, range: [P0 + 1, P0 + 3], dataDir, templatesDir, authEnvFile: envFile, publicOrigin: origin, eager: 0, newAccountCreateLimit: 3, newAccountWorldLimit: 3, log: () => {} });
+  const launcher = await openLauncher({ port: P0, range: [P0 + 1, P0 + 3], dataDir, templatesDir, authEnvFile: envFile, publicOrigin: origin, eager: 0, oldEngine: true, newAccountCreateLimit: 3, newAccountWorldLimit: 3, log: () => {} });
   const tok = (subject) => keys.sign(subject);
   const call = async (path, subject, body) => fetch(`${origin}${path}`, { method: body === undefined ? 'GET' : 'POST',
     headers: { ...(subject ? { authorization: `Bearer ${await tok(subject)}` } : {}), 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

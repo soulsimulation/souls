@@ -448,6 +448,30 @@ pub fn around_sized(a: &Arrange, n: u64, sizes: &[Size]) -> Vec<(Vec3, i64)> {
         .collect()
 }
 
+/// The two places of the `k`-th pair of an activity whose members stand in pairs on open ground (#6491), in the
+/// activity's own frame (origin its middle, front +z), µm and millidegrees, its first then its second: the pair's
+/// column is `apart` from the next, filled from the middle outward (the middle, then one to the right, one to the left,
+/// and so on), and its two places stand across a row's distance, the first on the front side. Unlike [`around`]'s
+/// pairs, a pair's places do not depend on how many pairs there are, so a pair keeps its place while others join and
+/// leave, and a joiner walks to a free place beside one waiting.
+pub fn pair_places(a: &Arrange, k: usize) -> [(Vec3, i64); 2] {
+    let r = Size::Standard.radius_mm() * 1000;
+    let pitch = a.apart.map_or(2 * r, |p| p.max(2 * r));
+    let row = a.row.map_or(pitch, |p| p.max(2 * r));
+    let k = i64::try_from(k).unwrap_or(i64::MAX / 2);
+    let column = if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) };
+    let x = column.saturating_mul(pitch);
+    let at = [Vec3::new(x, 0, row / 2), Vec3::new(x, 0, -(row / 2))];
+    let yaw = |first: bool, p: Vec3| match a.facing {
+        // The first faces back toward its partner behind it; the second ahead toward it.
+        Facing::Partner if first => TURN / 2,
+        Facing::Partner | Facing::Front => 0,
+        Facing::Centre => yaw_toward(-p.x, -p.z, r).unwrap_or(0),
+        Facing::Toward([tx, tz]) => yaw_toward(tx - p.x, tz - p.z, r).unwrap_or(0),
+    };
+    [(at[0], yaw(true, at[0])), (at[1], yaw(false, at[1]))]
+}
+
 /// A grid's places beyond its point (E16), offsets from it: the points of a triangular grid `pitch` apart, ring by ring
 /// outward (in a ring by x, then z), each that `fits`, at most `most - 1`. Today's `more_places` (#5883), unchanged.
 fn grid(most: u64, pitch: i64, fits: &dyn Fn(Vec3) -> bool) -> Vec<Vec3> {

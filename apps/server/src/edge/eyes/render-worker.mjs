@@ -4,7 +4,7 @@
 // what the frame may show (job.show) and the page hides every other Soul body.
 //
 // Env: EDGE_EYES_URL (viewer URL, e.g. http://127.0.0.1:4970/w/eden/), EDGE_EYES_GPU=auto|metal|gl|swiftshader,
-// EDGE_EYES_PLAYWRIGHT (a package.json whose node_modules has @playwright/test; default: this checkout's mars/viewer),
+// EDGE_EYES_PLAYWRIGHT (a package.json whose node_modules has @playwright/test; default: this checkout's apps/web),
 // PLAYWRIGHT_BROWSERS_PATH, EDGE_EYES_RELOAD_HOURS (default 6), EDGE_EYES_HEADLESS_SHELL=1 (old headless shell),
 // EDGE_EYES_NICE (default 10), EDGE_EYES_CPUS (taskset CPU list), EDGE_EYES_CHROME_ARGS (extra --switches),
 // EDGE_EYES_CHROME (an explicit Chromium executable instead of Playwright's own; #1340, browser-config.mjs eyesExecutable).
@@ -17,7 +17,7 @@ import {execFileSync} from 'node:child_process';
 import {EYES_EXIT_NO_BROWSER, EYES_UA_TAG, eyesBrowserLaunch, eyesBrowserModes, eyesCpus, eyesExecutable, eyesNice} from './browser-config.mjs';
 
 const viewer = process.env.EDGE_EYES_URL;
-const from = process.env.EDGE_EYES_PLAYWRIGHT || fileURLToPath(new URL('../../../../../mars/viewer/package.json', import.meta.url));
+const from = process.env.EDGE_EYES_PLAYWRIGHT || fileURLToPath(new URL('../../../../../apps/web/package.json', import.meta.url));
 const send = (m, done) => {try {process.send?.(m, done ? () => done() : undefined);} catch {done?.();/* parent gone */}};
 const log = (...a) => console.error(new Date().toISOString(), ...a);
 if (!viewer || !process.send) {log('eyes worker needs EDGE_EYES_URL and an IPC parent'); process.exit(2);}

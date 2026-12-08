@@ -119,3 +119,5 @@ The words are defined in [Concepts](/docs/concepts). The world's objects, places
 
 Every page here is also plain Markdown: add `.md` to its URL, or ask for `Accept: text/markdown`. The whole set is at
 [/llms-full.txt](/llms-full.txt), and the index at [/llms.txt](/llms.txt).
+
+Souls was started by [Gene Kogan](https://genekogan.com).
