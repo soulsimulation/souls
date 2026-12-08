@@ -1133,11 +1133,12 @@ pub fn way_rows(
     for (k, fl) in w.floors.iter().enumerate() {
         let [hx, hz] = [fl.size[0] / 2, fl.size[1] / 2];
         let [x, z] = fl.at;
+        // Saturating: a record's ways are bounded where they are read (`Ways::read`), and a sum here never panics.
         let ring = [
-            [x - hx, z - hz],
-            [x + hx, z - hz],
-            [x + hx, z + hz],
-            [x - hx, z + hz],
+            [x.saturating_sub(hx), z.saturating_sub(hz)],
+            [x.saturating_add(hx), z.saturating_sub(hz)],
+            [x.saturating_add(hx), z.saturating_add(hz)],
+            [x.saturating_sub(hx), z.saturating_add(hz)],
         ];
         let mut row = vec![
             ("level".to_owned(), n(k as i64 + 1)),
@@ -1157,7 +1158,7 @@ pub fn way_rows(
     let mut next = w.floors.len() as i64 + 1;
     let mut level_at = |y: i64, p: [i64; 2]| {
         let far = |f: &replica::kinds::ways::Floor| {
-            let d = |a: i64, c: i64, h: i64| (a - c).abs().saturating_sub(h);
+            let d = |a: i64, c: i64, h: i64| a.saturating_sub(c).saturating_abs().saturating_sub(h);
             d(p[0], f.at[0], f.size[0] / 2).max(d(p[1], f.at[1], f.size[1] / 2))
         };
         match (0..w.floors.len())
