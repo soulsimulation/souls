@@ -4,7 +4,7 @@
 //   node --test v2/client/pin.test.mjs
 
 import { strict as assert } from 'node:assert';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -215,4 +215,30 @@ process.stdout.write(a.join('\\n') + '\\n');
   const held = run(pinAt('0.4.2', { hold: 'waiting on a fix' }), ['--release'], { DRY_RUN: 'false' });
   assert.deepEqual([held.status, /^Held: .*waiting on a fix$/m.test(held.out)], [0, true]);
   assert.equal(run(pinAt('0.4.3'), ['--release'], { DRY_RUN: 'false' }).status, 0);
+});
+
+test('#7072: two processes fetching into one cache at once each write their own part file; both end with the pinned hash', async () => {
+  const r = release('4.0.0'), cache = join(dir, 'cache-race'), script = join(dir, 'fetch-slowly.mjs');
+  // each process writes the release in small pieces, a pause between them, so the two downloads overlap
+  writeFileSync(script, `import { closeSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { fetchRelease } from ${JSON.stringify(new URL('./pin.mjs', import.meta.url).href)};
+const [pin, cache, tar] = [JSON.parse(process.argv[2]), process.argv[3], process.argv[4]];
+const slowly = (_r, to) => {
+  const b = readFileSync(tar), fd = openSync(to, 'w'), step = Math.ceil(b.length / 20);
+  for (let at = 0; at < b.length; at += step) { writeSync(fd, b, at, Math.min(step, b.length - at)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15); }
+  closeSync(fd);
+};
+try { console.log(JSON.stringify({ ok: true, file: await fetchRelease(pin, { cache, fetchFile: slowly }) })); }
+catch (e) { console.log(JSON.stringify({ ok: false, code: e.code, message: e.message })); }
+`);
+  const one = () => new Promise((done) => {
+    const c = spawn(process.execPath, [script, JSON.stringify(r.pin), cache, r.tar], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = ''; c.stdout.on('data', (d) => { out += d; }); c.on('close', () => done(JSON.parse(out.trim().split('\n').at(-1))));
+  });
+  const both = await Promise.all([one(), one()]);
+  for (const x of both) {
+    assert.equal(x.ok, true, x.message);
+    assert.equal(sha(readFileSync(x.file)), r.pin.sha256);
+  }
+  assert.deepEqual(readdirSync(cache), [`soul-client-4.0.0-${r.pin.sha256}.tar`]);
 });
