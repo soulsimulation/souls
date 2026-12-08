@@ -641,7 +641,7 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
         moved.contains(&w.bodies[0]) && moved.contains(&w.bodies[2]),
         "{moved:?}"
     );
-    println!("i6481: one far off kept where it stood; all took their places together when a move ended");
+    println!("i6481: one far off kept where it stood; the rest walked together once a move ended");
 }
 
 /// A3, as the engine holds it: a ring of six, placed, is restarted. Nobody is walked by the restart (each keeps where
