@@ -2426,7 +2426,7 @@ impl Engine {
                     let fixed = match to {
                         Some(_) => {
                             // #5571: the parts seated on the ground are in the load's way too, but never the load's
-                            // own resting box (#6494: a load records it at start-up and when a creator places it).
+                            // own resting box (#6494: a creator's edit records it on a load it places).
                             // The lift is made on a private copy first, so the scene reads the load as carried, and
                             // every other obstacle stays; neither its effects nor that carry enter the engine.
                             let mut projected = tree.frozen();
