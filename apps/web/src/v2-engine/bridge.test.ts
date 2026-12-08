@@ -392,6 +392,45 @@ test('#5566: a part more than 0.6 s after the one before it, and a sample inside
   } finally { performance.now = now; }
 });
 
+test('#5566: a chunk made before its samples came is made again before it plays, and the walker never jumps', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), now = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  try {
+    b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+    const speed = 1.4, walk = (from: number, to: number) => {
+      const samples: [string, string, number | null, number, number, number, number][] = [];
+      for (let at = from; at < to; at += 100_000) samples.push(['b.7', 'w.2', null, at, 1_000_000 + Math.round((at - T0) * speed), 0, 0]);
+      return samples;
+    };
+    const span = (n: number) => [T0 + n * 500_000, T0 + (n + 1) * 500_000] as const;
+    for (let n = 0; n < 40; n++) {
+      clock = n * 500;
+      if (n !== 20) { b.receive(part(n, walk(...span(n)))); continue; }
+      // As a loaded local world wrote it: a part with the half second's first samples, the pointer's quiet time past
+      // it (so its chunk is made), then a second part for the same half second with the rest.
+      const [from, to] = span(20), mid = from + 200_000;
+      b.receive(part(20, walk(from, mid)));
+      b.receive({ t: 'pointer', p: { newest: 20, newestTo: to, period: 500_000, anchorWorld: to, anchorWallMs: 0, quietUntil: to + 350_000 } });
+      clock += 20;
+      b.receive({ t: 'part', p: { ...part(20, walk(mid, to)).p, number: 21 } });
+    }
+    assert.ok(b.view.lateSamples > 0, 'the second part\'s samples came after their chunk was made');
+    const pos: number[][] = [];
+    for (const c of b.view.takes.chunks) {
+      const take = c.take as unknown as Take;
+      for (let k = c === b.view.takes.chunks[0] ? 0 : 1; k <= CHUNK; k++) pos.push(sampleTake(take, k * DT).entities[E].p);
+    }
+    const steps = pos.slice(1).map((p, i) => Math.hypot(p[0] - pos[i][0], p[2] - pos[i][2]));
+    // Remade, the late chunk walks through its second part's samples (main held the walker from the first part's last
+    // sample and jumped 0.63 m, nine walking steps). The quiet time made it 0.3 s early, before the walker's next sample
+    // (the next part's first): its last 0.1 s is held, as any chunk made before that sample is, and the next chunk takes
+    // up 0.21 m. That one step is left: the chunk is playing by the time the next part comes.
+    const big = steps.filter((x) => x > speed * DT * 1.5);
+    assert.ok(steps.length > 100 && big.length <= 1 && Math.max(...steps) <= speed * DT * 3.5, `steps over a walking step ${speed * DT} m: ${big.map((x) => x.toFixed(2))}`);
+  } finally { performance.now = now; }
+});
+
 test('PL: on the stream\'s own cadence the page never plays up to the newest chunk; two ticks less play delay would', () => {
   // a part every half second, give or take 30 ms (PL, a local Eden with 16 and 20 Souls
   // walking: gaps p10 0.49 s, p90 0.51 s; the few parts later than that, about 4 %, hold the page at any delay under 1 s)

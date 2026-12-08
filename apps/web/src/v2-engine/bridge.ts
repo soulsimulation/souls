@@ -176,6 +176,9 @@ export class V2Bridge {
   private readonly built = new Map<number, RecordedChunk>();
   /** When the last part came (performance.now), for `lateParts`. */
   private lastPartAt: number | null = null;
+  /** #5566: chunks made before a sample inside them came: made again at the next publish if the page has not begun
+   *  playing them, so the body is not held through one and jumped at the next. */
+  private readonly stale = new Set<number>();
   /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
   private said: Said[] = [];
   private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
@@ -560,7 +563,8 @@ export class V2Bridge {
   /** One motion sample (µm, in `frame`'s frame) into the body's world track (mm); a sample in a frame the copy cannot
    *  place is not drawn. */
   private sample(id: string, frame: string, slot: number | null, at: number, pos: [number, number, number]): void {
-    if (this.built.has(Math.floor(at / TICK_US / this.chunk) * this.chunk)) this.view.lateSamples++;
+    const into = Math.floor(at / TICK_US / this.chunk) * this.chunk;
+    if (this.built.has(into)) { this.view.lateSamples++; this.stale.add(into); }
     // K4: in a frame on a course (a balloon's rider) the body is where the course has its frame at each time
     const moving = this.onCourseFrame(frame, slot);
     const placeAt = (t?: number): [number, number, number] | null => {
@@ -652,10 +656,19 @@ export class V2Bridge {
     if (JSON.stringify([...souls.values()]) !== JSON.stringify([...this.view.souls.values()])) this.view.souls = souls;
     // The page plays a little behind serverTick + the time since it came: it moves (and its time restarts) only when a
     // whole new chunk is in, so the page's estimate of the world's tick never steps back.
+    const ladders = end !== this.view.takes.serverTick || this.stale.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
+    // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
+    // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
+    if (this.stale.size) {
+      const t = this.view.takes, playing = t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay + 1;
+      let remade = false;
+      for (const from of this.stale) if (from > playing && this.built.has(from)) { this.built.set(from, chunkOf(bodies, from, { ...this.frame, datetime: this.datetime((from + this.chunk) * TICK_US) }, this.chunk, things, ladders)); remade = true; }
+      this.stale.clear();
+      if (remade && end === t.serverTick) this.view.takes = { ...t, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick) };
+    }
     if (end === this.view.takes.serverTick) return;
     this.speak(end);
     const datetime = this.datetime(end * TICK_US);
-    const ladders = laddersOf(this.nodes.values(), (id) => this.world(id)); // E205: the floors' ladder rows, world mm
     for (let from = first; from < end; from += this.chunk) if (from >= 0 && !this.built.has(from)) this.built.set(from, chunkOf(bodies, from, { ...this.frame, datetime }, this.chunk, things, ladders));
     for (const from of [...this.built.keys()]) if (from < first) this.built.delete(from);
     // samples kept a body: a minute of world time before the oldest chunk kept
