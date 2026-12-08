@@ -281,6 +281,23 @@ test('no chunk until the world is past it by the v2 page\'s lag; a body the copy
   assert.equal((chunks.at(-1)!.toTick - chunks[0].fromTick) % CHUNK, 0);
 });
 
+test('#5585 A2: a body removed on a still world is drawn for one more chunk, and that chunk marks it leaving', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+  b.receive(part(0, [['b.7', 'w.2', null, T0, 1_000_000, 0, 0]]));
+  for (let n = 1; n < 8; n++) b.receive(part(n, []));
+  const made = b.view.takes.serverTick;
+  b.receive(part(8, [], { removed: ['b.7'] })); // retired: its node leaves the public stream
+  for (let n = 9; n < 16; n++) b.receive(part(n, []));
+  const chunks = b.view.takes.chunks, has = (c: (typeof chunks)[number]) => E in (c.take as { tracks: object }).tracks;
+  const leaving = (c: (typeof chunks)[number]) => ((c.take as unknown as { changes?: [number, string, string, unknown][] }).changes ?? []).some((x) => x[1] === E && x[2] === 'leaving' && x[3] === true);
+  const later = chunks.filter((c) => c.fromTick >= made);
+  assert.ok(later.length > 1, 'chunks went on after the removal');
+  assert.ok(has(later[0]) && leaving(later[0]), 'one more chunk draws it, marked leaving');
+  assert.ok(later.slice(1).every((c) => !has(c)), 'none after that');
+  assert.equal(chunks.filter(leaving).length, 1, 'marked once');
+});
+
 test('B3-3: a Soul\'s card fields from the stream: its description, and what it is doing now as the v2 page says it', () => {
   const b = new V2Bridge({ rulesVersion: 'test/1' });
   b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, { ...body, description: 'Keeps the bees.' }], removed: [] } });
