@@ -5,6 +5,9 @@
 //! - **Name, description and picture** are the owner's, set by a signed-in POST and read by the list. A picture
 //!   passes G6's gate (`assets::check` with a portrait's limits, then the hold point); only PNG and JPEG, at most
 //!   [`PICTURE_BYTES`] and [`PICTURE_SIDE`] px, kept stripped of metadata.
+//! - **A portrait** (#7074) is the face the owner's world page draws from the Soul's body when it has no picture. The
+//!   page sends it, signed in, through the same gate; it is kept apart from the picture, so the owner's own photo
+//!   always wins and clearing the picture leaves it. The home's My Souls shows the picture, else the portrait.
 //! - **A retire** is asked by the agent (with its token) or the page, and done only by the owner's signed-in POST
 //!   with `confirm`: the token's hash leaves the store and the gateway's tokens file, the Soul leaves the list, and a
 //!   pairing of it is refused `soul-retired`. An agent's ask changes nothing else.
@@ -37,6 +40,8 @@ pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS soul_profiles_v1(grant_text TEXT PRIMARY KEY, world TEXT, name TEXT, description TEXT,
       retire_asked INTEGER NOT NULL DEFAULT 0, retired_at INTEGER);
     CREATE TABLE IF NOT EXISTS soul_pictures_v1(grant_text TEXT PRIMARY KEY, format TEXT NOT NULL, hash TEXT NOT NULL,
+      bytes BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS soul_portraits_v1(grant_text TEXT PRIMARY KEY, format TEXT NOT NULL, hash TEXT NOT NULL,
       bytes BLOB NOT NULL);";
 
 /// One of an account's Souls, as the list shows it.
@@ -50,6 +55,8 @@ pub struct Mine {
     pub description: Option<String>,
     /// The picture's format (`png` or `jpeg`) and its bytes.
     pub picture: Option<(String, Vec<u8>)>,
+    /// The portrait its owner's world page drew of it (#7074), as a picture: its format and its bytes.
+    pub portrait: Option<(String, Vec<u8>)>,
     /// Its agent asked to retire it; nothing happens until the owner confirms.
     pub retire_asked: bool,
 }
@@ -419,15 +426,18 @@ impl Pairing {
         let db = self.db.lock().expect("the store");
         let mut q = store(db.prepare(
             "SELECT s.grant_text, CASE WHEN s.token_hash IS NULL THEN NULL ELSE s.device END, p.world, p.name,
-                    p.description, c.format, c.bytes, COALESCE(p.retire_asked, 0)
+                    p.description, c.format, c.bytes, COALESCE(p.retire_asked, 0), f.format, f.bytes
              FROM paired_souls_v1 s
                LEFT JOIN soul_profiles_v1 p ON p.grant_text = s.grant_text
                LEFT JOIN soul_pictures_v1 c ON c.grant_text = s.grant_text
+               LEFT JOIN soul_portraits_v1 f ON f.grant_text = s.grant_text
              WHERE s.account = ?1 AND s.grant_text LIKE 'soul-%' AND p.retired_at IS NULL ORDER BY 1",
         ))?;
         let rows = store(q.query_map(params![account], |r| {
             let format: Option<String> = r.get(5)?;
             let bytes: Option<Vec<u8>> = r.get(6)?;
+            let portrait_format: Option<String> = r.get(8)?;
+            let portrait_bytes: Option<Vec<u8>> = r.get(9)?;
             Ok(Mine {
                 soul: r.get(0)?,
                 device: r.get(1)?,
@@ -435,6 +445,7 @@ impl Pairing {
                 name: r.get(3)?,
                 description: r.get(4)?,
                 picture: format.zip(bytes),
+                portrait: portrait_format.zip(portrait_bytes),
                 retire_asked: r.get::<_, i64>(7)? != 0,
             })
         }))?;
@@ -470,6 +481,7 @@ impl Pairing {
                 description: Some(description),
                 device: None,
                 picture: None,
+                portrait: None,
                 retire_asked: false,
             });
         }
@@ -699,6 +711,33 @@ impl Pairing {
     /// `account` sets its Soul's picture: G6's check with a portrait's limits, then the hold point. The stripped
     /// bytes are kept; a held or rejected file is refused and nothing is kept.
     pub fn set_picture(&self, account: &str, grant: &str, file: &[u8]) -> Result<(), String> {
+        self.keep_image(
+            "INSERT OR REPLACE INTO soul_pictures_v1(grant_text, format, hash, bytes) VALUES (?1, ?2, ?3, ?4)",
+            account,
+            grant,
+            file,
+        )
+    }
+
+    /// `account` keeps the portrait its world page drew of its Soul (#7074), through the same check and hold point as a
+    /// picture, in its own table: the owner's picture still wins on the list.
+    pub fn set_portrait(&self, account: &str, grant: &str, file: &[u8]) -> Result<(), String> {
+        self.keep_image(
+            "INSERT OR REPLACE INTO soul_portraits_v1(grant_text, format, hash, bytes) VALUES (?1, ?2, ?3, ?4)",
+            account,
+            grant,
+            file,
+        )
+    }
+
+    /// An owned Soul's image, checked with a portrait's limits and passed by the hold point, kept by `insert`.
+    fn keep_image(
+        &self,
+        insert: &str,
+        account: &str,
+        grant: &str,
+        file: &[u8],
+    ) -> Result<(), String> {
         self.owned(account, grant).map_err(str::to_string)?;
         let limits = assets::check::Limits {
             bytes: PICTURE_BYTES,
@@ -726,7 +765,7 @@ impl Pairing {
             .lock()
             .expect("the store")
             .execute(
-                "INSERT OR REPLACE INTO soul_pictures_v1(grant_text, format, hash, bytes) VALUES (?1, ?2, ?3, ?4)",
+                insert,
                 params![
                     grant,
                     checked.format.name(),
