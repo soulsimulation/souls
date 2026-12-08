@@ -995,6 +995,22 @@ impl Controller {
         Ok(h)
     }
 
+    /// Enters `body`, held in a slot, among the near at `at` (x, z, µm) on `node`, where it is held: a sit's glide onto
+    /// its place leaves its mark there, and a restart, which adds it standing elsewhere first, puts it there too (#6821).
+    /// False when it is not held in a slot.
+    pub fn mark_held(&mut self, body: Id, node: Id, at: [i64; 2]) -> bool {
+        let held = self
+            .rested
+            .get(&body)
+            .or_else(|| self.bodies.get(&body))
+            .is_some_and(|s| s.moved.pose.support == Support::Slot);
+        if !held {
+            return false;
+        }
+        self.near.put_body(body, node, at);
+        true
+    }
+
     /// The reverse of [`Controller::slot_in`]: hands `body` from its slot to `placed`, a surface's placement of it (its
     /// seat's stand point), at rest. `support-not-slot` when it is in no slot.
     pub fn stand(&mut self, body: Id, driver: Driver, placed: Moved, at: Micros) -> R<HandOff> {
