@@ -81,6 +81,9 @@ struct World {
     bodies: Vec<Id>,
     /// Reach on the floor's plane, as the served world asks it (#3600): see [`World::geo`].
     flat: bool,
+    /// Reach as `worldd::bodies` measures it (#6823): a sit's and a rise's both to the seat's stand point, a seated
+    /// body's from that stand point, so a stand point metres from its seat (a boat's) is within reach.
+    served: bool,
     /// Water on the floor (E11d), each `[x0, z0, x1, z1]` µm: what a climb out may pass over.
     water: Vec<[i64; 4]>,
     /// Floor sealed off from the main ground, each `[x0, z0, x1, z1]` µm: where a climb out never lands.
@@ -158,6 +161,7 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
         chair,
         bodies,
         flat: false,
+        served: false,
         water: Vec::new(),
         sealed: Vec::new(),
     }
@@ -168,7 +172,20 @@ impl World {
     /// horizontal, from the body to the seat's stand point (`worldd::bodies` asks it at height 0), so a seat's height
     /// is the standing reach's alone (#3600).
     fn geo(&self) -> Geo {
-        let Geo(bodies, points) = self.geo3();
+        let Geo(mut bodies, mut points) = self.geo3();
+        if self.served {
+            let stand = points["souls:stand"];
+            points.insert("souls:slot", stand);
+            for (b, p) in bodies.iter_mut() {
+                if self
+                    .c
+                    .body(*b)
+                    .is_some_and(|x| x.pose.support == Support::Slot)
+                {
+                    *p = stand;
+                }
+            }
+        }
         if !self.flat {
             return Geo(bodies, points);
         }
@@ -347,23 +364,7 @@ fn rising_hands_the_body_back_at_the_stand_point() {
     let b = *w.bodies.iter().min().expect("bodies");
     w.sit(&[0, 1], &sit);
     w.run(i64::MAX);
-    // A seated body's rise is measured from its seat's stand point, as the served world measures it
-    // (`worldd::bodies`): a stand point metres from the seat (#6823) is within the rise's reach.
-    let mut geo = w.geo();
-    let seat = w
-        .slots
-        .place(w.chair)
-        .expect("the chair")
-        .stand()
-        .expect("a point");
-    geo.0.insert(
-        b,
-        if w.flat {
-            Vec3::new(seat.x, 0, seat.z)
-        } else {
-            seat
-        },
-    );
+    let geo = w.geo();
     let n = w
         .slots
         .rise(
@@ -448,7 +449,7 @@ fn a_far_stand_point_is_stepped_off_at_walking_pace() {
     place.stand = [0, 3_500_000];
     let point = Vec3::new(0, place.height, 0);
     let mut w = world_with(place, point, -5_000, 3_300_000);
-    w.flat = true;
+    (w.flat, w.served) = (true, true);
     steps_off(w);
     assert_eq!(super::step_off_time(0), super::STEP_OFF);
     assert_eq!(super::step_off_time(700_000), super::STEP_OFF);
@@ -460,23 +461,7 @@ fn steps_off(mut w: World) {
     let b = *w.bodies.iter().min().expect("bodies");
     w.sit(&[0, 1], &sit);
     w.run(i64::MAX);
-    // A seated body's rise is measured from its seat's stand point, as the served world measures it
-    // (`worldd::bodies`): a stand point metres from the seat (#6823) is within the rise's reach.
-    let mut geo = w.geo();
-    let seat = w
-        .slots
-        .place(w.chair)
-        .expect("the chair")
-        .stand()
-        .expect("a point");
-    geo.0.insert(
-        b,
-        if w.flat {
-            Vec3::new(seat.x, 0, seat.z)
-        } else {
-            seat
-        },
-    );
+    let geo = w.geo();
     let n = w
         .slots
         .rise(
