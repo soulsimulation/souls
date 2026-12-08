@@ -1007,7 +1007,7 @@ impl Skill for Route {
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
-            && let Some((s, false)) = self.way_round(host, (p, aim), b, &near, (wait, granted))
+            && let Some((s, false)) = self.way_round(host, (p, aim), b, &near, wait)
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
         }
@@ -1038,8 +1038,7 @@ impl Skill for Route {
                     self.blocked += 1;
                     if self.blocked >= DETOUR_AFTER {
                         self.blocked = 0;
-                        let way =
-                            self.way_round(host, (p, aim), b.position, &near, (wait, granted));
+                        let way = self.way_round(host, (p, aim), b.position, &near, wait);
                         // No way round it from here, it came head-on (it has come toward this one since it
                         // was first seen near: one that never moved, or stands ahead going the same way, is not
                         // coming through), and the two are alone (no third body in reach: a crowd is the
@@ -1091,7 +1090,7 @@ impl Route {
         (p, aim): (Vec3, Vec3),
         b: Vec3,
         near: &[Near],
-        (wait, granted): (bool, bool),
+        wait: bool,
     ) -> Option<(Vec3, bool)> {
         let body = host.body();
         let d = [aim.x - p.x, aim.z - p.z];
@@ -1108,11 +1107,10 @@ impl Route {
         } else {
             1
         };
-        // Past it by PASS beyond two rooms. The walker let into a link taken in turns, the one walker that may go
-        // on there, where no such point is clear (a gap between two standing bodies too narrow for that margin):
-        // by two rooms and slack, the guard's own bound, so a gap two bodies fit never walls it in (#6185).
-        let tight = granted.then_some(2 * self.room + 2 * SLACK);
-        for by in std::iter::once(pass).chain(tight) {
+        // Past it by PASS beyond two rooms; where no such point is clear (a gap between two standing bodies too
+        // narrow for that margin), by two rooms and slack, the guard's own bound, so a gap two bodies fit is never
+        // a wall (#6185).
+        for by in [pass, 2 * self.room + 2 * SLACK] {
             for side in [first, -first] {
                 for k in 1..=3 {
                     let s = Vec3::new(
