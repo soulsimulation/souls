@@ -384,6 +384,14 @@ step client-mcp bash -c 'cargo build -p gatewayd -p worldd --locked --quiet && n
 # runs no pnpm install), and its expansion into one edit.
 step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
   node --test tools/terrain/*.test.ts client/src/creator/terrain/*.test.mjs'
+# The Eden showcase plans on current Eden (#7058): Eden exported from its template, served, and every plan in
+# worlds/patches/eden-2026-showcase-* applied by its creator; a refused op fails. The export reads packages/ground,
+# generators and world-compiler, which find zod and each other in packages/node_modules (this leg runs no pnpm install).
+# The world is a release build: a debug world checks an edit on Eden slower than the edit's 8 s.
+step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
+  mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
+  ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
+  cargo build --release -p gatewayd -p worldd --locked --quiet && node --test tools/import-eden/showcase/plans.test.mjs'
 }
 driver_served() {
 # The driver on a served world (X7, #4015): N2's test world seeded with ten Souls (`worldd seed`), run by `worldd serve`
