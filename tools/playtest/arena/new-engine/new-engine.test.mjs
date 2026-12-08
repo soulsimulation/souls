@@ -8,7 +8,6 @@ import { addresses, runArgs, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
 import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate, pinnedClient } from './old-page.mjs';
-import { answer } from '../../../../v2/client/served/serve.mjs';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -203,10 +202,11 @@ test('#6932: the old page serves its agents the pinned release, so <world>/soul.
     const b = readFileSync(tar), pin = { version, sha256: sha(b), bytes: b.length, kit: { version: '2.1', protocol: 2 }, minVersion: '9.8.0', supported: [] };
     const out = join(dir, 'client');
     await pinnedClient(out, { pin, from: tar, cache: join(dir, 'cache'), protocol: 2 });
-    assert.equal(sha(answer(out, '/w/eden/soul.mjs').body), sha(client), 'soul.mjs is the pinned release\'s client');
-    assert.equal(answer(out, '/w/eden/creator.md').body.toString(), '# Start\n');
+    // the served set read as data (K14: nothing outside v2/ imports from it): the files serve.mjs answers with
+    assert.equal(sha(readFileSync(join(out, 'soul.mjs'))), sha(client), 'soul.mjs is the pinned release\'s client');
+    assert.equal(readFileSync(join(out, 'creator.md'), 'utf8'), '# Start\n');
     assert.equal(JSON.parse(readFileSync(join(out, 'release.json'), 'utf8')).sha256, pin.sha256, 'the served set names the pin');
-    assert.equal(JSON.parse(answer(out, '/w/eden/v1/config').body).soulClient.version, version);
+    assert.equal(JSON.parse(readFileSync(join(out, 'soul-client.json'), 'utf8')).version, version);
     // a file that is not the pin's is refused, and nothing is served from it
     await assert.rejects(pinnedClient(join(dir, 'other'), { pin: { ...pin, sha256: '0'.repeat(64) }, from: tar, cache: join(dir, 'cache-2'), protocol: 2 }), { code: 'pin.hash-mismatch' });
   } finally { rmSync(dir, { recursive: true, force: true }); }
