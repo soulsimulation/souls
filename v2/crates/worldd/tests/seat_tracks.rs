@@ -869,21 +869,25 @@ fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
 
 /// Main's decision (28 Nov), R2: a body walking across the stand point holds the rise in place, seated and
 /// unanswered; it starts once the walker is clear of the stand point by `LANDING_ROOM`, and the body steps off onto
-/// the stand point (no climb out). The walker crosses 100 mm in front of the stand point, along x (at 20 mm it would
-/// pass the seated body, facing the seat's way, nearer than a walk keeps two bodies, and goes round behind the chair).
+/// the stand point (no climb out). The walker is sent along x, 200 mm in front of the stand point. Its walk bends about
+/// 0.7 m toward the chair's back on every line tried, and comes back to its line through the stand point's room: at
+/// 200 mm it is in that room for six ticks (215 mm from the stand point at its nearest). #6995: it was sent 100 mm in
+/// front while the restored sitter's mark among the near stayed where the restart first added it, 0.64 m from the
+/// walker's start, and the walker bent away from that at once; with the sitter marked where it sits, the 100 mm line
+/// grazes the room for one tick (309 mm at its nearest), so it no longer crossed the stand point.
 #[test]
 fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
     let room = sim::controller::LANDING_ROOM;
     let (sat, at) = seated();
     let placed = sat.placed();
-    let from = Vec3::new(seat().x - 1_500_000, 0, stand().z + 100_000);
+    let from = Vec3::new(seat().x - 1_500_000, 0, stand().z + 200_000);
     let mut b = world_of(&placed, at, start(), &[(other(), from)], false).expect("the world");
     let mut now = at + TICK;
     b.step(now);
     assert!(in_chair(&b), "seated again");
     let across = Ask::Walk {
         node: b.runner.controller.body(other()).unwrap().pose.frame.node,
-        point: Some(Vec3::new(seat().x + 1_500_000, 0, stand().z + 100_000)),
+        point: Some(Vec3::new(seat().x + 1_500_000, 0, stand().z + 200_000)),
         gait: None,
     };
     ask_by(&mut b, other(), 1, across, &mut now).expect("the walk starts");
@@ -912,50 +916,4 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
         (stand().x, stand().z),
         "stepped off onto the stand point"
     );
-}
-
-#[test]
-fn diag6995_walker_lines() {
-    let room = sim::controller::LANDING_ROOM;
-    for d in [0i64, 50_000, 100_000, 150_000, 200_000, 250_000, 300_000] {
-        for (x0, x1) in [(-1_500_000i64, 1_500_000i64), (-3_000_000, 3_000_000)] {
-            let (sat, at) = seated();
-            let placed = sat.placed();
-            let from = Vec3::new(seat().x + x0, 0, stand().z + d);
-            let Ok(mut b) = world_of(&placed, at, start(), &[(other(), from)], false) else {
-                println!("DIAG6995 d={d} x0={x0}: no world");
-                continue;
-            };
-            let mut now = at + TICK;
-            b.step(now);
-            println!("DIAG6995 sitter mark {:?}", b.runner.controller.near().body(body()));
-            let across = Ask::Walk {
-                node: b.runner.controller.body(other()).unwrap().pose.frame.node,
-                point: Some(Vec3::new(seat().x + x1, 0, stand().z + d)),
-                gait: None,
-            };
-            if ask_by(&mut b, other(), 1, across, &mut now).is_err() {
-                println!("DIAG6995 d={d} x0={x0}: walk refused");
-                continue;
-            }
-            let near = |b: &Bodies| dist(place_of(b, other()), (stand().x, stand().z));
-            let (mut min, mut inside, mut zmin, mut zmax) = (i64::MAX, 0, i64::MAX, i64::MIN);
-            for _ in 0..200 {
-                now += TICK;
-                b.step(now);
-                let g = near(&b);
-                let p = place_of(&b, other());
-                min = min.min(g);
-                zmin = zmin.min(p.1);
-                zmax = zmax.max(p.1);
-                if g < room {
-                    inside += 1;
-                }
-            }
-            println!(
-                "DIAG6995 d={d} x0={x0}: min gap {min} µm, {inside} ticks inside room, z {zmin}..{zmax}, end {:?}",
-                place_of(&b, other())
-            );
-        }
-    }
 }
