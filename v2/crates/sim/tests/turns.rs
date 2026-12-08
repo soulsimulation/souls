@@ -464,7 +464,6 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
             println!("DBG {} at ({}, {}, {}) node {} carrying {} mark {:?} f51 {:?}", b.id.counter(), p.x / 1000, p.y / 1000, p.z / 1000, show(sim::walk::node_of(b)), r.c.controller.carrying(b.id).is_some(), waiting(r.c.fields.get(&b.id)), r.c.fields.get(&b.id).and_then(|f| f.get(&51)));
         }
     }
-    println!("DBG state {:?}", { let mut st2 = r.state(); st2.timeline.clear(); st2 });
     assert_eq!(r.arrived, 100, "the walkers pass it");
     assert!(!named && !r.first_mark.contains_key(&who));
     assert_eq!(w.pose.position, at, "it stays");

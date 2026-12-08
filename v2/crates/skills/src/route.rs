@@ -662,7 +662,9 @@ impl Skill for Route {
                 // A walker let into its own narrow place close by: it stands aside, square to the line between
                 // them, so it never stands in the mouth that walker goes to (#4215, N8).
                 let reach = 2 * (2 * self.room + SLACK);
-                // For its own link, only one farther from the end than itself: one nearer it is not held by it.
+                // For its own link, only one farther from the end than itself: one nearer it is not held by it,
+                // unless they touch: the one let in may be held at an edge whose line to the end passes this body
+                // (#6185: it no longer slides on into this body's space, so this body moves off that line).
                 // A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
                 // one too, so a queue never walls a walker in (#4215).
                 let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
@@ -671,7 +673,7 @@ impl Skill for Route {
                         .filter(|n| dist(n) <= reach)
                         .find(|n| match mark_of(host, n.id) {
                             Some((l, g)) => {
-                                (Some(l) != leg.link || g > gap)
+                                (Some(l) != leg.link || g > gap || dist(n) <= touch)
                                     && host.read(l).and_then(|s| {
                                         s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
                                     }) == Some(n.id)
