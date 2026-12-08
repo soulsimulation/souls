@@ -4324,7 +4324,8 @@ mod taken_tests {
     /// activity. On each join every member is to take the place the shape has for the count now (its index among
     /// them, `sim::activity::places::in_shapes`), in a frame at the grid's middle. Then the last `leave` leave, one a
     /// second, and stay where they stand. Every member is sent a place walk; no walk takes a member away from its
-    /// place; once all have joined, and again once the leavers have left, every member stands on its own place.
+    /// place; once all have joined every member stands on its own place, and once the leavers have left every member
+    /// does but one whose place a leaver still stands on, which is reported off its place.
     fn joined_one_by_one(
         shape: replica::arrange::Shape,
         apart: i64,
@@ -4376,10 +4377,12 @@ mod taken_tests {
             );
             let todo = places(count);
             let mut left = todo.clone();
+            let mut offs: BTreeSet<Id> = BTreeSet::new();
             // A second to the next join or leave; all have joined, or all the leavers left: until every taking ends.
             let settle = count == n || k + 1 == counts.len();
             for tick in 0..if settle { 2400 } else { 20 } {
                 let taken = b.take_places(&left);
+                offs.extend(taken.off.iter().map(|o| o.1));
                 left.retain(|t| {
                     !taken.placed.contains(&(t.0, t.1)) && !taken.off.contains(&(t.0, t.1))
                 });
@@ -4428,10 +4431,24 @@ mod taken_tests {
                 sent.len()
             );
             assert!(left.is_empty(), "takings never ended: {left:?}");
-            assert_eq!(
-                placed, count,
-                "{shape:?} of {count}: off their places {off:?} µm"
-            );
+            // A member off its place is reported off, never counted placed; and only one that has left, standing at
+            // rest within two bodies' room of that place, keeps a member off it.
+            let room = 2 * i128::from(Size::Standard.radius_mm()) * 1000 + 2 * i128::from(ON_PLACE);
+            for (t, d) in todo.iter().zip(&off) {
+                let on_place = *d <= i128::from(ON_PLACE);
+                assert_eq!(
+                    offs.contains(&t.1),
+                    !on_place,
+                    "{shape:?} of {count}: a member {d} µm off its place"
+                );
+                assert!(
+                    on_place
+                        || at[count..]
+                            .iter()
+                            .any(|(gone, _)| flat(pos(&b, *gone), t.4) < room),
+                    "{shape:?} of {count}: off their places {off:?} µm, with nobody at rest on them"
+                );
+            }
             assert!(
                 nearest
                     >= 2 * i128::from(Size::Standard.radius_mm()) * 1000 - 2 * i128::from(ON_PLACE),
