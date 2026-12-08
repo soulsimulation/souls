@@ -47,8 +47,12 @@ export function animate(obj: THREE.Object3D, entity: Entity, def: StoredDef, tIn
   // VOCAB-MECH: a spinning part stops when its actuator is off (power on:false, play playing:false)
   if (c.spin && entity.state?.on !== false && entity.state?.playing !== false) {
     const target = c.spin.role ? obj.getObjectByName(`role:${c.spin.role}`) : obj, turn = (t * (c.spin.rpm / 60)) * Math.PI * 2;
+    // #6812: where the world moves the thing's seats round (a ride's seats on their courses), the spin is where the world
+    // has them: the page's own clock and its turn toward a rider go
+    const seats = (obj.userData as { seatTurn?: { axis: string; angle: number } }).seatTurn;
+    const world = seats && seats.axis === (c.spin.axis ?? 'y') ? seats.angle : null;
     // #2198: a wheel someone rides turns so that its gondola carries them (wheelRide, set by the live view from the ride)
-    const ang = target && target !== obj && c.spin.axis === 'z' ? turn + rideTurn(obj, target, turn, t) : turn;
+    const ang = world ?? (target && target !== obj && c.spin.axis === 'z' ? turn + rideTurn(obj, target, turn, t) : turn);
     if (target) { if (c.spin.axis === 'x') target.rotation.x = ang; else if (c.spin.axis === 'z') target.rotation.z = ang; else target.rotation.y = (target === obj ? base.yaw : 0) + ang; }
     if (target && target !== obj && c.spin.axis === 'z') hangFrom(obj, target, ang);
   }

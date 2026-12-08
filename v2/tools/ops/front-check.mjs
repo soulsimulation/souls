@@ -25,7 +25,8 @@
 //   directory  each of the directory's world routes (a god's handoff and archive, a creator's welcome words and visitors:
 //            tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES) answers in the directory's shape (`refused`), never
 //            the launcher's not-found (#6340); a GET, which the directory refuses as a method
-//   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After
+//   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After and
+//            no-store; an API path behind it (/v1/worlds) answers JSON naming `retry`, with Retry-After (#6848)
 // --map reaches a name at another address (a local stand-in); redirects are still checked against the names.
 // Read-only: GETs and HEADs, plus a POST to an unknown path that each older domain redirects before anything reads it.
 // Exit 0 on PASS.
@@ -190,7 +191,11 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       if (!stopped) return bad('poster', 'name a page behind a stopped origin with --stopped');
       const r = await page(stopped), body = await r.text();
       seen.push(`poster: ${stopped} -> ${r.status} retry-after ${r.headers.get('retry-after') ?? 'none'}`);
-      if (r.status !== 503 || !/back in a moment/i.test(body) || !r.headers.get('retry-after')) bad('poster', `${stopped} answered ${r.status}, want 503 "back in a moment" with Retry-After`);
+      if (r.status !== 503 || !/back in a moment/i.test(body) || !r.headers.get('retry-after') || !/no-store/.test(r.headers.get('cache-control') ?? '')) bad('poster', `${stopped} answered ${r.status}, want 503 "back in a moment" with Retry-After and no-store`);
+      const api = await get(`${pub}/v1/worlds`, { headers: { accept: 'application/json' } }), text = await api.text();
+      let retry; try { retry = JSON.parse(text).retry; } catch {}
+      seen.push(`poster: /v1/worlds -> ${api.status} retry-after ${api.headers.get('retry-after') ?? 'none'} ${text.slice(0, 60)}`);
+      if (api.status < 500 || !Number.isFinite(retry) || !api.headers.get('retry-after')) bad('poster', `/v1/worlds answered ${api.status} (${text.slice(0, 60)}), want JSON naming retry with Retry-After`);
     },
   };
   for (const p of points) { try { await run[p](); } catch (e) { bad(p, e.message); } }

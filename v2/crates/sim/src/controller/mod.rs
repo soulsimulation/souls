@@ -970,10 +970,24 @@ impl Controller {
         position: Vec3,
         at: Micros,
     ) -> R<HandOff> {
+        self.slot_in_turned(body, driver, frame, position, Quat::IDENTITY, at)
+    }
+
+    /// [`Controller::slot_in_at`] held turned by `turn` from the slot's front (#6774): a place of an arrangement that
+    /// faces its own way (rows toward a stage, pairs each other).
+    pub fn slot_in_turned(
+        &mut self,
+        body: Id,
+        driver: Driver,
+        frame: Frame,
+        position: Vec3,
+        turn: Quat,
+        at: Micros,
+    ) -> R<HandOff> {
         let pose = Pose {
             frame,
             position,
-            orientation: Quat::IDENTITY,
+            orientation: turn,
             support: Support::Slot,
         };
         let h = hand(&mut self.bodies, &mut self.rested, body, driver, at, pose)?;

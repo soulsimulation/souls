@@ -33,6 +33,11 @@
 # - Everything else to today's launcher, stamped `X-Souls-System: today` (what the new system answers says `v2`), so
 #   from outside every answer says which system gave it (v2/tools/ops/front-check.mjs).
 # - Pages refuse framing by other sites; API answers are not indexed. Neither replaces a header the answer already has.
+# - When what answers a path cannot (today's launcher stopped or restarting, a release; a 502, 503 or 504 of Caddy's
+#   own, #6848): a page a browser asks for (a GET that accepts HTML outside /__sim/, /v1/ and /w/<world>/v1|v2/) gets
+#   poster.html from the live release, "back in a moment", reloading itself after 3 to 8 s, as 503 with Retry-After and
+#   no-store. Anything else (agents, API calls, health checks, WebSockets) keeps the status, with Retry-After and a JSON
+#   body naming `retry` in seconds. A status the answering server sends itself is never replaced.
 #
 # Placeholders, never real values in this repository; moved-install.sh takes both from the live file it replaces:
 # @@LAUNCHER_PORT@@ is today's launcher's loopback port and @@TRUSTED_PROXIES@@ the live file's trusted_proxies.
@@ -117,6 +122,32 @@ https://soul.game {
     header X-Souls-System today
     reverse_proxy 127.0.0.1:@@LAUNCHER_PORT@@ {
       trusted_proxies @@TRUSTED_PROXIES@@
+    }
+  }
+  handle_errors {
+    @page {
+      expression `{err.status_code} in [502, 503, 504]`
+      method GET
+      header Accept *text/html*
+      not path /__sim/* /v1/* /w/*/v1/* /w/*/v2/*
+    }
+    handle @page {
+      header Cache-Control no-store
+      header Retry-After 5
+      header X-Robots-Tag "noindex, nofollow"
+      root * /srv/sim-worlds/production/tools/world-launcher/deploy/caddy
+      rewrite * /poster.html
+      file_server {
+        status 503
+      }
+    }
+    @down expression `{err.status_code} in [502, 503, 504]`
+    handle @down {
+      header Cache-Control no-store
+      header Retry-After 5
+      header X-Robots-Tag "noindex, nofollow"
+      header Content-Type application/json
+      respond `{"refused":"upstream-unavailable","retry":5}` {err.status_code}
     }
   }
 }

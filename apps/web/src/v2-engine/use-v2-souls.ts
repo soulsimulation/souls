@@ -27,6 +27,7 @@ import { streamReadUrl } from './stream-cdn.ts';
 import { arrivalMark } from '../arrival-marks.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
+import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
 
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
 // (inline-config.ts), before this hook's effect reads v2Replica, v2History and v2Bodies, so it is kept at load.
@@ -54,6 +55,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     const st = s.current!, conn = st.conn;
     let bridge: V2Bridge | null = null, members: { stop(): void } | null = null, failed = false, stopped = false, lastSouls: unknown = null, lastError: string | null = null, lastEntities: unknown = null;
     const startedAt = performance.now();
+    let unwatchHidden: (() => void) | null = null, paused = false;
     // #4176: doors, lamps and the weather as v2 has them, brought to the page's entity layer by its own world diffs
     const world = new WorldState(), edges = new EdgeLog();
     let said: readonly unknown[] = [], seenSpeech: unknown = null, seenTurns: unknown = null;
@@ -118,6 +120,12 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)
       const read = streamReadUrl(stream, PAGE_CONFIG, location.search);
       bridge.start(read, () => watchHeader(fromStream.watch(parts.watch(kinds.watch(world.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica)))))), new URL(read, location.href).href));
+      // #6359: the reader pauses once the page has been hidden 30 s, and reads at once when it is shown; a pause the page
+      // asked for is no stall, so the stream's life clock is held while it lasts and starts again from the return
+      if (pausesWhenHidden(location.search)) unwatchHidden = watchHidden(document, () => { paused = true; bridge?.hidden(true); }, () => {
+        paused = false; bridge?.hidden(false);
+        if (life.lastPartAt !== null) life.lastPartAt = performance.now();
+      });
       members = (await import('./member-turns.ts')).memberTurns((h) => bridge?.heard(h), (grants) => bridge?.bodiesOf(grants) ?? []); // R3b: private turns, to their members
       if (stopped) members.stop();
       // read-only, for checks and proof: what the stream gave (parts played, newest time, the reader's last error)
@@ -161,6 +169,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         if (v.error && v.error !== lastError) { lastError = v.error; errorAtParts = v.parts; errorAt = performance.now(); console.warn('v2 stream:', v.error); }
         // a new part, a still world's pointer moving its time on (B2-3) or a catch-up's word (#4684): the stream alive
         life.see(v, performance.now());
+        if (paused && life.lastPartAt !== null) life.lastPartAt = performance.now();
         // K1, K5: the moving frames where the page draws now (the newest chunk's end, less the play delay, and the time
         // since): the creator's kinds and the world's own things both move with them
         const moving = parts.frames((v.takes.serverTick - v.takes.playDelay) * TICK_US + (performance.now() - v.takes.receivedAt) * 1000);
@@ -178,7 +187,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching });
       force((n) => n + 1);
     }, 200);
-    return () => { stopped = true; clearInterval(t); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

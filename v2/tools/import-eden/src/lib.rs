@@ -2554,6 +2554,9 @@ pub struct BodySlot {
     /// Each place's facing when it has several (#6479): millidegrees in the thing's axes, a slot's `yaw_mdeg` sense
     /// (its +z turned by it), `at`'s first, then each of `more`'s. Empty for a slot of one body.
     pub facings: Vec<i64>,
+    /// Each place's turn from the slot's front (#6774): its facing less the slot's own `yaw_mdeg`, millidegrees in
+    /// `(-180000, 180000]`, as `sim::slots::PlaceAt::turns` turns a body handed into it. Empty for a slot of one body.
+    pub turns: Vec<i64>,
 }
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
@@ -2632,8 +2635,8 @@ pub fn body_slots_of(
     out
 }
 
-/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, other places, their facings,
-/// [`BodySlot::facings`]); with whether
+/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, its places, and what lays them
+/// again in another box, [`Fit`]); with whether
 /// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`), and its footprint
 /// across x and z, µm, when its geometry gives bounds.
 type ByKind<'a> = BTreeMap<
@@ -2641,18 +2644,18 @@ type ByKind<'a> = BTreeMap<
     (
         bool,
         Option<[i64; 2]>,
-        Vec<(
-            u64,
-            bool,
-            Vec3,
-            Vec3,
-            i64,
-            Vec<Vec3>,
-            Vec<i64>,
-            Option<Fit<'a>>,
-        )>,
+        Vec<(u64, bool, Vec3, Vec3, i64, Laid, Option<Fit<'a>>)>,
     ),
 >;
+
+/// A slot's places past its point as its arrangement lays them: [`BodySlot::more`], [`BodySlot::facings`],
+/// and [`BodySlot::turns`]. Empty for a slot of one body.
+#[derive(Clone, Debug, Default)]
+struct Laid {
+    more: Vec<Vec3>,
+    facings: Vec<i64>,
+    turns: Vec<i64>,
+}
 
 /// What a slot of several places needs to lay them again in another box ([`OnOutline::fit`], #6480): the entry's slot
 /// and points, how many it holds, its space's size and origin (µm, the thing's axes) and the slot's facing.
@@ -2671,9 +2674,9 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
     let um = |v: Option<&J>| -> Option<Vec3> {
         match v.and_then(J::arr)? {
             [J::Int(x), J::Int(y), J::Int(z)] => Some(Vec3::new(
-                i64::try_from(*x).ok()? * 1000,
-                i64::try_from(*y).ok()? * 1000,
-                i64::try_from(*z).ok()? * 1000,
+                i64::try_from(*x).ok()?.checked_mul(1000)?,
+                i64::try_from(*y).ok()?.checked_mul(1000)?,
+                i64::try_from(*z).ok()?.checked_mul(1000)?,
             )),
             _ => None,
         }
@@ -2685,10 +2688,10 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
         let box3 = |v: Option<&J>| match v.and_then(J::arr) {
             Some([J::Int(w), J::Int(h), J::Int(d)]) => Some((
                 [
-                    i64::try_from(*w).ok()? * 1000,
-                    i64::try_from(*d).ok()? * 1000,
+                    i64::try_from(*w).ok()?.checked_mul(1000)?,
+                    i64::try_from(*d).ok()?.checked_mul(1000)?,
                 ],
-                i64::try_from(*h).ok()? * 1000,
+                i64::try_from(*h).ok()?.checked_mul(1000)?,
             )),
             _ => None,
         };
@@ -2722,7 +2725,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => None,
                 };
                 let Some((size, origin)) = space else {
-                    return Some((n, lie, at, stand, board, Vec::new(), Vec::new(), None));
+                    return Some((n, lie, at, stand, board, Laid::default(), None));
                 };
                 // Its arrangement (#6479); one the entry gets wrong leaves the slot out, as a slot with no stand does.
                 let a =
@@ -2743,10 +2746,20 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                 );
                 // The first place is the slot's own point (a seat's place 0); the others are offsets from it.
                 let more = all.iter().skip(1).map(|(o, _)| *o).collect();
-                let facings = if all.len() > 1 {
+                let facings: Vec<i64> = if all.len() > 1 {
                     all.iter().map(|p| p.1).collect()
                 } else {
                     Vec::new()
+                };
+                // Each place's turn from the slot's front, the shortest way round (#6774).
+                let turns = facings
+                    .iter()
+                    .map(|f| 180_000 - (180_000 - (f - yaw)).rem_euclid(360_000))
+                    .collect();
+                let laid = Laid {
+                    more,
+                    facings,
+                    turns,
                 };
                 let fit = Fit {
                     slot: d,
@@ -2756,7 +2769,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     origin,
                     yaw,
                 };
-                Some((n, lie, at, stand, board, more, facings, Some(fit)))
+                Some((n, lie, at, stand, board, laid, Some(fit)))
             })
             .collect();
         if !found.is_empty() {
@@ -2824,7 +2837,7 @@ fn slots_on(
     out.extend(
         found
             .iter()
-            .filter_map(|(slot, lie, at, stand, board, more, facings, fit)| {
+            .filter_map(|(slot, lie, at, stand, board, places, fit)| {
                 let (slot, lie, raw, stand, board) = (*slot, *lie, *at, *stand, *board);
                 let at = raw;
                 let (at, stand) = if borrowed {
@@ -2838,12 +2851,21 @@ fn slots_on(
                 } else {
                     (at, stand)
                 };
-                // #6480: the places of a slot of several on an outline, laid out in its stretched box.
+                // #6480: the places of a slot of several on an outline, laid out in its stretched box. A borrowed
+                // entry's places were fitted to the entry's shape, not this thing's: one body.
                 let refit = match (&laid, fit) {
-                    (Some(l), Some(f)) if !more.is_empty() => Some(l.fit(f, raw)?),
+                    (Some(l), Some(f)) if !places.more.is_empty() => Some(l.fit(f, raw)?),
                     _ => None,
                 };
-                let (more, facings) = refit.unwrap_or_else(|| (more.clone(), facings.clone()));
+                let Laid {
+                    more,
+                    facings,
+                    turns,
+                } = if borrowed {
+                    Laid::default()
+                } else {
+                    refit.unwrap_or_else(|| places.clone())
+                };
                 Some(BodySlot {
                     thing: id,
                     slot,
@@ -2851,9 +2873,9 @@ fn slots_on(
                     at,
                     stand,
                     board,
-                    // A borrowed entry's places were fitted to the entry's shape, not this thing's: one body.
-                    more: if borrowed { Vec::new() } else { more },
-                    facings: if borrowed { Vec::new() } else { facings },
+                    more,
+                    facings,
+                    turns,
                 })
             }),
     );
@@ -2971,8 +2993,9 @@ impl OnOutline {
     /// A slot of several places whose point is `at` (the entry's frame, µm) laid out again on the outline (#6480): its
     /// space stretched as [`OnOutline::lay`] stretches points (each axis, and turned with them), its places worked out
     /// there by its arrangement (`replica::arrange::places`), at most its `most` and as many as fit. Each place's offset
-    /// from the laid slot point and its facing, in the thing's axes; facings only for more than one place.
-    fn fit(&self, f: &Fit<'_>, at: Vec3) -> Option<(Vec<Vec3>, Vec<i64>)> {
+    /// from the laid slot point, its facing in the thing's axes and its turn from the laid slot's front; facings and turns
+    /// only for more than one place.
+    fn fit(&self, f: &Fit<'_>, at: Vec3) -> Option<Laid> {
         const QUARTER: i64 = 90_000;
         let stretch = |v: i64, from: i64, to: i64| {
             i64::try_from(i128::from(v) * i128::from(to) / i128::from(from)).ok()
@@ -3004,12 +3027,21 @@ impl OnOutline {
             },
         );
         let more = all.iter().skip(1).map(|(o, _)| *o).collect();
-        let facings = if all.len() > 1 {
+        let facings: Vec<i64> = if all.len() > 1 {
             all.iter().map(|p| p.1).collect()
         } else {
             Vec::new()
         };
-        Some((more, facings))
+        // Each place's turn from the laid slot's front, the shortest way round (#6774).
+        let turns = facings
+            .iter()
+            .map(|f| 180_000 - (180_000 - (f - yaw)).rem_euclid(360_000))
+            .collect();
+        Some(Laid {
+            more,
+            facings,
+            turns,
+        })
     }
 }
 
