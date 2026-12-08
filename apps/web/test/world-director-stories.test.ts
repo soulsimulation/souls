@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,MIN_CUT,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,MIN_CUT,FLOOR_LOW,FLOOR_HIGH,HOLD_LIMIT,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
 import {stories,type Story,type StoryActivity} from '../src/camera/broadcast-interest.ts';
 
 // #6506: the live director's social stories (camera/broadcast-interest.ts) in the director.
@@ -75,7 +75,7 @@ test('#6506 A2: a started activity of two sitters beats a walker; a member joini
   assert.equal(later.developed,-Infinity,'no development without a change');
 });
 
-test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shots have 75 to 85% of every rolling 2 minutes (inside the issue\'s 60 to 85%)', () => {
+test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shots have FLOOR_LOW to FLOOR_HIGH of every rolling 2 minutes (inside the issue\'s 60 to 85%)', () => {
   // (with town views, and in a world with none, where the others are only walkers and Souls standing about)
   for(const seed of [1,2,3,4,5]) for(const cast of [true,false]) for(const views of [L,[]]){
     const scene:Scene=t=>({input:{bodies:[body('s1',0,0,'sit'),body('s2',1,0,'sit'),body('s3',0,1,'sit'),...(views.length?[body('r',40,-5,'read'),body('d',-30,30,'dance'),body('p',30,40,'paint')]:[body('i',40,-5,'idle'),body('j',-30,30,'idle')]),body('w',10+t*.5,-20,'walk')],speaking:new Map(),now:t,landmarks:views},
@@ -83,7 +83,9 @@ test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shot
     const shot=film(new WorldDirector(seed,{cast,stories:true}),scene,0,240);
     for(let end=120;end<=240;end+=5){
       const w=shot.filter(x=>x.t>=end-120&&x.t<end),share=w.filter(x=>tier1(x.c)).length/w.length;
-      assert.ok(share>=.75&&share<=.85,`seed ${seed} cast ${cast} views ${views.length}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
+      // (#7069: a cut is held at least MIN_CUT, so a bound may be passed by that much of the window)
+      const hold=MIN_CUT/120+1e-9;
+      assert.ok(share>=FLOOR_LOW-hold&&share<=FLOOR_HIGH+hold,`seed ${seed} cast ${cast} views ${views.length}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
     }
   }
 });
@@ -111,4 +113,28 @@ test('#6506 A4: no stories and nobody talking, or the switch off, gives exactly 
     assert.deepEqual(run(new WorldDirector(7,{cast}),s),main,`switch off, cast ${cast}, stories ${s===table?'live':s?'[]':'absent'}`);
   }
   assert.notDeepEqual(run(new WorldDirector(7,{cast:true,stories:true}),table),main,'switch on, the live story changes the choices');
+});
+
+test('#7069: with nobody else worth a shot, no walker and views waiting their turn, the floor still turns away (to another Soul), and no choice is held past HOLD_LIMIT', () => {
+  // the reel's Eden take: two Souls together, the rest standing about, town views present; each shot is remembered as
+  // the rundown closes it, a story's at W (a wide: views then wait their turn, #6511), and the others are soon all shown
+  // in the last 2 minutes (#6507's return bound). Main held the story 60 to 83 s at a time, 92 to 95% of every 2 minutes.
+  for(const seed of [1,2,3,4,5]){
+    const d=new WorldDirector(seed,{cast:true,stories:true}),shot:{t:number;c:DirectorChoice|null}[]=[];
+    let before:Story[]|null=null,on:{key:string;t0:number}|null=null;
+    for(let t=0;t<300;t+=.25){
+      const input={bodies:[body('d',0,0),body('e',1,0),body('a',30,-20),body('b',-25,10),body('c',-26,40),body('f',50,50)],speaking:new Map(),now:t,landmarks:L};
+      before=stories({activities:[{id:'x',started:true,members:[{body:'d'},{body:'e'}]}],bodies:input.bodies,speaking:input.speaking,now:t,before});
+      const c=d.choose({...input,stories:before});shot.push({t,c});
+      const k=c?.key??'none';
+      if(on?.key!==k){if(on)d.remember({key:on.key,souls:[],t0:on.t0,t1:t,scale:on.key.startsWith('landmark:')?'A':'W',move:'push',view:null,place:null,tier:null});on={key:k,t0:t};}
+    }
+    const runs:number[]=[];let t0=0;shot.forEach((x,i)=>{if(i&&x.c?.key!==shot[i-1].c?.key){runs.push(x.t-t0);t0=x.t;}});runs.push(300-t0);
+    assert.ok(Math.max(...runs)<=HOLD_LIMIT+MIN_CUT,`seed ${seed}: a choice held ${Math.max(...runs)} s: ${keys(shot).join(' ')}`);
+    assert.ok(shot.some(x=>x.t>=60&&x.c?.kind==='subjects'&&x.c.tier!==1),'the floor turns away to a Soul standing about: '+keys(shot).join(' '));
+    for(let end=120;end<=300;end+=5){
+      const w=shot.filter(x=>x.t>=end-120&&x.t<end),share=w.filter(x=>tier1(x.c)).length/w.length;
+      assert.ok(share>=FLOOR_LOW&&share<=FLOOR_HIGH+.01,`seed ${seed}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
+    }
+  }
 });

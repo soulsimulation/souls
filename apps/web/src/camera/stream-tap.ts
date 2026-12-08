@@ -6,7 +6,7 @@ type StreamMsg = { t: string; s?: unknown; p?: unknown };
 
 export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') !== 'old';
 /** #6506: `?director=stories` (off by default): Broadcast's director offers what Souls do together first and keeps
- *  their shots at 75 to 85% of the air time. Off until the planner films a story with its moving and close shots (#6507). */
+ *  their shots at 60 to 70% of the air time (the reel reads 60 to 85%, #7069). Off until the planner films a story with its moving and close shots (#6507). */
 export const storiesFirst = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('director') === 'stories';
 /** #6509: Broadcast covers a choice by sequences of scales and moves (camera/broadcast-sequences.ts), the default since
  *  #7010: on the reel it had fewer wides while Souls act, closes and fewer repeats than the timetable, with the stories

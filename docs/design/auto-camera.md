@@ -65,7 +65,7 @@ brain panels read it). `window.__soulsBroadcastCost`: the camera's milliseconds 
 | Flag | What it does |
 |---|---|
 | `?camera=old` | the old Follow. Broadcast is the same with or without it. |
-| `?director=stories` | Broadcast offers Souls together first and keeps them at 75 to 85 % of the air time (#6506; off by default). |
+| `?director=stories` | Broadcast offers Souls together first and keeps them at 60 to 70 % of the air time; while nobody else is busy and no view is due, it turns to another Soul (#6506, #7069; off by default). |
 | `?camera-log=1` | the camera log (`camera/log.ts`) the camera reel reads; keeps a five-minute take of costs. |
 | `?track=<file>` | a planned camera track (#1963) in place of either camera. |
 
