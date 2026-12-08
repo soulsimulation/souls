@@ -541,6 +541,7 @@ fn tree_rules() -> TreeRules {
                         GROUP,
                         GROUP_AT,
                         RING,
+                        PAIRS,
                     ],
                 ),
             ),
