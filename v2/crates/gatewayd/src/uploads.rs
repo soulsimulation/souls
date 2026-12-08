@@ -51,7 +51,8 @@
 //!   [`NAMED_SLACK_US`] after), and a removal that finds no kind naming the file in the world still refuses
 //!   `upload.unchecked` until then, so a file is never removed from under a definition on its way. Keeping a file and
 //!   removing one both happen under the store's lock, so a removal never counts a file the store counted and has not
-//!   yet written, nor removes its `.part`.
+//!   yet written, nor removes its `.part`. The file is removed on a task of its own that holds the mark until the file
+//!   is gone, so a request dropped meanwhile never unmarks a file still there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -152,16 +153,19 @@ impl Naming {
     }
 }
 
-/// A removal under way: its hash stays marked until this is dropped.
-struct Removing<'a> {
-    up: &'a Uploads,
+/// A removal under way: its hash stays marked until this is dropped. It owns its gateway, so the removal's own task
+/// can hold it until the file is gone, whatever becomes of the request.
+struct Removing {
+    gw: Arc<Gateway>,
     hash: String,
 }
 
-impl Drop for Removing<'_> {
+impl Drop for Removing {
     fn drop(&mut self) {
-        self.up
-            .naming
+        let Some(up) = self.gw.uploads.get() else {
+            return;
+        };
+        up.naming
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .removing
@@ -224,15 +228,6 @@ impl Uploads {
             *store = fresh;
         }
         Ok((store.used(), store.limits))
-    }
-
-    /// Marks `hash` as being removed until the answer is dropped; `None` while another removal of it is under way.
-    fn start_removing(&self, hash: &str) -> Option<Removing<'_>> {
-        let mut naming = self.naming.lock().unwrap_or_else(|e| e.into_inner());
-        naming.start(hash).then(|| Removing {
-            up: self,
-            hash: hash.to_owned(),
-        })
     }
 
     /// Whether `body` is a file the world holds already: one this gateway kept (by its body) and still holds, or a
@@ -755,6 +750,17 @@ pub async fn list(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Respons
     )
 }
 
+/// Marks `hash` as being removed from `gw`'s uploads until the answer is dropped; `None` while another removal of it
+/// is under way, or with no uploads.
+fn start_removing(gw: &Arc<Gateway>, hash: &str) -> Option<Removing> {
+    let up = gw.uploads.get()?;
+    let mut naming = up.naming.lock().unwrap_or_else(|e| e.into_inner());
+    naming.start(hash).then(|| Removing {
+        gw: gw.clone(),
+        hash: hash.to_owned(),
+    })
+}
+
 /// `DELETE /v2/uploads/<hash>`: the creator removes a file no kind of the world names (see the module's notes).
 pub async fn remove(
     State(gw): State<Arc<Gateway>>,
@@ -794,7 +800,7 @@ pub async fn remove(
         return unknown();
     };
     // Marked first, so no edit naming it passes from here on (see the module's notes).
-    let Some(_removing) = up.start_removing(&hash) else {
+    let Some(removing) = start_removing(&gw, &hash) else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             "upload.unchecked",
@@ -841,9 +847,13 @@ pub async fn remove(
             );
         }
     }
+    // On its own task, which runs to its end though the request is dropped, and the mark with it: an edit naming the
+    // file is refused until it is gone.
     let up2 = gw.clone();
     let removed = tokio::task::spawn_blocking(move || {
-        up2.uploads.get().expect("checked above").remove_file(&path)
+        let removed = up2.uploads.get().expect("checked above").remove_file(&path);
+        drop(removing);
+        removed
     })
     .await
     .unwrap_or_else(|_| Err("the removal stopped".into()));
