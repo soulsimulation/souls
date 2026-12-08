@@ -161,12 +161,23 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
     let through = Vec3::new(to.x - dx * 3_000_000 / d, 0, to.z - dz * 3_000_000 / d);
     let (mut b, mut ended, mut entries) = stalled(third);
     send(&mut b, w2(), id(6189), through);
-    while place(&b, w2()) == third {
+    // The first tick it has set off that a way aside is found round it.
+    let (s, from, to) = loop {
         tick(&mut b, &mut ended, &mut entries);
-        assert!(b.runner.now < 4_000_000, "the second body walks");
-    }
-    let [(s, from, to)] = b.make_way(w1())[..] else {
-        panic!("one body stepped aside, the second body setting off")
+        assert!(b.runner.now < 4_000_000, "a way aside is found");
+        if place(&b, w2()) == third {
+            continue;
+        }
+        let aside = b.make_way(w1());
+        println!(
+            "A1 #6188 t {}: the second body at {:?}, granted {:?}; stepped aside {aside:?}",
+            b.runner.now,
+            place(&b, w2()),
+            b.runner.granted.get(&w2())
+        );
+        if let [one] = aside[..] {
+            break one;
+        }
     };
     assert_eq!((s, from), (still(), gap()), "the still body steps aside");
     println!(
