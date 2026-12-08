@@ -4655,6 +4655,14 @@ fn serve(args: &[String]) -> R<()> {
     let mut looks = BTreeMap::new();
     imported_births(&dir, initial.header(), &catalogue, &mut born, &mut looks)?;
     let mut cfg = Config::new(built.header.lineage, EPOCH);
+    // #6999: a served test's clock. `WORLDD_TEST_CLOCK=1` runs the world in lockstep, its ticks run only when the test
+    // asks on `<socket>.clock` (`test_clock_listen`), so each act lands on a named tick and a run repeats. Only the served
+    // tests set it; a world served without it runs on the machine's clock.
+    let test_clock = std::env::var_os("WORLDD_TEST_CLOCK").is_some_and(|v| v == "1");
+    cfg.lockstep = test_clock;
+    if test_clock {
+        eprintln!("worldd: on a test clock (WORLDD_TEST_CLOCK=1): ticks run only when a test asks");
+    }
     // #5378: how long a Soul's client is away before it leaves its activities, ms (a test shortens it; 1 s at least).
     if let Some(ms) = std::env::var("WORLDD_GONE_AFTER_MS")
         .ok()
@@ -4874,6 +4882,13 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
+    // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
+    // stream's first flush, which "listening" waits for, is its records (#6999).
+    if test_clock {
+        let (done, ran) = std::sync::mpsc::channel();
+        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
+        let _ = ran.recv();
+    }
     stamp("replay");
     println!(
         "restart: checkpoint {:?}, {} records read, {} applied",
@@ -4894,7 +4909,11 @@ fn serve(args: &[String]) -> R<()> {
         },
         compact_after,
     );
-    let door = world.door();
+    let mut door = world.door();
+    let counted = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    if test_clock {
+        door.counted = Some(Arc::clone(&counted));
+    }
     // The directory's word on the Souls (W11b): its file read now, before any intent is served, and again on a change.
     let told = arg(args, "--directory")
         .map(PathBuf::from)
@@ -4909,7 +4928,10 @@ fn serve(args: &[String]) -> R<()> {
         }
     });
     worldd::directory::watch(told, world.events.clone(), answers);
-    crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
+    if !test_clock {
+        crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    }
     let views_dir = views.clone();
     // "Listening" means servable: the public pointer (views/world.json) and the stream it names are there (#3746). A
     // restart already has them from its last run (the same header and key, so the same pointer); a fresh world waits
@@ -5249,6 +5271,13 @@ fn serve(args: &[String]) -> R<()> {
     }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;
+    if test_clock {
+        test_clock_listen(
+            &socket.with_extension("clock"),
+            world.events.clone(),
+            counted,
+        )?;
+    }
     stamp("listening");
     println!("listening {}", socket.display());
     crate::ready();
@@ -5284,6 +5313,73 @@ fn serve(args: &[String]) -> R<()> {
     Ok(())
 }
 
+/// How long a served test's clock waits for the intents a run names before it runs without them (#6999).
+const TEST_CLOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// #6999: a served test's clock, on its own socket beside the gateway's (only with `WORLDD_TEST_CLOCK=1`). Each request
+/// is 16 bytes, big-endian: the tick to run to (`i64`) and how many intents the world must have been handed first
+/// (`u64`, every intent the test sent, so none lands a tick late). The world runs every tick up to it, in lockstep,
+/// then answers: the tick it stands at (`i64`), the state hash there (32 bytes), the intents it has been handed (`u64`),
+/// and each answer frame sent since the last request (`u32` count, then each as a `u32` length and its bytes). The
+/// test's waits are these runs, so a run of the test repeats tick for tick. An intent the gateway answers itself (a
+/// refusal of its own) or holds back never reaches the world: the world waits [`TEST_CLOCK_WAIT`] for it, says so and
+/// runs on.
+fn test_clock_listen(
+    path: &Path,
+    events: std::sync::mpsc::Sender<answers::Event>,
+    counted: Arc<std::sync::atomic::AtomicU64>,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    let _ = std::fs::remove_file(path);
+    let listener = UnixListener::bind(path).map_err(io(path))?;
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            loop {
+                let mut ask = [0u8; 16];
+                if stream.read_exact(&mut ask).is_err() {
+                    break;
+                }
+                let tick = i64::from_be_bytes(ask[..8].try_into().unwrap_or([0; 8]));
+                let after = u64::from_be_bytes(ask[8..].try_into().unwrap_or([0; 8]));
+                // An intent the gateway answers itself or holds back never reaches the world: after `WAIT` the run
+                // goes on, said here, and the reply's count lets the test take it as the new start.
+                let asked = std::time::Instant::now();
+                while counted.load(std::sync::atomic::Ordering::Acquire) < after {
+                    if asked.elapsed() > TEST_CLOCK_WAIT {
+                        eprintln!(
+                            "test clock: {} of {after} intents reached the world in {} s; the run goes on",
+                            counted.load(std::sync::atomic::Ordering::Acquire),
+                            TEST_CLOCK_WAIT.as_secs()
+                        );
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let (done, ran) = std::sync::mpsc::channel();
+                if events.send(answers::Event::RunTo { tick, done }).is_err() {
+                    return;
+                }
+                let Ok(ran) = ran.recv() else { return };
+                let mut out = ran.tick.to_be_bytes().to_vec();
+                out.extend(ran.state);
+                out.extend(
+                    counted
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        .to_be_bytes(),
+                );
+                out.extend((ran.answered.len() as u32).to_be_bytes());
+                for f in &ran.answered {
+                    out.extend((f.len() as u32).to_be_bytes());
+                    out.extend(f);
+                }
+                if stream.write_all(&out).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Ok(())
+}
 #[cfg(test)]
 fn stream_writer(
     views: &Path,

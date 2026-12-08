@@ -60,6 +60,171 @@ fn scratch(tag: &str) -> PathBuf {
     d
 }
 
+/// #6999: a served world on the test clock. `worldd serve` with `WORLDD_TEST_CLOCK=1` runs its ticks only when the
+/// test asks (on `<socket>.clock`), each after every intent the test has sent has reached it, so every act lands on a
+/// named tick and the same test gives the same world, tick for tick, on any machine and under any load.
+///
+/// **Writing a test on it.** Serve with [`serve_clocked`] instead of [`serve_with`]; the rest is as on the wall clock,
+/// with every wait one of these, never a sleep:
+/// - [`GwSoul`]'s `send` counts each intent and waits until the world has it (in the order sent, running no tick);
+///   its `act` and `end` run the world tick by tick until the intent is answered, so a walk's end comes on the tick
+///   it ended;
+/// - [`pass`] (and [`pass_async`] in an async test) runs the world on by that much world time instead of sleeping:
+///   a poll loop that waits for bodies to settle passes the same ticks between its reads every run.
+///
+/// An intent the gateway answers itself or holds back (its own refusal, more than its turn allows) never reaches the
+/// world: the world waits five seconds for it, says so on its output and runs on, so such a test still passes but
+/// that step is not on a named tick; a test that sends one waits on its answer (`end`) before it sends the next.
+///
+/// Bounds measured on [`Instant`] stay failure bounds only: on the test clock the world runs as fast as the machine
+/// allows, and nothing it does depends on them. A world served on the wall clock ([`serve_with`]) makes [`pass`] a
+/// sleep and `GwSoul` wait on the socket, as before.
+struct TestClock {
+    path: PathBuf,
+    s: Option<UnixStream>,
+    /// The tick the world stands at.
+    tick: i64,
+    /// The intents the test has sent the world, through any connection.
+    sent: u64,
+    /// The intents answered, final (a receipt or a refusal): (the actor's id, encoded; its sequence).
+    answered: std::collections::BTreeSet<(Vec<u8>, u64)>,
+}
+
+/// The test clocks of the worlds served on one ([`serve_clocked`]), by their folder.
+static CLOCKS: std::sync::Mutex<BTreeMap<PathBuf, Arc<std::sync::Mutex<TestClock>>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The world's tick, µs (`answers::Config`'s default).
+const TICK_US: i64 = 50_000;
+
+/// The most world time a wait for an answer runs the world on before it fails: ten minutes.
+const ANSWER_MOST_TICKS: i64 = 600_000_000 / TICK_US;
+
+/// The test clock of the world served from `dir`, when it is served on one.
+fn clock_of(dir: &Path) -> Option<Arc<std::sync::Mutex<TestClock>>> {
+    CLOCKS.lock().unwrap().get(dir).cloned()
+}
+
+impl TestClock {
+    /// Runs the world `ticks` ticks on, once every intent sent has reached it; notes the intents those ticks answered.
+    fn run(&mut self, ticks: i64) {
+        if self.s.is_none() {
+            // Connected, it first asks where the world stands (a run to a tick already run runs none).
+            let s = UnixStream::connect(&self.path).expect("the test clock's socket");
+            // A run that never comes back fails the test by name rather than hanging it.
+            s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
+            self.s = Some(s);
+            self.ask(i64::MIN);
+        }
+        self.ask(self.tick + ticks);
+    }
+
+    /// Runs the world to tick `to` (none when it stands there or past it), as [`TestClock::run`] says.
+    fn ask(&mut self, to: i64) {
+        let s = self.s.as_mut().expect("connected");
+        let mut ask = to.to_be_bytes().to_vec();
+        ask.extend(self.sent.to_be_bytes());
+        s.write_all(&ask).expect("the test clock asked");
+        let mut b8 = [0u8; 8];
+        s.read_exact(&mut b8).expect("the test clock's tick");
+        self.tick = i64::from_be_bytes(b8);
+        let mut state = [0u8; 32];
+        s.read_exact(&mut state)
+            .expect("the test clock's state hash");
+        if std::env::var_os("SERVED_CLOCK_TRACE").is_some() {
+            let hex: String = state[..6].iter().map(|b| format!("{b:02x}")).collect();
+            eprintln!("clock tick {} sent {} state {hex}", self.tick, self.sent);
+        }
+        s.read_exact(&mut b8)
+            .expect("the test clock's count of intents");
+        // Fewer reached the world than were sent: the gateway answered or held the rest (the world said so).
+        self.sent = self.sent.min(u64::from_be_bytes(b8));
+        let mut b4 = [0u8; 4];
+        s.read_exact(&mut b4).expect("the test clock's answers");
+        for _ in 0..u32::from_be_bytes(b4) {
+            s.read_exact(&mut b4).expect("an answer's length");
+            let mut f = vec![0u8; u32::from_be_bytes(b4) as usize];
+            s.read_exact(&mut f).expect("an answer");
+            let Ok(v) = decode(&f) else { continue };
+            let Value::Map(f) = v.value else { continue };
+            let Some(Value::Map(a)) = f.get(&2) else {
+                continue;
+            };
+            let (Some(Value::Map(who)), Some(Value::Uint(seq)), Some(Value::Uint(1 | 2))) =
+                (a.get(&1), a.get(&2), a.get(&3))
+            else {
+                continue;
+            };
+            if let Some(id) = who.get(&2) {
+                self.answered.insert((encode(id).unwrap(), *seq));
+            }
+        }
+    }
+
+    /// One more intent sent: it is counted, and the world is waited for until it has it, running no tick, so intents
+    /// sent one after another on several connections reach the world in the order sent, every run.
+    fn sent_one(&mut self) {
+        self.sent += 1;
+        if self.s.is_none() {
+            self.run(0);
+        } else {
+            self.ask(self.tick);
+        }
+    }
+
+    /// Runs the world on tick by tick until `soul`'s intent `seq` is answered, receipt or refusal.
+    fn until_answered(&mut self, soul: Id, seq: u64) {
+        let key = (encode(&soul.to_value()).unwrap(), seq);
+        let from = self.tick;
+        while !self.answered.contains(&key) {
+            assert!(
+                self.tick - from < ANSWER_MOST_TICKS,
+                "intent {seq} of {soul:?} unanswered after {} ticks",
+                self.tick - from
+            );
+            self.run(1);
+        }
+    }
+}
+
+/// [`serve_with`] (no store) on the test clock (#6999, [`TestClock`]).
+fn serve_clocked(w: &Seeded, socket: &Path) -> Served {
+    let s = serve_env(w, socket, None, &[("WORLDD_TEST_CLOCK", "1")]);
+    CLOCKS.lock().unwrap().insert(
+        w.dir.clone(),
+        Arc::new(std::sync::Mutex::new(TestClock {
+            path: socket.with_extension("clock"),
+            s: None,
+            tick: 0,
+            sent: 0,
+            answered: Default::default(),
+        })),
+    );
+    s
+}
+
+/// `d` of world time: on the test clock the world runs that many ticks on; on the wall clock, a sleep.
+fn pass(w: &Seeded, d: Duration) {
+    match clock_of(&w.dir) {
+        Some(c) => c
+            .lock()
+            .unwrap()
+            .run((d.as_micros() as i64 / TICK_US).max(1)),
+        None => std::thread::sleep(d),
+    }
+}
+
+/// [`pass`] in an async test.
+async fn pass_async(w: &Seeded, d: Duration) {
+    match clock_of(&w.dir) {
+        Some(c) => c
+            .lock()
+            .unwrap()
+            .run((d.as_micros() as i64 / TICK_US).max(1)),
+        None => tokio::time::sleep(d).await,
+    }
+}
+
 /// A running `worldd serve`, its output lines on a channel.
 struct Served {
     child: Child,
@@ -4997,7 +5162,7 @@ fn grips_said(w: &Seeded, crew: Id, ok: impl Fn(&str, &[Id]) -> bool) -> (String
             "no grips word for {}",
             crew.counter()
         );
-        std::thread::sleep(Duration::from_millis(100));
+        pass(w, Duration::from_millis(100));
     }
 }
 
@@ -6238,6 +6403,8 @@ struct GwSoul {
     sequence: u64,
     /// The crew this Soul last acted in ([`crew_mark`]).
     crew: Option<Id>,
+    /// The world's test clock, when it is served on one ([`TestClock`]).
+    clock: Option<Arc<std::sync::Mutex<TestClock>>>,
 }
 
 impl GwSoul {
@@ -6248,6 +6415,7 @@ impl GwSoul {
             lineage: w.root.scope(),
             sequence: 0,
             crew: None,
+            clock: clock_of(&w.dir),
         }
     }
 
@@ -6269,10 +6437,17 @@ impl GwSoul {
             reflex: false,
         };
         put(&mut self.ws, encode(&i.to_value()).unwrap()).await;
+        if let Some(c) = &self.clock {
+            c.lock().unwrap().sent_one();
+        }
     }
 
-    /// The end of this Soul's last intent: a receipt (kind 1) or a refusal (kind 2); progress is read past.
+    /// The end of this Soul's last intent: a receipt (kind 1) or a refusal (kind 2); progress is read past. On the test
+    /// clock the world runs on until the world has answered it.
     async fn end(&mut self) -> Got {
+        if let Some(c) = &self.clock {
+            c.lock().unwrap().until_answered(self.soul, self.sequence);
+        }
         loop {
             let v = next(&mut self.ws).await;
             let Value::Map(f) = &v else { continue };
@@ -8060,7 +8235,7 @@ fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
             "{what}: the holders not at their stances, mm off {offs:?}"
         );
         last = Some(feet);
-        std::thread::sleep(Duration::from_millis(300));
+        pass(w, Duration::from_millis(300));
     }
 }
 
@@ -9239,7 +9414,7 @@ fn settled(w: &Seeded, soul: Id, at: Vec3, what: &str) {
             nearer.elapsed() < Duration::from_secs(10) && t0.elapsed() < Duration::from_secs(90),
             "{what}: the one behind stands {off} µm from its place {at:?}, at {here:?}"
         );
-        std::thread::sleep(Duration::from_millis(200));
+        pass(w, Duration::from_millis(200));
     }
 }
 
@@ -9259,7 +9434,7 @@ fn still(w: &Seeded, soul: Id) {
             return;
         }
         last = here;
-        std::thread::sleep(Duration::from_millis(300));
+        pass(w, Duration::from_millis(300));
     }
 }
 
@@ -9290,7 +9465,7 @@ fn crew_settled(w: &Seeded, crew: Id) -> (Option<Id>, Option<u64>, Vec3) {
     let t0 = Instant::now();
     let mut last = where_is(w, crew);
     loop {
-        std::thread::sleep(Duration::from_millis(300));
+        pass(w, Duration::from_millis(300));
         let here = where_is(w, crew);
         if here == last {
             return here;
@@ -11453,7 +11628,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
     std::fs::write(&p, e.to_json()).unwrap();
     let w = seed_entries(&d, &facts, 8, (36, -20), Some(&d.join("entries")));
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (bay, fa, fb) = (
@@ -11556,7 +11731,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
                 "{what}: not all at their places within {} s, µm off {off:?}",
                 MOST.as_secs()
             );
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            pass_async(&w, Duration::from_millis(200)).await;
         }
     };
 
@@ -11592,7 +11767,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
             "refused: {got:?}"
         );
         // A refused leave changes nothing: the crew's last word of who holds it still names both.
-        std::thread::sleep(Duration::from_millis(500));
+        pass(&w, Duration::from_millis(500));
         let last = grips_said(&w, c, |_, _| true);
         assert_eq!(
             last,
@@ -11668,14 +11843,16 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
                 (k.z - f.z) / 1000
             );
         }
-        // Its last 0.3 m the back closes by two thirds a second: square on the slot's line within 5 s.
-        let t0 = std::time::Instant::now();
+        // Its last 0.3 m the back closes by two thirds a second: square on the slot's line within 5 s of world time
+        // (25 reads 0.2 s apart).
+        let mut reads = 0;
         let across = loop {
             let (f, k) = (body_at(&w, crew_bodies[0]), body_at(&w, crew_bodies[1]));
-            if (f.x - k.x).abs() < 50_000 || t0.elapsed() > Duration::from_secs(5) {
+            reads += 1;
+            if (f.x - k.x).abs() < 50_000 || reads > 25 {
                 break k.x - f.x;
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            pass_async(&w, Duration::from_millis(200)).await;
         };
         println!(
             "crew of {n}: the back {} mm across from the front, on the slot's line",
@@ -11715,6 +11892,17 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
         );
         // #5067: on the set-in track the front and the back stood and each side walked beside the beam, as far east
         // as it went.
+        // Where each carrier stands, µm: on the test clock the same every run (#6999).
+        println!(
+            "crew of {n}: carriers at {:?}",
+            crew_bodies
+                .iter()
+                .map(|b| {
+                    let p = body_at(&w, *b);
+                    [p.x, p.z]
+                })
+                .collect::<Vec<_>>()
+        );
         let went = where_is(&w, beam).2.x - (before[0].x + before[1].x) / 2;
         for k in 0..crew_bodies.len() {
             let dx = after[k].x - before[k].x;
