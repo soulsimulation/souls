@@ -483,6 +483,14 @@ export async function openLauncher(cfg = {}) {
     const n = directory.rows.get(v2)?.souls;
     return Number.isSafeInteger(n) && n >= 0 ? n : null;
   };
+  /** #6808: the started joint activities with two or more members the world list shows, as `souls`: a world the new
+   *  engine runs, its directory row's `activities` (counted by its stream every 10 s, at most 30 s old there); any
+   *  other world, none (the old engine does not count them). */
+  const activitiesOf = (w) => {
+    const v2 = w.routeOnly ? w.slug : cutover?.v2World(w);
+    const n = v2 ? directory.rows.get(v2)?.activities : null;
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  };
   /** #6381: whether a world the new engine runs answers at its gateway (its route's host and port, cutover.mjs
    *  `gatewayAt`; #6537: its machine's listed address when it is on another), by `host:port`: `{ ok, at, flight }`. Any HTTP answer is one; a refused, reset or silent connection (1.5 s)
    *  is none. Asked at most every `gatewayLookMs` (10 s) per port, whatever the page asks. */
@@ -514,7 +522,7 @@ export async function openLauncher(cfg = {}) {
     const st = pool.status(w.slug), s = stats.get(w.slug), t = templateList({ all: true }).find((x) => x.id === w.template);
     // two worlds with the same shown name are told apart by their slug (the address people see), e.g. "Mars · my-mars-2"
     const twin = registry.worlds.some((x) => x !== w && sameName(x.name, w.name)), v2 = moved(w);
-    return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: t?.name ?? (w.template === 'empty' ? 'Empty plain' : w.template), createdAt: w.createdAt, owner: w.owner ?? null, god: s?.god ?? w.god ?? false, entities: v2 ? null : s?.entities ?? w.entities ?? null, seq: v2 ? null : s?.seq ?? w.seq ?? null, souls: soulsOf(w), timeZone: w.timeZone ?? null, godName: (s?.god ?? w.god) ? (w.godName ?? null) : null, ...thumbView(w), status: st.status, state: stateOf(w.slug), restarts: st.restarts ?? 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
+    return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: t?.name ?? (w.template === 'empty' ? 'Empty plain' : w.template), createdAt: w.createdAt, owner: w.owner ?? null, god: s?.god ?? w.god ?? false, entities: v2 ? null : s?.entities ?? w.entities ?? null, seq: v2 ? null : s?.seq ?? w.seq ?? null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: w.timeZone ?? null, godName: (s?.god ?? w.god) ? (w.godName ?? null) : null, ...thumbView(w), status: st.status, state: stateOf(w.slug), restarts: st.restarts ?? 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
   };
   async function worldsJson() {
     // D2: the directory names the worlds with no old twin, and counts the Souls in every world the new engine runs; the
@@ -909,7 +917,7 @@ export async function openLauncher(cfg = {}) {
   const describeRouteOnly = (w) => ({ nameTag: null, claimable: false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name,
     basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template,
     templateName: templateList({ all: true }).find((x) => x.id === w.template)?.name ?? w.template, createdAt: w.createdAt, owner: null, god: w.god,
-    entities: null, seq: null, souls: soulsOf(w), timeZone: null, godName: null, ...thumbView(w), ...v2Status(w), restarts: 0, engine: 'new' });
+    entities: null, seq: null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: null, godName: null, ...thumbView(w), ...v2Status(w), restarts: 0, engine: 'new' });
   /** The page config of a world the new engine runs (routed, with or without an old twin), else null: every field an old
    *  world's config gives (apps/server http.ts configOf), from the launcher's sign-in, the registry (or the directory's
    *  row) and the route (cutover.mjs v2Fields), never from the old process. The page inlines it (routeOnlyPage) and the

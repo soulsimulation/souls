@@ -6356,3 +6356,113 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     drop(again);
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// #6808 A1 and A4: the public writer counts the started joint activities with two or more members, of any kind,
+/// from its own copy: a started two-member activity is one; a proposed one, a started one left with one member and a
+/// private one are not; a world with none is 0. It counts at most every 10 s of world time.
+#[test]
+fn the_started_joint_activities_with_two_members_are_counted_every_ten_seconds() {
+    use replica::activity::{Member, Node, State};
+    let h = header();
+    let d = scratch("activities");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: None,
+            names: None,
+            clock_seed: Some(mapping),
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let id = |i| Id::new(Scope([0x68; 16]), i).unwrap();
+    let member = |i| Member {
+        role: Name::new("souls:any").unwrap(),
+        body: id(100 + i),
+        soul: id(200 + i),
+        link: id(300 + i),
+        intent: id(400 + i),
+    };
+    let activity = |state, members: u64| {
+        Node {
+            revision: 1,
+            state,
+            expires: 0,
+            members: (0..members).map(member).collect(),
+        }
+        .fields()
+    };
+    // An activity node of the fixture's first kind (no kind is named): `fields` its activity fields.
+    let made = |seq, node, audience, fields| {
+        let mut e = w3e_create(&h, seq, node, h.zone, audience);
+        if let Body::Changes(c) = &mut e.body
+            && let Change::Create { fields: f, .. } = &mut c[0].change
+        {
+            *f = fields;
+        }
+        e
+    };
+    // The first count is at once (the writer's clock seed maps world time from the start).
+    assert_eq!(out.activities(real), Some(0), "a world with none is 0");
+    assert_eq!(
+        out.activities(real + 1_000_000),
+        None,
+        "not again within 10 s"
+    );
+    let packet = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            made(1, id(1), Audience::Everyone, activity(State::Started, 2)),
+            made(2, id(2), Audience::Everyone, activity(State::Proposed, 2)),
+            made(3, id(3), Audience::Everyone, activity(State::Started, 1)),
+            made(4, id(4), Audience::Of(id(1)), activity(State::Started, 2)),
+        ],
+    );
+    actual.apply_bytes(&packet).unwrap();
+    out.push(0, &packet).unwrap();
+    out.flush().unwrap();
+    assert_eq!(
+        out.activities(real + 9_999_999),
+        None,
+        "at most every 10 s of world time"
+    );
+    assert_eq!(out.activities(real + 10_000_000), Some(1));
+    // The one left alone is joined again: counted at the next count, not before.
+    let mut joined = w3e_effect(
+        5,
+        id(3),
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: set(id(3), replica::activity::F_MEMBERS, {
+                let mut two = activity(State::Started, 2);
+                two.remove(&replica::activity::F_MEMBERS).unwrap()
+            }),
+            rest: Rest::new(),
+        }]),
+    );
+    joined.envelope.at = 11_000_000;
+    let packet = w3e_packet(&h, vec![joined]);
+    actual.apply_bytes(&packet).unwrap();
+    out.push(1, &packet).unwrap();
+    out.flush().unwrap();
+    assert_eq!(out.activities(real + 12_000_000), None);
+    assert_eq!(out.activities(real + 20_000_000), Some(2));
+}

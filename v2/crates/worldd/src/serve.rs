@@ -5349,11 +5349,17 @@ fn serve(args: &[String]) -> R<()> {
                     }
                     writer.idle(world_clock.now_us())?;
                     published(&writer);
+                    // #6808: the world list's `activities`, from this thread's copy every 10 s of world time.
+                    if let Some(n) = writer.activities(world_clock.now_us()) {
+                        measures::ACTIVITIES.set(Some(n));
+                    }
                 }
             })();
             if let Err(e) = result {
                 let fault = refusal(e);
                 measures::STREAM.stopped(&fault);
+                // Nothing counts the activities any more: unknown, not the last count.
+                measures::ACTIVITIES.set(None);
                 eprintln!("worldd: the public stream stopped, the world goes on: {fault}");
             }
         })
