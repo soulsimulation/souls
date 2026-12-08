@@ -219,6 +219,13 @@ script goes in one of the three in the same pull request: `tools/test-harness/we
 in that folder that is in none of them. Run one by hand with `node --import=./tools/test-harness/web-loader.mjs
 apps/web/test/<file>`.
 
+The `browser` scripts other than `boot-failure.browser.mjs` (which runs on every smoke) run nightly, and on a manual
+full run of `ci`, in the smoke job's step "Browser checks (nightly)" (#6560): `node tools/test-harness/web-browser-checks.mjs
+--except boot-failure.browser.mjs` runs each from the repository root with no arguments and a three-minute limit,
+prints one line per script and fails on a non-zero exit, a `skip:` line or a script past its limit. A new browser
+script must run that way: no arguments, no world of its own beyond the built page (`apps/web/dist`), Playwright from
+`apps/web/package.json`.
+
 ### Browser channel
 
 Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the
