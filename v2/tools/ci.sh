@@ -316,6 +316,12 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
     cargo test -p replica --test intents --locked the_built_checker_artifact_loads_by_its_hash -- --nocapture'
 }
 client_steps() {
+# The pinned client walks this checkout's world (#6399): the `soul` release v2/client/release.json pins (and each one it
+# lists as supported), fetched by hash from its served set into an empty folder, pairs, looks, finds, acts and answers
+# its owner, in the shape its served skill.md gives. Never this tree's client source.
+# First of the client's steps: a world change that breaks the client people have fails here, by name.
+step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
+  node --test client/test/compat/pinned/walk.test.mjs'
 # The client's library by build hash (R5, #2699): cached or downloaded, refused by name, run in a worker with a limit.
 step client-sync node --test client/src/sync/*.test.mjs
 # The resident daemon (R6, #2700): ten forced drops against the real gateway and the world's end of it (I4); R5b's resync after a long cut.
