@@ -700,6 +700,13 @@ fn circle_entry() -> Json {
         "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
         "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "move", "move": "dance", "for_s": 4 }],
         "effects": [{ "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
+          { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_in_the_circle" }] },
+        "join": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+        "effects": [{ "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
           { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_in_the_circle" }] } },
       "links": { "dancer": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } } }"#,
     )
@@ -4171,6 +4178,102 @@ fn motion_start_keeps_serialized_envelopes_monotone_and_earlier_samples() {
     )
     .expect("fresh actual serialized motion passes strict native history playback");
     assert!(timeline.stats.records > 0);
+    assert!(!timeline.transitions.is_empty());
+}
+
+/// #5730: a form that walks a Soul to a place and then links it there (the conference lectern's take, the circle's
+/// join here) is written in world time order: its entries come after the place's hand-off of the body in the same
+/// tick, and were stamped a tick earlier, so the page's validated timeline refused the whole bundle. Use the real
+/// answers writer and read its log with the same strict reader as historyTimeline.
+#[test]
+fn a_form_that_takes_a_place_writes_its_entries_in_world_time_order() {
+    let run = lockstep();
+    let (reply, answers) = std::sync::mpsc::channel();
+    let place = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"place".to_vec()),
+        Value::Bytes(b"circle".to_vec()),
+    ])]);
+    run.world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 31,
+            bytes: intent_bytes(w1(), 1, "test:join", Some(circle()), p(&[(1, place)])),
+            reply,
+        })
+        .unwrap();
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 400, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let r = run.replay();
+    let store = run.store.clone();
+    run.stop();
+    let frames: Vec<Vec<u8>> = answers.try_iter().collect();
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(circle()), Some(1)),
+        "the Soul stands in the circle ({} answers)",
+        frames.len()
+    );
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    let parts: Vec<_> = recover(&bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .map(|record| Part::read(&record).unwrap())
+        .collect();
+    let effects: Vec<_> = parts.iter().flat_map(|part| &part.effects).collect();
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e.envelope.cause, Cause::Intent(_))
+                && matches!(&e.body, Body::Changes(c) if c.iter().any(|c| matches!(c.change, Change::Link { .. })))),
+        "the form's link is written"
+    );
+    for pair in effects.windows(2) {
+        assert!(
+            pair[0].envelope.at <= pair[1].envelope.at,
+            "canonical time reversal: sequence {} at {} then sequence {} at {}",
+            pair[0].envelope.sequence,
+            pair[0].envelope.at,
+            pair[1].envelope.sequence,
+            pair[1].envelope.at,
+        );
+    }
+    let initial = world();
+    let state = initial.tree().to_state();
+    let redactions = replica::views::Redactions::default();
+    let views = replica::views::build(
+        &state,
+        initial.header(),
+        &parts,
+        &[replica::views::Key {
+            node: state.root,
+            level: replica::views::Level::Sampled,
+            audience: Audience::Everyone,
+        }],
+        &redactions,
+    )
+    .unwrap();
+    let bundle = replica::history::Bundle::new(
+        initial.header().hash().to_bytes(),
+        0,
+        60_000_000,
+        replica::history::public_snapshot(&state, &redactions),
+        views[0].to_value(),
+    )
+    .unwrap();
+    let timeline = replica::history::timeline::Timeline::read(
+        initial.header().stored(),
+        bundle.bytes(),
+        &bundle.hash(),
+        0,
+        60_000_000,
+    )
+    .expect("the place-taking form's history plays on the strict timeline");
     assert!(!timeline.transitions.is_empty());
 }
 

@@ -67,7 +67,7 @@ export async function discoverConference({ seat, lecture, question, record = () 
   await read('help');
   await read('look');
   const activities = (await read('together', 'kinds')).activities;
-  for (const word of ['hall-lecture', 'speaker-introduction', 'round-of-applause']) {
+  for (const word of ['screen-lecture', 'speaker-introduction', 'round-of-applause']) {
     assert(activities?.some((a) => a.word === word && a.card), `${word} has an ordinary activity card`);
   }
   const lectern = await read('inspect', lecture), stand = await read('inspect', question);
@@ -118,7 +118,7 @@ export async function assembleConference({ seats, lecture, benches, record = () 
     await act(seat, 'attend', lecture, `seat=${bench}/${index % 2 ? 'right' : 'left'}`);
     await observe('attend-done', { seat, bench });
   }
-  await offer(speaker, 'hall-lecture', listeners);
+  await offer(speaker, 'screen-lecture', listeners);
   await observe('lecture-ready', { seat: speaker, listeners });
 }
 
@@ -202,8 +202,8 @@ export async function closeConference({ speaker, listeners, lecture, benches, re
     seated.push(listener); await observe('rise-start', { seat: listener });
   }
   await act(speaker, 'step_down', lecture);
-  for (const listener of listeners) await leave(listener, 'hall-lecture');
-  await leave(speaker, 'hall-lecture');
+  for (const listener of listeners) await leave(listener, 'screen-lecture');
+  await leave(speaker, 'screen-lecture');
   for (const listener of seated) {
     if (benches.includes(await parent(listener))) await body(listener, 'rise');
     await observe('rise-done', { seat: listener });
@@ -315,7 +315,7 @@ export async function performConference({ seats, lecture, benches, question, rec
   for (const seat of seats) {
     const look = await command(seat, 'look');
     assert.equal(look.ok, true, 'conference cleanup read succeeds');
-    assert(!conferenceMemberships(look).some(line => /hall-lecture|speaker-introduction|round-of-applause/.test(line)),
+    assert(!conferenceMemberships(look).some(line => /screen-lecture|speaker-introduction|round-of-applause/.test(line)),
       'conference activities must end after all participants leave');
   }
   await observe('conference-clean', { seats });
@@ -347,7 +347,7 @@ export async function performSlotPointComponent({ seats, lecture, benches, quest
   assert.notEqual(await parent(speaker), lecture, 'component final departure releases the lectern');
   for (const seat of seats) {
     const look = await command(seat, 'look');
-    assert(!conferenceMemberships(look).some(line => /hall-lecture|speaker-introduction|round-of-applause/.test(line)),
+    assert(!conferenceMemberships(look).some(line => /screen-lecture|speaker-introduction|round-of-applause/.test(line)),
       'component activities must end after ordinary departure');
   }
   await observe('component-clean', { seats });
