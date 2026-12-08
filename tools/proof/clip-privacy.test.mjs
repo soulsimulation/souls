@@ -19,7 +19,7 @@ test('the other prompts that print a URL are caught by the host: new Soul, God M
   const fill = (template) => template.replace(/\$\{\w+\}/g, 'http://127.0.0.1:4710/w/a/x.md');
   const soul = /text:`(Read \$\{instructionsUrl\}[^`]*)`/.exec(app('auth-ui.ts'))[1];
   const god = /const line = [^`\n]*`(Read \$\{url\}[^`]*)`/.exec(app('god-ui/GodModal.tsx'))[1];
-  const agents = /agentPrompt = [^\n]*\n[^\n]*\n[^`]*`(Read \$\{origin\}[^`]*)`/.exec(app('god-ui/LauncherHome.tsx'))[1];
+  const agents = /agentPrompt = [^`]*`(Read \$\{origin\}[^`]*)`/.exec(app('god-ui/HomeHero.tsx'))[1];
   for (const prompt of [soul, god, agents]) assert.deepEqual(pageTextHits(fill(prompt), '127.0.0.1'), ['page-host'], prompt);
 });
 
