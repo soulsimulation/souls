@@ -774,9 +774,12 @@ mod tests {
                     )
                     .unwrap_or_else(|e| panic!("record {record}, place {p}, fork {fork}: {e}"));
                     assert!(first <= p as u64, "kept from {first}, after the place {p}");
-                    let (log, found) =
-                        Log::open_at(FileStore::open(&to.join("log")).unwrap(), EPOCH, Some(places[p]))
-                            .unwrap();
+                    let (log, found) = Log::open_at(
+                        FileStore::open(&to.join("log")).unwrap(),
+                        EPOCH,
+                        Some(places[p]),
+                    )
+                    .unwrap();
                     drop(log.close());
                     assert_eq!(
                         (found.first, found.records),
@@ -789,8 +792,15 @@ mod tests {
                     let bytes = checkpoint(&world_, record, places[record as usize + 1]);
                     let to = scratch("after");
                     let (_, _, piece) = world();
-                    let refused =
-                        rebuild_log(&to, &world_, Some((record, &bytes)), fork, &pieces, 10, piece);
+                    let refused = rebuild_log(
+                        &to,
+                        &world_,
+                        Some((record, &bytes)),
+                        fork,
+                        &pieces,
+                        10,
+                        piece,
+                    );
                     assert_eq!(
                         refused.err().map(|e| e.name),
                         Some("restore-checkpoint-no-place")
