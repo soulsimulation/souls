@@ -352,3 +352,48 @@ fn i6481_rows_a_line_and_pairs_stand_round_the_middle() {
     }
     assert!(around(&shaped(Shape::Rows, 900_000, Facing::Front), 0).is_empty());
 }
+
+/// #7081: a ring and rows of bodies of mixed sizes keep every two places at least the room the world keeps between
+/// them when it grants one (`Size::room_mm`), so every place can be granted; bodies all standard stand as `around`
+/// has them.
+#[test]
+fn i7081_a_shape_is_spaced_by_its_members_rooms() {
+    let mixed = |n: usize| -> Vec<Size> {
+        (0..n)
+            .map(|i| Size::ALL[[1, 2, 3, 4, 2, 1, 3][i % 7]])
+            .collect()
+    };
+    let check = |a: &Arrange, n: usize| {
+        let sizes = mixed(n);
+        let all = around_sized(a, n as u64, &sizes);
+        assert_eq!(all.len(), n);
+        for i in 0..n {
+            for j in i + 1..n {
+                let (dx, dz) = (
+                    i128::from(all[i].0.x - all[j].0.x),
+                    i128::from(all[i].0.z - all[j].0.z),
+                );
+                let d = (dx * dx + dz * dz).isqrt();
+                let room = i128::from(sizes[i].room_mm(sizes[j]) * 1000);
+                assert!(
+                    d >= room,
+                    "{:?} of {n}: places {i} and {j} {d} µm apart, room {room}",
+                    a.shape
+                );
+            }
+        }
+        let standard = vec![Size::Standard; n];
+        assert_eq!(around_sized(a, n as u64, &standard), around(a, n as u64));
+    };
+    let ring = shaped(Shape::Ring, 900_000, Facing::Centre);
+    let rows = shaped(Shape::Rows, 1_500_000, Facing::Front);
+    for n in [2, 3, 5, 8, 12, 20, 30] {
+        check(&ring, n);
+        check(&rows, n);
+    }
+    // A ring stays a ring: every place equally far from its middle, the first ahead.
+    let all = around_sized(&ring, 12, &mixed(12));
+    let d = |p: Vec3| (i128::from(p.x).pow(2) + i128::from(p.z).pow(2)).isqrt();
+    assert!(all.iter().all(|(p, _)| (d(*p) - d(all[0].0)).abs() <= 2));
+    assert!(all[0].0.x.abs() <= 1 && all[0].0.z > 0);
+}
