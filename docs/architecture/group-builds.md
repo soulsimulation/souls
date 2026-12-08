@@ -4,10 +4,10 @@ How Souls build together, and how the same machinery serves any group action. De
 2 December 2026; tracked in #5733 (tasks #5734 to #5737). This page says where the design stands and where it is
 going. Code wins over this page; fix it when you find it wrong.
 
-The [3 December V1 addendum](group-builds-v1.md) defines the approved first delivery: varied plans on prepared
-flat sites, one working crew plus holders, supported heights, safe pauses and mandatory restart safety. It
-supersedes the earlier stair-inclusive completion target. This is the design contract, not a claim of landed
-implementation or completed acceptance; proof belongs to exact source and plan revisions.
+The [current V1 contract](group-builds-v1.md), refined by the owner on 4 December 2026, defines the first
+delivery: varied authored plans on prepared flat sites, staged materials, one working crew plus holders,
+continuous physical safety and valid recoverable restart. It is acceptance, not proof of implementation.
+The [linked V2 backlog](group-builds-v2.md) preserves deferred behavior, failures and resumption prerequisites.
 
 **Terms.** A *plan* is a list of places, the part each place takes and what it joins to. A *crew* is the Souls
 holding one part. A *member* is a Soul that joined an activity. A *member step* is the world running a listed step
@@ -19,10 +19,13 @@ runs its steps.
 A Soul's agent chooses what to take part in. It does not have to choose each obvious step of a choreography.
 
 - **Taking part is an order, like follow.** A Soul that joins a started activity asks for that activity's moves
-  until it leaves. Each move the world gives it names its join as the cause. Leave is always accepted and leaves
-  the Soul free where it stands, with any load supported. If it is the last physical holder of an unbraced standing
-  part or carried load and nobody can take over, leave safely lowers the part first, then frees the Soul automatically without
-  another command. If lowering cannot proceed, the world publishes why; it never invents a remaining holder.
+  until it leaves. Each move names its join as the cause. Leave is always accepted. Joined construction may keep
+  it pending until the next physically safe operation checkpoint through general activity/entry semantics, not
+  whole-building completion or an animation end while support still depends on the member. A stalled operation
+  needs tested safe recovery or abort. Specify the exact boundary, files and cost before implementation; no new
+  policy field or API is prescribed. Ordinary carry and unrelated activities and commands keep their existing
+  semantics, including final-holder safe lowering, automatic release and visible blocked-lowering reasons.
+  Reuse pending leave, lowering, movement ownership and receipts; never invent a remaining holder.
 - The world still never runs a Soul's mind. Whether to join, when to leave and what to say stay the agent's.
 - The single moves (take, lift, carry, put, raise, lower, hold, set down) stay as commands a Soul can send itself.
   Free building and moving furniture use the same machinery as a world-run build.
@@ -33,9 +36,10 @@ A Soul's agent chooses what to take part in. It does not have to choose each obv
    `v2/crates/sim/src/activity/carry/`. They name no kind. A kind's entry states its grips, crew sizes, joints and
    how it goes in.
 2. **Taking part.** The order above.
-3. **The runner.** For an activity at a plan it repeats: read which places can be filled now; take the first in
-   the plan's own order and the nearest loose part that fits; pick as many free members as the part's entry asks
-   for; run the step chain with layer 1's moves. On a refusal preserve support and say why. Continue only through
+3. **The runner's V1 contract.** Read which places can be filled now; follow the plan's authored order, staging,
+   approaches and material assignments using existing interfaces, with any necessary binding specified before
+   code; pick the members the part's entry asks for and run layer 1's moves. On refusal preserve support and say
+   why. Continue only through
    admitted moves, or enter a named safe pause with a demonstrated recovery through supported actions after
    prerequisites are restored.
 
@@ -68,11 +72,33 @@ entry, named for what it is.
 
 **Who writes a plan.** Today a person writes a kind's entry. A parameterized plan maker is sufficient for V1;
 natural-language, creator-drawn and agent-proposed plans remain later work.
-All use the same plan data. A plan may state ordering, staging and approaches. Static validation checks applicable
-conditions; the world still checks support, reach, access and body exclusion against current state at each
+All use the same plan data. A plan may state ordering, staging, approaches and material assignments, using
+existing fields first. Static validation checks applicable conditions; the world still checks support, reach, access and body exclusion against current state at each
 operation. Validation is not a promise of whole-future feasibility in a mutable world. Keep kind data, plan data,
 general moves, join authority and runner separate so later plan storage can change without replacing these layers.
+Any necessary small general binding needs its meaning, validation, ownership and cost specified before code;
+this does not authorize a new procedure framework or universal planner.
 Parts and connections retain their identities; a completed building is not collapsed into decoration.
+
+## What another activity gets
+
+The group-build work is the first group activity made from general blocks; nothing in the engine names a rack.
+What it brings to any other group activity (from the lane tracker #6392). This says what is wanted, not what has
+landed; the runner switches on only for an entry that asks for it:
+
+- **Member steps.** An entry says `state.member_steps`: `moves` or `assembly`. A Soul joins once; the world walks
+  each member to its place, faces it, starts the activity when the roles are filled, and names the join as the
+  cause of every move. The no-load control runs a wave with it.
+- **A parent whose members authorise child activities.**
+- **Leave that completes when it is safe**, kept across a restart and answered once.
+- **Exact arrival at a station** for a follower, as an internal profile of Follow.
+- **Contacts published by the world and drawn by the page**: two hands on a grip, by entry data.
+- **Assembly, place, join point, holder**: a plan is a kind entry with places and joins. The timber shade proves it
+  on parts that are not a rack.
+- **The walk map stays true when things move.**
+
+Still written by hand for each site: where each piece of stock lies, the order of the places, per part kind where
+a member stands and how far it raises a part, flat ground, and four members.
 
 ## Hard rules, and what is relaxed for now
 
@@ -82,8 +108,10 @@ seated or lowered onto a Soul, and nobody is built in. No task loosens these to 
 Members of the same activity may come close to one another and their own load. Report that proximity rather
 than fail it; this does not relax support, fixed-geometry collision, landing body exclusion or escape.
 
-V1 permits modest visual imperfections while the page follows authoritative positions and contacts. Keep hand
-gap and transition diagnostics; universal five-centimetre/no-pop polish is deferred, not passed. This does not
+V1 permits modest visual imperfections while the page follows authoritative positions and contacts. The
+current-sample cosmetic left/right assignment approved under #5997 is permitted; native contact targets remain
+authoritative. Keep hand-gap and transition diagnostics; universal five-centimetre/no-pop polish is deferred,
+not passed. This does not
 relax physical support, fixed collision, body exclusion, consent or admission.
 
 ## Limits
@@ -101,16 +129,17 @@ no further command. A whole build that fails points at one of these. Progress is
 builds. Whole-build tests then cover one bay, a structure that is not a rack, a member leaving, a restart and a
 misplaced part.
 
-Restart safety is required during construction, held loads and pending commits or leaves. Restored geometry,
-walk map, parts, connections, body positions, holds and pending commands must agree without duplicate effects
-or lost material. Continue safely or demonstrate recovery from a named pause using supported actions. Record
-clean restart, interrupted-operation and crash-replay evidence separately; no wipe, save edit, teleport or
-restart loop counts as recovery. See the [V1 acceptance table](group-builds-v1.md#acceptance-by-lane).
+Restart safety is required during construction, held loads and pending commits or leaves. Identities, valid
+support, bodies, geometry/map agreement, pending authority and exactly-once effects must survive. Exact animation
+continuation is not required; admitted return to a checkpoint or a named pause with demonstrated recovery is
+acceptable. No save editing or restart loop counts. Retain applicable current-source restart tests and the
+settled-daemon no-displacement evidence; focus additional proof on meaningful placement/commit boundaries.
+See the [V1 delivery and evidence requirements](group-builds-v1.md#delivery-and-evidence).
 
 ## Historical checkpoint (2 December 2026)
 
 The following records the earlier tranche, not current V1 acceptance or current-head proof. The
-[V1 addendum](group-builds-v1.md) retains parked extensions and the revised completion scenarios.
+[V1 contract](group-builds-v1.md) defines current acceptance; the [V2 backlog](group-builds-v2.md) retains parked extensions.
 
 - At that checkpoint, one test script on main built all 26 parts of the two-bay plan through the moves
   (`v2/crates/worldd/tests/edit_served/two_bays.rs`). This was scripted move evidence, not joined-runner evidence.
