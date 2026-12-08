@@ -32,7 +32,11 @@ export const MOVES = {
   settle: 2, cue: 3,
 };
 /** #6507: a close opening: the lens a cut to a Soul starts at and closes to (shares of the planner's). */
-export const CLOSE = { from: 0.85, to: 0.65 };
+export const CLOSE = { from: 0.7, to: 0.55 };
+/** #6507: a close shot keeps the Soul's head and chest in the picture (its feet may leave it: that is what close is). */
+function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.75, p[2]], 0.9) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.2, p[2]], 0.9);
+}
 /** #6507 bound 3: what the shot that opens now should be, from the two shots before it: `move` it moves from its first
  *  frame; `not` the move it must not repeat; `close` it opens closer than medium. */
 export type Want = { move: boolean; not: string | null; close: boolean };
@@ -61,7 +65,7 @@ export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | nul
 type Running =
   | { kind: 'pan'; from: number; turn: number; for: number }
   | { kind: 'pull-out'; from: number; start: number }
-  | { kind: 'push-in'; scale: number; last: number; to: number };
+  | { kind: 'push-in'; scale: number; last: number; to: number; close?: true };
 
 const D = Math.PI / 180;
 const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -123,8 +127,8 @@ export class Moves {
    *  else a push-in), never as the shot before did, and opens closer when asked; whether a move began. */
   private opening(m: MoveIn, w: Want): boolean {
     const { t, pose } = m;
-    if (w.close && pose.cut && m.kind !== 'scene' && w.not !== 'push-in' && m.souls.length === 1 && soulInView(pose.eye, pose.look, pose.fov * CLOSE.from, m.aspect, m.souls[0])) {
-      this.spent = true; this.run = { kind: 'push-in', scale: CLOSE.from, last: t, to: CLOSE.to }; return true;
+    if (w.close && pose.cut && m.kind !== 'scene' && w.not !== 'push-in' && m.souls.length === 1 && headInView(pose.eye, pose.look, pose.fov * CLOSE.from, m.aspect, m.souls[0])) {
+      this.spent = true; this.run = { kind: 'push-in', scale: CLOSE.from, last: t, to: CLOSE.to, close: true }; return true;
     }
     if (!w.move) return false;
     if (m.kind === 'scene' && pose.cut && !m.wide) { this.start(m, w.not); if (this.run) return true; this.spent = false; }
@@ -184,7 +188,7 @@ export class Moves {
     const dt = Math.max(0, Math.min(0.1, t - r.last)), rate = (1 - MOVES.zoom) / MOVES.push;
     r.last = t;
     // (#6507: every Soul of the shot stays in the picture; a close opening goes deeper, to its own `to`)
-    const seen = (k: number) => m.souls.length > 0 && m.souls.every((p) => soulInView(eye, pose.look, pose.fov * k, m.aspect, p));
+    const seen = (k: number) => m.souls.length > 0 && m.souls.every((p) => (r.close ? headInView : soulInView)(eye, pose.look, pose.fov * k, m.aspect, p));
     const next = Math.max(r.to, r.scale - rate * dt);
     if (seen(next)) r.scale = next;
     else if (!seen(r.scale)) r.scale = Math.min(1, r.scale + 4 * rate * dt);
