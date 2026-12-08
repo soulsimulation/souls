@@ -526,8 +526,20 @@ impl Cx<'_> {
     /// A thing of `kind` made where the body stands (#6520), at the place the world planned for it off the clock: one
     /// `Create` with the planned id, parent and pose, written by its parent's entry, with the kind's made fields, the
     /// planner's and those its `create` sets (#4104, read against the kind's own; one refused, nothing is made). The
-    /// planner's id is the one committed, so no id is minted here. Refused `thing-missing` when the parent is gone.
+    /// planner's id is the one committed, so no id is minted here. Refused `thing-missing` when the parent is gone, and
+    /// `effect-not-built` for a place planned for another kind.
     pub fn made_here(&self, kind: &Name, inits: &[(Name, Init)], place: Made) -> R<Vec<Entry>> {
+        // The place planned for this piece: the same kind, whichever revision the planner read it by.
+        if plain(place.kind.as_str()) != plain(kind.as_str()) {
+            return refuse(
+                "effect-not-built",
+                format!(
+                    "a place for {} given to {}",
+                    place.kind.as_str(),
+                    kind.as_str()
+                ),
+            );
+        }
         let root = self.view.tree.handle(place.parent) == Some(self.view.tree.root());
         if self.view.at(place.parent).is_none() && !root {
             return refuse("thing-missing", show(place.parent));
@@ -723,7 +735,19 @@ impl Cx<'_> {
                         format!("{} is held by another run", show(*t)),
                     );
                 }
-                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies).
+                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies), never with a
+                // body on or in it: its subtree goes with it.
+                if thing == self.node
+                    && let Some(b) = self
+                        .controller
+                        .ids()
+                        .find(|b| *b != thing && self.view.within(*b, thing))
+                {
+                    return refuse(
+                        "thing-in-use",
+                        format!("{} is on or in {}", show(b), show(thing)),
+                    );
+                }
                 match self.view.at(thing) {
                     Some(f) if thing == self.node || f.node == self.node || f.node == self.body => {
                         Ok(vec![(

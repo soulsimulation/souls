@@ -2119,6 +2119,14 @@ impl Forms {
             return Ok(());
         };
         for (n, e) in (0u64..).zip(&fr.effects) {
+            // Each make here takes its own place, in the effects' order, whether or not it is written now.
+            let place = match e {
+                form_runner::Effect::Make {
+                    into: form_runner::Place::Here,
+                    ..
+                } => places.next(),
+                _ => None,
+            };
             let done = self
                 .applied
                 .get(&id)
@@ -2153,7 +2161,7 @@ impl Forms {
                     kind,
                     into: form_runner::Place::Here,
                     set,
-                } => match places.next() {
+                } => match place {
                     Some(place) => cx.made_here(kind, set, place),
                     None => Err(Refusal {
                         name: "effect-not-built",

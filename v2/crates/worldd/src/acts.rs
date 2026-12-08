@@ -417,6 +417,62 @@ struct Makes {
     ready: BTreeMap<MakeKey, MakePlan>,
 }
 
+/// What a plan back from the edit checker comes to at the tick (#6520): ask again from this pose, or the runner's
+/// answer.
+#[derive(Debug, PartialEq)]
+pub enum Judged {
+    Again(replica::pose::Pose),
+    Plan(MakePlan),
+}
+
+/// Judges a plan made with the body at `asked` (the second ask's when `again`) as the bodies stand now: the body
+/// `now` (`None`: gone, `intent.no-body`), and `moving`, the bodies the controller holds (`None` in a world without
+/// them). Moved off its pose by more than a walk's [`skills::route::AT_GOAL`], or onto another node, the body is asked
+/// for once more, and a second miss is `setdown.no-room`. Else the checker's refusal, or G2's kept guard judging the
+/// bodies now (lookups only), is the answer by name; safe, the places in the order asked.
+pub fn judge_made(
+    asked: replica::pose::Pose,
+    again: bool,
+    now: Option<replica::pose::Pose>,
+    checked: R<crate::setdown::CheckedMakes>,
+    moving: Option<&[sim::edit::safety::Who]>,
+) -> Judged {
+    let Some(now) = now else {
+        return Judged::Plan(MakePlan::Refused(name("intent.no-body")));
+    };
+    let (a, b) = (asked.position, now.position);
+    let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+    let tol = i128::from(skills::route::AT_GOAL);
+    if now.frame != asked.frame || dx * dx + dz * dz > tol * tol {
+        return match again {
+            false => Judged::Again(now),
+            true => Judged::Plan(MakePlan::Refused(name("setdown.no-room"))),
+        };
+    }
+    let placed = checked.and_then(|c| {
+        let judged = match moving {
+            Some(m) => crate::buildsafe::judged(c.souls, m),
+            None => c.souls,
+        };
+        crate::setdown::verdict(&c.guard.judge(&judged))?;
+        Ok(c.made)
+    });
+    Judged::Plan(match placed {
+        Ok(made) => MakePlan::Places(
+            made.into_iter()
+                .map(|m| replica::host::Made {
+                    node: m.node,
+                    kind: m.kind,
+                    parent: m.parent,
+                    pose: m.pose,
+                    fields: m.fields,
+                })
+                .collect(),
+        ),
+        Err(r) => MakePlan::Refused(Name::new(r.name).unwrap_or_else(|| name("setdown.no-room"))),
+    })
+}
+
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
     bodies: Arc<BTreeMap<Id, Moved>>,
@@ -3721,50 +3777,25 @@ impl Acts {
         let current = |k: &MakeKey| context.get(&k.body) == Some(&(k.intent, k.stage, k.step));
         makes.asked.retain(|k, _| current(k));
         makes.ready.retain(|k, _| current(k));
+        // The bodies as they stand now, read only when a plan came back.
+        let moving = (!makes.back.is_empty())
+            .then(|| bodies.map(crate::buildsafe::moving))
+            .flatten();
         for (key, checked) in std::mem::take(&mut makes.back) {
             let now = bodies.and_then(|b| b.runner.controller.body(key.body).map(|m| m.pose));
             let Some(asked) = makes.asked.get_mut(&key).filter(|a| a.sent) else {
                 continue;
             };
-            let moved = now.is_none_or(|p| {
-                let (a, b) = (asked.pose.position, p.position);
-                let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
-                let tol = i128::from(skills::route::AT_GOAL);
-                p.frame != asked.pose.frame || dx * dx + dz * dz > tol * tol
-            });
-            let plan = match (moved, now) {
-                (true, Some(pose)) if !asked.again => {
+            match judge_made(asked.pose, asked.again, now, checked, moving.as_deref()) {
+                Judged::Again(pose) => {
                     asked.again = true;
                     asked.sent = false;
                     asked.pose = pose;
-                    continue;
                 }
-                (true, _) => MakePlan::Refused(name("setdown.no-room")),
-                (false, _) => match checked.and_then(|c| {
-                    let judged = match bodies {
-                        Some(b) => crate::buildsafe::judged(c.souls, &crate::buildsafe::moving(b)),
-                        None => c.souls,
-                    };
-                    crate::setdown::verdict(&c.guard.judge(&judged))?;
-                    Ok(c.made)
-                }) {
-                    Ok(made) => MakePlan::Places(
-                        made.into_iter()
-                            .map(|m| replica::host::Made {
-                                node: m.node,
-                                kind: m.kind,
-                                parent: m.parent,
-                                pose: m.pose,
-                                fields: m.fields,
-                            })
-                            .collect(),
-                    ),
-                    Err(r) => MakePlan::Refused(
-                        Name::new(r.name).unwrap_or_else(|| name("setdown.no-room")),
-                    ),
-                },
-            };
-            makes.ready.insert(key, plan);
+                Judged::Plan(plan) => {
+                    makes.ready.insert(key, plan);
+                }
+            }
         }
     }
 

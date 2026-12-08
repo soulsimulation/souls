@@ -640,6 +640,9 @@ fn serve_on(
     serve_built(tag, store, text, world, false)
 }
 
+/// The one body of the catalogue a medium-bodied Soul is born in (#6520).
+const MEDIUM_BODY: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+
 /// [`serve_on`] on the world `built` builds; with `medium`, Ada is born in a medium body (#6520).
 fn serve_built(
     tag: &str,
@@ -661,7 +664,7 @@ fn serve_built(
         bodies_on((town, planner, on))
     }));
     if medium {
-        let hash = "4444444444444444444444444444444444444444444444444444444444444444";
+        let hash = MEDIUM_BODY;
         let catalogue = skills::wear::Catalogue::read(&format!(
             r#"{{"format": "souls/bodies/1", "bodies": [
               {{"preset": "broad-walker", "hash": "{hash}", "size": "medium", "height": 1800}}]}}"#
@@ -1420,6 +1423,74 @@ mod makes {
             .collect()
     }
 
+    /// #6520: a plan judged at the tick (`worldd::acts::judge_made`). A body moved off the pose it was planned from is
+    /// asked for once more, and a second miss is `setdown.no-room`; a body gone is `intent.no-body`; a body now standing
+    /// where a flat piece goes is judged by G2's kept guard as it stands, and is safe there.
+    #[test]
+    fn i6520_a_plan_is_judged_as_the_bodies_stand_at_the_tick() {
+        use replica::host::MakePlan;
+        use worldd::acts::{Judged, judge_made};
+        let mut h = here(&[]);
+        let asked = h.who().pose;
+        // Where it was planned from: its places.
+        let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
+        let made: Vec<Id> = c.made.iter().map(|m| m.node).collect();
+        match judge_made(asked, false, Some(asked), Ok(c), Some(&[])) {
+            Judged::Plan(MakePlan::Places(p)) => {
+                assert_eq!(
+                    p.iter().map(|m| m.node).collect::<Vec<_>>(),
+                    made,
+                    "the planned ids, in order"
+                )
+            }
+            other => panic!("places: {other:?}"),
+        }
+        // Moved a metre since: asked again from where it is, then refused.
+        let mut moved = asked;
+        moved.position.x += 1_000_000;
+        let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
+        assert_eq!(
+            judge_made(asked, false, Some(moved), Ok(c), Some(&[])),
+            Judged::Again(moved)
+        );
+        let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
+        assert_eq!(
+            judge_made(asked, true, Some(moved), Ok(c), Some(&[])),
+            Judged::Plan(MakePlan::Refused(name("setdown.no-room")))
+        );
+        // Within the walk's tolerance it stands where it was.
+        let mut near = asked;
+        near.position.z += 100_000;
+        let c = h.make(&["loaf"], Size::Standard).expect("placed");
+        assert!(matches!(
+            judge_made(asked, false, Some(near), Ok(c), Some(&[])),
+            Judged::Plan(MakePlan::Places(_))
+        ));
+        // Another Soul's body has come to stand where the piece goes. The kept guard judges it as it stands now; a flat
+        // piece is walked over (N3), so G2 finds it safe there, as it does for a set-down, and the place stands.
+        let c = h.make(&["mat"], Size::Standard).expect("placed");
+        let at = c.made[0].pose.position;
+        let other = Who {
+            soul: bo(),
+            body: id(23),
+            pose: Pose {
+                position: Vec3::new(at.x, 0, at.z),
+                ..asked
+            },
+            ..h.who()
+        };
+        assert!(matches!(
+            judge_made(asked, false, Some(asked), Ok(c), Some(&[other])),
+            Judged::Plan(MakePlan::Places(_))
+        ));
+        // A body gone is named so.
+        let c = h.make(&["loaf"], Size::Standard).expect("placed");
+        assert_eq!(
+            judge_made(asked, false, None, Ok(c), Some(&[])),
+            Judged::Plan(MakePlan::Refused(name("intent.no-body")))
+        );
+    }
+
     #[test]
     fn a1_two_flat_pieces_at_a_standard_body_take_two_places() {
         let mut h = here(&[]);
@@ -1801,8 +1872,11 @@ mod served_makes {
         let body = run.body_of(ada()).expect("born");
         let r = run.replay();
         let n = r.tree().node(r.tree().handle(body).unwrap()).unwrap();
-        assert!(
-            n.fields().contains_key(&skills::wear::BODY),
+        assert_eq!(
+            n.fields().get(&skills::wear::BODY),
+            Some(&Value::Bytes(
+                skills::wear::hash_of(MEDIUM_BODY).expect("a hash").to_vec()
+            )),
             "born in the medium body"
         );
         let halved = a.act("eden:halve", Some(loaf()), BTreeMap::new());
