@@ -132,6 +132,10 @@ jobs:
           tools/changelog/compile.test.mjs
           tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
+          tools/speed/intent.test.mjs
+          tools/speed/texture-storage.test.mjs
+          tools/speed/profile-arrival.test.mjs
+          tools/first-day/first-day.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;

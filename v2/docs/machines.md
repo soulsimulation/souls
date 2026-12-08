@@ -165,8 +165,19 @@ lie at its path on this machine's disk. The connector still starts, with the wor
 and restart the programs (`souls-origin`, `souls-agents`, the launcher, `souls-mcp`).
 The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world-on-another-machine).
 
-Not yet covered, each a later task of the plan: placing a world on machine 2 (#6538), the directory from another
-machine (#6539), install, release and health on every machine (#6541). Today's launcher uses the same check: its world
+**The host agent** (`souls-host.service`, `v2/tools/ops/host-agent/host.mjs`, #6538) is the one service on a world
+machine the directory talks to: `POST /v1/<verb>` with the machine's host key (`/etc/souls/host.key`, made once by the
+install), from loopback or the listed address of the machine `SOULS_HOST_DIRECTORY` names, on port 7340 of loopback and
+of the machine's own listed address. Six verbs and no others: `request` (a placement or archive request, run in turn),
+`status` (whether a world's name and lineage were placed here, by the directory's own rule), `tokens` (a world's
+`tokens` and `tokens.souls`, answered after the folder's sync), `presence` (one grant, asked of the world's gateway
+control socket), `souls` (what the world's `health.json` counts, and its age) and `facts` (the facts line and the
+slice's four numbers). Anything else is refused by name (`host-key-refused`, `host-verb-unknown`, `host-world-invalid`,
+`host-world-unknown`, `host-body-too-large`, `host-source-unlisted`, ...), logged without the key or the body. The
+install lays it and does not start it; the directory does not call it yet.
+
+Not yet covered, each a later task of the plan: the directory calling the host agent (#6591), the directory from
+another machine (#6539), install, release and health on every machine (#6541). Today's launcher uses the same check: its world
 list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
 machine.
 

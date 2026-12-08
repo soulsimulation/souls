@@ -386,7 +386,9 @@ export class FollowPlanner {
     // (#6939: an asked close is the best close shot that stands, where one does; else the subject's other shots)
     // (#6977: from another side than the view in hand, where one stands: the shot after it opens where it ends)
     const c0 = s.centre, from = (eye: readonly number[]) => (c: { shot: Shot }) => Math.abs(wrap(c.shot.frame + c.shot.az - Math.atan2(eye[2] - c0[2], eye[0] - c0[0]))) >= ASIDE;
-    const closes = this.near ? list.filter((c) => c.shot.kind === 'close' && c.v.parts.seen > 0.999) : [];
+    // (#7010: and one that stands through the whole forecast, as a close taken at a beat must: a close about to fail was
+    // cut to and left half a second later for a hold further off, the lens closing after it: the shot read as a medium)
+    const closes = this.near ? list.filter((c) => c.shot.kind === 'close' && c.v.parts.seen > 0.999 && c.v.lasts >= NEVER) : [];
     this.stood = this.stood.filter((x) => t - x.t <= RECENT && x.t <= t);
     const been = this.stood.filter((x) => x.key === this.subjectKey), anew = (c: { shot: Shot }) => been.every((x) => x.close !== (c.shot.kind === 'close') || from(x.eye)(c));
     const near = this.near ? pick(closes.filter((c) => from(view.eye)(c) && anew(c))) ?? pick(closes.filter(anew)) ?? pick(closes.filter(from(view.eye))) ?? pick(closes) : null;

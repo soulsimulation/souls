@@ -275,6 +275,11 @@ test('affected paths: content the v2 world loads runs every v2 leg; other conten
   // content/worlds stays unmapped for today's gate (today's server loads it), so every job runs
   assert.deepEqual(names(['content/worlds/eden/map.json']), FULL);
 });
+test('#7058: Eden\'s template and its showcase plans run the client leg, which applies every plan to current Eden', () => {
+  for (const f of ['worlds/templates/eden-2026.json', 'worlds/patches/eden-2026-showcase-music-band-20261207/batch.json', 'v2/tools/import-eden/showcase/plans.test.mjs'])
+    assert.ok(V2_PATHS.client.test(f) && names([f]).includes('v2-client'), f);
+  assert.ok(!V2_PATHS.client.test('worlds/patches/mars-about-20261205/batch.json'));
+});
 test('#6399: a change to the gateway, the replica, the world, the directory or the kinds runs the pinned client\'s walk', () => {
   for (const f of ['v2/crates/gatewayd/src/lib.rs', 'v2/crates/replica/src/intents.rs', 'v2/crates/worldd/src/main.rs', 'v2/crates/directoryd/src/main.rs', 'content/kinds/doors/door.json'])
     assert.ok(names([f]).includes('v2-client'), f);
