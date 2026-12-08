@@ -2211,7 +2211,8 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
     let text = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../packages/form-rules/cases/kinds/test/story_circle.json"),
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json"),
     )
     .expect("the cases' story circle");
     let entry = replica::rules::json::parse(&text).expect("JSON");
