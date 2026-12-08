@@ -120,7 +120,17 @@ pub fn stand_as_kinds(
         let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
             continue;
         };
-        // #6480: a thing placed with an outline has its slots laid on it, each holding the places that fit there.
+        // #6480: a thing placed with an outline has its slots laid on it, each holding the places that fit there; an
+        // outline whose box does not fit in whole µm is refused by name, never laid out.
+        if import_eden::outline_out_of_range(fields) {
+            return Err(replica::edit::Refused {
+                op: Some(i),
+                name: "edit.outline-out-of-range",
+                detail:
+                    "the outline's points, or the box they span, do not fit in whole micrometres"
+                        .into(),
+            });
+        }
         let (mut solids, slots) = (
             replica::kinds::defined::solids_of(entry),
             import_eden::slot_rows_on_outline(kind.as_str(), entry, fields)
