@@ -99,7 +99,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
    (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or
    `front-door: differs` with the path families of `front-paths.json` the live file lacks and how many world lines
-   differ, then the one root command that installs it. It never prints a line of either file: the live one holds the
+   differ, and how many folders the live file serves files from that the release's does not (naming a `/mars-assets`
+   rule among them, #7079: the release's file leaves `/mars-assets` to the blobs folder and the launcher, both written
+   by the release), then the one root command that installs it. Another Caddy file that serves `/mars-assets` from a
+   folder no release writes is named on a line of its own: installing the front door does not change it. It never
+   prints a line of either file or a folder: the live one holds the
    machine's port and proxy ranges, and the run's log is public. Its section leads the move's summary. Last of the
    move, after the connector, `proxy.tar` goes to `/usr/local/lib/souls/proxy`, then by the input `front_door`:
    `compare` (the default until the owner says otherwise) compares again and prints that command
