@@ -3385,6 +3385,8 @@ fn archiving(
     // window as it stands beside that drain; after the drain the stop waits for it in what time the stop has left, never
     // more than [`LAST_WINDOW_WITHIN`]. A store that does not answer loses the last seconds, and the line says so.
     let last = Arc::new(LastWindow::default());
+    // The order matters: this ask is set on the serve thread before the world listens, so before the stream's hook (set
+    // on its own thread once it serves); asked after the drain instead, the archiver would have no time left.
     {
         let last = Arc::clone(&last);
         crate::stopped::on_stop(move |_| {

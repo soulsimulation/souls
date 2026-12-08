@@ -1,5 +1,5 @@
 //! D6 (0.132): a served world stopped by SIGTERM or SIGINT leaves one line naming the signal, and still ends by that
-//! signal, as before (no new shutdown behaviour).
+//! signal, as before. #5731: it writes its history's open window before it ends.
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::ExitStatusExt;
@@ -496,14 +496,21 @@ fn newest_bundle(
             continue;
         }
         let ix = store.get(&key).expect("reads").expect("the index");
+        // An index names its bundles from the history's own prefix (`h/<world>/<lineage>/`), the part before `bundles/`.
+        let prefix = &key[..key.find("bundles/").expect("a bundles key")];
         rows.extend(
             replica::history::DayIndex::read(&ix.bytes)
                 .expect("a day index")
-                .bundles,
+                .bundles
+                .into_iter()
+                .map(|(start, k, h)| (start, format!("{prefix}{k}"), h)),
         );
     }
     let (_, key, _) = rows.into_iter().max_by_key(|(start, _, _)| *start)?;
-    let o = store.get(&key).expect("reads").expect("the bundle");
+    let o = store
+        .get(&key)
+        .expect("reads")
+        .unwrap_or_else(|| panic!("the bundle {key}"));
     Some(
         replica::history::Bundle::read(&archive::bundle_body(&o.bytes).expect("inflates"))
             .expect("a bundle"),
@@ -701,9 +708,15 @@ fn h5731_a_store_that_never_answers_does_not_hold_the_stop() {
     let said: Vec<String> = lines.try_iter().collect();
     println!("ended {status} after {} ms; {said:?}", took.as_millis());
     assert_eq!(status.signal(), Some(libc::SIGTERM));
+    // The stream's drain (its store answers) and the 2 s wait for the archiver, and well inside the stop's limit.
     assert!(
-        took < Duration::from_millis(9_500),
-        "within the stop's limit: {took:?}"
+        took < Duration::from_millis(4_000),
+        "the archiver's wait is cut at its 2 s: {took:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l == "worldd: the public stream's backup is current before the stop"),
+        "the stream's drain runs with the history stalled: {said:?}"
     );
     assert!(
         said.iter()
