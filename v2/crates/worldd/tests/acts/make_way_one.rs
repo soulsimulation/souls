@@ -350,7 +350,6 @@ fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
         asked > 0,
         "the make-way was asked while the sitter sat down"
     );
-
 }
 
 /// #6188 review: a form's make-way is asked after the tick's guard ran, so each step it starts is guarded before its
