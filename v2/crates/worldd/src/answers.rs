@@ -1575,6 +1575,8 @@ struct Clock {
     define: Option<(Definitions, Minter)>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
+    /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
+    point_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -4997,6 +4999,39 @@ impl Clock {
         self.write_own(vec![set], "the default body's family");
     }
 
+    /// Step 1 at a start's first tick: where the world's host puts new Souls ([`Join::entry`], `world.json`'s arrival
+    /// else its entry) on the world's root ([`replica::arrival::F_POINT`], #6723), so a creator's copy holds it.
+    /// Written only when the root does not hold exactly that, so a restart of an unchanged world writes nothing; a
+    /// world that births no bodies writes none.
+    fn put_point(&mut self, now: Micros) {
+        if std::mem::replace(&mut self.point_put, true) {
+            return;
+        }
+        let Some(l) = self.life.as_ref() else { return };
+        let to = replica::arrival::point_value(l.at.1);
+        let tree = self.replica.tree();
+        let Some(root) = tree.node(tree.root()) else {
+            return;
+        };
+        let field = replica::arrival::F_POINT;
+        if root.fields().get(&field) == Some(&to) {
+            return;
+        }
+        let world = root.id();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field,
+                to,
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.write_own(vec![set], "where the host puts new Souls");
+    }
+
     /// Step 1 for the world node's sky (E6, #3369): a first start's settings and first light, date and weather at
     /// world time `now`; then each of its timers due before the next tick's start, fired at its due time against what
     /// the node announces then, in K9's order. Nothing runs between changes, so a world that catches up 48 hours
@@ -6509,6 +6544,8 @@ impl Clock {
         self.put_kinds(now);
         // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
         self.put_family(now);
+        // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
+        self.put_point(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
         at[3] = mark();
@@ -8122,6 +8159,7 @@ pub fn start<S: Storage + 'static>(
         sky,
         define,
         family_put: false,
+        point_put: false,
         tick_us,
         text,
         put_off: BTreeMap::new(),
