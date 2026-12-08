@@ -3564,7 +3564,11 @@ impl Acts {
                     );
                 }
                 // Thing, slot and value arguments (F4, C12, C24, C25): bound here, as `Forms::commit` binds none yet.
-                let steps = skills::form_runner::bind_with(&entry, form, &all)?;
+                let mut steps = skills::form_runner::bind_with(&entry, form, &all)?;
+                // An approach to a move at the thing argument walks to that thing (#6980).
+                if let Some(t) = thing {
+                    sim::reach::approach_argument(&mut steps, t);
+                }
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {
