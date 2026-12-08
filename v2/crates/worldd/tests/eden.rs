@@ -118,10 +118,7 @@ impl Client {
                 .iter()
                 .map(|v| if let Value::Uint(n) = v { *n } else { 0 })
                 .collect()),
-            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
-                println!("DEBUG6822 refusal {verb}: {a:?}");
-                Err(t.as_str().to_owned())
-            }
+            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
             other => panic!("an answer: {other:?}"),
         }
     }
@@ -5071,7 +5068,7 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
 /// straight under the upstairs bathroom's toilet never flushes it through the ceiling: the flush first walks to its
 /// handle (#3688: a form with no walk of its own walks to its point first), up the stairs, and flushes it from the
 /// bathroom. It was `out-of-reach` from below while the approach's planner found no way up and the move was tried
-/// from where the body stood (#6822). Flushed, the cistern is empty until it refills, so a second flush at once is
+/// from where the body stood; #6822 found that want stale. Flushed, the cistern is empty until it refills, so a second flush at once is
 /// refused by its need `field_differs`.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -6741,7 +6738,7 @@ fn indoor_things_do_what_a_person_asks() {
             }
         }
         drop(served);
-        println!("DEBUG6822 kept {}", dir.display());
+        let _ = std::fs::remove_dir_all(&dir);
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }

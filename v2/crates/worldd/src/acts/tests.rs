@@ -1703,6 +1703,34 @@ fn a_harvests_basket_loads_its_count_with_its_roles_left_out() {
     assert!(picked.name.as_str().ends_with("picked"));
 }
 
+/// #6822: a closed container's count (a wardrobe's `garments`, field 29, named in its `closed` section with no audience
+/// of its own) loads for F4 with the section's audience. Without it the loader refused the whole entry, and the take's
+/// fall of the count was refused `field-unknown`.
+#[test]
+fn i6822_a_closed_containers_count_loads_with_the_sections_audience() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/storage/wardrobe.json");
+    let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let closed = entry.get("closed").expect("the entry has a closed section");
+    let count = closed
+        .get("fields")
+        .and_then(Json::arr)
+        .and_then(|f| f.first())
+        .and_then(Json::str)
+        .expect("a closed field");
+    let field = entry.get("state").and_then(|s| s.get(count)).expect("its field");
+    assert!(field.get("audience").is_none(), "the field declares no audience");
+    let n = match field.get("n") {
+        Some(Json::Int(n)) => u64::try_from(*n).unwrap(),
+        _ => panic!("its number"),
+    };
+    let kinds = loaded(&Json::object([("eden:wardrobe", entry.clone())]));
+    let names = kinds.admits().into_keys().collect::<Vec<_>>();
+    assert_eq!(names.len(), 1, "the kind loaded: {:?}", kinds.refused());
+    let def = kinds.get(&names[0]).expect("its kind");
+    assert!(def.state.contains_key(&n), "field {n} loaded");
+}
+
 /// [`ranked_things`] as #5202 left it: a `here` set read from every node of the tree, each node's place walked to the
 /// root on every call. Kept only to show the cells rank the same list.
 fn ranked_by_scan(

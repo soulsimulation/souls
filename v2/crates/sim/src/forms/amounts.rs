@@ -461,12 +461,10 @@ impl Cx<'_> {
     fn limit(&self, node: Id, field: u64) -> R<&Limit> {
         self.fields(node)
             .and_then(|fs| fs.get(&field))
-            .ok_or_else(|| {
-                eprintln!("DEBUG6822 limit field {field} of {} (kind {:?}, entry {:?}); loaded: {:?}", show(node), self.view.kind(node), self.view.field(node, F_ENTRY), self.fields(node).map(|f| f.keys().collect::<Vec<_>>()));
-                Refusal {
+            .ok_or_else(|| Refusal {
                 name: "field-unknown",
                 detail: format!("field {field} of {}", show(node)),
-            }})
+            })
     }
 
     /// The amount field named `name` on `node` ([`Cx::fields`]), with its number (E5: a transfer's two ends may be
@@ -475,12 +473,10 @@ impl Cx<'_> {
         self.fields(node)
             .and_then(|fs| fs.iter().find(|(_, l)| l.name == *name && l.int))
             .map(|(n, l)| (*n, l))
-            .ok_or_else(|| {
-                eprintln!("DEBUG6822 named field {} of {}", name.as_str(), show(node));
-                Refusal {
+            .ok_or_else(|| Refusal {
                 name: "field-unknown",
                 detail: format!("field {} of {}", name.as_str(), show(node)),
-            }})
+            })
     }
 
     /// The first of the body's hands whose slot is free: `take-needs-hands` with none, `hands-full` with none free.
