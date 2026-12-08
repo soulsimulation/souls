@@ -1,6 +1,7 @@
 //! Each shape's places (#6479): their order, their spacing, their space and their facing.
 
 use super::*;
+use std::collections::BTreeSet;
 
 const R: i64 = 280_000;
 
@@ -250,4 +251,79 @@ fn an_entrys_arrangement_is_read_or_refused() {
     ] {
         assert!(read(bad).is_err(), "{bad}");
     }
+}
+
+/// The nearest two of `all` are, µm.
+fn nearest(all: &[(Vec3, i64)]) -> i64 {
+    let mut least = i64::MAX;
+    for (i, (a, _)) in all.iter().enumerate() {
+        for (b, _) in &all[i + 1..] {
+            let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+            least = least.min(i64::try_from((dx * dx + dz * dz).isqrt()).unwrap());
+        }
+    }
+    least
+}
+
+fn shaped(shape: Shape, apart: i64, facing: Facing) -> Arrange {
+    Arrange {
+        shape,
+        apart: Some(apart),
+        row: None,
+        facing,
+    }
+}
+
+/// #6481: an open-ground ring of `n` is sized by its count, `max(apart * n / 2π, 600 mm)`, every place facing its
+/// middle, the first straight ahead; no two nearer than a body's clearance, even at a body's clearance apart.
+#[test]
+fn i6481_a_ring_is_sized_by_its_count_and_faces_its_middle() {
+    let ring = shaped(Shape::Ring, 900_000, Facing::Centre);
+    for n in [2u64, 3, 5, 8, 12, 30] {
+        let all = around(&ring, n);
+        assert_eq!(all.len() as u64, n);
+        let want = (900_000 * n as i64 * 1000 / 6283).max(600_000);
+        for (i, (p, yaw)) in all.iter().enumerate() {
+            let d = i64::try_from((i128::from(p.x).pow(2) + i128::from(p.z).pow(2)).isqrt()).unwrap();
+            assert!((d - want).abs() <= 50, "ring of {n}: place {i} {d} µm out, want {want}");
+            assert!(off(*yaw, *p, [0, 0]) <= 1_000, "ring of {n}: place {i} faces its middle");
+        }
+        assert!(all[0].0.x.abs() <= 1 && all[0].0.z > 0, "the first is ahead: {:?}", all[0].0);
+        assert!(nearest(&all) >= 2 * R, "ring of {n}: {} µm", nearest(&all));
+    }
+    // At a body's clearance apart, seven would stand 541 mm apart at the formula's radius: the ring widens.
+    let tight = shaped(Shape::Ring, 2 * R, Facing::Centre);
+    for n in 2..=40 {
+        assert!(nearest(&around(&tight, n)) >= 2 * R, "tight ring of {n}");
+    }
+}
+
+/// #6481: rows of twenty stand five across and four deep, centred on the middle, all facing the front, the first the
+/// front row's middle; a line runs back from its head; pairs face each other. None nearer than `apart`.
+#[test]
+fn i6481_rows_a_line_and_pairs_stand_round_the_middle() {
+    let rows = around(&shaped(Shape::Rows, 1_500_000, Facing::Front), 20);
+    assert_eq!(rows.len(), 20);
+    let xs: BTreeSet<i64> = rows.iter().map(|(p, _)| p.x).collect();
+    let zs: BTreeSet<i64> = rows.iter().map(|(p, _)| p.z).collect();
+    assert_eq!((xs.len(), zs.len()), (5, 4), "{xs:?} {zs:?}");
+    assert_eq!(rows[0].0, Vec3::new(0, 0, 2_250_000), "the front row's middle");
+    let sum = rows.iter().fold((0, 0), |s, (p, _)| (s.0 + p.x, s.1 + p.z));
+    assert_eq!(sum, (0, 0), "centred on the middle");
+    assert!(rows.iter().all(|(_, yaw)| *yaw == 0), "all face the front");
+    assert!(nearest(&rows) >= 1_500_000);
+    // Twelve: four across, three deep, the even row half a pitch either side of the middle.
+    let twelve = around(&shaped(Shape::Rows, 1_000_000, Facing::Front), 12);
+    let xs: BTreeSet<i64> = twelve.iter().map(|(p, _)| p.x).collect();
+    assert_eq!(xs, BTreeSet::from([-1_500_000, -500_000, 500_000, 1_500_000]));
+    let line = around(&shaped(Shape::Line, 800_000, Facing::Front), 5);
+    let zs: Vec<i64> = line.iter().map(|(p, _)| p.z).collect();
+    assert_eq!(zs, vec![1_600_000, 800_000, 0, -800_000, -1_600_000]);
+    let pairs = around(&shaped(Shape::Pairs, 900_000, Facing::Partner), 6);
+    assert_eq!(pairs.len(), 6);
+    for two in pairs.chunks(2) {
+        assert_eq!(two[0].0.x, two[1].0.x, "a pair stands across from each other");
+        assert_eq!((two[0].1 - two[1].1).rem_euclid(TURN), TURN / 2, "face to face");
+    }
+    assert!(around(&shaped(Shape::Rows, 900_000, Facing::Front), 0).is_empty());
 }

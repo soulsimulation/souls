@@ -14,13 +14,16 @@
 //! - **Membership is a link** from the body to the activity, owned by the activity's end (T1: the activity is a node
 //!   with one owner, `v2/docs/zones.md` rule 4), so the node and its links are in the log and survive a restart.
 //!
-//! A kind is decoded from `{1: name, 2: revision, 3: [{1: role, 2: place, 3: [want, ...], 4?: move, 5?: stands,
-//! 6?: within, 7?: least (one when absent), 8?: turns (1 or 0, 1 when absent)}, ...], 4: proposal lasts
+//! A kind is decoded from `{1: name, 2: revision, 3: [{1: role, 2: place, 3: [want, ...], 4?: move, 5?: stands or
+//! shape, 6?: within, 7?: least (one when absent), 8?: turns (1 or 0, 1 when absent)}, ...], 4: proposal lasts
 //! µs, 5: leave within µs, 6?: members at most (two when absent), 7?: 1 when its moves go on the world's beat, 8?: the role that follows}`, a want as in a move (`replica::moves`): `{1: 1 every | 2 one | 3 named, 2: class number
-//! or resource name}`.
+//! or resource name}`. A role's field 5 is its stands, `[[x, y, z, yaw], ...]`, or its shape (#6481), `{1: 1 ring | 2
+//! rows | 3 line | 4 pairs, 2?: apart µm, 3?: 1 front | 2 centre | 3 partner}` (a ring faces its middle and pairs each
+//! other when 3 is absent, the rest the front).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::arrange::{Arrange, Facing, Shape};
 use crate::bodies::{Class, SkillShape, Want};
 use crate::effects::{Refusal, read_id};
 use crate::encode::{Name, Value};
@@ -77,6 +80,11 @@ pub struct Role {
     /// Where its members stand, in the activity's own frame, in order (0.135 G3): each a point (µm) and a facing
     /// (millidegrees of yaw); its k-th member takes the k-th. None: its members stay where they are.
     pub stands: Vec<(Vec3, i64)>,
+    /// How its members stand when the count decides it (#6481, the entry's `places.shape`): in a ring, rows, a line or
+    /// pairs, worked out for the members it has now ([`crate::arrange::around`]), in place of a list of stands.
+    /// A role with neither stands nor a shape in a kind with a shaped role stands in that shape too, ahead of its
+    /// members ([`ActivityKind::arranged`]).
+    pub shape: Option<Arrange>,
     /// How near the activity's middle a member stands to be walked to its stand, µm (0.135 G3, the entry's
     /// `within_mm`): one farther keeps where it is. None: any distance.
     pub within: Option<i64>,
@@ -152,6 +160,46 @@ fn want(v: &Value) -> R<Want> {
     }
 }
 
+/// A role's shape, `{1: shape, 2?: apart µm, 3?: facing}` (#6481).
+fn arrangement(a: &BTreeMap<u64, Value>) -> R<Arrange> {
+    if a.keys().any(|k| *k == 0 || *k > 3) {
+        return refuse("not-an-activity", "a role's shape has fields 1 to 3");
+    }
+    let shape = match a.get(&1) {
+        Some(Value::Uint(1)) => Shape::Ring,
+        Some(Value::Uint(2)) => Shape::Rows,
+        Some(Value::Uint(3)) => Shape::Line,
+        Some(Value::Uint(4)) => Shape::Pairs,
+        _ => return refuse("not-an-activity", "a role's shape is 1 to 4"),
+    };
+    let apart = match a.get(&2) {
+        None => None,
+        Some(Value::Uint(n)) if *n > 0 => Some(i64::try_from(*n).or_else(|_| {
+            refuse("not-an-activity", "a role's shape's apart is too large")
+        })?),
+        Some(_) => return refuse("not-an-activity", "a role's shape's apart is µm above zero"),
+    };
+    let facing = match a.get(&3) {
+        None if shape == Shape::Ring => Facing::Centre,
+        None if shape == Shape::Pairs => Facing::Partner,
+        None | Some(Value::Uint(1)) => Facing::Front,
+        Some(Value::Uint(2)) => Facing::Centre,
+        Some(Value::Uint(3)) if shape == Shape::Pairs => Facing::Partner,
+        _ => {
+            return refuse(
+                "not-an-activity",
+                "a role's shape faces 1 front, 2 centre or 3 partner (pairs only)",
+            );
+        }
+    };
+    Ok(Arrange {
+        shape,
+        apart,
+        row: None,
+        facing,
+    })
+}
+
 fn micros(v: Option<&Value>, what: &str) -> R<Micros> {
     let n = uint(v, what)?;
     Micros::try_from(n).or_else(|_| refuse("not-an-activity", format!("{what}: {n}")))
@@ -205,8 +253,12 @@ impl ActivityKind {
                 Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
                 _ => None,
             };
+            let shape = match r.get(&5) {
+                Some(Value::Map(a)) => Some(arrangement(a)?),
+                _ => None,
+            };
             let stands = match r.get(&5) {
-                None => Vec::new(),
+                None | Some(Value::Map(_)) => Vec::new(),
                 Some(Value::Array(ss)) => ss
                     .iter()
                     .map(|s| match s {
@@ -219,7 +271,12 @@ impl ActivityKind {
                         _ => refuse("not-an-activity", "a stand is [x, y, z, yaw]"),
                     })
                     .collect::<R<Vec<_>>>()?,
-                Some(_) => return refuse("not-an-activity", "a role's stands are a list"),
+                Some(_) => {
+                    return refuse(
+                        "not-an-activity",
+                        "a role's stands are a list, or its shape a map",
+                    );
+                }
             };
             let within = match r.get(&6) {
                 None => None,
@@ -242,6 +299,7 @@ impl ActivityKind {
                 claims,
                 mv,
                 stands,
+                shape,
                 within,
                 least,
                 turns,
@@ -309,6 +367,36 @@ impl ActivityKind {
 
     pub fn role(&self, name: &Name) -> Option<&Role> {
         self.roles.iter().find(|r| r.name == *name)
+    }
+
+    /// The role whose shape `role`'s members stand in (#6481): its own when it has one; else, when it names no stands,
+    /// the kind's first role with a shape (a lead stands on its listeners' ring), so every member of a kind with a
+    /// shape stands in one; else none.
+    pub fn arranged<'a>(&'a self, role: &'a Role) -> Option<&'a Role> {
+        if role.shape.is_some() {
+            return Some(role);
+        }
+        if !role.stands.is_empty() {
+            return None;
+        }
+        self.roles.iter().find(|r| r.shape.is_some())
+    }
+
+    /// Whether `role`'s members are given places when the activity starts (0.135 G3): it names stands, or stands in a
+    /// shape ([`ActivityKind::arranged`]).
+    pub fn placed(&self, role: &Role) -> bool {
+        !role.stands.is_empty() || self.arranged(role).is_some()
+    }
+
+    /// Whether any role of the kind says where its members stand.
+    pub fn places_anyone(&self) -> bool {
+        self.roles.iter().any(|r| self.placed(r))
+    }
+
+    /// Whether the kind stands its members in a shape sized by their count (#6481): every join and leave of it started
+    /// re-places them all.
+    pub fn shaped(&self) -> bool {
+        self.roles.iter().any(|r| r.shape.is_some())
     }
 
     /// How many members `role` takes in one activity, its places (#5372): its link's `most` on the entry (a carry's
@@ -590,6 +678,57 @@ mod tests {
             name(kind(&["a", "b"], 10_000_001)),
             "activity-leave-out-of-range"
         );
+    }
+
+    /// #6481: a role's field 5 is its stands or its shape; a shape's absent facing is its shape's own.
+    #[test]
+    fn a_role_reads_a_shape_in_place_of_stands() {
+        let with = |five: Value| {
+            let Value::Map(mut k) = kind(&["a", "b"], 500_000) else {
+                unreachable!()
+            };
+            let Some(Value::Array(rs)) = k.get_mut(&3) else {
+                unreachable!()
+            };
+            let Value::Map(r) = &mut rs[1] else {
+                unreachable!()
+            };
+            r.insert(5, five);
+            ActivityKind::from_value(&Value::Map(k))
+        };
+        let ring = with(Value::Map(BTreeMap::from([
+            (1, Value::Uint(1)),
+            (2, Value::Uint(900_000)),
+        ])))
+        .expect("a ring");
+        let b = &ring.roles[1];
+        assert_eq!(
+            b.shape,
+            Some(Arrange {
+                shape: Shape::Ring,
+                apart: Some(900_000),
+                row: None,
+                facing: Facing::Centre,
+            })
+        );
+        assert!(b.stands.is_empty());
+        // The other role names no stands: it stands on the ring too, ahead of its members.
+        assert_eq!(ring.arranged(&ring.roles[0]).map(|r| &r.name), Some(&b.name));
+        assert!(ring.shaped() && ring.places_anyone());
+        let rows = with(Value::Map(BTreeMap::from([(1, Value::Uint(2))]))).expect("rows");
+        assert_eq!(rows.roles[1].shape.map(|a| a.facing), Some(Facing::Front));
+        for bad in [
+            BTreeMap::from([(1, Value::Uint(9))]),
+            BTreeMap::from([(1, Value::Uint(1)), (4, Value::Uint(1))]),
+            BTreeMap::from([(1, Value::Uint(2)), (3, Value::Uint(3))]),
+            BTreeMap::from([(1, Value::Uint(1)), (2, Value::Uint(0))]),
+        ] {
+            assert_eq!(
+                with(Value::Map(bad.clone())).expect_err("refused").name,
+                "not-an-activity",
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

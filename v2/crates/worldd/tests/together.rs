@@ -266,6 +266,7 @@ fn touch(plain: &str, lasts: Micros, mv: &str) -> ActivityKind {
         claims: vec![Want::One(Class::Manipulator)],
         mv: Some(name(mv)),
         stands: Vec::new(),
+        shape: None,
         within: None,
         link: None,
         least: 1,
@@ -321,6 +322,7 @@ fn greeting(plain: &str, text: &str) -> ActivityKind {
                     v.get("move").and_then(Json::str).unwrap()
                 ))),
                 stands: vec![(Vec3::new(mm(a.first()), mm(a.get(1)), mm(a.get(2))), yaw)],
+                shape: None,
                 within: Some(mm(places.get("within_mm"))),
                 link: None,
                 least: 1,

@@ -4,7 +4,7 @@
 //! `{"shape": "grid" | "rows" | "line" | "pairs", "apart_mm": n, "row_mm": n, "facing": "front" | "centre" | "partner"
 //! | "<a point of the entry>"}`. Absent, it is today's `grid`. [`places`] is the one place every slot's places are worked
 //! out: a pure function of the arrangement, the count, the space the places must fit in and the slot's point and
-//! facing, integers only. Its order is the fill order, and the first place is the slot's point (a seat's place 0). The
+//! facing, integers only. Its order is the fill order, and the first place is the slot's point (a seat's place 0; a ring's are round it). The
 //! world sends each walker to a standing slot of several places to its lowest free place (`worldd::acts`'s
 //! `aim_places`), and hands a body into the place it walked to (`sim::slots`, #5883), so bodies fill in this order. A
 //! body in its place is turned to its facing (#6774).
@@ -15,9 +15,13 @@
 //!   that wants one centred puts its slot's point half a pitch off its space's middle.
 //! - `line`: one behind another from the slot's point, its head, back from the slot's front: a queue at a counter.
 //! - `pairs`: two lines `row_mm` apart across the slot's front, filled two by two as a row is, face to face.
+//! - `ring` (#6481): a ring round the slot's point, its first place straight ahead of it on the slot's front, the rest a
+//!   whole turn's even share apart, radius `max(apart * n / 2π, 600 mm)` for `n` places (wider when that puts two
+//!   neighbours nearer than a body's clearance). Its places are round the point, none on it. An activity on open
+//!   ground stands its members in one ([`around`]); a thing's slot names none ([`Arrange::of`]).
 //!
 //! A place's facing is a yaw in millidegrees in the same axes and sense as a slot's own `yaw_mdeg` (its +z turned by
-//! it). `front` faces every place the slot's way; `centre` toward the middle of the space; `partner` toward the other
+//! it). `front` faces every place the slot's way; `centre` toward the middle of the space (a ring's, its middle); `partner` toward the other
 //! of its pair (`pairs` only); a point's name toward that point. No place is nearer another than a standard body's
 //! clearance, nor has its clearance outside the space.
 
@@ -32,6 +36,7 @@ pub enum Shape {
     Rows,
     Line,
     Pairs,
+    Ring,
 }
 
 /// Which way each place faces.
@@ -86,6 +91,13 @@ const RINGS_MOST: i64 = 24;
 
 /// A whole turn, millidegrees.
 const TURN: i64 = 360_000;
+
+/// A ring's least radius, µm (#6481).
+const RING_LEAST: i64 = 600_000;
+/// The most places one ring or one open-ground arrangement is worked out for, so the count is bounded.
+const OPEN_MOST: u64 = 1_000;
+/// The side of the space an open-ground ring or grid stands in, µm: a kilometre, as no thing's bounds are larger.
+const OPEN: i64 = 1_000_000_000;
 
 impl Arrange {
     /// The arrangement body slot `slot` of an entry names (its `arrange`, with the slot's own `apart_mm` when the
@@ -175,7 +187,7 @@ pub fn place(a: &Arrange, k: u64, most: u64, space: Space) -> Option<(Vec3, i64)
 /// The places of a slot that holds `most` bodies in `space`, in fill order: each one's offset from the slot's point in
 /// the space's frame, µm (its height 0), and its facing, millidegrees. At most `most`; fewer when fewer fit. The first
 /// place is always the slot's point (offset 0), as a seat's place 0 is; none when it does not fit (but for a grid's,
-/// which is today's).
+/// which is today's). A ring's `most` places all stand round the slot's point, `most` its count.
 pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
     let r = Size::Standard.radius_mm() * 1000;
     let pitch = a.apart.map_or(2 * r, |p| p.max(2 * r));
@@ -224,6 +236,16 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
             .take(take)
             .map(|o| (o, false))
             .collect(),
+        Shape::Ring => ring(pitch, most.min(OPEN_MOST), r)
+            .into_iter()
+            .filter_map(|(ahead, turn)| {
+                let o = Quat::from_yaw_mdeg((lay + turn).rem_euclid(TURN))
+                    .ok()?
+                    .rotate(Vec3::new(0, 0, ahead))
+                    .ok()?;
+                fits(o).then_some((o, false))
+            })
+            .collect(),
         Shape::Pairs => {
             let both = |u: i64| {
                 let (a, b) = (turned(u, 0)?, turned(u, -row)?);
@@ -244,6 +266,10 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
             let yaw = match a.facing {
                 Facing::Front => space.yaw,
                 Facing::Toward([x, z]) => yaw_toward(x - here.x, z - here.z, r).unwrap_or(lay),
+                // A ring's middle is the slot's point.
+                Facing::Centre if a.shape == Shape::Ring => {
+                    yaw_toward(-o.x, -o.z, r).unwrap_or(lay)
+                }
                 Facing::Centre => yaw_toward(-here.x, -here.z, r).unwrap_or(lay),
                 // The first of a pair faces back toward its partner behind it; the second faces ahead toward it.
                 Facing::Partner if !second && a.shape == Shape::Pairs => lay + TURN / 2,
@@ -251,6 +277,74 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
             };
             (o, yaw.rem_euclid(TURN))
         })
+        .collect()
+}
+
+/// A ring of `n` places `pitch` apart round its middle (#6481): each place's distance ahead of the middle and its turn
+/// from the front, millidegrees, the first straight ahead. Its radius is `max(pitch * n / 2π, 600 mm)`, grown a
+/// millimetre at a time while two neighbours (the first two) would stand nearer than a body's clearance `2 * r`.
+fn ring(pitch: i64, n: u64, r: i64) -> Vec<(i64, i64)> {
+    let Ok(n) = i64::try_from(n) else {
+        return Vec::new();
+    };
+    if n == 0 {
+        return Vec::new();
+    }
+    let step = TURN / n;
+    let mut radius = (pitch * n * 1000 / 6283).max(RING_LEAST);
+    let apart = |radius: i64| -> Option<i64> {
+        let q = Quat::from_yaw_mdeg(step.rem_euclid(TURN)).ok()?;
+        let b = q.rotate(Vec3::new(0, 0, radius)).ok()?;
+        let (dx, dz) = (i128::from(b.x), i128::from(b.z - radius));
+        i64::try_from((dx * dx + dz * dz).isqrt()).ok()
+    };
+    while n > 1 && apart(radius).is_some_and(|d| d < 2 * r) {
+        radius += 1_000;
+    }
+    (0..n).map(|k| (radius, k * step)).collect()
+}
+
+/// Where `n` bodies of one arrangement stand on open ground (#6481), in a frame whose origin is the group's middle and
+/// whose front is +z (an activity's own frame, `sim::activity::places`): each place's point, µm, and its facing,
+/// millidegrees, in fill order. The space is sized by the count: a ring stands round the origin; rows are as many
+/// places wide as the count's square root (rounded up), as many deep as they need; a line runs back from its head;
+/// pairs stand across in two lines. Each is centred on the origin, so a group that grows or shrinks keeps its middle.
+pub fn around(a: &Arrange, n: u64) -> Vec<(Vec3, i64)> {
+    let n = n.min(OPEN_MOST);
+    let Ok(count) = i64::try_from(n) else {
+        return Vec::new();
+    };
+    if count == 0 {
+        return Vec::new();
+    }
+    let r = Size::Standard.radius_mm() * 1000;
+    let pitch = a.apart.map_or(2 * r, |p| p.max(2 * r));
+    let row = a.row.map_or(pitch, |p| p.max(2 * r));
+    // A box `cols` places wide centred on the origin: an even count's places stand half a pitch either side of it.
+    let across = |cols: i64| if cols % 2 == 0 { -pitch / 2 } else { 0 };
+    // Two micrometres over, so a place exactly at the box's edge is in it after halving.
+    let (size, at) = match a.shape {
+        Shape::Grid | Shape::Ring => ([OPEN, OPEN], Vec3::ZERO),
+        Shape::Rows => {
+            let mut cols = count.isqrt();
+            if cols * cols < count {
+                cols += 1;
+            }
+            let rows = (count + cols - 1) / cols;
+            (
+                [cols * pitch + 2, rows * row + 2],
+                Vec3::new(across(cols), 0, (rows - 1) * row / 2),
+            )
+        }
+        Shape::Line => ([2 * r + 2, count * pitch + 2], Vec3::new(0, 0, (count - 1) * pitch / 2)),
+        Shape::Pairs => {
+            let cols = (count + 1) / 2;
+            ([cols * pitch + 2, 2 * row + 2], Vec3::new(across(cols), 0, row / 2))
+        }
+    };
+    places(a, n, Space { size, at, yaw: 0 })
+        .into_iter()
+        .map(|(o, yaw)| (Vec3::new(at.x + o.x, 0, at.z + o.z), yaw))
         .collect()
 }
 

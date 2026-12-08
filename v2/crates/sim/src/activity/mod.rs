@@ -949,8 +949,8 @@ impl Activities {
     }
 
     /// A joiner of a started activity, written ([`Activities::claim_joiner`]'s `driver`): its claims held for
-    /// `activity`, and it takes its place (0.135 G3) and its members face their new middle (#423). Nothing when it
-    /// joined before the start.
+    /// `activity`, and it takes its place (0.135 G3; in a shape sized by its count, every member takes its place again,
+    /// #6481) and its members face their new middle (#423). Nothing when it joined before the start.
     fn seat_joiner(&mut self, activity: Id, body: Id, driver: Option<Driver>) {
         let Some(d) = driver else {
             return;
@@ -961,7 +961,9 @@ impl Activities {
         l.drivers.insert(body, d);
         let kind = l.kind.clone();
         self.hold(&kind, body, activity);
-        self.mark_places(activity, Some(body));
+        // #6481: a shape sized by its count takes one more place, so every member takes its place again.
+        let only = (!self.kinds[&kind].shaped()).then_some(body);
+        self.mark_places(activity, only);
         self.to_face.push(activity);
     }
 
@@ -1599,7 +1601,7 @@ impl Activities {
             // #6373: a member of a role that says it does not turn (hands on a load) is not turned.
             let turning = turners(kind, l);
             if kind.follows.is_none()
-                && kind.roles.iter().all(|r| r.stands.is_empty())
+                && !kind.places_anyone()
                 && l.node.members.len() > 1
                 && !turning.is_empty()
             {
@@ -1751,6 +1753,11 @@ impl Activities {
                 .beats
                 .entry(activity)
                 .or_insert_with(|| first_beat(line, at));
+            // A move that has ended is no longer the member's (#6481: a member of a shape waits for its own to end
+            // before it takes its place again, `pending_places`).
+            if let Some(l) = self.live.get_mut(&activity) {
+                l.moves.retain(|_, n| moves.record(*n).is_some());
+            }
             let l = &self.live[&activity];
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
             let due_now: Vec<(Member, Name)> = l
@@ -1857,8 +1864,8 @@ impl Activities {
         !self.ending.is_empty()
     }
 
-    /// Marks every member of `activity` (or only `only`) whose role says where it stands as still to take its place
-    /// (0.135 G3).
+    /// Marks every member of `activity` (or only `only`) whose role says where it stands, or stands in a shape (#6481), as
+    /// still to take its place (0.135 G3).
     pub(crate) fn mark_places(&mut self, activity: Id, only: Option<Id>) {
         let Some(l) = self.live.get(&activity) else {
             return;
@@ -1869,7 +1876,7 @@ impl Activities {
             .members
             .iter()
             .filter(|m| only.is_none_or(|b| b == m.body))
-            .filter(|m| kind.role(&m.role).is_some_and(|r| !r.stands.is_empty()))
+            .filter(|m| kind.role(&m.role).is_some_and(|r| kind.placed(r)))
             .map(|m| m.body)
             .collect();
         if !bodies.is_empty() {
@@ -1883,7 +1890,9 @@ impl Activities {
     /// all stand on one node; otherwise, or when the frame cannot be set, every member keeps where it stands and is
     /// taken as placed, as is a member on another node than the frame's, farther from its middle than its role's
     /// `within`, or with no stand left in its role. A member
-    /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds.
+    /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds. A member
+    /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; one on the beat whose move
+    /// still plays waits for it to end.
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
@@ -1900,10 +1909,25 @@ impl Activities {
                 continue;
             };
             let kind = &self.kinds[&l.kind];
+            // #6481: the members in a shape take the places it has for their count now, by their order.
+            let arranged: Vec<_> = l
+                .node
+                .members
+                .iter()
+                .map(|m| {
+                    let r = kind.role(&m.role);
+                    (r.map(|r| &r.name), r.and_then(|r| kind.arranged(r)))
+                })
+                .collect();
+            let in_shape = places::in_shapes(&arranged);
             // Each member's stand: the one it holds, else the first of its role no other member holds.
             let held = self.stands.entry(*activity).or_default();
             let mut stands = Vec::new();
-            for m in &l.node.members {
+            for (i, m) in l.node.members.iter().enumerate() {
+                if arranged[i].1.is_some() {
+                    stands.push((m.clone(), in_shape[i]));
+                    continue;
+                }
                 let role = kind.role(&m.role).map_or(&[][..], |r| r.stands.as_slice());
                 let k = match held.get(&m.body) {
                     Some(k) => Some(*k),
@@ -1942,6 +1966,11 @@ impl Activities {
             });
             for (m, s) in stands {
                 if !bodies.contains(&m.body) {
+                    continue;
+                }
+                // #6481: a member of a shape on the beat whose move still plays takes its place once that ends (its
+                // move may hold its legs); its next move waits until it has.
+                if kind.beat && kind.shaped() && l.moves.contains_key(&m.body) {
                     continue;
                 }
                 // On the frame's node, and near enough its middle where the role says how near (never walked from
@@ -2095,6 +2124,14 @@ impl Activities {
             self.placing.remove(&activity);
             self.frames.remove(&activity);
             self.stands.remove(&activity);
+        } else if self.started(activity)
+            && self
+                .live
+                .get(&activity)
+                .is_some_and(|l| self.kinds[&l.kind].shaped())
+        {
+            // #6481: a shape sized by its count closes up: every member left takes its place again.
+            self.mark_places(activity, None);
         }
         if self.holding.get(&body) == Some(&activity) {
             self.holding.remove(&body);
