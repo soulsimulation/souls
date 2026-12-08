@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use replica::activity::{F_PAIRS, Node, RoleLink};
 use replica::arrange::{Arrange, Facing, Shape};
 use replica::bodies::{Class, Want};
-use replica::effects::{Actor, Body, Cause, Change, Effect, Envelope, Rest};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
 use replica::ids::Id;
 use replica::moves::Move;
 use replica::pose::{Quat, Vec3};
@@ -164,7 +164,10 @@ impl World {
                 audience: Audience::Everyone,
                 node: self.root,
             },
-            body: Body::Changes(vec![Change::Unlink { link }]),
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Unlink { link },
+                rest: Rest::new(),
+            }]),
             events: None,
             rest: Rest::new(),
         };
