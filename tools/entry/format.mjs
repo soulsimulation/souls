@@ -776,11 +776,16 @@ function bounds(f, path, err) {
 
 /** An activity's roles (SA-G1a): each role is one of the kind's link types to a body or a Soul, with how much it is needed
  *  and where its members may be: the activity's own body slots (`this`), or body slots near it (`here`, within_mm; with
- *  `slots`, 0.135 G3, the activity's own slots its members are walked to when it starts). */
+ *  `slots`, 0.135 G3, the activity's own slots its members are walked to when it starts; with `shape`, #6481, a shape
+ *  sized by how many hold it). */
 function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
+    if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
+      if (!(isInt(r) && r > 0)) err('roles.lasts_s', 'how long a proposal lasts: a whole number of seconds above zero');
+      continue;
+    }
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
@@ -808,12 +813,31 @@ function roles(entry, err) {
       if (!(Array.isArray(pl.slots) && pl.slots.length)) err(`${pp}.slots`, 'a list of this kind\'s own slots, never empty');
       else pl.slots.forEach((n, i) => { if (slots[n]?.admits !== 'body') err(`${pp}.slots.${i}`, 'names a slot of this kind that admits a body'); });
     } else {
-      only(pl, ['in', 'within_mm', 'posture', 'slots'], pp, err);
+      only(pl, ['in', 'within_mm', 'posture', 'slots', ...SHAPE_KEYS], pp, err);
       if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${pp}.within_mm`, 'how near the activity, whole millimetres above zero');
       if (pl.slots !== undefined && !(Array.isArray(pl.slots) && pl.slots.length && pl.slots.every((n) => slots[n]?.admits === 'body'))) err(`${pp}.slots`, 'a list of this kind\'s own slots that admit a body, or left out');
+      roleShape(pl, pp, err);
     }
     if (pl.posture !== undefined && !POSTURES.includes(pl.posture)) err(`${pp}.posture`, `one of ${POSTURES.join(', ')}`);
   }
+}
+
+/** #6481: a role standing on open ground in a shape sized by its members' count, in place of a list of slots: `shape`
+ *  (ring, rows, line or pairs), `apart_mm` (how far apart its places are) and `facing` (front, centre, or partner for
+ *  pairs; left out, a ring faces its middle and pairs each other). The engine works the places out
+ *  (`replica::arrange::around`). A role with no slots and no shape in such an activity stands in it too. */
+export const ROLE_SHAPES = Object.freeze(['ring', 'rows', 'line', 'pairs']);
+const SHAPE_KEYS = ['shape', 'apart_mm', 'facing'];
+function roleShape(pl, pp, err) {
+  if (pl.shape === undefined) {
+    for (const k of ['apart_mm', 'facing']) if (pl[k] !== undefined) err(`${pp}.${k}`, 'a shape\'s, with "shape"');
+    return;
+  }
+  if (!ROLE_SHAPES.includes(pl.shape)) err(`${pp}.shape`, `one of ${ROLE_SHAPES.join(', ')}`);
+  if (pl.slots !== undefined) err(`${pp}.slots`, 'a shape or a list of slots, not both');
+  if (pl.posture !== undefined) err(`${pp}.posture`, 'a shape stands its members: no posture');
+  if (pl.apart_mm !== undefined && !(isInt(pl.apart_mm) && pl.apart_mm > 0)) err(`${pp}.apart_mm`, 'how far apart its places are, whole millimetres above zero');
+  if (pl.facing !== undefined && !(['front', 'centre'].includes(pl.facing) || (pl.facing === 'partner' && pl.shape === 'pairs'))) err(`${pp}.facing`, 'front, centre, or partner for pairs');
 }
 
 /** #6592: a role's part, what a member does while it holds the role: an act of the body's own kind (check.mjs looks it
