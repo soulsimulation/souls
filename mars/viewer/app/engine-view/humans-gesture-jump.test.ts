@@ -53,7 +53,7 @@ test('a bow and a point are drawn the same after a jump in time as played throug
   setHumanGround(()=>0);
   // Each page its own rig template, so nothing one draws is shared with the other.
   const make=async()=>{const source=await template('woman'),v=new HumanViews();v.setTemplates([source]);v.setBodyTemplates(new Map([['woman',source]]));return v;};
-  const rows:string[]=[];let worst=0,known=0;
+  const rows:string[]=[];let worst=0;
   try {
     for(const activity of ['bow','point'])for(const [hands,extra] of Object.entries(HANDS))for(const cut of [false,true]){
       const len=cut?CUT:LONG, end=S+len;
@@ -65,17 +65,43 @@ test('a bow and a point are drawn the same after a jump in time as played throug
           for(let i=Math.round((S-1)*FPS);i<=Math.round(at*FPS);i++){const now=i/FPS;played.setFrame([sample(id,activity,len,now,-Infinity,extra)],now);played.render(1);}
           jumped.setFrame([sample(id,activity,len,Math.round(at*FPS)/FPS,S+.05,extra)],Math.round(at*FPS)/FPS);jumped.render(1);
           const a=points(played,id), b=points(jumped,id), d=Math.max(...a.map((p,k)=>p.distanceTo(b[k])));
-          // Not the gesture's record: with a bowl in the left hand, 0.2 s after an interrupted bow the left shoulder and
-          // fingers of the page that played through keep 10 mm of a bone value an earlier frame left (the mixer rewrites
-          // only bones whose clip value changed; humans.ts `saved`). Its own task; bounded here so it cannot grow.
-          if(activity==='bow'&&hands==='bowl left'&&cut&&label==='0.2 s after the cut')known=Math.max(known,d);else worst=Math.max(worst,d);
+          worst=Math.max(worst,d);
           rows.push(`${activity} ${hands}${cut?' interrupted':''} ${label}: ${(d*1000).toFixed(1)} mm`);
         } finally {played.clear();jumped.clear();}
       }
     }
-  } finally {setHumanGround(null);for(const r of rows)t.diagnostic(r);t.diagnostic(`largest ${(worst*1000).toFixed(1)} mm; left shoulder carry-over ${(known*1000).toFixed(1)} mm`);}
-  assert(worst<.005,`played through and jumped to differ by up to ${(worst*1000).toFixed(1)} mm:\n${rows.join('\n')}`);
-  assert(known<.011,`the left shoulder's carry-over grew: ${(known*1000).toFixed(1)} mm`);
+  } finally {setHumanGround(null);for(const r of rows)t.diagnostic(r);t.diagnostic(`largest ${(worst*1000).toFixed(1)} mm`);}
+  // #6913: under 1 mm, including with a bowl in the left hand 0.2 s after an interrupted bow, where the page that played
+  // through once kept 10 mm of bone values an earlier frame left on the mixer.
+  assert(worst<.001,`played through and jumped to differ by up to ${(worst*1000).toFixed(1)} mm:\n${rows.join('\n')}`);
+});
+
+// #6912: every other one-off gesture the take records (a drawn move that does not loop) the same way.
+const ONE_OFF=[...new Set(Object.values(GESTURES))].filter(a=>!LOOPS.has(a)&&a!=='bow'&&a!=='point').sort();
+test('every other one-off gesture is drawn the same after a jump in time as played through',async t=>{
+  setHumanGround(()=>0);
+  const make=async()=>{const source=await template('woman'),v=new HumanViews();v.setTemplates([source]);v.setBodyTemplates(new Map([['woman',source]]));return v;};
+  const rows:string[]=[];let worst=0;
+  try {
+    for(const activity of ONE_OFF){
+      const end=S+LONG;
+      // The jumped page's take window begins 0.05 s after the gesture's start; for 'after a jump past the end', 0.05 s
+      // after its end (the window has neither its start nor its end, only the record).
+      for(const [label,at,from] of [['start + 0.1 s',S+.1,S+.05],['middle',S+LONG/2,S+.05],['end - 0.1 s',end-.1,S+.05],['0.2 s after the end',end+.2,S+.05],['0.2 s after the end, jumped past the end',end+.2,end+.05]] as const){
+        const id=`jump-${activity}`, played=await make(), jumped=await make();
+        try {
+          for(let i=Math.round((S-1)*FPS);i<=Math.round(at*FPS);i++){const now=i/FPS;played.setFrame([sample(id,activity,LONG,now,-Infinity,{})],now);played.render(1);}
+          jumped.setFrame([sample(id,activity,LONG,Math.round(at*FPS)/FPS,from,{})],Math.round(at*FPS)/FPS);jumped.render(1);
+          const a=points(played,id), b=points(jumped,id), d=Math.max(...a.map((p,k)=>p.distanceTo(b[k])));
+          worst=Math.max(worst,d);
+          rows.push(`${activity} ${label}: ${(d*1000).toFixed(1)} mm`);
+        } finally {played.clear();jumped.clear();}
+      }
+    }
+  } finally {setHumanGround(null);for(const r of rows)t.diagnostic(r);t.diagnostic(`largest ${(worst*1000).toFixed(1)} mm`);}
+  // #6913: under 1 mm, including 0.2 s after the end, where the page that played through once kept up to 10 mm of bone
+  // values an earlier frame left on the mixer.
+  assert(worst<.001,`played through and jumped to differ by up to ${(worst*1000).toFixed(1)} mm:\n${rows.join('\n')}`);
 });
 
 // #6912: every other one-off gesture the take records (a drawn move that does not loop) the same way.
