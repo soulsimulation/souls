@@ -33,7 +33,9 @@
 //!   body in a ring's gap), in two legs, first out along the walker's line, then across it ([`way_aside`], #6196).
 //!   None found (a body in a doorway, whose every way aside is through a wall): it is not moved. Each tick of that
 //!   step is guarded as a walk's step is (#4215, #6178): one that would close on a body near it on its level ends the
-//!   step where the body stands (`Ladder::guard_steps`). A body staying by its own order (E3;
+//!   step where the body stands (`Ladder::guard_steps`), and the step's record is written again where it stops. A
+//!   form's stalled walk (a sit's, a use's, a take's: a walk the ladder does not keep) makes way by the same rule,
+//!   once, through [`Ladder::make_way_for`]: one make-way (#6188). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, and the walker passes it (other bodies are a preference, not
 //!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
 //!   (#6263).
