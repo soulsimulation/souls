@@ -3142,7 +3142,15 @@ impl Forms {
                                 fr.mv = None;
                                 self.wake(w, run, Woke::Moved(name(r.name)), t.due);
                             }
-                            None => self.wake(w, run, Woke::Contact, t.due),
+                            None => {
+                                // A step off the seat is written again with its landing (#6951).
+                                if let Some(r) =
+                                    w.moves.record(instance).filter(|r| r.land.is_some())
+                                {
+                                    self.out.push(seat_move(run, fr, t.node, r, t.due));
+                                }
+                                self.wake(w, run, Woke::Contact, t.due);
+                            }
                         }
                     }
                 }
