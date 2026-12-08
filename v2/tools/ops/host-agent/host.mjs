@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+// souls-host (#6538, worlds on more than one machine): the one service on a world machine that the directory talks to.
+// It does, for one machine, the six things the directory does today on its own disk, and nothing else:
+//
+//   request   run one placement or archive request (the inbox's: archiveRequest, else placeRequest), in turn
+//   status    whether a world (its name and lineage) was placed here, by the rule of directoryd's `placed`
+//   tokens    write one world's `tokens` and `tokens.souls`, whole, renamed into place, answered after the folder's sync
+//   presence  ask one world's gateway (its control socket, `presence/1 <grant>`) about one grant
+//   souls     the Souls and activities a world's health.json counts, with the file's age
+//   facts     the machine's facts line (machine-facts.sh) and the slice's four numbers (directoryd's worlds::list::fit)
+//
+// `POST /v1/<verb>` with `authorization: Bearer <host key>` and a JSON body; the answer is JSON, a refusal
+// `{"refused": "<name>"}`. A call must come from loopback or from the directory's listed address, carry the machine's
+// host key (compared in constant time) and name a world by its folder's form (`<lineage>-<zone>`) and, for every verb
+// but `request`, a folder on this machine. Anything else is refused by name and logged without the key or the body.
+// Bounds: a body of 1 MiB for `tokens` and 64 KiB for the rest, 10 s to send it, 16 calls at once.
+//
+// It runs as souls-host.service, as root in the group souls like the placement, from $LIB/ops/host-agent, reading the
+// placement's settings (/etc/souls/placement.json), the key (/etc/souls/host.key) and the machines list. It listens on
+// loopback and on this machine's listed private address (SOULS_MACHINE in the list), never on a public one;
+// SOULS_HOST_DIRECTORY names the machine whose address may call it besides loopback; SOULS_HOST_PORT its port (7340).
+import { isMain } from '../is-main.mjs';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { beneath, checkedConfig, data, placeRequest } from '../place-created-world.mjs';
+import { archiveRequest } from '../archive-world.mjs';
+import { readMachines } from '../../origin/world-routes.mjs';
+
+export const VERBS = ['request', 'status', 'tokens', 'presence', 'souls', 'facts'];
+export const PORT = 7340;
+const KEY_FILE = '/etc/souls/host.key', CONFIG = '/etc/souls/placement.json', SLICE = '/sys/fs/cgroup/souls.slice';
+const BODY = 64 << 10, TOKENS_BODY = 1 << 20, SEND_MS = 10_000, AT_ONCE = 16;
+/** How recently a placement status written but not ready may still be a placement running (directoryd's PLACING_FOR). */
+const PLACING_FOR_MS = 600_000;
+const REQUEST = /^[a-f0-9]{64}$/, WORLD = /^[a-f0-9]{32}-[a-f0-9]{32}-[0-9]{1,20}$/, LINEAGE = /^[a-f0-9]{32}$/;
+const SLUG = /^(?!-)[a-z0-9-]{1,40}(?<!-)$/, GRANT = /^soul-[a-f0-9]{32}-[0-9]{1,20}$/, KEY = /^[a-f0-9]{64}$/;
+const HERE = fileURLToPath(import.meta.url);
+
+class Refused extends Error {
+  constructor(name, status) { super(name); this.status = status; }
+}
+const refuse = (name, status = 400) => { throw new Refused(name, status); };
+const digest = text => createHash('sha256').update(text).digest();
+const loopback = address => /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(address) || address === '::1';
+/** An address a private network uses (RFC 1918, shared 100.64/10) or loopback: the only kind this listens on. */
+export const privateAddress = a => loopback(a) || /^10\./.test(a) || /^192\.168\./.test(a)
+  || /^172\.(1[6-9]|2\d|3[01])\./.test(a) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a);
+
+/** Bytes a child prints, bounded in time and size. */
+function output(program, args, { most = BODY, within = SEND_MS, ...options } = {}) {
+  return new Promise((yes, no) => execFile(program, args, { encoding: 'utf8', maxBuffer: most, timeout: within, env: { PATH: '/usr/bin:/bin' }, ...options },
+    (error, stdout) => (error ? no(error) : yes(stdout))));
+}
+
+/** One world's gateway, asked over its control socket in a child that is the socket's owner (the gateway answers no
+ * other account): `connected`, `disconnected`, `unavailable` or `invalid`. */
+export async function askGateway(folder, grant) {
+  let st;
+  try { st = await lstat(join(folder, 'ctl.sock')); } catch { return 'unavailable'; }
+  if (!st.isSocket() || (st.mode & 0o777) !== 0o600) return 'invalid';
+  const as = process.getuid?.() === 0 && st.uid !== 0 ? { uid: st.uid, gid: st.gid } : {};
+  try { return (await output(process.execPath, [HERE, '--presence', folder, grant], { most: 64, within: 2000, ...as })).trim(); }
+  catch { return 'unavailable'; }
+}
+/** The child's half: one line to the socket, the reply printed (control.rs: at most 129 bytes in, one word out). */
+function presenceChild(folder, grant) {
+  // A socket's path has at most 107 bytes; the folder's own is short.
+  process.chdir(folder);
+  const socket = connect('ctl.sock'), chunks = [];
+  let failed = false;
+  const say = word => { clearTimeout(timer); socket.removeAllListeners('close'); socket.destroy(); console.log(word); };
+  const timer = setTimeout(() => say('unavailable'), 1000);
+  socket.on('connect', () => socket.end(`presence/1 ${grant}\n`));
+  socket.on('data', chunk => { chunks.push(chunk); if (Buffer.concat(chunks).length > 16) say('invalid'); });
+  socket.on('error', () => { failed = true; });
+  socket.on('close', () => {
+    const reply = Buffer.concat(chunks).toString('utf8');
+    say(failed ? 'unavailable' : ['connected\n', 'disconnected\n', 'unavailable\n'].includes(reply) ? reply.trim() : 'invalid');
+  });
+}
+
+/** The slice's four numbers, as directoryd's `fit::read` reads them: null when memory.stat has no `anon` line; a cap
+ * of `max` or one not readable is null. */
+export async function sliceNumbers(slice) {
+  const file = async name => { try { return (await readFile(join(slice, name), 'utf8')).trim(); } catch { return null; } };
+  const number = async name => { const t = await file(name); return t !== null && /^\d+$/.test(t) ? Number(t) : null; };
+  const anon = (await file('memory.stat'))?.split('\n').map(l => l.split(' ')).find(([k]) => k === 'anon')?.[1];
+  if (!anon || !/^\d+$/.test(anon)) return null;
+  const tasks = await number('pids.current');
+  return { anon: Number(anon), cap: await number('memory.max'), tasks: tasks ?? 0, tasks_max: tasks === null ? null : await number('pids.max') };
+}
+
+/**
+ * The six verbs over one machine's placement settings. `run`, `now` and the rest are injected so a test needs no root:
+ * `place` and `archive` with their own options (`placeOptions`, `archiveOptions`), `ask` the gateway, `facts` the facts
+ * line, `slice` the slice's folder. → `{ answer(verb, body), idle() }`; `answer` throws Refused for a refusal.
+ */
+export function verbs(config, { now = Date.now, place = placeRequest, archive = archiveRequest, placeOptions, archiveOptions, ask = askGateway,
+  facts = () => output('/bin/bash', [join(config.library, 'ops', 'machine-facts.sh')]), slice = SLICE, log = console.error } = {}) {
+  checkedConfig(config);
+  // One placement at a time, as systemd runs the inbox's: a repeated request while its own is waiting is the same one.
+  let chain = Promise.resolve();
+  const waiting = new Map();
+  const worldFolder = async world => {
+    if (typeof world !== 'string' || !WORLD.test(world)) refuse('host-world-invalid');
+    const folder = join(config.worldsRoot, 'worlds', world);
+    try { await beneath(config.worldsRoot, folder); if ((await lstat(folder)).isDirectory()) return folder; } catch { /* below */ }
+    refuse('host-world-unknown', 404);
+  };
+  const text = value => value === undefined || (typeof value === 'string' && !value.includes('\0'));
+
+  const answer = {
+    async request({ request }) {
+      if (typeof request !== 'string' || !REQUEST.test(request)) refuse('host-request-invalid');
+      if (!waiting.has(request)) {
+        const job = chain.then(async () => {
+          try { if (!await archive(config, request, archiveOptions)) await place(config, request, placeOptions); }
+          catch (error) { log(`host: request ${request} refused (${error?.message ?? error})`); }
+          finally { waiting.delete(request); }
+        });
+        waiting.set(request, job); chain = job;
+      }
+      return { request, accepted: true };
+    },
+    // directoryd's `placed` (worlds/list/placement.rs): a status of this name and lineage that is ready is placed; one
+    // not ready and written in the last ten minutes, or one that cannot be read, is not known yet; else none.
+    async status({ name, lineage }) {
+      if (typeof name !== 'string' || !SLUG.test(name) || typeof lineage !== 'string' || !LINEAGE.test(lineage)) refuse('host-world-invalid');
+      const folder = join(config.placement, 'status');
+      let unknown = null;
+      for (const file of await readdir(folder)) {
+        if (!REQUEST.test(file)) continue;
+        let value, st;
+        try { st = await lstat(join(folder, file)); value = JSON.parse(await data(join(folder, file))); } catch { unknown ??= 'unreadable'; continue; }
+        if (value.name !== name || value.lineage !== lineage) continue;
+        if (value.ready === true) return { state: 'placed', request: value.request, instance: value.instance, creator: value.creator, port: value.port };
+        if (now() < st.mtimeMs + PLACING_FOR_MS) unknown = 'placing';
+      }
+      return unknown ? { state: 'unknown', why: unknown } : { state: 'none' };
+    },
+    async tokens({ world, tokens, souls }) {
+      if (!text(tokens) || !text(souls) || (tokens === undefined && souls === undefined)) refuse('host-body-invalid');
+      const folder = await worldFolder(world), owner = await lstat(folder);
+      const files = [['tokens', tokens], ['tokens.souls', souls]].filter(([, value]) => value !== undefined);
+      const temps = [];
+      try {
+        for (const [name, value] of files) {
+          const temp = join(folder, `${name}.host-${randomUUID()}`), handle = await open(temp, 'wx', 0o644);
+          temps.push(temp);
+          try { await handle.writeFile(value); await handle.chown(owner.uid, owner.gid); await handle.sync(); } finally { await handle.close(); }
+        }
+        for (const [i, [name]] of files.entries()) await rename(temps[i], join(folder, name));
+        // A revoke holds only once it is on the disk: the answer waits for the folder's sync.
+        const dir = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY);
+        try { await dir.sync(); } finally { await dir.close(); }
+      } catch (error) {
+        await Promise.all(temps.map(t => unlink(t).catch(() => {})));
+        log(`host: tokens for ${world} not written (${error.code ?? error.message})`);
+        refuse('host-tokens-failed', 500);
+      }
+      return { world, written: files.map(([name]) => name) };
+    },
+    async presence({ world, grant }) {
+      const folder = await worldFolder(world);
+      if (typeof grant !== 'string' || !GRANT.test(grant)) refuse('host-body-invalid');
+      return { world, presence: await ask(folder, grant) };
+    },
+    async souls({ world }) {
+      const folder = await worldFolder(world);
+      let health;
+      try { health = JSON.parse(await data(join(folder, 'health.json'))); } catch { return { world, souls: null, activities: null, at_unix_ms: null, age_ms: null }; }
+      const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : null), at = n(health?.at_unix_ms);
+      return { world, souls: n(health?.souls), activities: n(health?.activities), at_unix_ms: at, age_ms: at === null ? null : Math.max(0, now() - at) };
+    },
+    async facts() {
+      const line = (await facts()).split('\n')[0];
+      return { facts: line, slice: await sliceNumbers(slice) };
+    },
+  };
+  return { answer: (verb, body) => answer[verb](body), idle: () => chain };
+}
+
+/**
+ * The HTTP side: source, key, verb, body bound, then the verb. `key` is the host key's text; `directory` the address
+ * besides loopback that may call; `source(req)` the caller's address (a test sets it). → a node http server, not
+ * listening.
+ */
+export function server(agent, { key, directory = null, source = req => req.socket.remoteAddress, log = console.error }) {
+  if (typeof key !== 'string' || !KEY.test(key)) throw Error('host-key-invalid');
+  const want = digest(key);
+  let busy = 0;
+  const http = createServer(async (req, res) => {
+    const from = String(source(req) ?? '').replace(/^::ffff:/, ''), verb = new URL(req.url, 'http://host').pathname.replace(/^\/v1\//, '');
+    const send = (status, body) => { if (!res.headersSent) res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(`${JSON.stringify(body)}\n`); };
+    busy++;
+    try {
+      if (busy > AT_ONCE) refuse('host-busy', 503);
+      if (!loopback(from) && from !== directory) refuse('host-source-unlisted', 403);
+      const given = /^Bearer ([^\s]+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+      if (!timingSafeEqual(digest(given), want)) refuse('host-key-refused', 401);
+      if (req.method !== 'POST' || !req.url.startsWith('/v1/') || !VERBS.includes(verb)) refuse('host-verb-unknown', 404);
+      const most = verb === 'tokens' ? TOKENS_BODY : BODY;
+      if (Number(req.headers['content-length'] ?? 0) > most) refuse('host-body-too-large', 413);
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > most) refuse('host-body-too-large', 413); chunks.push(chunk); }
+      let body;
+      try { body = size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; } catch { refuse('host-body-invalid'); }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) refuse('host-body-invalid');
+      send(verb === 'request' ? 202 : 200, await agent.answer(verb, body));
+    } catch (error) {
+      const name = error instanceof Refused ? error.message : 'host-failed';
+      log(`host: refused ${name} (${VERBS.includes(verb) ? verb : 'unknown verb'} from ${from})${error instanceof Refused ? '' : `: ${error?.message ?? error}`}`);
+      // The rest of a refused body is read and dropped (within the 10 s), so the caller reads the refusal's name.
+      req.resume();
+      send(error instanceof Refused ? error.status : 500, { refused: name });
+    } finally { busy--; }
+  });
+  http.requestTimeout = SEND_MS; http.headersTimeout = SEND_MS;
+  return http;
+}
+
+/** A root-owned file's text, writable by neither its group nor others. */
+async function rootFile(path, what) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.uid !== 0 || (st.mode & 0o022)) throw Error(`host-${what}-untrusted`);
+    return await handle.readFile('utf8');
+  } finally { await handle.close(); }
+}
+
+if (isMain(import.meta.url)) setImmediate(async () => {
+  if (process.argv[2] === '--presence' && process.argv.length === 5 && WORLD.test(process.argv[3].split('/').at(-1)) && GRANT.test(process.argv[4])) return presenceChild(process.argv[3], process.argv[4]);
+  try {
+    if (process.getuid?.() !== 0) throw Error('host-root-only');
+    if (process.argv.length !== 2) throw Error('host-arguments-refused');
+    const config = JSON.parse(await rootFile(CONFIG, 'config'));
+    const key = (await rootFile(KEY_FILE, 'key')).trim();
+    const machines = readMachines();
+    const here = machines ? machines.machines[machines.here].address : null;
+    const named = process.env.SOULS_HOST_DIRECTORY;
+    if (named && !machines?.machines[named]) throw Error('host-directory-unlisted');
+    const directory = named ? machines.machines[named].address : null;
+    if (here && !privateAddress(here)) throw Error('host-address-public');
+    const port = Number(process.env.SOULS_HOST_PORT ?? PORT);
+    const agent = verbs(config);
+    for (const address of here && !loopback(here) ? ['127.0.0.1', here] : ['127.0.0.1']) {
+      const http = server(agent, { key, directory });
+      await new Promise((yes, no) => http.once('error', no).listen(port, address, yes));
+      console.log(`host: listening ${address}:${port}`);
+    }
+  } catch (error) { console.error(`host: ${error.message}`); process.exitCode = 1; }
+});

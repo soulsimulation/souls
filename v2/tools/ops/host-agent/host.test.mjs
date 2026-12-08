@@ -1,0 +1,166 @@
+// souls-host (#6538): each verb's good case on a temporary folder, through the HTTP server, and its refusals: a wrong
+// key, no key, an unknown verb, a made-up world, a well-formed world with no folder, a body over the bound and a source
+// that is not listed, each refused by name with nothing written.
+//   node --test v2/tools/ops/host-agent/host.test.mjs
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createServer } from 'node:net';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { privateAddress, server, sliceNumbers, verbs } from './host.mjs';
+
+const KEY = 'c'.repeat(64), WORLD = `${'1'.repeat(32)}-${'e'.repeat(32)}-0`, LINEAGE = '1'.repeat(32);
+const NOW = 1_800_000_000_000;
+
+async function fixture(options = {}) {
+  const scratch = resolve('.local'); await mkdir(scratch, { recursive: true });
+  const dir = await mkdtemp(join(scratch, 'host-'));
+  const config = { format: 'souls/placement/1', build: `1220${'3'.repeat(64)}`, worldsRoot: join(dir, 'worlds'), templates: join(dir, 'templates'),
+    library: join(dir, 'library'), placement: join(dir, 'placement'), backup: join(dir, 'backup'), worldRoutes: join(dir, 'routes/worlds.json'),
+    routesOut: join(dir, 'slugs'), portFirst: 7500, portLast: 7502, directory: 'http://localhost:7310', originUpstream: 'http://localhost:7320' };
+  await mkdir(join(config.placement, 'status'), { recursive: true });
+  await mkdir(join(config.worldsRoot, 'worlds', WORLD), { recursive: true });
+  const placed = [], logs = [], f = {};
+  const agent = verbs(config, { now: () => NOW, log: line => logs.push(line),
+    archive: async (c, request) => { await f.gate; placed.push(['archive', request]); return request.startsWith('f'); },
+    place: async (c, request) => { placed.push(['place', request]); },
+    facts: async () => 'machine-facts/1 cores=8 mem_gb=31.3\n', slice: join(dir, 'slice'), ...options });
+  // A caller's address comes from a header only in this test, so one loopback server can stand for any source.
+  const http = server(agent, { key: KEY, directory: '10.0.0.1', source: req => req.headers['x-test-source'] ?? req.socket.remoteAddress, log: line => logs.push(line) });
+  await new Promise(yes => http.listen(0, '127.0.0.1', yes));
+  const url = `http://127.0.0.1:${http.address().port}`;
+  const call = async (verb, body = {}, { key = KEY, from, raw } = {}) => {
+    const headers = { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}), ...(from ? { 'x-test-source': from } : {}) };
+    const res = await fetch(`${url}/v1/${verb}`, { method: 'POST', headers, body: raw ?? JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  const close = async () => { http.close(); await rm(dir, { recursive: true, force: true }); };
+  return Object.assign(f, { dir, config, agent, call, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
+}
+
+test('A1 request: a placement or an archive request is run, once at a time, and a repeat while waiting is the same one', async () => {
+  const f = await fixture();
+  try {
+    const one = 'a'.repeat(64), archived = 'f'.repeat(64);
+    let open; f.gate = new Promise(yes => { open = yes; });
+    assert.deepEqual(await f.call('request', { request: one }), { status: 202, body: { request: one, accepted: true } });
+    await f.call('request', { request: one });
+    await f.call('request', { request: archived });
+    open(); await f.agent.idle();
+    assert.deepEqual(f.placed, [['archive', one], ['place', one], ['archive', archived]]);
+  } finally { await f.close(); }
+});
+
+test('A1 status: by name and lineage, as directoryd reads it: placed, still placing, or none', async () => {
+  const f = await fixture();
+  try {
+    const status = join(f.config.placement, 'status');
+    assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body, { state: 'none' });
+    const phase = { request: 'a'.repeat(64), name: 'new-world', lineage: LINEAGE, creator: `${'2'.repeat(32)}:0`, instance: WORLD, port: 7500, ready: false };
+    await writeFile(join(status, phase.request), JSON.stringify(phase));
+    await utimes(join(status, phase.request), NOW / 1000 - 60, NOW / 1000 - 60);
+    assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body, { state: 'unknown', why: 'placing' });
+    await utimes(join(status, phase.request), NOW / 1000 - 3600, NOW / 1000 - 3600);
+    assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body, { state: 'none' });
+    await writeFile(join(status, phase.request), JSON.stringify({ ...phase, ready: true }));
+    assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body,
+      { state: 'placed', request: phase.request, instance: WORLD, creator: phase.creator, port: 7500 });
+    assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'none' });
+  } finally { await f.close(); }
+});
+
+test('A1 tokens: both files whole, renamed into place, no temporary left', async () => {
+  const f = await fixture();
+  try {
+    await writeFile(join(f.folder, 'tokens'), 'the old line\n');
+    const tokens = `# World-bound pairing authority\n${`soul-${'0'.repeat(32)}-1 ${'ab'.repeat(32)}\n`.repeat(5000)}`;
+    const res = await f.call('tokens', { world: WORLD, tokens, souls: 'retired soul-x\n' });
+    assert.deepEqual(res, { status: 200, body: { world: WORLD, written: ['tokens', 'tokens.souls'] } });
+    assert.equal(await readFile(join(f.folder, 'tokens'), 'utf8'), tokens);
+    assert.equal(await readFile(join(f.folder, 'tokens.souls'), 'utf8'), 'retired soul-x\n');
+    assert.deepEqual((await f.call('tokens', { world: WORLD, tokens: 'one\n' })).body.written, ['tokens']);
+    assert.deepEqual((await readdir(f.folder)).sort(), ['tokens', 'tokens.souls']);
+  } finally { await f.close(); }
+});
+
+test('A1 presence: the one line of the gateway control socket, and its answer passed back', async () => {
+  const f = await fixture({ ask: undefined });
+  const lines = [];
+  // A gateway's control socket: one line in, one word out. Its path is made short from the folder, as the child does.
+  const gateway = createServer(socket => {
+    let line = ''; socket.on('data', c => { line += c; });
+    socket.on('end', () => { lines.push(line); socket.end(line === `presence/1 soul-${'0'.repeat(32)}-1\n` ? 'connected\n' : 'disconnected\n'); });
+  });
+  const back = process.cwd();
+  try {
+    process.chdir(f.folder);
+    await new Promise(yes => gateway.listen('ctl.sock', yes));
+    await chmod('ctl.sock', 0o600);
+    process.chdir(back);
+    assert.deepEqual((await f.call('presence', { world: WORLD, grant: `soul-${'0'.repeat(32)}-1` })).body, { world: WORLD, presence: 'connected' });
+    assert.deepEqual((await f.call('presence', { world: WORLD, grant: `soul-${'9'.repeat(32)}-1` })).body, { world: WORLD, presence: 'disconnected' });
+    assert.deepEqual(lines, [`presence/1 soul-${'0'.repeat(32)}-1\n`, `presence/1 soul-${'9'.repeat(32)}-1\n`]);
+    gateway.close();
+    assert.deepEqual((await f.call('presence', { world: WORLD, grant: `soul-${'0'.repeat(32)}-1` })).body.presence, 'unavailable');
+    assert.equal((await f.call('presence', { world: WORLD, grant: 'operator x' })).body.refused, 'host-body-invalid');
+  } finally { process.chdir(back); gateway.close(); await f.close(); }
+});
+
+test('A1 souls: what health.json counts, with its age; none when there is no file', async () => {
+  const f = await fixture();
+  try {
+    assert.deepEqual((await f.call('souls', { world: WORLD })).body, { world: WORLD, souls: null, activities: null, at_unix_ms: null, age_ms: null });
+    await writeFile(join(f.folder, 'health.json'), JSON.stringify({ at_unix_ms: NOW - 4000, souls: 3, activities: 1, ticks: { count: 9 } }));
+    assert.deepEqual((await f.call('souls', { world: WORLD })).body, { world: WORLD, souls: 3, activities: 1, at_unix_ms: NOW - 4000, age_ms: 4000 });
+  } finally { await f.close(); }
+});
+
+test('A1 facts: the facts line and the slice\'s four numbers, as directoryd\'s fit reads them', async () => {
+  const f = await fixture();
+  try {
+    assert.deepEqual((await f.call('facts')).body, { facts: 'machine-facts/1 cores=8 mem_gb=31.3', slice: null });
+    const slice = join(f.dir, 'slice'); await mkdir(slice);
+    await writeFile(join(slice, 'memory.stat'), 'file 9\nanon 1048576\n');
+    await writeFile(join(slice, 'memory.max'), 'max\n');
+    await writeFile(join(slice, 'pids.current'), '120\n');
+    await writeFile(join(slice, 'pids.max'), '4096\n');
+    assert.deepEqual((await f.call('facts')).body.slice, { anon: 1048576, cap: null, tasks: 120, tasks_max: 4096 });
+    await writeFile(join(slice, 'memory.max'), '8589934592\n');
+    assert.deepEqual(await sliceNumbers(slice), { anon: 1048576, cap: 8589934592, tasks: 120, tasks_max: 4096 });
+  } finally { await f.close(); }
+});
+
+test('A2 refusals by name, and nothing written: key, verb, world, size, source', async () => {
+  const f = await fixture();
+  try {
+    const good = { world: WORLD, tokens: 'x\n' };
+    const cases = [
+      ['a wrong key', 'tokens', good, { key: 'd'.repeat(64) }, 401, 'host-key-refused'],
+      ['no key', 'tokens', good, { key: null }, 401, 'host-key-refused'],
+      ['an unknown verb', 'shell', { command: 'id' }, {}, 404, 'host-verb-unknown'],
+      ['a made-up world name', 'tokens', { ...good, world: '../../etc' }, {}, 400, 'host-world-invalid'],
+      ['a well-formed world with no folder', 'tokens', { ...good, world: `${'2'.repeat(32)}-${'e'.repeat(32)}-0` }, {}, 404, 'host-world-unknown'],
+      ['a body over the bound', 'tokens', { ...good, tokens: 'x'.repeat((1 << 20) + 1) }, {}, 413, 'host-body-too-large'],
+      ['a body over the bound for another verb', 'souls', { world: WORLD, pad: 'x'.repeat(64 << 10) }, {}, 413, 'host-body-too-large'],
+      ['a source that is not listed', 'tokens', good, { from: '10.0.0.9' }, 403, 'host-source-unlisted'],
+      ['a request that is not a request', 'request', { request: 'a' }, {}, 400, 'host-request-invalid'],
+      ['a body that is not JSON', 'tokens', null, { raw: '{' }, 400, 'host-body-invalid'],
+    ];
+    for (const [what, verb, body, options, status, name] of cases) {
+      assert.deepEqual(await f.call(verb, body, options), { status, body: { refused: name } }, what);
+    }
+    assert.deepEqual(await readdir(f.folder), [], 'nothing written');
+    assert.deepEqual(f.placed, [], 'nothing placed');
+    // the directory's listed address is let in
+    assert.equal((await f.call('tokens', good, { from: '10.0.0.1' })).status, 200);
+    const log = f.logs.join('\n');
+    assert.ok(!log.includes(KEY) && !log.includes('d'.repeat(64)) && !log.includes('xxxx'), 'no key and no body in the log');
+    assert.match(log, /host: refused host-source-unlisted \(tokens from 10\.0\.0\.9\)/);
+  } finally { await f.close(); }
+});
+
+test('it listens only on a private address, and needs a key of the right form', () => {
+  for (const a of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.2', '100.64.0.1']) assert.ok(privateAddress(a), a);
+  for (const a of ['8.8.8.8', '172.32.0.1', '100.128.0.1', '0.0.0.0']) assert.ok(!privateAddress(a), a);
+  assert.throws(() => server({}, { key: 'short' }), /host-key-invalid/);
+});
