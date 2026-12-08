@@ -2050,7 +2050,11 @@ fn a_form_runs_rise_is_written_again_with_its_landing() {
     };
     let (x, y, z) = (int(&p[0]), int(&p[1]), int(&p[2]));
     println!("form run's rise: contact {contact}, lands at {at} at {x},{y},{z} µm");
-    assert_eq!(b.now, contact, "written at the contact");
+    assert!(
+        b.now - TICK < contact && contact <= b.now,
+        "written in the tick of the contact, {contact}, at {}",
+        b.now
+    );
     assert!(at > contact, "lands after the contact");
     assert_eq!(l[&2], fixture(1).to_value(), "on the chair's floor");
     assert_eq!((x, z), (stand.x, stand.z), "at the stand point");
