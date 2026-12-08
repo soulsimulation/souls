@@ -11,12 +11,13 @@ import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, type Entity, type PlanFrame } from './follow-page.ts';
-import { freshOpening, inView, Programme, PROGRAMME, type Beat, type ProgrammeChoice, type Scale } from './broadcast-programme.ts';
+import { freshOpening, inView, Programme, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
+import { freshOpening as freshStep, Sequences, SEQUENCES, type Beat as Step, type Scale } from './broadcast-sequences.ts';
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 
-/** `souls` (#6883): the Souls the shot films. `scale` (#6509): the scale its beat asked. */
-export type StageShot = { pose: Pose; beat: Beat; lead: string; move: MoveKind | null; souls: string[]; scale: Scale };
+/** `souls` (#6883): the Souls the shot films. `scale` (#6509, `?shots=sequences` only): the scale its beat asked. */
+export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | null; souls: string[]; scale?: Scale };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -26,7 +27,7 @@ export type StageRoute = (kind: 'soul' | 'scene') => boolean;
 export class BroadcastStage {
   readonly follow = new NewFollow();
   private readonly finder = new GroupFinder();
-  private readonly programme: Programme;
+  private readonly programme: Programme | Sequences;
   /** The finder's steady clock (seconds of frames shown), and the groups of the last update. */
   private t = 0; private groups: Group[] = [];
   /** The last cut of Broadcast's one clock already told to the planner (wall seconds), and since when the planner has
@@ -35,7 +36,7 @@ export class BroadcastStage {
   /** Off the planner (a town view, a ride, the old path, nothing): the next shot starts afresh. */
   private away = true;
   /** The beat on screen, for the cut log. */
-  beat: Beat | null = null;
+  beat: Beat | Step | null = null;
   /** #5765: the pans and gentle zooms on top of the planner's pose; the planner's own last pose (it is handed back
    *  its own view, not the moved one) and the one shown; the lead, and whether it was acting or speaking last frame. */
   private readonly moves = new Moves();
@@ -44,7 +45,9 @@ export class BroadcastStage {
   /** #6509: what each Soul of the choice's scene was drawn doing last frame, and since when it acts (seconds). */
   private readonly doing = new Map<string, string>(); private readonly acting = new Map<string, number>();
 
-  constructor(seed: number) { this.programme = new Programme(seed); }
+  /** `sequences` (#6509, `?shots=sequences`): a choice is covered by sequences of scales and moves
+   *  (broadcast-sequences.ts), not the programme's timetable. */
+  constructor(seed: number, sequences = false) { this.programme = sequences ? new Sequences(seed) : new Programme(seed); }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
 
@@ -103,7 +106,7 @@ export class BroadcastStage {
       for (const [id, e] of Object.entries(f.entities)) {
         if (!e || group.members.includes(id) || !e.activity) continue;
         const d = Math.hypot(e.p[0] - c[0], e.p[2] - c[1]);
-        if (d <= PROGRAMME.near) near.push([id, d]);
+        if (d <= SEQUENCES.near) near.push([id, d]);
       }
       return near.sort((x, y) => x[1] - y[1]).map(([id]) => id);
     };
@@ -127,7 +130,9 @@ export class BroadcastStage {
     // (#5708: a fresh beat, made because the framing was held too long, is a cut to a clearly different one: on its
     // first frame only)
     const souls = input.members.filter((m) => !!f.entities[m.id]);
-    if ((b.fresh || freshOpening(this.beat, b, choice, this.shownKey)) && b !== this.beat) input.fresh = true;
+    const asked = 'scale' in b ? b as Step : null;
+    const opens = asked ? freshStep(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
+    if ((b.fresh || opens) && b !== this.beat) input.fresh = true;
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     this.beat = b; this.shownKey = choice.key;
@@ -138,12 +143,12 @@ export class BroadcastStage {
     const act = f.entities[b.lead]?.activity, acting = typeof act === 'string' && !PLAIN.test(act), talking = speaking.has(b.lead);
     const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
-    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ask: { scale: b.scale, move: b.move } });
+    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(asked ? { ask: { scale: asked.scale, move: asked.move } } : {}) });
     this.planned = out;
     this.moved = m.move ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
-    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move, souls: shows, scale: b.scale };
+    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move, souls: shows, ...(asked ? { scale: asked.scale } : {}) };
   }
 }
 
