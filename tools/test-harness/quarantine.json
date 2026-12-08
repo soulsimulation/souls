@@ -117,17 +117,17 @@
       "step": "V3-launcher-unit",
       "id": "existing pinned native editKinds accepts the exact import identity (optional decoder integration)",
       "status": "skip",
-      "reason": "skips without SOULS_REPLICA_PKG (a built replica wasm package); the gate image has no Rust toolchain or prebuilt package, so it always skips there; the recorded-answer controls in the same file still run (#5744)",
+      "reason": "skips without SOULS_REPLICA_PKG (a built replica wasm package); the gate image has no Rust toolchain or prebuilt package, so it always skips there; CI's decoder job builds the package and runs it, failing if it skips (#5744)",
       "owner": "#5744",
-      "exit": "the gate or CI's launcher job stages a prebuilt replica package and sets SOULS_REPLICA_PKG; then drop this entry"
+      "exit": "the gate image stages a prebuilt replica package and sets SOULS_REPLICA_PKG; until then CI's decoder job is where it runs"
     },
     {
       "step": "V4-web",
       "id": "K41: the page's edit intent carries the same batch the daemon's wireEdit makes",
       "status": "skip",
-      "reason": "skips without SOULS_REPLICA_PKG (a built replica wasm package); the gate image has no Rust toolchain or prebuilt package, so it always skips there; the other K41 tests in the same file still run (#6097)",
+      "reason": "skips without SOULS_REPLICA_PKG (a built replica wasm package); the gate image has no Rust toolchain or prebuilt package, so it always skips there; CI's decoder job builds the package and runs it, failing if it skips (#5744)",
       "owner": "#6097",
-      "exit": "the gate or CI's web job stages a prebuilt replica package and sets SOULS_REPLICA_PKG; then drop this entry"
+      "exit": "the gate image stages a prebuilt replica package and sets SOULS_REPLICA_PKG; until then CI's decoder job is where it runs"
     }
   ],
   "scopeExclusions": [

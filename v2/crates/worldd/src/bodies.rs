@@ -3938,4 +3938,185 @@ mod taken_tests {
             assert_eq!(b.taken_by(walker, ground, p), taken, "at rest {mm} mm off");
         }
     }
+
+    /// #6950: an activity's members at rest keep no room from their co-members' places, as a holder of one of its
+    /// places keeps none. Twelve at rest on a 1.2 m grid, all members of one activity (as the world says each tick);
+    /// the six odd ones walk to their places on a ring of twelve round the grid's middle while the six even ones stay
+    /// at rest. Each walker ends on its place, not a ring out where a resting co-member stands within both radii of it.
+    #[test]
+    fn a_member_at_rest_keeps_a_co_member_off_its_place() {
+        let grid = [
+            (-0.6, 0.0),
+            (0.6, 0.0),
+            (-1.8, 0.0),
+            (1.8, 0.0),
+            (-1.8, -1.2),
+            (-0.6, -1.2),
+            (0.6, -1.2),
+            (1.8, -1.2),
+            (-1.8, 1.2),
+            (-0.6, 1.2),
+            (0.6, 1.2),
+            (1.8, 1.2),
+        ];
+        let at: Vec<(Id, Vec3)> = grid
+            .iter()
+            .enumerate()
+            .map(|(i, (x, z))| {
+                (
+                    id(i as u64 + 1),
+                    Vec3::new((x * 1e6) as i64, 0, 30 * M + (z * 1e6) as i64),
+                )
+            })
+            .collect();
+        let (mut b, ground) = world(&at);
+        b.runner.activity_memberships(
+            at.iter()
+                .map(|(who, _)| (*who, BTreeSet::from([id(100)])))
+                .collect(),
+        );
+        let r = 900_000.0 * 12.0 / std::f64::consts::TAU;
+        // The six odd members walk to their ring places; the six even ones stand at rest (one waiting for its move).
+        let todo: Vec<(Id, Id, Id, Id, Vec3, Quat)> = (0..12u32)
+            .map(|i| {
+                let a = std::f64::consts::TAU * f64::from(i) / 12.0;
+                let p = Vec3::new((r * a.sin()) as i64, 0, 30 * M + (r * a.cos()) as i64);
+                (
+                    id(100),
+                    id(u64::from(i) + 1),
+                    id(200 + u64::from(i)),
+                    ground,
+                    p,
+                    Quat::IDENTITY,
+                )
+            })
+            .filter(|t| t.1.counter() % 2 == 1)
+            .collect();
+        let mut left = todo.clone();
+        let mut now = b.runner.now;
+        // Each walker ends a body's clearance from every body at rest (both radii, 560 mm): its place is never inside
+        // another body. On its way it keeps the room any walk keeps passing a body (the crowd gate's 300 mm, #6523).
+        let resting: Vec<Vec3> = at
+            .iter()
+            .filter(|(who, _)| who.counter() % 2 == 0)
+            .map(|(_, p)| *p)
+            .collect();
+        let mut nearest = i128::MAX;
+        for _ in 0..600 {
+            let done = b.take_places(&left);
+            left.retain(|t| !done.contains(&(t.0, t.1)));
+            if left.is_empty() {
+                break;
+            }
+            now += 50_000;
+            b.step(now);
+            for t in &todo {
+                let p = b.runner.controller.body(t.1).expect("a body").pose.position;
+                for q in &resting {
+                    nearest = nearest
+                        .min((i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt());
+                }
+            }
+        }
+        let ended = todo
+            .iter()
+            .flat_map(|t| {
+                let p = b.runner.controller.body(t.1).expect("a body").pose.position;
+                resting.iter().map(move |q| {
+                    (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt()
+                })
+            })
+            .min()
+            .unwrap_or(i128::MAX);
+        println!("nearest a body at rest: {nearest} µm on the way, {ended} µm at the end");
+        assert!(
+            nearest >= 300_000,
+            "a walker passed {nearest} µm from a body at rest"
+        );
+        assert!(
+            ended >= 2 * i128::from(Size::Standard.radius_mm()) * 1000,
+            "a walker ended {ended} µm from a body at rest"
+        );
+        let off: Vec<i128> = todo
+            .iter()
+            .map(|t| {
+                let p = b.runner.controller.body(t.1).expect("a body").pose.position;
+                (i128::from(p.x - t.4.x).pow(2) + i128::from(p.z - t.4.z).pow(2)).isqrt()
+            })
+            .collect();
+        assert!(
+            off.iter().all(|d| *d <= 150_000),
+            "off their places {off:?} µm"
+        );
+    }
+
+    /// #6950: a co-member at rest on a walker's very place keeps it: the walker is granted another place (a ring out,
+    /// as every crowded walk is), its walk ends there and does not hang, a body's room from the member, which is not
+    /// moved.
+    #[test]
+    fn a_co_member_at_rest_on_a_walkers_place_keeps_it() {
+        let (walker, member) = (id(1), id(2));
+        let place = Vec3::new(0, 0, 30 * M);
+        let (mut b, ground) = world(&[(walker, Vec3::new(0, 0, 33 * M)), (member, place)]);
+        b.runner.activity_memberships(
+            [walker, member]
+                .into_iter()
+                .map(|who| (who, BTreeSet::from([id(100)])))
+                .collect(),
+        );
+        let todo = [(id(100), walker, id(200), ground, place, Quat::IDENTITY)];
+        let mut now = b.runner.now;
+        let (mut walk, mut ended, mut nearest) = (None, None, i128::MAX);
+        for _ in 0..600 {
+            if b.take_places(&todo).contains(&(id(100), walker)) {
+                break;
+            }
+            walk = walk.or_else(|| b.place_moves.get(&(id(100), walker)).copied());
+            now += 50_000;
+            for (w, how) in b.step(now) {
+                if Some(w) == walk {
+                    ended = Some(how);
+                }
+            }
+            let p = b
+                .runner
+                .controller
+                .body(walker)
+                .expect("a body")
+                .pose
+                .position;
+            nearest = nearest
+                .min((i128::from(p.x - place.x).pow(2) + i128::from(p.z - place.z).pow(2)).isqrt());
+        }
+        let moved = b
+            .runner
+            .controller
+            .body(member)
+            .expect("a body")
+            .pose
+            .position;
+        let end = b
+            .runner
+            .controller
+            .body(walker)
+            .expect("a body")
+            .pose
+            .position;
+        let off = (i128::from(end.x - place.x).pow(2) + i128::from(end.z - place.z).pow(2)).isqrt();
+        println!("walk ended {ended:?}, {off} µm from the member; nearest the member {nearest} µm");
+        assert!(walk.is_some(), "a walk to its place was started");
+        // Its named outcome: done, on the place a ring out (one pitch off, within a walk's arrival), never short of it
+        // as near as the crowd allows, nor refused.
+        assert_eq!(ended, Some(Ok(())), "the walk ends done");
+        let pitch = i128::from(sim::spots::PITCH);
+        assert!(
+            (off - pitch).abs() <= 60_000,
+            "it ends on the place a ring out, {off} µm from the member"
+        );
+        assert_eq!(moved, place, "the member at rest is not moved");
+        assert!(
+            nearest >= 2 * i128::from(Size::Standard.radius_mm()) * 1000,
+            "the walker came {nearest} µm from the member at rest"
+        );
+    }
 }

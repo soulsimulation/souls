@@ -784,6 +784,9 @@ pub struct Runner {
     crews: BTreeSet<Id>,
     /// All current activity memberships by body, supplied by the authoritative world each tick.
     activity_memberships: BTreeMap<Id, BTreeSet<Id>>,
+    /// The pairs of bodies that hold each other now (two walking hand in hand), lower id first, as the world last
+    /// read them. Set by the world each tick ([`Runner::holding_each_other`]).
+    held_pairs: BTreeSet<(Id, Id)>,
     /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
     /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
     places_of: BTreeMap<Id, Id>,
@@ -1219,6 +1222,7 @@ impl Runner {
             carried: Vec::new(),
             crews: BTreeSet::new(),
             activity_memberships: BTreeMap::new(),
+            held_pairs: BTreeSet::new(),
             places_of: BTreeMap::new(),
         }
     }
@@ -1343,7 +1347,7 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks, granted, crews, places_of) = (
+        let (controller, fields, staying, asks, granted, crews, places_of, memberships) = (
             &self.controller,
             &self.fields,
             &self.staying,
@@ -1351,34 +1355,59 @@ impl Runner {
             &self.granted,
             &self.crews,
             &self.places_of,
+            &self.activity_memberships,
         );
+        // The things and activities whose places live walks go to (#6950): a body that asks for no place and belongs
+        // to one of them stands among its co-members' places.
+        let walked_to: BTreeSet<Id> = asks
+            .values()
+            .filter_map(|(_, order)| places_of.get(order))
+            .copied()
+            .collect();
         let bodies: Vec<&Moved> = controller.bodies().collect();
         let running = self.running_bodies();
-        crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
-            who: b.id,
-            node: node_of(b),
-            at: b.pose.position,
-            waiting: waiting(fields.get(&b.id)),
-            crossing: controller.carrying(b.id),
-            carried: controller.carried(b.id),
-            staying: staying.contains(&b.id),
+        crate::par::map(&bodies, self.threads, CHUNK * 4, |b| {
             // An ask stands while its order lasts and the body is not held (walked out by the world), and only while its
             // walk runs or holds its granted place (#5760): a body at rest whose place a change of the ground took away
             // walks nowhere, so a place granted it afresh would keep others off a spot it never stands on. It keeps its
             // room where it stands, as any body at rest does.
-            spot: asks
+            let spot = asks
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
                 .filter(|_| running.contains(&b.id) || granted.contains_key(&b.id))
-                .copied(),
-            // Held off the ground or moved by a skill, it is not at rest.
-            rests: !running.contains(&b.id)
-                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
-            crew: crews.contains(&b.id),
-            place_of: asks
+                .copied();
+            // Asking for no place, a member of an activity whose places others walk to now (the first such in id
+            // order): its co-members' places keep no room from where it stands (#6950).
+            let place_of = asks
                 .get(&b.id)
                 .and_then(|(_, order)| places_of.get(order))
-                .copied(),
+                .or_else(|| {
+                    memberships
+                        .get(&b.id)
+                        .filter(|_| spot.is_none())
+                        .and_then(|of| of.iter().find(|a| walked_to.contains(a)))
+                })
+                .copied();
+            Mark {
+                who: b.id,
+                node: node_of(b),
+                at: b.pose.position,
+                waiting: waiting(fields.get(&b.id)),
+                crossing: controller.carrying(b.id),
+                carried: controller.carried(b.id),
+                staying: staying.contains(&b.id),
+                spot,
+                // Held off the ground or moved by a skill, it is not at rest.
+                rests: !running.contains(&b.id)
+                    && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
+                crew: crews.contains(&b.id),
+                holds: crews.contains(&b.id)
+                    && !running.contains(&b.id)
+                    && controller
+                        .claims(b.id)
+                        .is_some_and(|k| !k.running().is_empty()),
+                place_of,
+            }
         })
     }
 
@@ -1498,6 +1527,25 @@ impl Runner {
     /// join or leave; only a shared current activity exempts a pair from follower clearance.
     pub fn activity_memberships(&mut self, memberships: BTreeMap<Id, BTreeSet<Id>>) {
         self.activity_memberships = memberships;
+    }
+
+    /// The pairs of bodies that hold each other now, in either order.
+    pub fn holding_each_other(&mut self, pairs: impl IntoIterator<Item = (Id, Id)>) {
+        self.held_pairs = pairs
+            .into_iter()
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
+    }
+
+    /// Whether bodies `a` and `b` share one claim now, as the world last said: they hold each other
+    /// ([`Runner::holding_each_other`]) or carry the same load ([`Runner::carrying`]). Being members of one activity
+    /// is not enough: a build's holder and its carrier hold different things.
+    pub fn shares_claim(&self, a: Id, b: Id) -> bool {
+        self.held_pairs.contains(&(a.min(b), a.max(b)))
+            || self
+                .carried
+                .iter()
+                .any(|l| l.carriers.contains(&a) && l.carriers.contains(&b))
     }
 
     /// Guard standing Follow orders before their inputs are handed on and logged. These skills belong to

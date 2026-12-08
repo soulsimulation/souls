@@ -40,7 +40,9 @@ service and data names stay `sim-*`. Every listed world runs the engine's `world
 - **No required gate receipt.** The input `gate` defaults to `report`: the job `receipts` is skipped and nothing
   waits for a Modal gate receipt. `gate=required` restores the old check ([accepted exceptions](#accepted-exceptions)).
 - **The nightly.** A release is main at a green nightly (`ci.yml`'s daily full-scope run on main, 06:23 UTC), or its
-  summary says why not. No workflow checks this today: the release owner reads the last daily run and writes why.
+  summary says why not. `release-v2.yml`'s preflight prints the last completed daily run's result, commit and age; a
+  real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
+  that reason is then the first line of the summary (a dry run says what a real run would do and goes on; #6397).
 - **The checks at the head.** `v2/tools/ops/release/release.sh checks` refuses a head where `ci-ok`, the seven v2
   CI legs, `scrub-guard` or `gitleaks` has not passed. The merge queue's green `ci` run at the head counts, so a
   merged fix needs no run of its own on main ([the list](../v2/docs/release.md#the-checks-a-release-head-must-pass)).
@@ -93,13 +95,20 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    world's library entries); then, in a real release, the move by canary (one world, every other world, the gateway,
    the directory and the viewers' origin); New world on this build (every template republished and dry-run forked,
    check only in a dry run); and the news entry once every world runs the build.
+   Then its job **front-check** reads the site from outside ([`v2/tools/ops/front-check.mjs`](../v2/tools/ops/front-check.mjs),
+   #6339): every listed world's agent paths (`proxy/front-paths.json`), every file `soulClient.files` names and the
+   skill's version, a Soul's feedback and reports, the connector's card, and the rest of its points; its output is in
+   the summary. A `PROBLEM` fails that job by name and nothing moves back: the worlds stay on the release and the
+   release stays published. A world the front door has no line for, reached through the launcher's relay, passes with
+   a line saying so. A dry run reads `agents`, `files` and `directory` only and never fails.
 5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for
    the eyes' probe, then runs [ship.sh](#shipsh) with `--no-eyes` (and `--no-switch` in a dry run). After the
-   activation and healthz a real ship posts one `release` item to the site feed, whatever the browser checks then
-   say. **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`:
-   the probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
+   activation and healthz the release is live; its `release` item, naming the client the worlds serve (#6352), goes
+   to the site feed only once publish has tagged it (the job `feed`, #6353), and the feed serves no release item whose changelog entry the served page lacks.
+   **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`: the
+   probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
    ship waits up to 45 minutes for the verdict and fails closed without a pass.
 6. **eden-check** and **controls**, once ship has passed. eden-check reads `/w/eden/`: it answers and names the build
    it should. controls clicks every main header control on every moved world's page on the GPU runner, and fails on
@@ -108,7 +117,7 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    `CHANGELOG.md`, tags `v<version>` on the sha, creates the GitHub Release and opens the changelog commit as a pull
    request (`release/changelog-<version>`; the ruleset refuses a direct push to main).
 
-The job `feed` runs only for `feed_only`. **Built by the release run:** the engine in `release-v2.yml`'s job
+The job `feed` runs after publish, and alone for `feed_only` (the retry). **Built by the release run:** the engine in `release-v2.yml`'s job
 `release`, the page in `release.yml`'s job `ship` (`tools/world-launcher/deploy/release.sh`, inside ship.sh's stage).
 A re-run of either builds again.
 

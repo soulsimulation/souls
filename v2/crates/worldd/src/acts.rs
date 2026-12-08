@@ -2063,6 +2063,46 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
     })
 }
 
+/// #6485: the bound effects of `entry`'s own leave for one of the links `held` (their full types) that passes a link on:
+/// a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an unlink of
+/// the actor's own or its stand `here`) and passes a link on (`unlink` with `to: {next: <role>}`). `None` when it has
+/// none ([`Acts::away_leaves`]).
+fn passing_leave(
+    entry: &Json,
+    kind: &str,
+    held: &[String],
+) -> Option<Vec<skills::form_runner::Effect>> {
+    use skills::form_runner::Effect as E;
+    entry
+        .get("forms")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|(form, g)| {
+            let who = g
+                .get("who")
+                .and_then(|w| w.get("link"))
+                .and_then(Json::str)?;
+            if !held.contains(&replica::audience::link_type(kind, who)) {
+                return None;
+            }
+            let effects = skills::form_runner::bind_effects(entry, form).ok()?;
+            let rises = g
+                .get("steps")
+                .and_then(Json::arr)
+                .unwrap_or(&[])
+                .iter()
+                .all(|s| s.get("step").and_then(Json::str) == Some("rise"));
+            let only_out = effects
+                .iter()
+                .all(|e| matches!(e, E::Unlink { all: false, .. } | E::Here));
+            let passes = effects
+                .iter()
+                .any(|e| matches!(e, E::Unlink { to: Some(_), .. }));
+            (rises && only_out && passes).then_some(effects)
+        })
+}
+
 /// #6608: the fields the thing's own leave by rising sets, for links `made`: each form for one of them that only rises
 /// (every step a rise) and stands the actor `here` (a piano's `stop`, a drum kit's), its `set`s to plain values. Leaving
 /// the seat by another act (the body's own rise, a walk off, a form of another thing) leaves the thing as its own
@@ -2112,37 +2152,16 @@ fn seat_args(entry: &Json, form: &str, on: Id, slot: u64) -> skills::form_runner
 
 /// The entries' amounts as F4 reads them (`Forms::kinds`): each entry without its forms and roles, a timed field left
 /// out. An activity's roles are not part of its kind (`Structure::from_entries` leaves them out too): kept, the kind
-/// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`. A
-/// field a `closed` section names declares no audience of its own (it takes the container's, the format's section 9):
-/// it is given the section's, so the entry loads (#6822: a closed container's count, refused for its missing audience,
-/// left the container with no amounts, and its take's fall of the count was refused `field-unknown`).
+/// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`. The
+/// `closed` section is kept: a field it names declares no audience of its own and takes the section's where the entry
+/// becomes a kind (`entry_to_kind`, #6968), so a closed container's count loads and its take's fall of the count is
+/// bound against it (#6822: refused for its missing audience, it left the container with no amounts).
 pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
     let mut loaded = replica::kinds::Kinds::default();
     for (_, entry) in kinds.obj().unwrap_or(&[]) {
         let mut e = entry.clone();
-        let closed = entry.get("closed");
-        let closed_audience = closed.and_then(|c| c.get("audience"));
-        let closed_fields: Vec<&str> = closed
-            .and_then(|c| c.get("fields"))
-            .and_then(Json::arr)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(Json::str)
-            .collect();
         if let Json::Obj(o) = &mut e {
             o.retain(|(k, _)| k != "forms" && k != "roles");
-            if let (Some(audience), Some((_, Json::Obj(state)))) =
-                (closed_audience, o.iter_mut().find(|(k, _)| k == "state"))
-            {
-                for (name, f) in state.iter_mut() {
-                    if let Json::Obj(f) = f
-                        && closed_fields.contains(&name.as_str())
-                        && !f.iter().any(|(k, _)| k == "audience")
-                    {
-                        f.push(("audience".to_owned(), audience.clone()));
-                    }
-                }
-            }
             // A timed field (a kettle's heat) is not an amount, and the kind format cannot hold its default yet:
             // left out, so the entry's amounts load (#3715).
             if let Some((_, Json::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
@@ -2150,9 +2169,9 @@ pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
                 // Nor a schedule (a stall's open times), which no form reads as an amount (#6369).
                 state.retain(|(_, f)| f.get("type").and_then(Json::str) != Some("schedule"));
             }
-            // Nor a stock or a closed section, which the kind format does not read: without them a stocked or closed
-            // container's amounts load, so its take's fall of the count is bound against them (#6369).
-            o.retain(|(k, _)| k != "stock" && k != "closed");
+            // Nor a stock section, which the kind format does not read: without it a stocked container's amounts load,
+            // so its take's fall of the count is bound against them (#6369).
+            o.retain(|(k, _)| k != "stock");
         }
         if let Ok(text) = replica::kinds::entry::entry_to_kind(&e.to_json()) {
             loaded.load(&[("entry", text.as_str())]);
@@ -2916,6 +2935,121 @@ impl Acts {
     /// thing, no.
     pub fn acted(&mut self, body: Id) {
         self.away_stood.remove(&body);
+    }
+
+    /// #6485: the world's entries that take `soul` (its body `body`), away since `since`, out of each thing whose own
+    /// leave passes a link on: a form for a link the Soul (or its body) holds there, which only takes the actor out
+    /// (its steps rises, its effects unlinks of the actor's own and its stand `here`) and passes one of them on
+    /// (`unlink` with `to: {next: <role>}`, a turn). Its unlinks are written as the world, in order
+    /// ([`sim::forms::leave_links`]): the turn it held goes to the next member, or, when it was the last, is only taken
+    /// down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
+    /// thing carries `souls:member-gone` (1 the thing, 2 the body, 3 the Soul, 4 since when it has been away, 5 `1` when a
+    /// link it passed on found nobody left to take it: the round is over), so the rest are told why. A member away
+    /// holds up no round: without this a turn whose holder's agent dropped would wait for it.
+    pub fn away_leaves(
+        &mut self,
+        tree: &Tree,
+        soul: Id,
+        body: Id,
+        since: Micros,
+        now: Micros,
+    ) -> Vec<Effect> {
+        use replica::effects::{Cause, Envelope, Event, Rest};
+        use replica::encode::Value;
+        let mut nodes: Vec<Id> = tree
+            .links_at(soul)
+            .iter()
+            .chain(tree.links_at(body).iter())
+            .filter(|l| {
+                tree.link(l.link).is_some_and(|(_, ends, owner, _)| {
+                    let owning = match owner {
+                        replica::world_model::End::First => ends[0],
+                        replica::world_model::End::Second => ends[1],
+                    };
+                    owning == l.other
+                })
+            })
+            .map(|l| l.other)
+            .collect();
+        nodes.sort();
+        nodes.dedup();
+        let mut out = Vec::new();
+        for node in nodes {
+            let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            let Some(entry) = entry_in(&self.kinds, tree, &n) else {
+                continue;
+            };
+            let Some(kind) = entry.get("kind").and_then(Json::str).map(str::to_owned) else {
+                continue;
+            };
+            let held: Vec<String> = tree
+                .links_at(soul)
+                .iter()
+                .chain(tree.links_at(body).iter())
+                .filter(|l| l.other == node)
+                .map(|l| tree.ty(l).as_str().to_owned())
+                .collect();
+            let leave = passing_leave(&entry, &kind, &held);
+            let Some(effects) = leave else {
+                continue;
+            };
+            let (entries, ended) = match sim::forms::leave_links(
+                tree,
+                node,
+                soul,
+                body,
+                &effects,
+                &mut self.mint,
+                now,
+            ) {
+                Ok(x) => x,
+                Err(r) => {
+                    eprintln!(
+                        "worldd: away {} not taken out of {}: {r}",
+                        replica::world_model::show(soul),
+                        replica::world_model::show(node)
+                    );
+                    continue;
+                }
+            };
+            let said = Event {
+                name: Name::new(replica::activity::MEMBER_GONE).expect("a name"),
+                fields: BTreeMap::from([
+                    (1, node.to_value()),
+                    (2, body.to_value()),
+                    (3, soul.to_value()),
+                    (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
+                    (5, Value::Uint(u64::from(ended))),
+                ]),
+                changes: Vec::new(),
+                rest: Rest::new(),
+            };
+            for (i, (at, audience, body)) in entries.into_iter().enumerate() {
+                let events = (i == 0).then(|| {
+                    let mut e = said.clone();
+                    if let Body::Changes(c) = &body {
+                        e.changes = (0..c.len() as u64).collect();
+                    }
+                    vec![e]
+                });
+                out.push(Effect {
+                    envelope: Envelope {
+                        sequence: 0,
+                        at: now,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience,
+                        node: at,
+                    },
+                    body,
+                    events,
+                    rest: Rest::new(),
+                });
+            }
+        }
+        out
     }
 
     /// #5759, #5774: whether `body`'s form holds it where it stands up when its Soul is away: a seat of another thing (a

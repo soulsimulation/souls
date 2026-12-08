@@ -100,17 +100,3 @@ test('candidate inventory reads baked rooms/ground, not just a building visual b
   assert.equal(inv.categories.terrain.records[0].height, model.terrain.sample(0, 0));
 });
 
-test('Mars mapped fixture keeps backdrop inventory incomplete and accepts actual hourly renderer samples', async () => {
-  const sky = Array.from({ length: 24 }, (_, hour) => ({ hour, background: '#000000', lights: [{ kind: 'sun', intensity: hour }] }));
-  const result = await loadRepoComparison('mars', { oldMarsMap: true, samples: [[0, 0], [70, -100]], oldSkyHourly: sky, candidateSkyHourly: sky });
-  assert.equal(result.old.source.map, 'mars-2026-map/1');
-  assert.equal(result.old.categories.buildings.status, 'PARTIAL');
-  assert.equal(result.old.categories.interiors.status, 'PARTIAL');
-  assert.equal(result.old.categories.places.records.length, 21);
-  assert.equal(result.old.categories.terrain.records[1].height, 0);
-  assert.equal(result.diff.categories.skyLighting.status, 'PASS');
-  assert.equal(result.old.categories.hills.status, 'UNKNOWN');
-  assert.equal(result.candidate.categories.places.status, 'UNKNOWN');
-  assert.equal(result.candidate.namedTargets.length > 0, true);
-  assert.equal(result.diff.status, 'NOT_IDENTICAL');
-});

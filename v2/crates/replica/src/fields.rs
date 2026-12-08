@@ -87,6 +87,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::sky::F_WIND, "sky::F_WIND", On::World),
     r(crate::sky::F_WEATHER_NEXT, "sky::F_WEATHER_NEXT", On::World),
     r(crate::arrival::F_ARRIVAL, "arrival::F_ARRIVAL", On::World),
+    r(crate::arrival::F_POINT, "arrival::F_POINT", On::World),
     r(crate::schedule::F_COURSE, "schedule::F_COURSE", On::Thing),
     r(crate::schedule::F_HOURS, "schedule::F_HOURS", On::Thing),
     r(crate::schedule::F_PLACE, "schedule::F_PLACE", On::Thing),
@@ -160,6 +161,22 @@ pub fn reserved() -> &'static [Reserved] {
 /// The reserved field numbered `n` on things, if one is.
 pub fn on_things(n: u64) -> Option<&'static Reserved> {
     RESERVED.iter().find(|f| f.n == n && f.on == On::Thing)
+}
+
+/// The root fields only the world writes (#6723): an edit that sets one, or creates a node holding it, is refused
+/// with the refusal's name and words. `None` for every other field.
+pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
+    match field {
+        crate::bodies::F_DEFAULT_FAMILY => Some((
+            crate::bodies::DEFAULT_FAMILY_REFUSED,
+            "what the default body is made of is written only by the world",
+        )),
+        crate::arrival::F_POINT => Some((
+            crate::arrival::POINT_REFUSED,
+            "where the world's host puts new Souls is written only by the world",
+        )),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

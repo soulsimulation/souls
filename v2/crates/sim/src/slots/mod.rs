@@ -185,6 +185,34 @@ pub fn rise_point_by(
     Ok(None)
 }
 
+/// Hands `body` into place `key.2` of seat `at` under driver `d` at `now`, held turned as its place faces (#6774), and
+/// marks it among the near where it is held: the place's point on the seat's floor. A sit at its contact and a restart
+/// handing a body back into its seat both take this one path, so a body restored into a seat is seen where it sits, as
+/// one that sat there is, never where the restart first added it standing (#6995).
+fn hand_in(
+    c: &mut Controller,
+    at: &PlaceAt,
+    key: Spot,
+    body: Id,
+    d: Driver,
+    now: Micros,
+) -> R<HandOff> {
+    let frame = Frame {
+        node: key.0,
+        slot: Some(key.1),
+    };
+    let spot = at.spot(key.2);
+    // Everything that can refuse is worked out first: a body is handed in and marked, or neither.
+    let turn = at.turn(key.2)?;
+    let o = at.facing.rotate(spot).map_err(|e| Refusal {
+        name: e.name(),
+        detail: "a place's offset".into(),
+    })?;
+    let h = c.slot_in_turned(body, d, frame, spot, turn, now)?;
+    c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+    Ok(h)
+}
+
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
 /// the seat faces, at the stand point's height.
 fn spot_stand(at: &PlaceAt, k: u32) -> Option<Vec3> {
@@ -527,6 +555,18 @@ pub const CLIMB_RATE: i64 = crate::gaits::WALK.speed / 2;
 /// How far above its floor a restart sets a body down at once, µm ([`Slots::resume`], #5695): a walk's climb in one
 /// 50 ms tick at [`CLIMB_RATE`], 35 mm. A body higher above it is carried down at that rate.
 pub const RESUME_ABOVE: i64 = CLIMB_RATE / 20;
+
+/// The world's tick, µs, as [`RESUME_ABOVE`] counts it.
+const TICK: Micros = 50_000;
+
+/// How long the world's glide takes a body up or down `rise` µm at least (#5695): its ease ([`crate::controller::Glide`],
+/// `3u² − 2u³`) is at its fastest 1.5 times its mean, so `3 × rise ÷ (2 × CLIMB_RATE)`, in whole ticks, keeps every
+/// tick within a walk's climb ([`RESUME_ABOVE`]). 2.05 s for a stage's 940 mm; none for no rise.
+pub fn climb_glide(rise: i64) -> Micros {
+    let per = 2 * i128::from(RESUME_ABOVE);
+    let ticks = (3 * i128::from(rise.max(0)) + per - 1) / per;
+    Micros::try_from(ticks).map_or(Micros::MAX, |t| t.saturating_mul(TICK))
+}
 
 /// [`climb_track`] for a body stepping off a raised standing slot (#5669): from `from`, the slot's point with its
 /// height, level to `edge` (x and z: where its line first stands on the floor, [`Climb::first_on`]), then to `to` on
@@ -1520,14 +1560,26 @@ impl Slots {
         {
             return Err(way_refusal(r.thing, w));
         }
-        let instance = moves.start(c, due, mint, geo, r.body, r.mv, r.thing, now)?;
+        // A body handed in standing to a place above it (#5695) rises with its glide at a walk's climb at most: the
+        // move's start-up, and so its contact and the hand-in, waits as long as that climb takes.
+        let rise = Self::raised(c, at, spot, r.body, r.stance);
+        let paced = rise
+            .map(|(top, y)| climb_glide(top - y))
+            .filter(|&least| r.mv.phases.first().is_some_and(|p| p.length < least))
+            .map(|least| {
+                let mut mv = r.mv.clone();
+                mv.phases[0].length = least;
+                mv
+            });
+        let mv = paced.as_ref().unwrap_or(r.mv);
+        let instance = moves.start(c, due, mint, geo, r.body, mv, r.thing, now)?;
         // A sit begins facing the way the seat faces (P4d D3): the world turns it at once, the page eases it.
         if r.stance == Stance::Sit
             && let Some(d) = moves.driver(instance)
         {
             c.set(r.body, d, Part::Facing(at.sat_facing()?))?;
         }
-        let from = self.glide_on(c, moves, floors, at, spot, r.body, instance, now);
+        let from = self.glide_on(c, moves, floors, at, spot, r.body, rise, instance, now);
         let key = (r.thing, slot, spot);
         self.held.insert(
             key,
@@ -1609,7 +1661,6 @@ impl Slots {
             return refuse("place-unknown", show(thing));
         };
         let n = place.place.slot;
-        let position = |k| place.spot(k);
         let own = was.and_then(|p| {
             (0..place.most())
                 .find(|&k| place.spot(k) == p && !self.held.contains_key(&(thing, n, k)))
@@ -1621,18 +1672,12 @@ impl Slots {
                 format!("{}: held by {}", show(thing), by.join(", ")),
             );
         };
-        let position = position(spot);
         if self.by_body.contains_key(&body) {
             return refuse("place-already-held", show(body));
         }
         let key = (thing, n, spot);
-        let frame = Frame {
-            node: thing,
-            slot: Some(n),
-        };
-        let turn = place.turn(spot)?;
         let d = c.claim(body, &seated_shape())?;
-        c.slot_in_turned(body, d, frame, position, turn, at)?;
+        hand_in(c, place, key, body, d, at)?;
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,
@@ -1718,10 +1763,31 @@ impl Slots {
         }
     }
 
+    /// The height of place `spot` in seat `at` and `body`'s own, on the floor's frame, when `body` is handed in
+    /// standing (`stance`) and that place stands more than [`RESUME_ABOVE`] above it (#5695): a raised standing place,
+    /// which it rises to with its glide. None for a sit or a lie, a place level with it, or a body off the floor's frame.
+    fn raised(
+        c: &Controller,
+        at: &PlaceAt,
+        spot: u32,
+        body: Id,
+        stance: Stance,
+    ) -> Option<(i64, i64)> {
+        let p = c.body(body)?.pose;
+        if stance != Stance::Stand || p.frame.node != at.floor {
+            return None;
+        }
+        let top = at.point.y + at.facing.rotate(at.spot(spot)).ok()?.y;
+        (top - p.position.y > RESUME_ABOVE).then_some((top, p.position.y))
+    }
+
     /// A sit's glide onto its seat over its start-up (P4d D2): from where `body` stands to its place `spot` in seat
-    /// `at` on the floor's frame (its own height kept), arriving at the move's contact. None, and no glide (it is
+    /// `at` on the floor's frame (its own height kept, but for a raised standing place's), arriving at the move's contact. None, and no glide (it is
     /// handed over at contact as before), when it does not stand on the seat's floor, the way from the seat to it is
     /// no way out ([`Climb::way_out`], as a step off's), or it is nearer than [`STEP_OFF_MIN`]. Where it began.
+    /// A raised standing place ([`Slots::raised`], `rise` its height) is glided up to as well, the start-up lasting
+    /// at least [`climb_glide`] (#5695); where it would be no glide, it glides in height only, and the hand-in at
+    /// contact moves it the rest of the way as before.
     #[allow(clippy::too_many_arguments)]
     fn glide_on(
         &self,
@@ -1731,23 +1797,40 @@ impl Slots {
         at: &PlaceAt,
         spot: u32,
         body: Id,
+        rise: Option<(i64, i64)>,
         instance: Instance,
         now: Micros,
     ) -> Option<Vec3> {
         let p = c.body(body)?.pose;
+        let by = *moves.record(instance)?.ends.first()?;
+        // Up in height only, where it is: the way to its place is too short or no way out (#5695).
+        let up = |c: &mut Controller| {
+            let (top, _) = rise?;
+            let g = crate::controller::Glide {
+                to: Vec3::new(p.position.x, top, p.position.z),
+                from_at: now,
+                by,
+                land: None,
+            };
+            c.glide(body, g).ok()?;
+            Some(p.position)
+        };
         let build = c.build(body)?;
-        let floor = floors.for_build(build)?.get(&at.floor)?;
+        let Some(floor) = floors.for_build(build).and_then(|f| f.get(&at.floor)) else {
+            return up(c);
+        };
         if p.frame.node != at.floor {
             return None;
         }
         let d = at.facing.rotate(at.spot(spot)).ok()?;
-        let here = Vec3::new(at.point.x + d.x, p.position.y, at.point.z + d.z);
+        let y = rise.map_or(p.position.y, |(top, _)| top);
+        let here = Vec3::new(at.point.x + d.x, y, at.point.z + d.z);
         let (dx, dz) = (
             i128::from(p.position.x - here.x),
             i128::from(p.position.z - here.z),
         );
         if (dx * dx + dz * dz).isqrt() < i128::from(STEP_OFF_MIN) {
-            return None;
+            return up(c);
         }
         let own = self
             .footprints
@@ -1766,9 +1849,8 @@ impl Slots {
             build,
         };
         if !clear.way_out(p.position) {
-            return None;
+            return up(c);
         }
-        let by = *moves.record(instance)?.ends.first()?;
         let g = crate::controller::Glide {
             to: here,
             from_at: now,
@@ -1780,7 +1862,8 @@ impl Slots {
     }
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
-    /// seat began, over as long as it had glided (at least a tick), and stands it on the seat's floor.
+    /// seat began, over as long as it had glided (at least a tick, and for a body part-way up to a raised standing
+    /// place at least [`climb_glide`] of its way down, #5695), and stands it on the seat's floor.
     fn glide_back(
         c: &mut Controller,
         at: &PlaceAt,
@@ -1792,10 +1875,12 @@ impl Slots {
         let Some(p) = from else {
             return;
         };
+        let down = c.body(body).map_or(0, |b| (b.pose.position.y - p.y).abs());
+        let least = climb_glide(down).max(TICK);
         let g = crate::controller::Glide {
             to: p,
             from_at: now,
-            by: now.saturating_add(now.saturating_sub(start).max(50_000)),
+            by: now.saturating_add(now.saturating_sub(start).max(least)),
             land: Some(at.floor),
         };
         let _ = c.glide(body, g);
@@ -1902,14 +1987,8 @@ impl Slots {
         let (body, now) = (hold.body, t.due);
         let handed = match (&fired, hold.state) {
             (Fired::Phase { phase: 1, .. }, State::Lowering { .. }) => {
-                let frame = Frame {
-                    node: key.0,
-                    slot: Some(key.1),
-                };
                 let d = moves.driver(instance).unwrap_or(0);
-                let h = at
-                    .turn(key.2)
-                    .and_then(|turn| c.slot_in_turned(body, d, frame, at.spot(key.2), turn, now))
+                let h = hand_in(c, &at, key, body, d, now)
                     .and_then(|h| c.set(body, d, Part::Stance(hold.stance)).map(|()| h));
                 match &h {
                     Ok(_) => self.set(

@@ -1124,11 +1124,26 @@ function form(f, path, ctx, err) {
       subject(e.what, `${p}.what`);
       if (e.into !== 'actor_hand' && e.into !== 'here') slot(e.into, `${p}.into`);
     } else if (e.change === 'link' || e.change === 'unlink') {
-      only(e, ['change', 'link', 'from', 'event'], p, err);
+      only(e, ['change', 'link', 'from', ...(e.change === 'unlink' ? ['to'] : []), 'event'], p, err);
       linkName(e.link, `${p}.link`);
+      // An unlink of the actor's may pass the link it held on (`to: {next: <role>}`, #6485): to that role's next holder,
+      // or to nobody when it was the last (a turn handed on as its holder leaves).
+      const nextRole = (r, at) => {
+        if (!(typeof r === 'string' && r !== 'now' && r in ctx.roles && isObj(ctx.links[r]))) err(at, 'names a role of this kind (one of its links)');
+        else if (isObj(ctx.links[e.link]) && ctx.links[r].from !== ctx.links[e.link].from) err(at, `a role from the same end as the link (${ctx.links[e.link].from}): the link goes to that holder's ${ctx.links[r].from}`);
+      };
+      if ('to' in e) {
+        if (!isObj(e.to)) err(`${p}.to`, '{"next": <a role of this kind>}');
+        else { only(e.to, ['next'], `${p}.to`, err); nextRole(e.to.next, `${p}.to.next`); }
+        if (e.from !== 'actor') err(`${p}.from`, 'actor: only the actor\'s own link is passed on');
+      }
       // An unlink may free every end of the link on this thing (`all`: anyone takes down an out-of-date poster); it
-      // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is always the actor's.
-      if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor');
+      // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is the actor's, or
+      // (`{next: <role>}`, #6485) the role's holder who joined next after the actor, wrapping: a turn passed round.
+      if (e.change === 'link' && isObj(e.from)) {
+        only(e.from, ['next'], `${p}.from`, err);
+        nextRole(e.from.next, `${p}.from.next`);
+      } else if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor, or {"next": <a role of this kind>}');
     } else if (e.change === 'create') {
       only(e, ['change', 'kind', 'into', 'set', 'event'], p, err);
       if (typeof e.kind !== 'string' || !KIND.test(e.kind)) err(`${p}.kind`, 'a kind, "namespace:name"');

@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { contamination, pairingIn, personReply, turnSummary, personEnv, say, liveSession, walkHome, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
+import { contamination, pairingIn, personReply, turnSummary, personEnv, signInRoute, hideSignIn, say, liveSession, walkHome, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
 import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
@@ -146,6 +146,20 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 const made = [];
 const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); made.push(d); return d; };
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+
+test('the tester\'s long-lived sign-in token passes when set and no other CLAUDE_* does; the walk never keeps it', () => {
+  const harness = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' };
+  const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }, { home: '/walk' });
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CONFIG_DIR: '/real/.claude', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  assert.deepEqual(personEnv({ PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }), { PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  const without = personEnv({ PATH: '/bin', HOME: '/real', ...harness }, { home: '/walk' });
+  assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in without, false);
+  assert.deepEqual(Object.keys(without).filter((k) => k.startsWith('CLAUDE')), ['CLAUDE_CONFIG_DIR']);
+  assert.equal(signInRoute({ CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), 'token (CLAUDE_CODE_OAUTH_TOKEN)');
+  assert.equal(signInRoute({}), 'config folder (CLAUDE_CONFIG_DIR)');
+  assert.equal(hideSignIn('{"out":"T=tok-123; tok-123"}', { CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), '{"out":"T=[sign-in token]; [sign-in token]"}');
+  assert.equal(hideSignIn('plain', {}), 'plain');
+});
 
 test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names the tester\'s configuration', () => {
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDECODE: '1' }, { home: '/walk' });

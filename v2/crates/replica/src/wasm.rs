@@ -1382,11 +1382,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
-                    if fields.contains_key(&crate::bodies::F_DEFAULT_FAMILY) {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) =
+                        fields.keys().find_map(|&f| crate::fields::world_only(f))
+                    {
+                        return Err((code, words.into()));
                     }
                     if kinds
                         .as_ref()
@@ -1437,11 +1436,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
-                    if *field == crate::bodies::F_DEFAULT_FAMILY {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) = crate::fields::world_only(*field) {
+                        return Err((code, words.into()));
                     }
                     named(*node)?;
                     written = crate::edit::write_size(None, written, to)
@@ -1452,11 +1448,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     Ok(())
                 }
                 Op::Rows { node, field, rows } => {
-                    if *field == crate::bodies::F_DEFAULT_FAMILY {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) = crate::fields::world_only(*field) {
+                        return Err((code, words.into()));
                     }
                     if *field == crate::edit::DOOR_GEOMETRY || *field == 7 {
                         return Err((

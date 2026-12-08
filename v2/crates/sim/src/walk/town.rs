@@ -68,7 +68,7 @@ use crate::mover::{Body, Surface};
 use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
-use replica::encode::{Value, encode};
+use replica::encode::{Name, Value, encode};
 use replica::host::{F_GRANTED, F_TURNS, Seen};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -1766,6 +1766,19 @@ impl Town {
         Some(out)
     }
 
+    /// The `souls:kind` node at the root of `tree` that defines `kind`, if one does.
+    fn definition_of(tree: &Tree, kind: &Name) -> Option<Id> {
+        use replica::kinds::defined;
+        tree.children(tree.root())?
+            .iter()
+            .filter_map(|h| tree.node(*h))
+            .find(|n| {
+                defined::is_definition(n.kind().as_str())
+                    && defined::named(n.fields()) == Some(kind.as_str())
+            })
+            .map(|n| n.id())
+    }
+
     /// Retain only the part's referenced nodes and their ancestry, before applying it to canonical facts.
     /// Installation projects absent nodes in the same transaction as the part. Existing nodes are never repaired:
     /// their frames must accept the retained transfers/motions, and independent door writes remain untouched.
@@ -1779,8 +1792,13 @@ impl Town {
                 Body::Changes(cs) => {
                     for c in cs {
                         match &c.change {
-                            Change::Create { pose, .. } => {
+                            Change::Create { pose, kind, .. } => {
                                 refs.insert(pose.frame.node);
+                                // A kind the world defines in its history: its definition, which a town built before
+                                // a start wrote it lacks (the kinds a release added, #6802).
+                                if let Some(d) = Self::definition_of(tree, kind) {
+                                    refs.insert(d);
+                                }
                             }
                             Change::Remove { node } | Change::Set { node, .. } => {
                                 refs.insert(*node);
@@ -3542,6 +3560,14 @@ impl World for Town {
             .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
             .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
             .collect::<Vec<_>>();
+        // A crew's member at rest holding a claim, where it stands (#6940): the world never steps it aside, so it keeps
+        // the walk's room from the places of walkers in no crew. One carried or crossing stands nowhere yet.
+        let holding = marks
+            .iter()
+            .filter(|m| m.holds && !m.carried && m.crossing.is_none())
+            .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
+            .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
+            .collect::<Vec<_>>();
         let Town {
             spots,
             map,
@@ -3583,6 +3609,7 @@ impl World for Town {
             );
         }
         spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
+        spots.holding = holding;
         spots.places_of = marks
             .iter()
             .filter_map(|m| Some((m.who, m.place_of?)))

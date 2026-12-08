@@ -123,6 +123,35 @@ cards. One asks for a floor, which the convention leaves to the client. Two are 
 label or other name matches the request's words as well as the right row's does. No writer saw the requests, and no
 label here was tuned to them.
 
+### Third measure: the bar is met
+
+The client's `find` now reads a request by what it asks to do (soulsimulation/soul#132: "somewhere to have a bath" is
+answered by the things used for it, from their own uses or their kind's words). Measured again with no change to the
+files here: client main `4ceec26`, souls main `868cb83` (template, about batch and these seven files), the machine's
+shared engine build of 8 December, local Eden, fake minds, one run each, load 6 to 9 on 16 cores. The runner was the
+set's own with two local changes: the Eden steps add the seven files in the order above, and the name guard accepts a
+name that differs from the set's only where it is the label one of these files gives that very id (22 accepted rows);
+every accepted id is in the copy and no other name differs.
+
+| | About batch only | All seven files |
+| --- | --- | --- |
+| Right at the first row, of 40 | 35 (name 10, use 8, place 8, incidental 9) | **36** (name 10, use 9, place 9, incidental 8) |
+| find, median / 95th percentile | 3.79 / 13.58 ms | 4.47 / 14.68 ms |
+| Regions (rows: title, slug) | 444: 8, 434 | 444: 442, 0 |
+| Things (rows: title, slug) | 5,249: 86, 5,163 | 5,249: 279, 4,970 |
+| Rows with words of their own | 1,349 | 2,040 |
+| Bytes of words in a Soul's copy (of them uses) | 56,323 (0) | 93,927 (2,394) |
+| The copy on disk | 11,364,870 bytes | 11,552,838 bytes |
+
+36 of 40 is over the bar of 34. Against the second pass's 33 no group falls (use 6 to 9; name, place and incidental
+the same). Against the about batch alone on the same client, incidental is one lower (9 to 8), as it was in the second
+pass: a tie between labels, left as it is (no label is tuned to a request).
+
+On a freshly seeded Eden with the about batch only, every op of the seven files was `ready` on a dry run (709 of
+709); on another with the seven applied by its creator, `already` (709 of 709). There `names todo --scale building` and `--scale place` print 0 rows,
+`names check <file>` passes on each file, and `names check` with no file reports the same 8 errors as before, all the
+about batch's `Old Town North/South Arcade 1-4` (below).
+
 ## Not here
 
 - The 8 `Old Town North/South Arcade 1-4` titles are five words (rule 1, an error in `names check` with no file).

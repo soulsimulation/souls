@@ -107,7 +107,8 @@ lines) is the only source. **A start is judged by how the run before it ended:**
 
 | the record says, before the start | the start is |
 |---|---|
-| `stop`: a release's or an operator's stop, or a sleep (exit 75), so a wake | planned |
+| `stop`: a release's or an operator's stop | planned |
+| `asleep`: a sleep (exit 75), so the start is its wake (#6377) | planned |
 | `exit timeout (killed KILL)` of a run that had served: a planned stop that took over 10 s, so systemd killed it | planned |
 | nothing: the record's first line | not counted |
 | `exit exit-code (exited 101)`, `exit signal (dumped SEGV)`, ...: a crash | unplanned |

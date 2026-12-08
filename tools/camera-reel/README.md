@@ -137,6 +137,7 @@ a record closes when the next opens, so the records cover the take with no gap.
 | `souls` | the page's ids of the bodies the shot is of, its subject first; empty for a view |
 | `things` | empty for now |
 | `scale` | measured once, 2 s in (or at its close, if sooner), from the first Soul's share of the frame height: `A` a town view or a camera 25 m or more above the subject, `W` under 25%, `M` 25 to 60%, `C` above 60% |
+| `beat` | the programme step that asked the shot (`establish`, `medium`, `close`, `cutaway`, `angle`, `whole`, `closing`, `stay`; `soul`, `act`, `thing`, `place`), for counting shots by rule (#7010); unset for a view and the ride shot |
 | `move` | `pan`, `push-in`, `pull-out` (the stage's move); `track`, `lead`, `trail` (the planner's shot); a town view's or the tracker's move (`flyover`, `crane-up`, `crane-down`, `dolly`, `orbit`, `push`, `glide`, `detail`); `drift` (the ride); else `still` |
 | `mine` | unset until #6508 |
 | `eye0`, `look0`, `eye1`, `look1` | the camera's eye and look point when the record opened and when it closed |
@@ -152,7 +153,7 @@ from the scripted events, not from a record's `tier`, so main and every branch a
 |---|---|---|
 | Social share | air time of shots with a Soul of a live social event, over the time any social event is live | 60 to 85% |
 | Time to cover an event | from its start to the first shot of 4 s or more with one of its Souls (0 when one is running) | median 8 s or less, nine in ten within 15 s |
-| Repeat index | shots whose `key`, scale and side (the eye's bearing round the look point, 45° steps) all occurred in the 3 minutes before | 10% or less |
+| Repeat index | shots whose `key`, scale and side (the eye's bearing round the look point, 45° steps) all occurred in the 3 minutes before; a record opened with no cut on the same `key`, at the scale and side of the record before it, is that shot going on and not a shot of this index (#6977) | 10% or less |
 | Early returns | a set of Souls back on screen within 120 s of leaving it, no scripted event of theirs beginning between | 0 |
 | Scale mix by shots | A and W, M, C; three alike in a row | A+W 20 to 35%, M 35 to 55%, C 15 to 30%; never three alike |
 | Moving shots | `move` is not `still` | half of shots, 35% of air time; never three still in a row |

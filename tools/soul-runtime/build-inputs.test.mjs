@@ -25,6 +25,6 @@ test('a bundle is the runtime alone: no module it took in runs as its own comman
  assert.doesNotMatch(stderr+stdout,/usage: host\.mjs/);assert.match(stderr+stdout,/"state":"blocked"/,'its own main ran');
 });
 test('the rest of soul-trace stays out',()=>{
- for(const local of ['tools/soul-trace/tap.mjs','tools/soul-trace/readout.mjs','tools/soul-trace/inspect.mjs','../tools/soul-runtime/run.mjs','apps/server/src/main.ts'])assert.equal(isRuntimeSource(local),false,local);
+ for(const local of ['tools/soul-trace/tap.mjs','tools/soul-trace/readout.mjs','tools/soul-trace/inspect.mjs','../tools/soul-runtime/run.mjs','v2/client/pin.mjs'])assert.equal(isRuntimeSource(local),false,local);
  for(const local of ['tools/soul-runtime/run.mjs','tools/soul-trace/sink.mjs','tools/soul-trace/host.mjs'])assert.equal(isRuntimeSource(local),true,local);
 });

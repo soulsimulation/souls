@@ -7,22 +7,28 @@ import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts'
 import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import { WorldDirector, MIN_CUT, placeOf, landmarkPose, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
-import { WorldTour, type TourView } from './WorldTour.ts';
-import { speakingNow } from './dialogue-speaking.ts';
+import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
+import { speakingNow, speaksNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './camera/stream-tap.ts';
-import type { BroadcastStage } from './camera/broadcast-page.ts';
+import type { BroadcastStage, StageRound } from './camera/broadcast-page.ts';
+import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
+import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
+/** #6511: the found views' module (its own chunk). */
+type ViewsModule = typeof import('./camera/broadcast-views.ts');
 
 /** C21 (#5361): which kinds of choice the planner films. Souls and scenes are the planner's (#5366: Broadcast has no
  *  other path for them); rides and town views stay on their own shots (the owner likes them). */
 const ROUTE = { soul: 'new', scene: 'new', ride: 'old', view: 'old' } as const;
 /** The lens the planner composes Broadcast's shots for (the page's own, LiveWorld's logicalFov). */
 const PLANNER_FOV = 45;
+/** #6511: how far (m) a found view (an aerial over Souls who walk on) moves before its kept tour is remade. */
+const VIEW_MOVED = 15;
 /** What the camera log is told of a planner shot (camera/log.ts `mark`). */
 export type PlannedMark = { shot: string; reason: string; high: boolean; cut: boolean };
 
@@ -44,14 +50,24 @@ export function riderPose(c: CarrierPose, azimuth: number): CameraPose {
 }
 /** The side of the basket: perpendicular to the carrier's heading, then the other side, then the diagonals and ends. */
 export const riderAzimuths = (yaw: number) => [.5, -.5, .25, -.25, .75, -.75, 0, 1].map(k => yaw + k * Math.PI);
+/** #6977: the side a ride shot opens on. Each time the ride is shown again it starts from the next side of
+ *  `riderAzimuths` after the one it last opened on (`from`), so coming back to a ride is not the same shot again; the
+ *  first clear side from there. `next` is where the following entry starts. */
+export function rideEntry(yaw: number, from: number, clear: (azimuth: number) => boolean): { azimuth: number; next: number } {
+  const sides = riderAzimuths(yaw), n = sides.length;
+  for (let k = 0; k < n; k++) { const i = (from + k) % n; if (clear(sides[i])) return { azimuth: sides[i], next: (i + 1) % n }; }
+  return { azimuth: sides[from % n], next: (from + 1) % n };
+}
 /** The ride shot drifts slowly round the basket (radians per second) so a long ride is not a still. */
 const RIDER_DRIFT = .03;
 /** #5366: a choice nothing has filmed for this long (the planner's part not loaded, or it answers null) is rejected. */
 export const STAGE_WAIT = 3;
+/** #6577: how long a move round a story may be planned (the view on screen held meanwhile) before it is refused (s). */
+export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
 const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
-export type StageLoader = { load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
+export type StageLoader = { views?: () => Promise<ViewsModule>; load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
   /** #6509: `?shots=sequences` only. */
   sequences?: (seed: number) => Promise<Sequences> }>; retryMs?: number };
 
@@ -95,16 +111,21 @@ export function subjectFraction(pose: CameraPose, aspect: number, p: readonly nu
  *  a town view). `scale` is measured once, SCALE_AFTER s after the record opens (or when it closes, if sooner): `A` a
  *  town view or a camera AERIAL_ABOVE m or more over the subject, else by the subject's share of the frame height, `W`
  *  under 25%, `M` 25 to 60%, `C` above. `tier` and `why` (#6506) come from the choice when it has them (1: Souls
- *  together). `ask` (#6509): the scale the programme asked, beside the one measured. `mine` (#6508): the choice
+ *  together). `ask` (#6509): the scale the programme asked, beside the one measured. `beat` (#7010): the programme's
+ *  step that asked the shot (`establish`, `whole`, `medium`, `close`, ...), so wides can be counted by rule. `mine` (#6508): the choice
  *  filmed has a Soul of the viewer's among its members (for the tests and the reel only; nothing about the viewer leaves
  *  the page). */
 export type RundownScale = 'A' | 'W' | 'M' | 'C';
 export type RundownRecord = { t0: number; t1: number; cut: boolean; key: string; tier: number | null; why: string; souls: string[]; things: string[];
-  scale: RundownScale | null; ask?: RundownScale; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
+  scale: RundownScale | null; ask?: RundownScale; beat?: string; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
 /** The framing on screen: which path filmed it (a change of path is a cut), its identity, and what the record keeps. */
-export type Framing = { path: 'planner' | 'view' | 'ride'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string; tier?: number | null; mine?: boolean;
+export type Framing = { path: 'planner' | 'view' | 'ride' | 'track'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string; tier?: number | null; mine?: boolean;
   /** #6509: the scale the programme asked (the planner's shots only). */
-  ask?: RundownScale };
+  ask?: RundownScale;
+  /** #7010: the programme's step that asked the shot. */
+  beat?: string;
+  /** #6577: the scale it is recorded at, not measured (a move round a story: W, or A from AERIAL_ABOVE m up). */
+  scale?: RundownScale };
 export const RUNDOWN_KEEP = 400, SCALE_AFTER = 2, AERIAL_ABOVE = 25;
 /** A shot's scale from its pose and its first subject (`subject` null: a town view, or a subject not in the frame data). */
 export function shotScale(pose: CameraPose, aspect: number, subject: { p: readonly number[]; height: number } | null): RundownScale {
@@ -127,12 +148,12 @@ export class Rundown {
     const r = this.list.at(-1), o = this.open;
     if (r && o && o.id === f.id && o.path === f.path && !f.cut) {
       r.t1 = now; r.eye1 = at2(pose.position); r.look1 = at2(pose.target); o.pose = pose;
-      if (r.scale === null && now - r.t0 >= SCALE_AFTER) r.scale = scale(pose, r.souls[0] ?? null);
+      if (r.scale === null && now - r.t0 >= SCALE_AFTER) r.scale = f.scale ?? scale(pose, r.souls[0] ?? null);
       return null;
     }
-    if (r && o) { r.t1 = now; if (r.scale === null) r.scale = scale(o.pose, r.souls[0] ?? null); }
+    if (r && o) { r.t1 = now; if (r.scale === null) r.scale = o.framing.scale ?? scale(o.pose, r.souls[0] ?? null); }
     const cut = !o || f.cut || o.path !== f.path || f.path === 'ride';
-    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: f.tier ?? null, why: f.why, souls: [...f.souls], things: [], scale: null, ...(f.ask ? { ask: f.ask } : {}), move: f.move, ...(f.mine ? { mine: true } : {}),
+    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: f.tier ?? null, why: f.why, souls: [...f.souls], things: [], scale: f.scale ?? null, ...(f.ask ? { ask: f.ask } : {}), ...(f.beat ? { beat: f.beat } : {}), move: f.move, ...(f.mine ? { mine: true } : {}),
       eye0: at2(pose.position), look0: at2(pose.target), eye1: at2(pose.position), look1: at2(pose.target) });
     if (this.list.length > RUNDOWN_KEEP) this.list.shift();
     this.open = { path: f.path, id: f.id, pose, framing: f };
@@ -154,13 +175,30 @@ export class WorldBroadcast {
     broadcastLog('mount', '');
     this.rundown = new Rundown(rundownList());
     this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
+    this.tracker = new Tracker(seed);
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
     const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
     void retryImport('Broadcast camera', () => load().then(async m => new m.BroadcastStage(seed, sequencesOn() && m.sequences ? await m.sequences(seed) : undefined)), loader.retryMs ?? STAGE_RETRY_MS)
       .then(s => { this.stage = s; })
       .catch((e: unknown) => { broadcastLog('stage-failed', errorText(e)); console.warn(`Broadcast: the camera planner did not load (${errorText(e)}); showing views and rides only`); });
+    // #6511: the found views (areas where Souls are, the world itself) are their own chunk; until it loads, the named views
+    void (loader.views ?? (() => import('./camera/broadcast-views.ts')))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));
   }
+  /** #6511: the found views' module once loaded; what was drawn at the last pick (its Souls, scene, roots and clock); and
+   *  the found views made from it (remade once a second), with the tour that films them where nothing is named. */
+  private viewsModule: ViewsModule | null = null;
+  private drawn: { bodies: { p: readonly number[] }[]; scene: SpatialScene; roots: readonly THREE.Object3D[]; now: number } | null = null;
+  private found: { at: number; base: string; views: readonly FoundView[]; merged: { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } } | null = null;
+  private foundTour: WorldTour | null = null;
+  private mapBuilt: { updates: number; things: { p: [number, number, number]; top: number }[] } | null = null;
+  /** #6511: a bridge films its one view (the tour would draw its own two times in three). */
+  /** #6511: a tour of each view the director chose, kept, so a view shown again opens on another move (the tour never
+   *  makes the same move type twice running) from a side drawn again; remade, between shots only, when the view has
+   *  moved VIEW_MOVED metres (an aerial follows its Souls). */
+  private viewTours = new Map<string, { at: readonly number[]; tour: WorldTour }>();
+  /** (the `since` of the view choice on screen: its tour is kept through the shot) */
+  private viewOn: number | null = null;
   /** C21: Broadcast's planner once its chunk has loaded; and the Soul it films this frame. */
   private stage: BroadcastStage | null = null;
   private staged: string | null = null;
@@ -176,12 +214,19 @@ export class WorldBroadcast {
   private mine: ReadonlySet<string> = new Set();
   /** The drawn scenery, for the ride shot's and the town views' checks. */
   private rendered=new WorldRenderedVisibility();
+  /** #6577: the group tracker, for the establish beat that is a move round a story; the beat it films (and since when,
+   *  whether its move has shown), and when the drawn scenery was last gathered for it (10 Hz). */
+  private tracker: Tracker;
+  private round: { key: string; since: number; begun: boolean } | null = null;
+  private trackPrepared = -Infinity;
   private lastTick = -Infinity;
   private picker: WorldDirector;
   private tour = new WorldTour(TOUR_VIEWS);
   private choice: DirectorChoice | null = null;
   private lastPick = -Infinity;
   private ride: { azimuth: number; checked: number } | null = null;
+  /** #6977: where the next ride shot starts in `riderAzimuths` (rideEntry). */
+  private rideSide = 0;
   /** C21: the planner's beat last frame, for the cut log. */
   private lastBeat: { kind: string; lead: string; wide: boolean } | null = null;
   /** C21 fix round: the one cut clock, the wall second of the last cut on screen whatever made it (the planner's own,
@@ -217,11 +262,47 @@ export class WorldBroadcast {
   /** The establishing views of this world: Eden's town, a god world's own landmarks, or none. */
   private viewsOf(hints: ReturnType<NonNullable<WorldBroadcast['hints']>> | undefined): { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null {
     if (!hints) return null;
+    return this.withFound(hints, this.namedOf(hints));
+  }
+  /** The world's named views: Eden's town, a god world's own landmarks, or none. */
+  private namedOf(hints: NonNullable<ReturnType<NonNullable<WorldBroadcast['hints']>>>): { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null {
     if (hints.eden) return { tour: this.tour, views: TOUR_VIEWS, landmarks: EDEN_LANDMARKS };
     if (!hints.views?.length) return null;
     const key = JSON.stringify(hints.views.map(v => [v.id, v.p, v.target]));
     if (this.godViews?.key !== key) this.godViews = { key, tour: new WorldTour(hints.views), views: hints.views, landmarks: hints.views.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target })) };
     return this.godViews;
+  }
+  /** #6511 (camera/broadcast-views.ts): the named views and the found ones, an aerial over each cluster of Souls and,
+   *  where nothing is named, the world itself; remade once a second from what was drawn, each found view checked
+   *  against the drawn scene before it is offered (its first and last pose, as `tourShot` checks a move). The tour keeps
+   *  its memory across a remake (WorldTour.setViews); a move running keeps the view it began with. Until the module has
+   *  loaded, the named views alone. */
+  private withFound(hints: NonNullable<ReturnType<NonNullable<WorldBroadcast['hints']>>>, named: { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null) {
+    const m = this.viewsModule, d = this.drawn;
+    if (!m || !d) return named;
+    const base = named ? named.views.map(v => v.id).join('|') : '';
+    if (this.found && this.found.base === base && d.now - this.found.at < 1 && d.now >= this.found.at) return this.found.merged;
+    const sun = d.roots.length ? m.sunOf(d.roots as unknown as Parameters<ViewsModule['sunOf']>[0]) : null, built = m.builtOf(d.scene);
+    const follow = this.stage?.follow as { space?: { backdrop?: Backdrop }; world?: { space?: { map?: { tiles?: Map<number, Parameters<ViewsModule['builtFromMap']>[0] extends Iterable<infer T> ? T : never> }; stats?: { updates: number } } } } | undefined;
+    const space = follow?.space, backdrop = space?.backdrop ? space.backdrop.bind(space) : null, client = follow?.world?.space;
+    // (where things are built: the drawn scene's obstacles, else the space map's, remade when the map changes)
+    if (!built.things.length && client?.map?.tiles && client.stats) { if (this.mapBuilt?.updates !== client.stats.updates) this.mapBuilt = { updates: client.stats.updates, things: m.builtFromMap(client.map.tiles.values()) }; built.things = this.mapBuilt.things; }
+    if (!built.built && built.things.length) { const xs = built.things.map(t => t.p[0]), zs = built.things.map(t => t.p[2]); built.bounds = [Math.min(...xs) - 4, Math.min(...zs) - 4, Math.max(...xs) + 4, Math.max(...zs) + 4]; built.built = built.things.length; }
+    const all = m.viewsFor({ named: named?.views ?? [], bodies: d.bodies, bounds: built.bounds, built: built.built, things: built.things, daylight: hints.daylight ?? null, sun, backdrop,
+      ground: (x, z) => { const s = d.scene.surfaces.find(f => f.level === 0 && Math.abs(f.obb.c[0] - x) <= f.obb.half[0] + 1e-6 && Math.abs(f.obb.c[1] - z) <= f.obb.half[1] + 1e-6); return s ? s.y : null; } });
+    let prepared = false;
+    const ok = (v: FoundView) => { if (!d.roots.length) return true; if (!prepared) { this.rendered.prepare(d.roots); prepared = true; }
+      const end = openingMove(v).at(1);
+      return this.rendered.evaluate(() => this.rendered.clear(v.p, .8) && this.rendered.clear(end.position, .8) && this.rendered.reach(v.p, v.target) >= Math.min(Math.hypot(v.p[0] - v.target[0], v.p[1] - v.target[1], v.p[2] - v.target[2]) * .6, 25)); };
+    const found = all.filter(v => v.kind !== 'named' && ok(v));
+    const rank = new Map(all.map(v => [v.id, v.rank]));
+    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? m.nightRank(l) })), ...found.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank }))];
+    const views = [...(named?.views ?? []), ...found];
+    let tour = named?.tour ?? null;
+    if (!tour) { if (!found.length) { this.found = null; return null; } tour = this.foundTour ??= new WorldTour(views); }
+    tour.setViews(views);
+    this.found = { at: d.now, base, views: found, merged: { tour, views, landmarks } };
+    return this.found.merged;
   }
 
   /** Phone arrival: the opening view was on screen under the lifted card already; the first shot with Souls goes to them
@@ -236,7 +317,8 @@ export class WorldBroadcast {
     this.rendered.reset();
     this.lastTick = -Infinity;
     this.stage?.leave(); this.staged = null;
-    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.choice = null; this.lastPick = -Infinity; this.ride = null; this.shown = this.onScreen = null; this.blank = null;
+    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null;
+    this.tracker.reset(); this.round = null; this.trackPrepared = -Infinity;
   }
 
   /** The shot for this frame, its aim lifted toward the horizon (C1, broadcast-horizon.ts). */
@@ -249,7 +331,8 @@ export class WorldBroadcast {
     const framing = this.framing as Framing | null;
     if (framing && this.mine.size && this.choice?.kind === 'subjects' && this.choice.members.some(id => this.mine.has(id))) this.framing = { ...framing, mine: true };
     const held = !!shot && 'held' in shot;
-    if (!shot || !('planned' in shot) && !held) this.stage?.leave();
+    // (#6577: a move round a story is the stage's beat, filmed by the tracker)
+    if (!shot || !('planned' in shot) && !held && !('round' in shot)) this.stage?.leave();
     if (this.stage && shot?.pose && !held) {
       // C21 fix round: one cut clock for every path (a hold is no cut)
       const planned = 'planned' in shot, key = this.choice?.key ?? null;
@@ -278,6 +361,7 @@ export class WorldBroadcast {
     if (!scene || !Number.isFinite(tick) || !Number.isFinite(dt) || dt <= 0) return null;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
     const people = Object.keys(frame).filter(id => records[id]?.kind === 'human').sort();
+    this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (!people.length) { // nobody here at all: the town tour (Eden), else nothing to direct
       const hints = this.hints?.(), v = this.viewsOf(hints);this.lastTick = tick;
       return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
@@ -290,7 +374,11 @@ export class WorldBroadcast {
       if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id]) speaking.set(id, { thread: sp.thread, at: wallSeconds - (perfNow - sp.since) / 1000 }); }
       const before = this.choice?.key;
       const carriers = hints?.carriers ?? [];
-      if (this.stage) this.speaking = new Map([...speaking].map(([id, s]) => [id, s.at]));
+      // (#7010: the stage is told who speaks now, a line whose pop-up is still up; the last line of each Soul is kept for
+      // good, so a close "held to the end of the line" was held its full 30 s on anyone who had ever spoken)
+      if (this.stage) { const said = new Map<string, number>();
+        if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id] && speaksNow(sp, perfNow)) said.set(id, wallSeconds - (perfNow - sp.since) / 1000); }
+        this.speaking = said; }
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
       const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds, !!hints?.past) ?? [] : [];
       this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
@@ -311,6 +399,15 @@ export class WorldBroadcast {
       const hints = this.hints?.(), v = this.viewsOf(hints);
       if (!v) { this.choice = null; return null; }
       const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
+      // #6511: a bridge, and with the director's stories on any view, films the director's view (the tour's moves of it),
+      // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world
+      if ((choice.bridge || this.storiesFirst) && prefer) {
+        const kept = this.viewTours.get(prefer.id), on = this.viewOn === choice.since;
+        const moved = !kept || Math.hypot(kept.at[0] - prefer.target[0], kept.at[2] - prefer.target[2]) > VIEW_MOVED;
+        const t = kept && (on || !moved) ? kept.tour : new WorldTour([prefer], Math.floor(wallSeconds * 1000));
+        if (kept?.tour !== t) this.viewTours.set(prefer.id, { at: prefer.target, tour: t });
+        this.viewOn = choice.since;
+        return this.tourShot(wallSeconds, hints?.daylight ?? null, prefer, renderRoots, t); }
       return this.tourShot(wallSeconds, hints?.daylight ?? null, prefer, renderRoots, v.tour);
     }
     const { focus } = choice, members = choice.members.filter(id => frame[id]);
@@ -326,9 +423,18 @@ export class WorldBroadcast {
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      const film = () => this.stage!.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      let out = film();
+      if (out && out !== 'reject' && 'round' in out) {
+        // #6577: a move round the story; none clear: refused, and the stage gives its wide this frame
+        const moving = this.roundShot(choice, out, frame, tick, wallSeconds, renderRoots);
+        if (moving) return moving;
+        this.stage.refuse(); this.round = null; this.tracker.reset();
+        out = film();
+      }
       if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; }
-      else if (out) {
+      else if (out && !('round' in out)) {
+        if (this.round) { this.round = null; this.tracker.reset(); }
         this.lastTick = tick; this.opening = null; this.blank = null; this.staged = out.lead;
         const b = out.beat, last = this.lastBeat;
         if (!last || last.lead !== b.lead || last.kind !== b.kind || last.wide !== b.wide) {
@@ -337,7 +443,7 @@ export class WorldBroadcast {
         }
         this.lastBeat = b;
         const q = out.pose;
-        this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}${out.scale ? '|' + out.scale : ''}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null, ask: out.scale,
+        this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}${out.scale ? '|' + out.scale : ''}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null, ask: out.scale, beat: b.why,
           souls: out.souls.length ? out.souls : [out.lead],
           move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
         return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
@@ -353,6 +459,33 @@ export class WorldBroadcast {
     const hints = this.hints?.(), v = this.viewsOf(hints);
     return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
   }
+  /** #6577: the establish beat as a move round the story, by the group tracker over the drawn scenery (gathered at 10 Hz,
+   *  one evaluate a frame). While its first move is planned the view on screen holds, for at most ROUND_WAIT s; null: no
+   *  clear move (refused), or the tracker cut away mid-beat (a second cut; held until MIN_CUT after the first). */
+  private roundShot(choice: DirectorChoice & { kind: 'subjects' }, r: StageRound, frame: Record<string, SampledEntity>, tick: number, now: number, roots: readonly THREE.Object3D[]) {
+    if (this.round?.key !== choice.key) { this.round = { key: choice.key, since: now, begun: false }; this.tracker.reset(); }
+    const at = r.souls.flatMap(id => frame[id] ? [frame[id].p] : []);
+    if (!at.length) return null;
+    const centre = [0, 1, 2].map(i => at.reduce((a, p) => a + p[i], 0) / at.length), spread = Math.max(...at.map(p => Math.hypot(p[0] - centre[0], p[2] - centre[2])));
+    if (now - this.trackPrepared >= .1 || now < this.trackPrepared) { this.rendered.prepare(roots); this.trackPrepared = now; }
+    const moving = this.rendered.evaluate(() => this.tracker.pose(choice.key, centre, spread, now, { clear: p => this.rendered.clear(p, .8), reach: (a, b) => this.rendered.reach(a, b) }));
+    if (moving === 'pending') {
+      if (now - this.round.since >= ROUND_WAIT || !this.onScreen) return null;
+      this.framing = this.rundownHeld();
+      return { pose: this.onScreen, shot: `${choice.label}:round-planning`, held: true as const };
+    }
+    if (!moving || (moving.cut && this.round.begun)) {
+      // (a move that stops mid-beat holds its last frame until a cut is allowed on Broadcast's one clock)
+      if (this.round.begun && this.onScreen && now - this.cutClock < MIN_CUT) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:round-held`, held: true as const }; }
+      return null;
+    }
+    if (!this.round.begun) { this.round.begun = true; this.stage?.begun(now); }
+    this.lastTick = tick; this.opening = null; this.blank = null; this.staged = r.lead;
+    const first = frame[r.souls[0]]?.p;
+    this.framing = { path: 'track', id: `${choice.key}|round`, cut: moving.cut, key: choice.key, why: choice.why ?? r.round.why, tier: choice.tier ?? null, souls: r.souls, move: moving.type, ask: 'W', beat: r.round.why,
+      scale: first && moving.pose.position[1] - first[1] >= AERIAL_ABOVE ? 'A' : 'W' };
+    return { pose: moving.pose, shot: `${choice.label}:round-${moving.type}`, round: true as const };
+  }
   /** #6505: a held view is the framing already open (no record of its own). */
   private rundownHeld(): Framing | null { return this.rundown.current; }
   /** The ride shot (see riderPose): a clear side is picked on entry and re-checked once a second against the drawn
@@ -363,7 +496,7 @@ export class WorldBroadcast {
     const clear = (azimuth: number) => { if (!prepared) { this.rendered.prepare(renderRoots); prepared = true; }
       const eye = riderPose(c, azimuth).position, length = Math.hypot(eye[0] - head[0], eye[1] - head[1], eye[2] - head[2]);
       return this.rendered.evaluate(() => this.rendered.clear(eye, .8) && this.rendered.reach(eye, head) >= length - .6); };
-    if (!this.ride) this.ride = { azimuth: riderAzimuths(c.yaw).find(clear) ?? riderAzimuths(c.yaw)[0], checked: wallSeconds };
+    if (!this.ride) { const e = rideEntry(c.yaw, this.rideSide, clear); this.rideSide = e.next; this.ride = { azimuth: e.azimuth, checked: wallSeconds }; }
     else {
       this.ride.azimuth += RIDER_DRIFT * Math.max(0, Math.min(.1, step));
       if (wallSeconds - this.ride.checked >= 1) { this.ride.checked = wallSeconds;

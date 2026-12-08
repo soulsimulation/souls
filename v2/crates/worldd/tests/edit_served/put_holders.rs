@@ -54,7 +54,7 @@ fn settled_off(c: &StandCrew, span: i64) -> i64 {
         if settled || t0.elapsed() > Duration::from_secs(20) {
             return off;
         }
-        std::thread::sleep(Duration::from_millis(250));
+        pass(&c.w, Duration::from_millis(250));
     }
 }
 

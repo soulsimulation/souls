@@ -1386,8 +1386,11 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// place, so the places granted to Souls sent from far off change, and their walks with them (833 records, 1,602
 /// motion samples; 860 and 1,667 before). Main at 8d02f363a2 writes the previous pin (8447b9bd...) and this branch
 /// with main merged in writes this one, so the rule is the whole difference. Which Souls end where was not compared.
+/// Re-pinned by #6723: the world writes where its host puts new Souls on its root at its first tick, one more set in
+/// a record of its own; no walk changes. Main at a580f45998 writes the previous pin (1fb606d7...) and this change on it
+/// writes this one, so the write is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "1fb606d762ea415d384549ab88917642f2dc592e3c19fff56ac438359e18cc8a";
+    "80d32fa3b631861d34bdc8a26a26f4dc65477483827240a95b8f974a7d90194e";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

@@ -877,15 +877,26 @@ pub enum Effect {
     Put { what: Of, slot: u64, on: Option<Id> },
     /// A link of type `ty` (the tree's, `replica::audience::link_type`) from the actor to the node, owned by the node
     /// and seen by everyone (F15): its end the actor's Soul when `soul`, else its body. At most `most` of that type
-    /// on the node (the kind's `most`, C24).
+    /// on the node (the kind's `most`, C24). With `next` (a role's link type, `from: {"next": <role>}`, #6485) its end
+    /// is instead the holder of that role on the node who joined next after the actor, wrapping to the first: a turn
+    /// passed round.
     Link {
         ty: Name,
         soul: bool,
         most: Option<u64>,
+        next: Option<Name>,
     },
     /// The node's own links of type `ty` taken down (F15): the actor's (its Soul's when `soul`, else its body's), or
-    /// every one when `all`.
-    Unlink { ty: Name, soul: bool, all: bool },
+    /// every one when `all`. With `to` (a role's link type, `"to": {"next": <role>}`, the actor's own only) the link
+    /// the actor held passes on: it goes to the holder of that role who joined next after the actor, wrapping, and
+    /// with no other holder it is only taken down (a turn handed on as its holder leaves, the round ended when it was
+    /// the last).
+    Unlink {
+        ty: Name,
+        soul: bool,
+        all: bool,
+        to: Option<Name>,
+    },
     /// Form `form` (`namespace:form`) of the node, started by the world `after` µs from the effect's instant (C24); it
     /// replaces that form's timer pending on the node, or, when `keep` (the entry's `keep_pending`, #6372), keeps a
     /// pending one and sets none.
@@ -1164,7 +1175,8 @@ pub fn bind_effects_in(
 /// argument; the value as [`set_to`] reads it, F14), `transfer` (between two things, or between two fields of the
 /// node with `into_field`, #4103; its amount a whole number, `"room"` or a count argument), `create` into the actor's
 /// hand, a slot or where the body stands (`into`: `"actor_hand"`, a slot's name or `"here"`, #6520; `set`, the made thing's fields, [`Init`], #4104),
-/// `remove`, and `link` and `unlink` (`from`: `"actor"`, or `"all"` to unlink) of a
+/// `remove`, and `link` and `unlink` (`from`: `"actor"`, `{"next": <role>}` to link, or `"all"` to unlink; an
+/// unlink of the actor's may pass its link on, `"to": {"next": <role>}`) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
 /// ([`Effect::Timed`], C24) and a `reparent` no step carries (C24). Refused: `effect-not-built` for any other change
 /// (a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
@@ -1585,27 +1597,57 @@ fn link(entry: &Value, change: &str, e: &Value) -> Result<Effect, Refusal> {
         .and_then(|a| a.get("rule"))
         .and_then(Value::str)
         .unwrap_or_default();
-    match (change, e.get("from").and_then(Value::str)) {
-        // A link seen by its owner or its members needs that audience's node, which T8 writes.
-        ("link", Some("actor")) if rule != "everyone" => {
+    let most = match def.get("most") {
+        Some(Value::Int(n)) => u64::try_from(*n).ok(),
+        _ => None,
+    };
+    // `{"next": <role>}`: the role's holder after the actor (#6485), its role a link from the same end as this one:
+    // the end a link is made from (`from`), or the end an unlink of the actor's passes its link on to (`to`).
+    let role = |at: &str| -> Result<Option<Name>, Refusal> {
+        let Some(r) = e.get(at).and_then(|f| f.get("next")) else {
+            return Ok(None);
+        };
+        let r = text(Some(r), &format!("link.{at}.next"))?;
+        let Some(role) = entry.get("links").and_then(|l| l.get(r)) else {
+            return refuse("link-unknown", r);
+        };
+        if (role.get("from").and_then(Value::str) == Some("soul")) != soul {
+            return refuse(
+                "effect-malformed",
+                format!("link.{at}.next: {r} is not from the same end as {t}"),
+            );
+        }
+        Ok(Some(a_name(&replica::audience::link_type(kind, r))?))
+    };
+    let next = role("from")?;
+    let to = role("to")?;
+    let from = e.get("from").and_then(Value::str);
+    let linking = next.is_some() || from == Some("actor");
+    match (change, from) {
+        ("link", _) if to.is_some() => refuse("effect-malformed", "link.to: an unlink's"),
+        // A link seen by its owner or its members needs that audience's node, which T8 writes (a link passed on too).
+        (c, _) if ((c == "link" && linking) || to.is_some()) && rule != "everyone" => {
             refuse("effect-not-built", format!("a {t} link seen by {rule}"))
         }
-        ("link", Some("actor")) => Ok(Effect::Link {
+        ("link", _) if linking => Ok(Effect::Link {
             ty,
             soul,
-            most: match def.get("most") {
-                Some(Value::Int(n)) => u64::try_from(*n).ok(),
-                _ => None,
-            },
+            most,
+            next,
         }),
+        ("unlink", Some("all")) if to.is_some() => {
+            refuse("effect-malformed", "unlink.to: the actor's own link only")
+        }
+        ("unlink", _) if next.is_some() => refuse("effect-malformed", "unlink.from.next: a link's"),
         ("unlink", Some(from @ ("actor" | "all"))) => Ok(Effect::Unlink {
             ty,
             soul,
             all: from == "all",
+            to,
         }),
         _ => refuse(
             "effect-malformed",
-            "link.from: \"actor\", or \"all\" to unlink",
+            "link.from: \"actor\", {\"next\": <role>} to link, or \"all\" to unlink",
         ),
     }
 }

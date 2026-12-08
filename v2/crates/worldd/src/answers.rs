@@ -441,6 +441,8 @@ pub struct Door {
     syncs: Sender<ToSync>,
     /// The gateway's connections: an ended one's answers go to the next ([`crate::handover`]).
     pub handover: Arc<crate::handover::Handover>,
+    /// A served test's clock (#6999): the intents handed to the clock thread so far, counted once each is queued.
+    pub counted: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Door {
@@ -454,14 +456,19 @@ impl Door {
             .measures
             .as_ref()
             .map_or((Stamps::default(), 0), |m| m.arrive());
-        self.events
+        let sent = self
+            .events
             .send(Event::Arrival {
                 bytes,
                 reply,
                 stamps,
                 key,
             })
-            .is_ok()
+            .is_ok();
+        if let Some(n) = &self.counted {
+            n.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        sent
     }
 }
 
@@ -492,6 +499,9 @@ pub struct Ran {
     pub ways_kept: (usize, usize),
     /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
     pub still: bool,
+    /// Lockstep: every answer frame the answers thread sent since the last report, in the order sent (#6999: a
+    /// served test's clock reads which intents its ticks answered).
+    pub answered: Vec<Vec<u8>>,
 }
 
 /// How a start found the world (K18c, #3176): from the newest checkpoint and the log after it, or the whole log.
@@ -1198,6 +1208,7 @@ impl World {
             measures: self.measures.clone(),
             syncs: self.syncs.clone(),
             handover: self.handover.clone(),
+            counted: None,
         }
     }
 
@@ -1564,6 +1575,8 @@ struct Clock {
     define: Option<(Definitions, Minter)>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
+    /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
+    point_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -4928,21 +4941,29 @@ impl Clock {
             events: None,
             rest: Rest::new(),
         };
+        let first = self.parts.len();
         if self.try_own(vec![effect(creates.clone())]).is_ok() {
             println!("kinds defined: {} [{}]", names.len(), names.join(", "));
-            return;
+        } else {
+            let mut written = Vec::new();
+            for (create, name) in creates.into_iter().zip(names) {
+                match self.try_own(vec![effect(vec![create])]) {
+                    Ok(()) => written.push(name),
+                    Err(r) => eprintln!(
+                        "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
+                        r.name, r.detail
+                    ),
+                }
+            }
+            println!("kinds defined: {} [{}]", written.len(), written.join(", "));
         }
-        let mut written = Vec::new();
-        for (create, name) in creates.into_iter().zip(names) {
-            match self.try_own(vec![effect(vec![create])]) {
-                Ok(()) => written.push(name),
-                Err(r) => eprintln!(
-                    "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
-                    r.name, r.detail
-                ),
+        // The edit checker's town takes the definitions too, as a set-down's commit (#6802): a creator's first place of
+        // an added kind is committed on it before any other edit has rebuilt it.
+        if let Some(w) = &self.walkers {
+            for part in &self.parts[first..] {
+                w.committed(Arc::clone(part), self.replica.version(), None);
             }
         }
-        println!("kinds defined: {} [{}]", written.len(), written.join(", "));
     }
 
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
@@ -4976,6 +4997,39 @@ impl Clock {
             rest: Rest::new(),
         };
         self.write_own(vec![set], "the default body's family");
+    }
+
+    /// Step 1 at a start's first tick: where the world's host puts new Souls ([`Join::entry`], `world.json`'s arrival
+    /// else its entry) on the world's root ([`replica::arrival::F_POINT`], #6723), so a creator's copy holds it.
+    /// Written only when the root does not hold exactly that, so a restart of an unchanged world writes nothing; a
+    /// world that births no bodies writes none.
+    fn put_point(&mut self, now: Micros) {
+        if std::mem::replace(&mut self.point_put, true) {
+            return;
+        }
+        let Some(l) = self.life.as_ref() else { return };
+        let to = replica::arrival::point_value(l.at.1);
+        let tree = self.replica.tree();
+        let Some(root) = tree.node(tree.root()) else {
+            return;
+        };
+        let field = replica::arrival::F_POINT;
+        if root.fields().get(&field) == Some(&to) {
+            return;
+        }
+        let world = root.id();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field,
+                to,
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.write_own(vec![set], "where the host puts new Souls");
     }
 
     /// Step 1 for the world node's sky (E6, #3369): a first start's settings and first light, date and weather at
@@ -5153,6 +5207,11 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
+            // Two walking hand in hand hold each other: a follow with a place beside its leader.
+            let beside = e.following().into_iter();
+            b.runner.holding_each_other(
+                beside.filter_map(|(_, leader, follower, _, w)| w.map(|_| (leader, follower))),
+            );
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
             for (activity, members) in e.activity_groups() {
                 for body in members {
@@ -5557,6 +5616,20 @@ impl Clock {
         if let Some(e) = self.engine.as_mut() {
             effects.extend(e.out());
             assembled = e.assembled();
+        }
+        // #5730: a run's entries keep the time their step was due (#3991: a timer's at its own due time, even after a
+        // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
+        // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
+        // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
+        let mut floor = self
+            .effects
+            .iter()
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(Micros::MIN);
+        for e in &mut effects {
+            e.envelope.at = e.envelope.at.max(floor);
+            floor = e.envelope.at;
         }
         if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
@@ -6471,6 +6544,8 @@ impl Clock {
         self.put_kinds(now);
         // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
         self.put_family(now);
+        // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
+        self.put_point(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
         at[3] = mark();
@@ -6810,6 +6885,22 @@ impl Clock {
             }
         }
         self.answer_started(started, now);
+        // #6485: one holding a link its thing's own leave passes on (a turn) is taken out of that thing as the leave
+        // takes it out, the turn going to the next member ([`crate::acts::Acts::away_leaves`]): a dropped agent holds
+        // up no round.
+        for &(soul, since) in &gone {
+            let body = self
+                .life
+                .as_ref()
+                .map_or(Some(soul), |l| l.life.body_of(soul))
+                .unwrap_or(soul);
+            let out = self
+                .forms
+                .away_leaves(self.replica.tree(), soul, body, since, now);
+            if !out.is_empty() {
+                self.write_own(out, "an away member's leave");
+            }
+        }
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the
@@ -6921,6 +7012,7 @@ impl Clock {
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
             still: self.still(),
+            answered: Vec::new(),
         }
     }
 }
@@ -7032,8 +7124,11 @@ fn answer_loop<S: Storage + 'static>(
     syncs: Sender<ToSync>,
     text: Arc<Store>,
     halted: Option<Box<dyn FnOnce(String) + Send>>,
+    lockstep: bool,
 ) {
     let trace = std::env::var_os("SOULS_JOIN_DELIVERY_TRACE").is_some_and(|v| v == "1");
+    // Lockstep: the answer frames sent since the last report, handed to the next (`Ran::answered`).
+    let mut answered: Vec<Vec<u8>> = Vec::new();
     // A failed log or text store ends the thread for good (`sim::log` rule 6), said by name and handed to `halted`.
     let mut halted = halted;
     let mut halt = |why: String| {
@@ -7187,13 +7282,17 @@ fn answer_loop<S: Storage + 'static>(
                         if sent.is_ok() { "queued" } else { "closed" },
                     );
                 }
+                if lockstep {
+                    answered.push(frame);
+                }
             }
             for (waiters, frame) in t.bare {
                 for w in waiters {
                     let _ = w.send(frame.clone());
                 }
             }
-            if let Some((done, ran)) = t.ran {
+            if let Some((done, mut ran)) = t.ran {
+                ran.answered = std::mem::take(&mut answered);
                 let _ = done.send(ran);
             }
             if let Some(m) = &measures {
@@ -7957,6 +8056,7 @@ pub fn start<S: Storage + 'static>(
     let answer_text = Arc::clone(&text);
     let halted = cfg.halted.take();
     let batch_bytes = cfg.batch_bytes;
+    let answer_lockstep = cfg.lockstep;
     let answering = thread::Builder::new()
         .name("answers".into())
         .spawn(move || {
@@ -7973,6 +8073,7 @@ pub fn start<S: Storage + 'static>(
                 answer_syncs,
                 answer_text,
                 halted,
+                answer_lockstep,
             )
         })
         .map_err(io)?;
@@ -8074,6 +8175,7 @@ pub fn start<S: Storage + 'static>(
         sky,
         define,
         family_put: false,
+        point_put: false,
         tick_us,
         text,
         put_off: BTreeMap::new(),
