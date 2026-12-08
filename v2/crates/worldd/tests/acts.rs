@@ -481,7 +481,9 @@ fn entries() -> Json {
         r#"{ "format": "souls-entry/1", "kind": "test:planter", "owner": "thing",
       "state": { "water": { "n": 28, "type": "int", "default": 0, "min": 0, "max": 9, "audience": { "rule": "everyone" } } },
       "forms": { "water": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:can" }],
-        "steps": [], "effects": [{ "change": "set", "field": "water", "to": 1, "event": "watered" }] } } }"#,
+        "steps": [], "effects": [{ "change": "set", "field": "water", "to": 1, "event": "watered" }] },
+        "push": { "who": "anyone", "starts": "act", "takes": { "who": { "type": "thing" } },
+          "steps": [{ "step": "move", "move": "press", "toward": { "arg": "who" } }], "effects": [] } } }"#,
     )
     .unwrap();
     let kettle = parse(
@@ -1779,6 +1781,8 @@ mod effect_refused;
 mod held_by_another;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
+#[path = "acts/make_way_one.rs"]
+mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
 mod mid_turn_copy;
 #[path = "acts/named_args.rs"]
@@ -1840,6 +1844,51 @@ fn at(r: &Replica, n: Id) -> Vec3 {
         .place()
         .expect("a place")
         .position
+}
+
+/// #6980: a move toward a thing argument, with no walk before it, walks first to that argument, not to the form's own
+/// thing. The planter's `push` (a press `toward` its `who`, as the swings' push with its walk left out) asked toward the
+/// vessel 0.3 m away is made where the body stands; toward the watering can 2.2 m south, out of the press's reach and
+/// away from the planter (2 m east, 1 m north), the body walks to the can and the press ends `done` beside it.
+#[test]
+fn i6980_a_move_toward_a_thing_argument_walks_to_that_argument() {
+    let (run, mut a, _) = serve("i6980");
+    let who = |n: Id| {
+        p(&[(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(b"who".to_vec()),
+                n.to_value(),
+            ])]),
+        )])
+    };
+    let gap =
+        |p: Vec3, q: Vec3| (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+    let before = at(&run.replay(), w1());
+    let near = a.act("test:push", Some(planter()), who(vessel()));
+    let after_near = at(&run.replay(), w1());
+    println!("#6980 push toward the vessel: {near:?}; body {before:?} then {after_near:?}");
+    near.expect("toward the vessel in reach: done");
+    assert_eq!(after_near, before, "made where the body stands");
+    let can = at(&run.replay(), beyond_can());
+    let far = a.act("test:push", Some(planter()), who(beyond_can()));
+    let r = run.replay();
+    let after = at(&r, w1());
+    println!(
+        "#6980 push toward the can: {far:?}; body {before:?} then {after:?}; can {can:?}, planter {:?}",
+        at(&r, planter())
+    );
+    far.expect("toward the can out of reach: walked to, then done");
+    assert!(gap(before, can) > 2_000_000, "the can lay beyond reach");
+    assert!(
+        gap(after, can) < 1_200_000,
+        "the body ended beside the can, not the planter"
+    );
+    assert!(
+        gap(after, at(&r, planter())) > gap(before, at(&r, planter())),
+        "not walked toward the planter"
+    );
+    run.stop();
 }
 
 /// #4086, #4118: no take at a distance. A watering can's `take` has no walk and no move before its hand step (the

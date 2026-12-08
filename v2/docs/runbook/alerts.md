@@ -69,6 +69,7 @@ fix.**
 | `lag` | oldest queued item is older than the declared bound, 5 s (`--lag-bound-ms`; a tick's budget is 50 ms) |
 | `restart-loop` | supervisor gave up serving it: five starts in five minutes |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
+| `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
 
 The instance itself is trouble when its look does not answer in 8 s, or answers anything but a list of worlds, and
 `memory` when the slice's anonymous bytes are 85 % of its cap or more (`--memory-pct` on the watcher, which judges it,
@@ -243,6 +244,41 @@ A watcher that dies is silent. Each look writes `$WORLDS_ROOT/watcher.json` (`at
 health page (O21, `/ops/health`) shows it in each world's Watcher row: a time more than a couple of minutes old means
 the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
 sent).
+
+## The daily line (#6527)
+
+**The daily line is the watcher's heartbeat. A morning without it means the watcher is not running**: look at the
+watch workflow's runs (`gh run list --workflow watch.yml`) before anything else. The watcher went silent on 4 Dec and
+nobody was told; silence is never health.
+
+The first run on or after 07:00 UTC (`--daily-hour`) sends one message, once a day (the day posted is kept in the
+state; a message not delivered is sent again by the next run). That run's log says `"daily":1`. The day's sums are
+made on the machine, by the look, from the supervisor's restart record alone (`look.mjs` `daily()`, each row's `day`:
+the 24 hours before the look). For each world:
+
+- **up**: the share of time up, `up / (day − asleep − stopped)`. Up is from a `ready` to the next `stop`, `exit` or
+  `asleep`. A start's way to its `ready`, and the time after a crash, are down. `stopped or asleep all day` has no share.
+- **unplanned**: starts nobody planned, with their reasons, as the table above judges them. `at least` when the
+  record (200 lines) is full and begins inside the day, so it may have dropped lines.
+- **planned**: starts after a stop (a release's, an operator's), and their seconds from the stop to the next `ready`:
+  what a release costs each world. A release's restart is accepted for alpha and counted here.
+- **ticks on time**: the share of ticks within their budget, summed over the watcher's runs since the last daily
+  message. `-` when no run saw it tick twice.
+- **memory**: what the world holds (its health file's `held_bytes`, else its unit's anon) against its unit's cap
+  (`memory.max`).
+- **asleep**: the share of the day asleep on purpose, not downtime. Until #6377 writes `asleep` in the restart record,
+  a sleep is a `stop` and its time shows as stopped.
+- **dollars**: yesterday's (the UTC day before the look, `cost_usd_day`, [read the cost](read-the-cost.md)), with
+  "(example price)" while `prices.json` holds no invoice; `not metered` when the meter has no day file. Never 0.
+
+For each machine: the services seen down since the last daily message (#6378), the disk's free space and about how
+many days until it is full (from the free space the last daily message saw), and the room for more worlds. Below it,
+the same sums over the last seven days posted. When the message would pass Discord's cut, it names the machines and the
+worlds not at 100 % and ends with `and N worlds at 100 %`.
+
+Read the same table without a message: `gh workflow run watch.yml --ref main -f mode=daily`, then `gh run view <id>`.
+It sends nothing; a world is its slug when the public world list has it, else `unlisted-<n>`; ticks on time there are
+since each world's process started.
 
 ## The canary
 

@@ -595,7 +595,7 @@ fn slots_taken(
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { .. } | E::Unlink { all: false, .. } | E::Set { .. }
+                E::Link { .. } | E::Unlink { all: false, .. } | E::Set { .. } | E::End { .. }
             )
         });
     let mut taken: Vec<(Id, u64)> = steps
@@ -609,6 +609,56 @@ fn slots_taken(
     taken.sort_unstable();
     taken.dedup();
     taken
+}
+
+/// The event an activity over tells each member (#6929), the one an activity ended without a member's leave tells
+/// (`crate::activity::ENDED`): `{1: the thing, 2: why (the entry's words, by key), 3: the command each sends next,
+/// 4: the role link types it ended}`. A body that links to one of those roles while a member told still holds one is
+/// told too, as its link is written.
+pub const OVER: &str = crate::activity::ENDED;
+/// What each member of an activity that is over sends next: its own `leave` of the thing in field 1.
+pub const LEAVE: &str = "souls:leave";
+
+/// The entries that tell `members` of `thing`'s activity that it is over, `why` (#6929): one at each member's own
+/// node, seen as that node is, in the order given; one at the thing when nobody holds a role, so the effect is still
+/// written once. A member no longer in the tree is not told.
+fn over(
+    tree: &Tree,
+    members: &[Id],
+    thing: Id,
+    why: &Name,
+    roles: &[Name],
+) -> Vec<(Id, replica::world_model::Audience, Option<Event>)> {
+    let event = || Event {
+        name: name(OVER),
+        fields: BTreeMap::from([
+            (1, thing.to_value()),
+            (2, Value::Text(why.clone())),
+            (3, Value::Text(name(LEAVE))),
+            (
+                4,
+                Value::Array(roles.iter().cloned().map(Value::Text).collect()),
+            ),
+        ]),
+        changes: Vec::new(),
+        rest: Rest::new(),
+    };
+    let told: Vec<_> = members
+        .iter()
+        .filter_map(|m| {
+            tree.handle(*m)
+                .and_then(|h| tree.node(h))
+                .map(|n| (*m, n.audience(), Some(event())))
+        })
+        .collect();
+    if told.is_empty() {
+        let audience = tree
+            .handle(thing)
+            .and_then(|h| tree.node(h))
+            .map_or(replica::world_model::Audience::Everyone, |n| n.audience());
+        return vec![(thing, audience, None)];
+    }
+    told
 }
 
 /// Whether a form with `steps` and `effects` only goes to its thing and stays there a while (a warm by a campfire, a
@@ -714,6 +764,17 @@ pub struct Forms {
     /// While a run is woken by the world's refusal of its step ([`Forms::refused`]): the run, the refusal's name and
     /// its words, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
     refusal: Option<(RunId, Name, String)>,
+    /// Things whose activity a form said is over (#6929, [`OVER`]), as the log has it: why, the role link types it
+    /// named, and the bodies told. A state change at the thing begins it anew ([`Forms::logged`]).
+    over: BTreeMap<Id, Over>,
+}
+
+/// An activity a form said is over (#6929), until a state change at its thing begins it anew.
+#[derive(Clone, Debug, Default)]
+struct Over {
+    why: Option<Name>,
+    roles: Vec<Name>,
+    told: BTreeSet<Id>,
 }
 
 /// Each slot argument on another thing (E14: a lecture's seat on a bench, a collage's patch on a board) is checked as
@@ -1320,6 +1381,7 @@ impl Forms {
     /// The log holds entry `e` (numbered): a form's effect is applied from now on, and its sequence is its receipt.
     /// Any other entry changes nothing here.
     pub fn logged(&mut self, e: &Effect) {
+        self.over_logged(e);
         let Some(((id, n), digest, expiry)) = key_of(e) else {
             return;
         };
@@ -1331,6 +1393,72 @@ impl Forms {
         });
         kept.entries.entry(n).or_insert(e.envelope.sequence);
         self.expiring.insert((expiry, id));
+    }
+
+    /// #6929: what the log says of activities over, entry by entry, so a restart reads the same: a state change at a
+    /// thing begins its activity anew (the stop's own `set` comes before its telling), and each [`OVER`] marks its
+    /// thing over, with the roles it names and the body it was told at.
+    fn over_logged(&mut self, e: &Effect) {
+        for c in e.changes() {
+            if let Change::Set { node, .. } = c.change {
+                self.over.remove(&node);
+            }
+        }
+        for ev in e
+            .events
+            .iter()
+            .flatten()
+            .filter(|ev| ev.name.as_str() == OVER)
+        {
+            let (Some(Ok(thing)), Some(Value::Text(why))) =
+                (ev.fields.get(&1).map(read_id), ev.fields.get(&2))
+            else {
+                continue;
+            };
+            let roles: Vec<Name> = match ev.fields.get(&4) {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::Text(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let o = self.over.entry(thing).or_default();
+            o.why = Some(why.clone());
+            o.roles = roles;
+            if e.envelope.node != thing {
+                o.told.insert(e.envelope.node);
+            }
+        }
+    }
+
+    /// #6929: why `body`'s new role link of type `ty` at `thing` joins an activity already over, if it does: the thing's
+    /// activity is over, `ty` is one of its roles, `body` was not told, and a member told it was over still holds a
+    /// role there (once every told member has left, a new link begins a new activity and is told nothing).
+    fn joins_over(&self, tree: &Tree, thing: Id, body: Id, ty: &Name) -> Option<Name> {
+        let o = self.over.get(&thing)?;
+        let told_now = |b: Id| {
+            self.out.iter().any(|x| {
+                x.envelope.node == b
+                    && x.events.iter().flatten().any(|ev| {
+                        ev.name.as_str() == OVER && ev.fields.get(&1) == Some(&thing.to_value())
+                    })
+            })
+        };
+        if !o.roles.contains(ty) || o.told.contains(&body) || told_now(body) {
+            return None;
+        }
+        let view = amounts::View {
+            tree,
+            out: &self.out,
+        };
+        links::holders(&view, thing, &o.roles)
+            .iter()
+            .any(|h| o.told.contains(h) || told_now(*h))
+            .then(|| o.why.clone())
+            .flatten()
     }
 
     /// Forgets the keys of intents whose expiry passed before `now`; a resend of one is refused `intent-expired`.
@@ -1549,28 +1677,23 @@ impl Forms {
                 Step::WalkTo {
                     on: None, approach, ..
                 } => !*approach && !stays,
+                // An approach to a thing argument (#6980) is the binding's, not the form's: dropped as the others.
+                Step::WalkTo { approach, .. } => !*approach,
                 _ => true,
             });
         }
-        // An approach the binding put before a move at a point of the thing (`form_runner::approach`) is not walked by a
-        // body that move already reaches from where it is, seated or standing (#5796): it is dropped here, so a seated
-        // body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
+        // An approach the binding put before a move at a point of the thing (`form_runner::approach`), or at a thing
+        // argument (#6980), is not walked by a body that move already reaches from where it is, seated or standing
+        // (#5796): it is dropped here, so a seated body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
         // world's distance from the body to the point against the move's reach. Unknown is not near: the walk stays.
         // A form with a rise, a sit or a settle of its own moves the body and keeps its steps (a sit on the sofa asked
         // from a stool walks to the sofa, Eden indoor audit).
         if !steps
             .iter()
             .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
-            && let Some(k) = steps.iter().position(|s| {
-                matches!(
-                    s,
-                    Step::WalkTo {
-                        approach: true,
-                        on: None,
-                        ..
-                    }
-                )
-            })
+            && let Some(k) = steps
+                .iter()
+                .position(|s| matches!(s, Step::WalkTo { approach: true, .. }))
             && let Some(Step::Move {
                 name: mv,
                 at: Some(p),
@@ -1892,13 +2015,14 @@ impl Forms {
     ) -> Result<Asked, Refusal> {
         let args = form_runner::Args::new();
         self.commit_with(
-            w, audiences, names, body, node, entry, form, &args, intent, limits, now,
+            w, audiences, names, body, node, entry, form, &args, None, intent, limits, now,
         )
     }
 
     /// [`Forms::commit`] with the act's arguments `args` (F14, #3384), bound into the form's steps and effects
     /// ([`form_runner::bind_with`], [`form_runner::bind_effects_args`]). Refused as [`Forms::commit`] is, and
-    /// `arg-missing` for an argument the form uses and the act does not give.
+    /// `arg-missing` for an argument the form uses and the act does not give. `toward` is the thing argument a move is
+    /// at or toward, as [`crate::reach::targets`] returns it: the approach to that move walks to it (#6980).
     #[allow(clippy::too_many_arguments)]
     pub fn commit_with<G: Geometry, R: Reach>(
         &mut self,
@@ -1910,6 +2034,7 @@ impl Forms {
         entry: &replica::rules::json::Value,
         form: &str,
         args: &form_runner::Args,
+        toward: Option<Id>,
         intent: Intent,
         limits: Limits,
         now: Micros,
@@ -1917,10 +2042,13 @@ impl Forms {
         // A long form (F11) binds as its stages; any other as its steps and effects.
         let bound = match bind_stages(entry, form)? {
             Some(stages) => Err(stages),
-            None => Ok((
-                form_runner::bind_with(entry, form, args)?,
-                form_runner::bind_effects_args(entry, form, args)?,
-            )),
+            None => {
+                let mut steps = form_runner::bind_with(entry, form, args)?;
+                if let Some(t) = toward {
+                    crate::reach::approach_argument(&mut steps, t);
+                }
+                Ok((steps, form_runner::bind_effects_args(entry, form, args)?))
+            }
         };
         let known =
             self.by_intent.contains_key(&intent.id) || self.applied.contains_key(&intent.id);
@@ -2153,6 +2281,60 @@ impl Forms {
                 now: at,
                 stocks: &self.stocks,
             };
+            // #6929: an activity over is told to each member at its own node, the effect's key on the first.
+            if let form_runner::Effect::End { why, roles } = e {
+                let view = amounts::View {
+                    tree,
+                    out: &self.out,
+                };
+                // Every holder of a role, then every body whose run at the thing will link it to one (a dancer still
+                // walking to its place or dancing its turn), by run.
+                let mut members = links::holders(&view, fr.node, roles);
+                for r in self.runs.values().filter(|r| {
+                    r.node == fr.node
+                        && r.effects.iter().any(|x| {
+                            matches!(x, form_runner::Effect::Link { ty, .. } if roles.contains(ty))
+                        })
+                }) {
+                    if !members.contains(&r.body) {
+                        members.push(r.body);
+                    }
+                }
+                let told = over(tree, &members, fr.node, why, roles);
+                keys.push((id, n));
+                for (i, (node, audience, ev)) in told.into_iter().enumerate() {
+                    let key = (i == 0).then(|| Event {
+                        name: name(KEY),
+                        fields: BTreeMap::from([
+                            (1, Value::Uint(n)),
+                            (2, int(fr.intent.expiry)),
+                            (3, Value::Bytes(fr.intent.digest.to_vec())),
+                        ]),
+                        changes: Vec::new(),
+                        rest: Rest::new(),
+                    });
+                    self.out.push(Effect {
+                        envelope: Envelope {
+                            sequence: 0,
+                            at,
+                            cause: Cause::Intent(id),
+                            actor: fr.intent.actor,
+                            audience,
+                            node,
+                        },
+                        body: Body::Changes(Vec::new()),
+                        events: Some(key.into_iter().chain(ev).collect()),
+                        rest: Rest::new(),
+                    });
+                }
+                continue;
+            }
+            // #6929: a role link written at a thing whose activity is over, while a member told so still holds a
+            // role there: its body is told too, at once, after the link.
+            let late = match e {
+                form_runner::Effect::Link { ty, .. } => self.joins_over(tree, fr.node, fr.body, ty),
+                _ => None,
+            };
             let made = pin_made(self.header.as_ref(), e);
             let e = made.as_ref().unwrap_or(e);
             let worked = match e {
@@ -2204,6 +2386,28 @@ impl Forms {
                     events: key.map(|k| vec![k]),
                     rest: Rest::new(),
                 });
+            }
+            if let (Some(why), form_runner::Effect::Link { .. }) = (late, e) {
+                let roles = self
+                    .over
+                    .get(&fr.node)
+                    .map(|o| o.roles.clone())
+                    .unwrap_or_default();
+                for (node, audience, ev) in over(tree, &[fr.body], fr.node, &why, &roles) {
+                    self.out.push(Effect {
+                        envelope: Envelope {
+                            sequence: 0,
+                            at,
+                            cause: Cause::Intent(id),
+                            actor: fr.intent.actor,
+                            audience,
+                            node,
+                        },
+                        body: Body::Changes(Vec::new()),
+                        events: ev.map(|ev| vec![ev]),
+                        rest: Rest::new(),
+                    });
+                }
             }
         }
         self.pending.extend(keys);
@@ -2938,7 +3142,15 @@ impl Forms {
                                 fr.mv = None;
                                 self.wake(w, run, Woke::Moved(name(r.name)), t.due);
                             }
-                            None => self.wake(w, run, Woke::Contact, t.due),
+                            None => {
+                                // A step off the seat is written again with its landing (#6951).
+                                if let Some(r) =
+                                    w.moves.record(instance).filter(|r| r.land.is_some())
+                                {
+                                    self.out.push(seat_move(run, fr, t.node, r, t.due));
+                                }
+                                self.wake(w, run, Woke::Contact, t.due);
+                            }
                         }
                     }
                 }

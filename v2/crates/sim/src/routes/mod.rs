@@ -78,7 +78,9 @@ use crate::ground::scene::Xform;
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
-use crate::links::{Building, End, F_OPEN, Kind, Link, Open, floor_joins, ground_doors, shore_id};
+use crate::links::{
+    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins, ground_doors, shore_id,
+};
 use replica::effects::Refusal;
 use replica::encode::Value;
 use replica::ids::Id;
@@ -687,20 +689,30 @@ impl Map {
         size: Size,
         version: &dyn Fn(Id) -> u64,
     ) -> Result<Map, String> {
-        let open = OpenGround::of(tree, ground, size.radius_mm())?;
+        let scene = crate::ground::Scene::of(tree, ground)?;
+        let tops = (scene.terrain.as_ref())
+            .map(|t| t.with_tops(&[&scene.covers[..], &scene.tops[..]].concat()));
+        let mut open = OpenGround::prepare(&scene, size.radius_mm())?;
+        if let Some(t) = scene.terrain {
+            open = open.on(t);
+        }
         let cuts = open.cut_all(1);
-        Ok(Map::build_cut(tree, ground, size, version, &open, &cuts, 1)?.0)
+        Ok(Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1)?.0)
     }
 
     /// As [`Map::build_for`], on the open ground `open_ground` already cut into `cuts` (in its squares' order), and
     /// with the buildings it read, before their floors were joined, the open ground's gates last, and the joins found
-    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins).
+    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
+    /// terrain with the tops of its ground cover and low boxes ([`crate::ground::scene::Terrain::with_tops`]), the
+    /// height a body stands at there: a link's end on the open ground stands on it (#6817).
+    #[allow(clippy::too_many_arguments)]
     pub fn build_cut(
         tree: &Tree,
         ground: Id,
         size: Size,
         version: &dyn Fn(Id) -> u64,
         open_ground: &OpenGround,
+        tops: Option<&crate::ground::scene::Terrain>,
         cuts: &[((i32, i32), crate::ground::Patch)],
         threads: usize,
     ) -> Result<Cut, String> {
@@ -721,7 +733,6 @@ impl Map {
         };
         let mut ground_meets = Vec::new();
         // The open ground, square by square, and each piece's stretches along its square's edges.
-        let open = open_ground;
         let gv = version(ground);
         // Edge stretches by line: (true for x = c, c) → (lo, hi, square, piece).
         let mut lines: BTreeMap<(bool, i64), Vec<Stretch>> = BTreeMap::new();
@@ -775,6 +786,10 @@ impl Map {
             stack.extend(kids.iter().rev().copied());
         }
         let gdoors = ground_doors(tree, ground)?;
+        // The squares' pieces as cut, where a link's end on the open ground is stood ([`nearest_dry`]).
+        let by_square: HashMap<(i32, i32), &[Piece]> =
+            cuts.iter().map(|(sq, p)| (*sq, &p.pieces[..])).collect();
+        let square = |sq: (i32, i32)| by_square.get(&sq).copied();
         let mut known = BTreeSet::new();
         let mut buildings = Vec::new();
         // Each building read on its own, on at most `threads` threads (S5; one but at a world's start): a read sees only the tree and
@@ -789,13 +804,15 @@ impl Map {
             let m = &m;
             let read = |&(id, place): &(Id, Xform)| {
                 let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
+                let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
                 let open = Open {
                     ground,
                     place,
                     meets: &ground_meets,
                     on: &on,
+                    near: &near,
                     doors: &gdoors,
-                    terrain: open.terrain(),
+                    terrain: tops,
                 };
                 Building::read_sized(tree, id, Some(open), radius)
             };
@@ -826,13 +843,15 @@ impl Map {
         }
         // The open ground's own links (gates in walls and fences), then every link's ends as portals.
         let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
+        let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let open = Open {
             ground,
             place: Xform::IDENTITY,
             meets: &ground_meets,
             on: &on,
+            near: &near,
             doors: &gdoors,
-            terrain: open.terrain(),
+            terrain: tops,
         };
         let gates = Building::of_ground(tree, open, &known)?;
         buildings.push((gates, HashMap::new()));
@@ -3028,6 +3047,46 @@ fn gap_in(pc: &Piece, bounds: &[[i64; 4]], p: [i64; 2]) -> (u32, i64, [i64; 2]) 
         best = Some(best.map_or(one, |b| b.min(one)));
     }
     best.map_or((0, i64::MAX, p), |(d, t, at)| (t, d, at))
+}
+
+/// The point of the open ground's dry ground nearest `p` (mm, the ground's frame) within `tol` mm, its pieces by square
+/// from `square`, as [`Map::spot_near`] finds it there: `p` itself on a piece; else the nearest point of the nearest
+/// piece (in [`squares_at`]'s order), taken a millimetre at a time towards its triangle's middle until it lies on it.
+/// Where a link's end on the open ground stands (#6817), for a reader with the map or without it.
+pub fn nearest_dry<'a>(
+    square: &dyn Fn((i32, i32)) -> Option<&'a [Piece]>,
+    p: [i64; 2],
+    tol: i64,
+) -> Option<[i64; 2]> {
+    let on = |pc: &Piece, t: u32, q: [i64; 2]| {
+        let [a, b, c] = tri(pc, t);
+        cross(a, b, q) >= 0 && cross(b, c, q) >= 0 && cross(c, a, q) >= 0
+    };
+    let (d2, _, pc, t, mut near) = squares_at(p)
+        .enumerate()
+        .filter_map(|(k, sq)| Some((k, square(sq)?)))
+        .flat_map(|(k, ps)| ps.iter().enumerate().map(move |(i, pc)| (k, i, pc)))
+        .filter(|(.., pc)| pc.ground == Ground::Dry)
+        .map(|(k, i, pc)| {
+            let (t, d2, near) = gap(pc, p);
+            (d2, (k, i), pc, t, near)
+        })
+        .min_by_key(|&(d2, ki, .., near)| (d2, ki, near))?;
+    if d2 > sq(tol) {
+        return None;
+    }
+    for _ in 0..3 {
+        if d2 == 0 || on(pc, t, near) {
+            break;
+        }
+        let [a, b, c] = tri(pc, t);
+        let m = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3];
+        near = [
+            near[0] + (m[0] - near[0]).signum(),
+            near[1] + (m[1] - near[1]).signum(),
+        ];
+    }
+    Some(near)
 }
 
 /// Whether `p` (mm, the ground's frame) lies on one of `pieces` (a square's), within the grid's rounding: as

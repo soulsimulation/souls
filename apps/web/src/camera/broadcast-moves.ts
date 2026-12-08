@@ -13,6 +13,11 @@
 // #6507 (bound 3): the programme asks for variety (`want`): after two still shots the next shot opens with a move (a
 // push-in from its first frame, on any beat: it starts at the planner's own lens, so it needs no cut), never the move
 // type of the shot before, and after two shots at the medium scale a cut to a Soul opens closer (CLOSE).
+// #6509: a beat of the programme asks a scale and a movement (`ask`). The lens is set so the shot's first Soul fills
+// the share of the frame's height the scale asks (broadcast-sequences.ts `SCALES`, `Lens`, the rundown's measure), never cropping a Soul of the shot
+// (a close keeps its Soul's head and chest), and the asked move is made on the cut that opens the beat: a pan across a
+// scene, a pull-out (to the wide lens for W), a push-in (into the close for C). A beat that opens with no cut (the same
+// framing, another scale) reaches its lens by a gentle zoom from the lens on screen, so nothing jumps.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 import type { Vec3 } from './planner/subject.ts';
 
@@ -31,10 +36,12 @@ export const MOVES = {
   /** A push-in starts at least this long after the last cut, on a cue no older than `cue` seconds. */
   settle: 2, cue: 3,
 };
+/** #6509: a beat's asked scale and movement (broadcast-programme.ts `Beat`). */
+export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind };
 /** #6507: a close opening: the lens a cut to a Soul starts at and closes to (shares of the planner's). */
 export const CLOSE = { from: 0.7, to: 0.55 };
 /** #6507: a close shot keeps the Soul's head and chest in the picture (its feet may leave it: that is what close is). */
-function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+export function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
   return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.75, p[2]], 0.9) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.2, p[2]], 0.9);
 }
 /** #6507 bound 3: what the shot that opens now should be, from the two shots before it: `move` it moves from its first
@@ -59,16 +66,18 @@ export type MoveIn = {
   cue: boolean;
   /** #6507: what the programme asks of a shot that opens this frame (bound 3). */
   want?: Want;
+  /** #6509: the beat's scale and movement; `souls[0]` is the Soul the scale is measured on. */
+  ask?: Ask;
 };
 export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
 
-type Running =
+export type Running =
   | { kind: 'pan'; from: number; turn: number; for: number }
   | { kind: 'pull-out'; from: number; start: number }
   | { kind: 'push-in'; scale: number; last: number; to: number; close?: true };
 
-const D = Math.PI / 180;
-const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+export const D = Math.PI / 180;
+export const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
 /** Whether the point `q` is in the picture from `eye` looking at `look`, with a lens of `fov` degrees (vertical). */
 export function onScreen(eye: readonly number[], look: readonly number[], fov: number, aspect: number, q: readonly number[], margin = 0.95): boolean {
@@ -89,7 +98,7 @@ export function soulInView(eye: readonly number[], look: readonly number[], fov:
 }
 
 /** `look` turned round the vertical through `eye` by `a` radians. */
-function turned(eye: Vec3, look: Vec3, a: number): Vec3 {
+export function turned(eye: Vec3, look: Vec3, a: number): Vec3 {
   const x = look[0] - eye[0], z = look[2] - eye[2], c = Math.cos(a), s = Math.sin(a);
   return [eye[0] + x * c - z * s, look[1], eye[2] + x * s + z * c];
 }
@@ -101,19 +110,27 @@ function bearing(eye: Vec3, look: Vec3, p: readonly number[]): number {
 }
 
 export class Moves {
-  private run: Running | null = null;
-  private beat: object | null = null; private beatAt = -Infinity;
-  private lastCut = -Infinity; private cueAt = -Infinity;
+  protected run: Running | null = null;
+  protected beat: object | null = null; protected beatAt = -Infinity;
+  protected lastCut = -Infinity; protected cueAt = -Infinity;
   /** Whether this shot (since the last cut) has had its move. */
-  private spent = false;
+  protected spent = false;
 
   /** Broadcast left the planner: nothing carries over. */
-  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; }
+  /** #6509: a beat that asks a scale (broadcast-sequences.ts's `Lens`); here none is asked. */
+  protected asked(m: MoveIn, _a: Ask): MoveOut { return this.shape(m); }
+  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; this.toward = 0; }
+  /** #6509: the lens shown last frame (a share of the planner's; null: none yet) and a change of lens running. */
+  protected lens: number | null = null;
+  protected zoom: { from: number; at: number; for: number; move: MoveKind } | null = null;
+  /** #6509: how far the look has turned to the centre of a closer scale (0 to 1), and the last frame's time. */
+  protected toward = 0; protected lastT = 0;
 
   /** The move on screen, or null. */
   get move(): MoveKind | null { return this.run?.kind ?? null; }
 
   apply(m: MoveIn): MoveOut {
+    if (m.ask) return this.asked(m, m.ask);
     const { t, pose } = m;
     if (m.beat !== this.beat) { this.beat = m.beat; this.beatAt = t; this.cueAt = -Infinity; }
     if (pose.cut) { this.lastCut = t; this.run = null; this.spent = false; }
@@ -136,7 +153,7 @@ export class Moves {
     this.spent = true; this.run = { kind: 'push-in', scale: 1, last: t, to: MOVES.zoom }; return true;
   }
 
-  private start(m: MoveIn, not: string | null = m.want?.not ?? null): void {
+  protected start(m: MoveIn, not: string | null = m.want?.not ?? null): void {
     const { t, pose } = m;
     if (m.kind === 'scene') {
       // on the cut that opens a scene beat; its high wide is the planner's own move down
@@ -168,7 +185,7 @@ export class Moves {
     this.run = { kind: 'push-in', scale: 1, last: t, to: MOVES.zoom };
   }
 
-  private shape(m: MoveIn): MoveOut {
+  protected shape(m: MoveIn): MoveOut {
     const { t, pose } = m, r = this.run;
     const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
     if (!r) return { eye, look: [pose.look[0], pose.look[1], pose.look[2]], fov: pose.fov, move: null };

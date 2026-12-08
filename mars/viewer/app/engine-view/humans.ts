@@ -84,8 +84,18 @@ import {PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
 import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './bicycle.ts';
 
 type Hands = { left?: Vec3; right?: Vec3 };
+/** #6912: a wave's samples (take-replay.ts `waveSamples`) with the newest one's missing age, or its missing length once it
+ *  has ended, taken from the take's record of that wave (`gestureSpan`, world µs) at world µs `now`; else as they are. */
+export function gestureWaves(samples: readonly WaveSample[] | undefined, span: GestureSpan, now: number): readonly WaveSample[] | undefined {
+  const last = samples?.at(-1);
+  if (!last || span.activity !== 'wave') return samples;
+  const filled = last.released === undefined ? { ...last, age: last.age ?? (now - span.start) / 1e6 } : { ...last, duration: last.duration ?? (span.end - span.start) / 1e6 };
+  return [...samples!.slice(0, -1), filled];
+}
 /** Cosmetic point bearing, never a native hand endpoint. Coordinates are world metres ([x, z] or [x, z, the height aimed
  *  at]; an older chunk's two numbers aim level); times are world µs. */
+/** #5624: a one-off gesture as v2's take records it (takes.ts `gestureSpanRec`): its activity, start and end, world µs. */
+export type GestureSpan = { activity: string; start: number; end: number };
 export type PointAim = { target: string; at: [number, number] | [number, number, number]; hand: 'left' | 'right'; start: number; ends: number[]; cut?: number; contact?: string; run?: string };
 export function pointAimOf(value: unknown): PointAim | undefined {
   const p = value as PointAim | null;
@@ -296,8 +306,9 @@ type View = {
   waveRestAge?: number;
   prevBase?: string;
   prevDuration?: number;
-  /** The last drawn one-off gesture (activity-poses.ts RETURNS): its age and the take time it was drawn at. */
-  gesture?: { act: string; age: number; at: number };
+  /** #5624: the take's newest one-off gesture and the world µs it is drawn at (SampledHuman `gestureSpan`). */
+  gestureSpan?: GestureSpan;
+  gestureSpanTime?: number;
   prevInstrument?: string;
   restAge?: number;
   restFrom?: number;
@@ -319,8 +330,9 @@ type View = {
   holdP?: THREE.Vector3;
   dist: number;
   speaking?: boolean;
-  /** Library actions playing at the last render (stopped when no longer wanted). */
-  libOn: Set<THREE.AnimationAction>;
+  /** #6913: the mixer's running actions in the order they were started, all of them started on the clip reference
+   *  (undefined until the first frame resets the mixer). */
+  mixOrder?: THREE.AnimationAction[];
 };
 /** Per-frame readout of the pose layers (lab hook `bones()`, e2e). */
 export type Diag = {
@@ -444,6 +456,10 @@ export type SampledHuman = {
   pointAimTime?: number;
   /** #6028: the hand the world recorded for the one-hand gesture now drawn (or returning); absent: none named. */
   gestureHand?: 'left' | 'right';
+  /** #5624: the newest one-off gesture as the take records it (v2 takes.ts `gestureSpan`, world µs), from its start until
+   *  its return is over, and the world µs this sample is drawn at: a bow's or a point's age and return come from these. */
+  gestureSpan?: GestureSpan;
+  gestureSpanTime?: number;
   /** The latest change of posture in the recorded history (posture-transition.ts): the activity and base before it,
    *  the activity it went into and its age (s); absent when there was none in the last second or so. */
   postureChange?: PostureChange;
@@ -743,13 +759,15 @@ export class HumanViews {
     const touched = [...arms.flatMap((a) => [a.upper, a.lower, a.shoulder, a.hand, ...a.fingers, ...a.thumb]), ...legs.flatMap((l) => [l.upper, l.lower, l.foot]), spine?.body, spine?.hips, spine?.abdomen, spine?.torso, spine?.head, rig.model.getObjectByName('Root')];
     const saved = touched.filter((o): o is THREE.Object3D => !!o).map((o) => ({ o, p: o.position.clone(), q: o.quaternion.clone() }));
     const h = hashId(id);
-    const v: View = { rig, prev: s, cur: { ...s }, speed: 0, activity, age: 0, base: activity, arms, legs, spine, seat: SEAT_DEFAULT, vary: (h % 1000) / 1000, cross: ((Math.imul(h, 2654435761) >>> 15) & 1) === 1, saved, layered: false, reachRatio: [], ankle: [], footRest: [], footLat: [], surf: { foot: new Map(), hand: new Map() }, dist: 0, libOn: new Set() };
+    const v: View = { rig, prev: s, cur: { ...s }, speed: 0, activity, age: 0, base: activity, arms, legs, spine, seat: SEAT_DEFAULT, vary: (h % 1000) / 1000, cross: ((Math.imul(h, 2654435761) >>> 15) & 1) === 1, saved, layered: false, reachRatio: [], ankle: [], footRest: [], footLat: [], surf: { foot: new Map(), hand: new Map() }, dist: 0 };
     v.clipReference=[];rig.model.traverse(o=>{if((o as THREE.Bone).isBone)v.clipReference!.push({o,p:o.position.clone(),q:o.quaternion.clone(),s:o.scale.clone()});});
     // The reference is sampled in the standing Idle pose, which turns the whole-body bone about 27 degrees and squares the
     // chest again further up. The seated loops carry no track for that bone (it rests there), so they must fall back to
     // the rig's rest turn: with Idle's, every seated chest and head drew that far off the seat's forward.
-    const bodyRest=rig.template.gltf.scene.getObjectByName('Body'),bodyReference=v.clipReference.find(s=>s.o.name==='Body');
-    if(bodyRest&&bodyReference)bodyReference.q.copy(bodyRest.quaternion);
+    // #6913: the same holds for every bone and property a playing clip has no track for (the finger tips, the shoulders'
+    // offsets): it rests where the rig puts it, as a page that played through has always drawn it.
+    const rest=new Map<string,THREE.Object3D>();rig.template.gltf.scene.traverse(o=>{if((o as THREE.Bone).isBone)rest.set(o.name,o);});
+    for(const s of v.clipReference){const r=rest.get(s.o.name);if(r){s.p.copy(r.position);s.q.copy(r.quaternion);s.s.copy(r.scale);}}
     measure(v);
     holdable(v);
     this.views.set(id, v);
@@ -1066,7 +1084,7 @@ export class HumanViews {
       v.activity = act;
       if(v.handActuator&&!f.handActuator)v.lastHandActuator=v.handActuator;else if(f.handActuator)v.lastHandActuator=undefined;
       v.handActuator=f.handActuator;v.handActuatorTime=f.handActuatorTime;v.watering=f.watering;v.wateringTime=f.wateringTime;v.letGo=f.letGo;v.letGoTime=f.letGoTime;v.cup=f.cup;v.cupTime=f.cupTime;v.transfer=f.transfer;v.transferTime=f.transferTime;
-      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand;
+      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.sleepPose = f.sleepPose;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
@@ -1089,7 +1107,14 @@ export class HumanViews {
       v.instrument=f.instrument;v.game=f.game;v.gameTick=f.gameTick;v.gameDt=f.gameDt;
       v.speed = typeof f.speed === 'number' ? f.speed : 0;
       v.gait = chooseGait(v.gait, v.speed, t, act === 'jog' || act === 'run'); v.running = v.gait.running;
-      v.since = seatMove?.activity ? seatMove.since : f.activityAge;
+      // #6912: a one-off gesture's age is the clock less the take's record of its start (`gestureSpan`), never the take
+      // window's history, which has none when the window began after the gesture did (a seek, a link to a moment). Once
+      // it has ended, the body is back on its base activity from the record's end, and the gesture it comes from ran
+      // from the record's start to its end.
+      const span = f.gestureSpan, spanNow = f.gestureSpanTime, spanOn = !!span && spanNow !== undefined && spanNow >= span.start;
+      const spanAge = spanOn && span!.activity === act && spanNow! < span!.end ? (spanNow! - span!.start) / 1e6 : undefined;
+      const spanBack = spanOn && spanNow! >= span!.end && f.activityAge === undefined && (act === 'idle' || act === f.baseActivity);
+      v.since = seatMove?.activity ? seatMove.since : spanAge ?? f.activityAge ?? (spanBack ? (spanNow! - span!.end) / 1e6 : undefined);
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
       v.seatPlan = seatPlan; v.seatGlide = f.seatGlide;
@@ -1099,9 +1124,10 @@ export class HumanViews {
       v.restAge = f.restAge;
       v.walkAge = f.walkAge;
       v.restAgeAtWalk = f.restAgeAtWalk;
-      v.prevAct = f.prevActivity;v.prevDuration=f.prevActivityDuration;v.prevInstrument=f.prevInstrument;
-      v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=f.waveSamples;v.waveClock=f.waveClock;
-      v.prevBase = f.prevActivity === undefined ? undefined : baseOf(f.prevActivity, f.prevBaseActivity);
+      v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;
+      v.prevDuration = spanOn && spanNow! >= span!.end && v.prevAct === span!.activity ? (span!.end - span!.start) / 1e6 : f.prevActivityDuration;
+      v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=spanOn?gestureWaves(f.waveSamples,span!,spanNow!):f.waveSamples;v.waveClock=f.waveClock;
+      v.prevBase = v.prevAct === undefined ? undefined : baseOf(v.prevAct, f.prevBaseActivity);
       v.partner = f.partner;
       v.partnerP = undefined;
       v.handHold = f.handHold; v.rps = f.rps; v.hgTick = f.handGameTick; v.hgDt = f.handGameDt; v.holdP = undefined;
@@ -1170,7 +1196,8 @@ export class HumanViews {
   private pose(v: View, alpha: number, reach?: Reach, sourcePose = false) {
     const a = v.prev, b = v.cur, h = v.rig.holder;
     // Animation bindings capture original values when activated. Reset before activating any clip so random-access
-    // evaluation cannot capture a previous procedural layer as the next clip's reference pose.
+    // evaluation cannot capture a previous procedural layer as the next clip's reference pose (#6913: a frame that skips
+    // this reset starts no clip and stops none; one that would resets below, before the mixer applies).
     // Transition layouts change the lowest torso vertex; a prior-pose shortlist is not a valid contact sample.
     if(v.postureChange)v.restCache=undefined;
     const nativeHandOwner=!!(a.hands.left||a.hands.right||b.hands.left||b.hands.right||v.itemPose||v.handActuator);
@@ -1178,10 +1205,11 @@ export class HumanViews {
     const clipHistoryReset=!!v.clipOrigin&&!v.speaking&&!v.instrument&&!v.propWanted&&!v.prop?.obj.visible&&!v.itemPose&&!v.handActuator&&!v.transfer&&!v.watering&&!v.cup&&!v.letGo&&!v.lastHandActuator&&!v.handHold&&!v.rps&&!v.grip&&!v.on&&!v.formPress?.length&&v.cur.walkW<.01&&v.cur.sitW===0&&postureKind(v.activity,v.base)==='stand'&&postureKind(v.clipOrigin.sample.activity??'idle',v.clipOrigin.sample.baseActivity)==='stand';
     const plainIdle=v.activity==='idle'&&!pointFree&&!v.postureChange&&!clipHistoryReset&&!(v.heldArmKnown!==undefined&&(heldArmBinding(v)!==undefined||v.heldEntries===undefined));
     const seatReset=!!v.seatSample&&!v.itemPose&&!v.handActuator&&(SEATED.has(v.base)||!!v.seatPlan&&v.seatSample.postureChange!.age<v.seatPlan.end+ACT_BLEND);
-    if((!nativeHandOwner || seatReset) && !plainIdle){
+    const mixReset=(!nativeHandOwner || seatReset) && !plainIdle;
+    if(mixReset){
       v.rig.mixer.stopAllAction();
       for(const s of v.clipReference??[]){s.o.position.copy(s.p);s.o.quaternion.copy(s.q);s.o.scale.copy(s.s);}
-      v.rig.idle.play();v.rig.walk.play();v.layered=false;
+      v.rig.idle.play();v.rig.walk.play();v.layered=false;v.mixOrder=undefined;
     }
     h.position.set(a.p[0] + (b.p[0] - a.p[0]) * alpha, a.p[1] + (b.p[1] - a.p[1]) * alpha, a.p[2] + (b.p[2] - a.p[2]) * alpha);
     let yaw = lerpAngle(a.yaw, b.yaw, alpha);
@@ -1229,12 +1257,15 @@ export class HumanViews {
     const letGo = v.activity !== 'sing' && v.prevAct === 'sing' && (v.since ?? 9) < SING_LET_GO && !GAIT_ACTS.has(v.activity);
     const fluteRelease=v.activity==='idle'&&v.prevAct==='play-music'&&v.prevInstrument==='flute'&&v.since!==undefined&&v.since<.8;
     const pianoRelease=v.activity!=='play-piano'&&(v.prevAct==='play-piano'||v.prevAct==='play-music'&&(v.prevInstrument==='piano'||v.prevInstrument==='keyboard'))&&v.since!==undefined&&v.since<PIANO_FADE;
-    // A one-off gesture's age (a bow, a point) is the take's, else carried on from this body's last frame of it: a live
-    // take window can begin inside it with no history (its age unknown, its arc restarted at a random phase). One that
-    // ends while still out then comes back from where it was over GESTURE_RETURN, on the same clock, not in one frame.
-    const g0=v.gesture,gestureAge=!RETURNS.has(v.activity)?undefined:v.since??(g0?.act===v.activity&&tSec>=g0.at&&tSec-g0.at<1?g0.age+tSec-g0.at:0);
-    if(gestureAge!==undefined)v.gesture={act:v.activity,age:gestureAge,at:tSec};
-    const back=v.activity==='idle'&&g0?tSec-g0.at:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
+    // #5624: a one-off gesture is drawn from the record and the clock only, never from a frame drawn before: its age
+    // (`since`, #6912) is the clock less the take's record of its start (`gestureSpan`); a bow's or a point's return to
+    // rest over GESTURE_RETURN is the clock less its end (cut where it was interrupted). A take without that record (an
+    // old recording) gives the age from its history; a bow or a point with neither began before this page joined, and
+    // is drawn idle.
+    const span=v.gestureSpan&&v.gestureSpanTime!==undefined&&v.gestureSpanTime>=v.gestureSpan.start&&RETURNS.has(v.gestureSpan.activity)?v.gestureSpan:undefined;
+    const spanNow=v.gestureSpanTime??0;
+    const back=v.activity==='idle'&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
+    const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
     const point = v.pointAim, pointNow = v.pointAimTime;
     // #6028: a one-hand gesture's frame on the arm the world recorded (the point below is aimed on its own recorded arm).
     const handed = (f: ActivityFrame | null, gesture: string) => ONE_HAND_GESTURES.has(gesture) ? onRecordedHand(f, v.gestureHand) : f;
@@ -1253,9 +1284,9 @@ export class HumanViews {
     const act0: ActivityFrame | null = !(recordedPress && v.activity === 'operate') && freeBody && !engineHands && w < 0.5 && !waveClip && !interactClip && !clipBody && !lib.sleep && lib.rise === undefined
       ? letGo ? activityFrame('sing', 'idle', tSec, pairPhase, { since: 9, released: v.since, accompanist: null })
       : fluteRelease ? activityFrame('play-music','idle',tSec-v.since!,pairPhase,{instrument:'flute',actorId:h.name,released:v.since,priorAge:v.prevDuration})
-      : pointFrame ?? (gestureBack ? handed(activityFrame(g0!.act,v.base,tSec,pairPhase,{released:back,priorAge:g0!.age}),g0!.act)
+      : pointFrame ?? (gestureBack ? handed(activityFrame(span!.activity,v.base,tSec,pairPhase,{released:back,priorAge:(span!.end-span!.start)/1e6}),span!.activity)
       : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,released:v.since,priorAge:v.prevDuration})
-      : handed(activityFrame(waveReturn?'wave':v.activity, v.base, waveActive?waveTime:tSec, pairPhase, { groundSeat: v.groundSeat, since: gestureAge ?? v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
+      : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, pairPhase, { groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
     // posture-transition.ts: over a change of posture a face-down plank tilts up from (down to) the feet; after getting up
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)
     const pn = lib.posture;
@@ -1384,20 +1415,12 @@ export class HumanViews {
       const want = (n0 + v0) * g * Math.min(idleHandoff, v.handoffAtWalk ?? 1), have = neutralW + variantW;
       if (want > have + 1e-4 && hgOff < 1e-4) { const k = Math.min(20, (want - have) / Math.max(1e-3, 1 - want)) / (n0 + v0); armsN = n0 * k; armsV = v0 * k; }
     }
-    // Quaternion accumulation in AnimationMixer depends on activation order.
-    // A fresh seek must blend Wave and the idle layers in the same order as
-    // continuous playback. Re-activate only this contributing wave's layers;
-    // every action below receives its recorded time and weight again.
-    if(waveW>0||(act&&waveActive&&!waveClip&&waveBlend>0)){
-      if(v.layered){for(const saved of v.saved){saved.o.position.copy(saved.p);saved.o.quaternion.copy(saved.q);}v.layered=false;}
-      for(const action of v.libOn)action.stop();for(const action of Object.values(extra))action?.stop();
-    }
-    const libOn = new Set<THREE.AnimationAction>();
+    // The clips this frame plays, in the order they start (#6913): times and weights are applied once the mixer is ready.
+    const mixWant = new Map<THREE.AnimationAction, { time: number; weight: number }>();
     const libAt = (act: THREE.AnimationAction | null, weight: number, time: number, loop = true) => {
       if (!act || weight <= 1e-4) return;
-      if (!act.isRunning()) act.play();
-      const d = act.getClip().duration;
-      act.time = loop ? ((time % d) + d) % d : Math.max(0,Math.min(d-1e-7,time)); act.setEffectiveWeight(weight + (libOn.has(act) ? act.getEffectiveWeight() : 0)); libOn.add(act);
+      const d = act.getClip().duration, was = mixWant.get(act)?.weight ?? 0;
+      mixWant.set(act, { time: loop ? ((time % d) + d) % d : Math.max(0,Math.min(d-1e-7,time)), weight: weight + was });
     };
     if (lib.cur) libAt(lib.cur.act, curW, lib.cur.time, lib.cur.pick.mode==='loop');
     if (lib.prev) libAt(lib.prev.act, prevW, lib.prev.time, lib.prev.pick.mode==='loop');
@@ -1411,24 +1434,39 @@ export class HumanViews {
     if (armsN > 0) libAt(armsAction(v.rig, 'Idle_Neutral'), armsN, tSec);
     if (armsV > 0 && gv) libAt(armsAction(v.rig, gv.clip), armsV, variantTime(gv.clip, h.name, tSec + slowed));
     if (jog) { const sp = jog.getClip().name === 'Sprint_Loop' ? v.rig.template.sprintSpeed : v.rig.template.jogSpeed; libAt(jog, runW, sp ? v.dist / sp : tSec); }
-    for (const x of v.libOn) if (!libOn.has(x)) x.stop();
-    v.libOn = libOn;
     const clipAt = (k: 'wave' | 'run' | 'interact' | 'idleNeutral', weight: number, time: number) => {
       const c = extra[k];
-      if (!c) return;
-      if (weight > 1e-4) { if (!c.isRunning()) c.play(); c.time = ((time % c.getClip().duration) + c.getClip().duration) % c.getClip().duration; c.setEffectiveWeight(weight); }
-      else if (c.isRunning()) c.stop();
+      if (c && weight > 1e-4) mixWant.set(c, { time: ((time % c.getClip().duration) + c.getClip().duration) % c.getClip().duration, weight });
     };
     clipAt('run', jog ? 0 : runW, v.dist/(v.rig.template.runSpeed ?? 2.5));
     clipAt('wave', waveW, wave&&extra.wave?wave.phase*extra.wave.getClip().duration:0);
     clipAt('interact', interactW, tSec);
     clipAt('idleNeutral', 0, tSec); // drawn as a gesture (arms, neck, head) above
+    // #6913: a binding takes its bone's value as its original when a clip starts it, mixes it in wherever the clips'
+    // weights sum below 1, and puts it back when its last clip stops. So a clip starts or stops only on the clip
+    // reference: when this frame's clips or their order differ from the running ones, the mixer is reset first. Otherwise
+    // every bone a clip drives was started on the reference, and the frame is a function of the times and weights alone
+    // (a jump in time, a body back in view), whatever earlier frames drew.
+    const mixOrder = [idle, walk, ...[...mixWant.keys()].filter((x) => x !== idle && x !== walk)];
+    const same = !!v.mixOrder && v.mixOrder.length === mixOrder.length && v.mixOrder.every((x, i) => x === mixOrder[i]);
+    if (!same) {
+      if (!mixReset) {
+        const it = idle.time, wt = walk.time;
+        mixer.stopAllAction();
+        for(const s of v.clipReference??[]){s.o.position.copy(s.p);s.o.quaternion.copy(s.q);s.o.scale.copy(s.s);}
+        idle.time = it; walk.time = wt;
+      }
+      for (const x of mixOrder) x.play();
+      v.mixOrder = mixOrder;
+    } else if (v.layered) {
+      // The mixer only writes a bone when its clip value changed since the last apply, so undo last
+      // frame's pose layers first (back to that clip value) or they would accumulate while paused.
+      for (const s of v.saved) { s.o.position.copy(s.p); s.o.quaternion.copy(s.q); }
+    }
+    v.layered = false;
+    for (const [x, { time, weight }] of mixWant) { x.time = time; x.setEffectiveWeight(weight); }
     walk.setEffectiveWeight(w - runW);
     idle.setEffectiveWeight(Math.max(0, 1 - w - waveW - interactW - neutralW - variantW - curW - prevW));
-    // The mixer only writes a bone when its clip value changed since the last apply, so undo last
-    // frame's pose layers first (back to that clip value) or they would accumulate while paused.
-    if (v.layered) for (const s of v.saved) { s.o.position.copy(s.p); s.o.quaternion.copy(s.q); }
-    v.layered = false;
     v.diag = undefined;
     v.stairGoals=undefined;
     v.stairResiduals=undefined;

@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
-import { KEPT_LINES, look, report, serve, services } from './look.mjs';
-import { TEST_LINE, facts, factsMarkdown, publicNames, reportSince, room, run, sinceMarkdown, sink, worldList } from './watch.mjs';
+import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
+import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
+import { TEST_LINE, dailyMarkdown, facts, factsMarkdown, publicNames, reportSince, room, run, sinceMarkdown, sink, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
@@ -24,7 +25,7 @@ function machine() {
     if (s.health === false) return;
     mkdirSync(join(root, 'worlds', w), { recursive: true });
     writeFileSync(join(root, 'worlds', w, 'health.json'), JSON.stringify({
-      at_unix_ms: Date.now() - (s.ageMs ?? 0), written: s.written, budget_us: 50_000, ticks: { count: s.ticks },
+      at_unix_ms: Date.now() - (s.ageMs ?? 0), written: s.written, budget_us: 50_000, ticks: { count: s.ticks }, over_budget: s.over ?? 0,
       queues: { arrivals: { items: s.oldestUs ? 1 : 0, oldest_us: s.oldestUs ?? 0 } },
       ...(s.memory ? { memory: s.memory } : {}),
     }));
@@ -46,12 +47,13 @@ function machine() {
       writeFileSync(join(root, 'cgroup', `worldd@${w}.service`, 'memory.events'), `oom 0\noom_kill ${n}\n`);
     },
     /** A unit's own folder under the slice, as the kernel writes it (#6526): `peak` null leaves `memory.peak` out (an older kernel). */
-    unitFiles(unit, { anon, current, peak = null, tasks, usec }) {
+    unitFiles(unit, { anon, current, peak = null, max = 'max', tasks, usec }) {
       const dir = join(root, 'cgroup', `${unit}.service`);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, 'memory.stat'), `anon ${anon}\nfile 4096\n`);
       writeFileSync(join(dir, 'memory.current'), `${current}\n`);
       if (peak != null) writeFileSync(join(dir, 'memory.peak'), `${peak}\n`);
+      writeFileSync(join(dir, 'memory.max'), `${max}\n`);
       writeFileSync(join(dir, 'pids.current'), `${tasks}\n`);
       writeFileSync(join(dir, 'cpu.stat'), `usage_usec ${usec}\nuser_usec ${usec - 1}\nsystem_usec 1\n`);
     },
@@ -724,15 +726,15 @@ test('#6526 a running world\'s row carries its unit, its gateway, held and in-us
   m.set(W(3), { state: 'running' });
   m.worldKills(W(2), 0);   // the kill counter's folder alone: no numbers
   write(m, W(1), t - 90 * MIN, ['start', 'ready', 'stop', 'start', 'ready']);
-  m.unitFiles(`worldd@${W(1)}`, { anon: 400 * MiB, current: 450 * MiB, peak: 700 * MiB, tasks: 31, usec: 12_000_000 });
+  m.unitFiles(`worldd@${W(1)}`, { anon: 400 * MiB, current: 450 * MiB, peak: 700 * MiB, max: 2 * GiB, tasks: 31, usec: 12_000_000 });
   m.unitFiles(`souls-gateway@${W(1)}`, { anon: 14 * MiB, current: 20 * MiB, peak: 22 * MiB, tasks: 9, usec: 800_000 });
   m.unitFiles(`worldd@${W(3)}`, { anon: 60 * MiB, current: 80 * MiB, tasks: 30, usec: 1_000_000 });   // no memory.peak here
   m.slice({ anon: 2 * GiB, max: 24 * GiB }); m.pids(80, 4096);
   writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` }, plain: { stream: `/s/w/${W(3)}/views/x/` } } }));
   const body = await look(m.root, { ...fresh(m), now: () => t });
   const row = (w) => body.worlds.find((r) => r.world === w);
-  assert.deepEqual(row(W(1)).unit, { anon_bytes: 400 * MiB, current_bytes: 450 * MiB, peak_bytes: 700 * MiB, tasks: 31, cpu_usec: 12_000_000 });
-  assert.deepEqual(row(W(1)).gateway, { anon_bytes: 14 * MiB, current_bytes: 20 * MiB, peak_bytes: 22 * MiB, tasks: 9, cpu_usec: 800_000 });
+  assert.deepEqual(row(W(1)).unit, { anon_bytes: 400 * MiB, current_bytes: 450 * MiB, peak_bytes: 700 * MiB, max_bytes: 2 * GiB, tasks: 31, cpu_usec: 12_000_000 });
+  assert.deepEqual(row(W(1)).gateway, { anon_bytes: 14 * MiB, current_bytes: 20 * MiB, peak_bytes: 22 * MiB, max_bytes: null, tasks: 9, cpu_usec: 800_000 });
   assert.deepEqual([row(W(1)).held_bytes, row(W(1)).in_use_bytes, row(W(1)).last_start_ms], [410 * MiB, 300 * MiB, t - 90 * MIN + 3000]);
   assert.deepEqual([row(W(2)).unit, row(W(2)).gateway, row(W(2)).held_bytes, row(W(2)).in_use_bytes], [null, null, null, null], 'stopped: no folder, no live health');
   assert.equal(row(W(3)).unit.peak_bytes, null, 'no memory.peak: that field is null');
@@ -762,4 +764,180 @@ test('#6526 the public world list gives each listed world its template and Souls
   const list = await worldList('https://list.invalid/__sim/worlds.json', { fetchImpl });
   assert.deepEqual([...list.entries()], [['eden', { template: 'eden-village', souls: 3 }], ['bare', { template: null, souls: null }]]);
   assert.equal(await worldList('https://list.invalid/x', { fetchImpl: async () => ({ ok: false }) }), null);
+});
+
+// #6527: one daily health line. The day's sums come from the restart record alone (look.mjs daily()).
+const H = 3600_000, S = 1000;
+/** A restart record as record() reads it: `[ms, line]` pairs, `exit <how>` an exit. */
+const rec = (lines) => lines.map(([at, l]) => (l.startsWith('exit ') ? { at, what: 'exit', how: l.slice(5) } : { at, what: l, how: null }));
+
+test('#6527 A1 daily(): up, asleep and stopped time, planned and unplanned restarts, from each kind of record', () => {
+  const T = Date.parse('2026-12-08T07:00:00Z'), served = [[T - 30 * H, 'start'], [T - 30 * H + 10 * S, 'ready']];
+  const day = (lines) => daily(rec([...served, ...lines]), T);
+  // An operator's stop and start: stopped time is out of the share; the start's way to ready is down.
+  assert.deepEqual(day([[T - 10 * H, 'stop'], [T - 8 * H, 'start'], [T - 8 * H + 20 * S, 'ready']]),
+    { up_ms: 14 * H + 8 * H - 20 * S, asleep_ms: 0, stopped_ms: 2 * H, planned: 1, planned_s: 2 * 3600 + 20, unplanned: 0, reasons: {}, complete: true });
+  // A release's restart: one planned, its seconds from the stop to ready.
+  const release = day([[T - 5 * H, 'stop'], [T - 5 * H + 2 * S, 'start'], [T - 5 * H + 32 * S, 'ready']]);
+  assert.deepEqual([release.planned, release.planned_s, release.stopped_ms, release.unplanned, release.up_ms], [1, 32, 2 * S, 0, DAY_MS - 32 * S]);
+  // A release's restart of a world slow to stop: unplanned() says planned, and so does the day.
+  const slow = day([[T - 5 * H, 'exit timeout (killed KILL)'], [T - 5 * H + S, 'start'], [T - 5 * H + 31 * S, 'ready']]);
+  assert.deepEqual([slow.planned, slow.planned_s, slow.unplanned, slow.stopped_ms], [1, 31, 0, S]);
+  // A crash and a memory kill: unplanned, with their reasons; the time to ready again is down.
+  for (const how of ['exit-code (exited 101)', 'oom-kill (killed KILL)']) {
+    const d = day([[T - 3 * H, `exit ${how}`], [T - 3 * H + S, 'start'], [T - 3 * H + 11 * S, 'ready']]);
+    assert.deepEqual([d.unplanned, d.reasons, d.planned, d.stopped_ms, d.up_ms], [1, { [how]: 1 }, 0, 0, DAY_MS - 11 * S], how);
+  }
+  // A sleep and its wake as the supervisor writes them today (a stop, then a start): stopped, a planned start.
+  const slept = day([[T - 6 * H, 'stop'], [T - 2 * H, 'start'], [T - 2 * H + 5 * S, 'ready']]);
+  assert.deepEqual([slept.stopped_ms, slept.asleep_ms, slept.planned, slept.unplanned], [4 * H, 0, 1, 0]);
+  // Once #6377 writes `asleep`: asleep time, apart from the share; the wake is no planned restart.
+  const asleep = day([[T - 6 * H, 'asleep'], [T - 2 * H, 'start'], [T - 2 * H + 5 * S, 'ready']]);
+  assert.deepEqual([asleep.asleep_ms, asleep.stopped_ms, asleep.planned, asleep.up_ms], [4 * H, 0, 0, 20 * H - 5 * S]);
+  // Lines older than the day count only for the state they leave; a world made in the day was stopped before it.
+  assert.deepEqual([day([]).up_ms, day([]).complete], [DAY_MS, true]);
+  const made = daily(rec([[T - 2 * H, 'start'], [T - 2 * H + 3 * S, 'ready']]), T);
+  assert.deepEqual([made.stopped_ms, made.up_ms, made.planned], [22 * H, 2 * H - 3 * S, 0], 'a first start is not counted');
+  // A record cut at 200 lines in a restart loop: not complete, "at least", and the time before it is in no sum.
+  const loop = [];
+  for (let k = 0; loop.length < KEPT_LINES; k++) loop.push([T - H + k * 20 * S, 'start'], [T - H + k * 20 * S + 10 * S, 'exit tick-stalled (exited 86)']);
+  const cut = daily(rec(loop), T);
+  assert.deepEqual([cut.complete, cut.unplanned, cut.up_ms, cut.stopped_ms], [false, KEPT_LINES / 2 - 1, 0, 0]);
+  assert.equal(daily(rec([]), T), null, 'no record: null, never a day of nothing');
+  assert.equal(daily(null, T), null);
+});
+
+test('#6527 a look\'s row carries its day and its tick counters; a world with no record has day null', async () => {
+  const m = machine(), t = Date.now();
+  m.set(W(1), { state: 'running', ticks: 5000, over: 7 }); m.set(W(2), { state: 'running' }); m.set(W(3), { state: 'stopped', frozen: true, ageMs: 600_000 });
+  write(m, W(1), t - 2 * H, ['start', 'ready', 'exit signal (dumped SEGV)', 'start', 'ready']);
+  const body = await look(m.root, { ...fresh(m), now: () => t });
+  const row = (w) => body.worlds.find((r) => r.world === w);
+  assert.deepEqual([row(W(1)).day.unplanned, row(W(1)).day.reasons, row(W(1)).day.up_ms], [1, { 'signal (dumped SEGV)': 1 }, 2 * H - 3000]);
+  assert.deepEqual(row(W(1)).ticks, { count: 5040, over_budget: 7 });
+  assert.equal(row(W(2)).day, null);
+  assert.equal(row(W(3)).ticks, null, 'not awake: no counters');
+});
+
+test('#6527 A3 late ticks: told once after two late runs in a row, its recovery once; a run whose counters fell is skipped', async (t) => {
+  const it = await watched(t), late = (over) => it.m.set(W(1), { over });
+  assert.deepEqual(await it.tick(), [], 'the first run learns the counters');
+  late(10);                                            // 10 of 120 ticks over budget: 91.7 % on time
+  assert.deepEqual(await it.tick(), [], 'one late run is not yet trouble');
+  late(20);
+  const sent = await it.tick();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^Souls alert: a world or machine is in trouble\n- late ticks of world 00aa1-01-0 on a: late ticks: eden \(world 00aa1-01-0\) on time 91\.7 % of 120 ticks since the last run, late on the run before too, alert under 99 %$/);
+  late(30);
+  assert.deepEqual(await it.tick(), [], 'nothing while it stays late');
+  it.m.set(W(1), { ticks: 0, over: 0 });               // a restart: the counters fall
+  assert.deepEqual(await it.tick(), [], 'the run with fallen counters is skipped: no recovery');
+  assert.ok(it.state.checks[`late ticks of world ${W(1)} on a`]);
+  assert.match((await it.tick()).join('|'), /^Souls recovered:\n- late ticks of world 00aa1-01-0 on a \(down since [^|]*$/, 'on time again: one recovery');
+  assert.deepEqual([await it.tick(), it.state.checks], [[], {}]);
+  // A skipped run keeps the last verdict: late, fallen, late is two runs in a row.
+  const three = await watched(t);
+  await three.tick(); three.m.set(W(1), { over: 10 }); await three.tick();
+  three.m.set(W(1), { ticks: 0, over: 0 }); assert.deepEqual(await three.tick(), []);
+  three.m.set(W(1), { over: 10 });
+  assert.match((await three.tick()).join(), /late ticks of world 00aa1-01-0 on a/);
+  assert.deepEqual(tickShare({ [W(1)]: { count: 100, over_budget: 0 } }, { worlds: [{ world: W(1), ticks: { count: 40, over_budget: 0 } }] }), { [W(1)]: null });
+  assert.deepEqual(tickShare(undefined, { worlds: [{ world: W(1), ticks: { count: 40, over_budget: 0 } }] }), { [W(1)]: null });
+});
+
+const at = (iso) => () => Date.parse(iso);
+
+test('#6527 A2 two runs after 07:00 UTC on one day send one daily message; one not delivered is sent on the next run', async (t) => {
+  const it = await watched(t), daily7 = { dailyHour: 7 };
+  write(it.m, W(1), Date.now() - 30 * MIN, ['exit tick-stalled (exited 86)', 'start', 'ready']);   // the record began an hour ago
+  it.m.disk(50, 100 * GiB);
+  assert.deepEqual(await it.tick({ ...daily7, now: at('2026-12-08T06:55:00Z') }), [], 'before the hour: none');
+  assert.equal(it.state.last.daily, false);
+  it.m.set(W(1), { over: 1 });
+  const sent = await it.tick({ ...daily7, now: at('2026-12-08T07:04:00Z') });
+  assert.equal(sent.length, 1);
+  assert.equal(it.state.last.daily, true);
+  const lines = sent[0].split('\n');
+  assert.equal(lines[0], 'Souls daily, 2026-12-08: the 24 h to 07:04 UTC');
+  assert.match(lines[1], /^a: services down: none; disk 50\.0 GB free of 100\.0 GB, days to full not known yet; room (not known \(no cap\)|for \d+ more worlds?)$/);
+  assert.match(lines[2], /; ticks on time 99\.17 %; memory -; asleep 0 %; dollars not metered$/);
+  assert.match(lines[2], /^- eden: up 99\.\d\d %; unplanned 1 \(tick-stalled \(exited 86\) x1\); planned 0;/);
+  assert.deepEqual(lines.slice(3, 4), ['The last 1 day posted:']);
+  assert.deepEqual(await it.tick({ ...daily7, now: at('2026-12-08T07:09:00Z') }), [], 'the second run that day: none');
+  // The next day the send fails: tried again on the next run, and sent once.
+  it.m.disk(40, 100 * GiB);
+  it.state = await run([it.A.inst], it.state, async () => false, { sleep: async () => {}, env, ...daily7, now: at('2026-12-09T07:02:00Z') });
+  assert.equal(it.state.daily.posted_day, '2026-12-08', 'not delivered: the day is not recorded');
+  const again = await it.tick({ ...daily7, now: at('2026-12-09T07:07:00Z') });
+  assert.equal(again.length, 1);
+  assert.match(again[0], /disk 40\.0 GB free of 100\.0 GB, about 4 days to full/, '10 GB gone in a day and 3 minutes, 40 GB left');
+  assert.match(again[0], /The last 2 days posted:\n- eden: up 99\.\d\d %; unplanned 2; planned 0; ticks on time/);
+  assert.deepEqual(await it.tick({ ...daily7, now: at('2026-12-09T07:12:00Z') }), []);
+  assert.deepEqual(await it.tick({ now: at('2026-12-10T07:12:00Z') }), [], 'no --daily-hour: no daily message');
+});
+
+test('#6527 the seven-day sums keep seven days; over Discord\'s cut the message names the worlds not at 100 % and counts the rest', async (t) => {
+  const it = await watched(t);
+  for (let d = 1; d <= 9; d++) await it.tick({ dailyHour: 7, now: at(`2026-12-${String(d).padStart(2, '0')}T08:00:00Z`) });
+  assert.deepEqual(it.state.daily.days.map((d) => d.day), ['2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09']);
+  const m = machine();
+  for (let n = 10; n < 70; n++) { m.set(W(n), { state: 'running' }); write(m, W(n), Date.now() - 30 * H, ['start', 'ready']); }
+  write(m, W(10), Date.now() - H, ['exit signal (dumped SEGV)', 'start', 'ready']);
+  const A = await instance('a', m), sent = [];
+  t.after(() => A.server.close());
+  await run([A.inst], {}, async (x) => (sent.push(x), true), { sleep: async () => {}, env, dailyHour: 7, now: at('2026-12-08T07:01:00Z') });
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].length <= 1900, `${sent[0].length} characters`);
+  assert.match(sent[0], /\n- 00aa10-01-0: up 99\.99 %; unplanned 1 \(signal \(dumped SEGV\) x1\);/);
+  assert.match(sent[0], /\nand 59 worlds at 100 %\n/);
+});
+
+test('#6527 --daily prints the day\'s table by public name, ticks on time since start, memory against the cap; no id', async () => {
+  const m = machine(), t = Date.now(), MiB = 2 ** 20;
+  m.set(W(1), { state: 'running', ticks: 10_000, over: 50, memory: { in_use_bytes: 300 * MiB, held_bytes: 512 * MiB } });
+  m.set(W(2), { state: 'running' });
+  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  write(m, W(1), t - 30 * H, ['start', 'ready']);
+  write(m, W(1), t - 4 * H, ['stop', 'start', 'ready']);
+  m.unitFiles(`worldd@${W(1)}`, { anon: 500 * MiB, current: 520 * MiB, max: 2 * GiB, tasks: 30, usec: 1 });
+  m.unit('souls-directory', { active: 'failed', sub: 'failed' });
+  m.disk(42, 100 * GiB);
+  const body = await look(m.root, { ...fresh(m), now: () => t });
+  const text = dailyMarkdown('m1', body, publicNames(body, new Set(['eden'])));
+  assert.match(text, /services down now: souls-directory; disk 42\.0 GB free of 100\.0 GB; room/);
+  assert.match(text, /\| eden \| 99\.99 % \| 0 \| - \| 1 \| 2 \| 99\.50 % \| 512 MB of 2048 MB \(25 %\) \| 0 % \| not metered \| complete \|/);
+  assert.match(text, /\| unlisted-1 \| no record \| - \| - \| - \| - \| 100\.00 % \| - \| - \| not metered \| cut: at least \|/);
+  for (const n of [1, 2]) assert.ok(!text.includes(W(n)), 'no world id in the public text');
+});
+
+test('#6588 A2 a world with yesterday\'s day file has its dollars, one without has null; the line says "example price" until the invoice', async () => {
+  const m = machine(), t = Date.now(), day = utcDay(t - DAY_MS), at = Date.parse(`${day}T12:00:00Z`);
+  m.set(W(1), { state: 'running' });
+  m.set(W(2), { state: 'running' });
+  const body0 = await look(m.root, { ...fresh(m), now: () => t });
+  assert.deepEqual(body0.worlds.map((w) => w.cost_usd_day), [null, null], 'no day file: null, never 0');
+  assert.deepEqual(body0.cost, { day, example_price: true });
+  // The meter's day file for yesterday (UTC): W(1) up an hour, a core busy and 1 GiB held; W(2) never sampled.
+  const samples = [
+    { at_ms: at, world: W(1), pid: 7, cpu_s: 0, rss_bytes: 2 ** 30, disk_bytes: 1e9 },
+    { at_ms: at + 3_600_000, world: W(1), pid: 7, cpu_s: 3600, rss_bytes: 2 ** 30, disk_bytes: 1e9 },
+  ];
+  mkdirSync(join(m.root, 'health', 'cost'), { recursive: true });
+  writeFileSync(join(m.root, 'health', 'cost', `${day}.jsonl`), samples.map((s) => JSON.stringify(s)).join('\n') + '\n');
+  const body = await look(m.root, { ...fresh(m), now: () => t });
+  const u = unitPrices(JSON.parse(readFileSync(PRICES, 'utf8')));
+  const [one, two] = body.worlds.map((w) => w.cost_usd_day);
+  assert.ok(Math.abs(one - (3600 * u.processor + u.memory + u.local_disk)) < 1e-9, `${one}: an hour's core, GiB and GB`);
+  assert.equal(two, null, 'a world the day file does not have');
+  const names = new Map([[W(1), 'one'], [W(2), 'two']]);
+  const text = dailyMarkdown('m1', body, names);
+  assert.match(text, new RegExp(`\\| one \\|.*\\| \\${money(one).replace('.', '\\.')} \\(example price\\) \\|`));
+  assert.match(text, /\| two \|.*\| not metered \|/);
+  // The owner's invoice in prices.json: the same dollars, and no "example price".
+  const invoice = join(m.root, 'prices.json'), p = JSON.parse(readFileSync(PRICES, 'utf8'));
+  p.machine.source = "The owner's invoice of 1 Dec 2026";
+  writeFileSync(invoice, JSON.stringify(p));
+  const billed = await look(m.root, { ...fresh(m), now: () => t, prices: invoice });
+  assert.deepEqual(billed.cost, { day, example_price: false });
+  assert.doesNotMatch(dailyMarkdown('m1', billed, names), /example price/);
 });

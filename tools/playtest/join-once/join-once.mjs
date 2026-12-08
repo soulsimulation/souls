@@ -295,7 +295,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       if (!ws) continue;
       const done = await seat.cli(...words(ws));
       assert.equal(done.ok, true, `${seat.name} ${ws.join(' ')}: ${JSON.stringify(done)}`);
-      report.seats[seat.name].beforeLeave = { words: ws, phase: done.phase ?? null }; save();
+      report.seats[seat.name].beforeLeave = { words: ws, phase: done.phase ?? null, events: done.events ?? null }; save();
       log(`${seat.name}: ${ws.join(' ')} -> ${done.phase ?? 'ok'}`);
       await sleep(c.clearedMs ?? 4000);
     }
