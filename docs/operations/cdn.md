@@ -294,8 +294,9 @@ The rerun: `REMOTE_PKG=<the world's replica package> modal run tools/bench/capac
 <file>`, then `node tools/bench/capacity/viewers/v2-remote-report.mjs <file>`. The per-arm table is on #4985.
 
 **Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default off`, and
-`… eden off` for a world named on by itself (pages loaded
-after it read `soul.game/s/` again; an open page reads the CDN until it reloads). If the CDN itself is wrong, also set
+`… eden off` for a world that names the CDN itself, as Eden's binding does since #4159 (pages loaded after it read
+`soul.game/s/` again; an open page reads the CDN until it reloads). While the default is on, `<slug> on` clears a
+world's own value rather than naming the CDN, so `--default off` takes that world off too. If the CDN itself is wrong, also set
 the record to DNS only. The site file can stay.
 
 ## A new viewer's first load

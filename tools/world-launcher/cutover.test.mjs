@@ -668,6 +668,26 @@ test('#6530: with the site-wide default, every routed world reads its stream fro
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('#6530: binding another world, or binding one again, keeps the site-wide stream default (v2-switch.mjs)', async () => {
+  const dir = mkdtempSync(new URL('stream-cdn-rebind-', scratch).pathname);
+  try {
+    const file = join(dir, 'binding.json'), routes = join(dir, 'routes.json'), client = join(dir, 'client'), CDN = 'https://stream.soul.game';
+    mkdirSync(client); writeFileSync(join(client, 'replica.js'), 'test module'); writeFileSync(join(client, 'replica_bg.wasm'), 'test wasm');
+    const { v2Switch } = await import('./v2-switch.mjs'), { defaulted, streamOriginOf } = await import('./stream-cdn-switch.mjs');
+    const read = () => JSON.parse(readFileSync(file, 'utf8')), on = () => writeFileSync(file, JSON.stringify(defaulted(read(), true)));
+    v2Switch({ binding: file, slug: 'eden', stream: '/s/eden/', routes, client, staticDir: join(dir, 'static-eden'), unit: false });
+    on();
+    v2Switch({ binding: file, slug: 'eden', unit: false });
+    assert.equal(read().streamOriginDefault, CDN, 'the one world bound again');
+    v2Switch({ binding: file, slug: 'mars', stream: '/s/mars/', staticDir: join(dir, 'static-mars'), unit: false });
+    const list = read();
+    assert.deepEqual([list.streamOriginDefault, list.worlds.map((w) => Object.hasOwn(w, 'streamOriginDefault'))], [CDN, [false, false]], 'a one-world file become a list: the default at its top, on no world');
+    v2Switch({ binding: file, slug: 'moon', stream: '/s/moon/', staticDir: join(dir, 'static-moon'), unit: false });
+    v2Switch({ binding: file, slug: 'mars', unit: false });
+    assert.deepEqual(['eden', 'mars', 'moon'].map((s) => streamOriginOf(read(), s)), [CDN, CDN, CDN], 'a list rebound: every world still follows it');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('#4986: the routed page is told of the replica on the asset CDN only once the launcher has seen both files there', async () => {
   const dir = mkdtempSync(new URL('replica-cdn-', scratch).pathname);
   try {

@@ -68,7 +68,7 @@ function answer(dir, path) {
   } catch { return null; }
 }
 // The same public stream path the v2 origin's routes accept (v2/tools/origin/world-routes.mjs): `/s/…/`, no dot segments.
-const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
+export const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
 // A world's gateway paths its agents use (the front door's `moved-gateway`): the socket, a creator's posts, the entries,
 // the kinds text and allowed uploads, each at `/v2/<path>` on that world's gatewayd.
 const AGENT_PATH = /^\/v2\/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads\/1220[0-9a-f]{64})$/;
@@ -306,6 +306,8 @@ function withRouteOnly(fence, bindings, edge, site) {
   };
 }
 
+/** #6530: the binding file's site-wide fields (siteOf): a tool that rewrites the file keeps them at its top level. */
+export const SITE_FIELDS = ['streamOriginDefault', 'routeOnlyWorlds'];
 /** #6530: the binding file's site-wide settings, at its top level (beside `worlds`, or on the one world's binding):
  *  `streamOriginDefault`, the stream CDN every routed world's page reads from unless its own binding says otherwise
  *  (`v2StreamOrigin`: another origin, or `false` for its own); and `routeOnlyWorlds`, `{ <slug>: { v2StreamOrigin } }`,

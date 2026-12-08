@@ -15,7 +15,7 @@
 // (the stream only; kept in the file's `routeOnlyWorlds`). `off` for a world then writes `v2StreamOrigin: false`.
 //   sudo node tools/world-launcher/stream-cdn-switch.mjs --default on
 import { chownSync, copyFileSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { bindingsOf, cutoverFence } from './cutover.mjs';
+import { bindingsOf, cutoverFence, publicStream } from './cutover.mjs';
 import { isMain } from '../lib/is-main.mjs';
 
 export const STREAM_CDN = 'https://stream.soul.game';
@@ -41,7 +41,7 @@ export function switched(binding, slug, on, field = 'v2StreamOrigin', routes = {
     out = Array.isArray(binding.worlds) ? { ...binding, worlds: binding.worlds.map(one) } : one(binding);
   } else {
     const r = Object.hasOwn(routes, slug) ? routes[slug] : null;
-    if (!r || r.canonical !== true || r.archived === true) throw Error(`no world ${slug} in the binding or the routes table`);
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || !r || r.canonical !== true || r.archived === true || !publicStream(r.stream)) throw Error(`no world ${slug} in the binding or the routes table`);
     if (field !== 'v2StreamOrigin') throw Error(`${slug} is not bound: only its stream can be switched`);
     const { [slug]: was = {}, ...others } = binding.routeOnlyWorlds ?? {}, now = set(was);
     const { routeOnlyWorlds: _, ...rest } = binding, worlds = Object.keys(now).length ? { ...others, [slug]: now } : others;
