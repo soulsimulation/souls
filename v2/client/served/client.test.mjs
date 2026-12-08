@@ -175,7 +175,12 @@ test('A3, A4: upgrade hands over with no intent sent twice; --rollback restores 
   const lines = arrived();
   assert.equal(lines.length, 3, `three acts, three arrivals: ${lines.join(' | ')}`);
   assert.equal(new Set(lines).size, 3, 'no intent arrived twice');
-  assert.deepEqual((await request(rt.socket, { op: 'status' })).unanswered, [], 'nothing waits to be sent again');
+  // The answer to the last act can still be on its way back (#6989): wait for nothing to be unanswered, then check.
+  const unanswered = await waitFor(async () => {
+    const u = (await request(rt.socket, { op: 'status' })).unanswered;
+    return u.length === 0 && u;
+  }, 10_000).catch(async () => (await request(rt.socket, { op: 'status' })).unanswered);
+  assert.deepEqual(unanswered, [], 'nothing waits to be sent again, 10 s after the third arrival');
   console.log(`A4: arrivals ${JSON.stringify(lines.map((l) => l.split(' ')[1]))}`);
 
   const back = await eden('upgrade', '--rollback');

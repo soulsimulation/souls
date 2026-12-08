@@ -298,9 +298,15 @@ test('A1 to A3: two joined Souls converse, a bystander hears no private turn, an
     await waitFor(async () => (await a.find(plainGame.split(':')[1])).some((r) => r.id === again.offer));
     const [withdrawn] = await a.act({ op: 'give', do: 'withdraw', offer: word });
     assert.equal(withdrawn.outcome, 'receipt', `withdrawn: ${JSON.stringify(withdrawn)}`);
+    const seen = b.events.length;
     const [late] = await b.act({ op: 'act', verb: 'activity:accept', target: again.offer });
     assert.equal(late.outcome, 'refusal', `accepted after a withdraw: ${JSON.stringify(late)}`);
-    assert.equal(b.events.findLast((e) => e.kind === 'answer')?.reason, 'offer-withdrawn', 'refused by name');
+    // The refusal's named answer can reach the Soul's events after the daemon counts the intent answered (#6989): wait
+    // for it, the first answer with a reason since the accept was sent.
+    const named = await b.waitEvent((e, i) => i >= seen && e.kind === 'answer' && e.reason, 10_000).catch(() => {
+      throw new Error(`no named answer to the accept within 10 s; answers since: ${JSON.stringify(b.events.slice(seen).filter((e) => e.kind === 'answer'))}`);
+    });
+    assert.equal(named.reason, 'offer-withdrawn', 'refused by name');
     await waitFor(async () => !(await a.find(plainGame.split(':')[1])).some((r) => r.id === again.offer));
     console.log('withdrawn before answered: accept refused offer-withdrawn; the offer is gone');
   } finally {
