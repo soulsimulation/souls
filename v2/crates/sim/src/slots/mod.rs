@@ -1314,6 +1314,11 @@ impl Slots {
         self.by_body.get(&body).map(|k| k.0)
     }
 
+    /// Every body holding a place here (taken or being taken).
+    pub fn holding_bodies(&self) -> impl Iterator<Item = Id> + '_ {
+        self.by_body.keys().copied()
+    }
+
     /// Whether `thing` moves (on a course, #3603) or has seats that move with their cabin (N14): a ride or a boat.
     pub fn moves(&self, thing: Id) -> bool {
         self.moving.contains_key(&thing)
