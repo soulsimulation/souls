@@ -13,7 +13,7 @@
 // go to the bridge, which shows them in the dock as the old page showed a member its conversation.
 import { decode, encode } from 'cborg';
 import { session, watchSession } from '../auth-session.ts';
-import { NothingOwned, v2MailboxPlace, viewToken, type MailboxPlace } from './owner-mailbox.ts';
+import { Backoff, NothingOwned, v2MailboxPlace, viewToken, whenVisible, type MailboxPlace } from './owner-mailbox.ts';
 
 /** A private turn as a member's page reads it: its conversation, the body that spoke, when (µs) and its words. */
 export type Heard = { conversation: string; speaker: string; at: number; words: string };
@@ -46,30 +46,55 @@ export const followFrame = (bodies: readonly string[]) =>
 const PROTOCOL = 2;
 /** How long a signed-in page that owns nothing waits before it asks the directory again. */
 export const NOTHING_OWNED_MS = 60_000;
+/** #6358: how often a page whose token names no body in this world looks at its own stream again (no request). */
+export const LOOK_AGAIN_MS = 5_000;
+/** #6358: in that state a new token is asked for as the held one nears expiry, and never more than once in this. */
+export const MINT_LEAST_MS = 60_000;
+/** A held token is renewed this long before it expires. */
+const RENEW_BEFORE_MS = 30_000;
+
+type ViewGrant = { token: string; expires: number; owned: { grant: string }[] };
 
 /** One view socket for the signed-in person's own Souls: signs in, follows their bodies, hands on what they hear; the
- *  token is renewed on the open socket before it expires, and the socket comes back after a drop. */
-class HeardSocket {
+ *  token is renewed on the open socket before it expires, and the socket comes back after a drop, backing off, and not
+ *  while the tab is hidden (#6358). */
+export class HeardSocket {
   private ws: WebSocket | null = null;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** #6358: the token held, kept until it nears expiry; a page whose Souls are not in this world keeps it and looks
+   *  again at its own stream rather than asking for another. */
+  private held: ViewGrant | null = null;
+  private mintedAt = -Infinity;
+  private readonly backoff = new Backoff();
   private readonly place: MailboxPlace;
   private readonly onHeard: (h: Heard) => void;
   private readonly bodiesOf: (grants: string[]) => string[];
-  constructor(place: MailboxPlace, onHeard: (h: Heard) => void, bodiesOf: (grants: string[]) => string[]) {
-    this.place = place; this.onHeard = onHeard; this.bodiesOf = bodiesOf;
+  private readonly mint: () => Promise<ViewGrant>;
+  constructor(place: MailboxPlace, onHeard: (h: Heard) => void, bodiesOf: (grants: string[]) => string[], mint: () => Promise<ViewGrant> = () => viewToken(place)) {
+    this.place = place; this.onHeard = onHeard; this.bodiesOf = bodiesOf; this.mint = mint;
   }
   start(): void {
     if (this.stopped) return;
+    const held = this.held;
+    if (held && held.expires * 1000 - Date.now() > RENEW_BEFORE_MS) return void this.connect(held);
+    const wait = this.mintedAt + MINT_LEAST_MS - Date.now();
+    if (held && wait > 0) return this.later(wait);
+    this.mintedAt = Date.now();
     // Signed in and owning nothing yet is a normal state: asked again once a minute (a Soul made since), not every 5 s.
-    viewToken(this.place).then((g) => this.connect(g), (e) => (this.timer = setTimeout(() => this.start(), e instanceof NothingOwned ? NOTHING_OWNED_MS : 5_000)));
+    this.mint().then((g) => { this.held = g; this.connect(g); },
+      (e) => { this.held = null; this.later(e instanceof NothingOwned ? NOTHING_OWNED_MS : this.backoff.next()); });
   }
-  private connect(g: { token: string; expires: number; owned: { grant: string }[] }): void {
+  private later(ms: number): void {
+    if (this.timer) clearTimeout(this.timer); // a renewal pending for a socket that closed is not run
+    if (!this.stopped) this.timer = setTimeout(() => whenVisible(() => this.start()), ms);
+  }
+  private connect(g: ViewGrant): void {
     // The bodies its Souls drive, as the stream names them, once the page holds them. (The directory's `follow` is the
     // Soul's own id, which is not its body on an imported world, so it is not read.)
     if (this.stopped || !g.owned.length) return;
     const bodies = this.bodiesOf(g.owned.map((o) => o.grant));
-    if (!bodies.length) return void (this.timer = setTimeout(() => this.start(), 5_000));
+    if (!bodies.length) return this.later(LOOK_AGAIN_MS);
     const ws = new WebSocket(this.place.gateway);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
@@ -79,18 +104,20 @@ class HeardSocket {
       if (typeof ev.data === 'string') return; // the owner's box's frames (owner-mailbox.ts)
       if (step === 0) return void ((step = 1), ws.send(encode(new Map([[1, g.token]]))));
       const m = decode(new Uint8Array(ev.data as ArrayBuffer), { useMaps: true }) as Map<number, unknown>;
-      if (step === 1 && m.get(4) === 'view.started') { step = 2; ws.send(followFrame(bodies)); this.renewLater(g.expires); return; }
+      if (step === 1 && m.get(4) === 'view.started') { step = 2; this.backoff.reset(); ws.send(followFrame(bodies)); this.renewLater(g.expires); return; }
       const item = m.get(31);
       if (item instanceof Uint8Array) { const h = heardOf(item); if (h) this.onHeard(h); }
     };
-    ws.onclose = () => { this.ws = null; if (!this.stopped) this.timer = setTimeout(() => this.start(), 1_000); };
+    // a token the gateway would not take is not offered again
+    ws.onclose = () => { this.ws = null; if (step === 1) this.held = null; this.later(this.backoff.next()); };
     ws.onerror = () => ws.close();
   }
   private renewLater(expires: number): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
       try {
-        const g = await viewToken(this.place);
+        const g = await this.mint();
+        this.held = g; this.mintedAt = Date.now();
         if (this.ws?.readyState === 1) this.ws.send(encode(new Map([[1, g.token]])));
         this.renewLater(g.expires);
       } catch { /* kept until it expires; the socket then closes and signs in again */ }
