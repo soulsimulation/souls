@@ -294,6 +294,10 @@ export class V2Bridge {
     this.talk(p);
     // 2 Dec: kept in the order the parts said them; every key older than the horizon was kept for good before
     for (const [k, at] of this.saidSeen) { if (at >= p.to - SAID_KEEP_US) break; this.saidSeen.delete(k); }
+    // #6361: ticker and heard keys come out of time order (moves and happenings joined; a member's own stream), so each
+    // map is walked whole; it holds about a minute of world time
+    for (const [k, at] of this.tickerSeen) if (at < p.to - SAID_KEEP_US) this.tickerSeen.delete(k);
+    for (const [k, at] of this.heardSeen) if (at < p.to - SAID_KEEP_US) this.heardSeen.delete(k);
     this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
     this.view.parts++;
     delete this.view.catching;
@@ -693,19 +697,20 @@ export class V2Bridge {
     for (const d of did) {
       const n = this.nodes.get(d.node), key = `${d.node}|${d.name}|${d.at}`;
       if (!n || !isBody(n) || this.tickerSeen.has(key)) continue;
-      this.tickerSeen.add(key);
+      this.tickerSeen.set(key, d.at);
       const line = tickerOf(Math.floor(d.at / TICK_US), nameOf(d.node, n), d.name);
       if (line) this.view.ticker = [...this.view.ticker, line].slice(-40);
     }
   }
-  private readonly tickerSeen = new Set<string>();
+  /** Ticker lines shown (node|name|at, with its world time): the last SAID_KEEP_US only, as saidSeen. */
+  private readonly tickerSeen = new Map<string, number>();
 
   /** R3b (member-turns.ts): a private turn one of the signed-in person's Souls heard, with its words, as the old page
    *  showed a member its conversation (a `conversation.turn`); its public record then adds no `…` line. Once each. */
   heard(h: Heard): void {
     const k = turnKey(h.conversation, h.speaker, h.at), n = this.nodes.get(h.speaker) ?? this.tracks.get(h.speaker)?.node;
     if (this.heardSeen.has(k) || !n || this.isSoulAudience(h.conversation)) return;
-    this.heardSeen.add(k);
+    this.heardSeen.set(k, h.at);
     const tick = Math.floor(h.at / TICK_US), from = { soulId: soulIdOf(n.soul ?? h.speaker), name: nameOf(h.speaker, n) };
     const conversation = `v2:${h.conversation}`, at = Date.now();
     // its thread is private (as the old page drew a member's sealed conversation), then the line with its words
@@ -714,7 +719,8 @@ export class V2Bridge {
     this.view.conversations = [...this.view.conversations, ...lines].slice(-300);
     this.publish();
   }
-  private readonly heardSeen = new Set<string>();
+  /** Heard turns shown (turnKey, with its world time): the last SAID_KEEP_US only, pruned at a part (by its clock). */
+  private readonly heardSeen = new Map<string, number>();
   /** Whether audience `id` is a Soul's own or its body's (a whisper to it, B11), not a conversation's. */
   private isSoulAudience(id: string): boolean {
     const n = this.nodes.get(id), soul = soulIdOf(`soul-${id.replace('.', '-')}`);
