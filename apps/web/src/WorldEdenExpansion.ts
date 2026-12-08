@@ -52,7 +52,24 @@ const WARM_CAP_MS=10_000;
  * the scene publication; the first expansion takes it. Only before the first expansion (never a spare one after). */
 let prebuiltLandscape:ReturnType<typeof createEdenExpansionLandscape>|null=null,expansionMade=false;
 export function prebuildEdenLandscape(){if(prebuiltLandscape||expansionMade)return;prebuiltLandscape=createEdenExpansionLandscape(true);}
+/** The whole town at once (one task): for tests and tools. The page builds it in slices (createWorldEdenExpansionInSlices). */
 export function createWorldEdenExpansion(officeGuards:readonly OfficeGuardBox[]=[],groundPublication?:Pick<SceneInfo,'scene'|'shore'>){
+ const steps=buildWorldEdenExpansion(officeGuards,groundPublication);
+ for(;;){const step=steps.next();if(step.done)return step.value;}
+}
+/** #7034: the same town, one part per task. Built whole, it held the main thread for about 2 s on a desktop (4.6 s on a
+ * 4x slowed phone); between parts the page draws, reads its stream and answers input. What is drawn, and when it is
+ * shown (warm, under the arrival card), do not change. `cancelled()` true between parts drops the parts built so far
+ * and resolves null; a part that fails rejects, as the whole build threw. */
+export async function createWorldEdenExpansionInSlices(officeGuards:readonly OfficeGuardBox[],groundPublication:Pick<SceneInfo,'scene'|'shore'>|undefined,cancelled:()=>boolean){
+ const steps=buildWorldEdenExpansion(officeGuards,groundPublication);
+ for(;;){await nextTask();if(cancelled()){steps.return(null as never);return null;}const step=steps.next();if(step.done)return step.value;}
+}
+/** A new task, behind whatever the page has queued (setTimeout, not scheduler.yield, which would go first). */
+const nextTask=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
+/** One connected visual assembly, built part by part: each `yield` is a point where the builder may hand the main thread
+ * back. Parts are kept until the town is whole; a failed or abandoned build disposes them. */
+function* buildWorldEdenExpansion(officeGuards:readonly OfficeGuardBox[],groundPublication:Pick<SceneInfo,'scene'|'shore'>|undefined){
  const group=new THREE.Group(),owners:{group:THREE.Group;dispose():void}[]=[],hidden:THREE.Object3D[]=[];
  group.name='Eden — connected growing world';
  const wallFrames=createWorldWallFrames();owners.push(wallFrames);group.add(wallFrames.group);
@@ -66,35 +83,32 @@ export function createWorldEdenExpansion(officeGuards:readonly OfficeGuardBox[]=
  let extraPlaces:ReturnType<typeof createWorldEdenPlaces>|null=null;
  let lastNative:Record<string,unknown>={};
  let windInput:{group:THREE.Group;plants:any[]}|null=null;
- let venue:ReturnType<typeof createAcademicVenueScenery>,scenery:FixtureViews,closed=false;
+ let venue:ReturnType<typeof createAcademicVenueScenery>,scenery:FixtureViews|undefined,closed=false,built=false;
  const textures=new Set<THREE.Texture>();let generation=0,slideKey='';
  try{
-  const landscape=prebuiltLandscape??createEdenExpansionLandscape(true);prebuiltLandscape=null;expansionMade=true;if(!landscape)throw Error('Landscape unavailable');owners.push(landscape);group.add(landscape.group);visualGround=landscape.sampleVisualGround;windInput={group:landscape.group,plants:landscape.planting.plants};surfaceGroup=landscape.group;
-  venue=createAcademicVenueScenery(proposedGround);if(!venue)throw Error('Venue unavailable');owners.push(venue);group.add(venue.group);
-  const neighborhood=createEdenNeighborhood(proposedGround,{houseOne:'direct-courtyard',houseThree:'lower-roof-route'});if(!neighborhood)throw Error('Neighborhood unavailable');owners.push(neighborhood);group.add(neighborhood.group);
-  const publicQuarter=createEdenPublicQuarter(proposedGround,officeGuards);if(!publicQuarter)throw Error('Public quarter unavailable');owners.push(publicQuarter);group.add(publicQuarter.group);
-  const gardenYard=createEdenGardensYard(proposedGround);if(!gardenYard)throw Error('Garden yard unavailable');owners.push(gardenYard);group.add(gardenYard.group);
+  const landscape=prebuiltLandscape??createEdenExpansionLandscape(true);prebuiltLandscape=null;expansionMade=true;if(!landscape)throw Error('Landscape unavailable');owners.push(landscape);group.add(landscape.group);visualGround=landscape.sampleVisualGround;windInput={group:landscape.group,plants:landscape.planting.plants};surfaceGroup=landscape.group;yield;
+  venue=createAcademicVenueScenery(proposedGround);if(!venue)throw Error('Venue unavailable');owners.push(venue);group.add(venue.group);yield;
+  const neighborhood=createEdenNeighborhood(proposedGround,{houseOne:'direct-courtyard',houseThree:'lower-roof-route'});if(!neighborhood)throw Error('Neighborhood unavailable');owners.push(neighborhood);group.add(neighborhood.group);yield;
+  const publicQuarter=createEdenPublicQuarter(proposedGround,officeGuards);if(!publicQuarter)throw Error('Public quarter unavailable');owners.push(publicQuarter);group.add(publicQuarter.group);yield;
+  const gardenYard=createEdenGardensYard(proposedGround);if(!gardenYard)throw Error('Garden yard unavailable');owners.push(gardenYard);group.add(gardenYard.group);yield;
   // Optional scenery: refuses (null) off flat native ground rather than failing the world.
-  const domeQuarter=createEdenDomeQuarter(proposedGround);if(domeQuarter){owners.push(domeQuarter);group.add(domeQuarter.group);}
-  const landmarks=createEdenLandmarks(proposedGround);if(landmarks){owners.push(landmarks);group.add(landmarks.group);}
-  const village=createEdenVillageFeatures(proposedGround);if(village){owners.push(village);group.add(village.group);}
-  const streetDetails=createEdenStreetDetails(proposedGround);if(streetDetails){owners.push(streetDetails);group.add(streetDetails.group);}
-  const artistRow=createEdenArtistRow(proposedGround);if(artistRow){owners.push(artistRow);group.add(artistRow.group);}
+  for(const make of [createEdenDomeQuarter,createEdenLandmarks,createEdenVillageFeatures,createEdenStreetDetails,createEdenArtistRow]){const part=make(proposedGround);if(part){owners.push(part);group.add(part.group);}yield;}
   // Edge lanes (each owns its module): new regions, street props, interiors, commons wayfinding.
-  try{const regions=createEdenRegions(proposedGround);if(regions){owners.push(regions);group.add(regions.group);regionalGround=regions.sampleVisualGround;authoredBoundaries=regions.authoredBoundaries;}}catch(error){console.warn('Eden regional scenery unavailable; unsupported decorative roots are omitted',error);}
-  for(const make of [createEdenStreetProps,createEdenInteriors,createEdenWayfinding,createEdenFacades,createEdenEventKit,createEdenComputers,createEdenSportsKit,createEdenDistricts,createEdenImports]){try{const lane=make(proposedGround);if(lane){owners.push(lane);group.add(lane.group);}}catch(error){console.warn('Eden lane scenery unavailable',error);}}
+  try{const regions=createEdenRegions(proposedGround);if(regions){owners.push(regions);group.add(regions.group);regionalGround=regions.sampleVisualGround;authoredBoundaries=regions.authoredBoundaries;}}catch(error){console.warn('Eden regional scenery unavailable; unsupported decorative roots are omitted',error);}yield;
+  for(const make of [createEdenStreetProps,createEdenInteriors,createEdenWayfinding,createEdenFacades,createEdenEventKit,createEdenComputers,createEdenSportsKit,createEdenDistricts,createEdenImports]){try{const lane=make(proposedGround);if(lane){owners.push(lane);group.add(lane.group);}}catch(error){console.warn('Eden lane scenery unavailable',error);}yield;}
   // Ground details: near-camera grass tufts and wildflowers, worn path edges, field stones, fallen leaves.
-  try{const decorationGround=highestDrawnDecorationSoil(groundPublication,visualGround,(x,z)=>regionalGround?.(x,z)??null);const details=createWorldGroundDetails(decorationGround,(x,z)=>{const water=groundPublication?.shore?.metadata.water;if(!water)return false;const b=water.wetBoundsXZ,y=nativeGround(x,z);return x>=b[0]&&x<=b[2]&&z>=b[1]&&z<=b[3]&&y!==null&&y<water.datumY;});owners.push(details);group.add(details.group);}catch(error){console.warn('Eden ground details unavailable',error);}
+  try{const decorationGround=highestDrawnDecorationSoil(groundPublication,visualGround,(x,z)=>regionalGround?.(x,z)??null);const details=createWorldGroundDetails(decorationGround,(x,z)=>{const water=groundPublication?.shore?.metadata.water;if(!water)return false;const b=water.wetBoundsXZ,y=nativeGround(x,z);return x>=b[0]&&x<=b[2]&&z>=b[1]&&z<=b[3]&&y!==null&&y<water.datumY;});owners.push(details);group.add(details.group);}catch(error){console.warn('Eden ground details unavailable',error);}yield;
   const bankY=landscape.sampleVisualGround(-81,-22);if(bankY!==null){const bridge=createEdenRiverCrossing({deckTopY:bankY+.35,bankSample:landscape.sampleVisualGround});if(bridge){owners.push(bridge);group.add(bridge.group);}}
   const buildings=[...neighborhood.plan.map(b=>({id:b.id,group:neighborhood.buildingOwners.find(o=>o.id===b.id)?.group as THREE.Group,root:b.root,parts:b.sourceInspection.parts})),...publicQuarter.plan.map(b=>({id:b.id,group:publicQuarter.group.getObjectByName(b.id) as THREE.Group,root:b.root,parts:b.originalInspection.parts}))];
   if(buildings.some(b=>!b.group))throw Error('Selected building owner unavailable');
   extraPlaces=createWorldEdenPlaces({ground:proposedGround,buildings});owners.push(extraPlaces);group.add(extraPlaces.group);
-  scenery=new FixtureViews(true);group.add(scenery.group);
- }catch(error){for(const owner of owners.reverse())try{owner.dispose();}catch{}throw error;}
- // Night light pools for every published lamp, lantern, fire and lit window (one repaint of the shared light map).
- try{paintNightSources(collectNightSources(group));}catch(error){console.warn('Eden night light map unavailable',error);}
- // Contact ambient occlusion around every enclosed building and Region house (one paint of the shared map).
- try{paintGroundOcclusion([...EDEN_VIEWER_PLACES.filter(p=>p.enclosed&&p.level===0&&p.kind!=='room'&&p.kind!=='bedroom'&&p.kind!=='kitchen').map(p=>({corners:p.polygon})),...FOOTPRINTS.map(f=>({corners:f.corners}))],proposedGround);}catch(error){console.warn('Eden ground occlusion unavailable',error);}
+  scenery=new FixtureViews(true);group.add(scenery.group);yield;
+  // Night light pools for every published lamp, lantern, fire and lit window (one repaint of the shared light map).
+  try{paintNightSources(collectNightSources(group));}catch(error){console.warn('Eden night light map unavailable',error);}yield;
+  // Contact ambient occlusion around every enclosed building and Region house (one paint of the shared map).
+  try{paintGroundOcclusion([...EDEN_VIEWER_PLACES.filter(p=>p.enclosed&&p.level===0&&p.kind!=='room'&&p.kind!=='bedroom'&&p.kind!=='kitchen').map(p=>({corners:p.polygon})),...FOOTPRINTS.map(f=>({corners:f.corners}))],proposedGround);}catch(error){console.warn('Eden ground occlusion unavailable',error);}yield;
+  built=true;
+ }finally{if(!built){scenery?.dispose();for(const owner of owners.reverse())try{owner.dispose();}catch{}}}
  // People's feet and lying bodies rest only on the world's own published ground (#5916): where it has none, the page
  // keeps the world's height for the body and never invents a ground of its own. Depth fitting still uses the scenery's.
  setHumanGround(nativeGround);setDepthFitGround(proposedGround);
@@ -124,7 +138,7 @@ export function createWorldEdenExpansion(officeGuards:readonly OfficeGuardBox[]=
   /** Link the scene's programs with the expansion shown (in parallel), then show it; `scene` is the scene it is drawn in. */
   warmUp(renderer:THREE.WebGLRenderer,camera:THREE.Camera,scene:THREE.Scene){startWarm(renderer,scene,camera);},
   replaceCosmeticBackdrop(base:THREE.Group){backdrop=base;realismAt=-Infinity;refreshRealism();prewarm(base);base.traverse(o=>{if(isFlatBackdrop(o)&&o.visible){hidden.push(o);o.visible=false;}});},
-  sync(nativeEntities:Record<string,unknown>,history=false,seconds=0){if(closed)return;setRealismTime(seconds);stepSurfaceKit(3);if(!warm&&performance.now()-bornAt>WARM_CAP_MS){warm=true;arrivalMark('expansion-warm-cap');}lastNative=nativeEntities;group.visible=!history&&warm;for(const o of hidden)o.visible=history;if(history){clearSlide();return;}extraPlaces?.sync(nativeEntities,seconds);const missing=fixtures.filter(f=>!Object.hasOwn(nativeEntities,f.id));scenery.onTick({entities:Object.fromEntries(missing.map(f=>[f.id,f]))} as any);scenery.render(0,1);refreshRealism();},
+  sync(nativeEntities:Record<string,unknown>,history=false,seconds=0){if(closed)return;setRealismTime(seconds);stepSurfaceKit(3);if(!warm&&performance.now()-bornAt>WARM_CAP_MS){warm=true;arrivalMark('expansion-warm-cap');}lastNative=nativeEntities;group.visible=!history&&warm;for(const o of hidden)o.visible=history;if(history){clearSlide();return;}extraPlaces?.sync(nativeEntities,seconds);const missing=fixtures.filter(f=>!Object.hasOwn(nativeEntities,f.id));scenery!.onTick({entities:Object.fromEntries(missing.map(f=>[f.id,f]))} as any);scenery!.render(0,1);refreshRealism();},
   setSurfaceQuality(quality:'Simple'|'Rich'){if(closed)return false;if(!surfaceStudy&&quality==='Simple')return true;if(!surfaceStudy&&surfaceGroup)try{const own=surfaceGroup;releaseWorldRealism(own.children.flatMap(o=>o instanceof THREE.Mesh&&!(o instanceof THREE.InstancedMesh)&&(o.name.startsWith('NEW expansion cosmetic ground')||o.name.startsWith('Connected countryside and forest path')||o.name.startsWith('Cultivated garden plot'))?[o.material as THREE.Material]:[]));surfaceStudy=createWorldEdenSurfaceStudy(own);}catch{return false;}return surfaceStudy?.setQuality(quality)??false;},
   surfaceInspection(){return surfaceStudy?.inspection()??{quality:'Simple',ownTextures:0,ownMaterials:0,extraMeshes:0,extraGeometry:0,HWFrameQualified:false};},
   setWind(enabled:boolean){windWanted=enabled;},
@@ -135,6 +149,6 @@ export function createWorldEdenExpansion(officeGuards:readonly OfficeGuardBox[]=
    if(closed)return;const valid=currentClassroomPresentation(input,worldId,screenPresent,history);const staticPreview=!history&&worldId==='pm-preview-eden-20261005'&&!screenPresent;const key=valid?.imageUrl??(staticPreview?staticPreviewImage:null);venue!.group.userData.projectionMode=valid?'local-current-screen':staticPreview?'local-preview-static':'hidden';if(!key){if(slideKey)clearSlide();return;}if(key===slideKey)return;clearSlide();slideKey=key;const expected=++generation;
    const texture=loader.load(key,()=>{if(closed||expected!==generation){if(textures.delete(texture))texture.dispose();return;}texture.colorSpace=THREE.SRGBColorSpace;venue!.setProjection(texture);},undefined,()=>{if(expected===generation)clearSlide();});textures.add(texture);
   },
-  dispose(){if(closed)return;closed=true;setHumanGround(null);setDepthFitGround(null);disposeBuildingIdentity();surfaceStudy?.dispose();surfaceStudy=null;wind?.dispose();wind=null;clearSlide();scenery.dispose();for(const o of hidden)o.visible=true;hidden.length=0;const errors:unknown[]=[];for(const owner of owners.reverse())try{owner.dispose();}catch(e){errors.push(e);}group.removeFromParent();group.clear();if(errors.length)throw new AggregateError(errors,'Eden expansion cleanup');}
+  dispose(){if(closed)return;closed=true;setHumanGround(null);setDepthFitGround(null);disposeBuildingIdentity();surfaceStudy?.dispose();surfaceStudy=null;wind?.dispose();wind=null;clearSlide();scenery!.dispose();for(const o of hidden)o.visible=true;hidden.length=0;const errors:unknown[]=[];for(const owner of owners.reverse())try{owner.dispose();}catch(e){errors.push(e);}group.removeFromParent();group.clear();if(errors.length)throw new AggregateError(errors,'Eden expansion cleanup');}
  };
 }
