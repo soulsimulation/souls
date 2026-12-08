@@ -190,6 +190,10 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
     assert.ok(end.share > 0.6 && end.fov <= FOV + 1e-9, `the close measures C: ${end.share.toFixed(2)} at ${(end.fov / FOV).toFixed(2)} of the lens, ${end.d.toFixed(1)} m`);
     assert.ok(end.d < 4.5, `from near: ${end.d.toFixed(1)} m`);
   }
+  // #6977: the close itself is from another side than the medium before it (the shot after it opens where it ends)
+  const near = film(6, 14), k = near.findIndex((f) => f.c) - 1, closeEnd = near.at(-1)!;
+  const round = Math.abs(Math.atan2(Math.sin(closeEnd.at - near[k].at), Math.cos(closeEnd.at - near[k].at)));
+  assert.ok(round >= Math.PI / 4 - 1e-6, `the close from another side: ${((round * 180) / Math.PI).toFixed(0)}°`);
   // back from the close, a fresh medium is from another side than the medium the close replaced (45° or more round)
   const back = film(6, 24, 14), medium = back.find((f) => f.c)!, after = back.at(-1)!, i = back.indexOf(medium) - 1;
   const turn = Math.abs(Math.atan2(Math.sin(after.at - back[i].at), Math.cos(after.at - back[i].at)));

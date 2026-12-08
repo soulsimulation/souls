@@ -352,11 +352,14 @@ export class FollowPlanner {
     const pick = (l: typeof list) => (establish ? this.confirmed(t, s, [...l].sort((a, b) => b.v.quality - a.v.quality), (c) => !!c.shot.high) : null) ?? this.confirmed(t, s, l);
     // (#5708: a fresh shot is the best of those that frame the subject clearly unlike the view in hand, where one stands)
     // (#6939: an asked close is the best close shot that stands, where one does; else the subject's other shots)
-    const near = this.near ? pick(list.filter((c) => c.shot.kind === 'close' && c.v.parts.seen > 0.999)) : null;
+    // (#6977: from another side than the view in hand, where one stands: the shot after it opens where it ends)
+    const c0 = s.centre, from = (eye: readonly number[]) => (c: { shot: Shot }) => Math.abs(wrap(c.shot.frame + c.shot.az - Math.atan2(eye[2] - c0[2], eye[0] - c0[0]))) >= ASIDE;
+    const closes = this.near ? list.filter((c) => c.shot.kind === 'close' && c.v.parts.seen > 0.999) : [];
+    const near = this.near ? pick(closes.filter(from(view.eye))) ?? pick(closes) : null;
     const rest = near ? [] : list.filter((c) => c.shot.kind !== 'close');
     // (#6939: back from a close, a fresh shot is from another side than the medium the close replaced)
-    const back = !near && this.fresh ? this.beforeClose : null, c0 = s.centre;
-    const aside = (c: { shot: Shot }) => !back || Math.abs(wrap(c.shot.frame + c.shot.az - Math.atan2(back[2] - c0[2], back[0] - c0[0]))) >= ASIDE;
+    const back = !near && this.fresh ? this.beforeClose : null;
+    const aside = (c: { shot: Shot }) => !back || from(back)(c);
     const fresh = this.fresh ? rest.filter((c) => this.clearly(s, c.shot, view.eye)) : [];
     const best = near ?? (back ? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh) : null) ?? pick(rest);
     if (near && !this.beforeClose) this.beforeClose = [view.eye[0], view.eye[1], view.eye[2]];

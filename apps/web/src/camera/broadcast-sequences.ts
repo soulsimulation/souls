@@ -310,7 +310,10 @@ export class Sequences {
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
       const wide = this.lastShown(group, t) === -Infinity;
       this.sceneMembers.set(group.id, group.members);
-      return { ...this.held(t, choice, SEQUENCES.sequence[0], 0, 0, 'scene', group.id, group.id, order, 'scene'), wide, why: wide ? 'establish' : 'establish-again' };
+      const opening: Held = { ...this.held(t, choice, SEQUENCES.sequence[0], 0, 0, 'scene', group.id, group.id, order, 'scene'), wide, why: wide ? 'establish' : 'establish-again' };
+      // #6977: a scene shown within `rewide` is not established again (its wide and medium would be the ones shown):
+      // the story goes on with its close on whoever speaks or acts now, where one may be filmed
+      return wide ? opening : this.after(t, { ...opening, step: 1 }, choice, group, drawn) ?? opening;
     }
     // #6509: the story is over: a pull-out wide, then the choice is spent
     if (this.talk.ended) {
