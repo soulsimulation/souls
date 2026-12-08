@@ -240,7 +240,7 @@ export function validateEntry(entry) {
     }
   }
 
-  const ctx = {state, links, points, slots, forms, text, areas: isObj(entry.areas) ? entry.areas : {}};
+  const ctx = {state, links, points, slots, forms, text, roles: isObj(entry.roles) ? entry.roles : {}, areas: isObj(entry.areas) ? entry.areas : {}};
   for (const [name, f] of Object.entries(forms)) {
     if (!IDENT.test(name)) err(`forms.${name}`, 'a form name is lower_snake_case');
     form(f, `forms.${name}`, ctx, err);
@@ -891,8 +891,15 @@ const isArg = v => isObj(v) && Object.keys(v).length === 1 && typeof v.arg === '
 
 function form(f, path, ctx, err) {
   if (!isObj(f)) { err(path, 'a form is an object'); return; }
-  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch'], path, err);
+  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch', 'ends'], path, err);
   if (f.hatch !== undefined) hatch(f, path, ctx, err);
+  // #6929: `ends` says this form ends the thing's activity: the world tells every holder of a role why (these words, by
+  // key) and that its next command is its leave. Only an entry whose roles are its links has members to tell.
+  if (f.ends !== undefined) {
+    if (!(typeof f.ends === 'string' && f.ends in ctx.text)) err(`${path}.ends`, 'names an entry of the text table: why the activity is over');
+    const roles = Object.keys(ctx.roles).filter((r) => r !== 'now' && r in ctx.links);
+    if (!roles.length) err(`${path}.ends`, 'only a kind whose roles are its links has members to tell its activity is over');
+  }
   const takes = isObj(f.takes) ? f.takes : {};
   if (f.takes !== undefined && !isObj(f.takes)) err(`${path}.takes`, 'a table of argument name to type');
   for (const [name, a] of Object.entries(takes)) {

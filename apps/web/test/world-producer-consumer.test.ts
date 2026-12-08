@@ -1,14 +1,17 @@
 // Counterpart to exact Core producer pin eb1740d (locally adopted with -x).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { worldPresentationFixtures } from '../../server/test/fixtures/w.ts';
+import { readFileSync } from 'node:fs';
 import { recordedTakeStreamSchema, scenePublicationSchema } from '@souls/protocol';
 import { hashOf } from '@souls/engine-contract';
 import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
 import { floaterBodiesOfTake } from '../../../mars/viewer/engine/bodies/index.ts';
 import { validChunks, chunkAt, parseSceneInfo, WorldGeometry, mergeWindow, MAX_PAST_CHUNKS, recordingTick } from '../src/WorldGeometry.ts';
 
-const fixtures = worldPresentationFixtures();
+// The old server's four-world Core fixtures (apps/server/test/fixtures/w.ts), recorded once as JSON and trimmed (#6404; the
+// fixture's `source` says how).
+type Fixture = { key: string; soulId: string; entityId: string; marker: string; owner: unknown; scene: unknown; stream: unknown };
+const fixtures = Promise.resolve((JSON.parse(readFileSync(new URL('./fixtures/world-presentation.json', import.meta.url), 'utf8')) as { worlds: Fixture[] }).worlds);
 test('real four-world Core JSON fixtures feed the actual World decoder, geometry and historic lifecycle', async () => {
   for (const f of await fixtures) {
     const before = hashOf(f), stream = recordedTakeStreamSchema.parse(f.stream);
