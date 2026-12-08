@@ -16,7 +16,7 @@
 //!   it walks first to a point beside that body, or sideways past the end of a row of them, that a straight walk
 //!   reaches clear of every body; hemmed in, it steps back and looks again from there; with no step back either, at a
 //!   ground edge it slid along and not waiting its turn, it walks to the middle of a gap ahead, between that body
-//!   and another standing ahead by it, that two bodies' rooms and [`PASS`] fit, sliding round that body at the
+//!   and another standing ahead by it, that two bodies' rooms fit, sliding round that body at the
 //!   guard's bound (#6185), once for each body while it stays near. A standing body never pushes it
 //!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
 //!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
@@ -1189,9 +1189,8 @@ impl Route {
     }
 
     /// For a walker held at a ground edge by `b`, with no way round it and no step back: the middle
-    /// of a gap ahead, between that body and another standing ahead by it, that two bodies' rooms and [`PASS`] fit
-    /// (the guard halves what is left beyond a room each tick, so a gap of two rooms alone is never passed), the
-    /// nearest first. The guard keeps that body's room, so the walk slides round it where the straight way would cut through;
+    /// of a gap ahead, between that body and another standing ahead by it, that two bodies' rooms fit, the nearest
+    /// first. The guard keeps that body's room, so the walk slides round it where the straight way would cut through;
     /// every other body is passed clear as on any way round (#6185). A body beside or behind the walker makes no gap
     /// ahead: one ringed in stays held, for the world's make-way.
     fn gap_ahead(
@@ -1216,7 +1215,7 @@ impl Route {
                         .resting
                         .iter()
                         .any(|(i, k)| *i == n.id && *k >= STANDING)
-                    && len([n.position.x - b.x, n.position.z - b.z]) >= 2 * room + PASS
+                    && len([n.position.x - b.x, n.position.z - b.z]) >= 2 * room
             })
             .map(|n| {
                 let m = Vec3::new((n.position.x + b.x) / 2, p.y, (n.position.z + b.z) / 2);
