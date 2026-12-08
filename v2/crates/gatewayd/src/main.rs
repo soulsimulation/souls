@@ -78,6 +78,17 @@ async fn main() {
     let receipts = arg("--receipts").map_or_else(Receipts::off, |d| Receipts::to_dir(d.into()));
     let gw = Gateway::with_receipts(tokens, build, stderr_log(), receipts);
     let _ = gw.tokens_file.set(source);
+    // The world's client floor (#6544): the pin's copy the front door reads, read again when it changes.
+    match std::env::var_os("GATEWAYD_CLIENT_PIN").filter(|p| !p.is_empty()) {
+        Some(pin) => {
+            let floor = gatewayd::floor::Floor::open(pin.into());
+            floor.current(&gw.log);
+            let _ = gw.floor.set(floor);
+        }
+        None => {
+            (gw.log)("no client floor (GATEWAYD_CLIENT_PIN unset): no client is refused as too old")
+        }
+    }
     let control_path = PathBuf::from(&tokens_file).with_file_name(gatewayd::control::NAME);
     let control_listener = match gatewayd::control::bind(&control_path).await {
         Ok(listener) => listener,

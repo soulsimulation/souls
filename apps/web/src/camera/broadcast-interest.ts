@@ -6,8 +6,8 @@
 // - a crowd forming: three or more Souls within CROWD_REACH metres of one of them, in no published activity, whose
 //   number rose in the last CROWD_RISE seconds (`crowd:<its members' ids when it formed>`).
 // Each story keeps when it was born and when it last developed (a member joined or left; a member spoke after SILENCE
-// seconds of quiet), so the director can make it fresh. Only tier 1 (Souls together) is made here; the other tiers
-// come later (#6510).
+// seconds of quiet), so the director can make it fresh. Only tier 1 (Souls together) is made here; tiers 2 and 4 (a
+// Soul and a thing, a thing alone) are broadcast-events.ts's (#6510).
 // Plain data in, plain data out: no page, no three.js, no clock (time is passed in). Kind names never appear here:
 // what a story is worth comes from its members and its freshness.
 
@@ -17,7 +17,9 @@ export type StoryBody = { id: string; p: readonly number[] };
 export type Story = {
   key: string;
   tier: 1 | 2 | 3 | 4;
-  kind: 'activity' | 'crowd';
+  /** #6510: tier 2 (a Soul and a thing: `change`, `made`, `arrival`, `going`) and tier 4 (`thing`, a thing alone) are
+   *  made in broadcast-events.ts, with the stage. */
+  kind: 'activity' | 'crowd' | 'change' | 'made' | 'arrival' | 'going' | 'thing';
   /** Every member drawn (the director films at most six). */
   members: string[];
   /** The things the story is about (none yet for tier 1). */
@@ -34,6 +36,10 @@ export type Story = {
   /** When its number of members last rose (a crowd is a story only for CROWD_RISE seconds after; -Infinity: it was
    *  already there when the page first looked). */
   rose: number;
+  /** #6510: a tier-2 or tier-4 story is told until then (seconds). */
+  ends?: number;
+  /** #6510: a thing alone is filmed from here (the page's camera for a named thing; metres). */
+  aim?: { eye: readonly [number, number, number]; target: readonly [number, number, number] };
 };
 export type StoriesIn = {
   activities: readonly StoryActivity[];
@@ -54,8 +60,8 @@ export const CROWD_REACH = 6, CROWD_LEAST = 3, CROWD_RISE = 20, CROWD_BASE = 8, 
 export const FRESH_GAIN = 4, FRESH_BIRTH = 10, FRESH_DEVELOP = 6;
 const activityBase = (n: number) => Math.min(11, 9 + .3 * n);
 
-/** Whether a story is on now: an activity while it lasts, a crowd while it is still forming. */
-export const live = (s: Story, now: number) => s.kind !== 'crowd' || now - s.rose < CROWD_RISE;
+/** Whether a story is on now: an activity while it lasts, a crowd while it is still forming, an event (#6510) until it ends. */
+export const live = (s: Story, now: number) => s.ends !== undefined ? now < s.ends : s.kind !== 'crowd' || now - s.rose < CROWD_RISE;
 /** Its freshness now (0 to FRESH_GAIN). */
 export function freshness(s: Story, now: number): number {
   const line = (since: number, over: number) => since >= 0 && since < over ? FRESH_GAIN * (1 - since / over) : 0;

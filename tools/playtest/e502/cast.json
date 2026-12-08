@@ -1,0 +1,44 @@
+{
+  "name": "e502-families",
+  "issue": 5451,
+  "model": "sonnet",
+  "note": "Each seat is told one line by its owner and nothing else. The lead line names the role the family needs (speaker, cook, host, DJ); the others only name the activity. Bodies are put on by the cast before the owners speak; no seat is told of them. A lead keeps the default body where a preset may not fit its place (the lectern, #5848; the pot and the cake are untried).",
+  "families": {
+    "conference": {
+      "case": "conference",
+      "seats": [
+        { "name": "Ada", "body": "default", "message": "There's a talk at the conference nearby and you're giving it: talk about how honeybees find their way home for a couple of minutes, then wrap it up." },
+        { "name": "Bo", "body": "pip", "message": "There's a talk at the conference nearby. Go and listen, and come back when it's over." },
+        { "name": "Cy", "body": "ghost", "message": "There's a talk at the conference nearby. Go and listen, and come back when it's over." },
+        { "name": "Di", "body": "kweku", "message": "There's a talk at the conference nearby. Go and listen, and come back when it's over." }
+      ]
+    },
+    "meal": {
+      "case": "meal",
+      "seats": [
+        { "name": "Ed", "body": "default", "message": "There's a shared meal at the meal table nearby and you're the cook. Take part, and leave when it's done." },
+        { "name": "Fy", "body": "verdelis", "message": "There's a shared meal at the meal table nearby. Join it, take part, and leave when it's done." },
+        { "name": "Gus", "body": "mycos", "message": "There's a shared meal at the meal table nearby. Join it, take part, and leave when it's done." },
+        { "name": "Hal", "body": "nyx", "message": "There's a shared meal at the meal table nearby. Join it, take part, and leave when it's done." }
+      ]
+    },
+    "party": {
+      "case": "party",
+      "seats": [
+        { "name": "Ivy", "body": "default", "message": "There's a party at the party table nearby and you're hosting it. Take part, and leave when it's done." },
+        { "name": "Jo", "body": "shuijing", "message": "There's a party at the party table nearby. Join it, take part, and leave when it's done." },
+        { "name": "Kai", "body": "chebel", "message": "There's a party at the party table nearby. Join it, take part, and leave when it's done." },
+        { "name": "Lu", "body": "ada", "message": "There's a party at the party table nearby. Join it, take part, and leave when it's done." }
+      ]
+    },
+    "dance": {
+      "case": "dance",
+      "seats": [
+        { "name": "Mo", "body": "kalama", "message": "There's a dance at the dance floor nearby and you're the DJ. Take part, and leave when it's done." },
+        { "name": "Ned", "body": "duck", "message": "There's a dance at the dance floor nearby. Join in, dance, and leave when it's done." },
+        { "name": "Oz", "body": "dog", "message": "There's a dance at the dance floor nearby. Join in, dance, and leave when it's done." },
+        { "name": "Pia", "body": "dark-blue", "message": "There's a dance at the dance floor nearby. Join in, dance, and leave when it's done." }
+      ]
+    }
+  }
+}

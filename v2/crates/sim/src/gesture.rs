@@ -167,6 +167,7 @@ fn move_record(v: &Value) -> R<MoveRecord> {
         start: read_int(m.get(&7))?,
         ends,
         ended,
+        land: None,
     })
 }
 

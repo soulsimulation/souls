@@ -101,7 +101,13 @@ test('#6506 A4: no stories and nobody talking, or the switch off, gives exactly 
     for(let t=0;t<300;t+=.25){const c=d.choose({...scene(t),...(s?{stories:s}:{})});const k=(c?.key??'none')+'@'+(c?.kind==='subjects'?c.focus:'');if(seen.at(-1)?.split('|')[0]!==k)seen.push(k+'|'+t);}
     return seen;};
   for(const cast of [false,true]) for(const s of [undefined,[],table]){
-    if(s!==table) assert.deepEqual(run(new WorldDirector(7,{cast,stories:true}),s),main,`switch on, cast ${cast}, stories ${s?'[]':'absent'}`);
+    // (#6511: switch on, Souls here act (read, dance, wave, clap), so after the opening a view is only a beat: at most
+    // VIEW_SHARE of the air time, never two within 60 s)
+    if(s!==table){const on=run(new WorldDirector(7,{cast,stories:true}),s),at=(k:string)=>+k.split('|')[1];
+      let views=0;for(let i=0;i<on.length;i++){const t0=Math.max(30,at(on[i])),t1=i+1<on.length?at(on[i+1]):300;if(on[i].startsWith('landmark:')&&t1>t0)views+=t1-t0;}
+      assert.ok(views/270<=.15+1e-9,`switch on, cast ${cast}, stories ${s?'[]':'absent'}: views ${(100*views/270).toFixed(1)}% of the air time`);
+      const starts=on.filter(k=>k.startsWith('landmark:')&&at(k)>=30).map(at);
+      for(let i=1;i<starts.length;i++)assert.ok(starts[i]-starts[i-1]>=60-1e-9,'views at '+starts.join());}
     assert.deepEqual(run(new WorldDirector(7,{cast}),s),main,`switch off, cast ${cast}, stories ${s===table?'live':s?'[]':'absent'}`);
   }
   assert.notDeepEqual(run(new WorldDirector(7,{cast:true,stories:true}),table),main,'switch on, the live story changes the choices');

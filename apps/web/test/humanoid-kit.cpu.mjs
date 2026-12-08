@@ -3,7 +3,7 @@
 // and the material reuses finish.ts unchanged. Run: node apps/web/test/humanoid-kit.cpu.mjs
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
-{const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(import.meta.url)(ROOT+'node_modules/.pnpm/esbuild@0.28.1/node_modules/esbuild/lib/main.js');
+{const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const THREE=await import('three');const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {templateFromGltf,createRig}=await import(M+'app/engine-view/people.ts');
@@ -47,7 +47,12 @@ ok('every combination ≤ 20k tris',maxTris<=20000,`${n} combinations, max ${max
  const shader={vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.physical.fragmentShader,uniforms:{}};m.onBeforeCompile(shader);
  ok('finish.ts shader reused with per-vertex role',shader.fragmentShader.includes('varying float edenHumanRole')&&shader.fragmentShader.includes('hNoise')&&shader.vertexShader.includes('edenHumanRole=hinfo.y'));
  ok('program cache key shared',m.customProgramCacheKey()==='eden-humanoid2-v1');
- let draws=0;t.gltf.scene.traverse(o=>{if(o.isMesh)draws++;});ok('four draws per body',draws===4,String(draws));}
+ let draws=0;t.gltf.scene.traverse(o=>{if(o.isMesh)draws++;});ok('one draw per body: its four parts merged (compose.ts mergeBodyParts)',draws===1,String(draws));}
+// A body is one draw: its four parts merged into one mesh named `body`, each part an index range (compose.ts
+// mergeBodyParts). A part's geometry, by name: its own mesh's when the parts are apart, else its range of the body's.
+const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)return m.geometry;const b=model.getObjectByName('body'),p=b?.geometry?.userData?.parts?.find(x=>x.name===name);
+ assert.ok(p,'part '+name);const g=b.geometry,src=g.attributes.position,seen=new Set(),pos=[];for(let i=p.start;i<p.start+p.count;i++){const v=g.index.getX(i);if(!seen.has(v)){seen.add(v);pos.push(src.getX(v),src.getY(v),src.getZ(v));}}
+ const out=new THREE.BufferGeometry();out.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));return out;};
 // size params: height scales the whole body (shoulders, arms, walk stride), build widens the trunk and limbs only,
 // head size the head only; default sizes compose today's template exactly (no bodyScale)
 {const shoulders=t=>{const r=createRig(t);r.mixer.update(.01);r.holder.updateMatrixWorld(true);return ['UpperArmL','UpperArmR'].map(n=>r.model.getObjectByName(n).getWorldPosition(new THREE.Vector3()).y);};
@@ -57,7 +62,7 @@ ok('every combination ≤ 20k tris',maxTris<=20000,`${n} combinations, max ${max
   ok(`height ${h}: arms reach ${(BODY_MODEL.armLength*s).toFixed(3)}`,reach.every(v=>Math.abs(v-BODY_MODEL.armLength*s)<0.02),reach.map(v=>v.toFixed(4)).join('/'));
   ok(`height ${h}: walk stride scales (no foot slide)`,Math.abs(t.walkSpeed/base.walkSpeed-s)<0.01,`${t.walkSpeed.toFixed(4)} vs ${base.walkSpeed.toFixed(4)}×${s.toFixed(3)}`);}
  const width=async look=>{const t=await kit.template(look),r=createRig(t);r.mixer.update(.01);r.holder.updateMatrixWorld(true);const box={};
-  for(const name of ['top','bottom','head','shoes']){const m=r.model.getObjectByName(name);m.geometry.computeBoundingBox();const bb=m.geometry.boundingBox;box[name]=[bb.max.x-bb.min.x,bb.max.z-bb.min.z];}return box;};
+  for(const name of ['top','bottom','head','shoes']){const g=partOf(r.model,name);g.computeBoundingBox();const bb=g.boundingBox;box[name]=[bb.max.x-bb.min.x,bb.max.z-bb.min.z];}return box;};
  const w0=await width({preset:'casual'}),w1=await width({preset:'casual',build:1.1}),w2=await width({preset:'casual',build:0.92}),wh=await width({preset:'casual',headSize:1.08});
  ok('build 1.1 widens the trousers (legs about their own lines) and the top (rest)',w1.bottom[0]>w0.bottom[0]*1.015&&w1.bottom[1]>w0.bottom[1]*1.05&&w1.top[1]>w0.top[1]*1.05,JSON.stringify({b:[w0.bottom[1],w1.bottom[1]].map(v=>+v.toFixed(3)),t:[w0.top[1],w1.top[1]].map(v=>+v.toFixed(3))}));
  ok('build 0.92 slims them (the top\'s depth is bounded by the T-pose hands)',w2.bottom[1]<w0.bottom[1]*0.97&&w2.top[1]<w0.top[1]-0.003,JSON.stringify([w0.bottom[1],w2.bottom[1],w0.top[1],w2.top[1]].map(v=>+v.toFixed(3))));
@@ -70,10 +75,10 @@ ok('every combination ≤ 20k tris',maxTris<=20000,`${n} combinations, max ${max
  let maxV2=0,where='';for(const frame of P('frame'))for(const face of P('face')){const t=await kit.tris({frame,face,hair:'short',top:'farmer',hat:'cap',glasses:'round',bag:'backpack',facialHair:'beard',scarf:'scarf',gloves:'gloves',mask:'cloth',jewellery:'both'});if(t>maxV2){maxV2=t;where=frame+'/'+face;}}
  ok('every face with every accessory ≤ 20k tris',maxV2<=20000,`max ${maxV2} (${where})`);
  const helmet={frame:'masc',face:'spacesuit',hair:'bald'};ok('a helmet face takes no facial hair or mask',await kit.tris({...helmet,facialHair:'beard',mask:'cloth'})===await kit.tris(helmet));
- const t=await kit.template({...bare,gloves:'gloves',scarf:'scarf'});const mats=new Set();let draws=0;t.gltf.scene.traverse(o=>{if(o.isMesh){mats.add(o.material);draws++;}});ok('accessories add no draw calls or materials',draws===4&&mats.size===1,String(draws));}
+ const t=await kit.template({...bare,gloves:'gloves',scarf:'scarf'});const mats=new Set();let draws=0;t.gltf.scene.traverse(o=>{if(o.isMesh){mats.add(o.material);draws++;}});ok('accessories add no draw calls or materials',draws===1&&mats.size===1,String(draws));}
 // looks v2 body shape: each param widens its region, the skeleton (joints, arms, stride) is untouched, a narrow shape narrows
-{const box=async(look,part,y0,y1)=>{const t=await kit.template(look),r=createRig(t);r.mixer.update(.01);r.holder.updateMatrixWorld(true);const m=r.model.getObjectByName(part);m.geometry.computeBoundingBox();
-  const P=m.geometry.attributes.position,b=new THREE.Box3();for(let i=0;i<P.count;i++){const y=P.getY(i);if(y>=y0&&y<=y1&&Math.abs(P.getX(i))<0.3)b.expandByPoint(new THREE.Vector3(P.getX(i),y,P.getZ(i)));}return [b.max.x-b.min.x,b.max.z-b.min.z];};
+{const box=async(look,part,y0,y1)=>{const t=await kit.template(look),r=createRig(t);r.mixer.update(.01);r.holder.updateMatrixWorld(true);const g=partOf(r.model,part);
+  const P=g.attributes.position,b=new THREE.Box3();for(let i=0;i<P.count;i++){const y=P.getY(i);if(y>=y0&&y<=y1&&Math.abs(P.getX(i))<0.3)b.expandByPoint(new THREE.Vector3(P.getX(i),y,P.getZ(i)));}return [b.max.x-b.min.x,b.max.z-b.min.z];};
  const plain={frame:'masc',top:'shirt',bottom:'jeans'},b0=await box(plain,'top',1.05,1.2),h0=await box(plain,'bottom',0.7,0.85);
  const bw=await box({...plain,weight:1.25},'top',1.05,1.2);ok('weight fills the belly',bw[1]>b0[1]*1.15&&bw[0]>b0[0]*1.1,JSON.stringify([b0,bw].map(v=>v.map(x=>+x.toFixed(3)))));
  const hw=await box({...plain,hips:1.15},'bottom',0.7,0.85);ok('hips widen the hips and thighs',hw[0]>h0[0]*1.04,JSON.stringify([h0,hw].map(v=>v.map(x=>+x.toFixed(3)))));

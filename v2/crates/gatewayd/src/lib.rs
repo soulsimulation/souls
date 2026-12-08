@@ -75,6 +75,7 @@ pub mod bulk;
 pub mod control;
 pub mod creator;
 pub mod entries;
+pub mod floor;
 pub mod gate;
 pub mod inbox;
 pub mod mailbox;
@@ -154,6 +155,8 @@ pub struct Gateway {
     pub bulk: bulk::Gauge,
     /// A creator's uploads (`--uploads`, #3697, `uploads.rs`); unset, the routes answer 404.
     pub uploads: std::sync::OnceLock<uploads::Uploads>,
+    /// The oldest Soul client the world accepts, from the pin file (`GATEWAYD_CLIENT_PIN`, #6544); unset, no floor.
+    pub floor: std::sync::OnceLock<floor::Floor>,
     /// Set once when the gateway stops: every signed-in socket closes with [`RESTART`].
     pub closing: tokio::sync::watch::Sender<bool>,
     hub: Mutex<Hub>,
@@ -410,6 +413,7 @@ impl Gateway {
             helpers: Mutex::new(BTreeMap::new()),
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
+            floor: std::sync::OnceLock::new(),
             closing: tokio::sync::watch::channel(false).0,
             hub: Mutex::new(Hub::default()),
             watchers: Mutex::new(BTreeMap::new()),

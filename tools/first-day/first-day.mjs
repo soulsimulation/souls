@@ -31,7 +31,7 @@ import { mkdirSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'n
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { naiveFolder, walkHome, personEnv, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
+import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCard, approveCard, thingIds, godConnected } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
@@ -151,13 +151,15 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 }
 
 export async function firstDay(opts) {
-  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, log = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
+  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, log: writeLog = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
+  const log = (m) => writeLog(hideSignIn(m));
+  log(`sign-in: ${signInRoute()}`);
   const shots = join(out, 'shots'), agentOut = join(out, 'agent');
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
   let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null;
-  const transcript = (e) => appendFileSync(rep.agent.transcript, JSON.stringify(e) + '\n');
+  const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
   // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
   // in that home, the person's hand on its dialogs (counted mode), its session. Its turns each start their own process
@@ -613,8 +615,8 @@ export async function firstDay(opts) {
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
-    writeFileSync(join(out, 'report.json'), JSON.stringify(rep, null, 1));
-    writeFileSync(join(out, 'report.md'), markdown(rep, { root: out }));
+    writeFileSync(join(out, 'report.json'), hideSignIn(JSON.stringify(rep, null, 1)));
+    writeFileSync(join(out, 'report.md'), hideSignIn(markdown(rep, { root: out })));
     log(`report: ${join(out, 'report.md')}`);
     return rep;
   }

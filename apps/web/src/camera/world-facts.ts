@@ -15,6 +15,7 @@
 //   facts.activity(id)              // one activity by its node id
 //   facts.roomAt(floor, x, z)       // the room of `floor` that holds the point (mm, the floor's frame), or null
 //   facts.version                   // goes up whenever anything changed: a planner can skip work while it stands
+//   facts.changesSince(version)     // #6510: things added, removed or with a published state field changed since then
 //
 // What each answer is read from (all of it public, at the page's audience):
 //
@@ -40,6 +41,7 @@
 // for any point the camera has interpolated itself. Units: positions µm in node records and samples, mm in outlines,
 // solids and every answer here.
 import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import type { Happened } from '../v2-engine/source/sound-record.ts';
 import { mul, rotate } from './space-map/inputs.ts';
 
 export type Member = { body: string; role: string | null; soul: string | null };
@@ -68,6 +70,11 @@ export type Place = {
   building: string | null; buildingName: string | null;
 };
 export type Conversation = { id: string; members: string[]; at: number };
+/** #6510: a thing added, removed, or with a published state field (its plain fields, its texts) changed, as a part told
+ *  it: its node id, the `version` it came at, its world time (µs, the part's end), and where it stands (metres; null when
+ *  its frame is not known). Place is not state: a thing that only moved is no change. Bodies, activities and the places
+ *  bodies stand in (ground, floors, rooms) are never changes. */
+export type Change = { id: string; what: 'added' | 'removed' | 'state'; at: number; t: number; place: [number, number, number] | null };
 export type BodyFacts = {
   body: string;
   soul: string | null;
@@ -84,6 +91,8 @@ type Node = {
   pos: [number, number, number]; rot: [number, number, number, number]; at: number;
   soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number;
   solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
+  /** #6510: its published state, as text: its plain fields, and its texts whose words are known. */
+  sig?: string; texts?: Record<number, string>;
 };
 
 const MEMBER = 'souls:member', RESERVES = 'souls:reserves';
@@ -92,6 +101,12 @@ const plainOf = (kind: string) => kind.split('@')[0].split(':').pop() ?? '';
 const nameOf = (kind: string) => plainOf(kind) || null;
 /** Kinds that are where a body is, never what it rides. */
 const PLACES = new Set(['world', 'ground', 'floor', 'room', 'window', 'place', 'doorway']);
+/** #6510: changes are kept CHANGES_FOR seconds of world time, at most CHANGES_MOST of them. */
+export const CHANGES_FOR = 30, CHANGES_MOST = 200;
+/** #6510: a value as text, its keys in order (a field's value is whole numbers, big ones too, texts, timed values or
+ *  lists of them). */
+const canon = (v: unknown): string => typeof v === 'bigint' ? `${v}n` : v instanceof Uint8Array ? `b${[...v].join(',')}` : Array.isArray(v) ? `[${v.map(canon).join(',')}]`
+  : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${k}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v) ?? 'u';
 
 function slim(n: NodeRec): Node {
   const plain = plainOf(n.kind);
@@ -110,7 +125,19 @@ function slim(n: NodeRec): Node {
     ...(plain === 'room' && n.outline ? { outline: n.outline } : {}),
     ...((plain === 'floor' || plain === 'room') && typeof level === 'number' ? { level } : {}),
     ...(n.placeName !== undefined ? { name: n.placeName } : {}),
+    ...(n.fields ? { sig: canon(n.fields) } : {}),
+    ...(n.texts ? { texts: Object.fromEntries(Object.entries(n.texts).filter((e): e is [string, string] => e[1] !== null)) } : {}),
   };
+}
+
+/** #6510: whether a node is a thing whose changes are told: not a body (a Soul's, or a body kind), not an activity (it
+ *  has members), not a place bodies stand in, not the root. */
+const toldOf = (n: Node) => n.parent !== null && !n.soul && n.plain !== 'body' && n.plain !== 'humanoid' && !n.crew && !PLACES.has(n.plain);
+/** #6510: whether `b`'s published state differs from `a`'s: its plain fields, or a text whose words both know. */
+function restated(a: Node, b: Node): boolean {
+  if ((a.sig ?? '') !== (b.sig ?? '')) return true;
+  for (const k in b.texts ?? {}) if (a.texts?.[+k] !== undefined && a.texts[+k] !== b.texts![+k]) return true;
+  return false;
 }
 
 /** The box around a thing's solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, …]`, mm in its frame, scaled; null with none. */
@@ -164,20 +191,57 @@ export class WorldFacts {
   private reservedBy = new Map<string, string>();
   private cache = new Map<string, BodyFacts | null>();
 
-  snapshot(s: SnapshotRec): void { this.apply(s.nodes, s.removed, [], []); }
+  /** #6510: what changed, newest last (CHANGES_FOR seconds of world time, at most CHANGES_MOST), and whether the page
+   *  has had its first look (a snapshot, else a first part): what that holds is no change. */
+  private changes: Change[] = [];
+  private looked = false;
 
-  part(p: PartRec): void { this.apply(p.nodes, p.removed, p.samples, p.said ?? []); }
+  /** A baseline (a first look, a catch-up): what it holds is no change. */
+  snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); }
 
-  private apply(nodes: NodeRec[], removed: string[], samples: SampleRec[], said: SaidRec[]): void {
-    if (!nodes.length && !removed.length && !samples.length && !said.some((x) => x.private)) return;
-    for (const id of removed) this.drop(id);
+  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); }
+
+  /** #6510: the changes told after `version` (a `version` read earlier; -1 or less for every one kept), oldest first.
+   *  The first look is no change: nothing is told until a part has been read after it. */
+  changesSince(version: number): readonly Change[] {
+    let i = this.changes.length;
+    while (i > 0 && this.changes[i - 1].at > version) i--;
+    return this.changes.slice(i);
+  }
+
+  /** `t`: a part's end (world µs); null for a snapshot, whose records are no change. */
+  /** `happened`: the part's field sets (sound-record.ts): a thing's field set where its record is not sent again (a
+   *  light switched on keeps its record) is a change of its state all the same. */
+  private apply(nodes: NodeRec[], removed: string[], samples: SampleRec[], said: SaidRec[], t: number | null, happened: readonly Happened[] = []): void {
+    if (!nodes.length && !removed.length && !samples.length && !said.some((x) => x.private) && !happened.length) return;
+    const at = this.version + 1, told: Change[] = [];
+    const tell = (id: string, what: Change['what']) => { if (t !== null) told.push({ id, what, at, t, place: this.pose(id, true)?.p ?? null }); };
+    for (const id of removed) {
+      const n = this.nodes.get(id);
+      if (n && toldOf(n)) tell(id, 'removed');
+      this.drop(id);
+    }
+    const added: [string, Change['what']][] = [];
     for (const rec of nodes) {
+      const was = this.nodes.get(rec.id);
       this.drop(rec.id);
       const n = slim(rec);
+      if (toldOf(n) && (!was || restated(was, n))) added.push([n.id, was ? 'state' : 'added']);
       this.nodes.set(n.id, n);
       if (n.links) this.linked.add(n.id);
       if (n.crew) this.crews.add(n.id);
       if (n.plain === 'room' && n.parent) { let r = this.rooms.get(n.parent); if (!r) this.rooms.set(n.parent, r = new Set()); r.add(n.id); }
+    }
+    for (const h of happened) {
+      const n = h.field !== undefined ? this.nodes.get(h.node) : undefined;
+      if (n && toldOf(n) && !added.some(([id]) => id === h.node)) added.push([h.node, 'state']);
+    }
+    // (placed once every record of the part is in: a thing added with its parent)
+    for (const [id, what] of added) tell(id, what);
+    if (told.length) {
+      this.changes.push(...told);
+      const keep = this.changes.findIndex((c) => c.t >= t! - CHANGES_FOR * 1e6);
+      this.changes = this.changes.slice(Math.max(keep < 0 ? this.changes.length : keep, this.changes.length - CHANGES_MOST));
     }
     // A sample newer than its node's record moves it on (a walk between records); its frame comes with it.
     for (const [id, parent, slot, at, x, y, z] of samples) {
@@ -301,11 +365,13 @@ export class WorldFacts {
       seat: n.slot !== null && !!p.seats?.includes(n.slot), pose: this.pose(p.id), frame: this.pose(p.parent) };
   }
 
-  /** Where node `id` was placed in the world (a course moves it on from there); the world's own frame for null. */
-  private pose(id: string | null): Pose | null {
+  /** Where node `id` was placed in the world (a course moves it on from there); the world's own frame for null.
+   *  `loose` (#6510): an ancestor the page does not hold (the world's root is not published) is taken as the world's
+   *  frame, rather than no answer. */
+  private pose(id: string | null, loose = false): Pose | null {
     let p: Pose['p'] = [0, 0, 0], q: Pose['q'] = [1, 0, 0, 0];
     for (let n = id === null ? undefined : this.nodes.get(id), depth = 0; id !== null; depth++) {
-      if (!n || depth > 32) return null;
+      if (!n || depth > 32) return loose && !n && depth > 0 ? { p, q } : null;
       const nq: Pose['q'] = n.rot.every((v) => v === 0) ? [1, 0, 0, 0] : [n.rot[0] / 2 ** 30, n.rot[1] / 2 ** 30, n.rot[2] / 2 ** 30, n.rot[3] / 2 ** 30];
       const r = rotate(nq, p);
       p = [n.pos[0] / 1e6 + r[0], n.pos[1] / 1e6 + r[1], n.pos[2] / 1e6 + r[2]]; q = mul(nq, q);

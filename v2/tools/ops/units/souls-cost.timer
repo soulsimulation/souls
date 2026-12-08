@@ -1,0 +1,11 @@
+# Starts souls-cost.service each minute (#6588). A sample still running when the next is due is not started twice.
+[Unit]
+Description=Souls cost meter, each minute (O11, #6588)
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

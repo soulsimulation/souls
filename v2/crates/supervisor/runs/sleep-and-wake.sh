@@ -9,6 +9,8 @@
 #   sleep-and-wake.sh burst    A2: 100 due in one second
 #   sleep-and-wake.sh kill     A3: as burst, the daemon killed (SIGKILL) mid-sleep
 #   sleep-and-wake.sh intent   A4, the world's half: 10 asleep with nothing due, each asked to wake, until it serves
+#   sleep-and-wake.sh stopped  #6377 A3 + A4: 3 asleep; one stopped by world-stop.sh is not started by an intent,
+#                              world-start.sh starts it; an intent still wakes a sleeper; each sleep is written `asleep`
 #   sleep-and-wake.sh arm      A3 reboot, first half: 100 asleep, due 180 s on; then reboot the machine
 #   sleep-and-wake.sh check    A3 reboot, second half: waits for the due times and reports
 #
@@ -114,6 +116,40 @@ case "${1:-}" in
       [ "$worst" -lt 3000 ] || exit 1
     done
     ;;
+  stopped)
+    # #6377: an operator's stop of a sleeping world stays stopped while intents arrive. World 0 is stopped by the
+    # runbook's script, then asked for as its gateway would (`wake`); world 1 is asked for unstopped, the control.
+    N=3
+    OPS=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../tools/ops" && pwd)
+    serves() { grep -c ' ready' "$O1_ROOT/health/$1.log"; }
+    for rep in $(seq "$O1_REPEATS"); do
+      arm $(( $(now_us) + 3600000000 )) 10000
+      stopped=$(name 0) control=$(name 1)
+      last() { tail -1 "$O1_ROOT/health/$stopped.log" | cut -d' ' -f2; }
+      for _ in $(seq 100); do [ "$(last)" = asleep ] && break; sleep 0.1; done
+      [ "$(last)" = asleep ] || { echo "a sleep was written '$(last)', not asleep"; exit 1; }
+      WORLDS_ROOT=$O1_ROOT bash "$OPS/world-stop.sh" "$stopped"
+      starts=$(grep -c ' start' "$O1_ROOT/health/$stopped.log")
+      if answer=$(WORLDS_ROOT=$O1_ROOT "$SUP" wake "$stopped" 2>&1); then answer=ok; fi
+      sleep 5
+      after=$(grep -c ' start' "$O1_ROOT/health/$stopped.log")
+      procs=$(pgrep -fc "worlds/$stopped" || true)
+      listed=$(grep -c "^$stopped " "$O1_ROOT/directory/alarms/local" || true)
+      before=$(serves "$control")
+      WORLDS_ROOT=$O1_ROOT "$SUP" wake "$control"
+      t0=$(( $(now_us) / 1000 ))
+      until [ "$(serves "$control")" -gt "$before" ] || [ $(( $(now_us) / 1000 - t0 )) -gt 10000 ]; do sleep 0.05; done
+      woke=$(( $(serves "$control") - before ))
+      before=$(serves "$stopped")
+      WORLDS_ROOT=$O1_ROOT bash "$OPS/world-start.sh" "$stopped" > /dev/null
+      t0=$(( $(now_us) / 1000 ))
+      until [ "$(serves "$stopped")" -gt "$before" ] || [ $(( $(now_us) / 1000 - t0 )) -gt 10000 ]; do sleep 0.05; done
+      started=$(( $(serves "$stopped") - before ))
+      printf '| stopped %d | intent to the stopped world: %s; starts %d, processes %d, alarm lines %d | control woken %d | world-start serves %d |\n' \
+        "$rep" "${answer##*: }" $((after - starts)) "$procs" "$listed" "$woke" "$started"
+      [ "${answer##*: }" = no\ not-asleep ] && [ $((after - starts)) = 0 ] && [ "$procs" = 0 ] && [ "$listed" = 0 ] && [ "$woke" = 1 ] && [ "$started" = 1 ] || exit 1
+    done
+    ;;
   arm)
     arm $(( $(now_us) + 180000000 )) 10000
     echo "armed: 100 asleep, due 180 s on; reboot the machine now, then run: $0 check"
@@ -122,7 +158,7 @@ case "${1:-}" in
     report "after reboot" fired
     ;;
   *)
-    echo "usage: $0 quiet|burst|kill|intent|arm|check" >&2
+    echo "usage: $0 quiet|burst|kill|intent|stopped|arm|check" >&2
     exit 2
     ;;
 esac
