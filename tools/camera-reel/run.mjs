@@ -332,7 +332,10 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
       // #5365: the same range again, from the world's history: each page lands on a moment link and plays it at x1
       const fromUs = startMs * 1000, toUs = endMs * 1000, p0 = Date.now();
       const h = await historyCovering({ history: join(world.pageDir, 'world/world/history'), fromUs, toUs, log });
-      record.past = { fromUs, toUs, samples: sampleGaps(h.places.filter((x) => x.id === world.bodies[scene.camera.subject])) };
+      // the subject's samples (the history names its node `<hex>.0` where the client says `<hex>-0`), not the seek's own
+      // place at the range's first moment
+      const node = world.bodies[scene.camera.subject].replace(/-(\d+)$/, '.$1');
+      record.past = { fromUs, toUs, samples: sampleGaps(h.places.filter((x) => x.id === node && x.at > fromUs)) };
       log(`history covers the scene; the subject's places in it: ${JSON.stringify(record.past.samples)}`);
       takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software, gpu, souls, seek: Math.floor((fromUs - PAST_LEAD_S * 1e6) / 1000 / (TICK_S * 1000)) });
       await takesReady(takes, log);
