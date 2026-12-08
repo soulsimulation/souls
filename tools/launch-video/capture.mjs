@@ -273,11 +273,15 @@ export async function stepFrames(page, { seconds, fps, out, preset = 'slow', log
     try { await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2000 * k); break; } catch (e) { if (k >= 5 || !/past/.test(e.message)) throw e; }
   }
   await page.evaluate(() => window.__soulsShot.play());
-  const ticks = new Set(); let firstTick = null, lastTick = null, ran = 0;
+  const ticks = new Set(); let firstTick = null, lastTick = null, ran = 0, nudged = 0;
   for (let i = 0; i < n; i++) {
     const t0 = Date.now(), to = Math.round(((i + 1) * 1000) / fps);
-    await page.clock.runFor(to - ran); ran = to;
-    const f = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return { jpeg: c.toDataURL('image/jpeg', 0.95), tick: window.__soulsShot?.tick() ?? null }; });
+    await page.clock.runFor(Math.max(1, to - ran)); ran = Math.max(to, ran + 1);
+    const read = () => page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return { jpeg: c.toDataURL('image/jpeg', 0.95), tick: window.__soulsShot?.tick() ?? null }; });
+    let f = await read();
+    // a step whose frame the page had not drawn yet (its animation frame fell just past the step) shows the moment
+    // before again: run on a millisecond at a time until it draws the next one (counted: `nudged`)
+    for (let k = 0; k < 3 && f.tick !== null && f.tick === lastTick; k++) { await page.clock.runFor(1); ran += 1; nudged++; f = await read(); }
     if (!ff.stdin.write(Buffer.from(f.jpeg.slice(f.jpeg.indexOf(',') + 1), 'base64'))) await new Promise((r) => ff.stdin.once('drain', r));
     ticks.add(f.tick); firstTick ??= f.tick; lastTick = f.tick;
     wall.push(Date.now() - t0);
@@ -286,7 +290,7 @@ export async function stepFrames(page, { seconds, fps, out, preset = 'slow', log
   ff.stdin.end();
   if ((await closed) !== 0) throw Error(`ffmpeg (stepped frames): ${err.slice(0, 300)}`);
   wall.sort((a, b) => a - b); const q = (p) => wall[Math.min(wall.length - 1, Math.floor(wall.length * p))];
-  return { mode: 'step', frames: n, fps, audio: false, firstTick, lastTick, ticksShown: ticks.size, wallMsPerFrame: { p50: q(0.5), p95: q(0.95), max: q(1) } };
+  return { mode: 'step', frames: n, fps, audio: false, firstTick, lastTick, ticksShown: ticks.size, nudged, wallMsPerFrame: { p50: q(0.5), p95: q(0.95), max: q(1) } };
 }
 
 if (isMain(import.meta.url)) {
