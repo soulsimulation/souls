@@ -427,8 +427,18 @@ fn is_building(tree: &Tree, thing: Id) -> bool {
 }
 
 /// The open ground's scene after a change, read from the tree at most once for every class ([`Town::recut`], #6290);
-/// none when it cannot be read.
-type EdgeScene = std::cell::OnceCell<Option<crate::ground::Scene>>;
+/// none when it cannot be read. The classes are built on a thread each (#7076): the first to need it reads it.
+type EdgeScene = std::sync::OnceLock<Option<crate::ground::Scene>>;
+
+/// Whether building `b` holds nothing a body of its class stands on or steps from: no piece of any floor and no loose
+/// step (a body too wide for every floor of it). It has no [`reach`], and shares a step with no other building
+/// (`crate::links::floor_joins` joins a loose step to a floor's piece).
+fn bare(b: &Building) -> bool {
+    b.loose.is_empty()
+        && b.floors
+            .values()
+            .all(|(_, p)| p.pieces.iter().all(|pc| pc.vertices.is_empty()))
+}
 
 /// A box (x and z, µm) that the squares a whole build cuts from the open ground's scene, its children's `parts`, always
 /// cover, whatever the body's radius (`OpenGround::squares`): every box's footprint, each water's outline, the ground
@@ -1397,10 +1407,31 @@ impl Town {
             }
             Ok((fresh, after, why))
         };
-        let (fresh, mut after, why) = class(basis)?;
+        // Each prepared class on a thread of its own beside the standard class's (#7076): a class reads the tree and its
+        // own basis and writes nothing shared, so what each builds is what building them in turn gave, and they are
+        // taken in the classes' order. An edit that builds the whole ground for several classes waits for the slowest
+        // of them, not for their sum.
+        let (first, rest) = std::thread::scope(|s| {
+            let class = &class;
+            let rest: Vec<_> = basis
+                .classes
+                .iter()
+                .map(|(&size, b)| (size, s.spawn(move || class(b))))
+                .collect();
+            let first = class(basis);
+            let rest: Vec<_> = rest
+                .into_iter()
+                .map(|(size, h)| {
+                    let built = h.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+                    (size, built)
+                })
+                .collect();
+            (first, rest)
+        });
+        let (fresh, mut after, why) = first?;
         let mut classes = BTreeMap::new();
-        for (&size, b) in &basis.classes {
-            let (f, a, w) = class(b)?;
+        for (size, built) in rest {
+            let (f, a, w) = built?;
             after.classes.insert(size, a);
             classes.insert(size, (f, w));
         }
@@ -1728,13 +1759,17 @@ impl Town {
             }
             let b = read(thing)?;
             // Or after it: the buildings within its reach are read again, and none may share a step with it.
-            let new = reach(&b)?;
-            let near = basis
-                .reach
-                .iter()
-                .filter(|(o, r)| **o != thing && overlap(new, **r))
-                .map(|(o, _)| read(*o))
-                .collect::<Option<Vec<_>>>()?;
+            // One with nothing for this class to stand on shares none (#7076): a whole build gives it no reach either.
+            let near = match reach(&b) {
+                Some(new) => basis
+                    .reach
+                    .iter()
+                    .filter(|(o, r)| **o != thing && overlap(new, **r))
+                    .map(|(o, _)| read(*o))
+                    .collect::<Option<Vec<_>>>()?,
+                None if bare(&b) => Vec::new(),
+                None => return None,
+            };
             if !near.is_empty() {
                 let bs: Vec<&Building> = std::iter::once(&b).chain(&near).collect();
                 let joins = floor_joins(&bs);
