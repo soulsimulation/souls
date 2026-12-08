@@ -9263,6 +9263,26 @@ fn still(w: &Seeded, soul: Id) {
     }
 }
 
+/// Where `bodies` stand once the world has brought them all to rest (#6994): every one's place read twice 0.3 s apart
+/// and exactly the same, as [`crew_settled`] reads a crew's node; at most 30 s.
+fn bodies_settled(w: &Seeded, bodies: &[Id], what: &str) -> Vec<Vec3> {
+    let t0 = Instant::now();
+    let read = || bodies.iter().map(|b| body_at(w, *b)).collect::<Vec<_>>();
+    let mut last = read();
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let here = read();
+        if here == last {
+            return here;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "{what}: the bodies never came to rest: {last:?} then {here:?}"
+        );
+        last = here;
+    }
+}
+
 /// Where crew `crew`'s node is once it has settled after its carriers' walks: read twice 0.3 s apart and exactly the
 /// same (each walk's receipt comes when its carrier arrives, and the world still brings the crew to rest between them
 /// for a few ticks after). Exact, so a move it waits out is never mistaken for none; at most 30 s.
@@ -11666,18 +11686,38 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
             "square on the slot's line: the back {} mm across from the front",
             across / 1000
         );
-        let before: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
+        // #6994: where the crew stands once the world has brought it to rest, not a sample of it still closing on its
+        // places (within 0.3 m above) or still walking its set-in after the put's answer: how far a body had got when
+        // it was read depended on the runner's speed, not on the world.
+        let seen: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
+        let before = bodies_settled(&w, &crew_bodies, "before the set-in");
+        let moved = |a: &[Vec3], b: &[Vec3]| {
+            a.iter()
+                .zip(b)
+                .map(|(p, q)| apart_mm(*p, *q))
+                .collect::<Vec<_>>()
+        };
+        println!(
+            "crew of {n}: moved {:?} mm from first read to rest, before the set-in",
+            moved(&seen, &before)
+        );
         let got = souls[0].act("part:put", c, in_slot(bay, slots[slot])).await;
         println!(
             "crew of {n} seats beam {} in {slot}: {got:?}",
             beam.counter()
         );
         assert_eq!(got.kind, 1, "beam seated in {slot}");
+        let seen: Vec<Vec3> = crew_bodies.iter().map(|b| body_at(&w, *b)).collect();
+        let after = bodies_settled(&w, &crew_bodies, "after the set-in");
+        println!(
+            "crew of {n}: moved {:?} mm from the put's answer to rest",
+            moved(&seen, &after)
+        );
         // #5067: on the set-in track the front and the back stood and each side walked beside the beam, as far east
         // as it went.
         let went = where_is(&w, beam).2.x - (before[0].x + before[1].x) / 2;
-        for (k, b) in crew_bodies.iter().enumerate() {
-            let dx = body_at(&w, *b).x - before[k].x;
+        for k in 0..crew_bodies.len() {
+            let dx = after[k].x - before[k].x;
             println!(
                 "crew of {n}: carrier {k} went {} mm east; the beam {} mm",
                 dx / 1000,
