@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HOLD_S, SHOT_AT_S, actsOf, plansIn, presetsFor, viewsOf, viewsTrack } from './showcase.mjs';
+import { APPLY_TRIES, HOLD_S, SHOT_AT_S, actsOf, applyPlan, plansIn, presetsFor, viewsOf, viewsTrack } from './showcase.mjs';
 
 const patches = (folders) => {
   const dir = mkdtempSync(join(tmpdir(), 'showcase-'));
@@ -63,4 +63,19 @@ test('presetsFor: --presets names the bodies, one per body, each in the catalogu
   assert.deepEqual(presetsFor(2, catalogue, ['pip', 'm2']), ['pip', 'm2']);
   assert.throws(() => presetsFor(2, catalogue, ['pip']), /--presets/);
   assert.throws(() => presetsFor(1, catalogue, ['owl']), /owl/);
+});
+
+test('applyPlan: a plan with ops left (a world too busy to answer in time) is applied again, at most APPLY_TRIES times (#7058)', async () => {
+  const answers = (list) => { const sent = []; const god = async (...w) => { sent.push(w); return list[Math.min(sent.length, list.length) - 1]; }; return { god, sent }; };
+  const left = { ok: false, counts: { applied: 4, refused: 3, 'parent-unplaced': 1 } }, done = { ok: true, counts: { already: 4, applied: 4 } };
+  const a = answers([left, done]);
+  const once = await applyPlan(a.god, 'plan.json');
+  assert.deepEqual([once.ok, once.tries, a.sent], [true, 2, [['apply-batch', 'plan.json'], ['apply-batch', 'plan.json']]]);
+  assert.deepEqual(once.each, [left.counts, done.counts]);
+  const b = answers([left]);
+  const never = await applyPlan(b.god, 'plan.json');
+  assert.deepEqual([never.ok, never.tries, b.sent.length], [false, APPLY_TRIES, APPLY_TRIES]);
+  // a file the client cannot read (no counts) is not sent again
+  const c = answers([{ ok: false, code: 'named.file' }]);
+  assert.deepEqual([(await applyPlan(c.god, 'x.json')).tries, c.sent.length], [1, 1]);
 });

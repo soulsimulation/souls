@@ -384,9 +384,19 @@ impl Skill for Near {
 
 // --- Follow ------------------------------------------------------------------------------------------------------
 
+/// How a Follow ends at its place: ordinary (within `THERE`), or exactly on it for a world-run activity's follower.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FollowArrival {
+    #[default]
+    Ordinary,
+    /// Internal construction completion, using the actual controller duration.
+    Exact { tick: Micros },
+}
+
 /// Walks `leader`'s trail, keeping the distance along it within `band` (µm, nearest and furthest); until replaced,
 /// cancelled or `until`.
 pub struct Follow {
+    arrival: FollowArrival,
     pub leader: Id,
     pub band: (i64, i64),
     pub until: Option<Micros>,
@@ -424,6 +434,7 @@ pub struct Follow {
 impl Follow {
     pub fn new(leader: Id, band: (i64, i64), until: Option<Micros>) -> Follow {
         Follow {
+            arrival: FollowArrival::Ordinary,
             leader,
             band,
             until,
@@ -443,6 +454,11 @@ impl Follow {
             swing: None,
             place: None,
         }
+    }
+
+    pub fn with_arrival(mut self, arrival: FollowArrival) -> Self {
+        self.arrival = arrival;
+        self
     }
 
     /// Follows `leader` keeping a place `offset` from it on the plan (x, z, µm), until `until`: a walker in a group
@@ -536,6 +552,44 @@ impl Follow {
         let gap = apart(me, place);
         if self.lost(host, gap > LET_GO) {
             return Progress::Failed(name(LOST_PLACE));
+        }
+        if let FollowArrival::Exact { tick } = self.arrival {
+            if tick <= 0 {
+                go(host, Vec3::ZERO);
+                return Progress::Failed(name("souls:follow-arrival-duration"));
+            }
+            if pace == 0 && self.turn.is_none() {
+                let rounded = |n: i128, d: i128| {
+                    if n >= 0 {
+                        (n + d / 2) / d
+                    } else {
+                        (n - d / 2) / d
+                    }
+                };
+                let component = |delta: i64| -> Option<i64> {
+                    let v = rounded(i128::from(delta).checked_mul(1_000_000)?, i128::from(tick));
+                    let moved = rounded(v.checked_mul(i128::from(tick))?, 1_000_000);
+                    (moved == i128::from(delta))
+                        .then(|| i64::try_from(v).ok())
+                        .flatten()
+                };
+                let velocity = component(place.x - me.x)
+                    .zip(component(place.z - me.z))
+                    .and_then(|(x, z)| {
+                        let square = i128::from(x)
+                            .checked_mul(i128::from(x))?
+                            .checked_add(i128::from(z).checked_mul(i128::from(z))?)?;
+                        (square <= i128::from(FAST).pow(2)).then_some(Vec3::new(x, 0, z))
+                    });
+                if let Some(v) = velocity {
+                    go(host, v);
+                    return Progress::Going;
+                }
+                if gap <= THERE {
+                    go(host, Vec3::ZERO);
+                    return Progress::Failed(name("souls:follow-arrival-unrepresentable"));
+                }
+            }
         }
         let speed = if gap <= THERE && pace == 0 {
             0

@@ -281,9 +281,10 @@ fn read_request(
     let (mut bearer, mut soul, mut creator, mut length) = (None, None, None, 0usize);
     let mut indirect = false;
     let (mut forwarded, mut forwarded_count) = (None, 0u8);
-    // A picture rides in a Soul's picture, set by its owner or by its agent (#3707), and in a world's settings (its
-    // list picture, G10).
+    // A picture rides in a Soul's picture, set by its owner or by its agent (#3707), in its portrait (#7074), and in a
+    // world's settings (its list picture, G10).
     let most = if path == "/v1/account/souls/picture"
+        || path == "/v1/account/souls/portrait"
         || path == "/v1/pair/profile"
         || path == "/v1/worlds/settings"
     {

@@ -40,6 +40,16 @@ import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, targetsOf } from './script.mjs';
 import { seenWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 
+/** Why the World path is skipped (#7072), or null when it runs or was not asked for (`world` false, --no-world). A
+ *  failed Soul path is no reason: the World path has its own stack and agent. A stopped run (`aborted`) and no home
+ *  page that makes worlds are. */
+export function worldSkipped({ world = true, aborted = null, home = null } = {}) {
+  if (!world) return null;
+  if (aborted) return `the run stopped before the World path: ${aborted}`;
+  if (!home) return 'no home page that makes worlds (locally the --create stack did not start; with --attach, give --world-home)';
+  return null;
+}
+
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -381,7 +391,8 @@ export async function firstDay(opts) {
       { check: 'person-ran-nothing', ok: !agent.settings, detail: agent.settings ? 'the person had to add a permission rule' : 'no command or setting by the person', severity: 'minor' }];
     s.shots = [await capture(page, 'S4', 'after')];
     steps.push(s);
-    if (!s.ok) return finish();
+    // no Soul to follow: the World path still runs (#7072), on its own stack with its own agent
+    if (!s.ok) { await closeSoul?.(); await walkWorld(); return finish(); }
 
     // S5 the approval card on the open page
     s = def('S5');
@@ -578,10 +589,15 @@ export async function firstDay(opts) {
     }
     rep.videos.push(await page.video()?.path());
 
-    const worldHome = target.site ? home : target.worldHome ?? (worldStack ? await worldStack.then((x) => x.page, (e) => { log(`the World path's stack: ${e.message.slice(0, 300)}`); return null; }) : null);
-    if (world && !rep.aborted && !worldHome) { rep.paths.world = { skipped: 'no home page that makes worlds (locally the --create stack did not start; with --attach, give --world-home)' }; for (const id of ['W1', 'W2', 'W3']) steps.push({ ...def(id), skipped: rep.paths.world.skipped, checks: [] }); }
-    else if (world && !rep.aborted) await worldPath({ context: browser.context, home: worldHome, local: !target.site, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
+    await walkWorld();
     return finish();
+
+    async function walkWorld() {
+      const worldHome = target.site ? home : target.worldHome ?? (worldStack ? await worldStack.then((x) => x.page, (e) => { log(`the World path's stack: ${e.message.slice(0, 300)}`); return null; }) : null);
+      const skipped = worldSkipped({ world, aborted: rep.aborted, home: worldHome });
+      if (skipped) { rep.paths.world = { skipped }; for (const id of ['W1', 'W2', 'W3']) steps.push({ ...def(id), skipped, checks: [] }); }
+      else if (world) await worldPath({ context: browser.context, home: worldHome, local: !target.site, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
+    }
   } finally {
     for (const a of agents) {
       a.live?.close();
@@ -602,6 +618,8 @@ export async function firstDay(opts) {
   async function finish() {
     await closeSoul?.().catch((e) => log(`the Soul path's numbers: ${e.message}`));
     await archiveNow();
+    // a run that stopped before the World path names it skipped, with why (#7072), never a bare "-"
+    if (world && !rep.paths.world) rep.paths.world = { skipped: worldSkipped({ world, aborted: rep.aborted ?? 'the run ended early' }) };
     rep.targets = targetsOf(rep.paths);
     rep.endedAt = new Date().toISOString();
     rep.soul = soul;

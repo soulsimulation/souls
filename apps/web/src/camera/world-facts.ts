@@ -43,6 +43,8 @@
 import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import type { Happened } from '../v2-engine/source/sound-record.ts';
 import { mul, rotate } from './space-map/inputs.ts';
+import { entityId } from '../v2-engine/entity-id.ts';
+import { layerDraws } from '../v2-engine/layer-draws.ts';
 
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
@@ -89,7 +91,7 @@ export type BodyFacts = {
 type Node = {
   id: string; kind: string; plain: string; parent: string | null; slot: number | null;
   pos: [number, number, number]; rot: [number, number, number, number]; at: number;
-  soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number;
+  soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number; origin?: string;
   solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
   /** #6510: its published state, as text: its plain fields, and its texts whose words are known. */
   sig?: string; texts?: Record<number, string>;
@@ -108,6 +110,9 @@ export const CHANGES_FOR = 30, CHANGES_MOST = 200;
 const canon = (v: unknown): string => typeof v === 'bigint' ? `${v}n` : v instanceof Uint8Array ? `b${[...v].join(',')}` : Array.isArray(v) ? `[${v.map(canon).join(',')}]`
   : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${k}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v) ?? 'u';
 
+/** #6484: the page's entity for a node: its old entity when the layer draws it (creator-kinds.ts), else one made from it. */
+const entityOfNode = (n: Node) => (n.origin && layerDraws(n) ? n.origin : entityId(n.id));
+
 function slim(n: NodeRec): Node {
   const plain = plainOf(n.kind);
   const level = n.fields?.[5];
@@ -116,6 +121,7 @@ function slim(n: NodeRec): Node {
     id: n.id, kind: n.kind, plain, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot, at: n.at ?? -Infinity,
     soul: n.soul ?? null,
     ...(n.links ? { links: n.links } : {}),
+    ...(n.origin ? { origin: n.origin } : {}),
     ...(n.crewMembers ? { crew: n.crewMembers.map((m) => ({ body: m.body, role: m.role, soul: m.soul })) } : {}),
     ...(typeof state === 'number' ? { state } : {}),
     ...(n.solids ? { solids: n.solids } : {}),
@@ -189,6 +195,11 @@ export class WorldFacts {
   private byActivity = new Map<string, Activity>();
   private activitiesOf = new Map<string, Activity[]>();
   private reservedBy = new Map<string, string>();
+  /** #6484: each node's links read from either end, `[type, other end]` (built), the node the page draws as each entity
+   *  and each Soul's body (kept). */
+  private linksAt = new Map<string, [string, string][]>();
+  private byEntity = new Map<string, string>();
+  private bodyBySoul = new Map<string, string>();
   private cache = new Map<string, BodyFacts | null>();
 
   /** #6510: what changed, newest last (CHANGES_FOR seconds of world time, at most CHANGES_MOST), and whether the page
@@ -228,6 +239,8 @@ export class WorldFacts {
       const n = slim(rec);
       if (toldOf(n) && (!was || restated(was, n))) added.push([n.id, was ? 'state' : 'added']);
       this.nodes.set(n.id, n);
+      this.byEntity.set(entityOfNode(n), n.id);
+      if (n.soul) this.bodyBySoul.set(n.soul, n.id);
       if (n.links) this.linked.add(n.id);
       if (n.crew) this.crews.add(n.id);
       if (n.plain === 'room' && n.parent) { let r = this.rooms.get(n.parent); if (!r) this.rooms.set(n.parent, r = new Set()); r.add(n.id); }
@@ -268,13 +281,21 @@ export class WorldFacts {
     const n = this.nodes.get(id);
     if (!n) return;
     this.nodes.delete(id); this.linked.delete(id); this.crews.delete(id);
+    if (this.byEntity.get(entityOfNode(n)) === id) this.byEntity.delete(entityOfNode(n));
+    if (n.soul && this.bodyBySoul.get(n.soul) === id) this.bodyBySoul.delete(n.soul);
     if (n.plain === 'room' && n.parent) this.rooms.get(n.parent)?.delete(id);
   }
 
   private build(): void {
     if (this.built === this.version) return;
     this.built = this.version;
-    this.cache.clear(); this.byActivity.clear(); this.activitiesOf.clear(); this.reservedBy.clear();
+    this.cache.clear(); this.byActivity.clear(); this.activitiesOf.clear(); this.reservedBy.clear(); this.linksAt.clear();
+    const at = (id: string, type: string, other: string) => {
+      let l = this.linksAt.get(id);
+      if (!l) this.linksAt.set(id, l = []);
+      if (!l.some(([t, o]) => t === type && o === other)) l.push([type, other]);
+    };
+    for (const id of this.linked) for (const [type, other] of this.nodes.get(id)!.links!) { at(id, type, other); at(other, type, id); }
     const add = (activity: string, m: Member) => {
       let a = this.byActivity.get(activity);
       if (!a) {
@@ -309,6 +330,36 @@ export class WorldFacts {
         l.push(a);
       }
     }
+  }
+
+  /** #6484: the other ends of the links named `link` (its kind's own, `<its namespace>:<link>`) at the thing the page
+   *  draws as `entity`, each a node id (a body) or a Soul's body; null when the page holds no node for that entity. */
+  ends(entity: string, link: string): string[] | null {
+    this.build();
+    const id = this.byEntity.get(entity), n = id ? this.nodes.get(id) : undefined;
+    if (!id || !n) return null;
+    const type = `${n.kind.split(':')[0]}:${link}`;
+    return [...new Set((this.linksAt.get(id) ?? []).flatMap(([t, other]) => (t === type ? [this.bodyOf(other) ?? other] : [])))];
+  }
+
+  /** #6484: the bodies that hold the thing the page draws as `entity`: the body it is in (held in the hand) and the
+   *  bodies, or Souls' bodies, at the other end of its links. */
+  holders(entity: string): string[] {
+    this.build();
+    const id = this.byEntity.get(entity), n = id ? this.nodes.get(id) : undefined;
+    if (!id || !n) return [];
+    const out = new Set<string>(), isBody = (b: string) => { const x = this.nodes.get(b); return !!x?.soul || x?.plain === 'body'; };
+    if (n.parent && isBody(n.parent)) out.add(n.parent);
+    for (const [, other] of this.linksAt.get(id) ?? []) { const b = this.bodyOf(other); if (b && isBody(b)) out.add(b); }
+    return [...out];
+  }
+
+  /** #6484: where node `id` is in the world (metres); null when its frame is not known. */
+  at(id: string): [number, number, number] | null { return this.pose(id)?.p ?? null; }
+
+  /** A link's end as a body: the node itself, or the body of the Soul it names (`<scope>.<n>` is `soul-<scope>-<n>`). */
+  private bodyOf(end: string): string | null {
+    return this.nodes.has(end) ? end : this.bodyBySoul.get(`soul-${end.replace('.', '-')}`) ?? null;
   }
 
   /** One activity by its node id, or null when nothing public names it. */
