@@ -118,6 +118,7 @@ fn hall(listeners: &[(u64, Vec3, Stance, &str)]) -> Result<Bodies, Refusal> {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })?;
         let pose = Pose {
             frame: Frame {

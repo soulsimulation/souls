@@ -15,7 +15,7 @@
 //            /v1/auth/config answers the list's issuer
 //   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
-//   list     / (the home), /v1/worlds, /v1/auth/config and /v1/account/session are today's
+//   list     / (the home), /v1/worlds and /v1/auth/config are today's (/v1/account/* is the directory's since #6338: pairing)
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
 //   site     /changelog, /changelog.md, /v1/feed and /ops answer from today's launcher
 //   stream   <stream>pointer (--stream, default /s/<v2>/) answers 200 from the new system
@@ -25,7 +25,8 @@
 //   directory  each of the directory's world routes (a god's handoff and archive, a creator's welcome words and visitors:
 //            tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES) answers in the directory's shape (`refused`), never
 //            the launcher's not-found (#6340); a GET, which the directory refuses as a method
-//   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After
+//   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After and
+//            no-store; an API path behind it (/v1/worlds) answers JSON naming `retry`, with Retry-After (#6848)
 // --map reaches a name at another address (a local stand-in); redirects are still checked against the names.
 // Read-only: GETs and HEADs, plus a POST to an unknown path that each older domain redirects before anything reads it.
 // Exit 0 on PASS.
@@ -129,7 +130,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       const home = await done(await page('/'));
       seen.push(`list: / -> ${home.status} ${system(home)}`);
       if (home.status !== 200 || system(home) !== 'today') bad('list', `/ answered ${home.status} from ${system(home)}, want today's home (200)`);
-      for (const path of ['/v1/worlds', '/v1/auth/config', '/v1/account/session']) {
+      for (const path of ['/v1/worlds', '/v1/auth/config']) {
         const r = await done(await get(pub + path, { headers: { accept: 'application/json' } }));
         seen.push(`list: ${path} -> ${r.status} ${system(r)}`);
         if (system(r) !== 'today' || r.status >= 500) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
@@ -190,7 +191,11 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       if (!stopped) return bad('poster', 'name a page behind a stopped origin with --stopped');
       const r = await page(stopped), body = await r.text();
       seen.push(`poster: ${stopped} -> ${r.status} retry-after ${r.headers.get('retry-after') ?? 'none'}`);
-      if (r.status !== 503 || !/back in a moment/i.test(body) || !r.headers.get('retry-after')) bad('poster', `${stopped} answered ${r.status}, want 503 "back in a moment" with Retry-After`);
+      if (r.status !== 503 || !/back in a moment/i.test(body) || !r.headers.get('retry-after') || !/no-store/.test(r.headers.get('cache-control') ?? '')) bad('poster', `${stopped} answered ${r.status}, want 503 "back in a moment" with Retry-After and no-store`);
+      const api = await get(`${pub}/v1/worlds`, { headers: { accept: 'application/json' } }), text = await api.text();
+      let retry; try { retry = JSON.parse(text).retry; } catch {}
+      seen.push(`poster: /v1/worlds -> ${api.status} retry-after ${api.headers.get('retry-after') ?? 'none'} ${text.slice(0, 60)}`);
+      if (api.status < 500 || !Number.isFinite(retry) || !api.headers.get('retry-after')) bad('poster', `/v1/worlds answered ${api.status} (${text.slice(0, 60)}), want JSON naming retry with Retry-After`);
     },
   };
   for (const p of points) { try { await run[p](); } catch (e) { bad(p, e.message); } }

@@ -2638,6 +2638,176 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     );
 }
 
+/// #6877: a kind a creator defines whose record declares a seat (a god's adopted chair) gets its seat's place when a
+/// thing of it is placed, as a boot chair does, so a Soul sits on it by the record's own `sit` form; before, the edit
+/// checker read places from the boot kinds only and the form was refused `arg-missing: seat`. A seat above a body's
+/// standing reach on a creator's loft is refused `place-out-of-reach`, by its height alone, as a boot seat's is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6877_a_soul_sits_on_a_creators_own_chair() {
+    use replica::kinds::defined;
+    let (text, _) = seat_world();
+    let (x, z) = clear_row(&text);
+    let d = scratch("a6877-seat");
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let w = seed_entries(&d, &text, 1, (x, z), Some(&entries));
+    let (c, actor) = creator(0xc7);
+    static_creator(&w, c);
+    let socket = d.join("s");
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor, Actor::Soul(w.souls[0])]).await;
+    let mut creator = sign_in(&url, &tokens[0]).await;
+    let mut soul = sign_in(&url, &tokens[1]).await;
+    // A chair as `god adopt --like eden:chair` defines one: the content chair's sit form, its seat 0.45 m up on the
+    // model, its stand point out in front. A loft: the same form, its one place 2.6 m up, above a standing reach.
+    let record = |name: &str, bounds: &str, seat: &str, front: &str| {
+        format!(
+            r#"{{"format":"souls-entry/1","kind":"mine:{name}","owner":"thing","points":{{"front":{{"role":"stand","at_mm":{front},"yaw_mdeg":180000}}}},"slots":{{"seat":{{"admits":"body","posture":"sit","most":1,"at_mm":{seat},"stand":"front"}}}},"geometry":{{"bounds_mm":{bounds}}},"forms":{{"sit":{{"who":"anyone","starts":"act","takes":{{"seat":{{"type":"slot","select":{{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}}}}},"needs":[{{"need":"slot_free","slot":{{"arg":"seat"}}}}],"steps":[{{"step":"walk_to","point":{{"arg":"seat"}}}},{{"step":"sit","slot":{{"arg":"seat"}}}}],"effects":[{{"change":"reparent","what":"actor","into":{{"arg":"seat"}},"event":"sat_down"}}]}}}},"text":{{"name":"{name}"}}}}"#
+        )
+    };
+    let chair = record("chair", "[440,900,440]", "[0,450,10]", "[0,0,500]");
+    let loft = record("loft", "[1200,2700,1200]", "[0,2600,0]", "[0,0,900]");
+    let define = |name: u64, r: &str| Op::Place {
+        name,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(r.as_bytes().to_vec()))]),
+    };
+    let full = |r: &str| defined::read(r.as_bytes(), &|_| false).unwrap().full;
+    let (got, _) = send(
+        &mut creator,
+        edit_intent(&w, actor, 1, 0, define(1, &chair)),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the chair's definition commits: {got:?}");
+    let (got, _) = send(
+        &mut creator,
+        edit_intent(&w, actor, 2, got.version, define(1, &loft)),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the loft's definition commits: {got:?}");
+    let place = |kind: &str, at: Vec3| Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: at,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let (placed, _) = send(
+        &mut creator,
+        edit_intent(
+            &w,
+            actor,
+            3,
+            got.version,
+            place(&full(&chair), Vec3::new((x + 1) * M, 0, z * M - 500_000)),
+        ),
+    )
+    .await;
+    assert_eq!(placed.kind, 1, "the creator's chair is placed: {placed:?}");
+    let chair_id = placed.names[&1];
+    let (lofted, _) = send(
+        &mut creator,
+        edit_intent(
+            &w,
+            actor,
+            4,
+            placed.version,
+            place(&full(&loft), Vec3::new((x + 4) * M, 0, z * M - 900_000)),
+        ),
+    )
+    .await;
+    assert_eq!(lofted.kind, 1, "the creator's loft is placed: {lofted:?}");
+    let loft_id = lofted.names[&1];
+    let ask = |sequence, verb: &str, target: Option<Id>| {
+        encode(
+            &Intent {
+                actor: Actor::Soul(w.souls[0]),
+                verb: Name::new(verb).unwrap(),
+                target: target.map(Target::Node),
+                parameters: BTreeMap::new(),
+                sequence,
+                basis: basis(w.root.scope(), lofted.version),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            }
+            .to_value(),
+        )
+        .unwrap()
+    };
+    let sat = send_ended(&mut soul, ask(1, "eden:sit", Some(chair_id))).await;
+    println!("a6877 sat on the creator's chair: {:?}", sat.entries);
+    assert_eq!(sat.kind, 1, "the Soul sits on the creator's chair: {sat:?}");
+    let log = std::fs::read(w.dir.join("log")).unwrap();
+    let seated = sim::log::recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter_map(|r| {
+            let Value::Map(m) = decode(r).ok()?.value else {
+                return None;
+            };
+            let Value::Array(rows) = m.get(&answers::BODIES)? else {
+                return None;
+            };
+            rows.iter()
+                .filter_map(worldd::bodies::read_row)
+                .find(|(_, p, _)| {
+                    p.frame.node == chair_id
+                        && p.frame.slot == Some(1)
+                        && p.support == Support::Slot
+                })
+        })
+        .next_back();
+    assert!(seated.is_some(), "the body is in the chair's seat");
+    let rose = send_ended(&mut soul, ask(2, "eden:rise", None)).await;
+    assert_eq!(rose.kind, 1, "the Soul rises: {rose:?}");
+    let high = send_ended(&mut soul, ask(3, "eden:sit", Some(loft_id))).await;
+    println!(
+        "a6877 the loft's high place: {} {:?}",
+        high.reason, high.entries
+    );
+    assert_eq!(
+        (high.kind, high.reason.as_str()),
+        (2, "place-out-of-reach"),
+        "a place above a standing reach is refused by its height: {high:?}"
+    );
+    // After a restart the world reads the chair's seat from its definition again, as start-up reads a boot chair's.
+    drop(soul);
+    drop(creator);
+    drop(served);
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor, Actor::Soul(w.souls[0])]).await;
+    let mut soul = sign_in(&url, &tokens[1]).await;
+    let again = send_ended(&mut soul, ask(4, "eden:sit", Some(chair_id))).await;
+    println!("a6877 after a restart: {:?}", again.entries);
+    assert_eq!(
+        again.kind, 1,
+        "after a restart the Soul sits on the creator's chair again: {again:?}"
+    );
+}
+
 /// #4143 (review of #4902): a Soul seated by the gateway's `eden:sit` stretches and slumps from its seat (moves made
 /// from a seat, `content/moves/stretch.json`'s `seated`), and is still refused a jump `resource-held` by the seat's
 /// hold on its legs: a gateway sit writes no `posture`, so the jump's posture need alone would let it play through the

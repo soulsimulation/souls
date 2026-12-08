@@ -119,6 +119,7 @@ function blendDrawn(holder:THREE.Object3D,joints:THREE.Object3D[],target:{bones:
   holder.position.copy(root).add(origin.offset.clone().lerp(target.p.clone().sub(root).applyQuaternion(nativeQ.clone().invert()),k).applyQuaternion(nativeQ));
   holder.quaternion.copy(nativeQ).multiply(origin.q.clone().slerp(nativeQ.clone().invert().multiply(target.q),k));holder.updateMatrixWorld(true);
 }
+export type SeatGlide = { kind: 'sit' | 'rise'; key: string; u: number; after: number; ages: [number, number]; from: { p: [number, number, number]; yaw: number }; to: { p: [number, number, number]; yaw: number }; seatHeight?: number; startSample?: SampledHuman };
 /** Root-sibling feet retain the authored shin-end offset during a seated pose blend. */
 function seatFootOffsets(v: View) {
   v.rig.holder.updateMatrixWorld(true);
@@ -153,6 +154,9 @@ type View = {
   clipOrigin?: ClipOrigin;
   seatSample?: SampledHuman;
   seatPlan?: ReturnType<typeof seatTransition>;
+  /** #6871: the recorded sit or rise glide being drawn (SampledHuman.seatGlide), and each one's planted feet. */
+  seatGlide?: SeatGlide;
+  seatFeet?: Map<string, THREE.Vector3[][]>;
   seatOrigins?: Map<string, DrawnOrigin>;
   ownerArmBase?: NonNullable<DrawnOrigin['arms']>;
   /** This pose has a free canonical held/releasing arm above its attained seat base. */
@@ -427,6 +431,11 @@ export type SampledHuman = {
   clipOrigin?: ClipOrigin;
   /** Recorded seat before departure, retained separately from the current (now absent) seat. */
   seatOrigin?: { height?: number; tick?: number; phase?: number; sample?: SampledHuman };
+  /** #6871: the world's glide of a recorded sit or rise this body is in, or within ACT_BLEND past: where the world has
+   *  the body (its point and heading) at the glide's start and end, how far through it is now (`u`, 0–1), how long past
+   *  its end (`after`, s), the seat's height, and (a sit) the body as drawn the moment before the sit. Read by the feet
+   *  (HumanViews.plantSeatFeet); the world's track still moves the body. */
+  seatGlide?: SeatGlide;
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   /** Existing v2 press record, including its native hand and phase clock. */
@@ -525,6 +534,9 @@ const onGround = (act: string, base?: string) => act === 'sit-ground' || (base =
 const IDLE_VARIETY_ONSET = 1.2;
 /** An idle gesture playing when a reach or a walk starts fades out over this long (s) instead of being cut. */
 export const GESTURE_FADE = 1.4;
+/** #6871: through a seat glide, the share of it the right foot's step waits after the left's begins, a stepping foot's
+ *  lift at mid-step (m), and the share of its step it rises (and lands) before (after) it moves along. */
+const SEAT_STEP_LAG = 0.25, SEAT_STEP_LIFT = 0.08, SEAT_STEP_RISE = 0.12;
 /** Track names (three-sanitised bone names) of the arms and hands: shoulders to fingertips. */
 const ARM_TRACK = /^(Shoulder|UpperArm|LowerArm|Wrist|Thumb|Index|Middle|Ring|Pinky)/;
 /** An idle gesture (Idle_Neutral, fold arms, look around) is drawn on the arms, neck and head only; the body, hips and
@@ -1080,7 +1092,7 @@ export class HumanViews {
       v.since = seatMove?.activity ? seatMove.since : f.activityAge;
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
-      v.seatPlan = seatPlan;
+      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide;
       v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
       v.postureChange = f.postureChange;
       v.restFrom = f.restAge === undefined ? undefined : t - f.restAge;
@@ -1935,6 +1947,7 @@ export class HumanViews {
       this.blendClipOrigin(v, origin!, tSec, sourcePose);
     }
     if (v.seatSample && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted && !v.formPress?.length && !v.instrument && !act?.pairedContact) this.blendSeat(v, tSec, sourcePose);
+    if (v.seatGlide && freeBody && !gripping && !v.handHold && !v.rps) this.plantSeatFeet(v, tSec, sourcePose);
     const freeContacts=noOwner||freeFloor&&freeBody&&!engineHands&&!gripping&&!v.handHold&&!v.rps&&!v.partner&&!v.propWanted&&!v.prop?.obj.visible&&!v.shore&&!waterFrom&&sitW===0;
     if (freeContacts && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
     if(!heldArmBlocked&&canonicalArmFree&&v.heldArmOrigin)this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);
@@ -2101,6 +2114,62 @@ export class HumanViews {
     }
     const k=smooth((pc.age-phase)/ACT_BLEND);
     blendDrawn(h,joints,target,origin!,k,root,nativeQ);
+  }
+
+  /**
+   * #6871: the feet through a recorded sit's or rise's glide. The world glides the body between its stand point and its
+   * seat; drawn as the clip has them, the feet rode that glide (277 mm, 295 mm) and swapped in a standing stance at the
+   * sit's start. Here each foot holds where the body had it at the glide's start, takes one lifted step to where it is
+   * at the glide's end, and holds there (the left foot first, the right overlapping it), then hands back to the clip
+   * over ACT_BLEND. Both ends are the body as the page draws it then, at the world's point and heading there (a sit's
+   * start: as drawn the moment before it), evaluated off screen once per move. The body stays on the world's track: only the legs reach for the feet (a listed stand-in:
+   * the world records no foot contacts for a sit or a rise).
+   */
+  private plantSeatFeet(v: View, time: number, sourcePose: boolean) {
+    const g = v.seatGlide!, h = v.rig.holder;
+    const ends = v.seatFeet?.get(g.key) ?? this.seatFeetOf(v, g, time, sourcePose);
+    if (!ends) return;
+    // eased in over the glide's first tenth (a foot still swinging from the walk slows, not stops), out over ACT_BLEND
+    const w = g.after > 0 ? 1 - smooth(g.after / ACT_BLEND) : g.kind === 'sit' ? smooth(Math.min(1, g.u / 0.1)) : 1;
+    if (w <= 0) return;
+    h.updateMatrixWorld(true);
+    v.legs.forEach((leg, i) => {
+      // the step's own phase; the foot leaves the ground before it moves along and is down again before it stops
+      const q = Math.max(0, Math.min(1, (g.u - (i === 0 ? 0 : SEAT_STEP_LAG)) / (1 - SEAT_STEP_LAG)));
+      const k = smooth(Math.max(0, Math.min(1, (q - SEAT_STEP_RISE) / (1 - 2 * SEAT_STEP_RISE))));
+      const goal = ends[0][i].clone().lerp(ends[1][i], k).addScaledVector(UP, SEAT_STEP_LIFT * Math.sin(Math.PI * q));
+      const ankle = leg.foot.getWorldPosition(V()), hip = leg.upper.getWorldPosition(V()), knee = leg.lower.getWorldPosition(V());
+      const pole = knee.sub(hip.add(ankle).multiplyScalar(.5));
+      if (pole.lengthSq() < 1e-8) pole.copy(_fwd).addScaledVector(UP, .35);
+      legTo(leg, v.ankle[i], ankle.lerp(goal, w), pole, .999, leg.foot.getWorldQuaternion(new THREE.Quaternion()));
+      h.updateMatrixWorld(true);
+    });
+  }
+
+  /** The feet (world) at a glide's start and end (plantSeatFeet), drawn off screen; kept per move unless a source pose. */
+  private seatFeetOf(v: View, g: SeatGlide, time: number, sourcePose: boolean): THREE.Vector3[][] | null {
+    const h = v.rig.holder, f = v.seatSample, pc = f?.postureChange;
+    if (!f || !pc) return null;
+    const shift = (c: PostureChange, dt: number): PostureChange => ({ ...c, age: c.age - dt, ...(c.before ? { before: shift(c.before, dt) } : {}) });
+    // the body as the page draws it `age` after the change, at the world's point there (no glide: no planting in it)
+    const at = (age: number, place: SeatGlide['from']): [SampledHuman, number] => {
+      const dt = pc.age - age;
+      return [{ ...f, seatGlide: undefined, p: [...place.p], yaw: place.yaw, postureChange: shift(pc, dt), ...(f.activityAge !== undefined ? { activityAge: f.activityAge - dt } : {}) }, time - dt];
+    };
+    const first: [SampledHuman, number] | undefined = g.kind === 'sit' ? g.startSample && [{ ...g.startSample, id: h.name, p: [...g.from.p], yaw: g.from.yaw }, time - pc.age] : at(g.ages[0], g.from);
+    if (!first) return null;
+    const feet = ([s, t]: [SampledHuman, number]) => {
+      const evaluator = new HumanViews(false); evaluator.setTemplates([v.rig.template]);
+      if (s.bodyModel) evaluator.setBodyTemplates(new Map([[s.bodyModel, v.rig.template]]));
+      try {
+        evaluator.setFrame([s], t - 1e-6);
+        const e = evaluator.views.get(h.name)!; evaluator.pose(e, 1, undefined, true); e.rig.holder.updateMatrixWorld(true);
+        return e.legs.map(l => l.foot.getWorldPosition(V()).clone());
+      } finally { evaluator.clear(); }
+    };
+    const ends = [feet(first), feet(at(g.ages[1], g.to))];
+    if (!sourcePose) { const m = v.seatFeet ??= new Map(); if (m.size >= 8) m.delete(m.keys().next().value!); m.set(g.key, ends); }
+    return ends;
   }
 
   /** Seat phase endpoints and activity interruptions share immutable recorded origins. */
@@ -2273,7 +2342,9 @@ export class HumanViews {
       legTo(l, v.ankle[i], goal, V().copy(_fwd).addScaledVector(UP, 0.35), 0.995, feet[i].q);
       fitSeatedFoot(v, i, supportW);
     });
-    return seatW > 0.5;
+    // #6871: a seat clip owns the legs from its first weight, its layout eased in by that weight (seatShift, seatX/Z):
+    // handing them over at half weight popped the hips 67 mm in one frame, the procedural half-sit (sitPose) under it
+    return seatW > 1e-4;
   }
 
   private gaitOf(p: THREE.Vector3,v:View): { g: Gait; f: Flight } | null {

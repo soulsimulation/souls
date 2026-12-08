@@ -8,7 +8,7 @@ import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 import { floaterBody } from '../../../mars/viewer/engine/bodies/body.ts';
 import type { CameraPose, SubjectPose } from '../../../mars/viewer/engine/camera/shots.ts';
-import { WorldDirector, MIN_CUT, type DirectorChoice, type Landmark } from './WorldDirector.ts';
+import { WorldDirector, MIN_CUT, placeOf, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, type TourView } from './WorldTour.ts';
 import { speakingNow } from './dialogue-speaking.ts';
@@ -132,12 +132,13 @@ export class Rundown {
   private open: { path: Framing['path']; id: string; pose: CameraPose; framing: Framing } | null = null;
   /** The framing of the open record (a held shot extends it). */
   get current(): Framing | null { return this.open ? { ...this.open.framing, cut: false } : null; }
-  note(f: Framing, pose: CameraPose, now: number, scale: (pose: CameraPose, soul: string | null) => RundownScale) {
+  /** Extends or opens a record; the record it closed (#6507: the director's memory is filled from it), or null. */
+  note(f: Framing, pose: CameraPose, now: number, scale: (pose: CameraPose, soul: string | null) => RundownScale): RundownRecord | null {
     const r = this.list.at(-1), o = this.open;
     if (r && o && o.id === f.id && o.path === f.path && !f.cut) {
       r.t1 = now; r.eye1 = at2(pose.position); r.look1 = at2(pose.target); o.pose = pose;
       if (r.scale === null && now - r.t0 >= SCALE_AFTER) r.scale = scale(pose, r.souls[0] ?? null);
-      return;
+      return null;
     }
     if (r && o) { r.t1 = now; if (r.scale === null) r.scale = scale(o.pose, r.souls[0] ?? null); }
     const cut = !o || f.cut || o.path !== f.path || f.path === 'ride' || f.path === 'old';
@@ -145,6 +146,7 @@ export class Rundown {
       eye0: at2(pose.position), look0: at2(pose.target), eye1: at2(pose.position), look1: at2(pose.target) });
     if (this.list.length > RUNDOWN_KEEP) this.list.shift();
     this.open = { path: f.path, id: f.id, pose, framing: f };
+    return r && o ? r : null;
   }
 }
 const rundownList = () => ((globalThis as unknown as { __soulsRundown?: RundownRecord[] }).__soulsRundown ??= []);
@@ -272,10 +274,14 @@ export class WorldBroadcast {
       this.wasPlanned = planned; this.shownKey = key;
     }
     this.shown = shot?.pose ?? null;
-    if (shot?.pose && this.framing) this.rundown.note(this.framing, shot.pose, Date.now() / 1000, (pose, id) => {
+    const closed = shot?.pose && this.framing ? this.rundown.note(this.framing, shot.pose, Date.now() / 1000, (pose, id) => {
       const e = id ? frame[id] : null;
       return shotScale(pose, aspect, e ? { p: e.p, height: e.activity === 'sit' ? 1.35 : 1.75 } : null);
-    });
+    }) : null;
+    // #6507: the director remembers each shot as the rundown closes it (on its own clock: wall seconds)
+    if (closed) { const k = wallSeconds - Date.now() / 1000, p = closed.souls[0] ? frame[closed.souls[0]]?.p : undefined;
+      this.picker.remember({ key: closed.key, souls: closed.souls, t0: closed.t0 + k, t1: closed.t1 + k, scale: closed.scale, move: closed.move,
+        view: closed.key.startsWith('view:') ? closed.key.slice(5) : null, place: p ? placeOf(p) : null, tier: closed.tier, ...(closed.mine ? { mine: true } : {}) }); }
     // #2202: the camera's own cost per frame (ms), last 600 frames (#6505: 20,000 with ?camera-log=1), for the cost
     // budget (docs/design/auto-camera.md §5).
     const cost = ((globalThis as unknown as { __soulsBroadcastCost?: number[] }).__soulsBroadcastCost ??= []); cost.push(performance.now() - started); if (cost.length > this.costKeep) cost.shift();
@@ -329,7 +335,7 @@ export class WorldBroadcast {
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking);
+      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2));
       if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; }
       else if (out) {
         this.lastTick = tick; this.signature = ''; this.tracker.reset(); this.staged = out.lead;

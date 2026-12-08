@@ -20,9 +20,11 @@ node soul.mjs god apply-batch worlds/patches/eden-2026-names-20261206/<file>
 | `commons-places.json` | 56 | 11 | 21 | 9 | 0 | 1,938 |
 | `quarters-places.json` | 145 | 46 | 74 | 43 | 0 | 6,133 |
 | `countryside-places.json` | 233 | 5 | 61 | 21 | 0 | 5,661 |
-| `commons-things.json` | 253 | 0 | 207 | 0 | 0 | 5,908 |
-| `east-crossroads-things.json` | 10 | 0 | 10 | 0 | 0 | 244 |
-| **All** | **697** | **62** | **373** | **73** | **0** | **19,884** |
+| `shores-places.json` | 7 | 0 | 7 | 7 | 0 | 619 |
+| `commons-things.json` | 253 | 0 | 207 | 0 | 126 | 8,220 |
+| `commons-pond-things.json` | 5 | 0 | 5 | 0 | 0 | 179 |
+| `east-crossroads-things.json` | 10 | 0 | 10 | 0 | 4 | 340 |
+| **All** | **709** | **62** | **385** | **80** | **130** | **23,090** |
 
 Bytes are a label, its other names, uses and description, without the import name every op keeps among its other
 names (so batches and later passes still find the row by it). No node passes 150 bytes; none is marked `long`.
@@ -34,6 +36,16 @@ names (so batches and later passes still find the row by it). No node passes 150
   A quarter's area and its zone are two rows: the template's about batch titled the zone, so the area takes the same
   label (62 rows; rule 7 counts places, and a zone is not one). Where the about batch's title belongs to a thing that
   stands on the area (a pier, a deck, a court, a beach), the area has its own label instead.
+- **Shores** (7): the ground round the edge of each water body (the sea, West Lake, the three ponds, the canal, the
+  golf course's water hazard). `names todo` does not list them, because the world gives each a name of its own, made
+  from the water's import name ("land-west-lake shore"); a Soul read that name in every path through them. They have
+  no import name, so their ops name them by `id` and `kind` alone. The West River's shore ("land-west-river shore") was
+  missed and is still to name.
+- **Things on the Commons Pond's shore** (5): its four sets of lights and its punt. The pond lies beside the Commons,
+  outside Commons Field's and Eden Village's own rows, so the first sitting's todo did not hold them.
+- **Uses** (168 on 130 things): what a Soul goes to this one to do, where its place adds that to its kind (rule 5): a
+  counter in the café, a desk in the classroom, a bench by the fire. The other 133 things have none: their kind's card
+  says it all.
 - **Things** (263): `names todo --in <place> --scale thing` in Commons Field and Eden Village, and in the Crossroads
   Pub (the one building of the yardstick's "by use" group outside them). Four of them lie outside both: the two canal
   bridges, the Botanic Garden's red bridge and the river's stone bridge. Left as they are, as #6458 decides: scenery
@@ -59,7 +71,12 @@ creator's `map`, and the world's own `find` and `describe <id>`; none saw the ya
 | Things, first half (with one round of check fixes) | 133 | 128k | 5 |
 | Things, second half (with two rounds of check fixes) | 130 | 121k | 6 |
 
-The 62 labels copied from a zone were copied, not written.
+| Shores and the Commons Pond's things (second pass) | 12 | 63k | 1 |
+| Uses for the 263 named things (second pass; `names check` refused 4 that repeated the kind, dropped) | 263 | 87k | 2 |
+
+The 62 labels copied from a zone were copied, not written. The second pass's two writers were given `help names`,
+their rows, and for each row its kind's card, its path and its place; the local world's `find` and `describe` refused
+them, so `names check` found what they could not.
 
 ## Measured
 
@@ -84,6 +101,27 @@ read, fairy lights), which a world's names cannot give. The bar of #6458 is 34: 
 
 Its name guard compares an accepted row's name with the set's, so a pass that labels an accepted row (the café's
 counters, the pub's pool tables) trips it; both after runs reported those 18 rows and scored them by id.
+
+### Second pass, measured again
+
+The client's `find` changed between the two passes, so the second pass measured all three worlds again on one client
+(client main `286452c`, engine build of souls `a09b485`, local Eden, fake minds, one run each, load 6 to 9 on 16 cores):
+
+| | About batch only | The first sitting's five files | All seven files |
+| --- | --- | --- | --- |
+| Right at the first row, of 40 | 32 (name 10, use 5, place 8, incidental 9) | 33 (name 10, use 6, place 9, incidental 8) | **33** (name 10, use 6, place 9, incidental 8) |
+| find, median / 95th percentile | 3.56 / 14.6 ms | 6.52 / 17.7 ms | 3.75 / 14.51 ms |
+| Things (rows: title, slug) | 5,249: 86, 5,163 | 5,249: 275, 4,974 | 5,249: 279, 4,970 |
+| Rows with words of their own | 1,349 | 2,035 | 2,040 |
+| Bytes of words in a Soul's copy (of them uses) | 56,323 (0) | 90,830 (0) | 94,133 (2,576) |
+| The copy on disk | 11,365,010 bytes | 11,530,043 bytes | 11,553,753 bytes |
+
+The shores, the pond's things and the uses did not move the score: still one short of the bar of 34. The seven misses
+are the same with and without them. Four ask by a use the kind itself has (a bath, a swing, locking a bike, something
+to read): rule 5 keeps those off a thing's own words, and `names check` refuses them, so they wait for the kinds'
+cards. One asks for a floor, which the convention leaves to the client. Two are a tie between labels: another row's
+label or other name matches the request's words as well as the right row's does. No writer saw the requests, and no
+label here was tuned to them.
 
 ## Not here
 

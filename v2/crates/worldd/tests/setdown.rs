@@ -10,6 +10,9 @@
 //! - #4120: a take right after a make reaches the made thing at its slot's point, and a take right after a set-down
 //!   reaches the thing where it was put: reach reads the world's tree as committed, not the town's, which no take,
 //!   make or plain set-down reaches.
+//! - #6575: things made at a body's feet, checked off the clock (`worldd::setdown::check_makes`): two and four flat
+//!   pieces each take their own place, clear of the body by its own class's cut; a body with no clear place round it
+//!   is refused `setdown.no-room`, and a kind walkers go round `effect-not-built`, with nothing returned.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -373,11 +376,16 @@ fn create_with(
 /// The world as built: a vessel 300 mm east of the first birth's spot, a rack 400 mm south of it, a boxed crate 700 mm
 /// west, a bench whose slot is 600 mm north of it ([`bench_at`]). No body.
 fn world() -> Replica {
+    world_with(&tree_rules())
+}
+
+/// [`world`], its header pinning `rules`' kinds.
+fn world_with(rules: &TreeRules) -> Replica {
     // N2's test world as imported (its open ground and buildings), so the edit checker's town has ground to plan on;
     // its header pins the imported kinds and this test's.
     let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
         .expect("the test world loads");
-    let h = import_eden::header(im.nodes["world"], &tree_rules()).expect("a header");
+    let h = import_eden::header(im.nodes["world"], rules).expect("a header");
     let mut r = Replica::start(h.stored()).expect("a replica");
     let g = ground();
     let s = first_spot();
@@ -432,6 +440,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -949,4 +958,392 @@ fn i4120_a_take_right_after_a_set_down_reaches_the_thing_where_it_was_put() {
     again.expect("taken where it was put");
     assert_eq!(at(&run.replay(), vessel()).0, Some(body), "held again");
     run.stop();
+}
+
+/// #6575: the world's half of a form's `create` into `here`.
+mod makes {
+    use super::*;
+    use replica::effects::Refusal;
+    use replica::ids::Minter;
+    use replica::kinds::Kinds;
+    use replica::kinds::sizes::Size;
+    use sim::edit::safety::Who;
+    use worldd::setdown::{CheckedMakes, MakeAsk, check_makes};
+
+    /// The kinds a form makes: three flat (a mat, a sheet of paper, a loaf's piece, as #6520's forms make), one walkers
+    /// go round, and one with no geometry.
+    const MAKES: [(&str, &str); 7] = [
+        (
+            "mat",
+            "{1: \"test:mat\", 2: \"thing\", 7: {1: [600, 20, 400]}}",
+        ),
+        (
+            "paper",
+            "{1: \"test:paper\", 2: \"thing\", 7: {1: [210, 50, 300]}}",
+        ),
+        (
+            "loaf",
+            "{1: \"test:loaf_piece\", 2: \"thing\", 7: {1: [120, 140, 80]}}",
+        ),
+        (
+            "stool",
+            "{1: \"test:stool\", 2: \"thing\", 7: {1: [400, 450, 400]}}",
+        ),
+        ("bare", "{1: \"test:bare\", 2: \"thing\"}"),
+        // N3's lowest blocking height, 220 mm (`FLAT`): walked over just below it, gone round from it
+        (
+            "below",
+            "{1: \"test:below\", 2: \"thing\", 7: {1: [300, 219, 300]}}",
+        ),
+        (
+            "at_flat",
+            "{1: \"test:at_flat\", 2: \"thing\", 7: {1: [300, 220, 300]}}",
+        ),
+    ];
+
+    /// Where the maker stands: open ground 4 m south of the first birth's spot, clear of the world's things.
+    fn spot() -> Vec3 {
+        let s = first_spot();
+        Vec3::new(s.x, 0, s.z + 4_000_000)
+    }
+
+    fn maker() -> Id {
+        id(20)
+    }
+
+    struct Here {
+        copy: Replica,
+        town: Town,
+        rules: TreeRules,
+        kinds: Kinds,
+        names: BTreeMap<&'static str, Name>,
+        mint: Minter,
+    }
+
+    /// A low sheet 8 m square under the maker: no place within the planner's 3 m rings is free.
+    const WHOLE: [[i64; 4]; 1] = [[0, 0, 4000, 4000]];
+    /// The same sheet with one window 700 by 500 mm, 1.2 m east of the maker: one mat (600 by 400) fits, a second
+    /// nowhere.
+    const WINDOW: [[i64; 4]; 4] = [
+        [-1575, 0, 2425, 4000],
+        [2775, 0, 1225, 4000],
+        [1200, -2125, 350, 1875],
+        [1200, 2125, 350, 1875],
+    ];
+
+    /// A whole number of mm as the solids field holds it.
+    fn mm(v: i64) -> Value {
+        if v >= 0 {
+            Value::Uint(v as u64)
+        } else {
+            Value::Nint((-1 - v) as u64)
+        }
+    }
+
+    /// The world as built, the maker's body at [`spot`], and a sheet round it of `cover`'s boxes (`[cx, cz, hx, hz]`,
+    /// mm from the maker, 10 mm high: walked over, but no piece may overlap one).
+    fn here(cover: &[[i64; 4]]) -> Here {
+        let mut kinds = Kinds::default();
+        let loaded = kinds.load(&MAKES);
+        assert_eq!(loaded.len(), MAKES.len(), "{:?}", kinds.refused());
+        // The world's header pins the kinds it makes, as a world's pins its forms' kinds.
+        let mut rules = tree_rules();
+        for k in &loaded {
+            rules.kinds.insert(
+                k.as_str().to_owned(),
+                Kind {
+                    owner: "thing".into(),
+                    children: BTreeSet::new(),
+                    slots: BTreeMap::new(),
+                    hands: Some(1),
+                    fields: Default::default(),
+                },
+            );
+        }
+        let mut copy = world_with(&rules);
+        let g = ground();
+        let next = copy.tree().to_state().next;
+        let mut effects = vec![create(next, maker(), BODY, g, spot())];
+        if !cover.is_empty() {
+            let rows = cover
+                .iter()
+                .map(|[cx, cz, hx, hz]| {
+                    Value::Array([*cx, *cz, *hx, *hz, 0, 0, 10].map(mm).to_vec())
+                })
+                .collect();
+            effects.push(create_with(
+                next + 1,
+                id(21),
+                RACK,
+                g,
+                spot(),
+                BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(rows))]),
+            ));
+        }
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(copy.header().hash().to_bytes())),
+            (2, Value::Array(effects)),
+        ])))
+        .unwrap();
+        copy.apply(&Part::read(&part).unwrap())
+            .expect("the maker stands");
+        let doors = Doors::new(
+            copy.header().clone(),
+            rules.clone(),
+            copy.tree().to_state().next,
+        );
+        let town = Town::new(copy.tree().frozen(), g, doors).expect("the town");
+        let names = MAKES.iter().map(|(k, _)| *k).zip(loaded).collect();
+        Here {
+            copy,
+            town,
+            rules,
+            kinds,
+            names,
+            mint: Minter::new(Scope([0x6b; 16])),
+        }
+    }
+
+    impl Here {
+        fn who(&self) -> Who {
+            Who {
+                soul: ada(),
+                body: maker(),
+                pose: Pose {
+                    frame: Frame {
+                        node: ground(),
+                        slot: None,
+                    },
+                    position: spot(),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground(),
+                        height: 0,
+                    },
+                },
+                has: sim::routes::HANDS,
+                crossing: None,
+            }
+        }
+
+        fn make(&mut self, what: &[&str], size: Size) -> Result<CheckedMakes, Refusal> {
+            self.make_at(what, size, None)
+        }
+
+        /// A make with the maker where the controller has it (`pose`), its entry in the bodies judged left as built.
+        fn make_at(
+            &mut self,
+            what: &[&str],
+            size: Size,
+            pose: Option<Pose>,
+        ) -> Result<CheckedMakes, Refusal> {
+            let a = MakeAsk {
+                id: id(99),
+                soul: ada(),
+                body: maker(),
+                pose,
+                kinds: what.iter().map(|k| self.names[k].clone()).collect(),
+                planned: 0,
+                at: 1_000_000,
+            };
+            let bodies = [self.who()];
+            let classes = BTreeMap::from([(maker(), size)]);
+            check_makes(
+                &a,
+                &self.copy,
+                Some(&mut self.town),
+                &self.rules,
+                &self.kinds,
+                &mut self.mint,
+                &bodies,
+                &classes,
+                Vec::new(),
+            )
+        }
+
+        /// Each made thing's footprint on the ground's plane, µm (its kind's outline round its place).
+        fn feet(&self, c: &CheckedMakes) -> Vec<[[i64; 2]; 4]> {
+            c.made
+                .iter()
+                .map(|m| {
+                    assert_eq!(m.parent, ground(), "made on the body's ground");
+                    assert_eq!(m.pose.orientation, Quat::IDENTITY, "as the body faces");
+                    let o = self
+                        .kinds
+                        .get(m.kind.as_str())
+                        .unwrap()
+                        .geometry
+                        .unwrap()
+                        .outlines();
+                    let (p, h) = (m.pose.position, o.clear.map(|v| v * 1000));
+                    [
+                        [p.x - h[0], p.z - h[1]],
+                        [p.x + h[0], p.z - h[1]],
+                        [p.x + h[0], p.z + h[1]],
+                        [p.x - h[0], p.z + h[1]],
+                    ]
+                })
+                .collect()
+        }
+    }
+
+    /// No two footprints overlap, and each leaves the maker on its class's ground (#6320's `keeps_clear`: the cut its
+    /// class's map makes round the piece does not reach the body's middle).
+    fn apart(feet: &[[[i64; 2]; 4]], size: Size) {
+        apart_from(feet, size, spot());
+    }
+
+    /// [`apart`], the maker standing at `s`.
+    fn apart_from(feet: &[[[i64; 2]; 4]], size: Size, s: Vec3) {
+        for (i, a) in feet.iter().enumerate() {
+            for b in &feet[i + 1..] {
+                let meets = a[0][0] < b[2][0]
+                    && b[0][0] < a[2][0]
+                    && a[0][1] < b[2][1]
+                    && b[0][1] < a[2][1];
+                assert!(!meets, "two pieces on one spot: {a:?} {b:?}");
+            }
+            assert!(
+                !sim::ground::cut_round(a, [s.x, s.z], size.radius_mm()),
+                "a piece within the {size:?} maker's cut: {a:?}"
+            );
+        }
+    }
+
+    fn written(c: &CheckedMakes) -> Vec<Id> {
+        c.entries
+            .iter()
+            .flat_map(|(_, _, b)| match b {
+                Body::Changes(cs) => cs
+                    .iter()
+                    .filter_map(|r| match &r.change {
+                        Change::Create { node, .. } => Some(*node),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a1_two_flat_pieces_at_a_standard_body_take_two_places() {
+        let mut h = here(&[]);
+        let c = h
+            .make(&["mat", "paper"], Size::Standard)
+            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        assert_eq!(c.made.len(), 2);
+        assert_eq!(
+            written(&c),
+            c.made.iter().map(|m| m.node).collect::<Vec<_>>(),
+            "one create each, the ids planned the ids written"
+        );
+        assert!(
+            c.made.iter().all(|m| m.fields.is_empty()),
+            "a flat thing gets no boxes"
+        );
+        apart(&h.feet(&c), Size::Standard);
+    }
+
+    #[test]
+    fn a2_four_pieces_never_share_a_place() {
+        let mut h = here(&[]);
+        let c = h
+            .make(&["loaf", "loaf", "loaf", "loaf"], Size::Standard)
+            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        assert_eq!(c.made.len(), 4);
+        apart(&h.feet(&c), Size::Standard);
+    }
+
+    #[test]
+    fn a3_a_medium_body_is_kept_clear_by_its_own_class() {
+        let mut h = here(&[]);
+        let c = h
+            .make(&["paper", "paper", "mat"], Size::Medium)
+            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        assert_eq!(c.made.len(), 3);
+        apart(&h.feet(&c), Size::Medium);
+    }
+
+    #[test]
+    fn a4_a_body_with_no_clear_place_is_refused_whole() {
+        let mut h = here(&WHOLE);
+        let r = h
+            .make(&["paper", "paper"], Size::Standard)
+            .err()
+            .expect("refused");
+        assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+    }
+
+    #[test]
+    fn a5_a_thing_walkers_go_round_or_with_no_outline_is_refused_before_planning() {
+        let mut h = here(&[]);
+        let before = h.mint.clone();
+        let r = h
+            .make(&["paper", "stool"], Size::Standard)
+            .err()
+            .expect("refused");
+        assert_eq!(r.name, "effect-not-built", "{}", r.detail);
+        assert!(
+            r.detail.contains("create here of a thing walkers go round"),
+            "{}",
+            r.detail
+        );
+        let r = h.make(&["bare"], Size::Standard).err().expect("refused");
+        assert_eq!(r.name, "setdown.unknown-kind", "{}", r.detail);
+        assert_eq!(h.mint, before, "nothing planned, no id minted");
+        // At N3's lowest blocking height, 220 mm, it is gone round: refused; a millimetre lower, made
+        let r = h.make(&["at_flat"], Size::Standard).err().expect("refused");
+        assert_eq!(r.name, "effect-not-built", "{}", r.detail);
+        let c = h
+            .make(&["below"], Size::Standard)
+            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        assert_eq!(c.made.len(), 1);
+    }
+
+    /// All or none: the first mat fits in the sheet's one window, the second fits nowhere, so the whole ask is refused
+    /// and nothing is returned; the first alone is made in the window.
+    #[test]
+    fn a4_a_later_piece_with_no_place_refuses_the_pieces_before_it() {
+        let mut h = here(&WINDOW);
+        let one = h
+            .make(&["mat"], Size::Standard)
+            .unwrap_or_else(|r| panic!("one mat: {}: {}", r.name, r.detail));
+        let p = one.made[0].pose.position;
+        assert!(
+            (p.x - spot().x - 1_200_000).abs() <= 100_000 && (p.z - spot().z).abs() <= 50_000,
+            "in the window: {p:?}"
+        );
+        let r = h
+            .make(&["mat", "mat"], Size::Standard)
+            .err()
+            .expect("refused whole");
+        assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+    }
+
+    /// The controller's pose is the maker's one pose: it stands there, the pieces are kept clear of it there (not of
+    /// its stale entry in the bodies judged), and G2 judges it there.
+    #[test]
+    fn a3_the_controllers_pose_is_where_the_maker_is_kept_clear() {
+        let mut h = here(&[]);
+        let there = Vec3::new(spot().x + 2_000_000, 0, spot().z);
+        let mut pose = h.who().pose;
+        pose.position = there;
+        let c = h
+            .make_at(&["paper", "paper", "mat"], Size::Medium, Some(pose))
+            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        assert_eq!(c.made.len(), 3);
+        let feet = h.feet(&c);
+        apart_from(&feet, Size::Medium, there);
+        // Planned round where the controller has it, not the entry's spot 2 m west
+        let near = |f: &[[i64; 2]; 4]| {
+            let (x, z) = ((f[0][0] + f[2][0]) / 2, (f[0][1] + f[2][1]) / 2);
+            ((x - there.x) as f64).hypot((z - there.z) as f64)
+                < ((x - spot().x) as f64).hypot((z - spot().z) as f64)
+        };
+        assert!(
+            feet.iter().all(near),
+            "made at the controller's pose: {feet:?}"
+        );
+    }
 }

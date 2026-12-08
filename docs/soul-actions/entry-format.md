@@ -597,9 +597,10 @@ faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's
 default) or the name of one of the entry's points, which each place faces. Every shape is laid along the slot's front
 (`yaw_mdeg`), whatever its places face. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the
 fill order: a body seated into the slot takes the lowest free place, so 2 stand together in a 40-place audience's front
-row; a body handed in standing takes the free place nearest it (#5883), which is the fill order only when bodies come
-from the front. Each place's facing is published on the import's body slots (`BodySlot::facings`); the world does not
-yet turn a body to it (a body in a slot faces the slot's way). Every place
+row; a form's walk to a standing slot is sent to the lowest free place and the body is handed into the place it walked
+to (#5883), so standing bodies fill in the same order, wherever they come from. A body in a place is held turned by its
+place's facing less the slot's `yaw_mdeg` (`PlaceAt::turns`, #6774), so rows face their stage and pairs each other;
+the page draws that turn once its standing-slot rule reads it (a body in a slot is drawn facing the slot's way). Every place
 keeps its clearance inside the slot's space (`fits_mm`, else the thing's footprint), as a grid's do. The places come
 from one function, `replica::arrange::places`, which also gives each place's facing (millidegrees, a slot yaw's
 sense). Example: `content/kinds/hall/audience_floor.json`, 40 standing places in rows of eight facing its `stage`.
