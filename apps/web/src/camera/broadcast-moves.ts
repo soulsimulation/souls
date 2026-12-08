@@ -38,10 +38,10 @@ export const MOVES = {
 };
 /** #6509: a beat's asked scale and movement (broadcast-programme.ts `Beat`). */
 export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind };
-/** #6509: the share of the frame's height the shot's first Soul fills at M and at C (the rundown's measure: W under 25%,
- *  M 25 to 60%, C above), and where a push-in into a close starts; the lens of a wide (a share of the planner's: wider);
- *  the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres). */
-export const SCALES = { M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.25, min: 0.2, max: 1.3, reframe: 1.5, body: 1.75 };
+/** #6509: the share of the frame's height the shot's first Soul fills at W (at most), M and C (the rundown's measure: W
+ *  under 25%, M 25 to 60%, C above), and where a push-in into a close starts; a wide's lens at least and at most (shares
+ *  of the planner's: wider); the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres). */
+export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75 };
 /** #6507: a close opening: the lens a cut to a Soul starts at and closes to (shares of the planner's). */
 export const CLOSE = { from: 0.7, to: 0.55 };
 /** #6507: a close shot keeps the Soul's head and chest in the picture (its feet may leave it: that is what close is). */
@@ -121,10 +121,12 @@ export class Moves {
   private spent = false;
 
   /** Broadcast left the planner: nothing carries over. */
-  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; }
+  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; this.toward = 0; }
   /** #6509: the lens shown last frame (a share of the planner's; null: none yet) and a change of lens running. */
   private lens: number | null = null;
   private zoom: { from: number; at: number; for: number; move: MoveKind } | null = null;
+  /** #6509: how far the look has turned to the centre of a closer scale (0 to 1), and the last frame's time. */
+  private toward = 0; private lastT = 0;
 
   /** The move on screen, or null. */
   get move(): MoveKind | null { return this.run?.kind ?? null; }
@@ -153,6 +155,12 @@ export class Moves {
       const x = (t - r.from) / r.for;
       if (x >= 1) this.run = null; else { look = turned(eye, pose.look, r.turn * (1 - ease(x))); move = 'pan'; }
     }
+    // the camera turns where it stands to centre what a closer scale is about (the planner composes for its own lens:
+    // a Soul off centre would leave the frame as the lens closes); gently, but on a cut at once
+    const centre = this.centre(m, a), want = centre && this.run?.kind !== 'pan' ? 1 : 0;
+    const dt = Math.max(0, Math.min(0.1, t - this.lastT)); this.lastT = t;
+    this.toward = pose.cut || this.lens === null ? want : this.toward + Math.max(-dt / SCALES.reframe, Math.min(dt / SCALES.reframe, want - this.toward));
+    if (centre && this.toward > 0) { const w = ease(this.toward); look = [look[0] + (centre[0] - look[0]) * w, look[1] + (centre[1] - look[1]) * w, look[2] + (centre[2] - look[2]) * w]; }
     // the lens the scale asks, reached from where a change began
     let k = this.aim(m, a, look);
     const z = this.zoom;
@@ -165,6 +173,16 @@ export class Moves {
     for (let i = 0; i < 20 && k < most && !this.seen(m, a, look, k); i++) k = Math.min(most, k + 0.025);
     this.lens = k;
     return { eye, look, fov: pose.fov * k, move };
+  }
+
+  /** #6509: the point a closer scale centres: a Soul's head and chest (C), its middle (M), the middle of a group
+   *  (M); null for a wide (the planner's own composition). */
+  private centre(m: MoveIn, a: Ask): Vec3 | null {
+    if (a.scale === 'W' || !m.souls.length) return null;
+    if (m.souls.length === 1 || a.scale === 'C') { const p = m.souls[0]; return [p[0], p[1] + (a.scale === 'C' ? 1.4 : 0.95), p[2]]; }
+    const n = m.souls.length, c: Vec3 = [0, 0.9, 0];
+    for (const p of m.souls) { c[0] += p[0] / n; c[1] += p[1] / n; c[2] += p[2] / n; }
+    return c;
   }
 
   /** #6509: the beat opens: on a cut, its asked move (never the move of the shot before, #6507 bound 3); with no cut, a
@@ -195,7 +213,7 @@ export class Moves {
 
   /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
   private aim(m: MoveIn, a: Ask, look: Vec3): number {
-    if (a.scale === 'W') return m.wide ? 1 : SCALES.wide;
+    if (a.scale === 'W') return m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look)));
     return this.fill(m, a.scale === 'C' ? SCALES.C : SCALES.M, look);
   }
   private fill(m: MoveIn, share: number, look: Vec3): number {

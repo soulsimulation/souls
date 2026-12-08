@@ -146,7 +146,12 @@ test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of th
   assert.ok(share(C[4].fov, 6) > 0.6, 'a close two seconds in measures C');
   const W = run('W', 'pull-out', [[-2, 0, 0], [2, 0, 0]], 'scene');
   assert.equal(W[0].move, 'pull-out'); assert.equal(W[0].fov, 45);
-  assert.ok(Math.abs(W.at(-1)!.fov - 45 * SCALES.wide) < 1e-9 && W.at(-1)!.move === null);
+  assert.ok(W.at(-1)!.fov >= 45 * SCALES.wide - 1e-9 && W.at(-1)!.fov <= 45 * SCALES.widest + 1e-9 && W.at(-1)!.move === null);
+  assert.ok(share(W.at(-1)!.fov, 6) < 0.25 || W.at(-1)!.fov >= 45 * SCALES.widest - 1e-9, `W ${share(W.at(-1)!.fov, 6)}`);
+  // a Soul off centre: the camera turns to it as the lens closes, so the close keeps it
+  const off = new Moves(), offPose = { eye: [0, 0.875, 6] as [number, number, number], look: [1.2, 0.875, 0] as [number, number, number], fov: 45, cut: true };
+  const o2 = off.apply({ t: 0, pose: offPose, aspect: 16 / 9, beat: {}, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
+  assert.ok(Math.abs(o2.look[0]) < 1e-9 && Math.abs(share(o2.fov, 6) - SCALES.C) < 0.02, `look ${o2.look}, share ${share(o2.fov, 6)}`);
   // a beat that opens with no cut (another scale of the same framing) zooms there from the lens on screen
   const m = new Moves(), a = {}, b = {};
   let o = m.apply({ t: 0, pose: pose(true), aspect: 16 / 9, beat: a, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'M', move: 'still' } });
