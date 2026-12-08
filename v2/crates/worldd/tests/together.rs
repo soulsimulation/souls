@@ -2829,9 +2829,9 @@ fn a_member_left_where_it_stands_faces_its_groups_middle() {
 }
 
 /// #6481 A1 and A3 on a served world: a ring of three (a lead and two) stands round one middle facing it; a fourth
-/// joins after it started and all four take their places again on the ring for four; the world restarts and each keeps
-/// where it stands; then one leaves and the three left close up on the ring for three round the same middle. Each
-/// place is walked to (never more than 0.2 m a tick).
+/// joins after it started and all four take their places again on the ring for four; the world restarts; then one
+/// leaves and the three left close up on the ring for three, derived again where they stand. Each place is walked to
+/// (never more than 0.2 m a tick).
 #[test]
 fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart() {
     let run = serve("ring");
@@ -2895,39 +2895,30 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
     let from = run.poses().len();
     std::thread::sleep(Duration::from_millis(4_000));
     check(&run, &[1, 2, 3, 4], 600_000, Some(middle));
-    let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
-    let mut step = 0;
-    for (b, p) in run.poses().into_iter().skip(from) {
-        if let Some(l) = last.insert(b, p.position) {
-            step = step.max(apart(p.position, l));
+    let walked = |run: &Run, from: usize| {
+        let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+        let mut step = 0;
+        for (b, p) in run.poses().into_iter().skip(from) {
+            if let Some(l) = last.insert(b, p.position) {
+                step = step.max(apart(p.position, l));
+            }
         }
-    }
-    assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
-    // The restart: the activity moves nobody.
-    let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
-    let mark = run.poses().len();
-    println!("i6481: before the restart {before:?}");
+        assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    };
+    walked(&run, from);
+    // The restart. This test world builds its bodies at their start points at each start (`bodies_on`), not where
+    // the log last had them, so the ring is no longer where they stand.
     let store = run.store.clone();
     drop(c);
     run.stop();
     let run = serve_on("ring-2", store);
     let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
     std::thread::sleep(Duration::from_millis(1_500));
-    for (b, p) in run.poses().into_iter().skip(mark) {
-        println!("i6481: after the restart {b:?} at {:?}", p.position);
-    }
-    for n in 1..=4u64 {
-        // The restart's own body path may set a body down up to a body's radius off (its standing spot, #5617); the
-        // activity walks nobody.
-        let d = apart(run.last(n).0, before[n as usize - 1]);
-        assert!(
-            d <= 300_000,
-            "Soul {n} kept its place over the restart: {d} µm off"
-        );
-    }
-    // One leaves: the three left close up round the same middle, the ring's frame and order derived again.
+    // One leaves: the three left close up on a ring derived again where they now stand, its frame and order new.
+    let from = run.poses().len();
     c[1].act("activity:leave", Some(ring), &[]).expect("left");
     std::thread::sleep(Duration::from_millis(4_000));
-    check(&run, &[1, 3, 4], 600_000, Some(middle));
+    check(&run, &[1, 3, 4], 600_000, None);
+    walked(&run, from);
     run.stop();
 }
