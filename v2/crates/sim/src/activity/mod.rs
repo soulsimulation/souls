@@ -465,6 +465,34 @@ impl Activities {
             })
     }
 
+    /// Pairs `node`'s members again when `kind` stands them in pairs (#6491, [`replica::activity::F_PAIRS`]).
+    pub(super) fn pair(&self, kind: &Name, node: &mut Node) {
+        if self.kinds[kind].paired().is_some() {
+            node.pair_members();
+        }
+    }
+
+    /// The changes that write `node`'s members on `activity`, and, when `kind` stands them in pairs (#6491), who is
+    /// whose partner, paired again first.
+    pub(super) fn members_set(&self, kind: &Name, activity: Id, node: &mut Node) -> Vec<Change> {
+        let mut out = vec![Change::Set {
+            node: activity,
+            field: F_MEMBERS,
+            to: node.members_value(),
+            by: None,
+        }];
+        if self.kinds[kind].paired().is_some() {
+            node.pair_members();
+            out.push(Change::Set {
+                node: activity,
+                field: replica::activity::F_PAIRS,
+                to: node.pairs_value(),
+                by: None,
+            });
+        }
+        out
+    }
+
     fn write(
         &mut self,
         tree: &mut Tree,
@@ -798,6 +826,7 @@ impl Activities {
             state: State::Proposed,
             expires: ask.at.saturating_add(k.proposal_lasts),
             members: Vec::new(),
+            pairs: Vec::new(),
         };
         let id = minted(mint)?;
         let create = create(&self.rules, id, kind, place, audience, &node);
@@ -879,6 +908,7 @@ impl Activities {
         let kind = l.kind.clone();
         node.members.push(me.clone());
         let audience = l.audience;
+        let set = self.members_set(&kind, activity, &mut node);
         // B10: the role's link on the activity's thing, in the join's part.
         let bound: Vec<Bound> = match parent(tree, activity) {
             Some(place) => self
@@ -889,21 +919,16 @@ impl Activities {
         };
         // #5372: one who joins a started activity takes its role's claims now, as a group offer's later accept does.
         let driver = self.claim_joiner(c, activity, body, &me.role)?;
-        let changes = vec![
-            Change::Link {
-                link,
-                ty: name(MEMBER),
-                ends: [body, activity],
-                owner: End::Second,
-                audience,
-            },
-            Change::Set {
-                node: activity,
-                field: F_MEMBERS,
-                to: node.members_value(),
-                by: None,
-            },
-        ];
+        let changes = vec![Change::Link {
+            link,
+            ty: name(MEMBER),
+            ends: [body, activity],
+            owner: End::Second,
+            audience,
+        }]
+        .into_iter()
+        .chain(set)
+        .collect::<Vec<_>>();
         if let Err(r) = self.write_with(
             tree,
             activity,
@@ -966,8 +991,13 @@ impl Activities {
         l.drivers.insert(body, d);
         let kind = l.kind.clone();
         self.hold(&kind, body, activity);
-        // #6481: a shape sized by its count takes one more place, so every member takes its place again.
-        let only = (!self.kinds[&kind].shaped()).then_some(body);
+        // #6481: a shape sized by its count takes one more place, so every member takes its place again; in pairs
+        // (#6491) the joiner alone takes the free place it was given, and its partner's move is tried again.
+        let k = &self.kinds[&kind];
+        let only = (!k.shaped() || k.paired().is_some()).then_some(body);
+        if let Some(p) = self.live.get(&activity).and_then(|l| l.node.partner(body)) {
+            self.stalled.remove(&(activity, p));
+        }
         self.mark_places(activity, only);
         self.to_face.push(activity);
     }
@@ -1766,7 +1796,10 @@ impl Activities {
             }
             let l = &self.live[&activity];
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
-            let due_now: Vec<(Member, Name)> = l
+            // #6491: in pairs, a member's move is aimed at its partner once both have taken their places; one with no
+            // partner waits for the next to join. Otherwise it is aimed at its own body.
+            let paired = kind.paired().is_some();
+            let due_now: Vec<(Member, Name, Id)> = l
                 .node
                 .members
                 .iter()
@@ -1777,20 +1810,28 @@ impl Activities {
                         && !self.stalled.contains(&(activity, m.body))
                         && !placing.contains(&m.body)
                 })
-                .filter_map(|m| Some((m.clone(), kind.role(&m.role)?.mv.clone()?)))
+                .filter_map(|m| {
+                    let mv = kind.role(&m.role)?.mv.clone()?;
+                    let target = if paired {
+                        l.node.partner(m.body).filter(|p| !placing.contains(p))?
+                    } else {
+                        m.body
+                    };
+                    Some((m.clone(), mv, target))
+                })
                 .collect();
             let start = if at <= first {
                 first
             } else {
                 on_beat(line, at)
             };
-            for (m, mv) in due_now {
+            for (m, mv, target) in due_now {
                 if let Some(l) = self.live.get_mut(&activity) {
                     l.moves.remove(&m.body);
                 }
                 let found = library.iter().find(|x| x.name == mv);
                 let aimed = match found {
-                    Some(f) => self.aim(c, moves, due, mint, geo, m.body, f, m.body, start),
+                    Some(f) => self.aim(c, moves, due, mint, geo, m.body, f, target, start),
                     None => refuse("move-unknown", mv.as_str()),
                 };
                 let n = match aimed {
@@ -1934,7 +1975,11 @@ impl Activities {
                     (r.map(|r| &r.name), r.and_then(|r| kind.arranged(r)))
                 })
                 .collect();
-            let in_shape = places::in_shapes(&arranged);
+            // #6491: in pairs, each member stands at its pair's place, which no join or leave of another moves.
+            let in_shape = match kind.paired() {
+                Some(a) => places::in_pairs(&l.node, a),
+                None => places::in_shapes(&arranged),
+            };
             // How far the shape reaches from its middle at the count now: a member in it is walked from within its
             // role's `within` beyond that (a ring of thirty is wider than a small ring's `within`).
             let reach = in_shape
@@ -2056,10 +2101,12 @@ impl Activities {
         // A hold (T2) lasts while both stay: when one leaves, the rest leave it too, so nobody is kept in a hold that
         // is over and the next hold between them starts.
         // 0.135 G2: a follow is over for both when either leaves, as a hold is.
+        // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
         let holds = self.live.get(&activity).is_some_and(|l| {
+            let kind = &self.kinds[&l.kind];
             l.node.members.iter().any(|m| m.body == body)
-                && (self.kinds[&l.kind].follows.is_some()
-                    || l.moves.values().any(|n| held(moves, *n)))
+                && (kind.follows.is_some()
+                    || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
         let at = self.leave_one(tree, c, moves, due, mint, ask, body, activity)?;
         if holds {
@@ -2099,13 +2146,22 @@ impl Activities {
         if !l.node.members.iter().any(|m| m.body == body) {
             return Ok(ask.at);
         }
-        self.let_go(tree, c, moves, due, ask, activity)?;
+        // #6491: in pairs, only the leaver's hold and its partner's are let go.
+        let only = (self.kinds[&l.kind].paired().is_some())
+            .then(|| BTreeSet::from_iter([Some(body), l.node.partner(body)].into_iter().flatten()));
+        self.let_go(tree, c, moves, due, ask, activity, only.as_ref())?;
         let l = self.live.get(&activity).expect("live above");
         let Some(i) = l.node.members.iter().position(|m| m.body == body) else {
             return Ok(ask.at);
         };
         let mut node = l.node.clone();
         let member = node.members.remove(i);
+        // #6491: two left alone pair up; the one that changes place walks to it.
+        let closed = if self.kinds[&l.kind].paired().is_some() {
+            node.close_pairs()
+        } else {
+            Vec::new()
+        };
         let audience = l.audience;
         let within = self.kinds[&l.kind].leave_within;
         // B10: the role's link on the activity's thing goes with the membership.
@@ -2114,16 +2170,12 @@ impl Activities {
             .into_iter()
             .collect();
         let mut changes = vec![Change::Unlink { link: member.link }];
-        changes.push(if node.members.is_empty() {
-            Change::Remove { node: activity }
+        if node.members.is_empty() {
+            changes.push(Change::Remove { node: activity });
         } else {
-            Change::Set {
-                node: activity,
-                field: F_MEMBERS,
-                to: node.members_value(),
-                by: None,
-            }
-        });
+            let kind = l.kind.clone();
+            changes.extend(self.members_set(&kind, activity, &mut node));
+        }
         self.write_with(
             tree,
             activity,
@@ -2158,13 +2210,23 @@ impl Activities {
             self.frames.remove(&activity);
             self.stands.remove(&activity);
         } else if self.started(activity)
-            && self
-                .live
-                .get(&activity)
-                .is_some_and(|l| self.kinds[&l.kind].shaped())
+            && self.live.get(&activity).is_some_and(|l| {
+                let kind = &self.kinds[&l.kind];
+                kind.shaped() && kind.paired().is_none()
+            })
         {
-            // #6481: a shape sized by its count closes up: every member left takes its place again.
+            // #6481: a shape sized by its count closes up: every member left takes its place again. In pairs (#6491)
+            // each pair keeps its place, and one whose partner left waits on its own for the next to join.
             self.mark_places(activity, None);
+        } else if self.started(activity) {
+            // #6491: one alone that took the free place of another alone walks to it; the two hold on the next beat.
+            for b in closed {
+                let partner = self.live.get(&activity).and_then(|l| l.node.partner(b));
+                for x in std::iter::once(b).chain(partner) {
+                    self.stalled.remove(&(activity, x));
+                }
+                self.mark_places(activity, Some(b));
+            }
         }
         if self.holding.get(&body) == Some(&activity) {
             self.holding.remove(&body);
@@ -2277,8 +2339,9 @@ impl Activities {
             .collect()
     }
 
-    /// Releases every member's held move in `activity` (0.134 T2), so both hands come free, each written for viewers
-    /// as its record again, ended `released`, caused by `ask`.
+    /// Releases every member's held move in `activity` (0.134 T2), or only those of `only` (#6491: a pair's), so both
+    /// hands come free, each written for viewers as its record again, ended `released`, caused by `ask`.
+    #[allow(clippy::too_many_arguments)]
     fn let_go(
         &mut self,
         tree: &mut Tree,
@@ -2287,6 +2350,7 @@ impl Activities {
         due: &mut DueList,
         ask: Ask,
         activity: Id,
+        only: Option<&BTreeSet<Id>>,
     ) -> R<()> {
         let Some(l) = self.live.get(&activity) else {
             return Ok(());
@@ -2295,7 +2359,7 @@ impl Activities {
         let held: Vec<(Id, Instance)> = l
             .moves
             .iter()
-            .filter(|(_, n)| held(moves, **n))
+            .filter(|(b, n)| held(moves, **n) && only.is_none_or(|o| o.contains(b)))
             .map(|(b, n)| (*b, *n))
             .collect();
         for (body, n) in held {
@@ -2517,6 +2581,8 @@ impl Activities {
             };
             let links: BTreeSet<Id> = tree.links_at(*id).iter().map(|e| e.link).collect();
             node.members.retain(|m| links.contains(&m.link));
+            // #6491: a member gone with its link is no one's partner (its place is free; nobody else moves).
+            a.pair(&n.kind, &mut node);
             let mut drivers = BTreeMap::new();
             let under = parent(tree, *id).unwrap_or(*id);
             let bound = a.binds(tree, &n.kind, under);
