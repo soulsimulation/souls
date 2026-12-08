@@ -613,7 +613,8 @@ export class WorldDirector {
     const now = input.now, mem = this.memory.list;
     if (!mem.length || c.key === this.current?.key) return 0;
     const left = this.left(c), mine = !!input.mine?.size && c.members.some(id => input.mine!.has(id));
-    if (now - left < (mine ? MINE_RETURN : RETURN) && !this.developed(c, input, left)) return 1;
+    // (#6883: Souls together, tier 1, are not kept away while they last: the viewer is there for them)
+    if (c.tier !== 1 && now - left < (mine ? MINE_RETURN : RETURN) && !this.developed(c, input, left)) return 1;
     const f = input.bodies.find(b => b.id === c.focus), place = f ? cell(f.p) : null, last = mem.filter(r => !r.view).slice(-PLACE_RUN);
     if (place && c.tier !== 1 && last.length === PLACE_RUN && last.every(r => r.place === place && r.key !== c.key)) return 5;
     return 0;

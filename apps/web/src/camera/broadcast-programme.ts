@@ -15,11 +15,14 @@
 // - #6883: never back to Souls just left. A beat's Souls (a scene: its group's members; else its lead) that left the
 //   screen less than `again` seconds ago are not filmed again by the timetable, the whole rule or a choice's next beat:
 //   the timetable goes on to a member not yet shown, and a choice with nothing new left is answered `{ why: 'spent' }`
-//   (the caller rejects it, and the director, whose memory holds the same bound, chooses something else).
+//   (the caller rejects it, and the director, whose memory holds the same bound, chooses something else); a choice
+//   of Souls together (tier 1) is never spent while it lasts: the shot on screen goes on from a fresh angle.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
-export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true };
+export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
+  /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
+  tier?: number | null };
 
 /** #6507 bounds 2 and 4: a beat opens on a framing clearly unlike the one in hand (the planner's `fresh`, measured by
  *  the executor's cut test, `clearlyUnlike`) when it films the same lead as the beat before it (no new subject), or when
@@ -135,7 +138,7 @@ export class Programme {
       return this.shown(this.cur, t);
     }
     let want = this.want(t, choice, group, drawn);
-    if (!want) { this.cur = null; return { why: 'spent' }; }
+    if (!want) { const on = this.stay(t, choice, drawn); if (!on) { this.cur = null; return { why: 'spent' }; } return on; }
     // #5708: the framing on screen has run `hold` seconds since the last cut: the next beat of the scene, or the same
     // Soul again, as a fresh cut (at most one try a `hold`: a planner that finds no other framing is not asked each frame)
     if (cur && drawn(cur.lead) && t - Math.max(last, this.forcedAt) >= PROGRAMME.hold) {
@@ -145,11 +148,20 @@ export class Programme {
     }
     // #6883: within one choice, a beat that would bring back Souls left less than `again` seconds ago is not made: the
     // choice has nothing new left (its first beat is the director's to choose, and its bounds are the same)
-    if ((cur && want !== cur && cur.key === choice.key && this.back(this.souls(want), t))) { this.cur = null; return { why: 'spent' }; }
+    if ((cur && want !== cur && cur.key === choice.key && this.back(this.souls(want), t))) { const on = this.stay(t, choice, drawn); if (!on) { this.cur = null; return { why: 'spent' }; } return on; }
     const own = !!cur && want.key === cur.key && want.scene !== null && want.scene === cur.scene;
     if (cur && want !== cur && want.lead !== cur.lead && t - lastCutAt < (own ? PROGRAMME.shot : PROGRAMME.cut) && drawn(cur.lead)) return this.shown(cur, t);
     this.cur = want;
     return this.shown(want, t);
+  }
+
+  /** #6883: Souls together are not left while they last: the shot on screen again, from a fresh angle (staying is no
+   *  return). null: not tier 1, or nothing of it on screen. */
+  private stay(t: number, choice: ProgrammeChoice, drawn: (id: string) => boolean): Held | null {
+    const cur = this.cur;
+    if (choice.tier !== 1 || !cur || cur.key !== choice.key || !drawn(cur.lead)) return null;
+    this.cur = { ...cur, n: cur.n + 1, until: t + this.length(cur.kind === 'member' ? 'member' : 'scene', cur.scene ?? cur.lead, cur.n + 1), fresh: true };
+    return this.shown(this.cur, t);
   }
 
   private shown(b: Held, t: number): Held {

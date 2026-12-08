@@ -201,6 +201,14 @@ test('within a choice no Souls come back within `again` seconds of leaving the s
   }
 });
 
+test('Souls together (tier 1) are never spent: once each is shown, the shot on screen goes on from a fresh angle (#6883)', () => {
+  const c = { ...choice('conversation:a', 'a', ['a', 'b', 'c']), tier: 1 }, g = group('group:1', 5, ['a', 'b', 'c']);
+  const { beats } = hold(new Programme(1), c, g, 120);
+  assert.ok(beats.at(-1)!.t > 80, `still filmed at ${beats.at(-1)!.t} s`);
+  const after = beats.slice(4);
+  assert.ok(after.length >= 1 && after.every((b) => b.fresh && b.lead === beats[3].lead), after.map((b) => `${b.kind}:${b.lead}`).join());
+});
+
 test('stuck for 5 s rejects the choice', () => {
   const p = new Programme(6);
   assert.ok(isBeat(p.next(0, choice('soul:a', 'a'), null, 0, 4.9)));
