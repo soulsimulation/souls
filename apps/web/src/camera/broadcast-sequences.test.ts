@@ -245,6 +245,9 @@ test('a group of three or more is filmed whole, whatever the choice, and never a
   assert.ok(whole.length >= 2, whole.join());
   for (let i = 1; i < whole.length; i++) assert.ok(whole[i][0] - whole[i - 1][1] >= PROGRAMME.again - 0.5, `back after ${whole[i][0] - whole[i - 1][1]} s`);
   assert.ok(!beats.some((b) => b.lead === 'group:8'), 'a pair is not pulled in');
+  // #7010: wide the first time; once the group has had its wide, the medium across it
+  const scales = beats.filter((b) => b.kind === 'scene' && b.lead === 'group:9').map((b) => `${b.scale}:${b.move}`);
+  assert.deepEqual(scales.slice(0, 2), ['W:pull-out', 'M:pan'], scales.join());
   // a group of three that is the choice's own scene is shown whole by its own beats: nothing extra
   const own = hold(new Programme(8), choice('group:p', 'p', ['p', 'q', 'r']), crowd, 120, [crowd]);
   assert.ok(!own.beats.some((b) => b.why === 'whole'), own.beats.map((b) => b.why).join());
@@ -339,4 +342,126 @@ test('#6510: a close held through a spoken line gives way to a Soul and a thing 
   // a Soul and a thing, the director's next choice: filmed at once (any other choice waits for the line, #6509)
   const next = p.next(41, { ...choice('made:shrub', 'x'), tier: 2, story: { things: ['shrub'] } }, null, -Infinity, 0, () => true, [], speaking());
   assert.ok(isBeat(next) && next.lead === 'x', JSON.stringify(next));
+});
+
+test('#7010: the scene on screen chosen under another key goes on with its sequence, and its close is not begun anew', () => {
+  // the director draws the same three Souls as a conversation, then as their activity, and back, every 6 s
+  const g = group('group:1', 5, ['a', 'b', 'c']), keys = ['conversation:a', 'activity:x'];
+  const run = (flap: boolean) => {
+    const p = new Programme(3), beats: (Beat & { t: number })[] = [];
+    let cutAt = -Infinity;
+    for (let t = 0; t < 90; t += 0.25) {
+      const key = flap ? keys[Math.floor(t / 6) % 2] : keys[0];
+      const b = p.next(t, { key, focus: 'a', members: ['a', 'b', 'c'], tier: 1 }, { ...g, age: g.age + t }, cutAt, 0, () => true, [], {});
+      assert.ok(isBeat(b));
+      const last = beats.at(-1);
+      if (!last || !same(last, b)) { beats.push({ ...b, t }); if (!last || last.lead !== b.lead || last.kind !== b.kind) cutAt = t; }
+    }
+    return beats;
+  };
+  const one = run(false), two = run(true);
+  assert.deepEqual(two.map((b) => `${b.why}:${b.lead}@${b.t}`), one.map((b) => `${b.why}:${b.lead}@${b.t}`), 'the same beats at the same times, whatever key the Souls are chosen under');
+  assert.equal(two.filter((b) => b.why.startsWith('establish')).length, 1, 'established once');
+});
+
+test('#7010: Souls together that stay on screen stay for a beat\'s length, not from close to angle and back each frame', () => {
+  // three talk and each is filmed; they then stand as a new group (a new id) and one of them, just on screen, begins
+  // a gesture: the close would bring that Soul back, so the programme stays on the Soul it films
+  const p = new Programme(5), c = story(['a', 'b', 'c']);
+  let g = group('group:1', 5, ['a', 'b', 'c']), cutAt = -Infinity;
+  const beats: (Beat & { t: number })[] = [];
+  for (let t = 0; t < 110; t += 0.25) {
+    if (t === 60) g = group('group:2', 3, ['a', 'b', 'c']);
+    const lead = beats.at(-1)?.lead, other = ['a', 'b', 'c'].find((id) => id !== lead)!;
+    const b = p.next(t, c, { ...g, age: g.age + t }, cutAt, 0, () => true, [], t >= 60 ? { acting: new Map([[other, t]]) } : {});
+    assert.ok(isBeat(b));
+    const last = beats.at(-1);
+    if (!last || !same(last, b)) { beats.push({ ...b, t }); if (!last || last.lead !== b.lead || last.kind !== b.kind) cutAt = t; }
+  }
+  const told = beats.map((b) => `${b.why}:${b.lead}:${b.scale}@${b.t}`).join();
+  assert.ok(beats.some((b) => b.why === 'stay'), told);
+  for (let i = 1; i < beats.length; i++) if (beats[i - 1].why === 'stay') assert.ok(beats[i].t - beats[i - 1].t >= 4, `a stay of ${beats[i].t - beats[i - 1].t} s: ${told}`);
+});
+
+test('#7010: a cutaway goes to an onlooker only when a member can be filmed after it, and the angle is never of the onlooker', () => {
+  // a pair talk with a Soul standing by: both were just on screen, so no member could follow the onlooker
+  const talk = (): ProgrammeTalk => ({ onlookers: ['z'] });
+  const pair = film(new Programme(2), story(['a', 'b']), group('group:1', 5, ['a', 'b']), 0, 100, -Infinity, talk);
+  assert.ok(!pair.some((b) => b.lead === 'z'), pair.map((b) => `${b.why}:${b.lead}`).join());
+  // (before: cutaway to z, then the angle, the next cutaway and the next angle on z)
+  const lone = new Programme(2), c = story(['a', 'b', 'c']), g = group('group:2', 5, ['a', 'b', 'c']);
+  // three talk, and only `a` is drawn at first: `b` and `c` have not been on screen, so the onlooker may be cut to
+  const there = (id: string, t: number) => id === 'a' || id === 'z' || id === 'group:2' || t >= 20;
+  const three = film(lone, c, g, 0, 100, -Infinity, talk, there);
+  const i = three.findIndex((b) => b.lead === 'z');
+  if (i >= 0) { assert.equal(three[i].why, 'cutaway'); assert.notEqual(three[i + 1]?.lead, 'z', three.map((b) => `${b.why}:${b.lead}`).join()); }
+  assert.ok(!three.some((b) => b.why === 'angle' && b.lead === 'z'), three.map((b) => `${b.why}:${b.lead}`).join());
+});
+
+test('#7010: a scene returned to with every member just on screen opens on its medium, not on one more wide', () => {
+  const p = new Programme(2), g = group('group:1', 5, ['a', 'b']), c = choice('group:a', 'a', ['a', 'b']);
+  assert.equal(film(p, c, g, 0, 20)[0].scale, 'W');
+  film(p, choice('soul:a', 'a'), null, 20, 6); film(p, choice('soul:b', 'b'), null, 26, 6); film(p, choice('soul:x', 'x'), null, 32, 6);
+  const back = film(p, c, g, 38, 2)[0];
+  assert.ok(back.kind === 'scene' && back.why === 'establish-again' && back.scale === 'M' && !back.wide, `${back.kind} ${back.why} ${back.scale}`);
+});
+
+test('#7010: a Soul already acting when it is chosen has its close after the medium has settled, once', () => {
+  // (on main the close waited for a gesture begun during the beat: a Soul chosen while it danced was a medium throughout)
+  const acting = (): ProgrammeTalk => ({ acting: new Map([['a', -30]]) });
+  const beats = film(new Programme(6), choice('soul:a', 'a'), null, 0, 60, -Infinity, acting);
+  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}`), ['soul:M', 'act:C', 'thing:W'], beats.map((b) => `${b.why}@${b.t}`).join());
+  assert.ok(Math.abs(beats[1].t - PROGRAMME.settle) <= 0.25, `the close once the medium has settled: ${beats[1].t}`);
+  // a Soul that does nothing has none
+  assert.deepEqual(film(new Programme(6), choice('soul:a', 'a'), null, 0, 60).map((b) => b.why), ['soul']);
+});
+
+test('#7010: the whole rule does not cut into a beat just begun: it waits for the beat\'s end', () => {
+  // (on main a close begun by a move, no cut, was left for the group a third of a second later)
+  const p = new Programme(3), pair = group('group:1', 5, ['a', 'b']), crowd = group('group:9', 50, ['x', 'y', 'z']), c = story(['a', 'b']);
+  const beats: (Beat & { t: number })[] = [];
+  // the planner cuts once, at the start: every later beat begins by a move, so the shot on screen is old all along
+  for (let t = 0; t < 60; t += 0.25) {
+    const b = p.next(t, c, { ...pair, age: pair.age + t }, 0, 0, () => true, [{ ...crowd, age: crowd.age + t }], {});
+    if (!isBeat(b)) break;
+    const last = beats.at(-1);
+    if (!last || !same(last, b)) beats.push({ ...b, t });
+  }
+  const i = beats.findIndex((b) => b.why === 'whole');
+  assert.ok(i > 0, beats.map((b) => `${b.why}@${b.t}`).join());
+  const before = beats[i - 1], ran = beats[i].t - before.t, step = PROGRAMME.sequence.find((s) => s.why === before.why)!;
+  assert.ok(ran >= Math.min(step.len[0], PROGRAMME.shot) - 0.25, `the ${before.why} before it ran ${ran} s`);
+  for (let k = 1; k < beats.length; k++) assert.ok(beats[k].t - beats[k - 1].t >= 3.75, `no beat under 4 s: ${beats[k - 1].why} ran ${beats[k].t - beats[k - 1].t}`);
+});
+
+test('#7010: never a third medium in a row where the rule has another scale: a scene returned to, one that stays, a Soul acting', () => {
+  const two: ProgrammeTalk = { prior: [{ scale: 'M' }, { scale: 'M' }] }, one: ProgrammeTalk = { prior: [{ scale: 'C' }, { scale: 'M' }] };
+  // a scene returned to with every member just on screen: its medium (7012), but its wide after two mediums
+  const back = (talk: ProgrammeTalk) => {
+    const p = new Programme(2), g = group('group:1', 5, ['a', 'b']), c = { ...choice('group:a', 'a', ['a', 'b']), tier: 1 };
+    const first = film(p, c, g, 0, 40);
+    assert.ok(first.some((b) => b.lead === 'a') && first.some((b) => b.lead === 'b'), 'both members have been filmed');
+    film(p, choice('soul:x', 'x'), null, 40, 10);
+    return film(p, c, g, 50, 1, -Infinity, () => talk)[0];
+  };
+  assert.equal(`${back(one).why}:${back(one).scale}`, 'establish-again:M');
+  assert.equal(`${back(two).why}:${back(two).scale}`, 'establish-again:W');
+  // a Soul acting when it is chosen: its medium first, but its close at once after two mediums; one doing nothing, its medium
+  const soul = (talk: ProgrammeTalk) => film(new Programme(6), choice('soul:a', 'a'), null, 0, 1, -Infinity, () => talk)[0];
+  assert.equal(soul({ ...one, acting: new Map([['a', -30]]) }).scale, 'M');
+  assert.equal(`${soul({ ...two, acting: new Map([['a', -30]]) }).why}:${soul({ ...two, acting: new Map([['a', -30]]) }).scale}`, 'act:C');
+  assert.equal(soul(two).scale, 'M');
+});
+
+test('#7010: the closing wide runs its length when its Souls are chosen under another key for a moment', () => {
+  // (on main the other key opened the scene anew for a frame, and the closing began again)
+  const p = new Programme(4), g = group('group:1', 5, ['a', 'b']), c = story(['a', 'b']), other = { ...choice('pair:a', 'a', ['a', 'b']), tier: 1 };
+  const seen: string[] = [];
+  for (let t = 0; t < 9.5; t += 0.25) {
+    const flick = t === 6;
+    const b = p.next(t, flick ? other : c, { ...g, age: g.age + t }, 0, 0, () => true, [], flick ? {} : { ended: t >= 4 });
+    if (!isBeat(b)) break;
+    if (t >= 4 && seen.at(-1) !== b.why) seen.push(b.why);
+  }
+  assert.deepEqual(seen, ['closing'], seen.join());
 });

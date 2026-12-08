@@ -350,7 +350,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   // the directory's world list names them; quiet is unlisted
   const { createServer } = await import('node:http');
   const directory = createServer((req, res) => res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' })
-    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000, souls: 3 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
+    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000, souls: 3, activities: 1 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, started = [];
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, v2DirectoryUrl: `http://127.0.0.1:${D}`,
@@ -364,6 +364,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
   assert.deepEqual(list.worlds.map(w => w.slug).sort(), ['eden', 'fresh'], 'the unlisted, previewed and archived routes are not listed');
   assert.equal(fresh.souls, 3, '26 Nov: the Souls in it now, from the directory\'s row');
+  assert.equal(fresh.activities, 1, '#6808: its started joint activities, from the directory\'s row');
 
   const page = await get('/w/fresh/');
   assert.equal(page.status, 200); assert.equal(page.headers.get('x-souls-engine'), 'new');
@@ -502,7 +503,7 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
   // the directory's world list counts the Souls in eden now (worldd's health.json, read by directoryd's list)
   const { createServer } = await import('node:http');
   let directoryAsked = 0;
-  const directory = createServer((req, res) => { directoryAsked += req.url === '/v1/worlds'; res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden', souls: 4 }] })); });
+  const directory = createServer((req, res) => { directoryAsked += req.url === '/v1/worlds'; res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden', souls: 4, activities: 2 }] })); });
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
   t.after(() => directory.close());
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, asked = [];
@@ -543,6 +544,9 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
   // 26 Nov: the registry's 23 is the old engine's count (the homepage showed "Eden 2026 · 23 Souls" while Explore listed 4):
   // the card shows the Souls in it now, the directory's count, and no "things" figure from the old engine
   assert.deepEqual([listed.souls, listed.entities], [4, null], 'the new engine\'s Souls, not the old engine\'s 23 Souls and 5020 things');
+  // #6808: a moved world's started joint activities are its directory row's; a world the old engine runs counts none
+  const all = (await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds;
+  assert.deepEqual(all.map(w => [w.slug, w.activities]).sort(), [['eden', 2], ['other', null]]);
   // the list asks the directory at most every 10 s, whatever the page asks
   for (let i = 0; i < 20; i++) await fetch(`${base}/__sim/worlds.json`).then(r => r.arrayBuffer());
   assert.equal(directoryAsked, 1, 'twenty more lists, no more asks of the directory');
@@ -812,4 +816,93 @@ test('#6341: a new-engine world serves every file its release lists, and a newly
   // a listed file that is missing: the fence says the client is unavailable
   rmSync(join(client, 'later.md'));
   const gone = await get('/later.md'); assert.equal(gone.status, 503); assert.equal((await gone.json()).code, 'cutover.client-unavailable');
+});
+
+test('#6537: the fence gives the launcher a gateway to dial only where the one check (world-machines.mjs) accepts it: 127.0.0.1 here as before, its machine\'s listed address elsewhere', t => {
+  const dir = mkdtempSync(new URL('machines-', scratch)), routesFile = join(dir, 'routes.json'), machines = join(dir, 'machines.json');
+  const env = { SOULS_MACHINES: process.env.SOULS_MACHINES, SOULS_MACHINE: process.env.SOULS_MACHINE, SOULS_MACHINES_OWNER: process.env.SOULS_MACHINES_OWNER };
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const row = (gateway, machine) => ({ gateway, stream: '/s/x/', canonical: true, ...(machine ? { machine } : {}) });
+  writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: {
+    lab: row('http://localhost:7312'), near: row('http://127.0.0.1:7313', 'm1'), far: row('http://10.0.0.2:7314', 'm2'), stray: row('http://10.0.0.9:7315', 'm2'), bare: row('http://10.0.0.2:7316'),
+    odd: row('https://127.0.0.1:7317'), crossed: row('http://127.0.0.1:7318', 'm2'), portless: row('http://10.0.0.2', 'm2'), second: row('http://127.0.0.2:7319'), six: row('http://[::1]:7320'), plain: row('http://127.0.0.1:7321') } }));
+  const fence = cutoverFence({ binding: { oldWorldId: 'lab-1', canonicalSlug: 'lab', routesFile, clientDir: join(dir, 'client') } });
+  const dials = () => Object.fromEntries(['lab', 'near', 'far', 'stray', 'bare', 'odd', 'crossed', 'portless', 'second', 'six', 'plain'].map((slug) => { const a = fence.agent(slug, '/v2/ws'); return [slug, a?.port ? `${a.host}:${a.port}` : null]; }));
+  const none = { near: null, far: null, stray: null, bare: null, odd: null, crossed: null, portless: null, second: null, six: null };
+  // no machines list: exactly what the launcher dialled before the list existed: 127.0.0.1, for `127.0.0.1` or `localhost`
+  // with a port, and no other loopback address; a route that names a machine is refused
+  process.env.SOULS_MACHINES = join(dir, 'none.json'); delete process.env.SOULS_MACHINE; process.env.SOULS_MACHINES_OWNER = String(process.getuid());
+  const before = { ...none, lab: '127.0.0.1:7312', plain: '127.0.0.1:7321' };
+  assert.deepEqual(dials(), before);
+  assert.deepEqual(fence.gatewayAt({ slug: 'lab', worldId: 'lab-1' }), { host: '127.0.0.1', port: 7312 }, 'the world list\'s look asks the same place');
+  // a list: this machine's worlds at 127.0.0.1, another machine's at its listed address, anything else nowhere
+  writeFileSync(machines, JSON.stringify({ schema: 'souls/machines/1', machines: { m1: { address: '10.0.0.1', memory_bytes: 2 ** 36, accepts: false }, m2: { address: '10.0.0.2', memory_bytes: 2 ** 36, accepts: true } } }));
+  chmodSync(machines, 0o644);
+  process.env.SOULS_MACHINES = machines; process.env.SOULS_MACHINE = 'm1';
+  assert.deepEqual(dials(), { ...before, near: '127.0.0.1:7313', far: '10.0.0.2:7314' });
+  // a list that is refused (it does not name this machine; then one others may write; then one root does not own): said
+  // by name, the worlds here are dialled as with no list, and a world that names a machine nowhere
+  const said = [], error = console.error;
+  console.error = (line) => said.push(String(line));
+  try {
+    process.env.SOULS_MACHINE = 'm7';
+    assert.deepEqual(dials(), before);
+    process.env.SOULS_MACHINE = 'm1'; chmodSync(machines, 0o666);
+    process.env.SOULS_MACHINES_OWNER = `${process.getuid()} `;   // a new key, so the list is read again
+    assert.deepEqual(dials(), before);
+    chmodSync(machines, 0o644); process.env.SOULS_MACHINES_OWNER = String(process.getuid() + 1);
+    assert.deepEqual(dials(), before);
+  } finally { console.error = error; }
+  assert.equal(said.length, 3, 'once for each refused list');
+  assert.ok(said[0].includes('machines-unconfigured') && said[0].includes('not in the list'), said[0]);
+  assert.ok(said[1].includes('machines-unconfigured') && said[1].includes('writable by its group or by others'), said[1]);
+  assert.ok(said[2].includes('machines-unconfigured') && said[2].includes('not owned by'), said[2]);
+});
+
+test('#6537: a world on another listed machine is listed running while its gateway answers there, and its agents\' paths and socket reach that gateway', async t => {
+  const dir = mkdtempSync(new URL('6537-launcher-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json'), webDir = join(dir, 'web'), machines = join(dir, 'machines.json');
+  mkdirSync(data); mkdirSync(clientDir); mkdirSync(webDir);
+  writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>');
+  const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(clientDir, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
+  writeFileSync(join(clientDir, 'soul-client.json'), JSON.stringify(listing(described, [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')])));
+  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner', seq: 1 }] }));
+  const { createServer } = await import('node:http');
+  // Machine 2's address here is the one address a test can always listen on and reach; machine 1's own (this machine's)
+  // is one nothing listens on, so an answer can only have come from the address the list gives machine 2.
+  const M2 = '127.0.0.1', asked = [];
+  const far = createServer((req, res) => { asked.push(`${req.method} ${req.url}`); res.writeHead(req.url === '/v2/kinds' ? 200 : 404, { 'content-type': 'text/plain' }).end(req.url === '/v2/kinds' ? 'kinds of far' : ''); });
+  far.on('upgrade', (req, socket) => { asked.push(`UPGRADE ${req.url}`); socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'); });
+  const farPort = await testPort(1); await new Promise(r => far.listen(farPort, M2, r));
+  writeFileSync(machines, JSON.stringify({ schema: 'souls/machines/1', machines: { m1: { address: '10.255.255.1', memory_bytes: 2 ** 36, accepts: false }, m2: { address: M2, memory_bytes: 2 ** 36, accepts: true } } }));
+  chmodSync(machines, 0o644);
+  writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: {
+    eden: { gateway: 'http://127.0.0.1:1', stream: '/s/eden/', canonical: true },
+    far: { machine: 'm2', gateway: `http://${M2}:${farPort}`, stream: '/s/w/far/', canonical: true },
+    stray: { machine: 'm2', gateway: `http://10.255.255.9:${farPort}`, stream: '/s/w/stray/', canonical: true } } }));
+  const env = { SOULS_MACHINES: process.env.SOULS_MACHINES, SOULS_MACHINE: process.env.SOULS_MACHINE, SOULS_MACHINES_OWNER: process.env.SOULS_MACHINES_OWNER };
+  process.env.SOULS_MACHINES = machines; process.env.SOULS_MACHINE = 'm1'; process.env.SOULS_MACHINES_OWNER = String(process.getuid());
+  const directory = createServer((req, res) => res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden' }, { name: 'far', label: 'Far' }, { name: 'stray', label: 'Stray' }] })));
+  const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
+  const P = await testPort(3), base = `http://127.0.0.1:${P}`;
+  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, base: '/', log: () => {}, eager: 0, prewarm: false, gatewayLookMs: 100,
+    cutoverBinding: { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir }, v2DirectoryUrl: `http://127.0.0.1:${D}`,
+    command: () => { throw Error('no old world is started here'); } });
+  t.after(async () => { await launcher.close(); for (const s of [far, directory]) { s.close(); s.closeAllConnections?.(); } rmSync(dir, { recursive: true, force: true }); for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const list = async () => Object.fromEntries((await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds.map(w => [w.slug, w]));
+  const l = await list();
+  assert.deepEqual([l.far?.status, l.far?.engine], ['running', 'new'], 'the world on machine 2 answers at machine 2\'s listed address: running');
+  assert.ok(asked.includes('GET /'), 'the look asked the gateway on its machine');
+  // an agent's path of that world, through the launcher's own relay, with a made-up host and forwarding headers
+  const kinds = await fetch(`${base}/w/far/v2/kinds`, { headers: { authorization: 'Bearer soul-token', 'x-forwarded-host': '127.0.0.1:1', forwarded: 'host=127.0.0.1:1' } });
+  assert.deepEqual([kinds.status, await kinds.text()], [200, 'kinds of far']);
+  // its agents' socket
+  const { connect } = await import('node:net');
+  const upgraded = await new Promise((ok, fail) => { const c = connect(P, '127.0.0.1', () => c.write(`GET /w/far/v2/ws HTTP/1.1\r\nHost: 127.0.0.1:${P}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`)); let got = ''; c.on('data', d => { got += d; }); c.on('close', () => ok(got)); c.on('error', fail); });
+  assert.match(upgraded, /^HTTP\/1\.1 101 /, 'the socket reached the gateway on machine 2');
+  assert.ok(asked.includes('UPGRADE /v2/ws'));
+  // a route that names machine 2 and points at an unlisted address is dialled nowhere
+  if (l.stray) assert.equal(l.stray.status, 'not-answering');
+  const stray = await fetch(`${base}/w/stray/v2/kinds`);
+  assert.ok(stray.status === 503 || stray.status === 404, `stray: ${stray.status}`);
+  assert.ok(asked.every((a) => !a.includes('stray')), 'nothing asked machine 2 for the stray world');
 });

@@ -14,6 +14,8 @@
 #                                               watch.tar; v2/docs/runbook/alerts.md)
 #   bash install.sh mcp <out> <wasm pkg dir> <version>   the chat-app connector alone, as $LIB/mcp holds it
 #                                               (release.sh bundle's mcp.tar; v2/docs/runbook/mcp.md)
+#   bash install.sh appearance <out>            release.sh `appearance binding`'s tool alone, as a release's
+#                                               ops/appearance holds it (release.sh bundle; needs zod in packages/ground)
 #   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle>
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
@@ -24,9 +26,10 @@
 # souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), souls-mcp (the chat-app connector,
 # which each release moves and starts: release.sh mcp_move), and souls-cost (a service and its timer).
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
-# (souls-alarms, O2 #2731), which it enables and starts: it wakes only worlds that went to sleep, and with none it
-# waits; and the cost meter's timer (souls-cost.timer, #6588), which samples each world's use each minute and starts
-# nothing else. Uninstall stops and disables both. It never reads or
+# (souls-alarms, O2 #2731), which it enables and starts: it wakes only a world it holds asleep (its acknowledged
+# alarm, until the world says awake or an operator says stopped, #6377), and with none it waits; and the cost meter's
+# timer (souls-cost.timer, #6588), which samples each world's use each minute and starts nothing else. Uninstall
+# stops and disables both. It never reads or
 # writes today's units, users, data, proxy, DNS or firewall: it refuses, changing nothing, when anything it would
 # make is already there and not its own (install.state records what it made).
 set -euo pipefail
@@ -43,7 +46,7 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-host.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service
@@ -240,6 +243,9 @@ install_all() {
   # The mailbox key (R13): the gateways' bearer for the directory's /v1/mailbox/*, so an owner's message from the page
   # reaches the Soul's client; without it every send is refused `no-mailbox`.
   ensure_key "$ETC/mailbox.key"
+  # The host key (#6538): what the directory sends the host agent (souls-host) with each call; the same bytes on the
+  # directory's machine and on every world machine (copying it there is the install on every machine's, #6541).
+  ensure_key "$ETC/host.key"
   ensure_once "$ETC/directory.args" 640 root "$ACCOUNT" "$args"
   ensure_once "$ETC/origin.env" 640 root "$ACCOUNT" "# Browser provider: AUTH_PROVIDER=clerk, CLERK_PUBLISHABLE_KEY, CLERK_ISSUER_URL.
 # Optional CLERK_SATELLITE_DOMAIN and CLERK_SIGN_IN_URL. Never put secrets or tokens here.
@@ -377,6 +383,12 @@ check() {
   grep -qxF "would client $LIB/client (once; a release's move replaces it)" "$tmp/plan" || die "check: the served client missing from plan"
   grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
   grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
+  # The host agent (#6538): its unit, its key and its own two files beside the placement's, laid and not started.
+  for l in "file $UNITS/souls-host.service 644 root:root" "file $ETC/host.key 640 root:$ACCOUNT (once, a new key)" \
+    "file $LIB/ops/host-agent/host.mjs 644 root:root" "file $LIB/ops/machine-facts.sh 644 root:root"; do
+    grep -qxF "would $l" "$tmp/plan" || die "check: the host agent's '$l' missing from plan"
+  done
+  ! grep -qE "^would (enable|start) souls-host" "$tmp/plan" || die "check: the install would start the host agent"
   grep -qxF "would dir $DATA/views/w 755 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: views/w is not the account's in the plan"
   # The cost meter (#6588): both units, the meter beside the ops scripts, and its timer enabled and started.
   for l in "file $UNITS/souls-cost.service 644 root:root" "file $UNITS/$COST_TIMER 644 root:root" "file $LIB/ops/cost/cost.mjs 644 root:root" \
@@ -478,6 +490,7 @@ origin_files() {
   mkdir -p "$out"
   cp "$HERE/../origin/origin.mjs" "$HERE/../origin/cache.mjs" "$HERE/../origin/site.mjs" "$HERE/../origin/ops.mjs" "$HERE/../origin/owner-auth.mjs" "$HERE/../origin/world-routes.mjs" "$HERE/../origin/upgrade-refusal.mjs" "$HERE/../origin/agents.mjs" "$HERE/../../client/served/serve.mjs" "$out/"
   cp "$HERE/../../../tools/world-launcher/owner-overview-data.mjs" "$out/"
+  cp "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/"
 }
 
 # The placement and archive scripts (and give-world.mjs, an operator's, docs/operations.md), as the install and each release (release.sh placement) put them in $LIB/ops.
@@ -487,6 +500,10 @@ ops_files() {
   mkdir -p "$out/proxy"
   # is-main.mjs is tools/lib's, kept beside the scripts: their import of it resolves where they are installed ($LIB/ops).
   cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$HERE/is-main.mjs" "$HERE/give-world.mjs" "$out/"
+  # The host agent (souls-host.service, #6538) beside the placement it calls, and the facts line it reads.
+  mkdir -p "$out/host-agent"
+  cp "$HERE/host-agent/host.mjs" "$out/host-agent/"
+  cp "$HERE/machine-facts.sh" "$out/"
   cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
   # The cost meter (#6588), which souls-cost.service runs as $LIB/ops/cost/cost.mjs; it imports ../is-main.mjs.
   mkdir -p "$out/cost"
@@ -510,14 +527,17 @@ watch_files() {
 # $LIB/mcp for souls-mcp.service: app/ is the client's modules in the repository's layout (v2/client/served/build.mjs
 # payloadFiles: every file of v2/client/src and what it imports, with the packages they import by name under
 # app/node_modules), so app/v2/client/src/mcp/server.mjs and the daemons it starts run as they do in a checkout; pkg/
-# the daemon's library (replica's wasm-bindgen package); proxy/mcp-worlds.mjs (with is-main.mjs) writes the
-# connector's worlds from the placement's record; version.env the release's version, for the connector's card.
+# the daemon's library (replica's wasm-bindgen package); ops/proxy/mcp-worlds.mjs writes the connector's worlds from
+# the placement's record, with what it imports beside it as in the repository (ops/is-main.mjs, and
+# origin/world-routes.mjs with world-machines.mjs, the one check of a route's gateway, #6537), so the connector's tree
+# needs no other tree;
+# version.env the release's version, for the connector's card.
 mcp_files() {
   local out=${1:?mcp <out> <wasm pkg dir> <version>} pkg=${2:?mcp <out> <wasm pkg dir> <version>} version=${3:?mcp <out> <wasm pkg dir> <version>}
   [ -f "$pkg/replica.js" ] || die "mcp: no replica package (replica.js) at $pkg"
   [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "mcp: the version is x.y or x.y.z"
   rm -rf "$out"
-  mkdir -p "$out/app" "$out/pkg" "$out/proxy"
+  mkdir -p "$out/app" "$out/pkg" "$out/ops/proxy" "$out/origin"
   MCP_BUILD="$HERE/../../client/served/build.mjs" MCP_REPO="$(cd "$HERE/../../.." && pwd)" MCP_OUT="$out/app" node --input-type=module -e '
     import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
     import { dirname, join } from "node:path";
@@ -530,9 +550,59 @@ mcp_files() {
     if (!text["v2/client/src/mcp/server.mjs"]) throw Error("mcp: the payload has no v2/client/src/mcp/server.mjs");
   '
   cp "$pkg"/replica* "$out/pkg/"
-  cp "$HERE/is-main.mjs" "$out/"
-  cp "$HERE/proxy/mcp-worlds.mjs" "$out/proxy/"
+  cp "$HERE/is-main.mjs" "$out/ops/"
+  cp "$HERE/proxy/mcp-worlds.mjs" "$out/ops/proxy/"
+  cp "$HERE/../origin/world-routes.mjs" "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/origin/"
   printf 'MCP_VERSION=%s\n' "$version" > "$out/version.env"
+}
+
+# release.sh `appearance binding`'s tool (#6798), as each release (release.sh bundle, into ops/appearance) carries it:
+# tools/world-launcher/canonical-appearance.mjs and every file it imports (the world compiler's sources), in the
+# repository's layout, run by Node's own type stripping as in a checkout, since the host keeps no checkout of the
+# release it moves to. The workspace packages it names (@souls/ground, @souls/generators) are node_modules/@souls/<name>
+# links to their packages/ folders, as pnpm links them (Node strips no types under node_modules), and zod is vendored
+# from packages/ground, where the release run's `pnpm install --filter @souls/ground` puts it; without it this stops.
+appearance_files() {
+  local out=${1:?appearance <out>}
+  rm -rf "$out"
+  mkdir -p "$out"
+  APPEARANCE_BUILD="$HERE/../../client/served/build.mjs" APPEARANCE_REPO="$(cd "$HERE/../../.." && pwd)" APPEARANCE_OUT="$(cd "$out" && pwd)" node --input-type=module -e '
+    import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
+    import { dirname, join, relative, resolve } from "node:path";
+    const { APPEARANCE_BUILD: build, APPEARANCE_REPO: repo, APPEARANCE_OUT: out } = process.env;
+    const { vendored } = await import(build);
+    const ws = { "@souls/ground": "packages/ground", "@souls/generators": "packages/generators" };
+    const files = new Set(["tools/world-launcher/canonical-appearance.mjs"]), todo = [...files], named = new Map();
+    const add = (f) => { if (!files.has(f)) { files.add(f); if (/\.(mjs|ts)$/.test(f)) todo.push(f); } };
+    while (todo.length) {
+      const f = todo.pop(), text = readFileSync(join(repo, f), "utf8");
+      for (const m of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["\x27](\.\.?\/[^"\x27]+)["\x27]/g)) {
+        const dep = relative(repo, resolve(repo, dirname(f), m[1]));
+        if (existsSync(join(repo, dep))) add(dep);
+      }
+      for (const m of text.matchAll(/^\s*(?:import|export)\b[^"\x27]*?\bfrom\s*["\x27]([^"\x27.\/][^"\x27]*)["\x27]|\bimport\(\s*["\x27]([^"\x27.\/][^"\x27]*)["\x27]\s*\)/gm)) {
+        const spec = m[1] ?? m[2];
+        if (spec.startsWith("node:")) continue;
+        const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+        if (ws[name]) {
+          const pkg = JSON.parse(readFileSync(join(repo, ws[name], "package.json"), "utf8")), entry = pkg.exports?.["." + spec.slice(name.length)];
+          if (typeof entry !== "string") throw Error(`appearance: ${f} imports ${spec}, which ${name} does not export`);
+          add(join(ws[name], "package.json")); add(join(ws[name], entry));
+        } else if (!named.has(name)) named.set(name, f);
+      }
+    }
+    for (const f of files) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), readFileSync(join(repo, f))); }
+    for (const [name, dir] of Object.entries(ws)) {
+      if (!files.has(join(dir, "package.json"))) continue;
+      mkdirSync(join(out, "node_modules", dirname(name)), { recursive: true });
+      symlinkSync(relative(join(out, "node_modules", dirname(name)), join(out, dir)), join(out, "node_modules", name));
+    }
+    for (const [name, from] of named) {
+      if (name !== "zod") throw Error(`appearance: ${from} imports ${name}, which this payload does not carry`);
+      for (const [f, t] of Object.entries(vendored(name, "packages/ground/package.json", { strict: true }))) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), t); }
+    }
+    console.log(`appearance: ${files.size} files and ${named.size} vendored package(s) in ${out}`);
+  ' || die "appearance: the binding tool could not be put together"
 }
 
 bundle() {
@@ -608,8 +678,9 @@ main() {
     ops) ops_files "$@" ;;
     watch) watch_files "$@" ;;
     mcp) mcp_files "$@" ;;
+    appearance) appearance_files "$@" ;;
     remote) remote "$@" ;;
-    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|remote (see the top of $0)" ;;
+    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|appearance|remote (see the top of $0)" ;;
   esac
 }
 

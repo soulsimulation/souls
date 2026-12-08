@@ -63,6 +63,46 @@ test('#6372: a timer effect may keep a pending timer with keep_pending: true, an
   }
 });
 
+test('#6485: a link may go to the next holder of a role ({"next": <role>}), from the same end as the link', () => {
+  const table = load('content/kinds/games/card_table.json');
+  assert.deepEqual(F.validateEntry(table), []);
+  const i = table.forms.play_card.effects.findIndex(e => e.change === 'link');
+  const p = `forms.play_card.effects.${i}.from`;
+  const e1 = copy(table); e1.forms.play_card.effects[i].from = {next: 'nobody'}; refused(e1, `${p}.next`, 'role');
+  const e2 = copy(table); e2.forms.play_card.effects[i].from = {next: 'now'}; refused(e2, `${p}.next`, 'role');
+  const e3 = copy(table); e3.forms.play_card.effects[i].from = {next: 'player', after: 1}; refused(e3, `${p}.after`, '');
+  const e4 = copy(table); e4.links.turn.from = 'body'; refused(e4, `${p}.next`, 'same end');
+  const e5 = copy(table); e5.forms.play_card.effects[i - 1].from = {next: 'player'}; refused(e5, `forms.play_card.effects.${i - 1}.from`, 'actor');
+});
+
+test('#6485: an unlink of the actor\'s may pass its link on ({"to": {"next": <role>}}): a turn handed on as its holder leaves', () => {
+  const table = load('content/kinds/games/card_table.json');
+  const i = table.forms.leave.effects.findIndex(e => e.to);
+  assert.deepEqual(table.forms.leave.effects[i].to, {next: 'player'});
+  const p = `forms.leave.effects.${i}`;
+  const e1 = copy(table); e1.forms.leave.effects[i].to = {next: 'nobody'}; refused(e1, `${p}.to.next`, 'role');
+  const e2 = copy(table); e2.forms.leave.effects[i].to = 'player'; refused(e2, `${p}.to`, 'next');
+  const e3 = copy(table); e3.forms.leave.effects[i].from = 'all'; refused(e3, `${p}.from`, 'actor');
+  const e4 = copy(table); e4.links.turn.from = 'body'; refused(e4, `${p}.to.next`, 'same end');
+  const j = table.forms.play_card.effects.findIndex(e => e.change === 'link');
+  const e5 = copy(table); e5.forms.play_card.effects[j].to = {next: 'player'}; refused(e5, `forms.play_card.effects.${j}.to`, '');
+});
+
+test('#7028: a pass on (unlink with to: {next: <role>}) after the role\'s own unlink is refused: it would find no next holder', () => {
+  for (const path of ['content/kinds/games/card_table.json', 'packages/form-rules/cases/kinds/test/story_circle.json']) {
+    const entry = load(path);
+    assert.deepEqual(F.validateEntry(entry), [], path);
+    const fx = entry.forms.leave.effects;
+    const i = fx.findIndex(e => e.to);
+    const j = fx.findIndex(e => e.change === 'unlink' && e.link === fx[i].to.next);
+    assert.ok(i >= 0 && j > i, `${path}: the pass comes before the role's own unlink`);
+    const swapped = copy(entry);
+    const s = swapped.forms.leave.effects;
+    [s[i], s[j]] = [s[j], s[i]];
+    refused(swapped, `forms.leave.effects.${j}.to.next`, 'pass-after-role-unlink');
+  }
+});
+
 test('A3: reordering a file\'s keys does not change the hash; changing a form does', () => {
   const kettle = load(ENTRIES[0]);
   const reverse = v => Array.isArray(v) ? v.map(reverse) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reverse(x)])) : v;
@@ -80,18 +120,22 @@ test('A3: reordering a file\'s keys does not change the hash; changing a form do
   assert.notEqual(hash(looks).beside, hash(kettle).beside);
 });
 
+// The old engine's Soul catalog names (its verbs, place verbs and contract tag), fixed: that engine is leaving and its
+// catalog no longer changes.
+const OLD_CATALOG_NAMES = ['bow', 'cheer', 'clap', 'dance', 'east', 'gather', 'hang-out', 'jog', 'jump', 'jumping-jacks', 'lie',
+  'nap', 'nod', 'point', 'pushups', 'rest', 'run', 'shake-head', 'sit-ground', 'situps', 'soul-catalog/1', 'stand', 'stretch',
+  'stroll', 'walk', 'walk-to', 'wander', 'wave', 'yoga'];
+
 // Today's engine's own names, read from its sources so that the list cannot fall behind them.
 function todaysNames() {
-  const schemas = read('packages/world-compiler/src/schemas.ts'), catalog = read('apps/server/src/edge/catalog/catalog.ts');
+  const schemas = read('packages/world-compiler/src/schemas.ts');
   const block = (src, start) => { const i = src.indexOf(start); assert.ok(i >= 0, start); return src.slice(i, src.indexOf('\n});', i)); };
   const names = new Set();
   for (const m of block(schemas, 'export const defSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const componentsSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const actionSchema').matchAll(/^ {2}([a-zA-Z]+):|op: z\.literal\('([a-z]+)'\)/gm)) names.add(m[1] ?? m[2]);
-  for (const m of catalog.matchAll(/\['([a-z-]+)', '/g)) names.add(m[1]);
-  for (const m of /PLACE_VERBS = \[([^\]]+)\]/.exec(catalog)[1].matchAll(/'([a-z-]+)'/g)) names.add(m[1]);
+  for (const n of OLD_CATALOG_NAMES) names.add(n);
   names.add(/DEF_SCHEMA = '([^']+)'/.exec(schemas)[1]);
-  names.add(/CATALOG_CONTRACT = '([^']+)'/.exec(catalog)[1]);
   return names;
 }
 

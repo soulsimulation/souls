@@ -1887,6 +1887,9 @@ pub struct Acts {
     /// ([`Acts::stood_away`]): such a body's standing hold ends its links when it leaves the slot, even by a form of
     /// the tie's own thing.
     away_stood: BTreeSet<Id>,
+    /// #7028: each away Soul whose leave the world's write refused ([`Acts::away_leaves`]): since when it has been
+    /// away, and how many times.
+    away_refused: BTreeMap<Id, (Micros, u32)>,
     /// Whether [`Acts::ties`] was read from the world as it stands (a restart's seated bodies), once.
     tied: bool,
     /// Whether the forms' timers the tree holds were put back on the due list (#3991), once, at the first tick.
@@ -2061,6 +2064,50 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         own: false,
         sets,
     })
+}
+
+/// #7028: how many times the world's write of an away member's leave ([`Acts::away_leaves`]) may be refused before it
+/// passes nothing on and only takes the member's links down: a turn never stays with one who has gone.
+pub const AWAY_TRIES: u32 = 6;
+
+/// #6485: the bound effects of `entry`'s own leave for one of the links `held` (their full types) that passes a link on:
+/// a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an unlink of
+/// the actor's own or its stand `here`) and passes a link on (`unlink` with `to: {next: <role>}`). `None` when it has
+/// none ([`Acts::away_leaves`]).
+fn passing_leave(
+    entry: &Json,
+    kind: &str,
+    held: &[String],
+) -> Option<Vec<skills::form_runner::Effect>> {
+    use skills::form_runner::Effect as E;
+    entry
+        .get("forms")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|(form, g)| {
+            let who = g
+                .get("who")
+                .and_then(|w| w.get("link"))
+                .and_then(Json::str)?;
+            if !held.contains(&replica::audience::link_type(kind, who)) {
+                return None;
+            }
+            let effects = skills::form_runner::bind_effects(entry, form).ok()?;
+            let rises = g
+                .get("steps")
+                .and_then(Json::arr)
+                .unwrap_or(&[])
+                .iter()
+                .all(|s| s.get("step").and_then(Json::str) == Some("rise"));
+            let only_out = effects
+                .iter()
+                .all(|e| matches!(e, E::Unlink { all: false, .. } | E::Here));
+            let passes = effects
+                .iter()
+                .any(|e| matches!(e, E::Unlink { to: Some(_), .. }));
+            (rises && only_out && passes).then_some(effects)
+        })
 }
 
 /// #6608: the fields the thing's own leave by rising sets, for links `made`: each form for one of them that only rises
@@ -2733,6 +2780,7 @@ impl Acts {
             ties: BTreeMap::new(),
             displaced: Vec::new(),
             away_stood: BTreeSet::new(),
+            away_refused: BTreeMap::new(),
             tied: false,
             timed: false,
             stocks: Arc::default(),
@@ -2895,6 +2943,168 @@ impl Acts {
     /// thing, no.
     pub fn acted(&mut self, body: Id) {
         self.away_stood.remove(&body);
+    }
+
+    /// #6485: the world's entries that take `soul` (its body `body`), away since `since`, out of each thing whose own
+    /// leave passes a link on: a form for a link the Soul (or its body) holds there, which only takes the actor out
+    /// (its steps rises, its effects unlinks of the actor's own and its stand `here`) and passes one of them on
+    /// (`unlink` with `to: {next: <role>}`, a turn). Its unlinks are written as the world, in order
+    /// ([`sim::forms::leave_links`]): the turn it held goes to the next member, or, when it was the last, is only taken
+    /// down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
+    /// thing carries `souls:member-gone` (1 the thing, 2 the body, 3 the Soul, 4 since when it has been away, 5 `1` when a
+    /// link it passed on found nobody left to take it: the round is over; 6, #7028, the refusal's name when a link could
+    /// not be passed on and was only taken down, the round over), so the rest are told why. A member away
+    /// holds up no round: without this a turn whose holder's agent dropped would wait for it.
+    pub fn away_leaves(
+        &mut self,
+        tree: &Tree,
+        soul: Id,
+        body: Id,
+        since: Micros,
+        now: Micros,
+    ) -> Vec<Effect> {
+        use replica::effects::{Cause, Envelope, Event, Rest};
+        use replica::encode::Value;
+        let mut nodes: Vec<Id> = tree
+            .links_at(soul)
+            .iter()
+            .chain(tree.links_at(body).iter())
+            .filter(|l| {
+                tree.link(l.link).is_some_and(|(_, ends, owner, _)| {
+                    let owning = match owner {
+                        replica::world_model::End::First => ends[0],
+                        replica::world_model::End::Second => ends[1],
+                    };
+                    owning == l.other
+                })
+            })
+            .map(|l| l.other)
+            .collect();
+        nodes.sort();
+        nodes.dedup();
+        // #7028: its write refused [`AWAY_TRIES`] times since it went away, nothing is passed on: its links are only
+        // taken down, so a turn never stays with it while the world is awake.
+        let no_pass = self
+            .away_refused
+            .get(&soul)
+            .filter(|&&(at, n)| at == since && n >= AWAY_TRIES)
+            .map(|&(_, n)| Refusal {
+                name: "away-leave-unwritten",
+                detail: format!("the world's write of this leave was refused {n} times"),
+            });
+        let mut out = Vec::new();
+        for node in nodes {
+            let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            let Some(entry) = entry_in(&self.kinds, tree, &n) else {
+                continue;
+            };
+            let Some(kind) = entry.get("kind").and_then(Json::str).map(str::to_owned) else {
+                continue;
+            };
+            let held: Vec<String> = tree
+                .links_at(soul)
+                .iter()
+                .chain(tree.links_at(body).iter())
+                .filter(|l| l.other == node)
+                .map(|l| tree.ty(l).as_str().to_owned())
+                .collect();
+            let leave = passing_leave(&entry, &kind, &held);
+            let Some(effects) = leave else {
+                continue;
+            };
+            let sim::forms::LeftLinks {
+                entries,
+                ended,
+                unpassed,
+            } = sim::forms::leave_links(
+                tree,
+                node,
+                soul,
+                body,
+                &effects,
+                &mut self.mint,
+                now,
+                no_pass.clone(),
+            );
+            let mut fields = BTreeMap::from([
+                (1, node.to_value()),
+                (2, body.to_value()),
+                (3, soul.to_value()),
+                (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
+                (5, Value::Uint(u64::from(ended))),
+            ]);
+            // #7028: a link it held that could not be passed on was only taken down (the round over); the world says
+            // why, by the refusal's name.
+            if let Some(r) = &unpassed {
+                eprintln!(
+                    "worldd: away {} at {}: link taken down, not passed on: {r}",
+                    replica::world_model::show(soul),
+                    replica::world_model::show(node)
+                );
+                if let Some(why) = Name::new(r.name) {
+                    fields.insert(6, Value::Text(why));
+                }
+            }
+            let said = Event {
+                name: Name::new(replica::activity::MEMBER_GONE).expect("a name"),
+                fields,
+                changes: Vec::new(),
+                rest: Rest::new(),
+            };
+            for (i, (at, audience, body)) in entries.into_iter().enumerate() {
+                let events = (i == 0).then(|| {
+                    let mut e = said.clone();
+                    if let Body::Changes(c) = &body {
+                        e.changes = (0..c.len() as u64).collect();
+                    }
+                    vec![e]
+                });
+                out.push(Effect {
+                    envelope: Envelope {
+                        sequence: 0,
+                        at: now,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience,
+                        node: at,
+                    },
+                    body,
+                    events,
+                    rest: Rest::new(),
+                });
+            }
+        }
+        out
+    }
+
+    /// #7028: the world's write of `soul`'s leave ([`Acts::away_leaves`]), away since `since`, answered at `now`: written,
+    /// its refusals are forgotten; refused, the refusal is named, counted, and the Soul is asked again shortly
+    /// ([`crate::away::Away::again`]), the next ask reading the tree as it is then. Once refused [`AWAY_TRIES`] times,
+    /// the next ask passes nothing on and only takes its links down (`away-leave-unwritten`).
+    pub fn away_leave_answered(
+        &mut self,
+        away: &mut crate::away::Away,
+        soul: Id,
+        since: Micros,
+        now: Micros,
+        written: R<()>,
+    ) {
+        let Err(r) = written else {
+            self.away_refused.remove(&soul);
+            return;
+        };
+        let tries = match self.away_refused.get(&soul) {
+            Some(&(at, n)) if at == since => n + 1,
+            _ => 1,
+        };
+        self.away_refused.insert(soul, (since, tries));
+        eprintln!(
+            "worldd: away-leave-unwritten: {} refused {tries} of {AWAY_TRIES} times, asked again: {r}",
+            replica::world_model::show(soul)
+        );
+        away.again(soul, now);
     }
 
     /// #5759, #5774: whether `body`'s form holds it where it stands up when its Soul is away: a seat of another thing (a

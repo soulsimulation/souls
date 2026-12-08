@@ -90,7 +90,14 @@ step no-dead-paths node tools/ci/no-dead-paths.mjs
 # `cargo test -p worldd` runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the
 # worldd leg with no edit here) and the doc tests.
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
-tests_rest() { step tests cargo test --workspace --exclude sim --exclude worldd --locked; }
+# The rest's doc tests run first, in their own cargo run (#6795): a test that builds a binary into this target folder
+# (`cargo build -p worldd`, with another package set) rebuilds replica's rlib, which is a cdylib too and so has no hash
+# in its file name; the doc tests of the same cargo run, after it, would then be handed that rlib and fail
+# (E0463: can't find crate for `sim`). `--all-targets` is the rest: every target but the doc tests.
+tests_rest() {
+  step tests-doc cargo test --workspace --exclude sim --exclude worldd --locked --doc
+  step tests cargo test --workspace --exclude sim --exclude worldd --locked --all-targets
+}
 tests_sim() { step tests-sim cargo test -p sim --locked; }
 tests_worldd() {
   local f args=()
@@ -175,7 +182,7 @@ tests_worldd_slots() {
 small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
 step front-paths node --test tools/ops/proxy/front-paths.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
@@ -183,7 +190,7 @@ step front-check node --test tools/ops/front-check.test.mjs
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
-step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs'
+step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).
@@ -318,7 +325,8 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
 client_steps() {
 # The pinned client walks this checkout's world (#6399): the `soul` release v2/client/release.json pins (and each one it
 # lists as supported), fetched by hash from its served set into an empty folder, pairs, looks, finds, acts and answers
-# its owner, in the shape its served skill.md gives. Never this tree's client source.
+# its owner, in the shape its served skill.md gives, and gets words kept for it while it was stopped (#6535). Never
+# this tree's client source.
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
 step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
   node --test client/test/compat/pinned/walk.test.mjs'
@@ -328,6 +336,9 @@ step client-sync node --test client/src/sync/*.test.mjs
 step client-daemon bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && node --test client/src/daemon/*.test.mjs'
 # The world's clock on every copy (E7b, #3516): world now from the root's fields, against `worldd serve` across a rate change.
 step client-clock bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && node --test client/src/clock/*.test.mjs'
+# Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
+# gateway and its own origin, behind one front origin and one relay.
+step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
 # The thin command, the brief and find (R7, #2701): 100 scripted command sequences against the same gateway and world.
 step client-command bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
   node --test --test-timeout=600000 client/src/away/*.test.mjs client/src/brief/*.test.mjs client/src/find/*.test.mjs client/src/cli/*.test.mjs client/src/shoot/*.test.mjs client/src/view/*.test.mjs client/src/home/*.test.mjs'

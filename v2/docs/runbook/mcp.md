@@ -88,7 +88,7 @@ not moved, so only the connector is tried again. The next release tries it too.
 The unit runs as `souls` in `souls.slice`, `MemoryMax=2G` with `--max-mb 1536` below it, `KillMode=mixed` and
 `OOMPolicy=continue` (a daemon killed for memory leaves the others serving), its private folder the state directory `/var/lib/souls-mcp` (0700). Before each start, `mcp-worlds.mjs` writes its
 `worlds.json` from the placement's record (`/var/lib/souls/routes/worlds.json`): each world not archived, at its own
-gatewayd on loopback. A world placed after the start is reached after the next start (each release restarts it).
+gatewayd, on loopback or at the listed address of the machine its route names ([the machines list](../machines.md#the-machines-list)). A world placed after the start is reached after the next start (each release restarts it).
 `/etc/souls/mcp.env` may set `MCP_ORIGIN` (default `https://soul.game`) and `MCP_MAX_MB`.
 
 The front door is `v2/tools/ops/proxy/soul-game-moved.caddy` (the local world's is `soul-game.caddy`): every path

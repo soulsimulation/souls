@@ -87,6 +87,48 @@
       },
       "asker": {"sees": ["public"]},
       "expect": {"verdict": "yes", "read": []}
+    },
+    {
+      "name": "deal_when_no_one_holds_the_turn",
+      "act": {"this": "t1", "form": "deal"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b1", "b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": [["t1/link/2", 0]]}
+    },
+    {
+      "name": "deal_while_a_turn_is_held",
+      "act": {"this": "t1", "form": "deal"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b1", "b2"], "turn": ["b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "already_linked", "need": 0, "read": [["t1/link/2", 1]]}
+    },
+    {
+      "name": "play_a_card_on_your_turn",
+      "act": {"this": "t1", "form": "play_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": []}
     }
   ]
 }

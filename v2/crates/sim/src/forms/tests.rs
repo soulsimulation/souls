@@ -4225,6 +4225,7 @@ fn i5873_the_effect_lands_at_the_place_before_the_moves() {
         ty: Name::new("test:dancer").expect("a name"),
         soul: false,
         most: Some(3),
+        next: None,
     };
     b.look();
     let now = b.now;
@@ -4352,6 +4353,7 @@ fn leave_own(
         ty: Name::new("test:dancer").expect("a name"),
         soul: false,
         all: false,
+        to: None,
     };
     b.look();
     let now = b.now;

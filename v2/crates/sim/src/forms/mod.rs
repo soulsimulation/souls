@@ -102,6 +102,7 @@ pub mod amounts;
 mod links;
 pub mod stock;
 
+pub use links::{LeftLinks, Passed, leave_links};
 pub use stock::{Stocked, Stocks};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -595,7 +596,7 @@ fn slots_taken(
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { .. } | E::Unlink { all: false, .. } | E::Set { .. } | E::End { .. }
+                E::Link { next: None, .. } | E::Unlink { all: false, to: None, .. } | E::Set { .. } | E::End { .. }
             )
         });
     let mut taken: Vec<(Id, u64)> = steps
@@ -676,15 +677,19 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 /// Whether a form with `steps` and `effects` only rises the actor out of its slot and changes only the actor's own
 /// links (#5873 review: a dancer's leave, a DJ's stop): every step a rise, at least one, and every effect a link or an
 /// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
-/// never the whole thing.
+/// never the whole thing. An unlink that passes the actor's link on (`to`, #6485: a leaver's turn) counts: it writes
+/// one link of the thing's to another member, and holding the whole thing for it would let a leave wait on another run.
 fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
     use form_runner::Effect as E;
     !long
         && !steps.is_empty()
         && steps.iter().all(|s| matches!(s, Step::Rise))
-        && effects
-            .iter()
-            .all(|e| matches!(e, E::Link { .. } | E::Unlink { all: false, .. } | E::Here))
+        && effects.iter().all(|e| {
+            matches!(
+                e,
+                E::Link { next: None, .. } | E::Unlink { all: false, .. } | E::Here
+            )
+        })
 }
 
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
@@ -1184,7 +1189,7 @@ impl Forms {
             .is_some_and(|fr| {
                 fr.node == node
                     && fr.effects.iter().any(|e| {
-                        matches!(e, form_runner::Effect::Link { ty: l, .. } if l.as_str() == ty)
+                        matches!(e, form_runner::Effect::Link { ty: l, next: None, .. } if l.as_str() == ty)
                     })
             })
     }
@@ -1769,7 +1774,12 @@ impl Forms {
             if let form_runner::Effect::Unlink { ty, .. } = e {
                 unlinked.push(ty);
             }
-            if let form_runner::Effect::Link { ty, soul: s, .. } = e
+            if let form_runner::Effect::Link {
+                ty,
+                soul: s,
+                next: None,
+                ..
+            } = e
                 && !unlinked.contains(&ty)
             {
                 let end = if *s { soul } else { body };

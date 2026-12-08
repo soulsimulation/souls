@@ -8,7 +8,7 @@ import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import { WorldDirector, MIN_CUT, placeOf, landmarkPose, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
-import { speakingNow } from './dialogue-speaking.ts';
+import { speakingNow, speaksNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './camera/stream-tap.ts';
@@ -68,7 +68,7 @@ export const ROUND_WAIT = 1;
 const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
 export type StageLoader = { views?: () => Promise<ViewsModule>; load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
-  /** #6509: `?shots=sequences` only. */
+  /** #6509: the sequences only (not `?shots=timetable`). */
   sequences?: (seed: number) => Promise<Sequences> }>; retryMs?: number };
 
 /** VF1: Broadcast's opening and "nothing is happening" views: authored establishing views of Eden's town
@@ -111,16 +111,19 @@ export function subjectFraction(pose: CameraPose, aspect: number, p: readonly nu
  *  a town view). `scale` is measured once, SCALE_AFTER s after the record opens (or when it closes, if sooner): `A` a
  *  town view or a camera AERIAL_ABOVE m or more over the subject, else by the subject's share of the frame height, `W`
  *  under 25%, `M` 25 to 60%, `C` above. `tier` and `why` (#6506) come from the choice when it has them (1: Souls
- *  together). `ask` (#6509): the scale the programme asked, beside the one measured. `mine` (#6508): the choice
+ *  together). `ask` (#6509): the scale the programme asked, beside the one measured. `beat` (#7010): the programme's
+ *  step that asked the shot (`establish`, `whole`, `medium`, `close`, ...), so wides can be counted by rule. `mine` (#6508): the choice
  *  filmed has a Soul of the viewer's among its members (for the tests and the reel only; nothing about the viewer leaves
  *  the page). */
 export type RundownScale = 'A' | 'W' | 'M' | 'C';
 export type RundownRecord = { t0: number; t1: number; cut: boolean; key: string; tier: number | null; why: string; souls: string[]; things: string[];
-  scale: RundownScale | null; ask?: RundownScale; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
+  scale: RundownScale | null; ask?: RundownScale; beat?: string; move: string; mine?: boolean; eye0: number[]; look0: number[]; eye1: number[]; look1: number[] };
 /** The framing on screen: which path filmed it (a change of path is a cut), its identity, and what the record keeps. */
 export type Framing = { path: 'planner' | 'view' | 'ride' | 'track'; id: string; cut: boolean; key: string; why: string; souls: readonly string[]; move: string; tier?: number | null; mine?: boolean;
   /** #6509: the scale the programme asked (the planner's shots only). */
   ask?: RundownScale;
+  /** #7010: the programme's step that asked the shot. */
+  beat?: string;
   /** #6577: the scale it is recorded at, not measured (a move round a story: W, or A from AERIAL_ABOVE m up). */
   scale?: RundownScale };
 export const RUNDOWN_KEEP = 400, SCALE_AFTER = 2, AERIAL_ABOVE = 25;
@@ -150,7 +153,7 @@ export class Rundown {
     }
     if (r && o) { r.t1 = now; if (r.scale === null) r.scale = o.framing.scale ?? scale(o.pose, r.souls[0] ?? null); }
     const cut = !o || f.cut || o.path !== f.path || f.path === 'ride';
-    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: f.tier ?? null, why: f.why, souls: [...f.souls], things: [], scale: f.scale ?? null, ...(f.ask ? { ask: f.ask } : {}), move: f.move, ...(f.mine ? { mine: true } : {}),
+    this.list.push({ t0: now, t1: now, cut, key: f.key, tier: f.tier ?? null, why: f.why, souls: [...f.souls], things: [], scale: f.scale ?? null, ...(f.ask ? { ask: f.ask } : {}), ...(f.beat ? { beat: f.beat } : {}), move: f.move, ...(f.mine ? { mine: true } : {}),
       eye0: at2(pose.position), look0: at2(pose.target), eye1: at2(pose.position), look1: at2(pose.target) });
     if (this.list.length > RUNDOWN_KEEP) this.list.shift();
     this.open = { path: f.path, id: f.id, pose, framing: f };
@@ -371,7 +374,11 @@ export class WorldBroadcast {
       if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id]) speaking.set(id, { thread: sp.thread, at: wallSeconds - (perfNow - sp.since) / 1000 }); }
       const before = this.choice?.key;
       const carriers = hints?.carriers ?? [];
-      if (this.stage) this.speaking = new Map([...speaking].map(([id, s]) => [id, s.at]));
+      // (#7010: the stage is told who speaks now, a line whose pop-up is still up; the last line of each Soul is kept for
+      // good, so a close "held to the end of the line" was held its full 30 s on anyone who had ever spoken)
+      if (this.stage) { const said = new Map<string, number>();
+        if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id] && speaksNow(sp, perfNow)) said.set(id, wallSeconds - (perfNow - sp.since) / 1000); }
+        this.speaking = said; }
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
       const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds, !!hints?.past) ?? [] : [];
       this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
@@ -436,7 +443,7 @@ export class WorldBroadcast {
         }
         this.lastBeat = b;
         const q = out.pose;
-        this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}${out.scale ? '|' + out.scale : ''}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null, ask: out.scale,
+        this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}${out.scale ? '|' + out.scale : ''}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null, ask: out.scale, beat: b.why,
           souls: out.souls.length ? out.souls : [out.lead],
           move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
         return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
@@ -475,7 +482,7 @@ export class WorldBroadcast {
     if (!this.round.begun) { this.round.begun = true; this.stage?.begun(now); }
     this.lastTick = tick; this.opening = null; this.blank = null; this.staged = r.lead;
     const first = frame[r.souls[0]]?.p;
-    this.framing = { path: 'track', id: `${choice.key}|round`, cut: moving.cut, key: choice.key, why: choice.why ?? r.round.why, tier: choice.tier ?? null, souls: r.souls, move: moving.type, ask: 'W',
+    this.framing = { path: 'track', id: `${choice.key}|round`, cut: moving.cut, key: choice.key, why: choice.why ?? r.round.why, tier: choice.tier ?? null, souls: r.souls, move: moving.type, ask: 'W', beat: r.round.why,
       scale: first && moving.pose.position[1] - first[1] >= AERIAL_ABOVE ? 'A' : 'W' };
     return { pose: moving.pose, shot: `${choice.label}:round-${moving.type}`, round: true as const };
   }

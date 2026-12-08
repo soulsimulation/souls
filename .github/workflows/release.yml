@@ -121,6 +121,11 @@ on:
       nightly_red_reason:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
+      front_door:
+        description: 'Engine v2 only, the front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
+        type: choice
+        options: [compare, install]
+        default: compare
 permissions:
   contents: read
 concurrency:
@@ -128,6 +133,10 @@ concurrency:
   cancel-in-progress: false
 env:
   SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   preflight:
     runs-on: ubuntu-latest
@@ -622,7 +631,7 @@ jobs:
         run: |
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as timed-run.yml's clips)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4
+          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           # ship/poster-count.py classifies the poster frames with Pillow
           # a runner image without pip (no python3-pip) runs pip from its pinned wheel instead
           pip_cmd="python3 -m pip"
@@ -642,7 +651,7 @@ jobs:
             echo "a3a8df5164693e81acf9000b63a2da1a8aca25e4d2c640c466bcedf22c83d5fb  $PER_RUN/gh.tgz" | sha256sum -c --quiet
             tar -xzf "$PER_RUN/gh.tgz" -C "$PER_RUN" && cp "$PER_RUN/gh_2.63.0_linux_amd64/bin/gh" "$PER_RUN/bin/"
           fi
-          gh --version | head -1
+          gh --version | head -1 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
       - name: Probe world
         if: ${{ !inputs.eyes_only }}
@@ -719,6 +728,7 @@ jobs:
       called: true
       part: stage
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      front_door: ${{ inputs.front_door }}
 
   v2-move:
     needs: [preflight, v2]
@@ -740,6 +750,7 @@ jobs:
       called: true
       part: move
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      front_door: ${{ inputs.front_door }}
 
   # Once both have moved (or, in a dry run, both stayed): Eden's page answers at its address and names the build it
   # should. A real ship: today's system's we-<sha12>; a dry run: the live build, unchanged.
@@ -760,7 +771,7 @@ jobs:
           for wait in 0 5 10 20 30; do
             sleep "$wait"
             code=$(curl -sS -o "$page" -w '%{http_code}' "$SIM_ORIGIN/w/eden/" || echo 000)
-            build=$(grep -o '"build":"we-[0-9a-f]\{12\}[a-z-]*"' "$page" 2> /dev/null | head -1 | sed 's/.*"\(we-[^"]*\)"/\1/')
+            build=$(grep -o '"build":"we-[0-9a-f]\{12\}[a-z-]*"' "$page" 2> /dev/null | head -1 | sed 's/.*"\(we-[^"]*\)"/\1/' || true)
             want="we-${SHA:0:12}"; [ "$DRY_RUN" = false ] || want="$build"
             if [ "$code" = 200 ] && [ -n "$build" ] && [ "$build" = "$want" ]; then
               echo "Eden's page: HTTP 200, build $build$([ "$DRY_RUN" = false ] || echo ' (the live build: a dry run moves nothing)')" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
@@ -830,7 +841,7 @@ jobs:
           pnpm install --frozen-lockfile --filter mars-campus-viewer --store-dir "$npm_config_store_dir"
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as the eyes job's)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4
+          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
           node --input-type=module -e '
             import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";

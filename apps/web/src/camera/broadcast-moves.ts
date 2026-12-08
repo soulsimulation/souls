@@ -122,7 +122,9 @@ export class Moves {
   reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; this.toward = 0; }
   /** #6509: the lens shown last frame (a share of the planner's; null: none yet) and a change of lens running. */
   protected lens: number | null = null;
-  protected zoom: { from: number; at: number; for: number; move: MoveKind } | null = null;
+  /** `share` (#7010): the zoom starts from the lens at which the shot's first Soul fills this share of the frame, read
+   *  each frame, not from a lens fixed when it began. */
+  protected zoom: { from: number; at: number; for: number; move: MoveKind; share?: number } | null = null;
   /** #6509: how far the look has turned to the centre of a closer scale (0 to 1), and the last frame's time. */
   protected toward = 0; protected lastT = 0;
 

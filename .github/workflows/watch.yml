@@ -1,11 +1,15 @@
 # The watcher off the machine (#6582): every five minutes one run of v2/tools/ops/watch/watch.mjs asks production's
-# look (GET /ops/watch) three times, 10 s apart, and posts one message per change of state to the owner's Discord
-# channel. GitHub starts scheduled runs late when it is busy, often by 5 to 15 minutes: trouble that lasts is told
+# look (GET /ops/watch) three times, 10 s apart, and posts one message per change of state: to the owner's Discord
+# channel when WATCH_DISCORD_WEBHOOK is set, else as a comment on this repository's open issue "Souls watcher" (#5640,
+# opened by the first message; public, so each world is its slug or `unlisted-<n>`, never an id, host, path or
+# address). GitHub starts scheduled runs late when it is busy, often by 5 to 15 minutes: trouble that lasts is told
 # within about 20 minutes. v2/docs/runbook/alerts.md says what is trouble and how to read the runs.
 #
-# Secrets (repository): WATCH_TOKEN (the look's token) and WATCH_DISCORD_WEBHOOK (the channel's webhook). With either
-# missing the run prints `watcher: not configured` and ends green. No `production` environment: a reviewer would hold
-# every run.
+# The look's token (#5640): the repository secret WATCH_TOKEN when set; else the job, in the `production` environment
+# for its deploy key (as offsite-backup.yml), reads WATCH_TOKEN from the host's /etc/souls/watch.env at run time
+# (v2/tools/ops/watch/look-token.sh: one ssh call, the value masked first and handed on only through $GITHUB_ENV,
+# never printed). With neither, the run prints `watcher: not configured` and ends green. No secret to set by hand.
+# The webhook (WATCH_DISCORD_WEBHOOK) is optional: without it the messages go to the issue.
 #
 # The log and the summary are public. A scheduled run prints counts only (looks answered, checks down, messages sent),
 # never a message, the token or the webhook. The state carries between runs in the Actions cache (`watch-state-*`):
@@ -23,9 +27,9 @@
 #
 # The canary (#6532), a second job of the scheduled run: the marked test Soul of the unlisted world `release-probe`
 # signs in through the released client and waves (v2/tools/ops/watch/canary.mjs); two failed runs in a row send one
-# message through the same channel, the first good run after them one more. Secret: CANARY_SOUL (the Soul's home,
-# made by `canary.mjs --pack`; v2/docs/runbook/alerts.md, "The canary"); with it or WATCH_DISCORD_WEBHOOK missing the
-# job prints `canary: not configured` and ends green. WATCH_TOKEN, when set, lets it say the world was asleep. Its
+# message through the same channel (or the issue), the first good run after them one more. Secret: CANARY_SOUL (the
+# Soul's home, made by `canary.mjs --pack`; v2/docs/runbook/alerts.md, "The canary"); with it missing the job prints
+# `canary: not configured` and ends green. WATCH_TOKEN, when set, lets it say the world was asleep. Its
 # lines (`canary.jsonl`, eight days, nothing secret) carry between runs in the Actions cache (`canary-state-*`); the
 # job summary has the day's numbers. The Souls folder is never cached or uploaded.
 name: watch
@@ -46,6 +50,7 @@ on:
 permissions:
   contents: read
   actions: write
+  issues: write
 concurrency:
   group: watch
   cancel-in-progress: false
@@ -53,32 +58,45 @@ jobs:
   watch:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # For the deploy key that reads the look's token from the host (look-token.sh); nothing else here uses it.
+    environment: production
     env:
       MODE: ${{ inputs.mode || 'watch' }}
       INSTANCES: v2/tools/ops/watch/instances.production.json
       WORLD_LIST: https://soul.game/__sim/worlds.json
       NODE_OPTIONS: --dns-result-order=ipv4first
     steps:
-      - name: Configured
-        id: cfg
-        env:
-          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
-          WATCH_DISCORD_WEBHOOK: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
-        run: |
-          if [ -z "$WATCH_TOKEN" ] || [ -z "$WATCH_DISCORD_WEBHOOK" ]; then
-            echo "watcher: not configured"
-            echo "watcher: not configured (WATCH_TOKEN and WATCH_DISCORD_WEBHOOK are repository secrets)" >> "$GITHUB_STEP_SUMMARY"
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.cfg.outputs.ok == 'true'
         with:
           persist-credentials: false
           sparse-checkout: |
             v2/tools/ops
             tools/lib
+      # WATCH_TOKEN reaches the later steps only through $GITHUB_ENV, masked; no step below names it.
+      - name: The look's token
+        if: env.MODE != 'test'
+        env:
+          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SIM_DEPLOY_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS }}
+          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+        run: bash v2/tools/ops/watch/look-token.sh
+      - name: Configured
+        id: cfg
+        env:
+          WATCH_DISCORD_WEBHOOK: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+        run: |
+          if [ -n "$WATCH_DISCORD_WEBHOOK" ]; then sink=discord-webhook; else sink=github-issue; fi
+          echo "sink=$sink" >> "$GITHUB_OUTPUT"
+          if [ "$MODE" != test ] && [ -z "${WATCH_TOKEN:-}" ]; then
+            echo "watcher: not configured"
+            echo "watcher: not configured (no look token: neither the repository secret WATCH_TOKEN nor the host's watch env file)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "sink: $sink"
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.cfg.outputs.ok == 'true'
         with:
@@ -94,11 +112,12 @@ jobs:
         id: watch
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'watch'
         env:
-          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
           DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          SINK: ${{ steps.cfg.outputs.sink }}
         run: |
           if [ -s "$RUNNER_TEMP/state.json" ]; then echo "state: restored"; else echo "state: none (a first run: it tells what is in trouble now and learns the counters)"; fi
-          node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --state "$RUNNER_TEMP/state.json" --sink discord-webhook
+          node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --state "$RUNNER_TEMP/state.json" --sink "$SINK" --world-list "$WORLD_LIST"
       - name: Save the state
         if: steps.watch.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -119,22 +138,19 @@ jobs:
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'test'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
-        run: node v2/tools/ops/watch/watch.mjs --test --sink discord-webhook
+          GH_TOKEN: ${{ github.token }}
+          SINK: ${{ steps.cfg.outputs.sink }}
+        run: node v2/tools/ops/watch/watch.mjs --test --sink "$SINK"
       - name: Facts
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'facts'
-        env:
-          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
         run: node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --facts --world-list "$WORLD_LIST" >> "$GITHUB_STEP_SUMMARY"
       - name: Restarts
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'restarts'
         env:
-          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
           SINCE: ${{ inputs.since }}
         run: node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --report-since "$SINCE" --world-list "$WORLD_LIST" >> "$GITHUB_STEP_SUMMARY"
       - name: Daily
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'daily'
-        env:
-          WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
         run: node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --daily --world-list "$WORLD_LIST" >> "$GITHUB_STEP_SUMMARY"
   canary:
     if: (inputs.mode || 'watch') == 'watch'
@@ -151,9 +167,10 @@ jobs:
           CANARY_SOUL: ${{ secrets.CANARY_SOUL }}
           WATCH_DISCORD_WEBHOOK: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
         run: |
-          if [ -z "$CANARY_SOUL" ] || [ -z "$WATCH_DISCORD_WEBHOOK" ]; then
+          if [ -n "$WATCH_DISCORD_WEBHOOK" ]; then echo "sink=discord-webhook" >> "$GITHUB_OUTPUT"; else echo "sink=github-issue" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$CANARY_SOUL" ]; then
             echo "canary: not configured"
-            echo "canary: not configured (CANARY_SOUL and WATCH_DISCORD_WEBHOOK are repository secrets)" >> "$GITHUB_STEP_SUMMARY"
+            echo "canary: not configured (CANARY_SOUL is a repository secret)" >> "$GITHUB_STEP_SUMMARY"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -182,11 +199,13 @@ jobs:
         env:
           CANARY_SOUL: ${{ secrets.CANARY_SOUL }}
           DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          SINK: ${{ steps.cfg.outputs.sink }}
           WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
         run: |
           mkdir -p "$RUNNER_TEMP/canary"
           node v2/tools/ops/watch/canary.mjs --client "$HOME/souls/soul.mjs" --world "$WORLD" --look "$INSTANCES" \
-            --state "$RUNNER_TEMP/canary/state.json" --out "$RUNNER_TEMP/canary/canary.jsonl" --sink discord-webhook
+            --state "$RUNNER_TEMP/canary/state.json" --out "$RUNNER_TEMP/canary/canary.jsonl" --sink "$SINK"
           node v2/tools/ops/watch/canary.mjs --day "$(date -u +%F)" --out "$RUNNER_TEMP/canary/canary.jsonl" >> "$GITHUB_STEP_SUMMARY"
       - name: Save the lines
         if: steps.canary.outcome == 'success'

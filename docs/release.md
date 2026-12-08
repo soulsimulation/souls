@@ -91,10 +91,18 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    `worldd`, `gatewayd`, `directoryd`, the ops tools, the templates tool and the page's WASM (`replica`), prepares the
    body assets, bundles them with the pinned client (`release.sh bundle`) and stages the bundle on the machine by hash.
 4. **v2-move.** `release-v2.yml` with `part=move`: its job `release` again, without the build. Eden's reseed when asked
-   (its pre-check alone in a dry run); the read-only plans (the owner's mailbox, the kept inbox, the Eden alias, each
-   world's library entries); then, in a real release, the move by canary (one world, every other world, the gateway,
-   the directory and the viewers' origin); New world on this build (every template republished and dry-run forked,
+   (its pre-check alone in a dry run); the read-only plans (the front door, first in the summary; the owner's mailbox,
+   the kept inbox, the Eden alias, each world's library entries); then, in a real release, the move by canary (one
+   world, every other world, the gateway, the directory and the viewers' origin, the connector, last the front door:
+   compared, or installed with `front_door=install`, a failure only a warning;
+   [v2/docs/release.md](../v2/docs/release.md)); New world on this build (every template republished and dry-run forked,
    check only in a dry run); and the news entry once every world runs the build.
+   Then its job **front-check** reads the site from outside ([`v2/tools/ops/front-check.mjs`](../v2/tools/ops/front-check.mjs),
+   #6339): every listed world's agent paths (`proxy/front-paths.json`), every file `soulClient.files` names and the
+   skill's version, a Soul's feedback and reports, the connector's card, and the rest of its points; its output is in
+   the summary. A `PROBLEM` fails that job by name and nothing moves back: the worlds stay on the release and the
+   release stays published. A world the front door has no line for, reached through the launcher's relay, passes with
+   a line saying so. A dry run reads `agents`, `files` and `directory` only and never fails.
 5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for

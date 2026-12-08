@@ -2160,3 +2160,227 @@ fn i6520_an_answer_for_a_run_that_ended_is_dropped_with_its_ask_and_plan() {
     );
     assert!(m.back.is_empty(), "the answer is taken off the queue");
 }
+
+/// #6485: the away rule takes a member out of a thing only where the thing's own leave passes a link on (a turn): the
+/// card table's `leave` for a `player`, which hands the turn to the next player. A thing whose leave passes nothing on
+/// (the chess table's, the piano's, the stage's) is left as it was, and a Soul holding no link the leave is for is not
+/// taken out.
+#[test]
+fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
+    use skills::form_runner::Effect as E;
+    let table = content_entry("games/card_table");
+    let held = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let leave = passing_leave(&table, "eden:card_table", &held(&["eden:player"]))
+        .expect("the table's leave");
+    assert!(
+        matches!(&leave[0], E::Unlink { ty, to: Some(r), all: false, .. }
+        if ty.as_str() == "eden:turn" && r.as_str() == "eden:player")
+    );
+    assert!(passing_leave(&table, "eden:card_table", &held(&["eden:turn"])).is_none());
+    assert!(passing_leave(&table, "eden:card_table", &held(&[])).is_none());
+    for (path, plain_links) in [
+        ("games/chess_table", vec!["white", "black"]),
+        ("rest/piano", vec!["player"]),
+        ("floors/stage", vec!["on_stage"]),
+    ] {
+        let entry = content_entry(path);
+        let kind = entry.get("kind").and_then(Json::str).expect("a kind");
+        let links: Vec<String> = plain_links
+            .iter()
+            .map(|l| replica::audience::link_type(kind, l))
+            .collect();
+        // It has a form for those links (its leave), and that leave passes nothing on.
+        let forms = entry.get("forms").and_then(Json::obj).expect("forms");
+        assert!(
+            forms.iter().any(|(_, g)| g
+                .get("who")
+                .and_then(|w| w.get("link"))
+                .and_then(Json::str)
+                .is_some_and(|w| links.contains(&replica::audience::link_type(kind, w)))),
+            "{path}: a form for its links"
+        );
+        assert!(passing_leave(&entry, kind, &links).is_none(), "{path}");
+    }
+}
+
+/// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
+/// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
+fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
+    use replica::encode::Value;
+    use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
+    use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json"),
+    )
+    .expect("the cases' story circle");
+    let entry = replica::rules::json::parse(&text).expect("JSON");
+    let kind = entry
+        .get("kind")
+        .and_then(Json::str)
+        .expect("a kind")
+        .to_owned();
+    let kinds = parse_kinds(&format!(
+        "{{1: \"t28:ground\", 2: \"place\", 11: [\"body\", \"thing\"]}}\n\
+         {{1: \"t28:walker\", 2: \"family\", 6: {{1: [\"thing\"], 2: [\"thing\"]}}}}\n\
+         {{1: \"{kind}\", 2: \"thing\"}}"
+    ))
+    .expect("kinds");
+    let link = |id: u64, ty: &str, soul: u64| {
+        format!(
+            "{{1: {id}, 2: \"{kind_ns}:{ty}\", 3: [{soul}, 100], 4: 1, 5: \"everyone\"}}",
+            kind_ns = kind.split(':').next().unwrap()
+        )
+    };
+    let world = format!(
+        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
+         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"{kind}\", 3: 1}}], 4: [{}, {}, {}]}}",
+        link(300, "member", 51),
+        link(301, "member", 52),
+        link(302, "teller", 51),
+    );
+    let (tree, rules) = Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
+    let zone = Id::new(FIXTURE_SCOPE_A, 1).unwrap();
+    let pinned: Vec<Value> = rules
+        .kinds
+        .keys()
+        .map(|k| Value::Text(Name::new(k).expect("a name")))
+        .collect();
+    let header = Header::read(
+        &replica::encode::encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7028-away/1").to_bytes()),
+            ),
+            (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+            (3, Value::Bytes(zone.scope().0.to_vec())),
+            (4, zone.to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(pinned)),
+            (7, Value::Array(Vec::new())),
+        ])))
+        .expect("bytes"),
+    )
+    .expect("a header");
+    let acts = Acts::new(
+        Json::object([(kind.as_str(), entry)]),
+        Vec::new(),
+        header,
+        Scope([0x28; 16]),
+    );
+    let soul = |n| Id::new(FIXTURE_SCOPE_SOULS, n).unwrap();
+    let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
+    (
+        tree,
+        acts,
+        [soul(51), soul(52)],
+        a(2),
+        [a(300), a(301), a(302)],
+    )
+}
+
+/// The `souls:member-gone` fields of the first entry of `out`, and every change it writes.
+fn member_gone(
+    out: &[Effect],
+) -> (
+    BTreeMap<u64, replica::encode::Value>,
+    Vec<replica::effects::Change>,
+) {
+    let said = out
+        .first()
+        .and_then(|e| e.events.as_ref())
+        .and_then(|es| es.first())
+        .expect("an event on the first entry");
+    assert_eq!(said.name.as_str(), replica::activity::MEMBER_GONE);
+    let changes = out
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(c) => c.iter().map(|r| r.change.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    (said.fields.clone(), changes)
+}
+
+/// #7028: an away holder whose pass the world cannot write (no id left to mint the next holder's link) has the turn
+/// taken down, never left with it: `souls:member-gone` says the round is over (field 5 `1`) and why (field 6,
+/// `id-counter-exhausted`), and no link is written.
+#[test]
+fn i7028_an_away_pass_the_world_cannot_mint_takes_the_turn_down_and_names_why() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let (tree, mut acts, [s51, _], body, [member, _, teller]) = story_circle_held();
+    acts.mint = Minter::at(Scope([0x28; 16]), u64::MAX);
+    let out = acts.away_leaves(&tree, s51, body, 0, 1_000);
+    let (fields, changes) = member_gone(&out);
+    assert_eq!(fields.get(&5), Some(&Value::Uint(1)), "the round is over");
+    assert_eq!(
+        fields.get(&6),
+        Some(&Value::Text(Name::new("id-counter-exhausted").unwrap()))
+    );
+    assert!(
+        changes.contains(&Change::Unlink { link: teller }),
+        "the turn is down: {changes:?}"
+    );
+    assert!(
+        changes.contains(&Change::Unlink { link: member }),
+        "and it is out"
+    );
+    assert!(
+        !changes.iter().any(|c| matches!(c, Change::Link { .. })),
+        "nobody is linked: {changes:?}"
+    );
+}
+
+/// #7028: a refused write of an away member's leave is asked again shortly (`away.again`), counted; after
+/// [`AWAY_TRIES`] refusals the next ask passes nothing on and only takes the turn down (`away-leave-unwritten`), so a
+/// turn never stays held while the world is awake. A write that lands forgets the count.
+#[test]
+fn i7028_a_refused_away_write_is_asked_again_and_after_six_takes_the_turn_down() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let (tree, mut acts, [s51, _], body, [_, _, teller]) = story_circle_held();
+    let mut away = crate::away::Away::default();
+    away.apply(
+        &sim::recorder::Input::Presence {
+            here: Vec::new(),
+            away: vec![s51],
+            whole: true,
+        },
+        0,
+    );
+    let since = away.since(s51).expect("away");
+    let passes = |acts: &mut Acts| {
+        let (fields, changes) = member_gone(&acts.away_leaves(&tree, s51, body, since, 1_000));
+        changes.iter().any(|c| matches!(c, Change::Link { .. })) && !fields.contains_key(&6)
+    };
+    let refused = || {
+        Err(Refusal {
+            name: "test-refused",
+            detail: String::new(),
+        })
+    };
+    let mut now = crate::away::GONE_AFTER;
+    assert_eq!(away.gone(now), vec![(s51, since)], "gone after the delay");
+    for k in 1..=AWAY_TRIES {
+        assert!(passes(&mut acts), "try {k} still passes the turn on");
+        acts.away_leave_answered(&mut away, s51, since, now, refused());
+        let due = away.gone(now + crate::away::AGAIN);
+        assert_eq!(due, vec![(s51, since)], "refusal {k}: asked again shortly");
+        now += crate::away::AGAIN;
+    }
+    // Refused six times: nothing is passed on, the turn is only taken down, and the world says why.
+    let out = acts.away_leaves(&tree, s51, body, since, now);
+    let (fields, changes) = member_gone(&out);
+    assert_eq!(fields.get(&5), Some(&Value::Uint(1)));
+    assert_eq!(
+        fields.get(&6),
+        Some(&Value::Text(Name::new("away-leave-unwritten").unwrap()))
+    );
+    assert!(changes.contains(&Change::Unlink { link: teller }));
+    assert!(!changes.iter().any(|c| matches!(c, Change::Link { .. })));
+    // Written at last: the count is forgotten, and a later away passes the turn on again.
+    acts.away_leave_answered(&mut away, s51, since, now, Ok(()));
+    assert!(passes(&mut acts));
+}

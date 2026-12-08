@@ -59,3 +59,110 @@ test('poster: a page gets back in a moment (503, Retry-After, no-store) and an A
   assert.match(bare.problems.join('\n'), /want 503 "back in a moment"/);
   assert.match(bare.problems.join('\n'), /want JSON naming retry/);
 });
+
+// #6339: the points that read soul.game after a release: every listed world's agent paths, the client's files, a Soul's
+// feedback and reports and the connector's card; and a run without --today is whole.
+const PATHS = ['ws', 'creator-token', 'creator-upload', 'creator-edit', 'creator-helper', 'entries', 'kinds', `uploads/1220${'0'.repeat(64)}`];
+const stamped = (status, body, sys) => answer(status, body, sys ? { 'x-souls-system': sys } : {});
+function world({ worlds = ['eden', 'hamlet'], gateway = () => null, version = '0.4.2', skill = version, files = ['soul.mjs', 'skill.md'], feedback, card = 200, stamp = 'today' } = {}) {
+  const asked = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(url), p = u.pathname;
+    asked.push(`${init.method ?? 'GET'} ${p}`);
+    if (p === '/__sim/worlds.json') return answer(200, { worlds: [...worlds.map((slug) => ({ slug })), { slug: 'hidden', unlisted: true }] });
+    let m = /^\/w\/([^/]+)\/v2\/(.+)$/.exec(p);
+    if (m) return gateway(m[1], m[2]) ?? stamped(401, { refused: 'token.refused' }, 'v2');
+    if (p === '/w/eden/v1/config') return answer(200, { soulClient: { version, files: files.map((name) => ({ name, version })) } });
+    if (p === '/w/eden/v1/bootstrap') return answer(200, { world: 'eden', stream: '/s/w/abc/everyone/' });
+    if (p === '/w/eden/skill.md') return new Response(`---\nname: souls\nmetadata:\n  version: "${skill}"\n---\n`, { status: 200 });
+    if (/^\/w\/eden\/[^/]+$/.test(p) && files.some((f) => p.endsWith(`/${f}`))) return new Response(null, { status: 200 });
+    if (/^\/v1\/agent\/(feedback|reports)$/.test(p)) return feedback ? feedback(p) : stamped(405, { refused: 'method' }, 'v2');
+    if (/^\/v1\/worlds\//.test(p)) return stamped(405, { refused: 'method' }, 'v2');
+    if (p === '/.well-known/mcp/server.json') return stamped(card, card === 200 ? { name: 'souls' } : { code: 'mcp.not-here' }, card === 200 ? 'v2' : stamp);
+    if (p.startsWith('/s/')) return stamped(200, null, 'v2');
+    return stamped(404, { ok: false, code: 'not-found' }, stamp);
+  };
+  return { fetchImpl, asked };
+}
+const newEngine = () => stamped(404, { ok: false, code: 'world.new-engine', message: 'This world uses the new engine.' }, 'today');
+
+test('agents: every listed world (not an unlisted one) and every gateway path of front-paths.json, answered by the new system, passes', async () => {
+  const site = world();
+  const r = await frontCheck({ v2: 'eden', points: ['agents'], fetchImpl: site.fetchImpl });
+  assert.deepEqual(r.problems, []);
+  for (const slug of ['eden', 'hamlet']) for (const path of PATHS) assert.ok(site.asked.includes(`GET /w/${slug}/v2/${path}`), `${slug} ${path}`);
+  assert.ok(!site.asked.some((a) => a.includes('/w/hidden/')));
+});
+
+test('agents: a world whose front-door line is missing passes as relayed; world.new-engine names the world and the path', async () => {
+  const relayed = world({ gateway: (slug) => (slug === 'hamlet' ? stamped(401, { refused: 'token.refused' }, 'today') : null) });
+  const ok = await frontCheck({ v2: 'eden', points: ['agents'], fetchImpl: relayed.fetchImpl });
+  assert.deepEqual(ok.problems, []);
+  assert.ok(ok.seen.some((s) => /^agents: relayed, the front door has no line for hamlet\b/.test(s)), ok.seen.join('\n'));
+  assert.ok(!ok.seen.some((s) => /no line for eden/.test(s)));
+  const off = world({ gateway: (slug, path) => (slug === 'hamlet' && path === 'kinds' ? newEngine() : null) });
+  const r = await frontCheck({ v2: 'eden', points: ['agents'], fetchImpl: off.fetchImpl });
+  assert.equal(r.problems.length, 1);
+  assert.match(r.problems[0], /^agents: \/w\/hamlet\/v2\/kinds answered 404 world\.new-engine from today/);
+});
+
+test('agents: --worlds overrides the list; a 5xx is asked again once, and a second 5xx or no answer is a problem', async () => {
+  let calls = 0;
+  const flaky = world({ gateway: (slug, path) => (path === 'kinds' && calls++ === 0 ? stamped(503, { refused: 'starting' }, 'v2') : null) });
+  const once = await frontCheck({ points: ['agents'], worlds: ['eden'], retryMs: 1, fetchImpl: flaky.fetchImpl });
+  assert.deepEqual(once.problems, []);
+  assert.equal(flaky.asked.filter((a) => a === 'GET /w/eden/v2/kinds').length, 2);
+  assert.ok(!flaky.asked.includes('GET /__sim/worlds.json'));
+  const down = world({ gateway: (slug, path) => (path === 'entries' ? stamped(502, null, 'v2') : path === 'ws' ? (() => { throw Error('socket hang up'); })() : null) });
+  const r = await frontCheck({ points: ['agents'], worlds: ['eden'], retryMs: 1, fetchImpl: down.fetchImpl });
+  assert.equal(r.problems.length, 2);
+  assert.match(r.problems.join('\n'), /\/w\/eden\/v2\/ws: no answer \(socket hang up\)/);
+  assert.match(r.problems.join('\n'), /\/w\/eden\/v2\/entries answered 502/);
+});
+
+test("agents: the launcher's own not-found for a path is a problem, but an unknown upload's 404 from the gateway is not", async () => {
+  const site = world({ gateway: (slug, path) => (path.startsWith('uploads/') ? stamped(404, null, 'v2') : path === 'entries' ? stamped(404, { ok: false, code: 'not-found' }, 'today') : null) });
+  const r = await frontCheck({ points: ['agents'], worlds: ['eden'], fetchImpl: site.fetchImpl });
+  assert.equal(r.problems.length, 1);
+  assert.match(r.problems[0], /\/w\/eden\/v2\/entries answered 404 not-found from today, want the world's gateway/);
+});
+
+test("files: every name in soulClient.files answers 200 and skill.md names the client's version", async () => {
+  assert.deepEqual((await frontCheck({ v2: 'eden', points: ['files'], fetchImpl: world().fetchImpl })).problems, []);
+  const base = world().fetchImpl;
+  const gone = await frontCheck({ v2: 'eden', points: ['files'], fetchImpl: (url, init) => (new URL(url).pathname === '/w/eden/soul.mjs' ? newEngine() : base(url, init)) });
+  assert.match(gone.problems.join('\n'), /\/w\/eden\/soul\.mjs answered 404 from today, want 200/);
+  const old = await frontCheck({ v2: 'eden', points: ['files'], fetchImpl: world({ skill: '0.3.9' }).fetchImpl });
+  assert.match(old.problems.join('\n'), /skill\.md names version 0\.3\.9 \(200\), want 0\.4\.2/);
+});
+
+test("directory: feedback and reports are the directory's; a not-found is a warning while nothing is stamped, a problem after; the card is 200", async () => {
+  assert.deepEqual((await frontCheck({ points: ['directory'], fetchImpl: world().fetchImpl })).problems, []);
+  const launcher = (sys) => world({ feedback: () => stamped(404, { ok: false, code: 'not-found' }, sys) }).fetchImpl;
+  const before = await frontCheck({ points: ['directory'], fetchImpl: launcher(null) });
+  assert.deepEqual(before.problems, []);
+  assert.equal(before.warnings.length, 2);
+  assert.match(before.warnings.join('\n'), /\/v1\/agent\/feedback answered 404 .*never installed, #6004/);
+  const after = await frontCheck({ points: ['directory'], fetchImpl: launcher('today') });
+  assert.equal(after.problems.length, 2);
+  assert.match(after.problems.join('\n'), /\/v1\/agent\/reports answered 404 from today/);
+  const card = await frontCheck({ points: ['directory'], fetchImpl: world({ card: 404 }).fetchImpl });
+  assert.match(card.problems.join('\n'), /the connector's card \/\.well-known\/mcp\/server\.json answered 404/);
+});
+
+test('without --today: worlds, headers, robots and gateway skip the old-engine half and never ask for /w/undefined/', async () => {
+  const site = world();
+  const r = await frontCheck({ v2: 'eden', points: ['worlds', 'headers', 'robots', 'gateway'], fetchImpl: site.fetchImpl });
+  assert.ok(!site.asked.some((a) => a.includes('undefined')), site.asked.join('\n'));
+  assert.ok(!r.problems.some((p) => /--today/.test(p)), r.problems.join('\n'));
+  assert.ok(r.seen.includes('worlds: no --today world named, its half skipped'));
+});
+
+test("stream: read from the v2 world's bootstrap when --stream is not given; list: /v1/account/* is the directory's on production", async () => {
+  const site = world();
+  const s = await frontCheck({ v2: 'eden', points: ['stream'], fetchImpl: site.fetchImpl });
+  assert.deepEqual(s.problems, []);
+  assert.ok(site.asked.includes('GET /s/w/abc/everyone/pointer'), site.asked.join('\n'));
+  const l = await frontCheck({ points: ['list'], fetchImpl: site.fetchImpl });
+  assert.match(l.problems.join('\n'), /\/v1\/account\/session answered 404 from today, want the directory's \(v2\)/);
+});

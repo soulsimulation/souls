@@ -6,7 +6,7 @@
 // - the worlds this machine knows of and their O4 health files (../health/read.mjs: supervisor records, state folders,
 //   W8's cached directory records);
 // - the supervisor's record, `health/<world>.json` (O1): `running`, `starting`, `restarting` and `restart-loop` are
-//   awake; `stopped` (a planned stop, or a world gone to sleep, exit 75) is not;
+//   awake; `asleep` (a world gone to sleep, exit 75) and `stopped` (any other planned stop) are not;
 // - the directory's alarm record (O2): one line per sleeping world, `<world> <due µs>` or `<world> none`. A world it
 //   lists is asleep, so healthy, whatever else is on the disk.
 // An awake world is in trouble when:
@@ -175,7 +175,7 @@ export function costDay(root, now, prices = PRICES) {
  *  is none to read. Lines it cannot read are skipped, as the supervisor skips them (health.rs `read`). */
 export function record(root, world) {
   return text(join(root, 'health', `${world}.log`))?.split('\n').flatMap((line) => {
-    const m = /^(\d+) (?:(start|ready|stop)\b|exit (.+))/.exec(line);
+    const m = /^(\d+) (?:(start|ready|stop|asleep)\b|exit (.+))/.exec(line);
     return m ? [{ at: Number(m[1]), what: m[2] ?? 'exit', how: m[3] ?? null }] : [];
   }) ?? null;
 }
@@ -185,15 +185,15 @@ export const NO_END = 'no end recorded';
 
 /** The starts nobody planned, oldest first: `[{ended_ms, started_ms, how}]`, `how` as the supervisor wrote it
  *  (`tick-stalled (exited 86)`, `disk-failed (exited 87)`, `oom-kill (killed KILL)`, `signal (dumped SEGV)`, ...).
- *  A start is judged by how the run before it ended. The supervisor writes `stop` for an end that is no failure: a
- *  release's or an operator's stop, or a sleep (exit 75), whose next start is the wake. One planned stop is written as
+ *  A start is judged by how the run before it ended. The supervisor writes `stop` for an end that is no failure (a
+ *  release's or an operator's stop) and `asleep` for a sleep (exit 75), whose next start is the wake. One planned stop is written as
  *  an exit: a world that takes over TimeoutStopSec to stop is killed (`timeout (killed KILL)`). Once a run has served,
  *  only a stop's time-out gives that (a frozen one is `watchdog`), so it counts only for a run known never to have
  *  served. A record's first start is never counted: nothing says how the run before it ended. */
 export function unplanned(events) {
   return events.flatMap((e, i) => {
     const before = events[i - 1];
-    if (e.what !== 'start' || !before || before.what === 'stop') return [];
+    if (e.what !== 'start' || !before || before.what === 'stop' || before.what === 'asleep') return [];
     if (before.what !== 'exit') return [{ ended_ms: null, started_ms: e.at, how: NO_END }];
     if (before.how === 'timeout (killed KILL)' && events[i - 2]?.what !== 'start') return [];
     return [{ ended_ms: before.at, started_ms: e.at, how: before.how }];
