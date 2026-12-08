@@ -1019,68 +1019,6 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     }
     let there = here_all(&s);
     let mut m = measure(&s, &tx.orders, seed);
-    // WIP probe (#6185, to be removed): CROWD_GATE_TRACE=a,b,t0,t1
-    if let Ok(spec) = std::env::var("CROWD_GATE_TRACE") {
-        let v: Vec<i64> = spec.split(',').map(|x| x.parse().unwrap()).collect();
-        let (a, b, t0, t1) = (v[0] as usize, v[1] as usize, v[2], v[3]);
-        let tr = tracks(&s);
-        for (i, o) in tx.orders.iter().enumerate() {
-            if o.body == a || o.body == b {
-                println!("TRACE order#{i} body {} sent {} {:?} {} -> {:?} exp {:?}", o.body, o.sent, o.verb, o.place, o.answered, o.expected_us);
-            }
-        }
-        let log = s.run.store.0.lock().unwrap().bytes.clone();
-        for rec in recover(&log).unwrap().records {
-            if sim::recorder::is_input(&rec) {
-                continue;
-            }
-            for e in Part::read(&rec).unwrap().effects {
-                let t = e.envelope.at / TICK_US;
-                if t < t0 - 2000 || t > t1 + 200 {
-                    continue;
-                }
-                for ev in e.events.iter().flatten() {
-                    let body = ev.fields.get(&1).and_then(|x| replica::effects::read_id(x).ok()).unwrap_or(e.envelope.node);
-                    if body == body_id(a) || body == body_id(b) || e.envelope.node == body_id(a) || e.envelope.node == body_id(b) {
-                        println!("TRACE ev t {t} node {:?} {} {:?}", e.envelope.node, ev.name.as_str(), ev.fields);
-                    }
-                }
-            }
-        }
-        let mut last = [Vec3::new(0, 0, 0); 2];
-        let mut ia = [0usize; 2];
-        let mut cur = [s.at[a], s.at[b]];
-        for t in (t0 - 2000)..=t1 + 200 {
-            let mut changed = false;
-            for (j, k) in [a, b].into_iter().enumerate() {
-                while ia[j] < tr[k].len() && tr[k][ia[j]].tick <= t {
-                    cur[j] = tr[k][ia[j]].at;
-                    if t >= t1 - 60 && t <= t1 {
-                        let r = tr[k][ia[j]];
-                        println!("TRACE frame t {t} body {k} node {:?} local ({},{}) seated {}", r.frame, r.local.x / 1000, r.local.z / 1000, r.seated);
-                    }
-                    ia[j] += 1;
-                }
-                if cur[j] != last[j] {
-                    changed = true;
-                    last[j] = cur[j];
-                }
-            }
-            if changed && t >= t0 {
-                println!("TRACE t {t} a ({},{}) b ({},{}) d {}", cur[0].x / 1000, cur[0].z / 1000, cur[1].x / 1000, cur[1].z / 1000, dist(cur[0], cur[1]) / 1000);
-            }
-        }
-        // Who stands near at t1.
-        let at_t1 = |k: usize| match tr[k].partition_point(|r| r.tick <= t1) { 0 => s.at[k], i => tr[k][i - 1].at };
-        let (pa, pb) = (at_t1(a), at_t1(b));
-        for k in 0..n {
-            let at = at_t1(k);
-            let d = dist(at, pa).min(dist(at, pb));
-            if d < 2_500_000 {
-                println!("TRACE near t1 body {k} ({},{}) class {:?} d {}", at.x / 1000, at.z / 1000, class_of(k).name(), d / 1000);
-            }
-        }
-    }
     for k in 0..n {
         let moved = dist(there[k], away_from[k]);
         let ok = away_orders[k]
