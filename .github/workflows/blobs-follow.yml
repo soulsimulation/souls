@@ -82,7 +82,7 @@ jobs:
             for f in $(find '"$ROOT"' /srv/sim-worlds -maxdepth 4 \( -name static-manifest.json -o -name campus-manifest.json \) -not -path "/srv/sim-worlds/releases/*" 2>/dev/null) "$rel/mars-web/static-manifest.json" "$rel/mars-web/campus-manifest.json"; do
               if [ -f "$f" ]; then echo "$f: $(grep -cE "sourcePath|localPath" "$f" || true) lines with a path key, $(stat -c "%h links, changed %y" "$f")"; else echo "$f: absent"; fi
             done
-            node "$d/tools/world-launcher/deploy/blobs-follow.mjs" "$d/tools/assets/mars-web" '"$flags"
+            node "$d/tools/world-launcher/deploy/blobs-follow.mjs" "$d/tools/assets/mars-web" '"$flags"'
             node "$d/tools/world-launcher/deploy/served-manifests.mjs" "$d/tools/assets/mars-web" '"$sflags"
           set +e
           tar -cf - tools/world-launcher/deploy/blobs-follow.mjs tools/world-launcher/deploy/served-manifests.mjs tools/blobs/eden2-stage.mjs tools/assets/mars-web/static-manifest.json tools/assets/mars-web/campus-manifest.json \
