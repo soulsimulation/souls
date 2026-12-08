@@ -12,7 +12,7 @@ import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
-import { freshOpening as freshStep, Sequences, SEQUENCES, type Beat as Step, type Scale } from './broadcast-sequences.ts';
+import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 
@@ -39,15 +39,13 @@ export class BroadcastStage {
   beat: Beat | Step | null = null;
   /** #5765: the pans and gentle zooms on top of the planner's pose; the planner's own last pose (it is handed back
    *  its own view, not the moved one) and the one shown; the lead, and whether it was acting or speaking last frame. */
-  private readonly moves = new Moves();
+  private readonly moves: Moves;
   private planned: Pose | null = null; private moved: Pose | null = null;
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
-  /** #6509: what each Soul of the choice's scene was drawn doing last frame, and since when it acts (seconds). */
-  private readonly doing = new Map<string, string>(); private readonly acting = new Map<string, number>();
 
   /** `sequences` (#6509, `?shots=sequences`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
-  constructor(seed: number, sequences = false) { this.programme = sequences ? new Sequences(seed) : new Programme(seed); }
+  constructor(seed: number, sequences?: Sequences) { this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
 
@@ -64,7 +62,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.doing.clear(); this.acting.clear();
+    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null;
   }
 
   /** Whether the planner filmed the last frame (false after `leave`). */
@@ -94,24 +92,10 @@ export class BroadcastStage {
     const drawn = (id: string) => !!f.entities[id] || this.groups.some((x) => x.id === id);
     // #5708: the groups of three or more Souls, filmed whole now and then whatever the choice
     const big = this.groups.filter((x) => x.members.length >= 3).map((x) => ({ id: x.id, age: this.t - x.since, cast: x.cast, members: x.members.map((m) => m.id) }));
-    // #6509: who acts now (a drawn gesture begun), Souls near the scene not of it, and whether the story is over
-    for (const id of group?.members ?? [choice.focus]) {
-      const act = f.entities[id]?.activity, was = this.doing.get(id), doing = typeof act === 'string' ? act : '';
-      if (doing !== was) { this.doing.set(id, doing); if (doing && !PLAIN.test(doing)) this.acting.set(id, now); else this.acting.delete(id); }
-    }
-    const onlookers = () => {
-      const c = group ? this.groups.find((x) => x.id === group.id)?.scene.at : null;
-      if (!c || !group) return [];
-      const near: [string, number][] = [];
-      for (const [id, e] of Object.entries(f.entities)) {
-        if (!e || group.members.includes(id) || !e.activity) continue;
-        const d = Math.hypot(e.p[0] - c[0], e.p[2] - c[1]);
-        if (d <= SEQUENCES.near) near.push([id, d]);
-      }
-      return near.sort((x, y) => x[1] - y[1]).map(([id]) => id);
-    };
-    const ended = !!story && this.told !== null && !this.told.some((s) => s.key === story);
-    const talk = { speaking, acting: this.acting, mine, prior, ended, get onlookers() { return onlookers(); } };
+    // #6509: what the sequences read of the Souls (none for the programme)
+    const seq = 'facts' in this.programme ? this.programme : null;
+    const talk = seq?.facts(f.entities, group, group ? this.groups.find((x) => x.id === group.id)?.scene.at ?? null : null, choice.focus, now, speaking, prior, mine,
+      !!story && this.told !== null && !this.told.some((s) => s.key === story));
     const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
@@ -131,7 +115,7 @@ export class BroadcastStage {
     // first frame only)
     const souls = input.members.filter((m) => !!f.entities[m.id]);
     const asked = 'scale' in b ? b as Step : null;
-    const opens = asked ? freshStep(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
+    const opens = asked ? seq!.opens(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
     if ((b.fresh || opens) && b !== this.beat) input.fresh = true;
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
@@ -153,3 +137,6 @@ export class BroadcastStage {
 }
 
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+/** #6509: the sequences' programme (`?shots=sequences`), loaded only when asked for: the camera chunk stays as it was. */
+export const sequences = async (seed: number): Promise<Sequences> => new (await import('./broadcast-sequences.ts')).Sequences(seed);

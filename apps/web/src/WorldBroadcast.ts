@@ -13,6 +13,7 @@ import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage } from './camera/broadcast-page.ts';
+import type { Sequences } from './camera/broadcast-sequences.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
@@ -50,7 +51,9 @@ export const STAGE_WAIT = 3;
 /** #5366: how long the planner's part waits before its one more try to load. */
 const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
-export type StageLoader = { load?: () => Promise<{ BroadcastStage: new (seed: number) => BroadcastStage }>; retryMs?: number };
+export type StageLoader = { load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
+  /** #6509: `?shots=sequences` only. */
+  sequences?: (seed: number) => Promise<Sequences> }>; retryMs?: number };
 
 /** VF1: Broadcast's opening and "nothing is happening" views: authored establishing views of Eden's town
  * (water-dominated views such as the lake and pier are left out). The first is the opening shot. */
@@ -152,7 +155,7 @@ export class WorldBroadcast {
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
     const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
-    void retryImport('Broadcast camera', () => load().then(m => new m.BroadcastStage(seed, sequencesOn())), loader.retryMs ?? STAGE_RETRY_MS)
+    void retryImport('Broadcast camera', () => load().then(async m => new m.BroadcastStage(seed, sequencesOn() && m.sequences ? await m.sequences(seed) : undefined)), loader.retryMs ?? STAGE_RETRY_MS)
       .then(s => { this.stage = s; })
       .catch((e: unknown) => { broadcastLog('stage-failed', errorText(e)); console.warn(`Broadcast: the camera planner did not load (${errorText(e)}); showing views and rides only`); });
   }

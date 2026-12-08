@@ -33,7 +33,7 @@
   "assets/BrainPanels.js": {"files":1,"bytes":11668,"gzip":4238},
   "assets/branch-line.js": {"files":1,"bytes":15577,"gzip":6595},
   "assets/bridge.js": {"files":1,"bytes":24284,"gzip":9014},
-  "assets/broadcast-page.js": {"files":1,"bytes":28059,"gzip":9773},
+  "assets/broadcast-page.js": {"files":1,"bytes":16459,"gzip":6621},
   "assets/BuildBar.js": {"files":1,"bytes":14462,"gzip":5193},
   "assets/building.worker.js": {"files":1,"bytes":236270,"gzip":69998},
   "assets/camera-trace.js": {"files":1,"bytes":4664,"gzip":2165},

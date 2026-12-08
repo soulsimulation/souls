@@ -28,6 +28,8 @@
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 
 export { inView } from './broadcast-programme.ts';
+import { D, ease, headInView, Moves, MOVES, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running } from './broadcast-moves.ts';
+import type { Vec3 } from './planner/subject.ts';
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
@@ -122,6 +124,9 @@ export const SEQUENCES = {
 /** #6883: a set of Souls as one key (sorted ids). */
 const souls = (ids: readonly string[]) => [...ids].sort().join(',');
 
+/** What a body is drawn doing that is no gesture (follow-page.ts `PLAIN`). */
+const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
+
 /** A number in [0, 1) from the seed and some text (the same seed films alike). */
 function unit(seed: number, text: string): number {
   let h = (2166136261 ^ seed) | 0;
@@ -134,6 +139,32 @@ function unit(seed: number, text: string): number {
 type Held = Beat & { key: string; until: number; n: number; step: number; at: number; order: readonly string[]; seq: 'scene' | 'event'; group?: true; line?: true };
 
 export class Sequences {
+  /** The moves with a scale asked (`Lens`), for the stage. */
+  lens(): Lens { return new Lens(); }
+  /** What each Soul of the scene was drawn doing last frame, and since when it acts (seconds). */
+  private readonly doing = new Map<string, string>(); private readonly acting = new Map<string, number>();
+  /** What the stage reads of the Souls this frame (`ProgrammeTalk`): who acts now (a drawn gesture begun), who speaks,
+   *  Souls within `near` m of the scene's centre `at` and not of it (read only when asked), and whether the story is over. */
+  facts(entities: Readonly<Record<string, { p: readonly number[]; activity?: unknown } | undefined>>, group: ProgrammeGroup | null, at: readonly number[] | null, focus: string, now: number,
+    speaking: ReadonlyMap<string, number>, prior: readonly { scale: string | null }[], mine: ReadonlySet<string> | undefined, ended: boolean): ProgrammeTalk {
+    for (const id of group?.members ?? [focus]) {
+      const act = entities[id]?.activity, doing = typeof act === 'string' ? act : '';
+      if (doing !== this.doing.get(id)) { this.doing.set(id, doing); if (doing && !PLAIN.test(doing)) this.acting.set(id, now); else this.acting.delete(id); }
+    }
+    const near = (): string[] => {
+      if (!at || !group) return [];
+      const out: [string, number][] = [];
+      for (const [id, e] of Object.entries(entities)) {
+        if (!e || group.members.includes(id) || !e.activity) continue;
+        const d = Math.hypot(e.p[0] - at[0], e.p[2] - at[1]);
+        if (d <= SEQUENCES.near) out.push([id, d]);
+      }
+      return out.sort((x, y) => x[1] - y[1]).map(([id]) => id);
+    };
+    return { speaking, acting: this.acting, mine, prior, ended, get onlookers() { return near(); } };
+  }
+  /** #6507 bounds 2 and 4 for a step (`freshOpening`). */
+  opens(prev: Beat | null, next: Beat, choice: ProgrammeChoice, prevKey: string | null): boolean { return freshOpening(prev, next, choice, prevKey); }
   private cur: Held | null = null;
   /** When each scene was last on screen (seconds), kept across choices and town views, and its members: a group that
    *  breaks up and forms again gets a new id, and two of the same Souls make it the scene already shown. */
@@ -361,4 +392,106 @@ export class Sequences {
     for (let i = 0; i < order.length; i++) { const id = order[(k + i) % order.length]; if (ids.includes(id)) return id; }
     return ids[0];
   }
+}
+
+/** #6509: the share of the frame's height the shot's first Soul fills at W (at most), M and C (the rundown's measure: W
+ *  under 25%, M 25 to 60%, C above), and where a push-in into a close starts; a wide's lens at least and at most (shares
+ *  of the planner's: wider); the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres). */
+export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75 };
+
+/** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): the lens is set so the
+ *  shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and the
+ *  asked move is made on the cut that opens the beat; a beat with no cut reaches its lens by a gentle zoom. */
+export class Lens extends Moves {
+  /** #6509: a beat that asks a scale and a movement. */
+  protected override asked(m: MoveIn, a: Ask): MoveOut {
+    const { t, pose } = m;
+    if (pose.cut) this.lastCut = t;
+    if (m.beat !== this.beat) { this.beat = m.beat; this.beatAt = t; this.begin(m, a); }
+    else if (pose.cut && t - this.beatAt <= MOVES.late && !this.run && !this.zoom) this.begin(m, a);
+    const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
+    let look: Vec3 = [pose.look[0], pose.look[1], pose.look[2]], move: MoveKind | null = null;
+    const r = this.run;
+    if (r?.kind === 'pan') {
+      const x = (t - r.from) / r.for;
+      if (x >= 1) this.run = null; else { look = turned(eye, pose.look, r.turn * (1 - ease(x))); move = 'pan'; }
+    }
+    // the camera turns where it stands to centre what a closer scale is about (the planner composes for its own lens:
+    // a Soul off centre would leave the frame as the lens closes); gently, but on a cut at once
+    const centre = this.centre(m, a), want = centre && this.run?.kind !== 'pan' ? 1 : 0;
+    const dt = Math.max(0, Math.min(0.1, t - this.lastT)); this.lastT = t;
+    this.toward = pose.cut || this.lens === null ? want : this.toward + Math.max(-dt / SCALES.reframe, Math.min(dt / SCALES.reframe, want - this.toward));
+    if (centre && this.toward > 0) { const w = ease(this.toward); look = [look[0] + (centre[0] - look[0]) * w, look[1] + (centre[1] - look[1]) * w, look[2] + (centre[2] - look[2]) * w]; }
+    // the lens the scale asks, reached from where a change began
+    let k = this.aim(m, a, look);
+    const z = this.zoom;
+    if (z) {
+      const x = (t - z.at) / z.for;
+      if (x >= 1) this.zoom = null; else { k = z.from + (k - z.from) * ease(x); move = z.move; }
+    }
+    // a lens that would crop a Soul of the shot opens until it does not (gently, but on a cut at once)
+    const most = pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02));
+    for (let i = 0; i < 20 && k < most && !this.seen(m, a, look, k); i++) k = Math.min(most, k + 0.025);
+    this.lens = k;
+    return { eye, look, fov: pose.fov * k, move };
+  }
+
+  /** #6509: the point a closer scale centres: a Soul's head and chest (C), its middle (M), the middle of a group
+   *  (M); null for a wide (the planner's own composition). */
+  private centre(m: MoveIn, a: Ask): Vec3 | null {
+    if (a.scale === 'W' || !m.souls.length) return null;
+    if (m.souls.length === 1 || a.scale === 'C') { const p = m.souls[0]; return [p[0], p[1] + (a.scale === 'C' ? 1.4 : 0.95), p[2]]; }
+    const n = m.souls.length, c: Vec3 = [0, 0.9, 0];
+    for (const p of m.souls) { c[0] += p[0] / n; c[1] += p[1] / n; c[2] += p[2] / n; }
+    return c;
+  }
+
+  /** #6509: the beat opens: on a cut, its asked move (never the move of the shot before, #6507 bound 3); with no cut, a
+   *  zoom from the lens on screen to the scale asked. */
+  private begin(m: MoveIn, a: Ask): void {
+    const { t, pose } = m;
+    this.run = null; this.zoom = null; this.spent = true;
+    const k = this.aim(m, a, pose.look);
+    if (!pose.cut && this.lens !== null) {
+      if (Math.abs(this.lens - k) > 0.02) this.zoom = { from: this.lens, at: t, for: SCALES.reframe, move: k < this.lens ? 'push-in' : 'pull-out' };
+      return;
+    }
+    const not = m.want?.not ?? null;
+    let move = a.move === not ? 'still' : a.move;
+    if (move === 'pan') {
+      if (m.kind === 'scene' && !m.wide && m.souls.length >= 2) { this.start(m, not); this.spent = true; if ((this.run as Running | null)?.kind === 'pan') return; this.run = null; }
+      move = not === 'pull-out' ? 'still' : 'pull-out';
+    }
+    if (m.wide) return;
+    if (move === 'pull-out') {
+      const from = a.scale === 'W' ? 1 : k * 0.85;
+      if (from < k && this.seen(m, a, pose.look, from)) this.zoom = { from, at: t, for: MOVES.pull, move: 'pull-out' };
+    } else if (move === 'push-in') {
+      const from = a.scale === 'C' ? this.fill(m, SCALES.Cfrom, pose.look) : k / 0.85;
+      if (from > k && from <= SCALES.max) this.zoom = { from, at: t, for: MOVES.push, move: 'push-in' };
+    }
+  }
+
+  /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
+  private aim(m: MoveIn, a: Ask, look: Vec3): number {
+    if (a.scale === 'W') return m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look)));
+    return this.fill(m, a.scale === 'C' ? SCALES.C : SCALES.M, look);
+  }
+  private fill(m: MoveIn, share: number, look: Vec3): number {
+    const p = m.souls[0], { eye, fov } = m.pose;
+    if (!p) return 1;
+    let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
+    const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+    const z = (p[0] - eye[0]) * fx + (p[1] + SCALES.body / 2 - eye[1]) * fy + (p[2] - eye[2]) * fz;
+    if (z <= 0.5) return 1;
+    const k = (2 * Math.atan(SCALES.body / (2 * z * share))) / (fov * D);
+    return Math.min(SCALES.max, Math.max(SCALES.min, k));
+  }
+  /** #6509: every Soul of the shot in the picture at lens `k` (a close: its Soul's head and chest). */
+  private seen(m: MoveIn, a: Ask, look: Vec3, k: number): boolean {
+    const { eye, fov } = m.pose;
+    if (!m.souls.length) return true;
+    return a.scale === 'C' ? headInView(eye, look, fov * k, m.aspect, m.souls[0]) : m.souls.every((p) => soulInView(eye, look, fov * k, m.aspect, p));
+  }
+
 }
