@@ -34,7 +34,9 @@ import type { Vec3 } from './planner/subject.ts';
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
-  tier?: number | null };
+  tier?: number | null;
+  /** #6510: the story it films; `things`, the things it is about (a Soul and a thing: tier 2). */
+  story?: { things: readonly string[] } | null };
 
 /** #6509: what the stage knows of the Souls this frame. `speaking`: who speaks now, and when the line began (seconds,
  *  the caller's clock); `acting`: when each Soul's drawn gesture began (the latest is who acts now); `mine` (#6508): the
@@ -92,11 +94,14 @@ export const SEQUENCES = {
   /** #6509: the story ended while it is filmed: a pull-out wide, then the choice is spent. */
   closing: { why: 'closing', scale: 'W', move: 'pull-out', on: 'group', len: [6, 10] } as Step,
   /** #6509: the event sequence (one Soul): a medium (the planner travels with a walker), a close when it acts, then the
-   *  Soul with the thing it uses. The close is taken only on an act, `settle` seconds or more into a beat. */
+   *  Soul with the thing it uses. The close is taken only on an act, `settle` seconds or more into a beat. #6510: a
+   *  story of a Soul and a thing goes on to the thing after the medium, act or not, and ends on the place the change
+   *  lit or opened (a wide pulling out from the Soul), once. */
   event: [
     { why: 'soul', scale: 'M', move: 'still', on: 'soul', len: [8, 14] },
     { why: 'act', scale: 'C', move: 'push-in', on: 'soul', len: [6, 10] },
     { why: 'thing', scale: 'M', move: 'still', on: 'soul', len: [8, 14] },
+    { why: 'place', scale: 'W', move: 'pull-out', on: 'soul', len: [5, 8] },
   ] as readonly Step[],
   settle: 2,
   /** #6509: a close held through a spoken line ends this long after it began, line or not (seconds; the owner: no
@@ -175,6 +180,8 @@ export class Sequences {
   private forcedAt = -Infinity; private startedAt = -Infinity;
   /** #6883: when each set of Souls (`souls`) was last on screen (seconds); kept `again` seconds. */
   private readonly onAt = new Map<string, number>();
+  /** #6510: the choice whose place beat was filmed (once a choice). */
+  private placed: string | null = null;
   /** #6509: what the stage knew of the Souls at the last call. */
   private talk: ProgrammeTalk = {};
   private readonly seed: number;
@@ -325,8 +332,15 @@ export class Sequences {
   /** #6509: the event sequence of one Soul: a medium; a close once it acts (`settle` s into a beat at the earliest);
    *  after the close, the Soul with the thing it uses. */
   private event(t: number, cur: Held, choice: ProgrammeChoice): Held {
-    const [, act, thing] = SEQUENCES.event;
+    const [, act, thing, place] = SEQUENCES.event, things = !!choice.story?.things.length && cur.seq === 'event';
     if (cur.seq === 'event' && cur.step === 1) return t < cur.until ? cur : this.held(t, choice, thing, 2, cur.n + 1, 'soul', cur.lead, null, [], 'event');
+    // #6510: a Soul and a thing: the thing after the Soul's medium, then the place, once for the choice
+    if (things && cur.step === 0 && t >= cur.until) return this.held(t, choice, thing, 2, cur.n + 1, 'soul', cur.lead, null, [], 'event');
+    if (things && cur.step === 2 && t >= cur.until && this.placed !== choice.key && !this.threes(place.scale)) {
+      this.placed = choice.key;
+      return this.held(t, choice, place, 3, cur.n + 1, 'soul', cur.lead, null, [], 'event');
+    }
+    if (cur.seq === 'event' && cur.step === 3) return cur;
     const acted = this.talk.acting?.get(cur.lead);
     if (acted !== undefined && acted >= cur.at && t - cur.at >= SEQUENCES.settle && !this.threes(act.scale)) return this.held(t, choice, act, 1, cur.n + 1, 'soul', cur.lead, null, [], 'event');
     return cur;

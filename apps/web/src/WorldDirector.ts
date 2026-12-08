@@ -49,6 +49,9 @@ export type DirectorInput = {
   /** #6506: what Souls are doing together, from the world's published facts (camera/broadcast-interest.ts); none or
    *  absent until the stage has loaded, and then the choices are exactly as without it. */
   stories?: readonly Story[];
+  /** #6510: the choice on screen, if Souls together (tier 1), has had its close beat (the stage's sequence reached a
+   *  close): from then on a fresh tier-2 story may take the camera. Absent: never. */
+  closed?: boolean;
 };
 /** #6506: `tier` 1 is Souls together (a story, a conversation, a paired gesture); `why` what made it a choice, for the
  *  rundown; `story` the story a candidate is made from. */
@@ -107,13 +110,24 @@ const WORKING = /dance|paint|garden|plant|eat|read|write|cook|drink|play|craft|y
 /** Paired touch gestures (together.ts PAIRED, and a hand-over: the giver poses give, the taker take; both bodies share one
  *  start) and the CN5 choreographed games. */
 const PAIRED = /^(hug|high-five|handshake|dance|give)$/, GAME = /^play-(frisbee|petanque|volleyball)$/;
-const EVENT = /^(conversation:|game:|pair:|arrival:|ride:|activity:|crowd:)/;
+const EVENT = /^(conversation:|game:|pair:|arrival:|ride:|activity:|crowd:|change:|made:)/;
 /** #6506: a story's candidate films at most STORY_CAST of its members (the nearest to its place). Its air time: −1 for
  *  every SHOWN_STEP seconds on screen in the last SHOWN_WINDOW, at most −SHOWN_MOST. The floor: while a story is live,
  *  tier-1 shots have FLOOR_LOW to FLOOR_HIGH of the air time over the last FLOOR_WINDOW seconds; over FLOOR_HIGH the
  *  camera leaves them only once a story has been live FLOOR_AFTER seconds. */
 export const STORY_CAST = 6, SHOWN_STEP = 15, SHOWN_WINDOW = 180, SHOWN_MOST = 4;
 export const FLOOR_WINDOW = 120, FLOOR_LOW = .75, FLOOR_HIGH = .85, FLOOR_AFTER = 60;
+/** #6510: a fresh tier-2 story (a Soul and a thing) takes the camera once the shot on screen has had TIER2_AFTER
+ *  seconds (never from Souls together before their close beat). A thing alone (tier 4) is shown THING_HOLD to
+ *  THING_HOLD + THING_MORE seconds, at most once every THING_EVERY, only while no tier-1 or tier-2 story is on. */
+export const TIER2_AFTER = 8, THING_HOLD = 6, THING_MORE = 2, THING_EVERY = 60;
+/** #6510: a tier-2 story's label and why, by its kind. */
+const TIER2: Record<string, { label: string; why: string; phase: string }> = {
+  change: { label: 'changing', why: 'state changed', phase: 'working' },
+  made: { label: 'making', why: 'thing placed', phase: 'working' },
+  arrival: { label: 'arriving', why: 'arrived', phase: 'walking' },
+  going: { label: 'going', why: 'going to a thing', phase: 'walking' },
+};
 const RESTING = /^(sit|warm|sit-ground|rest)$/;
 /** #6506: what is no gesture: standing, walking, sitting, lying. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn|stroll|sit|lie|sleep|rest)/;
@@ -218,8 +232,16 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
   // #6506: each live story is one candidate; its members are not also offered alone
   const inStory = new Set<string>();
   for (const s of input.stories ?? []) {
-    if (!live(s, input.now)) continue;
+    if (!live(s, input.now) || s.tier === 4) continue;
     const at = s.members.filter(id => byId.has(id));
+    if (s.tier === 2) {
+      // #6510: a Soul and a thing: its members are the Souls nearest the thing, the nearest first
+      if (!at.length) continue;
+      const t = TIER2[s.kind];
+      at.forEach(id => inStory.add(id));
+      out.push({ kind: 'subjects', key: s.key, label: t.label, score: s.base, focus: at[0], members: at.slice(0, STORY_CAST), phase: t.phase, twoShot: false, tier: 2, why: t.why, story: s });
+      continue;
+    }
     if (at.length < (s.kind === 'crowd' ? 3 : 2)) continue;
     const d = (id: string) => Math.hypot(byId.get(id)!.p[0] - s.place[0], byId.get(id)!.p[2] - s.place[1]);
     const near = new Set([...at].sort((a, b) => d(a) - d(b)).slice(0, STORY_CAST)), members = at.filter(id => near.has(id));
@@ -231,7 +253,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
   }
   // One group per cluster: keep the best-scoring anchor of each overlapping group.
   const seen = new Set<string>();
-  if (inStory.size) for (let i = out.length - 1; i >= 0; i--) if (/^(soul|group|arrival):/.test(out[i].key) && inStory.has(out[i].focus)) out.splice(i, 1);
+  if (inStory.size) for (let i = out.length - 1; i >= 0; i--) if (!out[i].story && /^(soul|group|arrival):/.test(out[i].key) && inStory.has(out[i].focus)) out.splice(i, 1);
   return out.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)).filter(c => {
     if (!c.key.startsWith('group:')) return true;
     if (c.members.some(id => seen.has(id))) return false;
@@ -314,6 +336,9 @@ export class WorldDirector {
   private mineSeen = new Map<string, number>();
   private lean: (c: SubjectChoice) => number = () => 1;
   private mineHold = MINE_HOLD;
+  /** #6510: when a thing alone was last shown, and how long this one is held. */
+  private thingAt = -Infinity;
+  private thingHold = THING_HOLD;
   /** #6507: the shots of the last MEMORY seconds (WorldBroadcast hands each record as the rundown closes it). */
   readonly memory = new Memory();
   remember(r: ShotRecord) { this.memory.add(r); }
@@ -324,7 +349,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.nightFirst = false; }
+  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.nightFirst = false; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
@@ -404,7 +429,8 @@ export class WorldDirector {
     for (const [k, until] of this.banned) if (until <= now) this.banned.delete(k);
     for (const [k, until] of this.cooling) if (until <= now) this.cooling.delete(k);
     for (const aliases of [this.talkBanned, this.talkCooling]) for (const [k, until] of aliases) if (until <= now) aliases.delete(k);
-    const raw = candidates({ ...input, arrivals: input.arrivals ?? this.arrivals(input) });
+    // (#6510: with stories, an arrival is a story of its own, broadcast-events.ts)
+    const raw = candidates({ ...input, arrivals: input.arrivals ?? (input.stories ? new Map() : this.arrivals(input)) });
     this.normalizeTalk(raw);
     const all = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned));
     for (const c of all) if (c.key.startsWith('pair:')) this.pairs.set(c.key, { c, until: now + PAIR_LINGER });
@@ -506,7 +532,7 @@ export class WorldDirector {
    *  tier a decision step (STEP) before a bound. */
   private floor(input: DirectorInput, all: SubjectChoice[]): 'only' | 'away' | null {
     const now = input.now;
-    this.wasLive = (input.stories ?? []).some(s => live(s, now));
+    this.wasLive = (input.stories ?? []).some(s => s.tier === 1 && live(s, now));
     if (!this.wasLive) { this.liveSince = null; return null; }
     this.liveSince ??= now;
     // (the share is of the air time while a story was live, as the reel's yardstick counts it)
@@ -517,7 +543,8 @@ export class WorldDirector {
     const keep = (f: (c: SubjectChoice) => boolean) => { const k = all.filter(f); all.length = 0; all.push(...k); };
     if (share < FLOOR_LOW + (on ? LEAVE : STEP)) {
       if (!all.some(c => c.tier === 1)) return null;
-      keep(c => c.tier === 1); return 'only';
+      // (#6510: and a fresh tier-2 story: it lives seconds, and the interrupt rule keeps it from Souls together)
+      keep(c => c.tier === 1 || (c.tier === 2 && this.fresh(c, now))); return 'only';
     }
     // (it cuts away from a tier-1 shot; the shot cut to then has the usual rules, as any other, so a story takes the
     // camera back after one cut, as the director's other turns away do)
@@ -639,6 +666,8 @@ export class WorldDirector {
   }
   private fresh(c: SubjectChoice, now: number) {
     if (this.current?.key === c.key) return false;
+    // (#6510: a Soul and a thing are covered once)
+    if (c.tier === 2 && c.story && this.aired(c.key, c.story.born - 1e-6) > 0) return false;
     const e = this.eventSeen.get(c.key);
     if (!!e && now - e[0] < FRESH) return true;
     const s = c.story;
@@ -685,6 +714,10 @@ export class WorldDirector {
     // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
     if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9) && !(this.stories && curNow && curNow.score >= 9)) return this.landmark(input, now, true);
+    // #6510: Souls together on screen that have not had their close beat yet: no tier-2 story takes them
+    const open = cur?.kind === 'subjects' && cur.tier === 1 && !!curNow && !input.closed;
+    const event = open ? null : this.eventful(input, all, held);
+    if (event) return event;
     if (cur?.kind === 'subjects' && cur.key.startsWith('mine:')) {
       // #6508: a check-in lasts its drawn length; a fresh event takes the camera from it by the ordinary rule; then it
       // cools and the ordinary rules choose
@@ -707,18 +740,22 @@ export class WorldDirector {
     }
     if (cur?.kind === 'subjects') {
       if (curNow && !this.isCooling(cur.key)) {
+        // (#6510: a Soul and a thing take Souls on screen only by the rule above: at TIER2_AFTER s, never before a close)
+        if (best?.tier === 2 && (open || held < TIER2_AFTER)) return this.keep(curNow);
         const better = best && best.key !== cur.key ? effective(best) - effective(curNow) : -Infinity;
         const min = cur.phase === 'conversing' ? CONVERSATION_MIN_HOLD : MIN_HOLD;
         const freshBest = !!best && best.key !== cur.key && this.fresh(best, now);
         if (!(held >= MIN_CUT && freshBest && better > 0) && !(held >= 3 && better >= 4) && !(held >= min && better >= 1)) return this.keep(curNow);
       } else if (!curNow && held < 2) return cur; // briefly lost (a moment between chunks): hold the framing
     }
-    if (cur?.kind === 'landmark' && held < LANDMARK_HOLD && !(best && effective(best) >= 6)) return cur;
+    if (cur?.kind === 'landmark' && held < this.viewHold(cur) && !(best && effective(best) >= 6)) return cur;
     // Nothing is happening (walkers and idlers are not a show): the town tour.
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
     if (!best || effective(best) < threshold) {
       // #5182: the first choice at night, and no view has a Soul near: the best subject there is, whatever its score
       if (best && this.nightFirst && night(input) && !nearViews(input).length) return best;
+      // #6510: a thing that changed with nobody near, once a minute at most
+      const thing = this.thing(input, now); if (thing) return thing;
       // C21: after a town view has had its time, the walker least recently shown (never shown first) takes a turn
       if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input, floor); if (turn) return turn; }
       return this.landmark(input, now, false);
@@ -726,6 +763,31 @@ export class WorldDirector {
     this.landmarkRun = 0;
     return best.key === cur?.key ? this.keep(best) : best;
   }
+  /** #6510: the tier-2 story that takes the camera now, or null: fresh (begun within FRESH seconds and not on screen
+   *  since), within the hard bounds, while no story of Souls together is fresh, and once a shot of Souls on screen has
+   *  had TIER2_AFTER seconds. The best of them by its heat. */
+  private eventful(input: DirectorInput, all: SubjectChoice[], held: number): SubjectChoice | null {
+    const now = input.now, cur = this.current;
+    if (cur?.kind === 'subjects' && held < TIER2_AFTER) return null;
+    if (all.some(c => c.tier === 1 && c.story && c.key !== cur?.key && freshness(c.story, now) > 0)) return null;
+    const fresh = all.filter(c => c.tier === 2 && c.key !== cur?.key && this.fresh(c, now) && !this.allowed(c, input));
+    if (!fresh.length) return null;
+    return this.marked(fresh.sort((a, b) => this.effective(b, now) - this.effective(a, now) || a.key.localeCompare(b.key))[0], 0, now);
+  }
+  /** #6510: one shot of a thing alone (a tier-4 story, the newest), at most once every THING_EVERY seconds, only while
+   *  no story of Souls together or of a Soul and a thing is on (a walk to a thing is none). */
+  private thing(input: DirectorInput, now: number): LandmarkChoice | null {
+    if (now - this.thingAt < THING_EVERY) return null;
+    const on = (input.stories ?? []).filter(s => live(s, now));
+    if (on.some(s => s.tier === 1 || (s.tier === 2 && s.kind !== 'going'))) return null;
+    const s = on.filter(x => x.tier === 4 && x.aim).sort((a, b) => b.born - a.born)[0];
+    if (!s?.aim) return null;
+    if (this.current && now - this.lastCut < MIN_CUT) return null;
+    this.thingAt = now; this.thingHold = THING_HOLD + THING_MORE * this.random();
+    return { kind: 'landmark', key: s.key, label: 'thing', score: LANDMARK_SCORE, landmark: { id: s.key, label: 'thing', p: s.aim.eye, target: s.aim.target }, since: now };
+  }
+  /** #6510: how long a view is held: a town view LANDMARK_HOLD, a thing alone its drawn length. */
+  private viewHold(c: LandmarkChoice): number { return c.key.startsWith('thing:') ? this.thingHold : LANDMARK_HOLD; }
   /** #6508: a Soul of the viewer's alone, labelled and scored as `candidates` gives a lone Soul. */
   private checkIn(b: DirectorBody): SubjectChoice {
     const { score, label } = activityScore(b.activity);
@@ -756,7 +818,7 @@ export class WorldDirector {
   private keep(c: SubjectChoice) { const cur = this.current as SubjectChoice; return { ...c, focus: (c.twoShot || c.story) && cur.focus && c.members.includes(cur.focus) ? cur.focus : c.focus }; }
   private landmark(input: DirectorInput, now: number, opening: boolean): DirectorChoice | null {
     const cur = this.current;
-    if (cur?.kind === 'landmark' && (opening || now - this.since < LANDMARK_HOLD)) return cur;
+    if (cur?.kind === 'landmark' && (opening || now - this.since < this.viewHold(cur))) return cur;
     const l = opening ? input.landmarks[0] : drawLandmark(input, this.recentLandmarks, this.random, new Set(this.memory.list.filter(r => r.view && r.t1 > now - MEMORY).map(r => r.view!)));
     if (!l) return null;
     if (cur && now - this.lastCut < MIN_CUT) return cur;

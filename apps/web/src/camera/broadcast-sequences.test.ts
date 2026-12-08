@@ -275,3 +275,15 @@ test('stuck for 5 s rejects the choice', () => {
   assert.ok(isBeat(p.next(0, choice('soul:a', 'a'), null, 0, 4.9)));
   assert.deepEqual(p.next(1, choice('soul:a', 'a'), null, 0, 5), { why: 'stuck' });
 });
+
+test('#6510: a Soul and a thing: the Soul, the thing (act or not), then the place the change lit or opened, once', () => {
+  const p = new Programme(6), c: ProgrammeChoice = { ...choice('change:lamp', 'a'), tier: 2, story: { things: ['lamp'] } };
+  const beats = film(p, c, null, 0, 60);
+  assert.deepEqual(beats.map((b) => `${b.why}:${b.scale}:${b.move}`), ['soul:M:still', 'thing:M:still', 'place:W:pull-out']);
+  assert.ok(beats.every((b) => b.lead === 'a' && b.kind === 'soul'));
+  // with an act: the close first, then the thing and the place
+  const acting = (t: number): ProgrammeTalk => (t >= 4 ? { acting: new Map([['a', 4]]) } : {});
+  assert.deepEqual(film(new Programme(6), c, null, 0, 60, -Infinity, acting).map((b) => b.why), ['soul', 'act', 'thing', 'place']);
+  // a Soul alone (no thing) never gets the place beat
+  assert.ok(!film(new Programme(6), choice('soul:a', 'a'), null, 0, 60).some((b) => b.why === 'place'));
+});

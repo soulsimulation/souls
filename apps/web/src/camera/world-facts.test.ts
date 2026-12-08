@@ -159,3 +159,39 @@ test('publicLinks keeps public member and reserves links only', () => {
   assert.equal(publicLinks([], key), undefined);
   assert.equal(publicLinks(undefined, key), undefined);
 });
+
+test('#6510 A1: a state change, an added node and a removed node are each told once; the first look tells none', () => {
+  const f = new WorldFacts();
+  f.snapshot({ removed: [], nodes: [...world.nodes, node('lamp', 'core/lamp@1', 'ground', { pos: [4_000_000, 0, 2_000_000], fields: { 3: 0 } })] });
+  assert.deepEqual(f.changesSince(-1), [], 'the first snapshot is no change');
+  const v0 = f.version;
+  // the lamp is lit; a crate is set down; the bench is taken away; a body walks and the balloon moves on (place is not state)
+  f.part(part(1, [
+    node('lamp', 'core/lamp@1', 'ground', { pos: [4_000_000, 0, 2_000_000], fields: { 3: 1 } }),
+    node('crate', 'core/crate@1', 'ground', { pos: [-3_000_000, 0, 1_000_000] }),
+    node('a', 'souls:body@1', 'ground', { soul: 'soul-a', pos: [1_000_000, 0, 0] }),
+    node('balloon', 'core/balloon@1', 'ground', { pos: [0, 5_000_000, 0], solids: [[0, 0, 1000, 1000, 0, 0, 12_000, 0, 0]], scale: 2_000_000, course: new Uint8Array([1]) }),
+  ], { removed: ['bench'] }));
+  const c = f.changesSince(v0);
+  assert.deepEqual(c.map((x) => [x.id, x.what]).sort(), [['bench', 'removed'], ['crate', 'added'], ['lamp', 'state']]);
+  assert.deepEqual(c.find((x) => x.id === 'lamp')!.place, [4, 0, 2], 'where it stands, metres');
+  const v1 = f.version;
+  // the same records again, and a text whose words were not known yet: nothing new
+  f.part(part(2, [node('lamp', 'core/lamp@1', 'ground', { pos: [4_000_000, 0, 2_000_000], fields: { 3: 1 }, texts: { 9: null } })]));
+  f.part(part(3, [node('lamp', 'core/lamp@1', 'ground', { pos: [4_000_000, 0, 2_000_000], fields: { 3: 1 }, texts: { 9: 'Open' } })]));
+  assert.deepEqual(f.changesSince(v1), [], 'unchanged records and words come to light are no change');
+  assert.equal(f.changesSince(v0).length, 3, 'each told once');
+  f.part(part(4, [node('lamp', 'core/lamp@1', 'ground', { pos: [4_000_000, 0, 2_000_000], fields: { 3: 1 }, texts: { 9: 'Closed' } })]));
+  assert.deepEqual(f.changesSince(f.version - 1).map((x) => x.what), ['state'], 'a text that changed is a change');
+});
+
+test('#6510: a first part with no snapshot before it is the first look; changes are kept 30 s and 200 at most', () => {
+  const f = new WorldFacts();
+  f.part(part(0, world.nodes));
+  assert.deepEqual(f.changesSince(-1), []);
+  const many = Array.from({ length: 300 }, (_, i) => node(`t${i}`, 'core/stone@1', 'ground'));
+  f.part(part(1, many));
+  assert.equal(f.changesSince(-1).length, 200);
+  f.part(part(40, [node('late', 'core/stone@1', 'ground')]));
+  assert.deepEqual(f.changesSince(-1).map((x) => x.id), ['late'], 'older than 30 s of world time: let go');
+});
