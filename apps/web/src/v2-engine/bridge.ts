@@ -3,7 +3,7 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -468,16 +468,21 @@ export class V2Bridge {
       if (!n.seats || isBody(n)) continue;
       const slots = Object.keys(n.seats).map(Number).filter((slot) => this.slotRow(n, slot));
       if (slots.length < 3) continue;
-      // the drawn thing's id, as `things` finds a ride's (the page's own record of it, by origin or place)
-      let key = this.thingKeys.get(n.id);
-      if (!key && this.thingKey) {
-        const home = this.world(n.id);
-        key = home ? this.thingKey(n.origin, [home.p[0] / 1e6, home.p[1] / 1e6, home.p[2] / 1e6]) : undefined;
-        if (key) this.thingKeys.set(n.id, key);
-      }
-      out.set(key ?? n.origin ?? entityOf(n.id), { id: n.id, slots });
+      out.set(this.pageKey(n), { id: n.id, slots });
     }
     return (this.rings = out);
+  }
+
+  /** The page's entity id for thing `n` (the layer's thing it draws): `thingKey`'s answer by its origin or where it was
+   *  placed, kept once known; else its origin, else its node's entity id. */
+  private pageKey(n: NodeRec): string {
+    let key = this.thingKeys.get(n.id);
+    if (!key && this.thingKey) {
+      const home = this.world(n.id);
+      key = home ? this.thingKey(n.origin, [home.p[0] / 1e6, home.p[1] / 1e6, home.p[2] / 1e6]) : undefined;
+      if (key) this.thingKeys.set(n.id, key);
+    }
+    return key ?? n.origin ?? entityOf(n.id);
   }
 
   /** #6812: the turn of thing `entity`'s ring of seats at world time `t`: from their declared points to where their
@@ -518,14 +523,8 @@ export class V2Bridge {
     for (const n of this.nodes.values()) {
       if (!n.course || isBody(n)) continue;
       const id = n.id;
-      let entity = this.thingKeys.get(id);
-      if (!entity && this.thingKey) {
-        const home = this.world(id);
-        const k = home ? this.thingKey(n.origin, [home.p[0] / 1e6, home.p[1] / 1e6, home.p[2] / 1e6]) : undefined;
-        if (k) this.thingKeys.set(id, (entity = k));
-      }
       const plain = n.kind.split('@')[0].split(':').pop()!;
-      out.push({ entity: entity ?? n.origin ?? entityOf(id), label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
+      out.push({ entity: this.pageKey(n), label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
         at: (t) => { const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
@@ -630,6 +629,11 @@ export class V2Bridge {
       // #6812: a seat carried round by its cabin is as high over the cabin's floor wherever it is
       const carried = seat && slot !== null ? this.movingSeatHeight(thing, slot) : undefined;
       if (seat && carried !== undefined) seat = { ...seat, height: carried };
+      // #6812: a seat above what the seated pose reaches from the floor is drawn from a raised ground point, so the
+      // body sits on the world's slot point with its feet off the floor (a carousel's horse), not on the floor under it
+      if (seat && !seat.lie && !seat.ride && seat.height > SEAT_REACH) seat = { ...seat, height: SEAT_REACH };
+      // #6812: the body is drawn in the drawn frame of the thing it is in (a moored boat's bob and roll)
+      if (seat) seat.in = this.pageKey(thing);
       if (seat) p[1] -= seat.height;
       // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it)
       if (seat && !seat.lie && !seat.ride) {
