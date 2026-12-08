@@ -8,7 +8,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compileCacheDir, defaultCommand, forkCommand } from './children.mjs';
+import { compileCacheDir, defaultCommand } from './children.mjs';
 
 test('compile cache: one directory per build, stale other builds dropped, recent ones kept', () => {
   const data = mkdtempSync(join(tmpdir(), 'p5-cc-')), root = join(data, 'compile-cache');
@@ -24,7 +24,7 @@ test('compile cache: one directory per build, stale other builds dropped, recent
   assert.equal(compileCacheDir(join(data, 'nope\0'), 'b'), null, 'cannot be made: null (worlds boot as before)');
 });
 
-test('compile cache: world and fork commands carry it only when the launcher has one', () => {
+test('compile cache: world commands carry it only when the launcher has one', () => {
   const world = { slug: 'w', name: 'W', dataDir: '/tmp/w' }, o = { publicOrigin: 'http://x' };
   assert.equal(defaultCommand(world, 1, o).env.NODE_COMPILE_CACHE, undefined);
   assert.equal(defaultCommand(world, 1, { ...o, compileCache: '/d/cc' }).env.NODE_COMPILE_CACHE, '/d/cc');
@@ -32,8 +32,6 @@ test('compile cache: world and fork commands carry it only when the launcher has
   assert.deepEqual(defaultCommand(world, 1, { ...o, compileCache: '/d/cc' }).args, ['--import', './apps/server/src/strip-cache.mjs', 'apps/server/src/main.ts'], 'lane BOOT2');
   // a release that does not ship the hook (the keeper's test releases, an older tree) boots without it, never a failed import
   assert.deepEqual(defaultCommand(world, 1, { ...o, compileCache: '/d/cc', root: mkdtempSync(join(tmpdir(), 'boot2-nohook-')) }).args, ['apps/server/src/main.ts'], 'no hook in the release: plain boot');
-  const fork = { ...world, fork: { descriptor: '/f.json', accounts: '/a.sqlite' } }, auth = { auth: { envFile: '/e.env' } };
-  assert.equal(forkCommand(fork, 1, { ...o, ...auth, compileCache: '/d/cc' }).env.NODE_COMPILE_CACHE, '/d/cc');
 });
 
 // Lane BOOT2: the stripped TypeScript is kept per build under <cache>/ts-strip-1 and read back on the next boot, the same

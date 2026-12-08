@@ -248,7 +248,7 @@ export async function run(a) {
     const base = `http://127.0.0.1:${port}`;
     summary.url = `${base}/`;
     const logFd = openSync(join(out, 'launcher.log'), 'a');
-    launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', `${port + 1}-${port + 2}`, '--data', data, '--eager', '0', '--mars-web', marsWeb],
+    launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', `${port + 1}-${port + 2}`, '--data', data, '--eager', '0', '--mars-web', marsWeb],
       { cwd: ROOT, env: { ...process.env, BRAIN_MODE: 'fake' }, stdio: ['ignore', logFd, logFd] });
     summary.processes.launcher = launcher.pid;
     const health = await waitFor(async () => { if (launcher.exitCode !== null) throw new Error('launcher exited'); const r = await fetch(`${base}/__sim/healthz`); return r.ok && r.json(); }, 30_000, 'the launcher /__sim/healthz')

@@ -29,6 +29,8 @@ const GOD = join(v2, 'client/src/creator/souls-god.mjs');
 const PATCHES = join(root, 'worlds/patches');
 /** A showcase plan's folder, as showcase.mjs `plansIn` reads them. */
 const PLAN = /^eden-2026-showcase-([a-z0-9-]+)-(\d{8})$/;
+/** The body classes of the world's catalogue, besides the standard class every world has. */
+const CLASSES = ['medium', 'large', 'giant'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (const f of [join(PKG, 'replica.js'), bin('worldd'), bin('gatewayd')]) assert.ok(existsSync(f), `${f}: build it first (see the head of this file)`);
 
@@ -71,7 +73,11 @@ before(async () => {
     assert.equal(x.status, 0, `the Eden export: ${x.stderr.slice(-2000)}`);
   }
   const creator = `${randomBytes(16).toString('hex')}-1`, folder = join(dir, 'world');
-  const seeded = await run(bin('worldd'), ['seed', '--facts', facts, '--dir', folder, '--souls', '0', '--at', '0,0', '--entries', join(root, 'content/kinds'), '--creator', creator]);
+  // A body catalogue with each class a body may be admitted in besides the standard one, as live Eden's has (#7076):
+  // the world then checks each edit for every class.
+  const bodies = join(dir, 'bodies.json');
+  writeFileSync(bodies, JSON.stringify({ format: 'souls/bodies/1', bodies: CLASSES.map((size, i) => ({ preset: size, hash: `${i + 1}`.repeat(64), size, height: 1700, hover: 0 })) }));
+  const seeded = await run(bin('worldd'), ['seed', '--facts', facts, '--dir', folder, '--souls', '0', '--at', '0,0', '--entries', join(root, 'content/kinds'), '--creator', creator, '--bodies', bodies]);
   assert.equal(seeded.code, 0, seeded.out);
   const token = `creator-${creator}.${randomBytes(32).toString('hex')}`;
   appendFileSync(join(folder, 'tokens'), `creator-${creator} ${createHash('sha256').update(token).digest('hex')}\n`);

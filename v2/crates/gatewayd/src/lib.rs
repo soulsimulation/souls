@@ -957,7 +957,11 @@ impl Gateway {
             bytes >> 10,
             hub.let_go,
             hub.gone.len(),
-        )
+        ) + &self
+            .inbox
+            .get()
+            .map(|inbox| format!("; {}", inbox.gauge()))
+            .unwrap_or_default()
     }
 
     /// Queues `frame` to the sockets `to` of `held`; one whose queue is full (or closed) is let go.

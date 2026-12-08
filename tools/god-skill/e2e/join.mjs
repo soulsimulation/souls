@@ -75,7 +75,7 @@ const tokenOf = async (who) => (who ? (sign ? await sign(`user_${who}`) : `dev:$
 
 // ---------- the launcher (own process, own data dir)
 const dataDir = resolve(out, 'data');
-const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', range, '--data', dataDir, '--eager', '0', '--soul-skill', SOUL_SKILL, ...(BASE ? ['--base', BASE] : []), ...launchArgs], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', range, '--data', dataDir, '--eager', '0', '--soul-skill', SOUL_SKILL, ...(BASE ? ['--base', BASE] : []), ...launchArgs], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let launcherLog = ''; launcher.stdout.on('data', (d) => { launcherLog += d; }); launcher.stderr.on('data', (d) => { launcherLog += d; });
 const cleanup = () => { try { launcher.kill('SIGTERM'); } catch { /* gone */ } };
 process.on('exit', () => { if (!args.keep) cleanup(); });

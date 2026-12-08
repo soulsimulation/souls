@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { officeFact, officeSpots } from './old-eden-office.mjs';
 import { hotelsFacts, hotelsRemoveFacts, hotelsSpots } from './old-eden-hotels.mjs';
 
@@ -156,50 +156,10 @@ export function planVerdict(r) {
     && r.afterRemove.upperFloorsV1?.sha === r.upperFloorsBefore?.sha && JSON.stringify(r.afterRemove.upperFloorsV1?.buildings) === JSON.stringify(r.upperFloorsBefore?.buildings);
 }
 
-/** Boot a compact copy in this process (no ticks between captures), install, check, remove, check. */
-export async function plan(L, { scratch, port, copy }) {
-  assert(!existsSync(scratch), `${scratch} exists: pick a new scratch dir`); mkdirSync(scratch, { recursive: true });
-  const d = readJson(L.descriptor), facts = factsOf(L.spec), spotsFile = join(scratch, `activity-spots.${L.spec.key}.json`), spotList = L.spec.spots();
-  writeFileSync(spotsFile, pretty(specSpots(L, d)));
-  if (copy) copyFileSync(copy, join(scratch, 'sim.db'));
-  else { const db = new DatabaseSync(L.db, { readOnly: true }); try { db.exec(`VACUUM INTO '${join(scratch, 'sim.db').replaceAll("'", "''")}'`); } finally { db.close(); } }
-  const { forkOptions } = await import(pathToFileURL(join(ROOT, 'tools/world-launcher/fork-world.mjs')).href);
-  const { openEdgeServerV1 } = await import(pathToFileURL(join(ROOT, 'tools/core/edge-server.mjs')).href);
-  const o = forkOptions(d, { PORT: String(port), DATA_DIR: scratch, PUBLIC_URL: `http://127.0.0.1:${port}`, WORLD_PATH: `/worlds/w/${L.slug}`, BUILD_ID: 'upper-floors-plan' }), f = o.flags ?? {};
-  const app = await openEdgeServerV1({ ...o, activitySpots: spotsFile, upperFloors: undefined, webDir: undefined, marsWebDir: undefined, accountAuth: false, seedObjects: o.objects, localBudget: 0, autonomous: false, quiesceThought: true,
-    officeStairGuards: f.officeStairGuards ?? false, ambient: o.ambient !== false, humanRest: f.humanRest ?? true, provisions: f.provisions ?? true, sequences: f.sequences ?? true, floorGoals: f.floorGoals ?? true,
-    kitchen: f.kitchen ?? true, shore: f.shore ?? true, foodDeliveryId: f.foodDeliveryId, quietLandingCourtesy: f.quietLandingCourtesy ?? true, social: f.social ?? true, approachRetention: f.approachRetention ?? true,
-    closedGoals: f.closedGoals ?? true, activateExpansion: f.activateExpansion ?? true });
-  const host = app.host, e = host.engine, receipt = { at: new Date().toISOString(), building: L.spec.key, worldId: o.worldId, copy: join(scratch, 'sim.db'), factSHA256: sha(pretty(L.spec.file())) };
-  try {
-    host.stop();   // no ticks from here: every difference below is the fact's own
-    const drive = async (p) => { let done = false, val, err; p.then((v) => { done = true; val = v; }, (x) => { done = true; err = x; });
-      for (let i = 0; i < 200 && !done; i++) { await new Promise((r) => setImmediate(r)); host.drainInputs(); }
-      assert(done, 'fact not settled by the sequencer'); if (err) throw err; return val; };
-    const office = { buildings: facts.map((f) => f.building.id), rooms: new Set(facts.flatMap((f) => f.building.regions.map((r) => r.id))), levels: new Set(facts.flatMap((f) => f.building.levels.map((l) => l.id))), openings: facts.flatMap((f) => f.building.openings ?? []) };
-    // a resident on the ground who can walk to the foot of the office stairs today (hotels: to the road behind them,
-    // where hotel 1's side path starts; their lobbies have no floor until installed)
-    const foot = L.spec.probe ?? facts[0].building.links.find((l) => l.from.level === 0).from.p;
-    const walker = Object.keys(e.ents).sort().find((id) => e.ents[id].kind === 'human' && (e.ents[id].human?.level ?? 0) === 0 && e.routeEstimateV1(id, foot, 0).ok);
-    const reach = () => spotList.map((s) => ({ spot: s.id, level: s.level, ...(walker ? e.routeEstimateV1(walker, s.at, s.level) : { ok: false, code: 'no-walker' }) }));
-    const installAll = async (list) => { const outs = []; for (const f of list) outs.push(await drive(host.installUpperFloorsV1(f))); return { installed: outs.every((x) => x?.installed === true), each: outs }; };
-    receipt.tick = e.world.tick; receipt.seqBefore = host.seq; receipt.walker = walker ?? null;
-    receipt.upperFloorsBefore = upperFloorsState(e.world.upperFloorsV1);   // the office's entry when it was installed first
-    const A = capture(e, host.kernel, office); receipt.compared = Object.keys(A).length;
-    receipt.reachBefore = reach().filter((r) => r.ok).map((r) => r.spot);
-    receipt.install = await installAll(facts);
-    const B = capture(e, host.kernel, office);
-    receipt.rooms = [...office.rooms].map((id) => ({ id, region: !!e.world.regions[id], place: !!host.kernel.things[id], placeLevel: e.world.regions[id]?.placeLevel ?? null }));
-    receipt.levels = e.rt.services.spatial.base.levels.map((l) => l.id);
-    receipt.reach = reach().map((r) => ({ spot: r.spot, ok: r.ok, ...(r.ok ? { metres: r.metres } : { code: r.code }) }));
-    receipt.outsideOffice = outside(diffCaptures(A, B));
-    receipt.remove = await installAll([L.spec.removeFile()].flat());
-    const C = capture(e, host.kernel, office);
-    receipt.afterRemove = { ...outside(diffCaptures(A, C)), rooms: [...office.rooms].filter((id) => e.world.regions[id] || host.kernel.things[id]), upperFloorsV1: upperFloorsState(e.world.upperFloorsV1) };
-    receipt.seqAfter = host.seq;
-    receipt.ok = planVerdict(receipt);
-  } finally { await app.close().catch((x) => { receipt.closeError = String(x?.message ?? x); }); }
-  writeFileSync(join(scratch, 'plan.json'), pretty(receipt)); return receipt;
+/** Booted a compact copy of the fork in this process to rehearse the install. #6403 removed the launcher's forks of the
+ *  old worlds and the fork entry point this booted (tools/world-launcher/fork-world.mjs), so there is nothing to boot. */
+export async function plan() {
+  throw new Error('upper-floors plan: forks of the old worlds are removed (#6403); there is no fork to boot');
 }
 
 function op(args, { port, base }) {

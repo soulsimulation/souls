@@ -235,9 +235,9 @@ gh workflow run offsite-backup.yml --ref main -f configure=false -f copy=false -
 
 The copy step copies without a new local snapshot and deletes nothing, then runs `restic check` on the off-site
 repository. The drill restores the latest off-site snapshot into an empty temporary directory on the host (after a
-free-disk check, never a production path), quick-checks every database, boots the smallest world from it with fake
-minds on a free loopback port, prints its state hash and deletes the directory. The workflow prints counts and sizes
-only.
+free-disk check, never a production path), quick-checks every database and deletes the directory: it proves the
+copy restores and its databases are whole, and starts no world (#6380; the new engine's restore drill is #6533). The
+workflow prints counts and sizes only.
 
 **The recovery key.** The restic password (`/etc/sim-worlds/restic.pass`) lives only on the host, and without a
 password the off-site copy cannot be opened. The maintainer keeps his own: a password saved in his password manager
@@ -277,6 +277,20 @@ Reviewed immutable assets (models, textures, the Mars campus, the humanoid kit) 
 `cdn.soul.game`. The web build carries a manifest that maps origin URLs to CDN keys; the client checks length and
 SHA-256 and falls back to the origin on any failure. God uploads go through a pull-through Cloudflare Worker on
 `cdn.soul.game/w/*`. See [CDN](operations/cdn.md).
+
+### The Mars web files (`/mars-assets`)
+
+What the page loads under `/mars-assets/` (the static and campus manifests, the Draco decoders) is always the live
+release's, and nothing there is placed by hand (#7079). The front door
+([`soul-game-moved.caddy`](../v2/tools/ops/proxy/soul-game-moved.caddy)) has no rule of its own for it: its
+`import blobs` ([`sim-blobs.snippet`](../tools/world-launcher/deploy/blobs/sim-blobs.snippet)) answers a name staged in
+the blobs folder, which `activate.sh` restages from the live release at each activation
+(`deploy/blobs-follow.mjs`), and today's launcher answers every other name from the live release's `mars-web`.
+`front-paths.test.mjs` fails if the front door serves files from any folder but the live release. Until 0.158 the live
+front door also served `/mars-assets` from a folder put there by hand, which no release wrote (#6555); it goes when a
+release installs the front door (`front_door=install`), and a release's front-door plan, dry run or not, says while
+it is there (`the live file serves 1 folder the release's does not, with a /mars-assets rule`), or names another Caddy
+file that still serves it. The release's `controls` check reads both manifests on the real address.
 
 ## Auth
 

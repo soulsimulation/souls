@@ -25,8 +25,31 @@ enum Profile {
     Unavailable,
 }
 
+/// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
+/// reminder that an entry changed in memory waits to be written.
+enum Job {
+    Word(Arc<Gateway>, Grant, super::Item, tokio::runtime::Handle),
+    Flush,
+}
+
+/// #7045: the kept-words writer's gauge: words handed to it and not yet taken, the largest burst and the slowest flush
+/// (µs) since the gateway started, and whether it has stopped.
+#[derive(Default)]
+struct Writing {
+    waiting: AtomicU64,
+    largest: AtomicU64,
+    slowest_us: AtomicU64,
+    stopped: AtomicBool,
+}
+
 pub struct Runtime {
     store: Mutex<Store>,
+    /// #7045: the kept words' writer, a thread of its own. The store syncs each file it writes to disk; a capture that
+    /// wrote on the gateway's own threads held every socket's answers on a busy disk, and its queue filled. The writer
+    /// keeps every word waiting at once, writes each changed file once after the store's lock is let go
+    /// ([`Store::put_burst`]), then rings and notifies.
+    writer: std::sync::mpsc::Sender<Job>,
+    writing: Arc<Writing>,
     profiles: PathBuf,
     running: Mutex<BTreeSet<String>>,
     reads: Semaphore,
@@ -38,9 +61,15 @@ pub struct Runtime {
 }
 impl Runtime {
     pub fn open(path: PathBuf, profiles: PathBuf) -> io::Result<Arc<Self>> {
-        Ok(Arc::new(Self {
-            bells: Mutex::new(Bells::open(path.join("bells"))?),
-            store: Mutex::new(Store::open(path)?),
+        let bells = Mutex::new(Bells::open(path.join("bells"))?);
+        let store = Mutex::new(Store::open(path)?);
+        let (writer, jobs) = std::sync::mpsc::channel();
+        let writing = Arc::new(Writing::default());
+        let runtime = Arc::new(Self {
+            bells,
+            store,
+            writer,
+            writing: writing.clone(),
             profiles,
             running: Mutex::new(BTreeSet::new()),
             reads: Semaphore::new(4),
@@ -48,7 +77,69 @@ impl Runtime {
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
             grace_ms: AtomicU64::new(30_000),
-        }))
+        });
+        let weak = Arc::downgrade(&runtime);
+        std::thread::Builder::new()
+            .name("kept-words".into())
+            .spawn(move || {
+                // Marks the writer stopped however it ends, a panic included: the gauge says so and a stopping
+                // gateway does not wait for words nobody will write.
+                struct Stopped(Arc<Writing>);
+                impl Drop for Stopped {
+                    fn drop(&mut self) {
+                        self.0.stopped.store(true, Ordering::SeqCst);
+                    }
+                }
+                let stopped = Stopped(writing);
+                write_kept(weak, jobs, &stopped.0);
+            })?;
+        Ok(runtime)
+    }
+    /// #7045: the kept-words writer's gauge, for the hub's line.
+    pub fn gauge(&self) -> String {
+        let w = &self.writing;
+        format!(
+            "kept words: {} writes waiting for the writer, largest burst {}, slowest flush {} ms{}",
+            w.waiting.load(Ordering::SeqCst),
+            w.largest.load(Ordering::SeqCst),
+            w.slowest_us.load(Ordering::SeqCst) / 1000,
+            if w.stopped.load(Ordering::SeqCst) {
+                ", the writer has STOPPED"
+            } else {
+                ""
+            },
+        )
+    }
+    /// #7045: how many writes (kept words and changed states) wait for the writer; a stopping gateway waits for none
+    /// within its drain.
+    pub fn waiting(&self) -> u64 {
+        if self.writing.stopped.load(Ordering::SeqCst) {
+            return 0;
+        }
+        self.writing.waiting.load(Ordering::SeqCst)
+    }
+    /// Tests: waits until the writer has done every write handed to it, so a test's folder can be removed.
+    #[cfg(test)]
+    pub(crate) fn settled(&self) {
+        for _ in 0..10_000 {
+            if self.waiting() == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("the kept-words writer did not finish within ten seconds");
+    }
+    /// Hands a job to the writer. A writer that has stopped is an error, logged each time: its words are gaps.
+    fn hand(&self, gw: &Gateway, job: Job) -> bool {
+        self.writing.waiting.fetch_add(1, Ordering::SeqCst);
+        if self.writer.send(job).is_ok() {
+            return true;
+        }
+        self.writing.waiting.fetch_sub(1, Ordering::SeqCst);
+        (gw.log)(
+            "error: the kept-words writer has stopped; a kept word is lost and counted as a gap",
+        );
+        false
     }
     /// `--bell-loopback` (local tests only): plain `http` to this machine's loopback may be registered. `grace`: how
     /// long a kept word waits for the Soul's own machine before its bell rings.
@@ -143,7 +234,14 @@ impl Runtime {
         if !self.valid(gw, grant) {
             return None;
         }
-        let mut frame = self.store().frame(&grant.to_text(), now()).ok()?;
+        let (mut frame, waits) = {
+            let mut store = self.store();
+            let frame = store.frame(&grant.to_text(), now()).ok()?;
+            (frame, store.waits_for_writer())
+        };
+        if waits {
+            self.hand(gw, Job::Flush);
+        }
         let bell = self.bells().view(&grant.to_text(), now());
         if let Json::Obj(top) = &mut frame
             && let Some((_, Json::Obj(inbox))) = top.iter_mut().find(|(k, _)| k == "inbox")
@@ -452,22 +550,43 @@ impl Runtime {
                     }
                 }
                 frame = async { match &mut subscription { Some((_,rx)) => rx.recv().await, None => std::future::pending().await } } => {
-                    let Some(frame) = frame else { subscription = None; recipient = None; self.gap(grant); continue };
-                    let Some(r) = &recipient else { continue };
-                    let Some(item) = source_item(&frame) else { self.gap(grant); continue };
-                    // First discard everything except addressed candidates; ordinary scene detail is never stored.
-                    let dummy = Hash::of(Purpose::Header,b"candidate");
-                    let Some(_) = r.extract(&dummy,&item) else { continue };
-                    let sequence = source_sequence(&item).unwrap_or(u64::MAX);
-                    let fresh = self.resolve(gw,grant,&r.name,sequence).await;
-                    if !self.valid(gw,grant) { continue; }
-                    if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
-                        if let Some(item) = checked.extract(&stream,&item) {
-                            let stored = self.store().put(&grant.to_text(),item,now());
-                            if stored.is_err() { self.gap(grant); } else { self.ring(gw,grant); }
-                            self.notify();
+                    // #7045: every item already queued is taken with it, and ownership is proven once for them all,
+                    // at the newest one's sequence: a proof for each kept the queue waiting while it filled.
+                    let mut frames: Vec<Vec<u8>> = frame.into_iter().collect();
+                    let mut ended = frames.is_empty();
+                    if let Some((_, rx)) = &mut subscription {
+                        loop {
+                            match rx.try_recv() {
+                                Ok(f) => frames.push(f),
+                                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => { ended = true; break }
+                            }
                         }
-                    } else { self.gap(grant); }
+                    }
+                    if let Some(r) = &recipient {
+                        // First discard everything except addressed candidates; ordinary scene detail is never stored.
+                        let dummy = Hash::of(Purpose::Header,b"candidate");
+                        let mut candidates = Vec::new();
+                        for frame in &frames {
+                            let Some(item) = source_item(frame) else { self.gap(grant); continue };
+                            if r.extract(&dummy,&item).is_some() { candidates.push(item); }
+                        }
+                        let newest = candidates.iter().map(|i| source_sequence(i).unwrap_or(u64::MAX)).max();
+                        if let Some(sequence) = newest {
+                            let fresh = self.resolve(gw,grant,&r.name,sequence).await;
+                            if self.valid(gw,grant) {
+                                if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
+                                    for item in &candidates {
+                                        if let Some(item) = checked.extract(&stream,item)
+                                            && !self.hand(gw, Job::Word(gw.clone(),grant,item,tokio::runtime::Handle::current())) {
+                                            self.gap(grant);
+                                        }
+                                    }
+                                } else { self.gap(grant); }
+                            }
+                        }
+                    }
+                    if ended { subscription = None; recipient = None; self.gap(grant); }
                 }
             }
         }
@@ -607,6 +726,52 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
         _ => None,
     }
 }
+/// The kept-words writer (#7045): takes every job waiting, keeps the words with one write and sync for each changed
+/// file, after the store's lock is let go, then rings each recipient's bell (on the runtime its word came from) or
+/// counts its gap, and tells the sockets.
+fn write_kept(
+    runtime: std::sync::Weak<Runtime>,
+    jobs: std::sync::mpsc::Receiver<Job>,
+    writing: &Writing,
+) {
+    while let Ok(first) = jobs.recv() {
+        let burst: Vec<Job> = std::iter::once(first).chain(jobs.try_iter()).collect();
+        let Some(runtime) = runtime.upgrade() else {
+            return;
+        };
+        let jobs_in_burst = burst.len() as u64;
+        let (mut kept, mut to) = (Vec::new(), Vec::new());
+        for job in burst {
+            if let Job::Word(gw, grant, item, handle) = job {
+                kept.push((grant.to_text(), item));
+                to.push((gw, grant, handle));
+            }
+        }
+        let words = kept.len() as u64;
+        writing.largest.fetch_max(words, Ordering::SeqCst);
+        let started = crate::times::stamp();
+        let (stored, flush) = runtime.store().put_burst(kept, now());
+        let failed = flush.write();
+        let took = crate::times::stamp().saturating_sub(started);
+        writing.slowest_us.fetch_max(took, Ordering::SeqCst);
+        if !failed.is_empty() {
+            runtime.store().unwritten(failed.iter().cloned());
+        }
+        for ((gw, grant, handle), (recipient, ok)) in to.into_iter().zip(stored) {
+            let _on = handle.enter();
+            if ok && !failed.contains(&recipient) {
+                runtime.ring(&gw, grant);
+            } else {
+                runtime.gap(grant);
+            }
+        }
+        if words > 0 {
+            runtime.notify();
+        }
+        writing.waiting.fetch_sub(jobs_in_burst, Ordering::SeqCst);
+    }
+}
+
 fn source_sequence(item: &[u8]) -> Option<u64> {
     let v = decode(item).ok()?.value;
     let Value::Bytes(entry) = map(&v)?.get(&2)? else {
@@ -724,6 +889,7 @@ mod retention_tests {
         assert!(!runtime.store().entries().contains_key(&grant.to_text()));
         gw.closing.send_replace(true);
         tokio::task::yield_now().await;
+        runtime.settled();
         std::fs::remove_dir_all(path).unwrap();
     }
     #[tokio::test]
@@ -767,6 +933,7 @@ mod retention_tests {
         assert!(runtime.frame(&gw, grant).is_none());
         runtime.capture(&gw, grant).await;
         assert!(!runtime.store().entries().contains_key(&grant.to_text()));
+        runtime.settled();
         std::fs::remove_dir_all(path).unwrap();
     }
     #[tokio::test]
@@ -834,6 +1001,7 @@ mod retention_tests {
         assert_eq!((after.1, after.2), (before.1, before.2));
         let theirs = contents(&runtime.frame(&gw, other).unwrap());
         assert_eq!(ids(&theirs.0), vec![Json::s("other")]);
+        runtime.settled();
         std::fs::remove_dir_all(path).unwrap();
     }
 }

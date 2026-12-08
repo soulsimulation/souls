@@ -287,8 +287,11 @@ async fn main() {
         eprintln!("gatewayd: {e}");
         std::process::exit(1);
     }
+    // #7045: within the same drain, the words handed to the kept-words writer are written before the process ends.
     let _ = tokio::time::timeout(DRAIN, async {
-        while gw.closing.receiver_count() > 0 {
+        while gw.closing.receiver_count() > 0
+            || gw.inbox.get().is_some_and(|inbox| inbox.waiting() > 0)
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

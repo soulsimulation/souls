@@ -23,7 +23,8 @@ export const OUTLINE = Object.freeze(['/docs', '/docs/concepts', '/docs/run-a-so
 export const SERVED = Object.freeze(['/', '/changelog', '/llms.txt', '/llms-full.txt', '/sitemap.xml', '/robots.txt']);
 /** A world's root and the files a moved world serves (per world, any slug), from the one served list. */
 export const WORLD_FILE = new RegExp(`^/w/(?:[a-z][a-z0-9-]{0,31}|<[a-z-]+>)/(?:|${[...SERVED_WORLD_FILES].map((f) => f.slice(1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`);
-export const HOSTS = Object.freeze(['soul.game', 'github.com']);
+/** The hosts a docs page may link to; genekogan.com is the docs home's credit line, in Gene's words (#7073). */
+export const HOSTS = Object.freeze(['soul.game', 'github.com', 'genekogan.com']);
 export const AUDIENCES = Object.freeze(['agents', 'humans', 'both']);
 /** The one public contact, a role address at soul.game (the terms page names it); every other address is private. */
 export const CONTACT_EMAIL = 'hello@soul.game';   // scrub-guard: allow (the public role address Gene chose)
