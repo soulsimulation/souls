@@ -79,7 +79,9 @@ export function accountSouls(worlds, account, { file, worldId, url, photo, curre
 export const v2SoulId = (grant) => `s_${grant.replace(/^soul-/, '').replace(/[^0-9a-z_-]/gi, '_')}`;
 const PICTURE = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 /** MS (0.132.1): a moved world's Souls for My Souls, from the directory's own list of the signed-in account's Souls
- *  (`POST /v1/account/souls`, v2/crates/directoryd/src/pairing/route.rs: `[{soul, world, name, description, picture}]`).
+ *  (`POST /v1/account/souls`, v2/crates/directoryd/src/pairing/route.rs: `[{soul, world, name, description, picture,
+ *  portrait}]`). Its photo is the owner's own picture, else the portrait its world page drew and the directory keeps
+ *  (#7074), else none (the card draws initials).
  *  `moved` maps a new-engine world name to its launcher world; a Soul of any other world is not listed. Only public
  *  fields leave: never its device or the account. A new-engine Soul has no birth time here (`bornAt` null). */
 export function directorySouls(listed, moved, url) {
@@ -89,7 +91,7 @@ export function directorySouls(listed, moved, url) {
     if (!w) continue;
     const id = v2SoulId(s.soul);
     out.push({ id, name: typeof s.name === 'string' && s.name ? s.name : 'Unnamed Soul', description: typeof s.description === 'string' ? s.description : '', bornAt: null,
-      photoUrl: typeof s.picture === 'string' && PICTURE.test(s.picture) ? s.picture : null, body: null, worlds: [{ slug: w.slug, name: w.name, url: url(w) }] });
+      photoUrl: [s.picture, s.portrait].find((p) => typeof p === 'string' && PICTURE.test(p)) ?? null, body: null, worlds: [{ slug: w.slug, name: w.name, url: url(w) }] });
   }
   return out;
 }
