@@ -346,6 +346,9 @@ fn a1_a2_a3_fifty_each_way_on_the_stair_in_turns() {
                     ));
                 }
                 Turn::Grant { .. } => grants += 1,
+                Turn::TakenBack { at, .. } => {
+                    line.push_str(&format!(" [a turn taken back at {} ms]", at / 1000))
+                }
             }
         }
         line.push_str(&format!(" ({grants} in)"));
@@ -357,7 +360,10 @@ fn a1_a2_a3_fifty_each_way_on_the_stair_in_turns() {
             st.since / 1000,
             st.entered,
             st.granted.map(show),
-            st.waits.iter().map(|(w, x)| (show(*w), x.0 / 1000, x.1)).collect::<Vec<_>>(),
+            st.waits
+                .iter()
+                .map(|(w, x)| (show(*w), x.0 / 1000, x.1))
+                .collect::<Vec<_>>(),
             st.timeline.iter().rev().take(3).collect::<Vec<_>>()
         );
         for b in r.c.controller.bodies() {
@@ -1056,7 +1062,11 @@ fn c6911_a_turn_held_by_a_walled_in_walker_is_taken_back() {
         taken.iter().map(|t| t / 1000).collect::<Vec<_>>()
     );
     assert_eq!(out, 11, "the others at both ends cross");
-    assert_ne!(walkers[&walled], At::Out, "the walled-in walker never moves");
+    assert_ne!(
+        walkers[&walled],
+        At::Out,
+        "the walled-in walker never moves"
+    );
     let first = *taken.first().expect("its turn is taken back");
     // It came NEARER nearer its end in its first 0.4 s, then no nearer: taken back HELD after its last progress.
     let since = walled_since.unwrap();
@@ -1064,7 +1074,12 @@ fn c6911_a_turn_held_by_a_walled_in_walker_is_taken_back() {
         first >= since + HELD && first <= since + 400_000 + HELD,
         "taken back within HELD of its last progress, never before: let in {since}, taken {first}"
     );
-    assert!(NEARER < SPEED * 400_000 / 1_000_000, "0.4 s of walking is progress");
+    const {
+        assert!(
+            NEARER < SPEED * 400_000 / 1_000_000,
+            "0.4 s of walking is progress"
+        )
+    };
     // Nobody else let in while it held the turn; then the others at its end, then the other end.
     let grants: Vec<(Micros, Id, u8)> = st
         .timeline
@@ -1079,7 +1094,9 @@ fn c6911_a_turn_held_by_a_walled_in_walker_is_taken_back() {
         "no other grant while the turn is held"
     );
     assert!(
-        grants.iter().any(|g| g.0 >= first && g.2 == 0 && g.1 != walled),
+        grants
+            .iter()
+            .any(|g| g.0 >= first && g.2 == 0 && g.1 != walled),
         "the next at its end is let in"
     );
     assert!(
