@@ -1318,6 +1318,11 @@ impl Controller {
         }
     }
 
+    /// When the glide carrying `body` sets it down, if one carries it (#6951); where is [`Controller::lands_at`].
+    pub fn glide_ends(&self, body: Id) -> Option<Micros> {
+        self.bodies.get(&body)?.glide.map(|(g, _)| g.by)
+    }
+
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).
     pub fn track_line(&self, body: Id) -> Option<&[Vec3]> {
         Some(&self.bodies.get(&body)?.track.as_ref()?.line)

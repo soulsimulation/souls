@@ -543,9 +543,15 @@ fn a_bare_sit_and_rise_are_records_in_the_worlds_log() {
     until_ended(&mut b, 3, &mut now).expect("stood up");
     let rs = records(&b);
     println!("records: {rs:?}");
-    assert_eq!(rs.len(), 2, "one for the sit, one for the rise: {rs:?}");
+    // The rise is written again at its contact, with its step off's landing (#6951): the same move, start and ends.
+    assert_eq!(
+        rs.len(),
+        3,
+        "one for the sit, the rise twice (its start, its landing): {rs:?}"
+    );
     assert_eq!(rs[0].0, "souls:sit");
     assert_eq!(rs[1].0, "souls:rise");
+    assert_eq!(rs[2], rs[1], "the rise again, as it began");
     for r in &rs {
         assert_eq!(r.1, chair().to_value(), "its target the chair");
         assert_eq!(r.4, None, "written when it began");
@@ -557,6 +563,85 @@ fn a_bare_sit_and_rise_are_records_in_the_worlds_log() {
         "the sit's contact: the tick it went into the chair"
     );
     assert_eq!(rs[1].2, rose_at, "the rise's start");
+}
+
+/// The landing a move record carries (field 10, #6951): when, on which node, where (µm).
+fn landing(b: &Bodies) -> Option<(i64, Value, (i64, i64, i64))> {
+    let int = |v: &Value| match v {
+        Value::Uint(n) => *n as i64,
+        Value::Nint(n) => -1 - *n as i64,
+        v => panic!("not an int: {v:?}"),
+    };
+    b.wind_log
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:form-move")
+        .find_map(|ev| {
+            let Some(Value::Map(r)) = ev.fields.get(&3) else {
+                panic!("a record: {ev:?}")
+            };
+            let Value::Map(l) = r.get(&10)? else {
+                panic!("a landing is a map")
+            };
+            let Value::Array(p) = &l[&3] else {
+                panic!("a position")
+            };
+            Some((
+                int(&l[&1]),
+                l[&2].clone(),
+                (int(&p[0]), int(&p[1]), int(&p[2])),
+            ))
+        })
+}
+
+/// #6951: a rise is written again at its contact with where and when its step off lands: the contact plus
+/// `sim::slots::step_off_time` of the step, at the stand point, in the frame the body stands in. The body is carried
+/// until then, and stands exactly there from then on. The record's own end (contact plus the rise's recovery) comes
+/// first, so only the landing says how long the page's clip lasts.
+#[test]
+fn a_rise_is_written_again_with_where_and_when_its_step_off_lands() {
+    let (mut b, mut now) = seated();
+    ask(&mut b, 3, Ask::Rise, &mut now).expect("the rise starts");
+    while landing(&b).is_none() {
+        now += TICK;
+        b.step(now);
+        assert!(now < 30_000_000, "no landing written");
+    }
+    let rs = records(&b);
+    let rise = rs.last().expect("the rise's record");
+    let (contact, end) = (rise.3[0], *rise.3.last().unwrap());
+    let (at, on, (x, y, z)) = landing(&b).unwrap();
+    println!("contact {contact}, end {end}, landing at {at} on {on:?} at {x},{y},{z} µm");
+    assert_eq!(rise.0, "souls:rise");
+    assert_eq!(
+        at,
+        contact + sim::slots::step_off_time(STAND),
+        "the step off's own time"
+    );
+    assert!(at > end, "lands after the record's own end");
+    assert_eq!(
+        on,
+        pose(&b).frame.node.to_value(),
+        "in the frame it stands in"
+    );
+    assert_eq!((x, z), (stand().x, stand().z), "at the stand point");
+    while now < at {
+        assert!(
+            b.runner.controller.carried(body()),
+            "carried until {at}, at {now}"
+        );
+        now += TICK;
+        b.step(now);
+    }
+    now += TICK;
+    b.step(now);
+    let p = pose(&b);
+    assert!(!b.runner.controller.carried(body()), "landed");
+    assert_eq!(
+        (p.position.x, p.position.y, p.position.z),
+        (x, y, z),
+        "where the record said"
+    );
 }
 
 /// A restart from a checkpoint taken four ticks into a glide (onto the seat, or off it) stands the body on legal floor
