@@ -14,7 +14,17 @@
 //   Souls is filmed whole (its scene) at least every `whole` seconds while it stands, whatever the choice.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 
-export type ProgrammeChoice = { key: string; focus: string; members: readonly string[] };
+/** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
+export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true };
+
+/** #6507 bounds 2 and 4: a beat opens on a framing clearly unlike the one in hand (the planner's `fresh`, measured by
+ *  the executor's cut test, `clearlyUnlike`) when it films the same lead as the beat before it (no new subject), or when
+ *  it is the first beat of a choice whose Souls are returning (it never opens as it was left). */
+export function freshOpening(prev: Beat | null, next: Beat, choice: ProgrammeChoice, prevKey: string | null): boolean {
+  if (next === prev) return false;
+  if (prev && next.lead === prev.lead && next.kind === prev.kind && prevKey === choice.key) return true;
+  return !!choice.returning && prevKey !== choice.key;
+}
 /** The group (planner/subject-group.ts) that holds the choice's members: its id, how long it has stood (seconds), its
  *  cast (the most active first) and its members. */
 export type ProgrammeGroup = { id: string; age: number; cast: readonly string[]; members: readonly string[] };
