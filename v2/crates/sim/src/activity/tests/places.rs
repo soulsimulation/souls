@@ -515,3 +515,36 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
     assert_eq!(take(&mut w, &mut at), vec![w.bodies[2]]);
     println!("i6481: one far off kept where it stood; one in a move took its place when it ended");
 }
+
+/// A3, as the engine holds it: a ring of six, placed, is restarted. Nobody is walked by the restart (each keeps where
+/// it stands), and the next re-placing (`mark_places`, as a join or a leave sends) derives the frame and each member's
+/// index again from where they stand and the order the node keeps: each is given the place it already stands on.
+#[test]
+fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
+    let mut w = world(6, 0x64);
+    shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
+    let mut at = standing(&w);
+    let act = w.propose(0, 1_000);
+    w.join_at(0, act, "test:first", 1_000).expect("the lead");
+    for who in 1..6 {
+        w.join_at(who, act, "souls:any", 1_000).expect("a listener");
+    }
+    let ask = w.ask(0, 2_000);
+    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    assert_eq!(take(&mut w, &mut at).len(), 6);
+    let before = at.clone();
+    let kinds = vec![w.acts.kinds[&n(PAIR)].clone()];
+    let bodies = w.bodies.clone();
+    assert!(super::restart(&mut w, &bodies, kinds).is_empty());
+    assert!(w.acts.started(act));
+    assert!(take(&mut w, &mut at).is_empty(), "a restart walks nobody");
+    w.acts.mark_places(act, None);
+    let root = w.root;
+    let again = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    assert_eq!(again.len(), 6);
+    for t in &again {
+        let d = apart(t.4, before[&t.1]);
+        assert!(d <= 5_000, "{:?} is given a place {d} µm from where it stood", t.1);
+    }
+    println!("i6481: after a restart each of six is given the place it stands on");
+}
