@@ -81,6 +81,9 @@ struct World {
     bodies: Vec<Id>,
     /// Reach on the floor's plane, as the served world asks it (#3600): see [`World::geo`].
     flat: bool,
+    /// Reach as `worldd::bodies` measures it (#6823): a sit's and a rise's both to the seat's stand point, a seated
+    /// body's from that stand point, so a stand point metres from its seat (a boat's) is within reach.
+    served: bool,
     /// Water on the floor (E11d), each `[x0, z0, x1, z1]` µm: what a climb out may pass over.
     water: Vec<[i64; 4]>,
     /// Floor sealed off from the main ground, each `[x0, z0, x1, z1]` µm: where a climb out never lands.
@@ -158,6 +161,7 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
         chair,
         bodies,
         flat: false,
+        served: false,
         water: Vec::new(),
         sealed: Vec::new(),
     }
@@ -168,7 +172,20 @@ impl World {
     /// horizontal, from the body to the seat's stand point (`worldd::bodies` asks it at height 0), so a seat's height
     /// is the standing reach's alone (#3600).
     fn geo(&self) -> Geo {
-        let Geo(bodies, points) = self.geo3();
+        let Geo(mut bodies, mut points) = self.geo3();
+        if self.served {
+            let stand = points["souls:stand"];
+            points.insert("souls:slot", stand);
+            for (b, p) in bodies.iter_mut() {
+                if self
+                    .c
+                    .body(*b)
+                    .is_some_and(|x| x.pose.support == Support::Slot)
+                {
+                    *p = stand;
+                }
+            }
+        }
         if !self.flat {
             return Geo(bodies, points);
         }
@@ -423,6 +440,22 @@ fn rising_steps_off_the_seat_over_step_off() {
     steps_off(w);
 }
 
+/// #6823: a stand point metres from its seat (a boat's oars and the quay it is boarded from, 4.5 m) is stepped off at
+/// walking pace, over as long as a walk takes over the line ([`super::step_off_time`]), never slid there over
+/// [`super::STEP_OFF`] (7.5 m/s): the body is handed onto the floor where it sat and carried until it lands.
+#[test]
+fn a_far_stand_point_is_stepped_off_at_walking_pace() {
+    let mut place = chair();
+    place.stand = [0, 3_500_000];
+    let point = Vec3::new(0, place.height, 0);
+    let mut w = world_with(place, point, -5_000, 3_300_000);
+    (w.flat, w.served) = (true, true);
+    steps_off(w);
+    assert_eq!(super::step_off_time(0), super::STEP_OFF);
+    assert_eq!(super::step_off_time(700_000), super::STEP_OFF);
+    assert_eq!(super::step_off_time(3_500_000), 2_500_000);
+}
+
 fn steps_off(mut w: World) {
     let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
     let b = *w.bodies.iter().min().expect("bodies");
@@ -443,12 +476,18 @@ fn steps_off(mut w: World) {
         )
         .expect("rising");
     let contact = w.moves.record(n).expect("in progress").contact_at();
-    let end = contact + super::STEP_OFF;
     let at = w.slots.place(w.chair).expect("the chair").clone();
     let stand = at.stand().expect("a point");
     let len = (i128::from(stand.x - at.point.x).pow(2) + i128::from(stand.z - at.point.z).pow(2))
         .isqrt() as i64;
-    let bound = 3 * len * 50_000 / (2 * super::STEP_OFF) + 1_000;
+    // Over STEP_OFF, or as long as a walk takes over a longer step (#6823): never faster than a walk on the mean.
+    let took = super::step_off_time(len);
+    assert!(
+        took >= super::STEP_OFF && len * 1_000_000 <= crate::gaits::WALK.speed * took,
+        "{len} µm over {took} µs"
+    );
+    let end = contact + took;
+    let bound = 3 * len * 50_000 / (2 * took) + 1_000;
     w.run(contact + 1);
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(
