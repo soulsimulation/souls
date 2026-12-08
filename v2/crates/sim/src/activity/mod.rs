@@ -1994,6 +1994,7 @@ impl Activities {
                 // #6481: a member of a shape on the beat whose move still plays takes its place once that ends (its
                 // move may hold its legs); its next move waits until it has.
                 if kind.beat && kind.shaped() && l.moves.contains_key(&m.body) {
+                    eprintln!("i6481: {} waits for its move", m.body.counter());
                     continue;
                 }
                 // On the frame's node, and near enough its middle where the role says how near (never walked from
@@ -2019,6 +2020,7 @@ impl Activities {
             }
         }
         for (a, b) in none {
+            eprintln!("i6481: {} given no place", b.counter());
             self.placed(a, b);
             self.unplaced.push((a, b));
         }

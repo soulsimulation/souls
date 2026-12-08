@@ -3154,13 +3154,23 @@ impl Bodies {
                     }
                     *walks += 1;
                     *wait = PLACE_WAIT;
-                    if let Ok(id) = self.mint.mint()
-                        && self.walk_own(body, node, to, id, activity).is_ok()
-                    {
-                        self.place_moves.insert((activity, body), id);
+                    if let Ok(id) = self.mint.mint() {
+                        match self.walk_own(body, node, to, id, activity) {
+                            Ok(()) => {
+                                self.place_moves.insert((activity, body), id);
+                            }
+                            Err(r) => eprintln!(
+                                "i6481: {} place walk {} refused: {r:?}",
+                                body.counter(),
+                                walks
+                            ),
+                        }
                     }
                     continue;
                 }
+            }
+            if !near {
+                eprintln!("i6481: {} keeps where it stands, {} µm short", body.counter(), (dx * dx + dz * dz).isqrt());
             }
             self.place_tries.remove(&(activity, body));
             // Arrived (or the walk could not start): turn to the place's facing, by a driver of its legs.
