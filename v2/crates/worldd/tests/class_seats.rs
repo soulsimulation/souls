@@ -34,7 +34,9 @@ use replica::encode::{Name, Value, decode, encode, from_hex};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::kinds::sizes::{Build, Size};
+use replica::pose::{Pose, Support};
 use replica::rules::json::{self, Value as Json};
+use sim::controller::Stance;
 use worldd::answers;
 
 mod world_child;
@@ -462,6 +464,18 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
             open,
         )
         .map_err(|e| format!("never at the open point: {e}"))?;
+        // #6607's first criterion: it stops within the reach a standard body's walk gets (`skills::route::AT_GOAL`).
+        let (pose, _) = last_row(&d.join("w"), |_| true)?;
+        let (dx, dz) = (pose.position.x + 5_000_000, pose.position.z - 4_500_000);
+        let off =
+            (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
+        println!("ARRIVE {class} | {off} µm from the open point");
+        if off > skills::route::AT_GOAL {
+            return Err(format!(
+                "stopped {off} µm from the open point, past a standard body's {} µm",
+                skills::route::AT_GOAL
+            ));
+        }
         act(
             &mut s,
             lineage,
@@ -471,6 +485,11 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
             Some(im.nodes[TABLE]),
             BTreeMap::new(),
         )?;
+        // Seated: its last row is held in a seat, sitting.
+        last_row(&d.join("w"), |(pose, stance)| {
+            pose.support == Support::Slot && *stance == Some(Stance::Sit)
+        })
+        .map_err(|e| format!("joined, but not seated: {e}"))?;
         // And rises from its seat again, on its class's ground.
         act(
             &mut s,
@@ -486,6 +505,39 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     out
+}
+
+/// The one body's last row in the served world's log under `dir`, once `ok` holds of it (within 10 s): its pose and
+/// its stance in a seat. Its words when no row holds.
+fn last_row(
+    dir: &Path,
+    ok: impl Fn(&(Pose, Option<Stance>)) -> bool,
+) -> Result<(Pose, Option<Stance>), String> {
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut last = None;
+    loop {
+        let bytes = std::fs::read(dir.join("log")).map_err(|e| e.to_string())?;
+        let parts = sim::log::recover(&bytes).map_err(|e| format!("{e:?}"))?;
+        for r in parts
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+        {
+            let Ok(p) = replica::effects::Part::read(&r) else {
+                continue;
+            };
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (_, pose, stance) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    last = Some((pose, stance));
+                }
+            }
+        }
+        match last.take() {
+            Some(row) if ok(&row) => return Ok(row),
+            row if Instant::now() >= end => return Err(format!("its last row: {row:?}")),
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
 }
 
 /// Before the fix the medium, large and giant guests were refused `place-no-stand-point`, as in the rehearsal.
