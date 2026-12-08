@@ -295,14 +295,15 @@ export class Trajectories {
   get took(): 'arc' | 'push' | null { return this.cur?.took ?? null; }
 
   /** This frame's ask. `beat`: the running beat (a new object is a new beat; `until` its end, when it has one);
-   *  `scale`: the scale it asks (sequences), or null; `last`: the planner's subject as the last frame had it;
+   *  `step`: the scale and movement it asks (sequences), or null: none but a medium still shot is given a trajectory
+   *  (a beat that moves already is not moved twice); `last`: the planner's subject as the last frame had it;
    *  `walking`: the lead is drawn walking (for the first frame of a new lead, before the planner has seen it); `eye`:
    *  the camera; `prior`: the last two shots on screen; `space`: the view rose's `trackRoom`. */
-  ask(beat: object & { wide?: boolean }, scale: string | null, input: SubjectIn, last: Subject | null, walking: boolean, eye: readonly number[], now: number,
+  ask(beat: object & { wide?: boolean }, step: { scale: string; move: string } | null, input: SubjectIn, last: Subject | null, walking: boolean, eye: readonly number[], now: number,
     prior: readonly { move: string }[], space: { trackRoom?(path: ArrayLike<number>, side: 'left' | 'right', distance: number): number }): Prefer | null {
     if (!this.cur || this.cur.beat !== beat) this.cur = { beat, at: now, ask: undefined, walker: false, roomAt: -Infinity, took: null, done: false };
     const tr = this.cur, lead = input.members[0];
-    if (tr.done || !lead || beat.wide || input.close || input.rider || input.carrier || input.kind === 'ride' || (scale !== null && scale !== 'M')) return null;
+    if (tr.done || !lead || beat.wide || input.close || input.rider || input.carrier || input.kind === 'ride' || (step && (step.scale !== 'M' || step.move !== 'still'))) return null;
     const s = last && last.id === lead.id ? last : null, moving = s ? s.moving : walking;
     if (tr.ask !== undefined && tr.walker !== moving) { tr.ask = undefined; tr.roomAt = -Infinity; }
     tr.walker = moving;

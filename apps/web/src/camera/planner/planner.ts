@@ -133,8 +133,8 @@ const ASIDE = 45 * DEG;
 const RECENT = 180;
 /** #6512: a moving shot's whole path is checked every `step` seconds of it. An arc goes this far round a still subject
  *  (degrees, the likeliest first), a push in to this share of its distance; a move waits at most `settle` seconds for
- *  the camera to reach its shot. */
-export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2 };
+ *  the camera to reach its shot. Of the travelling shots asked, the `few` best are checked whole. */
+export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
 
 export class FollowPlanner {
   /** The running shot and its successor (null before the first frame, or when nothing else stands). */
@@ -400,8 +400,9 @@ export class FollowPlanner {
     // fresh one where one stands)
     const ask = this.prefer?.kind ? this.prefer : null;
     if (ask && !near) {
-      const meets = (c: { shot: Shot; v: Verdict }) => this.meets(c.shot, ask) && c.v.lasts >= NEVER && this.whole(s, c.shot, eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), 0);
-      const want = s.moving ? pick(fresh.filter(meets)) ?? pick(rest.filter(meets)) : null;
+      // (the whole path, the dearest test, only of the best few, and only until one passes)
+      const meets = (c: { shot: Shot; v: Verdict }) => this.meets(c.shot, ask) && c.v.lasts >= NEVER, clear = (c: { shot: Shot }) => this.whole(s, c.shot, eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), 0);
+      const want = s.moving ? this.confirmed(t, s, fresh.filter(meets).slice(0, PREFER.few), clear) ?? this.confirmed(t, s, rest.filter(meets).slice(0, PREFER.few), clear) : null;
       if (want) best = want;
       this.preferred = { taken: !!want, kind: ask.kind, why: want ? null : !s.moving ? 'still' : rest.some((c) => this.meets(c.shot, ask)) ? 'path' : 'none' };
     }
@@ -716,7 +717,7 @@ export class FollowPlanner {
     const ask = this.prefer?.kind ? this.prefer : null, held = !!ask && this.meets(shot, ask);
     if (ask && !held && !(shot.over && age < shot.over + 1)) {
       const pool = s.moving ? list.filter((c) => this.meets(c.shot, ask)) : [];
-      const want = this.confirmed(t, s, pool.filter((c) => c.v.lasts >= NEVER && turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), true) && this.whole(s, c.shot, eye, T.round)), undefined, true);
+      const want = this.confirmed(t, s, pool.filter((c) => c.v.lasts >= NEVER && turnTo(c.shot) <= T.replan).slice(0, PREFER.few), (c) => this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), true) && this.whole(s, c.shot, eye, T.round), true);
       this.preferred = { taken: !!want, kind: ask.kind, why: want ? null : !s.moving ? 'still' : pool.length ? 'path' : 'none' };
       if (want) return this.take(t, { ...want.shot, over: T.round, move: turnTo(want.shot) > 15 * DEG ? 'arc' : 'push' }, 'better');
     } else if (held) this.preferred = { taken: true, kind: ask!.kind, why: null };

@@ -177,7 +177,7 @@ export class BroadcastStage {
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     // #6512: the trajectory asked of the planner (a walker's travelling shot, an arc round a still subject), and its answer
     const lead = input.members[0], doing = lead ? f.entities[lead.id]?.activity : null;
-    const ask = this.traj.ask(b, asked?.scale ?? null, input, this.follow.planner.last, typeof doing === 'string' && WALKING.test(doing), eye, now, prior, this.follow.space);
+    const ask = this.traj.ask(b, asked, input, this.follow.planner.last, typeof doing === 'string' && WALKING.test(doing), eye, now, prior, this.follow.space);
     if (ask) input.prefer = ask;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     this.traj.answer(this.follow.planner.preferred);
