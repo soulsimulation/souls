@@ -862,6 +862,9 @@ export class WorldEntityLayer {
   /** #2198: where the ride on this wheel is now (its floor point, world metres) and whether it is going round; null when
    *  nobody rides. The wheel turns its gondola to it (gen-mesh/motion.ts rideTurn). */
   wheelRide(id: string, ride: { p: readonly number[]; aloft: boolean } | null) { const d = this.drawn.get(id); if (d) d.obj.userData.wheelRide = ride ?? undefined; }
+  /** #6812: the turn the world's seats give this thing's ring now (v2-engine/seat-turns.ts); its spin draws that angle,
+   *  not its own clock (gen-mesh/motion.ts animate). Null: its spin is the page's own again. */
+  seatTurn(id: string, turn: { axis: 'x' | 'y' | 'z'; angle: number } | null) { const d = this.drawn.get(id); if (d) d.obj.userData.seatTurn = turn ?? undefined; }
   /** PERF-STREAM: top-level things by name, rebuilt when the world's records change (poseOverride ran a find over every
    *  record for every ride on every frame: 4 s of a 50,000-thing world's first half minute). */
   private names: { key: object; size: number; map: Map<string, Entity> } | null = null;
