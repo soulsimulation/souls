@@ -2075,9 +2075,8 @@ impl Slots {
                     crate::controller::Glide {
                         to: placed.pose.position,
                         from_at: now,
-                        by: now.saturating_add(step_off_time(
-                            i64::try_from(len).unwrap_or(i64::MAX),
-                        )),
+                        by: now
+                            .saturating_add(step_off_time(i64::try_from(len).unwrap_or(i64::MAX))),
                         land: Some(at.floor),
                     },
                 )?;
