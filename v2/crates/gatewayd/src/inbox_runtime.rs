@@ -41,12 +41,32 @@ struct Read {
     descents: u64,
 }
 
+/// How often a capture checks again whose body its Soul has (the recipient it listens for), and how long a shared
+/// [`Walk`] answers such a check.
+const RECHECK: Duration = Duration::from_secs(2);
+
+/// One walk of the world's public records at a version, shared by every capture (#7045). One event addressed to the
+/// twelve members of a group reaches twelve captures at once; each proved its body with a walk of its own, and the
+/// world's one sync thread answered twelve walks while the members' own syncs waited. Now the first walks and the
+/// rest take its walk: what the world is asked for each event no longer grows with the Souls it reaches.
+struct Walk {
+    sequence: u64,
+    stream: Hash,
+    made: tokio::time::Instant,
+    /// The public records with links, the only ones that can name a recipient.
+    linked: Vec<Arc<[u8]>>,
+    /// False when the walker met a record only it may read: what is under it was not walked, and a Soul not found
+    /// in the walk is looked for by a walk of its own, as before.
+    whole: bool,
+}
+
 pub struct Runtime {
     store: Mutex<Store>,
     profiles: PathBuf,
     running: Mutex<BTreeSet<String>>,
     reads: Semaphore,
     read: Mutex<Read>,
+    walk: tokio::sync::Mutex<Option<Arc<Walk>>>,
     changed: watch::Sender<u64>,
     bells: Mutex<Bells>,
     ringing: Mutex<BTreeSet<String>>,
@@ -62,6 +82,7 @@ impl Runtime {
             running: Mutex::new(BTreeSet::new()),
             reads: Semaphore::new(4),
             read: Mutex::new(Read::default()),
+            walk: tokio::sync::Mutex::new(None),
             changed: watch::channel(0).0,
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
@@ -415,7 +436,7 @@ impl Runtime {
         let mut subscribed_stream = None;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
-        let mut retry = tokio::time::interval(Duration::from_secs(2));
+        let mut retry = tokio::time::interval(RECHECK);
         loop {
             if gw.connected(grant) == Some(true) {
                 let renewal = self
@@ -519,7 +540,7 @@ impl Runtime {
     }
     /// Bounded metadata descent under this grant. No public speech stream is read. Ownership must be proven at
     /// least as recently as the candidate event before it can be retained; a stale seal fails closed.
-    async fn resolve(
+    pub(super) async fn resolve(
         &self,
         gw: &Gateway,
         grant: Grant,
@@ -540,8 +561,102 @@ impl Runtime {
         name: &str,
         minimum: u64,
     ) -> Option<(Recipient, Hash)> {
-        let _permit = self.reads.acquire().await.ok()?;
+        let walk = self.walk(gw, grant, minimum).await?;
+        let mut found = None;
+        for record in &walk.linked {
+            if let Some(r) = Recipient::from_record(grant, name, record) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(r);
+            }
+        }
+        match found {
+            Some(r) => Some((r, walk.stream)),
+            None if !walk.whole => self.descend(gw, grant, name, minimum).await,
+            None => None,
+        }
+    }
+    /// The newest shared [`Walk`] if it is recent enough for this proof (at least `minimum`'s version; a recheck,
+    /// `minimum` 0, takes one made within [`RECHECK`]), else a new one, walked as `grant`. One walk at a time: those
+    /// asking meanwhile wait for it and take it.
+    async fn walk(&self, gw: &Gateway, grant: Grant, minimum: u64) -> Option<Arc<Walk>> {
+        let mut latest = self.walk.lock().await;
+        if let Some(w) = latest.as_ref()
+            && (if minimum == 0 {
+                w.made.elapsed() < RECHECK
+            } else {
+                w.sequence >= minimum
+            })
+        {
+            return Some(w.clone());
+        }
         let descent = self.descent();
+        let (cursor, stream, hashes) = self.root(gw, grant, minimum).await?;
+        let mut walk = Walk {
+            sequence: cursor,
+            stream,
+            made: tokio::time::Instant::now(),
+            linked: Vec::new(),
+            whole: true,
+        };
+        let mut queue: VecDeque<_> = hashes.into_iter().collect();
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0usize;
+        while !queue.is_empty() {
+            if seen.len() > 16_384 || bytes > 16 * 1024 * 1024 {
+                return None;
+            }
+            let mut batch = Vec::new();
+            while batch.len() < 64
+                && let Some(h) = queue.pop_front()
+            {
+                if seen.insert(h.clone()) {
+                    batch.push(h);
+                }
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            for record in self.records(gw, grant, descent, &batch).await? {
+                bytes += record.len();
+                if record.is_empty() {
+                    continue;
+                }
+                let v = decode(&record).ok()?.value;
+                let m = map(&v)?;
+                if !public(m) {
+                    walk.whole = false;
+                    continue;
+                }
+                if m.get(&9)
+                    .and_then(array)
+                    .is_some_and(|links| !links.is_empty())
+                {
+                    walk.linked.push(record.clone());
+                }
+                if let Some(children) = m.get(&10).and_then(array) {
+                    for child in children {
+                        if let Value::Bytes(h) = child {
+                            queue.push_back(h.clone());
+                        } else {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        let walk = Arc::new(walk);
+        *latest = Some(walk.clone());
+        Some(walk)
+    }
+    /// The world's version (at least `minimum`), its stream and its root hashes, asked as `grant`.
+    async fn root(
+        &self,
+        gw: &Gateway,
+        grant: Grant,
+        minimum: u64,
+    ) -> Option<(u64, Hash, Vec<Vec<u8>>)> {
         let (cursor, hashes) = loop {
             let raw = gw
                 .link
@@ -568,7 +683,24 @@ impl Runtime {
             ]))
             .ok()?,
         );
-        let mut queue: VecDeque<_> = hashes.into_iter().flatten().collect();
+        Some((
+            cursor.sequence,
+            stream,
+            hashes.into_iter().flatten().collect(),
+        ))
+    }
+    /// A walk of `grant`'s own, through the records only it may read too: for a Soul the shared [`Walk`] did not find.
+    async fn descend(
+        &self,
+        gw: &Gateway,
+        grant: Grant,
+        name: &str,
+        minimum: u64,
+    ) -> Option<(Recipient, Hash)> {
+        let _permit = self.reads.acquire().await.ok()?;
+        let descent = self.descent();
+        let (_, stream, hashes) = self.root(gw, grant, minimum).await?;
+        let mut queue: VecDeque<_> = hashes.into_iter().collect();
         let mut seen = BTreeSet::new();
         let mut bytes = 0usize;
         let mut found = None;

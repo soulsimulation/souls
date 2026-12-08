@@ -874,6 +874,11 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
     let tree = records.len();
     let served_records = Arc::new(AtomicUsize::new(0));
     let counted = served_records.clone();
+    let (sequence, ids_asked) = (
+        Arc::new(std::sync::atomic::AtomicU64::new(1_000)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (at, asked) = (sequence.clone(), ids_asked.clone());
     let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
     let world = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
@@ -894,11 +899,12 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
                 tokio::time::sleep(Duration::from_millis(25)).await;
                 let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
                 if m.contains_key(&wire::IDS) {
+                    asked.fetch_add(1, Ordering::SeqCst);
                     let version = Version {
                         lineage: Scope([7; 16]),
                         zone: id(0),
                         epoch: 1,
-                        sequence: 1_000,
+                        sequence: at.load(Ordering::SeqCst),
                     };
                     reply.insert(1, version.to_value());
                     reply.insert(wire::SCOPE, Value::Array(vec![id(90).to_value()]));
@@ -1029,6 +1035,32 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
         read - first <= tree / 4,
         "later proofs read what changed, not the world again: {} records after {first}",
         read - first
+    );
+
+    // One event reaching a group's twelve Souls at once is proven by one walk of the world, not one each (the
+    // fillers are other Souls' bodies). At most one more walk is the capture's own recheck.
+    sequence.store(2_000, Ordering::SeqCst);
+    let before = ids_asked.load(Ordering::SeqCst);
+    let mut group = tokio::task::JoinSet::new();
+    for n in 0..12 {
+        let (runtime, gw) = (runtime.clone(), gw.clone());
+        group.spawn(async move {
+            let member = Grant::Actor(Actor::Soul(id(5000 + n)));
+            runtime
+                .resolve(&gw, member, "member", 2_000)
+                .await
+                .map(|(r, _)| r.body)
+        });
+    }
+    let mut bodies = std::collections::BTreeSet::new();
+    while let Some(body) = group.join_next().await {
+        bodies.insert(body.unwrap().expect("each member's body is proven"));
+    }
+    assert_eq!(bodies.len(), 12, "each member has its own body");
+    let walks = ids_asked.load(Ordering::SeqCst) - before;
+    assert!(
+        walks <= 2,
+        "{walks} walks of the world proved one event's twelve members"
     );
     gw.closing.send_replace(true);
     world_link.abort();
