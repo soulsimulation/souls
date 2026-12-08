@@ -27,22 +27,27 @@ export function canonicalAppearance({world,stream,facts,kinds,entries,editKinds}
     const candidates=Object.entries(named).filter(([full])=>plain(full)===name&&native.test(full));
     if(candidates.length!==1)continue; // Two native revisions cannot be bound by a plain entry.
     const [kind,rules]=candidates[0],matches=[];
+    const slots=Object.entries(rules.slots??{}).map(([n,allowed])=>{if(!/^[1-9][0-9]*$/.test(n)||!Array.isArray(allowed)||allowed.some(x=>typeof x!=='string'))fail('slots');return `${n}: ${JSON.stringify(allowed)}`;}).join(',');
+    if(!Array.isArray(rules.admits)||rules.admits.some(x=>typeof x!=='string'))fail('admission');
+    // The kind line the world pins for this name with def hash `hash`, as import-eden (a template's def) or worldd (an
+    // entry's made kind) writes it; the native decoder must name it `kind`.
+    const names=hash=>Object.hasOwn(JSON.parse(editKinds(`{1: ${JSON.stringify(name)}, 2: "thing", 6: {${slots}}, 11: ${JSON.stringify(rules.admits)}, 19: ${JSON.stringify(hash)}}`)),kind);
+    const projection={format:'souls-entry/1',kind:name,owner:'thing',state:entry.state??{},points:entry.points,geometry:entry.geometry??{},looks:{shape:entry.looks.shape,...(entry.looks.table?{table:entry.looks.table}:{})}};
+    const entryText=JSON.stringify(projection);
     for(const source of f.kinds??[]){
       const stored=definitions.get(source.ref)??coreLibrary().get(source.ref);if(!stored)continue;
       const parsed=defSchema.parse(stored),{budget,...hashable}=parsed;
       if(stored.hash!==source.hash||hashOf(hashable)!==source.hash||stored.ref!==source.ref)fail('stored-def');
       // This is import-eden's record, admitted/named by the SAME native decoder. Never infer core/name aliases.
-      const slots=Object.entries(rules.slots??{}).map(([n,allowed])=>{if(!/^[1-9][0-9]*$/.test(n)||!Array.isArray(allowed)||allowed.some(x=>typeof x!=='string'))fail('slots');return `${n}: ${JSON.stringify(allowed)}`;}).join(',');
-      if(!Array.isArray(rules.admits)||rules.admits.some(x=>typeof x!=='string'))fail('admission');
-      const line=`{1: ${JSON.stringify(name)}, 2: "thing", 6: {${slots}}, 11: ${JSON.stringify(rules.admits)}, 19: ${JSON.stringify(source.hash)}}`;
-      if(!Object.hasOwn(JSON.parse(editKinds(line)),kind))continue;
+      if(!names(source.hash))continue;
       const origins=(f.things??[]).filter(t=>t.ref===source.ref&&t.def===source.ref).map(t=>t.id);
       if(!origins.length||origins.some(x=>typeof x!=='string'||!x))continue;
-      const projection={format:'souls-entry/1',kind:name,owner:'thing',state:entry.state??{},points:entry.points,geometry:entry.geometry??{},looks:{shape:entry.looks.shape,...(entry.looks.table?{table:entry.looks.table}:{})}};
-      const entryText=JSON.stringify(projection);
       matches.push({kind,sourceEntry:{kind:name,sha256},sourceDef:{ref:source.ref,sha256:source.hash},origins,entry:projection,entrySHA256:sha(entryText)});
     }
     if(matches.length>1)fail('definition-ambiguous');if(matches.length)rows.push(matches[0]);
+    // #7092: a kind the world pins for its entry alone (worldd `with_entry_kinds`: no template thing, no def; its made
+    // kind, `19: sha256("souls/made/<kind>")`). A thing of it is only ever placed live; it is drawn from this entry.
+    else if(names(sha(`souls/made/${name}`)))rows.push({kind,sourceEntry:{kind:name,sha256},entry:projection,entrySHA256:sha(entryText)});
   }
   if(rows.length>1024)fail('limit');
   return {format:'souls-canonical-appearance/1',world,stream,sources:{facts:sha(facts),kinds:sha(kinds)},rows};

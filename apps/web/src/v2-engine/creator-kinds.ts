@@ -34,6 +34,8 @@ type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
+/** The definition id of a kind the world's canonical appearance binds (`appearances`). */
+const APPEARANCE = 'entry:appearance:';
 /** The engine's generic kind a creator's definition is a node of. */
 export const DEFINITION = 'souls:kind';
 const obj = (v: unknown): Json | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null);
@@ -247,6 +249,9 @@ export class CreatorKinds {
       sourcesChanged ||= this.nodes.get(n.id)?.defBodies !== n.defBodies;
       this.nodes.set(n.id, n);
       if (n.kind.split('@')[0] !== DEFINITION || !n.defines || !n.entry || (this.definers.get(n.id) === n.defines && same(this.read.get(n.id), n.entry))) continue;
+      // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
+      // (take-parts.ts: its bounds, or its looks file without points) never replaces it
+      if (n.id.startsWith('entry:') && !n.id.startsWith(APPEARANCE) && this.definers.get(APPEARANCE + n.defines) === n.defines) { this.definers.set(n.id, n.defines); this.read.set(n.id, n.entry); continue; }
       const d = kindDef(n.defines, n.entry);
       if (!d) continue;
       this.definers.set(n.id, n.defines);
@@ -272,10 +277,11 @@ export class CreatorKinds {
   /** Definition-only registration from the verified active world's appearance asset; scenery ownership is unchanged. */
   appearances(rows: import('./canonical-appearance.ts').AppearanceRow[]): void {
     for (const row of rows) {
-      const id = `entry:appearance:${row.kind}`, bytes = new TextEncoder().encode(JSON.stringify(row.entry));
+      const id = APPEARANCE + row.kind, bytes = new TextEncoder().encode(JSON.stringify(row.entry));
       this.apply([{id,kind:'souls:kind',parent:null,defines:row.kind,entry:bytes}], []);
       const drawn = this.shapes.get(row.kind);
-      if (drawn) drawn.appearance = {ref:row.sourceDef.ref,hash:row.sourceDef.sha256,origins:row.origins};
+      // a row without a def is a kind the world pins for its entry alone (#7092): a held thing of it needs only its revision
+      if (drawn && row.sourceDef && row.origins) drawn.appearance = {ref:row.sourceDef.ref,hash:row.sourceDef.sha256,origins:row.origins};
     }
   }
 
