@@ -463,9 +463,11 @@ export class WorldDirector {
       if (p.until <= now || !p.c.members.every(id => ids.has(id))) this.pairs.delete(k);
       else if (!this.banned.has(k) && !all.some(c => c.key === k)) all.push(p.c);
     }
+    // (#7007: an event is seen while it goes on, before the ride's air-time cap takes it out of the draw: a ride that
+    // comes back into the draw is the ride already shown, not a fresh event that takes the camera from Souls together)
+    for (const c of all) if (EVENT.test(c.key)) { const e = this.eventSeen.get(c.key); if (!e || now - e[1] > 5) this.eventSeen.set(c.key, [now, now]); else e[1] = now; }
     if (this.cast) this.share(input, all);
     this.count(input);
-    for (const c of all) if (EVENT.test(c.key)) { const e = this.eventSeen.get(c.key); if (!e || now - e[1] > 5) this.eventSeen.set(c.key, [now, now]); else e[1] = now; }
     for (const [k, e] of this.eventSeen) if (now - e[1] > 5) this.eventSeen.delete(k);
     this.track(input);
     for (const c of all) if (c.story) c.focus = this.storyFocus(c, input);
