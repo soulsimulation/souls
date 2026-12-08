@@ -101,11 +101,15 @@ fn gap_of(p: Vec3, q: Vec3) -> i64 {
 /// An intent whose move ended, and how.
 type Ended = (Id, Result<(), String>);
 
-/// The first walker's walk, sent, stalled behind the still body: two seconds of ticks.
-fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
+/// The first walker's walk, sent, stalled behind the still body; the second body sent walking to `sent` with it, if
+/// anywhere.
+fn stalled(third: Vec3, sent: Option<Vec3>) -> (Bodies, Vec<Ended>, Vec<Effect>) {
     let mut b = ringed_south(third);
     let (mut ended, mut entries) = (Vec::new(), Vec::new());
     send(&mut b, w1(), id(6188), out());
+    if let Some(to) = sent {
+        send(&mut b, w2(), id(6189), to);
+    }
     // Held behind the still body, its line aimed at its goal through the gap: where a form's stall watch finds it
     // making no progress (it rocks there, its line at times aimed back behind it to make room).
     let mut was = place(&b, w1());
@@ -138,7 +142,7 @@ fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
 fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() {
     // Where the step aside goes with nobody in its way: the same ring, the second body far off.
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
-    let (mut b, _, _) = stalled(far);
+    let (mut b, _, _) = stalled(far, None);
     let [(s, from, to)] = b.make_way(w1())[..] else {
         panic!("one body stepped aside")
     };
@@ -148,7 +152,7 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let d = gap_of(from, to).max(1);
     let third = Vec3::new(to.x + dx * 600_000 / d, 0, to.z + dz * 600_000 / d);
-    let (mut b, mut ended, mut entries) = stalled(third);
+    let (mut b, mut ended, mut entries) = stalled(third, None);
     let [(s, from, to)] = b.make_way(w1())[..] else {
         panic!("one body stepped aside, the second body standing by")
     };
@@ -230,19 +234,15 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
 #[test]
 fn a2_6188_a_step_aside_for_a_form_walk_never_lands_on_a_granted_place() {
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
-    let (mut b, _, _) = stalled(far);
+    let (mut b, _, _) = stalled(far, None);
     let [(_, _, to)] = b.make_way(w1())[..] else {
         panic!("one body stepped aside")
     };
-    let (mut b, mut ended, mut entries) = stalled(far);
-    send(&mut b, w2(), id(6189), to);
-    while !b.runner.granted.contains_key(&w2()) {
-        tick(&mut b, &mut ended, &mut entries);
-        assert!(
-            b.runner.now < 4_000_000,
-            "the second body's place is granted"
-        );
-    }
+    let (mut b, _, _) = stalled(far, Some(to));
+    assert!(
+        b.runner.granted.contains_key(&w2()),
+        "the second body's place is granted"
+    );
     let granted = b.runner.granted[&w2()];
     let aside = b.make_way(w1());
     println!(
