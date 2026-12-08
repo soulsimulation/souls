@@ -254,6 +254,19 @@ impl Route {
     }
 }
 
+/// PROBE (to be removed, #6185).
+fn probe(body: Id) -> bool {
+    std::env::var("PROBE6185").ok().and_then(|v| v.parse::<u64>().ok()) == Some(body.counter())
+}
+fn probe_line(l: String) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let mut g = LAST.lock().unwrap();
+    if *g != l {
+        eprintln!("{l}");
+        *g = l;
+    }
+}
+
 fn name(t: &str) -> Name {
     Name::new(t).unwrap_or_else(|| unreachable!("a fixed name"))
 }
@@ -658,6 +671,9 @@ impl Skill for Route {
                 );
                 walk(host, step);
                 return Progress::Going;
+            }
+            if probe(body) {
+                probe_line(format!("P WAIT p=({},{}) gap={gap} behind={behind} stands={}", p.x / 1000, p.z / 1000, gap <= QUEUE || (gap <= MARK && behind)));
             }
             if gap <= QUEUE || (gap <= MARK && behind) {
                 // A walker let into its own narrow place close by: it stands aside, square to the line between
@@ -1074,6 +1090,38 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if probe(body) {
+            let nr: Vec<_> = near
+                .iter()
+                .filter(|n| dist(n) < 1_000_000)
+                .map(|n| {
+                    (
+                        n.id.counter(),
+                        (n.position.x - p.x) / 1000,
+                        (n.position.z - p.z) / 1000,
+                        dist(n) / 1000,
+                        n.velocity.x == 0 && n.velocity.z == 0,
+                        mark_of(host, n.id).is_some(),
+                    )
+                })
+                .collect();
+            probe_line(format!(
+                "P GO p=({},{}) leg={}/{} link={} gap={gap} wait={wait} granted={granted} aim=({},{}) want={want:?} step={step:?} slide={:?} blocked={} detour={:?} retry={} giving={:?} yielding={:?} turn={turn} shoulder={shoulder} near={nr:?}",
+                p.x / 1000,
+                p.z / 1000,
+                self.leg,
+                self.legs.len(),
+                leg.link.is_some(),
+                (aim.x - p.x) / 1000,
+                (aim.z - p.z) / 1000,
+                self.slide,
+                self.blocked,
+                self.detour.map(|(s, _, k)| ((s.x - p.x) / 1000, (s.z - p.z) / 1000, k)),
+                self.retry.is_some(),
+                self.giving,
+                self.yielding,
+            ));
+        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
@@ -1115,12 +1163,20 @@ impl Route {
                     b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
                 );
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
+                if probe(body) {
+                    eprintln!("P WAY side={side} k={k} s=({},{}) b=({},{}) clear={} closer={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, (b.x - p.x) / 1000, (b.z - p.z) / 1000, self.clear_to(p, s, near), !(wait && len([aim.x - s.x, aim.z - s.z]) >= l));
+                }
                 if !self.clear_to(p, s, near) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
                     Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => return Some((s, false)),
-                    _ => break,
+                    o => {
+                        if probe(body) {
+                            eprintln!("P WAY   toward refused {}", matches!(o, Some(Answer::Point(_))));
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -1146,6 +1202,9 @@ impl Route {
                 p.y,
                 p.z + side * r[1] * out / l - d[1] * pass / 2 / l,
             );
+            if probe(body) {
+                eprintln!("P ROW side={side} lat={lat} s=({},{}) clear={}", (s.x - p.x) / 1000, (s.z - p.z) / 1000, self.clear_to(p, s, near));
+            }
             if !wait
                 && self.clear_to(p, s, near)
                 && matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
@@ -1155,6 +1214,9 @@ impl Route {
         }
         // Hemmed in, no way round from here: a step back the way it came, to look again from there.
         let back = Vec3::new(p.x - d[0] * pass / l, p.y, p.z - d[1] * pass / l);
+        if probe(body) {
+            eprintln!("P BACK s=({},{}) clear={} wait={wait}", (back.x - p.x) / 1000, (back.z - p.z) / 1000, self.clear_to(p, back, near));
+        }
         if !wait
             && self.clear_to(p, back, near)
             && matches!(host.ask(&Ask::Toward { from: body, to: back }), Some(Answer::Point(q)) if q.x == back.x && q.z == back.z)
