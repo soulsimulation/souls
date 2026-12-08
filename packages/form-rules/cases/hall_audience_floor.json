@@ -1,0 +1,382 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:hall_audience_floor (#6479): one speaker on the stage, up to 40 listeners standing in rows facing it. A case where every need of each form is met, and one per need unmet (the stage taken; a listener taking the stage; already a listener; a speaker joining the audience; every place taken).",
+  "cases": [
+    {
+      "name": "take_the_stage_every_need_met",
+      "act": {
+        "this": "a1",
+        "form": "take_the_stage"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor"
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "take_the_stage_someone_is_on_it",
+      "act": {
+        "this": "a1",
+        "form": "take_the_stage"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor",
+            "slots": {
+              "on_the_stage": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          },
+          "b2": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "detail": {
+          "node": "a1",
+          "slot": "on_the_stage"
+        },
+        "fix": null
+      }
+    },
+    {
+      "name": "take_the_stage_from_the_audience",
+      "act": {
+        "this": "a1",
+        "form": "take_the_stage"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor",
+            "links": {
+              "listener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 1,
+        "detail": {
+          "link": "listener",
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "leave_the_stage_every_need_met",
+      "act": {
+        "this": "a1",
+        "form": "leave_the_stage"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "on_the_stage": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_the_audience_every_need_met",
+      "act": {
+        "this": "a1",
+        "form": "join_the_audience",
+        "args": {
+          "spot": {
+            "node": "a1",
+            "slot": "in_the_audience"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor"
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_the_audience_already_in_it",
+      "act": {
+        "this": "a1",
+        "form": "join_the_audience",
+        "args": {
+          "spot": {
+            "node": "a1",
+            "slot": "in_the_audience"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor",
+            "links": {
+              "listener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 0,
+        "detail": {
+          "link": "listener",
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "join_the_audience_from_the_stage",
+      "act": {
+        "this": "a1",
+        "form": "join_the_audience",
+        "args": {
+          "spot": {
+            "node": "a1",
+            "slot": "in_the_audience"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 1,
+        "detail": {
+          "link": "speaker",
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "join_the_audience_every_place_is_taken",
+      "act": {
+        "this": "a1",
+        "form": "join_the_audience",
+        "args": {
+          "spot": {
+            "node": "a1",
+            "slot": "in_the_audience"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor",
+            "slots": {
+              "in_the_audience": [
+                "x001",
+                "x002",
+                "x003",
+                "x004",
+                "x005",
+                "x006",
+                "x007",
+                "x008",
+                "x009",
+                "x010",
+                "x011",
+                "x012",
+                "x013",
+                "x014",
+                "x015",
+                "x016",
+                "x017",
+                "x018",
+                "x019",
+                "x020",
+                "x021",
+                "x022",
+                "x023",
+                "x024",
+                "x025",
+                "x026",
+                "x027",
+                "x028",
+                "x029",
+                "x030",
+                "x031",
+                "x032",
+                "x033",
+                "x034",
+                "x035",
+                "x036",
+                "x037",
+                "x038",
+                "x039",
+                "x040"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 2,
+        "detail": {
+          "node": "a1",
+          "slot": "in_the_audience"
+        }
+      }
+    },
+    {
+      "name": "leave_the_audience_every_need_met",
+      "act": {
+        "this": "a1",
+        "form": "leave_the_audience"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "a1": {
+            "kind": "eden:hall_audience_floor",
+            "links": {
+              "listener": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "in_the_audience": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    }
+  ]
+}
