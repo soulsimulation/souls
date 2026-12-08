@@ -1,4 +1,4 @@
-// #6509 (`?shots=sequences`, off by default): Broadcast's programme by sequences of scales and moves, in place of
+// #6509 (the default since #6977; `?shots=timetable` for the timetable): Broadcast's programme by sequences of scales and moves, in place of
 // broadcast-programme.ts's timetable. WorldDirector chooses what to show (a Soul,
 // several Souls); this decides how that choice is covered, shot by shot, and when a shot may change:
 // - #6509: every beat names a scale (W the whole group or place, M Souls at 25 to 60% of the frame's height, C head and
