@@ -818,7 +818,6 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     use replica::ids::Version;
     use replica::rules::json;
     use replica::sync::wire;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -869,9 +868,6 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     );
     let root_hash = hash(&root);
     records.insert(root_hash.clone(), root);
-    let tree = records.len();
-    let served_records = Arc::new(AtomicUsize::new(0));
-    let counted = served_records.clone();
     let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
     let world = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
@@ -905,7 +901,6 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
                         Value::Array(vec![Value::Bytes(root_hash.clone())]),
                     );
                 } else if let Some(Value::Array(hs)) = m.get(&wire::RECORDS) {
-                    counted.fetch_add(hs.len(), Ordering::SeqCst);
                     let got = hs
                         .iter()
                         .map(|h| match h {
@@ -968,7 +963,6 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     })
     .await
     .expect("the capture subscribes once its body is proven");
-    let first = served_records.load(Ordering::SeqCst);
 
     for n in 0..WORDS {
         let mut speech = entry(
@@ -1018,7 +1012,6 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         .collect();
     assert!(full.is_empty(), "the capture was let go: {full:?}");
     assert_eq!(kept(), WORDS as usize, "every word addressed to it is kept");
-    let _ = (first, tree);
     tokio::time::timeout(Duration::from_secs(10), async {
         while runtime.waiting() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;

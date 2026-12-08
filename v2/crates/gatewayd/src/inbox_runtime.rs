@@ -82,8 +82,16 @@ impl Runtime {
         std::thread::Builder::new()
             .name("kept-words".into())
             .spawn(move || {
-                write_kept(weak, jobs, &writing);
-                writing.stopped.store(true, Ordering::SeqCst);
+                // Marks the writer stopped however it ends, a panic included: the gauge says so and a stopping
+                // gateway does not wait for words nobody will write.
+                struct Stopped(Arc<Writing>);
+                impl Drop for Stopped {
+                    fn drop(&mut self) {
+                        self.0.stopped.store(true, Ordering::SeqCst);
+                    }
+                }
+                let stopped = Stopped(writing);
+                write_kept(weak, jobs, &stopped.0);
             })?;
         Ok(runtime)
     }
