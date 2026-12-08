@@ -341,11 +341,34 @@ pub fn guard_kept_classes(
     crate::commit::off_clock();
     let g = known.ground;
     let mut after = before.frozen();
+    let t0 = std::time::Instant::now();
     let r = Town::rebuild_on(&mut after, header, g, known.versions, &known.basis, part)?;
+    eprintln!("edit-prof guard rebuild_on {} us", t0.elapsed().as_micros());
     let side = |map: &Map, links: &BTreeMap<Id, &Link>, fresh: &Fresh| -> Result<Guard, String> {
+        let t = std::time::Instant::now();
         let a = map_after(g, &r.versions, map, links, fresh)?;
-        let sides = Sides::of(before, &after, part, header.zone, g, map.clone(), a);
-        Ok(Guard::of(before, part, Some(sides)))
+        let t1 = t.elapsed().as_micros();
+        let bm = map.clone();
+        let t2 = t.elapsed().as_micros();
+        let sb = Side::of(bm);
+        let t3 = t.elapsed().as_micros();
+        let sa = Side::of(a);
+        let t4 = t.elapsed().as_micros();
+        let places = places(before, header.zone, g, &sb.map);
+        let t5 = t.elapsed().as_micros();
+        let sides = Sides {
+            filled: filled(before, &after, part, g, &places),
+            places,
+            before: sb,
+            after: sa,
+        };
+        let t6 = t.elapsed().as_micros();
+        let gd = Guard::of(before, part, Some(sides));
+        eprintln!(
+            "edit-prof guard side pieces {} map_after {} clone {} side_before {} side_after {} places {} filled {} guard_of {} us",
+            map.counts().0, t1, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5, t.elapsed().as_micros() - t6
+        );
+        Ok(gd)
     };
     let standard = side(known.map, &known.links, &r.fresh)?;
     let sizes: BTreeSet<Size> = sizes.into_iter().filter(|&s| s != Size::Standard).collect();
@@ -353,7 +376,10 @@ pub fn guard_kept_classes(
     for size in sizes {
         let guard = match (known.classes.get(&size), r.class(size)) {
             (Some((map, links)), Some(fresh)) => side(map, links, fresh)?,
-            _ => guard_for(before, header, Some(g), part, size)?,
+            _ => {
+                eprintln!("edit-prof guard FALLBACK guard_for {size:?}");
+                guard_for(before, header, Some(g), part, size)?
+            }
         };
         classes.insert(size, guard);
     }

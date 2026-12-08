@@ -1397,10 +1397,19 @@ impl Town {
             }
             Ok((fresh, after, why))
         };
+        let kind = |f: &Fresh| match f {
+            Fresh::Whole(_) => "whole".to_owned(),
+            Fresh::Squares(sq, _, bs) => format!("squares {} buildings {}", sq.len(), bs.len()),
+            Fresh::Buildings(bs) => format!("buildings {}", bs.len()),
+        };
+        let t = std::time::Instant::now();
         let (fresh, mut after, why) = class(basis)?;
+        eprintln!("edit-prof rebuild class {:?} {} why {:?} {} us", basis.size, kind(&fresh), why, t.elapsed().as_micros());
         let mut classes = BTreeMap::new();
         for (&size, b) in &basis.classes {
+            let t = std::time::Instant::now();
             let (f, a, w) = class(b)?;
+            eprintln!("edit-prof rebuild class {:?} {} why {:?} {} us", size, kind(&f), w, t.elapsed().as_micros());
             after.classes.insert(size, a);
             classes.insert(size, (f, w));
         }
