@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { clerkStandIn } from './clerk-stand-in.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
@@ -56,31 +57,9 @@ async function call(url, { sub, body, method } = {}) {
   const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; } return { status: r.status, data };
 }
 
-// ---------- Clerk in the browser: the stand-in of tools/god-skill/e2e/fix-x-walkthrough.mjs, already signed in, and
+// ---------- Clerk in the browser: the shared stand-in (clerk-stand-in.mjs), already signed in, and
 // "loading" for a moment as the real clerk-js is (the page first renders as nobody, then the session arrives)
-const STUB = `(() => {
-  const KEY = 'stubClerk.user', listeners = new Set();
-  const make = () => { const sub = window.Clerk && window.Clerk.loaded ? localStorage.getItem(KEY) : null;
-    if (!sub) return { client: { sessions: [], signedInSessions: [], activeSessions: [], lastActiveSessionId: null }, session: null, user: null, organization: null };
-    const user = { id: sub, firstName: 'Gene', primaryEmailAddress: { emailAddress: 'gene@example.test' }, emailAddresses: [], organizationMemberships: [] };
-    const sid = 'sess_' + sub.replace(/[^A-Za-z0-9]/g, '');
-    const session = { id: sid, status: 'active', user, actor: null, lastActiveToken: { jwt: { claims: { sub, sid, iss: 'https://clerk.example.test' } } }, factorVerificationAge: null,
-      getToken: async () => window.__stubClerkMint(sub), checkAuthorization: () => true };
-    return { client: { sessions: [session], signedInSessions: [session], activeSessions: [session], lastActiveSessionId: sid }, session, user, organization: null }; };
-  let state = make();
-  const emit = () => { state = make(); for (const l of listeners) l({ ...state }); };
-  window.Clerk = { loaded: false, status: 'loading', version: 'stub', sdkMetadata: {}, instanceType: 'production', frontendApi: 'clerk.example.test', isSatellite: false,
-    get client() { return state.client; }, get session() { return state.session; }, get user() { return state.user; }, get organization() { return null; },
-    // Clerk Core 3's hooks read the last emitted resources once loaded (useAuth stays "not loaded" without them).
-    get __internal_lastEmittedResources() { return this.loaded ? state : undefined; },
-    async load() { await new Promise((r) => setTimeout(r, 1200)); this.loaded = true; this.status = 'ready'; emit(); },
-    addListener(l, o) { listeners.add(l); if (!o?.skipInitialEmit) l({ ...state }); return () => listeners.delete(l); },
-    on(event, handler) { if (event === 'status' && typeof handler === 'function') setTimeout(() => handler(this.status), 0); }, off() {}, __internal_getOption() {}, __internal_updateProps() {}, telemetry: { record() {} },
-    openSignIn() {}, openSignUp() {}, closeSignIn() {}, async signOut() { localStorage.removeItem(KEY); emit(); },
-    async setActive() {}, buildSignInUrl() { return location.href; }, buildSignUpUrl() { return location.href; }, redirectToSignIn() {} };
-  // Clerk Core 3 (#4888) loads its UI as a second script and waits for this constructor; the stand-in draws no Clerk UI.
-  window.__internal_ClerkUICtor = class StubClerkUI {};
-})();`;
+const STUB = clerkStandIn({ loadMs: 1200, name: 'Gene' });
 
 /** One look at the page: is the approval there, visible, and the topmost thing at its centre? */
 const probe = () => {
