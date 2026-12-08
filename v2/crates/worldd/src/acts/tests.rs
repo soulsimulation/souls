@@ -726,7 +726,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         .plus(place.orientation.rotate(local).unwrap())
         .unwrap();
     let (floor, on) = sight("r1a")
-        .area_floor(id, 2, ground, at, skills::form_runner::REACH)
+        .area_floor(id, 2, ground, at, skills::form_runner::REACH, false)
         .expect("a room of a building, on its room's floor");
     assert_eq!(floor, floor1, "the upstairs room's floor");
     assert_eq!(on.y, room_y, "at the room's height, not the point's");
@@ -737,19 +737,117 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     // C22 sweep (#1960): an area that is no room, and that no floor stands a body near (none here: no walk map), is
     // planned as any other point, on the ground under it, as today's game walks to an area.
     assert_eq!(
-        sight("attic").area_floor(id, 2, ground, at, skills::form_runner::REACH),
+        sight("attic").area_floor(id, 2, ground, at, skills::form_runner::REACH, false),
         None,
         "no room, no floor standing a body near it: as any other point"
     );
     assert_eq!(
-        sight("door").area_floor(id, 2, ground, at, skills::form_runner::REACH),
+        sight("door").area_floor(id, 2, ground, at, skills::form_runner::REACH, false),
         None,
         "not an area: as before"
     );
     assert_eq!(
-        sight("r1a").area_floor(id, 3, ground, at, skills::form_runner::REACH),
+        sight("r1a").area_floor(id, 3, ground, at, skills::form_runner::REACH, false),
         None,
         "another step: as before"
+    );
+}
+
+/// #6820: a walk to an area of a thing drawn in the world's frame (placed at the origin, its outline a field), with a
+/// floor and no rooms, keeps the point already laid on its outline (`drawn`); only a point in the kind's own frame is
+/// fitted from the kind's areas onto the floors. Fitted again, a flower garden's path, at the middle of an outline
+/// 12 m by 34 m about (-190, 77) m, went about 670 m west, where no walk reaches.
+#[test]
+fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
+    use replica::rules::json::{Value as Json, parse};
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let area = "[[-196000, 60000], [-184000, 60000], [-184000, 94000], [-196000, 94000]]";
+    let mut facts = parse(&generated.text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"ref": "core-bed-area@1", "hash": "{}", "name": "core:bed_area", "form": "area",
+                        "layer": "solid", "door": false, "mesh": false, "slots": 0}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-bed-area@1"))
+                ))
+                .unwrap(),
+            ),
+            ("things", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"id": "drawn", "def": "core-bed-area@1", "ref": "core-bed-area@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "beds",
+                        "worldShape": true, "shape": {{"area": {area}}},
+                        "floors": [{{"level": 0, "y": 50, "polygon": {area}, "tag": "bed"}}]}}"#
+                ))
+                .unwrap(),
+            ),
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let (ground, thing) = (imported.nodes["ground"], imported.nodes["drawn"]);
+    let tree = &imported.tree;
+    let n = tree.node(tree.handle(thing).unwrap()).unwrap();
+    // The kind's areas: beds 1.7 m either side of a path at its middle, as a flower garden's entry lays them.
+    let entry = parse(
+        r#"{"geometry": {"bounds_mm": [6000, 600, 3000]}, "areas": {
+            "beds_left": {"at_mm": [-1700, 0, 0], "radius_mm": 1200},
+            "beds_right": {"at_mm": [1700, 0, 0], "radius_mm": 1200},
+            "path": {"at_mm": [0, 0, 0], "radius_mm": 500}}}"#,
+    )
+    .unwrap();
+    let on = on_drawn_shape(&n, &entry, "path").expect("the path on the drawn outline");
+    assert_eq!(
+        (on.x, on.z),
+        (-190_000_000, 77_000_000),
+        "the outline's middle"
+    );
+    let kinds = Json::Obj(vec![(entry_of(&n).to_owned(), entry)]);
+    let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(BTreeMap::new()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree,
+        split: None,
+        builds: Arc::new(BTreeMap::new()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::from([(id, (2, thing, Name::new("path").unwrap()))]),
+        approaches: Default::default(),
+        sit_walks: BTreeMap::new(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        map: Arc::new(Versions::default()),
+    };
+    let reach = skills::form_runner::REACH;
+    // No walk map here, so no floor stands a body near it: the point is planned on the ground under it.
+    let (node, kept) = sight
+        .area_floor(id, 2, ground, on, reach, true)
+        .expect("an area of a thing with floors");
+    assert_eq!(node, ground);
+    assert_eq!(
+        (kept.x, kept.z),
+        (on.x, on.z),
+        "kept where the outline has it"
+    );
+    let (_, fitted) = sight
+        .area_floor(id, 2, ground, on, reach, false)
+        .expect("an area of a thing with floors");
+    assert!(
+        (fitted.x - on.x).abs() > 100_000_000,
+        "a point taken as the kind's own is fitted onto the floors: {fitted:?}"
     );
 }
 
