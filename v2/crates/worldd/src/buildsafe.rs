@@ -120,9 +120,11 @@ pub fn stand_as_kinds(
         let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
             continue;
         };
+        // #6480: a thing placed with an outline has its slots laid on it, each holding the places that fit there.
         let (mut solids, slots) = (
             replica::kinds::defined::solids_of(entry),
-            replica::kinds::defined::slots_of(entry),
+            import_eden::slot_rows_on_outline(kind.as_str(), entry, fields)
+                .or_else(|| replica::kinds::defined::slots_of(entry)),
         );
         if solids.is_none()
             && !fields.contains_key(&F_SOLIDS)

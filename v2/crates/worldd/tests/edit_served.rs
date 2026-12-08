@@ -12008,3 +12008,6 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
         "names the slot's turn: {got:?}"
     );
 }
+
+#[path = "edit_served/outline_slots.rs"]
+mod outline_slots;

@@ -2973,6 +2973,85 @@ impl OnOutline {
     }
 }
 
+/// #6480: the slot rows (field 13, `[[n, x, y, z, yaw mdeg, capacity]]` mm, as `replica::kinds::defined::slots_of`
+/// makes them from `entry`) of a thing of `kind` placed with `fields` that give it an outline: each slot's point laid
+/// on the outline ([`OnOutline`]) and turned with it, and a body slot's capacity the places that fit there
+/// ([`OnOutline::fit`]), so a body handed into a slot stands where its places are and an agent counts the places it
+/// has. `None` when nothing lays them: no outline, no bounds, or an entry borrowed from another kind (field 27).
+pub fn slot_rows_on_outline(
+    kind: &str,
+    entry: &replica::rules::json::Value,
+    fields: &BTreeMap<u64, Value>,
+) -> Option<Value> {
+    use replica::rules::json::Value as J;
+    if entry_name(kind, fields) != plain(kind) {
+        return None;
+    }
+    let bounds = match entry.get("geometry")?.get("bounds_mm")?.arr()? {
+        [J::Int(w), _, J::Int(d)] => [
+            i64::try_from(*w).ok()?.checked_mul(1000)?,
+            i64::try_from(*d).ok()?.checked_mul(1000)?,
+        ],
+        _ => return None,
+    };
+    let laid = OnOutline::of(fields, bounds)?;
+    let Value::Array(rows) = replica::kinds::defined::slots_of(entry)? else {
+        return None;
+    };
+    // The body slots as a thing of these fields has them, its own slot rows aside (they are what is made here).
+    let mut bare = fields.clone();
+    bare.remove(&F_SLOTS);
+    let thing = Id::new(Scope([0; 16]), 1)?;
+    let body: BTreeMap<u64, (Vec3, usize)> = body_slots_of(
+        thing,
+        kind,
+        &bare,
+        &[(plain(kind).to_owned(), entry.clone())],
+    )
+    .into_iter()
+    .map(|b| (b.slot, (b.at, 1 + b.more.len())))
+    .collect();
+    let num = |v: &Value| match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),
+        _ => None,
+    };
+    let int = |n: i64| match u64::try_from(n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    let mm = |um: i64| um.div_euclid(1000) + i64::from(um.rem_euclid(1000) >= 500);
+    let out = rows
+        .iter()
+        .map(|r| {
+            let Value::Array(r) = r else { return None };
+            let [n, x, y, z, yaw, most] = [0, 1, 2, 3, 4, 5].map(|k| r.get(k).and_then(num));
+            let n = n?;
+            let (at, capacity) = match body.get(&u64::try_from(n).ok()?) {
+                Some((at, fit)) => (*at, i64::try_from(*fit).ok()?.min(most?)),
+                None => (
+                    laid.lay(Vec3::new(
+                        x?.checked_mul(1000)?,
+                        y?.checked_mul(1000)?,
+                        z?.checked_mul(1000)?,
+                    ))?,
+                    most?,
+                ),
+            };
+            let yaw = (yaw? + if laid.turned { 90_000 } else { 0 }).rem_euclid(360_000);
+            Some(Value::Array(vec![
+                int(n),
+                int(mm(at.x)),
+                int(mm(at.y)),
+                int(mm(at.z)),
+                int(yaw),
+                int(capacity),
+            ]))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Value::Array(out))
+}
+
 #[cfg(test)]
 mod captured_state {
     use super::*;
