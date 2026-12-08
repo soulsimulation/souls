@@ -35,11 +35,11 @@ export async function drawsOf() {
     if (r.errors.length) continue;
     const d = r.draw;
     draws[r.name] = {
-      ...(d.hold ? {} : {activity: d.pose ?? `keys:${r.name}`}),
+      ...(d.hold || d.toss ? {} : {activity: d.pose ?? `keys:${r.name}`}),
       ...(d.pose !== undefined ? {pose: d.pose} : {}),
       ...(d.keys !== undefined ? {keys: d.keys, us: ownLength(r.move)} : {}),
       whole_body: d.whole_body ?? false, loop: d.loop ?? false, seated_ok: d.seated_ok ?? !(d.whole_body ?? false),
-      pair: d.pair ?? false, hold: d.hold ?? false,
+      pair: d.pair ?? false, hold: d.hold ?? false, ...(d.toss ? {toss: true} : {}),
     };
   }
   return {draws, refused: loaded.filter(r => r.errors.length).map(r => ({file: r.file, errors: r.errors}))};

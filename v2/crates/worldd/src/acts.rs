@@ -2104,13 +2104,37 @@ fn seat_args(entry: &Json, form: &str, on: Id, slot: u64) -> skills::form_runner
 
 /// The entries' amounts as F4 reads them (`Forms::kinds`): each entry without its forms and roles, a timed field left
 /// out. An activity's roles are not part of its kind (`Structure::from_entries` leaves them out too): kept, the kind
-/// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`.
+/// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`. A
+/// field a `closed` section names declares no audience of its own (it takes the container's, the format's section 9):
+/// it is given the section's, so the entry loads (#6822: a closed container's count, refused for its missing audience,
+/// left the container with no amounts, and its take's fall of the count was refused `field-unknown`).
 pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
     let mut loaded = replica::kinds::Kinds::default();
     for (_, entry) in kinds.obj().unwrap_or(&[]) {
         let mut e = entry.clone();
+        let closed = entry.get("closed");
+        let closed_audience = closed.and_then(|c| c.get("audience"));
+        let closed_fields: Vec<&str> = closed
+            .and_then(|c| c.get("fields"))
+            .and_then(Json::arr)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(Json::str)
+            .collect();
         if let Json::Obj(o) = &mut e {
             o.retain(|(k, _)| k != "forms" && k != "roles");
+            if let (Some(audience), Some((_, Json::Obj(state)))) =
+                (closed_audience, o.iter_mut().find(|(k, _)| k == "state"))
+            {
+                for (name, f) in state.iter_mut() {
+                    if let Json::Obj(f) = f
+                        && closed_fields.contains(&name.as_str())
+                        && !f.iter().any(|(k, _)| k == "audience")
+                    {
+                        f.push(("audience".to_owned(), audience.clone()));
+                    }
+                }
+            }
             // A timed field (a kettle's heat) is not an amount, and the kind format cannot hold its default yet:
             // left out, so the entry's amounts load (#3715).
             if let Some((_, Json::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
