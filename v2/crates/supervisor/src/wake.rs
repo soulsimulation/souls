@@ -16,6 +16,9 @@
 //!   the record. `wake` for a world with no line is answered `no not-asleep` and starts nothing, so a world an
 //!   operator stopped stays stopped while its gateway holds intents. A removed line is written at the daemon's next
 //!   idle second ([`Record::flush`]), so a crowd waking costs one write.
+//! - **Only this machine's worlds (#6589):** a line's name must be a world's name with a folder under the worlds
+//!   root, or it is answered `no name` and starts and writes nothing; a line is at most [`LINE_MAX`] bytes sent
+//!   within [`LINE_WITHIN`], and at most [`CONNECTIONS_MAX`] connections are served at once ([`listen`]).
 //! - **Idle:** with nothing to fire it blocks on its queue, re-reading the wall clock at least every
 //!   [`RECHECK_US`], so a stepped clock moves an alarm by at most that much (clock jumps are O10's).
 //!
@@ -23,16 +26,19 @@
 //! given the world's name ([`Program`]).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use directoryd::directory::store::Store;
 
 use crate::alarm::Record;
+use crate::{World, world_folder};
 
 /// The shortest lead a world is woken with, µs: before any wake is measured, and the floor after.
 pub const WAKE_FLOOR_US: i64 = 500_000;
@@ -107,54 +113,147 @@ pub enum Msg {
     Stopped(String, Sender<String>),
 }
 
-/// Reads one line from each connection to `socket` and hands it on; answers what comes back.
-pub fn listen(socket: &Path, to: Sender<Msg>) -> std::io::Result<()> {
+/// The longest line the socket reads, its newline included: a longer one is closed with no answer.
+pub const LINE_MAX: usize = 256;
+/// How long a connection has to send its line, from its start: a slower one is closed with no answer.
+pub const LINE_WITHIN: Duration = Duration::from_secs(2);
+/// Connections served at once: one over is closed at once. A world says one short line when it sleeps and one when
+/// it is up, each answered in milliseconds, so this is far above a machine's worth of worlds doing so together.
+pub const CONNECTIONS_MAX: usize = 64;
+
+/// Reads one line from each connection to `socket` and hands it on; answers what comes back (#6589).
+///
+/// The daemon runs as root and every service of the machine can write to its socket, so it takes a name only of a
+/// world of this machine: one that parses as a world's name, in that exact form, with a folder under `root`
+/// ([`crate::world_folder`]). Any other is answered `no name` and nothing is started or written, so the record and
+/// the daemon's memory hold only this machine's worlds. A line is at most [`LINE_MAX`] bytes sent within
+/// [`LINE_WITHIN`], and at most [`CONNECTIONS_MAX`] are served at once; past either the connection is closed.
+pub fn listen(socket: &Path, root: &Path, to: Sender<Msg>) -> std::io::Result<()> {
     let _ = std::fs::remove_file(socket);
     let listener = UnixListener::bind(socket)?;
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let to = to.clone();
-            std::thread::spawn(move || {
-                let mut line = String::new();
-                let Ok(mut s) = stream.try_clone() else {
-                    return;
+    let root = root.to_owned();
+    let live = Arc::new(AtomicUsize::new(0));
+    std::thread::Builder::new()
+        .name("alarms-listen".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                // One over the limit is dropped here: closed at once.
+                let Some(held) = Held::take(&live) else {
+                    continue;
                 };
-                if BufReader::new(stream).read_line(&mut line).is_err() {
-                    return;
+                let (to, root) = (to.clone(), root.clone());
+                // A thread that fails to start drops its closure, and with it the connection and its place.
+                let started = std::thread::Builder::new().spawn(move || {
+                    let mut stream = stream;
+                    serve(&mut stream, &root, &to);
+                    // Its place is given back before it closes: a caller that saw it close finds the place free.
+                    drop(held);
+                    drop(stream);
+                });
+                if let Err(e) = started {
+                    eprintln!("alarms: connection not served: {e}");
                 }
-                let (tx, rx) = mpsc::channel();
-                let msg = match line.split_whitespace().collect::<Vec<_>>()[..] {
-                    ["alarm", world, "none"] => Some(Msg::Alarm(world.into(), None, tx)),
-                    ["alarm", world, due] => due
-                        .parse()
-                        .ok()
-                        .map(|d| Msg::Alarm(world.into(), Some(d), tx)),
-                    ["wake", world] => Some(Msg::Wake(world.into(), tx)),
-                    ["stopped", world] => Some(Msg::Stopped(world.into(), tx)),
-                    ["awake", world] => {
-                        let _ = to.send(Msg::Awake(world.into(), None));
-                        let _ = s.write_all(b"ok\n");
-                        return;
-                    }
-                    ["awake", world, took] => {
-                        let _ = to.send(Msg::Awake(world.into(), took.parse().ok()));
-                        let _ = s.write_all(b"ok\n");
-                        return;
-                    }
-                    _ => None,
-                };
-                let answer = match msg {
-                    Some(m) => match to.send(m) {
-                        Ok(()) => rx.recv().unwrap_or_else(|_| "no gone".into()),
-                        Err(_) => "no gone".into(),
-                    },
-                    None => format!("no unread {:?}", line.trim()),
-                };
-                let _ = s.write_all(format!("{answer}\n").as_bytes());
-            });
-        }
-    });
+            }
+        })?;
     Ok(())
+}
+
+/// One connection's place among the [`CONNECTIONS_MAX`] served at once, given back when it ends.
+struct Held(Arc<AtomicUsize>);
+
+impl Held {
+    fn take(live: &Arc<AtomicUsize>) -> Option<Held> {
+        live.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            (n < CONNECTIONS_MAX).then_some(n + 1)
+        })
+        .ok()
+        .map(|_| Held(live.clone()))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether `name` is a world of this machine: a world's name in its own form, with a folder under `root`.
+fn known(root: &Path, name: &str) -> bool {
+    World::parse(name).is_ok_and(|w| w.name() == name && world_folder(root, &w).is_dir())
+}
+
+/// The connection's one line, without its newline: `None` when it is longer than [`LINE_MAX`], not sent within
+/// [`LINE_WITHIN`], not text, or the connection failed. A line ended by the connection's end counts.
+#[allow(clippy::disallowed_methods)] // a connection's deadline is real time, never a world's
+fn read_line(s: &mut UnixStream) -> Option<String> {
+    let by = Instant::now() + LINE_WITHIN;
+    let mut line = Vec::with_capacity(LINE_MAX);
+    let mut chunk = [0u8; LINE_MAX];
+    loop {
+        let left = by.saturating_duration_since(Instant::now());
+        if left.is_zero() || line.len() >= LINE_MAX {
+            return None;
+        }
+        s.set_read_timeout(Some(left)).ok()?;
+        let n = match s.read(&mut chunk[..LINE_MAX - line.len()]) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        let got = &chunk[..n];
+        if let Some(k) = got.iter().position(|b| *b == b'\n') {
+            line.extend_from_slice(&got[..k]);
+            return String::from_utf8(line).ok();
+        }
+        if n == 0 {
+            return if line.is_empty() {
+                None
+            } else {
+                String::from_utf8(line).ok()
+            };
+        }
+        line.extend_from_slice(got);
+    }
+}
+
+/// Reads one connection's line, hands it on, and answers it.
+fn serve(s: &mut UnixStream, root: &Path, to: &Sender<Msg>) {
+    let Some(line) = read_line(s) else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel();
+    let msg = match line.split_whitespace().collect::<Vec<_>>()[..] {
+        ["alarm" | "wake" | "awake" | "stopped", world, ..] if !known(root, world) => {
+            let _ = s.write_all(b"no name\n");
+            return;
+        }
+        ["alarm", world, "none"] => Some(Msg::Alarm(world.into(), None, tx)),
+        ["alarm", world, due] => due
+            .parse()
+            .ok()
+            .map(|d| Msg::Alarm(world.into(), Some(d), tx)),
+        ["wake", world] => Some(Msg::Wake(world.into(), tx)),
+        ["stopped", world] => Some(Msg::Stopped(world.into(), tx)),
+        ["awake", world] => {
+            let _ = to.send(Msg::Awake(world.into(), None));
+            let _ = s.write_all(b"ok\n");
+            return;
+        }
+        ["awake", world, took] => {
+            let _ = to.send(Msg::Awake(world.into(), took.parse().ok()));
+            let _ = s.write_all(b"ok\n");
+            return;
+        }
+        _ => None,
+    };
+    let answer = match msg {
+        Some(m) => match to.send(m) {
+            Ok(()) => rx.recv().unwrap_or_else(|_| "no gone".into()),
+            Err(_) => "no gone".into(),
+        },
+        None => format!("no unread {:?}", line.trim()),
+    };
+    let _ = s.write_all(format!("{answer}\n").as_bytes());
 }
 
 /// The daemon's state: the record, the worlds woken and not yet asleep again, the wakes measured.
@@ -516,5 +615,198 @@ mod tests {
         d.handle(Msg::Awake("a".into(), None), 0, &mut w);
         assert_eq!(ask(&mut d, &mut w, wake("a")), "no not-asleep");
         assert!(w.0.is_empty());
+    }
+
+    /// #6589: a daemon over a real socket in a temporary folder with one world's folder in it, its record in memory,
+    /// its waker writing down what it starts.
+    struct Served {
+        socket: std::path::PathBuf,
+        world: String,
+        woken: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        store: &'static Memory,
+    }
+
+    struct Shared(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl Waker for Shared {
+        fn wake(&mut self, worlds: &[String]) {
+            self.0.lock().expect("woken").extend_from_slice(worlds);
+        }
+    }
+
+    fn served(tag: &str) -> Served {
+        let root = std::env::temp_dir().join(format!("supervisor-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world =
+            World::parse(&format!("{}-{}-7", "ab".repeat(16), "01".repeat(16))).expect("a world");
+        std::fs::create_dir_all(world_folder(&root, &world)).expect("its folder");
+        let socket = root.join("a.sock");
+        let store: &'static Memory = Box::leak(Box::default());
+        let woken = std::sync::Arc::default();
+        let (tx, rx) = mpsc::channel();
+        listen(&socket, &root, tx).expect("listening");
+        let mut waker = Shared(std::sync::Arc::clone(&woken));
+        std::thread::spawn(move || {
+            let mut d = Daemon::new(Record::load(store, "m").expect("loaded"));
+            d.run(&rx, &mut waker, || 0);
+        });
+        Served {
+            socket,
+            world: world.name(),
+            woken,
+            store,
+        }
+    }
+
+    /// Sends `line` as it is, then reads until the daemon closes or `within` has passed: what came back, and whether
+    /// the daemon had closed by then.
+    #[allow(clippy::disallowed_methods)] // a socket's timeouts are real time
+    fn send(socket: &Path, line: &[u8], within: Duration) -> (String, bool) {
+        let mut s = UnixStream::connect(socket).expect("connected");
+        let _ = s.write_all(line);
+        read_to_close(&s, Instant::now() + within)
+    }
+
+    /// Reads `s` until it is closed or `by`: what came back, and whether it was closed.
+    #[allow(clippy::disallowed_methods)] // a socket's timeouts are real time
+    fn read_to_close(mut s: &UnixStream, by: Instant) -> (String, bool) {
+        let mut got = Vec::new();
+        let mut buf = [0u8; 64];
+        loop {
+            let left = by.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return (String::from_utf8_lossy(&got).into(), false);
+            }
+            match s.set_read_timeout(Some(left)) {
+                Ok(()) => {}
+                // macOS refuses a timeout (EINVAL) on a socket its peer has already closed.
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+                    return (String::from_utf8_lossy(&got).into(), true);
+                }
+                Err(e) => panic!("timeout set: {e}"),
+            }
+            match s.read(&mut buf) {
+                Ok(0) => return (String::from_utf8_lossy(&got).into(), true),
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return (String::from_utf8_lossy(&got).into(), false);
+                }
+                // A reset is a close too: the daemon closed with bytes it had not read.
+                Err(_) => return (String::from_utf8_lossy(&got).into(), true),
+            }
+        }
+    }
+
+    /// One line asked, its answer.
+    fn said(d: &Served, line: &str) -> String {
+        let (answer, closed) = send(
+            &d.socket,
+            format!("{line}\n").as_bytes(),
+            Duration::from_secs(5),
+        );
+        assert!(closed, "{line}: the daemon answered and closed");
+        answer.trim().to_owned()
+    }
+
+    /// #6589 A1: a made-up name, and a world's name with no folder here, start nothing and write nothing.
+    #[test]
+    fn a_name_not_of_this_machines_worlds_is_refused() {
+        let d = served("names");
+        let elsewhere = World::parse(&format!("{}-{}-7", "cd".repeat(16), "01".repeat(16)))
+            .expect("a world")
+            .name();
+        // The world here in another form (capitals, a padded counter) is not its name either.
+        let capitals = d.world.to_uppercase();
+        let padded = d.world.replace("-7", "-07");
+        for name in ["eden", "../../etc", &elsewhere, &capitals, &padded] {
+            for line in [
+                format!("alarm {name} none"),
+                format!("alarm {name} 5"),
+                format!("wake {name}"),
+                format!("awake {name}"),
+                format!("awake {name} 100"),
+                format!("stopped {name}"),
+            ] {
+                assert_eq!(said(&d, &line), "no name", "{line}");
+            }
+        }
+        assert!(
+            d.woken.lock().expect("woken").is_empty(),
+            "the waker is not called"
+        );
+        assert!(d.store.keys().is_empty(), "the record is not written");
+
+        // This machine's world is served as before.
+        let w = &d.world;
+        assert_eq!(said(&d, &format!("alarm {w} none")), "ok");
+        assert_eq!(said(&d, &format!("wake {w}")), "ok");
+        assert_eq!(said(&d, &format!("awake {w} 100")), "ok");
+        assert_eq!(said(&d, &format!("stopped {w}")), "ok");
+        assert_eq!(*d.woken.lock().expect("woken"), std::slice::from_ref(w));
+        assert_eq!(said(&d, "hello"), "no unread \"hello\"");
+    }
+
+    /// #6589 A2: a line far too long, and a connection that sends nothing, are closed with no answer within 3 s, and
+    /// the daemon answers the next.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // a socket's timeouts are real time
+    fn a_long_or_silent_line_is_closed_and_the_daemon_goes_on() {
+        let d = served("bounded");
+        let start = Instant::now();
+        let silent = UnixStream::connect(&d.socket).expect("connected");
+        let (answer, closed) = send(&d.socket, &[b'a'; 10_000], Duration::from_secs(3));
+        assert!(
+            closed && answer.is_empty(),
+            "the long line: closed, unanswered ({answer:?})"
+        );
+        let (answer, closed) = read_to_close(&silent, start + Duration::from_secs(3));
+        assert!(
+            closed && answer.is_empty(),
+            "the silent one: closed, unanswered ({answer:?})"
+        );
+        assert!(start.elapsed() >= LINE_WITHIN, "the silent one had its 2 s");
+        // Just under the bound is a line; just over is not.
+        let w = &d.world;
+        let line = format!("alarm {w} none");
+        let pad = " ".repeat(LINE_MAX - 1 - line.len());
+        assert_eq!(said(&d, &format!("{line}{pad}")), "ok");
+        assert_eq!(said(&d, &format!("{line}{pad} ")), "");
+    }
+
+    /// #6589 A3: 80 idle connections: the 16 over the limit are closed at once, the rest when their 2 s are up, and
+    /// then a real world's alarm is answered within a second.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // a socket's timeouts are real time
+    fn eighty_idle_connections_leave_the_daemon_answering() {
+        let d = served("crowd");
+        let start = Instant::now();
+        let idle: Vec<UnixStream> = (0..80)
+            .map(|_| UnixStream::connect(&d.socket).expect("connected"))
+            .collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let closed_at_once = idle
+            .iter()
+            .filter(|s| read_to_close(s, Instant::now() + Duration::from_millis(10)).1)
+            .count();
+        assert_eq!(closed_at_once, 80 - CONNECTIONS_MAX);
+        for s in &idle {
+            let (answer, closed) = read_to_close(s, start + Duration::from_secs(3));
+            assert!(
+                closed && answer.is_empty(),
+                "closed, unanswered ({answer:?})"
+            );
+        }
+        let asked = Instant::now();
+        assert_eq!(said(&d, &format!("alarm {} none", d.world)), "ok");
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "answered in {:?}",
+            asked.elapsed()
+        );
     }
 }
