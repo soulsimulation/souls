@@ -8443,4 +8443,3 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
 }
-
