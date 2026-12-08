@@ -10,7 +10,7 @@ the same moment, and a scorecard worked out from a per-frame camera log.
 
 ## Scenes
 
-49 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
+50 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
 length, the camera mode, portrait or landscape, the light, and its set.
 
 | Group | Kinds | Scenes |
@@ -20,7 +20,7 @@ length, the camera mode, portrait or landscape, the light, and its set.
 | Still | bench, activity with an object, two talking, circle of four | 8 |
 | Rides | balloon, cable car, big wheel, boat, carousel | 6 |
 | Groups | six in a line, carry crew, field game, others crossing | 6 |
-| Broadcast | three-minute sessions: quiet, busy, medium, still; the five-minute live yardstick | 5 |
+| Broadcast | three-minute sessions: quiet, busy, medium, still, eventful; the five-minute live yardstick | 6 |
 
 Round a building, the carousel and the medium Broadcast session are kinds added to the plan's list. Stairs inside a
 building (scenes 46 and 47, added 29 November 2026) take a Soul up flights of indoor stairs, a pause on an upper
@@ -50,7 +50,7 @@ world's map (`worlds` in the file names each). The stock launcher passes a map o
 
 ## Tuning set and held-out set
 
-Scenes are numbered in file order and every third is held out: 16 of 49. The order was fixed on 28 November 2026,
+Scenes are numbered in file order and every third is held out: 16 of 50. The order was fixed on 28 November 2026,
 before any camera ran on any scene, so that the held-out set covers all six worlds and all six groups, each named
 failure keeps at least two tuning scenes, and no kind the plan asks for is only held out. `set` never changes. A new
 scene goes at the end and takes the next number. Held-out scenes run only at gates.
@@ -110,18 +110,21 @@ The live director's tasks (#6506 onward) are measured on one scene, n. 49 `broad
 then dancing with a third, a jogger who ends on a bench, three at the fire for a story circle, a solo dance, and 40 s
 with nothing new). The step that begins an event names it (`event`), and the scene's `events` give each event its
 Souls, its time and its tier (1 social, 2 eventful). N. 48 `broadcast-still-eden` (six Souls who never move) is held
-out for the tranche's close; the quiet world is n. 43 `broadcast-quiet-hamlet`.
+out for the tranche's close; the quiet world is n. 43 `broadcast-quiet-hamlet`. N. 50 `broadcast-events-hamlet` (#6510)
+measures eventful Souls: two talk on the lane while the world's creator places things beside the others and beside
+them, and a Soul switches a light on and off. Its creator steps (`who: "creator"`) are the creator client's `batch`,
+paired once per world by the runner, with `{ground}` the world's open ground.
 
 ```sh
 node tools/camera-reel/run.mjs --scene broadcast-live-eden --variants new
 ```
 
-Film `new` only (`old` is the old Broadcast). The runner prints the table below for a Broadcast scene and keeps it in
+Film a Broadcast scene with `--variants new`: since #5366 `old` (`?camera=old`) changes Follow only and films the same Broadcast. The runner prints the table below for a Broadcast scene and keeps it in
 `scene.json` `rundown`; `node tools/camera-reel/score.mjs <run or scene folder>` prints it again from the files.
 
 **The rundown.** A Broadcast page keeps `window.__soulsRundown` (apps/web/src/WorldBroadcast.ts), the last 400 shots,
 always; a Broadcast take saves it with the camera's cost per frame as `<variant>.rundown.json`. One record per framing
-(a framing is the planner's choice and beat, a town view's move, or the ride, tracker or old-path shot of a choice);
+(a framing is the planner's choice and beat, a town view's move, or the ride shot of a choice);
 a record closes when the next opens, so the records cover the take with no gap.
 
 | Field | What |
@@ -134,6 +137,7 @@ a record closes when the next opens, so the records cover the take with no gap.
 | `souls` | the page's ids of the bodies the shot is of, its subject first; empty for a view |
 | `things` | empty for now |
 | `scale` | measured once, 2 s in (or at its close, if sooner), from the first Soul's share of the frame height: `A` a town view or a camera 25 m or more above the subject, `W` under 25%, `M` 25 to 60%, `C` above 60% |
+| `beat` | the programme step that asked the shot (`establish`, `medium`, `close`, `cutaway`, `angle`, `whole`, `closing`, `stay`; `soul`, `act`, `thing`, `place`), for counting shots by rule (#7010); unset for a view and the ride shot |
 | `move` | `pan`, `push-in`, `pull-out` (the stage's move); `track`, `lead`, `trail` (the planner's shot); a town view's or the tracker's move (`flyover`, `crane-up`, `crane-down`, `dolly`, `orbit`, `push`, `glide`, `detail`); `drift` (the ride); else `still` |
 | `mine` | unset until #6508 |
 | `eye0`, `look0`, `eye1`, `look1` | the camera's eye and look point when the record opened and when it closed |
@@ -149,7 +153,7 @@ from the scripted events, not from a record's `tier`, so main and every branch a
 |---|---|---|
 | Social share | air time of shots with a Soul of a live social event, over the time any social event is live | 60 to 85% |
 | Time to cover an event | from its start to the first shot of 4 s or more with one of its Souls (0 when one is running) | median 8 s or less, nine in ten within 15 s |
-| Repeat index | shots whose `key`, scale and side (the eye's bearing round the look point, 45° steps) all occurred in the 3 minutes before | 10% or less |
+| Repeat index | shots whose `key`, scale and side (the eye's bearing round the look point, 45° steps) all occurred in the 3 minutes before; a record opened with no cut on the same `key`, at the scale and side of the record before it, is that shot going on and not a shot of this index (#6977) | 10% or less |
 | Early returns | a set of Souls back on screen within 120 s of leaving it, no scripted event of theirs beginning between | 0 |
 | Scale mix by shots | A and W, M, C; three alike in a row | A+W 20 to 35%, M 35 to 55%, C 15 to 30%; never three alike |
 | Moving shots | `move` is not `still` | half of shots, 35% of air time; never three still in a row |

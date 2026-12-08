@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks the front door from outside (Engine v2 O19, #2830; the site files are in proxy/ beside this script):
 //   node v2/tools/ops/front-check.mjs --v2 <a world the directory lists> --today <a world only today's system serves> \
-//     [--public https://soul.game] [--primary https://sim.eden.art] [--old https://souls.game] [--alias old=slug,...] \
+//     [--public https://soul.game] [--old https://sim.eden.art,https://souls.game] [--alias old=slug,...] \
 //     [--unlisted <slug>] [--stream /s/<stream>/] [--points a,b] [--stopped <path>] [--map https://name=http://address,...]
 // Since 0.132 Core (F4) the front door keeps the old home: today's launcher serves every page, a switched world's included,
 // and only streams, a switched world's gateway and pairing reach the new system.
@@ -10,12 +10,12 @@
 //   client   each world's eden.mjs and /v1/config answer 200 from today's launcher (it serves a switched world's client)
 //   aliases  each old alias, at /w/<old>/ and /worlds/w/<old>/, is a same-origin 308 to /w/<slug>/ keeping the query, and
 //            lands on today's page
-//   domains  the primary and each older domain send GET/HEAD (301) and POST (308) to the public name, path and query kept
-//   sign-in  the primary's /sign-in bridge answers (200, no-store, its own CSP) for a return to /w/<v2>/ and to the home
-//            page's own sign-in link, refuses a return elsewhere, and the return page opens on the public name
+//   domains  each older domain sends GET/HEAD (301 or 308) and POST (308) to the public name, path and query kept
+//   sign-in  the public name is the sign-in home (#4972): the home page's list names it as `authenticationOrigin`, and
+//            /v1/auth/config answers the list's issuer
 //   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
-//   list     / (the home), /v1/worlds, /v1/auth/config and /v1/account/session are today's
+//   list     / (the home), /v1/worlds and /v1/auth/config are today's (/v1/account/* is the directory's since #6338: pairing)
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
 //   site     /changelog, /changelog.md, /v1/feed and /ops answer from today's launcher
 //   stream   <stream>pointer (--stream, default /s/<v2>/) answers 200 from the new system
@@ -25,13 +25,13 @@
 //   directory  each of the directory's world routes (a god's handoff and archive, a creator's welcome words and visitors:
 //            tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES) answers in the directory's shape (`refused`), never
 //            the launcher's not-found (#6340); a GET, which the directory refuses as a method
-//   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After
+//   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After and
+//            no-store; an API path behind it (/v1/worlds) answers JSON naming `retry`, with Retry-After (#6848)
 // --map reaches a name at another address (a local stand-in); redirects are still checked against the names.
 // Read-only: GETs and HEADs, plus a POST to an unknown path that each older domain redirects before anything reads it.
 // Exit 0 on PASS.
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { createHash } from 'node:crypto';
-import { signInHref } from '../../web/src/home/list.ts';
 import { DIRECTORY_WORLD_ROUTES } from '../../../tools/world-launcher/cutover.mjs';
 
 export const POINTS = ['worlds', 'client', 'aliases', 'domains', 'sign-in', 'headers', 'robots', 'list', 'address', 'site', 'stream', 'gateway', 'pairing', 'directory'];
@@ -39,7 +39,7 @@ const UA = 'souls-front-check';
 const FORGED = '203.0.113.77';   // a documentation address (RFC 5737): no visitor has it
 const COUNTER = 'goatcounter.com';
 
-export async function frontCheck({ public: pub = 'https://soul.game', primary = 'https://sim.eden.art', old = ['https://souls.game'], v2, today, aliases = [], unlisted, stream, points = POINTS, stopped, map = {}, fetchImpl = fetch } = {}) {
+export async function frontCheck({ public: pub = 'https://soul.game', old = ['https://sim.eden.art', 'https://souls.game'], v2, today, aliases = [], unlisted, stream, points = POINTS, stopped, map = {}, fetchImpl = fetch } = {}) {
   const problems = [], seen = [];
   const bad = (point, message) => problems.push(`${point}: ${message}`);
   const reach = (url) => { for (const [name, at] of Object.entries(map)) if (url.startsWith(name)) return at + url.slice(name.length); return url; };
@@ -88,33 +88,20 @@ export async function frontCheck({ public: pub = 'https://soul.game', primary = 
       }
     },
     domains: async () => {
-      for (const d of [primary, ...old]) {
-        for (const [method, path, status] of [['GET', `/w/${v2 ?? 'eden'}/?view=map&x=1`, 301], ['HEAD', '/', 301], ['POST', '/w/x/v1/front-check', 308]]) {
+      for (const d of old) {
+        for (const [method, path, status] of [['GET', `/w/${v2 ?? 'eden'}/?view=map&x=1`, [301, 308]], ['HEAD', '/', [301, 308]], ['POST', '/w/x/v1/front-check', [308]]]) {
           let r; try { r = await done(await get(d + path, { method })); } catch (e) { bad('domains', `${method} ${d}${path}: ${e.message}`); continue; }
           const loc = r.headers.get('location');
           seen.push(`domains: ${method} ${d}${path} -> ${r.status} ${loc ?? ''}`);
-          if (r.status !== status || loc !== pub + path) bad('domains', `${method} ${d}${path}: ${r.status} ${loc ?? 'no location'}, want ${status} ${pub + path}`);
+          if (!status.includes(r.status) || loc !== pub + path) bad('domains', `${method} ${d}${path}: ${r.status} ${loc ?? 'no location'}, want ${status.join(' or ')} ${pub + path}`);
         }
       }
     },
     'sign-in': async () => {
-      const bridge = async (ret) => {
-        const r = await get(`${primary}/sign-in?redirect_url=${encodeURIComponent(ret)}`), body = await r.text();
-        return { r, ok: r.status === 200 && /id="sign-in"/.test(body) && /no-store/.test(r.headers.get('cache-control') ?? '') && !!r.headers.get('content-security-policy') };
-      };
-      const home = signInHref(await json(`${pub}/__sim/worlds.json`), `${pub}/?from=check`);
-      if (!home || !home.startsWith(`${primary}/sign-in?`)) bad('sign-in', `the home page's sign-in link is ${home ?? 'missing'}, want ${primary}/sign-in?...`);
-      for (const ret of [`${pub}/w/${v2}/?from=check`, `${pub}/?from=check`]) {
-        const { r, ok } = await bridge(ret);
-        seen.push(`sign-in: ${primary}/sign-in?redirect_url=${ret} -> ${r.status}${ok ? ' bridge' : ''}`);
-        if (!ok) { bad('sign-in', `the bridge for a return to ${ret}: ${r.status} ${r.headers.get('location') ?? ''}, want 200 (no-store, its own CSP)`); continue; }
-        const back = await done(await page(new URL(ret).pathname + new URL(ret).search));
-        seen.push(`sign-in: back at ${ret} -> ${back.status} ${system(back)}`);
-        if (back.status !== 200) bad('sign-in', `the page it left (${ret}) answered ${back.status}`);
-      }
-      const { r } = await bridge('https://elsewhere.example/');
-      seen.push(`sign-in: a return elsewhere -> ${r.status}`);
-      if (r.status === 200) bad('sign-in', 'the bridge accepted a return to another site');
+      const auth = (await json(`${pub}/__sim/worlds.json`))?.auth, config = await json(`${pub}/v1/auth/config`);
+      seen.push(`sign-in: the list's authenticationOrigin ${auth?.authenticationOrigin || 'none'}, issuer ${auth?.clerkIssuer || 'none'}; /v1/auth/config issuer ${config?.clerkIssuer || 'none'}`);
+      if (auth?.authenticationOrigin !== pub) bad('sign-in', `the home page's list names ${auth?.authenticationOrigin || 'no'} authenticationOrigin, want ${pub}`);
+      if (!auth?.clerkIssuer || config?.clerkIssuer !== auth.clerkIssuer) bad('sign-in', `/v1/auth/config answers issuer ${config?.clerkIssuer || 'none'}, want the list's (${auth?.clerkIssuer || 'none'})`);
     },
     headers: async () => {
       for (const path of ['/', '/pair', ...[v2, today].filter(Boolean).map((slug) => `/w/${slug}/`)]) {
@@ -143,7 +130,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', primary = 
       const home = await done(await page('/'));
       seen.push(`list: / -> ${home.status} ${system(home)}`);
       if (home.status !== 200 || system(home) !== 'today') bad('list', `/ answered ${home.status} from ${system(home)}, want today's home (200)`);
-      for (const path of ['/v1/worlds', '/v1/auth/config', '/v1/account/session']) {
+      for (const path of ['/v1/worlds', '/v1/auth/config']) {
         const r = await done(await get(pub + path, { headers: { accept: 'application/json' } }));
         seen.push(`list: ${path} -> ${r.status} ${system(r)}`);
         if (system(r) !== 'today' || r.status >= 500) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
@@ -204,7 +191,11 @@ export async function frontCheck({ public: pub = 'https://soul.game', primary = 
       if (!stopped) return bad('poster', 'name a page behind a stopped origin with --stopped');
       const r = await page(stopped), body = await r.text();
       seen.push(`poster: ${stopped} -> ${r.status} retry-after ${r.headers.get('retry-after') ?? 'none'}`);
-      if (r.status !== 503 || !/back in a moment/i.test(body) || !r.headers.get('retry-after')) bad('poster', `${stopped} answered ${r.status}, want 503 "back in a moment" with Retry-After`);
+      if (r.status !== 503 || !/back in a moment/i.test(body) || !r.headers.get('retry-after') || !/no-store/.test(r.headers.get('cache-control') ?? '')) bad('poster', `${stopped} answered ${r.status}, want 503 "back in a moment" with Retry-After and no-store`);
+      const api = await get(`${pub}/v1/worlds`, { headers: { accept: 'application/json' } }), text = await api.text();
+      let retry; try { retry = JSON.parse(text).retry; } catch {}
+      seen.push(`poster: /v1/worlds -> ${api.status} retry-after ${api.headers.get('retry-after') ?? 'none'} ${text.slice(0, 60)}`);
+      if (api.status < 500 || !Number.isFinite(retry) || !api.headers.get('retry-after')) bad('poster', `/v1/worlds answered ${api.status} (${text.slice(0, 60)}), want JSON naming retry with Retry-After`);
     },
   };
   for (const p of points) { try { await run[p](); } catch (e) { bad(p, e.message); } }
@@ -215,7 +206,7 @@ if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; };
   const list = (k) => opt(k)?.split(',').filter(Boolean);
   const pairs = (k) => (list(k) ?? []).map((p) => { const i = p.indexOf('='); return [p.slice(0, i), p.slice(i + 1)]; });
-  const r = await frontCheck({ public: opt('--public', 'https://soul.game'), primary: opt('--primary', 'https://sim.eden.art'), old: list('--old') ?? ['https://souls.game'],
+  const r = await frontCheck({ public: opt('--public', 'https://soul.game'), old: list('--old') ?? ['https://sim.eden.art', 'https://souls.game'],
     v2: opt('--v2'), today: opt('--today'), aliases: pairs('--alias'), unlisted: opt('--unlisted'), stream: opt('--stream'), stopped: opt('--stopped'),
     points: list('--points') ?? POINTS, map: Object.fromEntries(pairs('--map')) });
   for (const s of r.seen) console.log(`  ${s}`);

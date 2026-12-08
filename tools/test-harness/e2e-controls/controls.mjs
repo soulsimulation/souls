@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
+import { changelogAnchors, releaseAnchor } from '../../world-launcher/feed.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -90,6 +91,27 @@ export const siteProbes = (slugs) => [
   { name: 'campus asset manifest', method: 'GET', path: '/mars-assets/campus-manifest.json', want: 200, body: manifestPathFindings },
   ...slugs.map((s) => ({ name: `${s} /v1/me unauthenticated`, method: 'GET', path: `/w/${s}/v1/me`, want: 401 })),
 ];
+
+/** #6353: the feed's release items whose changelog link names no entry on the changelog page, by id and title. The net
+ *  for the feed's own rule (feed.mjs shippedFrom), so a release only warns on it. */
+export function feedGaps(items, changelogHtml) {
+  const anchors = changelogAnchors(changelogHtml), releases = items.filter((i) => i?.kind === 'release');
+  return { releases: releases.length, missing: releases.filter((i) => { const v = releaseAnchor(i); return v && !anchors.has(v); }).map((i) => `${i.id} ${i.title}`) };
+}
+export const feedLine = ({ releases, missing }) => `feed: ${releases} release items, ${missing.length} without a changelog entry${missing.length ? `: ${missing.join(', ')}` : ''}`;
+
+/** The whole feed (following `next`) and the changelog page, read from `origin`: feedGaps of the two. */
+export async function readFeedGaps(origin, get = fetch) {
+  const items = [];
+  for (let after = '', n = 0; n < 50; n++) {
+    const d = await get(`${origin}/v1/feed?limit=100${after ? `&after=${after}` : ''}`).then((r) => (r.ok ? r.json() : Promise.reject(Error(`feed ${r.status}`))));
+    items.push(...(d.items ?? []));
+    if (!d.items?.length || !d.next || d.next === after) break;
+    after = d.next;
+  }
+  const html = await get(`${origin}/changelog`, { headers: { accept: 'text/html' } }).then((r) => (r.ok ? r.text() : Promise.reject(Error(`changelog ${r.status}`))));
+  return feedGaps(items, html);
+}
 
 /** Errors as printed: numbered paths collapsed (`/bundles/N/index` once, with a count), and a console "Failed to load
  *  resource" dropped where its response is already listed. verdict.json keeps every error as seen. */
@@ -441,6 +463,10 @@ export async function main(argv = process.argv.slice(2)) {
   console.log(`controls: ${origin}, ${slugs.length} world(s): ${slugs.join(' ')}; out ${out}`);
   const site = await probeSite(origin, slugs);
   for (const p of site) console.log(`[site] ${p.ok ? 'ok  ' : 'FAIL'} ${p.method} ${p.path} -> ${p.status} (want ${p.want})${p.findings ? `: ${p.findings.join(', ')}` : ''}`);
+  // #6353: a warning, never a failure: a served release item without a changelog entry announces a release that never shipped
+  const feed = await readFeedGaps(origin).catch((e) => ({ error: String(e?.message ?? e) }));
+  console.log(feed.error ? `feed: not read (${feed.error})` : feedLine(feed));
+  if (process.env.GITHUB_ACTIONS && feed.missing?.length) console.log(`::warning::${feedLine(feed)}`);
   const browser = await chromium().launch(process.env.SHIP_GPU ? launchOptions([]) : { headless: true });
   const worlds = [], queue = [...slugs];
   await Promise.all(Array.from({ length: Math.min(concurrency, slugs.length) }, async () => {
@@ -452,7 +478,7 @@ export async function main(argv = process.argv.slice(2)) {
   await browser.close().catch(() => {});
   worlds.sort((a, b) => slugs.indexOf(a.slug) - slugs.indexOf(b.slug));
   const ok = site.every((p) => p.ok) && worlds.every((w) => w.ok);
-  const summary = { origin, at: new Date().toISOString(), ok, site, worlds: worlds.map(({ slug, ok: wok, failures }) => ({ slug, ok: wok, failures })) };
+  const summary = { origin, at: new Date().toISOString(), ok, site, feed, worlds: worlds.map(({ slug, ok: wok, failures }) => ({ slug, ok: wok, failures })) };
   writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 1) + '\n');
   console.log(`\ncontrols: ${ok ? 'PASS' : 'FAIL'}`);
   for (const p of site) if (!p.ok) console.log(`  site: ${p.method} ${p.path} -> ${p.status}, want ${p.want}`);

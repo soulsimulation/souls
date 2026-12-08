@@ -20,7 +20,8 @@ header; which public paths go where is [`front-paths.json`](front-paths.json), a
 | `mcp-worlds.mjs` | run by the connector's unit | the chat-app connector's worlds from the routes table |
 | `moved-standin.mjs`, `standin.mjs` | not installed | the local stand-ins that prove the production file and command, and the local world's file (below) |
 
-`sim.eden.art` keeps today's `tools/world-launcher/deploy/caddy/sim-eden-art.caddy`; `cdn-trust.snippet` stays in
+`sim.eden.art` is an old domain the CDN redirects whole to `soul.game` (#4972); the machine never sees it, and
+`tools/world-launcher/deploy/caddy/sim-eden-art.caddy` stays in the tree as history. `cdn-trust.snippet` stays in
 Caddy's global options.
 
 ## Install (the owner, or a release's move, on the production host, as root)
@@ -73,11 +74,22 @@ paths stay on the launcher; and `frontdoor-install.sh` through each of its endin
 CDN trust, a file whose check fails after the write (put back), OK, `unchanged` with no reload, a third world added to
 the routes table and reached after the next install with no file edited, and `undo`.
 
-The local world's file (`soul-game.caddy`; needs a built `apps/web` and the install's page folder):
+Every point of `v2/tools/ops/front-check.mjs` against production's file, installed by `frontdoor-install.sh` (fake
+minds; `caddy`, `curl` and `openssl` on the path; a built `apps/web` and the install's page folder; no Rust build):
 
 ```sh
 BRAIN_MODE=fake node v2/tools/ops/proxy/standin.mjs --web <folder> --today-web apps/web/dist
 ```
+
+It puts a real launcher behind a scratch Caddy that starts from the live-shaped file, with `souls-game.caddy` beside
+it and stand-ins for the directory, a gatewayd and the connector. front-check fails before the install, passes every
+point after `frontdoor-install.sh`; with the launcher stopped, a page gets "back in a moment" (503, `Retry-After`)
+and an API path JSON naming `retry`, and the stream, gateway and pairing still answer; it fails again after
+`frontdoor-install.sh undo`.
+
+While what answers a path cannot (today's launcher stopped or restarting), the installed file sends a page request the
+release's `tools/world-launcher/deploy/caddy/poster.html` as 503 with `Retry-After`, and anything else its status with
+JSON naming `retry` (#6848). The install refuses, with nothing changed, when that page is missing.
 
 ## World gateway/bootstrap metadata (O19b)
 

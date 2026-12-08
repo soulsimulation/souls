@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldBuildSites, parseBuildFeed, GAZE, type PublicSite, type Attention, type SiteModel } from './WorldBuildSites.ts';
+import recorded from './fixtures/build-attention.json' with { type: 'json' };
 
 const SERVER_NOW = 1_800_000_000_000;
 function site(overrides: Partial<PublicSite> = {}): PublicSite {
@@ -113,22 +114,17 @@ test('CE8: snapshots restore a fresh look; closing the site or style off removes
   h.sites.dispose();
 });
 
-test('CE8 contract: the real server attention event and public site drive the real viewer reticle', async () => {
-  const { Db } = await import('../../server/src/db.ts');
-  const { GodMode } = await import('../../server/src/god/god.ts');
-  let now = SERVER_NOW; const messages: unknown[] = [];
-  const god = new GodMode(new Db(':memory:'), { worldId: 'gaze-contract', ownerId: 'owner', tick: () => 0, now: () => now, schedule: () => {}, emit: (m: unknown) => messages.push(m) });
-  try {
-    const identity = god.godIdentity(god.mintFor({ id: 'owner', role: 'user' }, 'lead'))!;
-    const started = god.builds.start({ id: 'church', title: 'Stone church', steps: ['shell'], site: { at: [0, 0], size: [40, 40] } }, identity);
-    assert.equal(started.ok, true);
-    const h = harness(); for (const m of messages) h.sites.apply(m);
-    now += 10; assert.equal(god.builds.attend('church', { at: [3, 0, -4], eye: [20, 12, 18] }, identity).ok, true);
-    h.sites.apply(messages.at(-1));
-    assert.deepEqual(gazeOf(h)?.at, [3, 0.05, -4]); assert.equal(gazeOf(h)!.px, GAZE.px);
-    // A viewer that joins later gets the same look from the public snapshot.
-    const late = harness(); const list = god.builds.publicList(now); late.sites.reset(list.builds as PublicSite[], list.rev, list.now);
-    assert.deepEqual(gazeOf(late)?.at, [3, 0.05, -4]);
-    h.sites.dispose(); late.sites.dispose();
-  } finally { god.db.close(); }
+// The old server's own messages (GodMode on a real Db, apps/server/src/god), recorded once: start, attend and the public list
+// a later viewer is sent (#6404; the fixture's `source` says what was asked of it).
+test('CE8 contract: the real server attention event and public site drive the real viewer reticle', () => {
+  const messages: unknown[] = structuredClone(recorded.startMessages);
+  assert.equal(recorded.startedOk, true);
+  const h = harness(); for (const m of messages) h.sites.apply(m);
+  assert.equal(recorded.attendOk, true);
+  h.sites.apply(structuredClone(recorded.attention));
+  assert.deepEqual(gazeOf(h)?.at, [3, 0.05, -4]); assert.equal(gazeOf(h)!.px, GAZE.px);
+  // A viewer that joins later gets the same look from the public snapshot.
+  const late = harness(); const list = structuredClone(recorded.publicList); late.sites.reset(list.builds as unknown as PublicSite[], list.rev, list.now);
+  assert.deepEqual(gazeOf(late)?.at, [3, 0.05, -4]);
+  h.sites.dispose(); late.sites.dispose();
 });

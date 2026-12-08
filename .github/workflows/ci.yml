@@ -52,6 +52,7 @@ jobs:
     outputs:
       matrix: ${{ steps.scope.outputs.matrix }}
       any: ${{ steps.scope.outputs.any }}
+      unscoped: ${{ steps.scope.outputs.unscoped }}
       scope: ${{ steps.scope.outputs.scope }}
       smoke: ${{ steps.scope.outputs.smoke }}
       deferred: ${{ steps.scope.outputs.deferred }}
@@ -109,15 +110,17 @@ jobs:
           tools/assets/mars-web.test.mjs
           tools/assets/mars-web.paths.test.mjs
           .github/scripts/ci-scope.test.mjs
+          .github/scripts/workflow-pipes.test.mjs
           .github/scripts/ci-main.test.mjs
-          .github/scripts/codex-files.test.mjs
           .github/scripts/gate-renames.test.mjs
           .github/scripts/server-test-files.test.mjs
           .github/scripts/server-test-durations.test.mjs
           .github/scripts/guards.test.mjs
           tools/test-harness/browser-channel.test.mjs
+          tools/test-harness/web-checks.test.mjs
           .github/scripts/merge-train.test.mjs
           .github/scripts/nightly-report.test.mjs
+          .github/scripts/release-nightly.test.mjs
           .github/scripts/restack.test.mjs
           .github/scripts/install-hooks.test.mjs
           tools/proof/tier.test.mjs
@@ -125,36 +128,10 @@ jobs:
           tools/proof/acceptance.test.mjs
           tools/proof/upload.test.mjs
           tools/coordinator/status.test.mjs
+          tools/test-harness/docs-names.test.mjs
           tools/changelog/compile.test.mjs
           tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
-
-  # Codex's files (Gene, 26 Nov; #5068): a lane's PR (a commit with a `Co-Authored-By: Claude` trailer) fails when it
-  # changes a file in tools/ci/codex-files.txt (a `warn` entry only reports); Codex's PRs pass. It reads the PR's
-  # changed files, commits and labels from the API
-  # and checks out just the script and the list. Labels start no run: after the coordinator adds `codex:files-ok`,
-  # re-run the failed jobs; the labels are read when the job runs. .github/scripts/codex-files.mjs
-  codex-files:
-    if: github.event_name == 'pull_request' || inputs.pr != ''
-    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: |
-            .github/scripts/codex-files.mjs
-            tools/ci/codex-files.txt
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22 }
-      - name: No Codex files changed outside Codex's PRs
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number || inputs.pr }}
-        run: node .github/scripts/codex-files.mjs --repo "$GITHUB_REPOSITORY" --pr "$PR"
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
@@ -172,7 +149,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || inputs.pr }}
-          WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch)\.test\.mjs|test/compat/.+)$'
+          WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch|calendar|climb|ground-walk|safety|speech)\.test\.mjs|test/compat/.+)$'
         run: |
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
           moved=$(printf '%s\n' "$files" | grep '^v2/client/' | grep -Ev "$WORLD_SIDE" || true)
@@ -198,7 +175,10 @@ jobs:
     # 21 Nov, job wall time in minutes, p95/max): native 15.0/17.8 -> 30; v2 10.0/29.6 (a cold cargo build) -> 45;
     # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli, latency
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
-    timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
+    # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
+    # which reads qualify's result, does not count it.
+    continue-on-error: ${{ matrix.report || false }}
+    timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
@@ -242,8 +222,9 @@ jobs:
         if: matrix.kind != 'v2'
         run: node tools/world-launcher/soul/inline.mjs
       # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it and the lockfile.
+      # The decoder job (#5744) too, for the replica WASM package it builds.
       - name: Install the pinned Rust toolchain
-        if: matrix.kind == 'v2'
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
         working-directory: v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -253,7 +234,7 @@ jobs:
       # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below).
       - name: Restore cargo cache
         id: cargo-cache
-        if: matrix.kind == 'v2'
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -296,7 +277,7 @@ jobs:
           V2_LEG: ${{ matrix.leg }}
           SERVER_SHARD: ${{ matrix.shard }}
           TEST_LEG: ${{ matrix.shard }}
-          GOD_SKILL: ${{ matrix.godSkill || false }}
+          TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
@@ -356,6 +337,19 @@ jobs:
               echo "launcher leg $TEST_LEG: ${#files[@]} files"
               node --test --test-concurrency=1 "${files[@]}"
               ;;
+            launcher-fast)
+              # #6362: the launcher's light leg on a change: the files ci-scope.mjs picked (launcherFastFiles: those
+              # measured under 10 s, launcher, cutover and create-new-engine, and the ones the change touches), one at
+              # a time as in the launcher legs, within 10 minutes.
+              read -ra files <<< "$TESTS"
+              echo "launcher-fast: ${#files[@]} files"
+              timeout 600 node --test --test-concurrency=1 "${files[@]}"
+              ;;
+            ops-tools)
+              # #6362: the release and operations tools' own tests (ci-scope.mjs OPS_PATHS).
+              shopt -s globstar nullglob
+              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
+              ;;
             client-cli)
               # V3-client-cli
               pnpm test:client
@@ -387,23 +381,45 @@ jobs:
               BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
               ;;
             playtest-nightly)
-              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly)
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly | grep .)
+              if [ ${#files[@]} -eq 0 ]; then echo "no slow playtest tests"; exit 0; fi
               BRAIN_MODE=fake node --test --test-concurrency=1 "${files[@]}"
               ;;
             v2)
               # Engine v2 (K15, #2637): not a gate step; picked by ci-scope.mjs from its own paths
               bash v2/tools/ci.sh "$V2_LEG"
               ;;
+            decoder)
+              # #5744: the two tests that read a built replica WASM package (SOULS_REPLICA_PKG) and skip without one. Build
+              # it as timed-run.yml does (no `vectors` feature), run both, and fail if either skipped. Never saves the cache.
+              set -o pipefail
+              (
+                cd v2
+                channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+                rustup target add wasm32-unknown-unknown --toolchain "$channel"
+                bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+                cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+                cargo build -p replica --release --target wasm32-unknown-unknown --locked
+                target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+              )
+              export SOULS_REPLICA_PKG="$PWD/v2/target/wasm-load/pkg"
+              out="$RUNNER_TEMP/decoder"; mkdir -p "$out"
+              node --test --test-reporter=tap tools/world-launcher/canonical-appearance.test.mjs | tee "$out/launcher.tap"
+              node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap apps/web/src/v2-engine/creator-build.test.ts | tee "$out/web.tap"
+              if grep -E '# SKIP( |$)|^# skipped [1-9]' "$out/launcher.tap" "$out/web.tap"; then
+                echo "::error::a decoder test skipped: SOULS_REPLICA_PKG must hold the built replica package (#5744)"; exit 1
+              fi
+              ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
               # by hash (gh, with GH_TOKEN), its kit's protocol the world's; then the compatibility tests against
               # released clients, the pinned one among them. Picked by the pin and these files alone (ci-scope.mjs).
+              # The pinned client's walk against a served world needs the engine's programs: the v2-client leg runs it (#6399).
               node v2/client/pin.mjs check
-              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/*.test.mjs
+              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/pinned.test.mjs
               ;;
             server)
-              # The server shard, then (on the shard with `godSkill`, ci-scope.mjs) the god-skill unit tests, replay
-              # corpus included; both always run, either failing fails the job.
+              # The server shard.
               server=0
               node --input-type=module <<'NODE' || server=$?
           import { spawnSync } from 'node:child_process';
@@ -416,9 +432,7 @@ jobs:
           const a = run(parallel, SERVER_TEST_CONCURRENCY), b = run(serial, 1);
           process.exit(a || b);
           NODE
-              god=0
-              if [ "$GOD_SKILL" = true ]; then node --test --test-concurrency=1 tools/god-skill/*.test.mjs tools/god-skill/lib/*.test.mjs tools/god-skill/scripts/*.test.mjs tools/god-skill/e2e/*.test.mjs || god=$?; fi
-              exit $(( server || god ))
+              exit $server
               ;;
             *) echo "unknown check kind: $CHECK_KIND"; exit 1 ;;
           esac
@@ -609,7 +623,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, codex-files, client-moved, qualify, smoke, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -625,18 +639,22 @@ jobs:
           REPO: ${{ needs.repo.result }}
           QUALIFY: ${{ needs.qualify.result }}
           ANY: ${{ needs.scope.outputs.any }}
+          UNSCOPED: ${{ needs.scope.outputs.unscoped }}
           SMOKE: ${{ needs.smoke.result }}
           SMOKE_SELECTED: ${{ needs.scope.outputs.smoke }}
           GREEN: ${{ needs.scope.outputs.green }}
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
-          CODEX_FILES: ${{ needs.codex-files.result }}
           CLIENT_MOVED: ${{ needs.client-moved.result }}
         run: |
-          echo "scope=$SCOPE repo=$REPO codex_files=$CODEX_FILES qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
+          echo "scope=$SCOPE repo=$REPO qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
           if [ "$EVENT" = merge_group ]; then echo "merge group: the PR's own ci-ok passed at its head; the combined code compiles: group-check=$GROUP"; test "$GROUP" = success; exit 0; fi
+          # #6362: changed files no job here checks (ci-scope.mjs unscopedFiles); with no job run at all, that fails.
+          if [ -n "$UNSCOPED" ]; then
+            echo "changed and checked by nothing:"; printf '  %s\n' $UNSCOPED
+            if [ "$GREEN" != true ] && [ "$ANY" != true ] && [ "$SMOKE_SELECTED" != true ]; then echo "::error title=Checked by nothing::No job ran, and these changed files are checked by nothing: $UNSCOPED"; exit 1; fi
+          fi
           test "$SCOPE" = success
-          case "$CODEX_FILES" in failure|cancelled) echo "codex-files: $CODEX_FILES (#5068)"; exit 1;; esac
           case "$CLIENT_MOVED" in failure|cancelled) echo "client-moved: $CLIENT_MOVED (#6216: client work goes to soulsimulation/soul)"; exit 1;; esac
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi

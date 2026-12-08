@@ -12,8 +12,11 @@ import { join, resolve } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
 
-export const CLI = join(REPO_ROOT, 'v2/client/src/cli/souls.mjs');
-export const PAIR = join(REPO_ROOT, 'v2/client/src/pair/pair.mjs');
+/** The client's source: soul's (`SOUL_CLIENT_SRC=<a soul checkout>/src`), else the copy in v2/client/src, which is no
+ *  longer changed here (#6216). */
+export const CLIENT_SRC = resolve(process.env.SOUL_CLIENT_SRC ?? join(REPO_ROOT, 'v2/client/src'));
+export const CLI = join(CLIENT_SRC, 'cli/souls.mjs');
+export const PAIR = join(CLIENT_SRC, 'pair/pair.mjs');
 export const REPLICA_PKG = process.env.SOULS_REPLICA_PKG ?? join(REPO_ROOT, 'v2/target/wasm-load/pkg');
 
 /** The last JSON line of a command's output, or null. */

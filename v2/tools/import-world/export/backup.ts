@@ -3,7 +3,7 @@
 //
 // The file is opened read-only and immutable (`file:…?immutable=1`): no lock, no journal, no write, and nothing but that
 // file. Read: the model's meta, defs and things (world_meta_v1, world_defs_v1, world_entities_v1, as
-// apps/server/src/god/store.ts `load` reads them) and the world's uploads (world_assets_v1). Never read: edits,
+// the old server's god store `load` read them) and the world's uploads (world_assets_v1). Never read: edits,
 // receipts, snapshots, events or any other history. An upload is brought by its SHA-256, the key its bytes have on the
 // CDN (docs/operations/cdn.md); a thing that names an upload (a mesh's asset, a picture's media) carries its hash.
 import { createHash } from 'node:crypto';

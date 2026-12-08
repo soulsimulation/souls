@@ -211,6 +211,14 @@ chunk missing; a world page and the homepage; desktop and the two-phase phone lo
 watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
 script failing still opens with no message. The CI `smoke` job runs it after the local smoke.
 
+The check scripts in `apps/web/test` that are not `node --test` files (`*.cpu.mjs`, `*.browser.mjs`, `*.fake0.mjs`)
+are listed in `tools/test-harness/web-checks.json` (#6363): `cpu` is run by the web leg (`tools/test-harness/web-suite.sh`,
+after the unit tests, one at a time with the web loader; a non-zero exit or a line starting `skip:` fails it), `browser`
+by the `smoke` job, and `unrun` names, for each script no job runs yet, the issue that will run or delete it. A new
+script goes in one of the three in the same pull request: `tools/test-harness/web-checks.test.mjs` fails on a script
+in that folder that is in none of them. Run one by hand with `node --import=./tools/test-harness/web-loader.mjs
+apps/web/test/<file>`.
+
 ### Browser channel
 
 Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the
@@ -241,16 +249,32 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
+- **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/contracts/check.mjs`): one line
+  per contract whose files it touches, with the owner lane; a warning, never a failure, when the description lacks `Contract: C<n>`.
 - **The full battery runs daily at 06:23 UTC and before each release, not per change** (Gene, 18 Nov: startup mode,
   merge no slower than lanes implement). No `pull_request` or push run runs the `qualify` legs that `ci-scope.mjs`
   marks `heavy: true` (`packages`, which includes the walk, the `launcher-*` legs, the server shards and the
   `soul-actions-*` legs). They run in the daily scheduled run on main (see CI on main below), in a manual run, and in
   the remote gate before every release. The step summary lists the legs left to the daily run. The decision is
   `lightOnly` in `.github/scripts/ci-scope.mjs`.
+- **The launcher and the release tools have light legs (#6362).** `launcher-fast` runs on every change under
+  `tools/world-launcher/` (and every full-scope diff): the launcher test files measured under 10 s, `launcher.test.mjs`,
+  `cutover.test.mjs` and `create-new-engine.test.mjs`, and any launcher test file the change touches, itself or through
+  its source of the same name (`launcherFastFiles` in `ci-scope.mjs`), one at a time, within 10 minutes. A file with no
+  measured time runs there only when the change touches it. Runs that keep the `launcher-*` legs leave it out.
+  `ops-tools` runs `tools/release`, `tools/ci`, `v2/tools/ops/release` and `v2/tools/ops/proxy`'s tests when those
+  folders or the release workflows change, and in the daily run.
+- **`ci-ok` says what nothing checked.** The scope job outputs `unscoped`: the changed files no job of this run checks
+  (a heavy leg left to the daily run does not count; Markdown, `docs/`, `changes/` and images are left out; the repo
+  job's tests count for their sources). `ci-ok` prints them under "changed and checked by nothing", and fails when there
+  are some and no qualify job or smoke ran.
 - **Kinds' case files run only when they can change.** The `kinds` leg runs `tools/entry/*.test.mjs` and the
   form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `packages/form-rules/` or
   `tools/entry/` picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
   `ci-scope.mjs`). The daily full run always runs it.
+- **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
+  the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
+  only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
 - **By hand**, `gh workflow run ci.yml --ref <branch> -f pr=<n>` runs a PR's path-scoped CI on its branch, on the branch's
   own `ci.yml`, heavy legs included. It tells you the result, but it doesn't count for the queue.
 
@@ -304,9 +328,12 @@ worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (abou
 worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
 `WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
-to 23 minutes, and the real-grips step-out, about 15 (on 2 Dec, after edit_served's 23 minutes in one job, they ran
-into its 45-minute limit). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
+2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). The rack tests a3
+and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
+`v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
+failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
+`nightly:` (#6397). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
 for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
@@ -389,50 +416,10 @@ the gate compares adds its `tools/test-harness/renames.json` entry in the same c
 
 ## Capacity qualification workflow
 
-`.github/workflows/capacity-qualify.yml` runs the meetup bench (`tools/bench/capacity/meetup/meetup.mjs`, CW1/CW2)
-on a self-hosted runner. It is manual only, and one run at a time. The runner's labels come from the
-`QUALIFY_RUNNER` repository variable, a JSON array such as `["self-hosted","<neutral label>"]`; the default is
-`["self-hosted"]`. Keep labels, the runner name and the machine name neutral, because the public job log prints the
-runner and machine names. Someone with write access dispatches it with `ref` set to a branch that carries the bench.
-`ref` must be `main` or one `agent/<name>` branch of this repository; tags, commit SHAs and any other branch are
-refused before checkout. Until #791 and #793 merge, the bench is on `agent/736-hardware-qualification`:
-
-```bash
-gh workflow run capacity-qualify.yml -f ref=<branch> -f quiet_host=true \
-  [-f profile=even,meetup] [-f repeats=2] [-f short=false] [-f browser=false] [-f slice_cpu_quota=400%] [-f slice_memory_max=8G] \
-  [-f active_min=60] [-f telemetry=true]
-```
-
-- **Quiet.** The bench gets `--quiet-host --qualifying-executor` only when four things hold: the dispatcher sets
-  `quiet_host`; the Actions API shows no other job in progress on the same runner set; no other Soul server
-  process runs on the host; and the host's 1-minute load per core settles below 0.25 within 5 minutes. Otherwise the
-  run still measures, but it is labelled not-quiet, and every failing reason is recorded. The same checks run again
-  after the bench. If they fail then, the artifact's `VERDICT.md` carries a "not quiet after the fact" banner.
-  Before dispatching, turn off anything else that can use the runner, such as the `CI_HEAVY_RUNNER` variable.
-- **Nothing shared between runs.** The runner is persistent and the bench ref's code runs on it, so pnpm itself,
-  its store, cache and state, the media cache and any Chromium download live in a per-run directory under the job's
-  temp dir, and the last step deletes it. No step uses `actions/cache`. Each run therefore downloads its packages and
-  the web and runtime media again.
-- **Browser.** The bench's real browser (`--browser`: one headless Chromium holding world 0's page) is off by default
-  (`browser=false`). Browser-dependent measurements need a host that already has Playwright's Chromium system
-  libraries: the workflow downloads Chromium but never installs system packages (no `--with-deps`, no sudo). The
-  default self-hosted runner does not have them, because Playwright cannot install them for its OS, so leave
-  `browser` off there; if Chromium cannot start, the bench records the browser as unavailable.
-- **Allocation.** `slice_cpu_quota` and `slice_memory_max` run the worlds inside a `systemd-run --user --scope` with
-  those limits, and the run is refused if the host cannot apply them. Without them the allocation is the runner's
-  own cgroup. A memory limit it does not set leaves headroom unknown, so the verdict cannot be `passes`.
-- **Artifact** `capacity-qualify-<run id>`. It holds `VERDICT.md`, `summary.json` and `qualify.json` (the quiet
-  decision and its facts), plus each run's `REPORT.md`, `receipt.json` and `result.json`. Workspace, home, host and
-  user names are replaced with placeholders. The upload is refused if a file holds a Soul token. `souls/`,
-  `launcher/` and logs never leave the runner and are deleted at the end of the job.
-- **Slopes (CW7, #741).** `profile=slopes`, alone, runs `tools/bench/capacity/slopes/slopes.mjs` instead, with
-  `--cpu-prof`; see the bench README's "Slopes" section. The ctl script comes from the workflow's own commit, so until
-  this lands on `main`, dispatch the workflow from the branch that carries it (`gh workflow run … --ref <branch>`).
-  The artifact holds the top-level `REPORT.md`, `receipt.json` and `results.json`, plus each arm's `result.json`. The
-  calls, live samples, CPU profiles, templates and `souls/` stay on the runner.
-- **Long windows (CW8 A2, #955).** `active_min` sets the activity window, from 20 to 240 minutes; blank means 20. It is refused unless `(minutes + 15) × runs ≤ 280`, so the run fits the job's 300 min: for example, `profile=meetup repeats=1 active_min=60`. `telemetry=true` runs the launcher's collector beside the worlds. Each run's `result.json` carries `growth`, the trends after an explicit warm-up; see the bench README's "Long windows" section.
-- **What it qualifies.** The host is the maintainer's machine. Its verdict is labelled with `host_class` and is not
-  a production-class result unless that host is the production class.
+The manual capacity-qualification workflow and the benches it ran (the meetup, slopes, load and settled benches in
+`tools/bench/capacity/`) were removed in #6562: they started old-engine worlds, which no longer run. Its control
+script, `.github/scripts/capacity-qualify.mjs`, stays for the ref check and scrubbing that the timed-run workflow
+(`timed-run.yml`) imports.
 
 ## A hundred worlds at once (#2301)
 

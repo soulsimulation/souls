@@ -970,15 +970,45 @@ impl Controller {
         position: Vec3,
         at: Micros,
     ) -> R<HandOff> {
+        self.slot_in_turned(body, driver, frame, position, Quat::IDENTITY, at)
+    }
+
+    /// [`Controller::slot_in_at`] held turned by `turn` from the slot's front (#6774): a place of an arrangement that
+    /// faces its own way (rows toward a stage, pairs each other).
+    pub fn slot_in_turned(
+        &mut self,
+        body: Id,
+        driver: Driver,
+        frame: Frame,
+        position: Vec3,
+        turn: Quat,
+        at: Micros,
+    ) -> R<HandOff> {
         let pose = Pose {
             frame,
             position,
-            orientation: Quat::IDENTITY,
+            orientation: turn,
             support: Support::Slot,
         };
         let h = hand(&mut self.bodies, &mut self.rested, body, driver, at, pose)?;
         self.woken.insert(body);
         Ok(h)
+    }
+
+    /// Enters `body`, held in a slot, among the near at `at` (x, z, µm) on `node`: where it is held on the floor its
+    /// seat stands on, so who is near sees it there and not where it last stood (#6995). False, and nothing marked, when
+    /// it is not held in a slot.
+    pub fn mark_held(&mut self, body: Id, node: Id, at: [i64; 2]) -> bool {
+        let held = self
+            .rested
+            .get(&body)
+            .or_else(|| self.bodies.get(&body))
+            .is_some_and(|s| s.moved.pose.support == Support::Slot);
+        if !held {
+            return false;
+        }
+        self.near.put_body(body, node, at);
+        true
     }
 
     /// The reverse of [`Controller::slot_in`]: hands `body` from its slot to `placed`, a surface's placement of it (its
@@ -1286,6 +1316,11 @@ impl Controller {
             (None, Some((g, _))) => Some((g.land.unwrap_or(s.moved.pose.frame.node), g.to)),
             (None, None) => None,
         }
+    }
+
+    /// When the glide carrying `body` sets it down, if one carries it (#6951); where is [`Controller::lands_at`].
+    pub fn glide_ends(&self, body: Id) -> Option<Micros> {
+        self.bodies.get(&body)?.glide.map(|(g, _)| g.by)
     }
 
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).

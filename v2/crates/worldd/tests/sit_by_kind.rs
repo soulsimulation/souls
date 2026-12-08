@@ -414,6 +414,7 @@ fn seat(thing: Id, at: Vec3, up: i64, ahead: i64, stand: i64, floor: Id) -> sim:
         facing: Quat::IDENTITY,
         floor,
         more: Vec::new(),
+        turns: Vec::new(),
     }
 }
 

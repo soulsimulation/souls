@@ -435,7 +435,11 @@ pub fn way_ops(
 
 /// The most new ids a place of a kind with declared ways mints with them ([`way_ops`]: a floor per level, two for a
 /// stair or ladder, and each stair or ladder linked), or none for an entry that declares none.
+///
+/// Counted from the rows the entry declares, with no sum over their lengths: the edit intake calls it on a creator's
+/// record before the world checks the edit (#6859).
 pub fn way_ids_most(entry: &replica::rules::json::Value) -> Option<u64> {
-    let (floors, stairs) = way_facts(entry).ok()??;
-    Some(floors.len() as u64 + 3 * stairs.len() as u64)
+    let (_, w, _) = crate::entry_ways(entry).ok()??;
+    let links = (w.stairs.len() + w.ladders.len()) as u64;
+    Some((w.floors.len() as u64).saturating_add(links.saturating_mul(3)))
 }

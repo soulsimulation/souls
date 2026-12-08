@@ -53,7 +53,7 @@ test('A3: an unknown key, or a role with no link count, is refused by name', () 
   assert.ok(errors.some((e) => e.path === 'roles.guest.size' && /unknown key/.test(e.reason)));
   assert.ok(errors.some((e) => e.path === 'roles.host.most' && /link's most/.test(e.reason)));
   const t = party();
-  t.roles.guest.places = {in: 'here', within_mm: 6000};
+  t.roles.guest.places = {in: 'here', posture: 'lie', within_mm: 6000};
   t.forms = {join_host: {}};
   const more = shortErrors(t);
   assert.ok(more.some((e) => e.path === 'roles.guest.places.posture'));
@@ -122,11 +122,25 @@ test('#6760: standing places on open ground expand to their hand-written entries
   const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'group_jumping_jacks.json'), 'utf8'));
   const e = expand(s);
   assert.deepEqual(e.forms, {});
-  assert.deepEqual(e.roles.participant.places, {in: 'here', slots: ['s1', 's2', 's3', 's4', 's5', 's6', 's7'], within_mm: 3000});
-  assert.deepEqual(e.slots.s4, {admits: 'body', most: 1, at_mm: [-2400, 0, -1200], stand: 'by_s4'});
+  // #6481: its participants stand in rows sized by who joined, the starter (no shape of its own) in them too.
+  assert.deepEqual(e.roles.participant.places, {in: 'here', within_mm: 5000, shape: 'rows', apart_mm: 1500});
+  assert.deepEqual(e.roles.starter.places, {in: 'here', within_mm: 5000});
+  assert.equal(e.links.participant.most, 30);
+  assert.equal(e.slots, undefined);
   assert.deepEqual(validateEntry(e), []);
+  for (const [bad, path] of [[{shape: 'blob'}, 'shape'], [{facing: 'partner'}, 'facing'], [{apart_mm: 0}, 'apart_mm'], [{slots: ['x']}, 'slots']]) {
+    const v = structuredClone(e);
+    Object.assign(v.roles.participant.places, bad);
+    assert.ok(validateEntry(v).some((x) => x.path === `roles.participant.places.${path}`), JSON.stringify(bad));
+  }
   const {rules, effects} = casesOf(e);
   assert.equal(rules.cases.length + effects.cases.length, 0);
+  // #6481: a kind may say how long its proposal lasts, carried from the short file; it is no role.
+  const lasting = expand({...s, roles: {...s.roles, lasts_s: 120}});
+  assert.equal(lasting.roles.lasts_s, 120);
+  assert.deepEqual(validateEntry(lasting), []);
+  assert.deepEqual(casesOf(lasting), casesOf(e));
+  assert.ok(validateEntry({...lasting, roles: {...lasting.roles, lasts_s: 0}}).some((x) => x.path === 'roles.lasts_s'));
   // A standing place takes no join, leave or how-to, and needs its distance.
   s.roles.starter.join = {};
   s.roles.starter.howto = {lead: 'Lead.'};
@@ -135,4 +149,20 @@ test('#6760: standing places on open ground expand to their hand-written entries
   assert.ok(errors.some((x) => x.path === 'roles.starter.join'), JSON.stringify(errors));
   assert.ok(errors.some((x) => x.path === 'roles.starter.howto'));
   assert.ok(errors.some((x) => x.path === 'roles.participant.places.within_mm'));
+});
+
+test('#6484: a member who stays where it is (no posture, no slots) joins by the link alone, and its cases pass', () => {
+  const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'band.json'), 'utf8'));
+  const e = expand(s);
+  assert.deepEqual(e.roles.player.places, {in: 'here', within_mm: 12000});
+  assert.equal(e.forms.join_player.takes, undefined);
+  assert.deepEqual(e.forms.join_player.steps, []);
+  assert.deepEqual(e.forms.join_player.effects.map((x) => x.change), ['link']);
+  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(validateEntry(e), []);
+  const {rules} = casesOf(e);
+  assert.ok(rules.cases.some((c) => c.name === 'band/join_player_every_need_met' && c.act.args === undefined));
+  assert.ok(!rules.cases.some((c) => c.name === 'band/join_player_its_place_is_taken'));
+  delete s.roles.player.places.within_mm;
+  assert.ok(shortErrors(s).some((x) => x.path === 'roles.player.places.within_mm'));
 });

@@ -509,7 +509,7 @@ fn deck_joists_on_rails_take_a_sheet_and_a_joist_under_it_stays_until_the_sheet_
 /// Where body `body` last was, as the log's body rows have it: the node it stands on and its place there.
 pub(super) fn body_on(w: &Seeded, body: Id) -> (Id, Vec3) {
     let mut at = None;
-    for p in logged(w) {
+    for p in logged_all(w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 if b == body {
@@ -881,7 +881,10 @@ impl Bay {
             (self.high[1], (1_072, 1_572, "beam_high_r")),
         ] {
             self.walk(
-                &[(0, Bay::at(from, -1_547)), (3, Bay::at(from, 1_547))],
+                &[
+                    (0, Bay::at(from, -BAY_BEAM_END)),
+                    (3, Bay::at(from, BAY_BEAM_END)),
+                ],
                 "Souls 1 and 4 to a beam's ends",
             );
             let c = match crew {
@@ -893,7 +896,10 @@ impl Bay {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, Bay::at(dx, -1_547)), (3, Bay::at(dx, 1_547))],
+                    &[
+                        (0, Bay::at(dx, -BAY_BEAM_END)),
+                        (3, Bay::at(dx, BAY_BEAM_END)),
+                    ],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }

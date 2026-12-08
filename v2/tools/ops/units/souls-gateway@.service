@@ -16,6 +16,9 @@ Group=souls
 Slice=souls.slice
 EnvironmentFile=/etc/souls/gateway-%i.env
 EnvironmentFile=-/etc/souls/secrets.env
+# The world's client floor (#6544): the pin's copy beside the served client, its minVersion; read again when it
+# changes, so a release's new floor needs no restart. No file means no floor.
+Environment=GATEWAYD_CLIENT_PIN=/usr/local/lib/souls/client/release.json
 ExecStart=/usr/local/lib/souls/gatewayd $GATEWAYD_ARGS
 Restart=always
 RestartSec=1s

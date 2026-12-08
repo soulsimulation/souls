@@ -9,7 +9,7 @@
 // the sidecar's `maxGapSec` can pass between two reads. It reads the top page only, not iframes (the app has none).
 
 // The wording, pinned to the app's own sentences by clip-privacy.test.mjs.
-const WORDING = [['reconnect-box', /by prompting your agent/i], ['start-prompt', /resume my existing Soul/i]];
+const WORDING = [['reconnect-box', /by prompting your agent/i], ['start-prompt', /carry on with my Soul/i]];
 // The live site prints its own name, which is no device detail. Everywhere else the page's host is one.
 const PUBLIC_HOST = /(^|\.)soul\.game$/i;
 

@@ -80,18 +80,22 @@ test('A3: reordering a file\'s keys does not change the hash; changing a form do
   assert.notEqual(hash(looks).beside, hash(kettle).beside);
 });
 
+// The old engine's Soul catalog names (its verbs, place verbs and contract tag), fixed: that engine is leaving and its
+// catalog no longer changes.
+const OLD_CATALOG_NAMES = ['bow', 'cheer', 'clap', 'dance', 'east', 'gather', 'hang-out', 'jog', 'jump', 'jumping-jacks', 'lie',
+  'nap', 'nod', 'point', 'pushups', 'rest', 'run', 'shake-head', 'sit-ground', 'situps', 'soul-catalog/1', 'stand', 'stretch',
+  'stroll', 'walk', 'walk-to', 'wander', 'wave', 'yoga'];
+
 // Today's engine's own names, read from its sources so that the list cannot fall behind them.
 function todaysNames() {
-  const schemas = read('packages/world-compiler/src/schemas.ts'), catalog = read('apps/server/src/edge/catalog/catalog.ts');
+  const schemas = read('packages/world-compiler/src/schemas.ts');
   const block = (src, start) => { const i = src.indexOf(start); assert.ok(i >= 0, start); return src.slice(i, src.indexOf('\n});', i)); };
   const names = new Set();
   for (const m of block(schemas, 'export const defSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const componentsSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const actionSchema').matchAll(/^ {2}([a-zA-Z]+):|op: z\.literal\('([a-z]+)'\)/gm)) names.add(m[1] ?? m[2]);
-  for (const m of catalog.matchAll(/\['([a-z-]+)', '/g)) names.add(m[1]);
-  for (const m of /PLACE_VERBS = \[([^\]]+)\]/.exec(catalog)[1].matchAll(/'([a-z-]+)'/g)) names.add(m[1]);
+  for (const n of OLD_CATALOG_NAMES) names.add(n);
   names.add(/DEF_SCHEMA = '([^']+)'/.exec(schemas)[1]);
-  names.add(/CATALOG_CONTRACT = '([^']+)'/.exec(catalog)[1]);
   return names;
 }
 
@@ -202,6 +206,17 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
     const bad = copy(panel); bad.roles.now.floor = floor;
     refused(bad, 'roles.now.floor', 'a role or a link');
   }
+});
+
+test('#6929: a form may say it ends its activity (`ends`, the words of why, by key); a wrong key or a kind with no roles is refused', () => {
+  const floor = load('content/kinds/together/dance_floor.json');
+  assert.equal(floor.forms.stop_the_music.ends, 'the_music_stopped');
+  assert.ok(floor.text.the_music_stopped);
+  const unknown = copy(floor); unknown.forms.stop_the_music.ends = 'quiet';
+  refused(unknown, 'forms.stop_the_music.ends', 'text table');
+  const kettle = load('content/kinds/kitchen/kettle.json'), form = Object.keys(kettle.forms)[0];
+  const lone = copy(kettle); lone.forms[form].ends = 'card'; lone.text.card ??= 'A kettle.';
+  refused(lone, `forms.${form}.ends`, 'roles are its links');
 });
 
 test('#6592: a role may say `open` and `part`; a wrong shape of either is refused by name', () => {

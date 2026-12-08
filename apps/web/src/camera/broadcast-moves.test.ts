@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Moves, MOVES, onScreen, soulInView, type MoveIn, type MoveOut } from './broadcast-moves.ts';
+import { Lens, SCALES } from './broadcast-sequences.ts';
 import type { Vec3 } from './planner/subject.ts';
 
 // The planner's camera in these cases: 10 m from the Souls, at eye height, looking at them; a 45° lens at 16:9.
@@ -128,4 +129,94 @@ test('a cut of the planner ends a move at once: the next shot starts on the plan
   assert.equal(m.move, 'pan');
   m.reset();
   assert.equal(m.move, null);
+});
+
+test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of the frame, W opens wider, with the move asked', () => {
+  const share = (fov: number, z: number) => SCALES.body / (2 * z * Math.tan((fov * Math.PI) / 360));
+  const soul = [[0, 0, 0]] as const, pose = (cut: boolean) => ({ eye: [0, 0.875, 6] as [number, number, number], look: [0, 0.875, 0] as [number, number, number], fov: 45, cut });
+  const run = (scale: 'W' | 'M' | 'C', move: 'still' | 'pan' | 'push-in' | 'pull-out', souls: readonly (readonly number[])[] = soul, kind: 'soul' | 'scene' = 'soul') => {
+    const m = new Lens(), beat = {}, out = [];
+    for (let t = 0; t <= 8; t += 0.5) out.push(m.apply({ t, pose: pose(t === 0), aspect: 16 / 9, beat, kind, wide: false, souls, cue: false, ask: { scale, move } }));
+    return out;
+  };
+  const M = run('M', 'still');
+  assert.ok(M.every((o) => o.move === null) && Math.abs(share(M[0].fov, 6) - SCALES.M) < 0.01, `M ${share(M[0].fov, 6)}`);
+  const C = run('C', 'push-in');
+  assert.equal(C[0].move, 'push-in');
+  // (#6939: 6 m off, the close's narrowest lens, `SCALES.close`, stops it short of `SCALES.C`, still over 60%)
+  const closest = Math.min(SCALES.C, share(45 * SCALES.close, 6));
+  assert.ok(Math.abs(share(C[0].fov, 6) - SCALES.Cfrom) < 0.02 && Math.abs(share(C.at(-1)!.fov, 6) - closest) < 0.01 && C.every((o) => o.fov >= 45 * SCALES.close - 1e-9), `C ${share(C[0].fov, 6)} to ${share(C.at(-1)!.fov, 6)}`);
+  assert.ok(share(C[4].fov, 6) > 0.6, 'a close two seconds in measures C');
+  const W = run('W', 'pull-out', [[-2, 0, 0], [2, 0, 0]], 'scene');
+  assert.equal(W[0].move, 'pull-out'); assert.equal(W[0].fov, 45);
+  assert.ok(W.at(-1)!.fov >= 45 * SCALES.wide - 1e-9 && W.at(-1)!.fov <= 45 * SCALES.widest + 1e-9 && W.at(-1)!.move === null);
+  assert.ok(share(W.at(-1)!.fov, 6) < 0.25 || W.at(-1)!.fov >= 45 * SCALES.widest - 1e-9, `W ${share(W.at(-1)!.fov, 6)}`);
+  // a Soul off centre: the camera turns to it as the lens closes, so the close keeps it
+  const off = new Lens(), offPose = { eye: [0, 0.875, 6] as [number, number, number], look: [1.2, 0.875, 0] as [number, number, number], fov: 45, cut: true };
+  const o2 = off.apply({ t: 0, pose: offPose, aspect: 16 / 9, beat: {}, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
+  assert.ok(Math.abs(o2.look[0]) < 1e-9 && Math.abs(share(o2.fov, 6) - closest) < 0.02, `look ${o2.look}, share ${share(o2.fov, 6)}`);
+  // a beat that opens with no cut (another scale of the same framing) zooms there from the lens on screen
+  const m = new Lens(), a = {}, b = {};
+  let o = m.apply({ t: 0, pose: pose(true), aspect: 16 / 9, beat: a, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'M', move: 'still' } });
+  const before = o.fov;
+  o = m.apply({ t: 1, pose: pose(false), aspect: 16 / 9, beat: b, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
+  assert.ok(o.move === 'push-in' && Math.abs(o.fov - before) < 0.01, 'starts where it was');
+  o = m.apply({ t: 1 + SCALES.reframe, pose: pose(false), aspect: 16 / 9, beat: b, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
+  assert.ok(Math.abs(share(o.fov, 6) - closest) < 0.01 && o.move === null);
+});
+
+test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of 0.5 or more', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  const { SpaceMap } = await import('./space-map/space-map.ts');
+  const share = (eye: readonly number[], fov: number) => SCALES.body / (2 * Math.hypot(eye[0], eye[2]) * Math.tan((fov * Math.PI) / 360));
+  /** The stage's part (broadcast-page.ts): the planner asked for its close on the C beat (`close`, `fresh` on the
+   *  beat's first frame), then the asked lens; `cAt`: when the C beat opens; before it, a medium of what is shown. */
+  const film = (cAt: number, seconds: number, backAt = Infinity) => {
+    const planner = new FollowPlanner(new SpaceMap()), lens = new Lens(), medium = {}, close = {}, dt = 1 / 60, out = [];
+    let view = { eye: [0, 3, 15] as Vec3, look: [0, 1, 0] as Vec3, fov: FOV, aspect: ASPECT };
+    for (let i = 0; i * dt < seconds; i++) {
+      const t = i * dt, back = t >= backAt - dt / 2, c = t >= cAt - dt / 2 && !back, first = (c && t - cAt < dt / 2) || (back && t - backAt < dt / 2);
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(c ? { close: true as const } : {}), ...(first ? { fresh: true as const } : {}) }, view);
+      const o = lens.apply({ t, pose, aspect: ASPECT, beat: c ? close : medium, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: c ? { scale: 'C', move: 'push-in' } : { scale: 'M', move: 'still' } });
+      out.push({ t, c, ...o, d: Math.hypot(o.eye[0], o.eye[2]), share: share(o.eye, o.fov), at: Math.atan2(pose.eye[2], pose.eye[0]), cut: pose.cut });
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return out;
+  };
+  // the C beat opens on the first frame, the camera standing 15 m off (a cut to it); and after the planner's own medium
+  for (const cAt of [0, 6]) {
+    const frames = film(cAt, cAt + 8), end = frames.at(-1)!;
+    assert.ok(frames.filter((f) => f.c).every((f) => f.fov >= FOV * 0.5 - 1e-9), 'the lens is never under 0.5 of the planner\'s');
+    assert.ok(end.share > 0.6 && end.fov <= FOV + 1e-9, `the close measures C: ${end.share.toFixed(2)} at ${(end.fov / FOV).toFixed(2)} of the lens, ${end.d.toFixed(1)} m`);
+    assert.ok(end.d < 4.5, `from near: ${end.d.toFixed(1)} m`);
+  }
+  // #6977: the close itself is from another side than the medium before it (the shot after it opens where it ends)
+  const near = film(6, 14), k = near.findIndex((f) => f.c) - 1, closeEnd = near.at(-1)!;
+  const round = Math.abs(Math.atan2(Math.sin(closeEnd.at - near[k].at), Math.cos(closeEnd.at - near[k].at)));
+  assert.ok(round >= Math.PI / 4 - 1e-6, `the close from another side: ${((round * 180) / Math.PI).toFixed(0)}°`);
+  // back from the close, a fresh medium is from another side than the medium the close replaced (45° or more round)
+  const back = film(6, 24, 14), medium = back.find((f) => f.c)!, after = back.at(-1)!, i = back.indexOf(medium) - 1;
+  const turn = Math.abs(Math.atan2(Math.sin(after.at - back[i].at), Math.cos(after.at - back[i].at)));
+  assert.ok(turn >= Math.PI / 4 - 1e-6, `another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
+  // #6977: by a cut (a move would open where the close stood)
+  assert.ok(back.some((f) => f.t >= 14 - 1e-9 && f.t < 14.1 && f.cut), 'the shot back from the close opens with a cut');
+  // with the lens alone (no nearer camera), 15 m off, a lens of 0.5 holds the Soul near 30%: it would measure M
+  assert.ok(share([0, 0, 15], FOV * 0.5) < 0.35);
+});
+
+test('#6977: a second close of a Soul within three minutes is from another side than the first', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  const { SpaceMap } = await import('./space-map/space-map.ts');
+  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 60, at: number[] = [];
+  let view = { eye: [0, 3, 15] as Vec3, look: [0, 1, 0] as Vec3, fov: FOV, aspect: ASPECT };
+  // closes asked over [6, 14) and [30, 38), a fresh medium between
+  const close = (t: number) => (t >= 6 && t < 14) || (t >= 30 && t < 38), starts = [6, 14, 30];
+  for (let i = 0; i * dt < 38; i++) {
+    const t = i * dt, first = starts.some((s) => Math.abs(t - s) < dt / 2);
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(close(t) ? { close: true as const } : {}), ...(first ? { fresh: true as const } : {}) }, view);
+    if (Math.abs(t - 13.9) < dt / 2 || Math.abs(t - 37.9) < dt / 2) at.push(Math.atan2(pose.eye[2], pose.eye[0]));
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  const turn = Math.abs(Math.atan2(Math.sin(at[1] - at[0]), Math.cos(at[1] - at[0])));
+  assert.ok(turn >= Math.PI / 4 - 1e-6, `the second close from another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
 });

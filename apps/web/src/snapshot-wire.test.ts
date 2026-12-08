@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isPackedColumnsV1, packColumnsV1, worldEntityOrderV1 } from '@souls/protocol';
-import { splitSnapshot } from '../../server/src/god/snapshot-wire.ts';
+import { createHash } from 'node:crypto';
+import recordedSplits from './fixtures/split-snapshot.json' with { type: 'json' };
 import { ENTRY_HEDGE_MS, expandSnapshot, loadSnapshot } from './snapshot-wire.ts';
 import { entryWireUrl } from './snapshot-prefetch.ts';
+// splitSnapshot is the old server's wire split (apps/server/src/god/snapshot-wire.ts), recorded once for each snapshot these
+// tests send (#6404): the page decoder still reads what it made.
+type SplitSnapshot = { body: Record<string, unknown>; parts: { defs: unknown[]; ground: unknown }; refs: { defs: string; ground: string } };
+const splitSnapshot = (snap: Record<string, unknown>): SplitSnapshot => {
+  const sha = createHash('sha256').update(JSON.stringify(snap)).digest('hex'), found = recordedSplits.splits.find((r) => r.inputSha256 === sha);
+  assert.ok(found, 'a recorded split for this snapshot'); return structuredClone(found.split) as SplitSnapshot;
+};
 
 const sample = {
   contract: 'world/1', worldId: 'w', seq: 7, counter: 3, seed: 's', tick: 42, constants: {}, state: {},

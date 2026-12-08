@@ -9,11 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 export const PLAYTEST_DIR = 'tools/playtest';
 
-/** Over a minute each on a workstation (60 and 104 s): they boot Eden and walk native bodies. */
-export const NIGHTLY = [
-  'tools/playtest/scenarios/continuity/native-bandstand-greeter.test.mjs',
-  'tools/playtest/scenarios/continuity/native-fixtures.test.mjs',
-];
+/** Over a minute each on a workstation. None today: the two that booted the old engine's Eden went with it (#6562). */
+export const NIGHTLY = [];
 
 /** Red today, and the fix is not a one-line one: a task of its own, then the file comes off this list. */
 export const LEFT_OUT = {};
