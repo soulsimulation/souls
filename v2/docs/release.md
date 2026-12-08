@@ -123,16 +123,23 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
    state may no longer fit is refused by name and nothing of that world is staged: a state field gone or retyped, an
    enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner, a
-   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). A fork keeps its
-   entries (its boot pins them), so a world made from a template gets no new Soul Action yet; an entry only the world
-   has is kept. An entry only the release has is added to every other world (#4954), so a new Soul Action reaches it
-   with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
+   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). An entry only
+   the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
+   it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
    entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
    its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
    as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
-   namespace overrides one, which is then not added. A later `rollback-v2.yml` moves code only: the release's
-   entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is stopped.
+   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) is brought up
+   for added kinds only (#6802): its `boot` and its header, written once at the fork, pin the entries it was made
+   with, so `entries plan` lists none of them as a change, whatever the release holds (`a fork's boot pins them, kept
+   as they are`), and adds no entry of a kind its header already pins by some revision. Its start takes an entry its
+   `boot` does not name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or
+   missing pinned entry, a changed header or `boot`), and defines it at its first tick as above. A creator's own kind
+   of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
+   `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` moves code only: the
+   release's entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is
+   stopped.
    **New world** (`release.sh placement`, #5047, #5051): the placement initializer forks a template of the catalogue
    (`/usr/local/lib/souls/templates`) with the library's `worldd`, which must hash to `/etc/souls/placement.json`'s
    `build`, and `worldd` forks only a template published on its own build. So after the move, each template there (a
@@ -147,9 +154,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
    library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
-   to the library therefore reaches every empty world made after the next release, and **not an empty world made
-   before it**: that world is a fork, its boot pins the entries it was made with, and `entries stage` keeps a fork's
-   (above). Until that changes, such a world gets the new kind only if it is made again. A dry run stops there and
+   to the library reaches every empty world made after the next release in its template, and one made before it by
+   the release's move (a fork gets added kinds, above). A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
@@ -203,6 +209,13 @@ the old build must read every schema the new one writes (`rollback.schema-unread
 restarts and the probe must be answered. `from` must be a build some staged release brought
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
+
+A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
+build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an
+older build refuses a fork whose `entries/` holds a file its `boot` does not name (`served-fork-support-mismatch`).
+Such a world goes back only with its `entries.before` put back by hand while it is stopped, and its added kinds stay
+defined in its history with no entry to give them rules. A fork that has not started on the new build rolls back as
+before.
 
 ## Configuration
 
