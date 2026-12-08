@@ -5347,7 +5347,11 @@ mod tests {
         ])
         .unwrap();
         for k in &kinds {
-            assert!(k.roles.iter().any(|r| r.shape.is_some()), "{}", k.name.as_str());
+            assert!(
+                k.roles.iter().any(|r| r.shape.is_some()),
+                "{}",
+                k.name.as_str()
+            );
             assert_eq!(k.proposal_lasts, 180_000_000);
         }
         let with = |v: &str| {

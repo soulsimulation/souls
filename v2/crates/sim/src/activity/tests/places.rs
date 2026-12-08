@@ -515,7 +515,10 @@ fn i6481_a_ring_and_rows_full_to_their_most_close_up_after_leaves() {
             .enumerate()
             .map(|(i, b)| {
                 let (x, z) = ((i % 6) as i64, (i / 6) as i64);
-                (*b, Vec3::new(x * 600_000 - 1_500_000, 0, z * 600_000 - 1_500_000))
+                (
+                    *b,
+                    Vec3::new(x * 600_000 - 1_500_000, 0, z * 600_000 - 1_500_000),
+                )
             })
             .collect();
         let act = w.propose(0, 1_000);
@@ -560,7 +563,11 @@ fn i6481_a_ring_and_rows_full_to_their_most_close_up_after_leaves() {
             w.leave(who, act, 4_000);
             let moved = take(&mut w, &mut at);
             let left = w.acts.members(act).expect("live").len();
-            assert_eq!(moved.len(), left, "{shape:?}: every member left takes its place again");
+            assert_eq!(
+                moved.len(),
+                left,
+                "{shape:?}: every member left takes its place again"
+            );
             shaped_up(&w, &at, &mut middle);
         }
         println!("i6481: {shape:?} full to 31 closed up to 21");
