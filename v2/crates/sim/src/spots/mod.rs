@@ -479,8 +479,9 @@ pub struct Spots {
     /// target's places, as the world moves it with its crew's load or keeps it at its grip.
     pub crews: BTreeSet<Id>,
     /// The crew's members at rest that hold a claim, as the marks of this pass say (#6940): who, the node it stands on,
-    /// where (µm, that node's frame) and its class. The world never steps one aside, so a place within [`HOLDER_ROOM`] of one is
-    /// kept from an asker in no crew: its walk could end there only by moving the holder off what it holds.
+    /// where (µm, that node's frame) and its class. The world never steps one aside, so a place within
+    /// [`HOLDER_ROOM`] of one is kept from an asker in no crew: its walk could end there only by moving the holder off
+    /// what it holds.
     pub holding: Vec<(Id, Id, Vec3, Size)>,
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
     /// keep no room from each other, as the thing's def spaced them.
