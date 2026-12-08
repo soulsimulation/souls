@@ -739,8 +739,12 @@ fn write_kept(runtime: std::sync::Weak<Runtime>, words: std::sync::mpsc::Receive
             kept.push((grant.to_text(), item));
             to.push((gw, grant, handle));
         }
-        let stored = runtime.store().put_burst(kept, now());
-        for ((gw, grant, handle), ok) in to.into_iter().zip(stored) {
+        // The burst is kept under the store's lock; its files are written after the lock is let go, so a slow disk
+        // never holds the sockets and captures that read the store.
+        let (stored, flush) = runtime.store().put_burst(kept, now());
+        let failed = flush.write();
+        for ((gw, grant, handle), (recipient, ok)) in to.into_iter().zip(stored) {
+            let ok = ok && !failed.contains(&recipient);
             let _on = handle.enter();
             if ok {
                 runtime.ring(&gw, grant);

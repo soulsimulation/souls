@@ -43,6 +43,54 @@ pub struct Store {
     /// #7045: while a burst is kept ([`Store::put_burst`]), the recipients whose file it changed: each is written and
     /// synced once for the whole burst, not once a word.
     burst: Option<BTreeSet<String>>,
+    /// #7045: each change's number, and the newest change on disk for each recipient. Files are written under
+    /// `disk` alone, one at a time, so the kept-words writer writes outside the store's lock and never puts an older
+    /// state over a newer one another write put there.
+    changes: u64,
+    disk: std::sync::Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
+}
+
+/// #7045: a burst's files, to be written and synced after the store's lock is let go ([`Store::put_burst`]).
+pub struct Flush {
+    path: PathBuf,
+    disk: std::sync::Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
+    files: Vec<(String, PathBuf, String, u64)>,
+}
+impl Flush {
+    /// Writes and syncs each file once, unless a newer state is on disk already, then syncs the folder once. The
+    /// recipients whose file could not be written.
+    pub fn write(self) -> BTreeSet<String> {
+        let mut failed = BTreeSet::new();
+        for (grant, file, raw, change) in &self.files {
+            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+            if disk.get(grant).is_some_and(|newest| newest >= change) {
+                continue;
+            }
+            if write_file(file, raw).is_ok() {
+                disk.insert(grant.clone(), *change);
+            } else {
+                failed.insert(grant.clone());
+            }
+        }
+        if !self.files.is_empty() && File::open(&self.path).and_then(|d| d.sync_all()).is_err() {
+            failed.extend(self.files.into_iter().map(|(g, ..)| g));
+        }
+        failed
+    }
+}
+
+/// One recipient's file, written whole and synced before it replaces the old one.
+fn write_file(file: &std::path::Path, raw: &str) -> io::Result<()> {
+    let tmp = file.with_extension("pending");
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    f.write_all(raw.as_bytes())?;
+    f.sync_all()?;
+    fs::rename(tmp, file)
 }
 fn bad() -> io::Error {
     io::Error::other("inbox-store-unreadable")
@@ -230,6 +278,8 @@ impl Store {
             total: 0,
             stale_at: BTreeMap::new(),
             burst: None,
+            changes: 0,
+            disk: Default::default(),
         };
         for f in fs::read_dir(&s.path)? {
             let f = f?;
@@ -273,7 +323,11 @@ impl Store {
         if let Some(burst) = &mut self.burst {
             burst.insert(grant.into());
         } else {
-            self.write(grant, &raw)?;
+            self.changes += 1;
+            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+            write_file(&self.file(grant), &raw)?;
+            disk.insert(grant.into(), self.changes);
+            drop(disk);
             File::open(&self.path)?.sync_all()?;
         }
         let old = self.entries.get(grant).map_or(0, bytes);
@@ -282,52 +336,40 @@ impl Store {
         self.entries.insert(grant.into(), e);
         Ok(())
     }
-    /// One recipient's file, written whole and synced before it replaces the old one.
-    fn write(&self, grant: &str, raw: &str) -> io::Result<()> {
-        let file = self.file(grant);
-        let tmp = file.with_extension("pending");
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(raw.as_bytes())?;
-        f.sync_all()?;
-        fs::rename(tmp, file)
-    }
-    /// #7045: keeps a burst of words, `(recipient, word)`, as [`Store::put`] keeps each, then writes and syncs each
-    /// changed recipient's file once and the folder once: a group commit. Whether each word was kept, in order; a
-    /// word whose recipient's file could not be written was not.
-    pub fn put_burst(&mut self, words: Vec<(String, Item)>, now: i64) -> Vec<bool> {
+    /// #7045: keeps a burst of words, `(recipient, word)`, as [`Store::put`] keeps each, and gives back each changed
+    /// recipient's file to write once ([`Flush::write`], a group commit) after this store's lock is let go. Whether each
+    /// word was kept, in order.
+    pub fn put_burst(
+        &mut self,
+        words: Vec<(String, Item)>,
+        now: i64,
+    ) -> (Vec<(String, bool)>, Flush) {
         self.burst = Some(BTreeSet::new());
-        let mut kept: Vec<(String, bool)> = words
+        let kept = words
             .into_iter()
             .map(|(grant, item)| {
                 let ok = self.put(&grant, item, now).is_ok();
                 (grant, ok)
             })
             .collect();
-        let changed = self.burst.take().unwrap_or_default();
-        let mut failed = BTreeSet::new();
-        for grant in &changed {
-            let written = match self.entries.get(grant) {
-                Some(e) => self.write(grant, &e.json(grant).to_json()),
-                None => Ok(()),
-            };
-            if written.is_err() {
-                failed.insert(grant.clone());
+        let mut files = Vec::new();
+        for grant in self.burst.take().unwrap_or_default() {
+            if let Some(e) = self.entries.get(&grant) {
+                self.changes += 1;
+                files.push((
+                    grant.clone(),
+                    self.file(&grant),
+                    e.json(&grant).to_json(),
+                    self.changes,
+                ));
             }
         }
-        if !changed.is_empty() && File::open(&self.path).and_then(|d| d.sync_all()).is_err() {
-            failed.extend(changed);
-        }
-        for (grant, ok) in &mut kept {
-            if failed.contains(grant) {
-                *ok = false;
-            }
-        }
-        kept.into_iter().map(|(_, ok)| ok).collect()
+        let flush = Flush {
+            path: self.path.clone(),
+            disk: self.disk.clone(),
+            files,
+        };
+        (kept, flush)
     }
     pub fn register(&mut self, grant: &str, hash: [u8; 32], now: i64) -> io::Result<()> {
         let old = self.entries.get(grant).filter(|e| e.until > now).cloned();
@@ -357,7 +399,12 @@ impl Store {
         self.commit(grant, e)
     }
     pub fn remove(&mut self, grant: &str) -> io::Result<()> {
-        match fs::remove_file(self.file(grant)) {
+        self.changes += 1;
+        let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+        disk.insert(grant.into(), self.changes);
+        let removed = fs::remove_file(self.file(grant));
+        drop(disk);
+        match removed {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
