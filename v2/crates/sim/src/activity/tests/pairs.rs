@@ -162,7 +162,7 @@ impl World {
                 cause: Cause::World,
                 actor: Actor::World,
                 audience: Audience::Everyone,
-                node: self.root,
+                node: act,
             },
             body: Body::Changes(vec![ChangeRec {
                 change: Change::Unlink { link },
@@ -362,6 +362,10 @@ fn i6491_two_left_alone_pair_up_and_the_later_walks_to_the_earlier() {
         vec![[Some(b[0]), Some(b[5])], [Some(b[2]), Some(b[3])]],
         "the third's member takes the first's free place"
     );
+    // The clock runs on: the released holds end, and on the beat nobody begins while body 5 walks.
+    let _ = w.run(3_600_000);
+    w.on_beat(&hold, 3_600_000);
+    assert!(!w.aimed(act).contains_key(&b[0]), "body 0 waits for it");
     let moved = w.take_pairs(&mut at);
     assert_eq!(
         moved.keys().copied().collect::<Vec<_>>(),
