@@ -45,9 +45,11 @@ fn body_of(w: &Seeded, soul: Id) -> Id {
         .expect("a body")
 }
 
+/// The body's last logged pose. It reads every part of the log (`all_parts`), not `logged`, which drops a part with
+/// no effects and so can miss a walk's last rows (#5620).
 fn body_at(w: &Seeded, body: Id) -> Vec3 {
     let mut at = None;
-    for p in logged(w) {
+    for p in all_parts(w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 if b == body {
