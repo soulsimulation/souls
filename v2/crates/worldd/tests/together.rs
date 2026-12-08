@@ -2905,12 +2905,17 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
     assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
     // The restart: the activity moves nobody.
     let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let mark = run.poses().len();
+    println!("i6481: before the restart {before:?}");
     let store = run.store.clone();
     drop(c);
     run.stop();
     let run = serve_on("ring-2", store);
     let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
     std::thread::sleep(Duration::from_millis(1_500));
+    for (b, p) in run.poses().into_iter().skip(mark) {
+        println!("i6481: after the restart {b:?} at {:?}", p.position);
+    }
     for n in 1..=4u64 {
         // The restart's own body path may set a body down up to a body's radius off (its standing spot, #5617); the
         // activity walks nobody.
