@@ -9,7 +9,8 @@ slug aliases. Never redirect authenticated agent APIs across origins as a substi
 
 1. Deploy the root launcher and migrate its registry with the documented aliases. Verify upload routes at both
    canonical and old slugs reach the same world. The new Worker requires this upstream before serving cache misses.
-2. In the static asset bucket's (`soul-game-assets`) CORS rule, allow exactly `https://soul.game`, `https://souls.game` and `https://sim.eden.art`.
+2. In the static asset bucket's (`soul-game-assets`) CORS rule, allow exactly `https://soul.game` and `https://souls.game`
+   (`CORS_RULE` in `tools/cdn/move-assets.mjs`; `sim.eden.art` left it in #4972, as the CDN redirects that whole host).
    Retain its methods and exposed headers; do not replace unrelated rules or use a wildcard. This bucket rule is
    separate from Worker CORS. Check a known static object with each Origin header.
 3. Record the current Worker version and deployed route/bindings. Deploy this module as a Worker on soul.game's
@@ -41,6 +42,6 @@ Record the fallback in the release receipt and verify origin asset rendering. Re
 verified release. To roll back the Worker, restore the recorded version; its upstream URL must still reach the
 active world authority.
 
-The pull-through upstream is soul.game itself: souls.game and sim.eden.art redirect every request there, and the
+The pull-through upstream is soul.game itself: souls.game and sim.eden.art (an old domain) redirect every request there, and the
 Worker refuses a redirect, so it must never name either. Verify both fresh and cached responses after the bucket's
 CORS rule is set; stale CDN headers may require a targeted cache purge.
