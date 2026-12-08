@@ -801,7 +801,11 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
     )
     .unwrap();
     let on = on_drawn_shape(&n, &entry, "path").expect("the path on the drawn outline");
-    assert_eq!((on.x, on.z), (-190_000_000, 77_000_000), "the outline's middle");
+    assert_eq!(
+        (on.x, on.z),
+        (-190_000_000, 77_000_000),
+        "the outline's middle"
+    );
     let kinds = Json::Obj(vec![(entry_of(&n).to_owned(), entry)]);
     let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
     let toward = BTreeMap::new();
@@ -833,7 +837,11 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         .area_floor(id, 2, ground, on, reach, true)
         .expect("an area of a thing with floors");
     assert_eq!(node, ground);
-    assert_eq!((kept.x, kept.z), (on.x, on.z), "kept where the outline has it");
+    assert_eq!(
+        (kept.x, kept.z),
+        (on.x, on.z),
+        "kept where the outline has it"
+    );
     let (_, fitted) = sight
         .area_floor(id, 2, ground, on, reach, false)
         .expect("an area of a thing with floors");
