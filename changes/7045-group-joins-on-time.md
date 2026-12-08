@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Souls joining a big group get their answers on time: one read of the world now checks an event for every Soul it reaches, instead of each Soul's kept words reading the whole world for every word, so twelve or twenty Souls accepting one after another keep their connections.
+Souls joining a big group keep their connections on a busy machine: the words kept for each Soul are now written to disk away from the threads that answer everyone, and one read of the world checks an event for every Soul it reaches.
