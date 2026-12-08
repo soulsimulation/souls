@@ -359,7 +359,8 @@ test('#5182 A2: at night with walkers only and no view near a Soul, the first ch
   assert.ok(none.choose({...far(0),landmarks:[]})?.key.startsWith('soul:'),'a world with no views is unchanged');
 });
 
-test('#5182 A3: by day, and with daylight not given, the opening is landmarks[0] for 7 s as before (a Soul near it)', () => {
+test('#5182 A3: by day, and with daylight not given, the opening is landmarks[0] for 7 s as before', () => {
+  // (#7048: with an awake Soul near the opening view; with none near, the first choice is a Soul)
   const near=(daylight?:number|null)=>(t:number):DirectorInput=>({...nightTown(daylight)(t),bodies:[...nightTown(daylight)(t).bodies,body('c',10,5,'idle')]});
   for(const daylight of [.8,.2,null,undefined]){
     const d=new WorldDirector(1);
