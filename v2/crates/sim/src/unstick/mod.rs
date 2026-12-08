@@ -95,6 +95,8 @@ pub const UNREACHABLE_NEXT: &str =
 /// Then its order ends by name. The design's 20 s is a bound; 15 s ends a jam that starts within 5 s of a walk's
 /// start inside 20 s of it.
 pub const END: Micros = 15_000_000;
+// A turn held with no progress is taken back only after the last rung (#6911): where the ladder runs, it acts first.
+const _: () = assert!(crate::links::turns::HELD > END);
 /// The backstop: a walker coming nearer its corner counts as progress only while its least way left has shrunk by
 /// [`GAIN`] within this, µs (the stall watch's, `crate::walk::stall::LONG`).
 pub const LONG: Micros = crate::walk::stall::LONG;

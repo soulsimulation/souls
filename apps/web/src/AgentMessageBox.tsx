@@ -183,14 +183,12 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
   </div>;
 }
 
-/** #6837: the card's start prompt for a new chat in any folder names the one client command the start page uses,
- * `node ~/souls/soul.mjs pair <world> --name "<Name>" --wait`, which answers `here` when the Soul already lives on this
- * computer and otherwise asks the owner on the world page. No `eden.mjs`, no Soul id to copy, no "this folder". */
-export function soulStartPrompt(base: string, name: string) {
-  const pair = `node ~/souls/soul.mjs pair ${base} --name ${JSON.stringify(name)} --wait`;
-  // PROMPT-SHORT (Gene 2026-10-23 #16): two lines; the listen mechanics live in the skill (lane LISTEN-LEAK)
-  return `Read ${base}/skill.md and resume my existing Soul ${JSON.stringify(name)}. Do not create another Soul.\n`
-    + `From any folder, run ${pair} (it answers "here" when ${name} already lives on this computer, else I approve it on my open world page); then start listening as the skill says.`;
+/** #6414: the card's line for a new chat names an address and a wish, never a command: the world's start page maps
+ * "carry on with my Soul" to its one read. The Soul is named as its owner knows it; one with no name is "my Soul" with
+ * its id in brackets, the one case where the id is the only handle. No code, no folder. */
+export function soulStartPrompt(base: string, name: string, worldName: string, id = '') {
+  const which = name.trim() ? ` ${JSON.stringify(name.trim())}` : id ? ` (${id})` : '';
+  return `Read ${base}/instructions.md and carry on with my Soul${which} in ${worldName}. It already exists: do not make another.`;
 }
 /** The owner card's inbox: read every 2 s while the page is shown (this also feeds the page's presence and link record), and send one message. */
 export function useSoulInbox(api: Api, soulId: string) {

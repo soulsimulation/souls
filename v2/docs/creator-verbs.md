@@ -78,7 +78,7 @@ on a local copy and on the live world (`src/creator/named.mjs` in soul). Its ops
 - **`remove`** `{"op": "remove", "node": "<name>"}` removes the thing and everything in it. If nothing has that name
   any more, the op is `already`. A thing a Soul owns (an owner mark, field 143, on it or in it) is refused before
   anything is sent (`edit.owned`). The world refuses a thing a Soul stands on, sits or lies in, holds or uses
-  (`edit.in-use`, BUILDSAFE).
+  (`edit.in-use`, BUILDSAFE). Setting a thing's words (an `about`) is not an edit of a thing in use, so it applies.
 
 A name that matches several things is reported and skipped, never guessed. A file of more than one edit (256
 operations) is sent as several all-or-none edits, in file order. A place whose parent an earlier edit placed is sent

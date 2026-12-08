@@ -3,6 +3,7 @@ import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engin
 import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-actuator.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
+import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
 // The entity world's picture (spec <eden4>/28 §8): terrain baked from the
 // same ground recipe the server uses, water, a horizon ring, and one mesh per
@@ -60,6 +61,8 @@ import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
 import { StreamRing, sectorsWithin, sectorDistance } from './StreamRing.ts';
+/** #6812: a thing's yaw axis. */
+const UP = new THREE.Vector3(0, 1, 0);
 
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; diff: { upserts: Entity[]; removes: string[]; defs: StoredDef[]; tiles: string[]; world?: Partial<WorldModel['state']> }; ground?: Ground; defs?: StoredDef[] };
@@ -865,6 +868,16 @@ export class WorldEntityLayer {
   /** #6812: the turn the world's seats give this thing's ring now (v2-engine/seat-turns.ts); its spin draws that angle,
    *  not its own clock (gen-mesh/motion.ts animate). Null: its spin is the page's own again. */
   seatTurn(id: string, turn: { axis: 'x' | 'y' | 'z'; angle: number } | null) { const d = this.drawn.get(id); if (d) d.obj.userData.seatTurn = turn ?? undefined; }
+  /** #6812: the things bodies are in now (the take's `seatIn`), each with the move its drawing made from where it rests
+   *  at its last frame (null: drawn where it rests). A thing someone is in keeps that move each frame. */
+  private readonly carriers = new Map<string, THREE.Matrix4 | null>();
+  private readonly restMatrix = new THREE.Matrix4();
+  private readonly restTurn = new THREE.Quaternion();
+  /** #6812: the things bodies are in; a thing nobody is in any more is forgotten. */
+  carrying(ids: ReadonlySet<string>) { for (const id of this.carriers.keys()) if (!ids.has(id)) this.carriers.delete(id); for (const id of ids) if (!this.carriers.has(id)) this.carriers.set(id, null); }
+  /** #6812: the move thing `id`'s drawing makes from where it rests (world frame), as of its last frame; null when it is
+   *  drawn where it rests or is not one `carrying` named. */
+  drawnMoveOf(id: string): THREE.Matrix4 | null { return this.carriers.get(id) ?? null; }
   /** PERF-STREAM: top-level things by name, rebuilt when the world's records change (poseOverride ran a find over every
    *  record for every ride on every frame: 4 s of a 50,000-thing world's first half minute). */
   private names: { key: object; size: number; map: Map<string, Entity> } | null = null;
@@ -1012,8 +1025,14 @@ export class WorldEntityLayer {
       // PERF-PASSES: a motion thing wholly outside the view (a conservative sphere measured once it settled) is animated every
       // 2nd frame when it moves about (a route, a creature's rig), every 4th otherwise: motion is a function of world time,
       // so it is exactly where it would be when it comes into view. In view, held or ridden: every frame, as before.
-      if (!native && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw });
+      // #6812: a thing someone is in keeps the move its drawing makes from where it rests (v2-engine/drawn-frame.ts)
+      const restYaw = d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
+      const carrying = this.carriers.has(id) && !native;
+      // where it rests: its place before its animation, turned by its yaw alone (the animation keeps none of its own)
+      if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
+      if (!native && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: restYaw });
       if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
+      if (carrying) { d.obj.updateWorldMatrix(true, false); const m = drawnMove(this.restMatrix, d.obj.matrixWorld, this.carriers.get(id) ?? new THREE.Matrix4()); this.carriers.set(id, still(m) ? null : m); }
     }
     void dt;
   }
