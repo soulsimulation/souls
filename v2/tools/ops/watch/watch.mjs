@@ -321,10 +321,16 @@ export function reportSince(body, sinceMs, names) {
 /** A unit's public name: a gateway's world by its public name, never its id. */
 const publicUnit = (unit, names) => unit.replace(/@(.+)$/, (_, w) => `@${names.get(w) ?? 'world'}`);
 
+/** A world's unit (`unit`, `gateway` in the look, #6526) as printed: its fields, all null for a look from before them. */
+const UNIT_FIELDS = ['anon_bytes', 'current_bytes', 'peak_bytes', 'tasks', 'cpu_usec'];
+const unitOf = (u) => (u && typeof u === 'object' ? Object.fromEntries(UNIT_FIELDS.map((k) => [k, Number.isFinite(u[k]) ? u[k] : null])) : null);
+const num = (v) => (Number.isFinite(v) ? v : null);
+
 /** The look's numbers: the slice's memory against its cap, the services, the disk, the tasks, how many more worlds
- *  fit, and one row per world. */
+ *  fit, and one row per world: what it and its gateway hold (#6526), with its template and Souls from the public world
+ *  list (`opts.list`, worldList's map; an unlisted world has neither). */
 export function facts(body, names, opts = {}) {
-  const m = body.memory ?? {};
+  const m = body.memory ?? {}, listed = (w) => (opts.list instanceof Map ? opts.list.get(names.get(w.world)) : null) ?? null;
   return {
     memory: { anon_bytes: m.anon_bytes ?? null, cap_bytes: m.cap_bytes ?? null, oom_kill: m.oom_kill ?? null },
     services: Array.isArray(body.services) ? body.services.map((s) => ({ ...s, unit: publicUnit(s.unit, names) })) : null,
@@ -332,12 +338,16 @@ export function facts(body, names, opts = {}) {
     tasks: body.tasks ?? null,
     room: room(body, opts),
     worlds: body.worlds.map((w) => ({ world: names.get(w.world), state: w.state, trouble: w.trouble ?? null, detail: w.detail ?? null,
-      starts_15m: w.starts_15m ?? null, unplanned: Array.isArray(w.unplanned) ? w.unplanned.length : null, oom_kill: w.oom_kill ?? null }))
+      starts_15m: w.starts_15m ?? null, unplanned: Array.isArray(w.unplanned) ? w.unplanned.length : null, oom_kill: w.oom_kill ?? null,
+      template: listed(w)?.template ?? null, souls: num(listed(w)?.souls), last_start_ms: num(w.last_start_ms),
+      unit: unitOf(w.unit), gateway: unitOf(w.gateway), held_bytes: num(w.held_bytes), in_use_bytes: num(w.in_use_bytes) }))
       .sort((a, b) => (a.world < b.world ? -1 : 1)),
   };
 }
 
 const cell = (v) => (v == null ? '-' : String(v).replaceAll('|', '/'));
+const mb = (b) => (b == null ? null : `${Math.round(b / 2 ** 20)} MB`);
+const sum = (vals) => (vals.some((v) => v != null) ? vals.reduce((n, v) => n + (v ?? 0), 0) : null);
 const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n');
 
 export function factsMarkdown(inst, f) {
@@ -347,8 +357,17 @@ export function factsMarkdown(inst, f) {
     f.services ? table(['service', 'active', 'state', 'restarts'], f.services.map((s) => [s.unit, s.active ? 'yes' : 'no', s.state, s.restarts])) : 'services: not read (no systemctl)', '',
     table(['disk free', 'of', 'free', 'tasks', 'task cap'], [[f.disk && `${gb(f.disk.free_bytes)} GB`, f.disk && `${gb(f.disk.total_bytes)} GB`,
       f.disk?.total_bytes ? `${Math.round((100 * f.disk.free_bytes) / f.disk.total_bytes)} %` : null, f.tasks?.current, f.tasks ? (f.tasks.max ?? 'none') : null]]), '',
-    f.room == null ? 'room: not known (no cap)' : `room for ${f.room} more world${f.room === 1 ? '' : 's'}`, '',
-    table(['world', 'state', 'trouble', 'starts in 15 min', 'unplanned in record', 'kills'], f.worlds.map((w) => [w.world, w.state, w.trouble && `${w.trouble}: ${w.detail}`, w.starts_15m, w.unplanned, w.oom_kill])), ''].join('\n');
+    table(['world', 'state', 'trouble', 'starts in 15 min', 'unplanned in record', 'kills'], f.worlds.map((w) => [w.world, w.state, w.trouble && `${w.trouble}: ${w.detail}`, w.starts_15m, w.unplanned, w.oom_kill])), '',
+    // #6526: what each world and its gateway hold. `-` is a part with no number (not running, or a look from before).
+    // Processor seconds are since the last start; two runs ten minutes apart give the rate.
+    table(['world', 'template', 'Souls', 'state', 'last start', 'anon', 'peak', 'tasks', 'processor', 'gateway anon', 'gateway tasks', 'held', 'in use'],
+      f.worlds.map((w) => [w.world, w.template, w.souls, w.state, w.last_start_ms == null ? null : new Date(w.last_start_ms).toISOString().slice(0, 16).replace('T', ' '),
+        mb(w.unit?.anon_bytes), w.unit?.peak_bytes != null ? mb(w.unit.peak_bytes) : w.unit?.current_bytes != null ? `${mb(w.unit.current_bytes)} now (no peak)` : null, w.unit?.tasks, w.unit?.cpu_usec == null ? null : `${(w.unit.cpu_usec / 1e6).toFixed(1)} s`,
+        mb(w.gateway?.anon_bytes), w.gateway?.tasks, mb(w.held_bytes), mb(w.in_use_bytes)])), '',
+    `all worlds: ${mb(sum(f.worlds.map((w) => w.unit?.anon_bytes))) ?? '-'} anon in ${sum(f.worlds.map((w) => w.unit?.tasks)) ?? '-'} tasks; their gateways: `
+      + `${mb(sum(f.worlds.map((w) => w.gateway?.anon_bytes))) ?? '-'} in ${sum(f.worlds.map((w) => w.gateway?.tasks)) ?? '-'} tasks; `
+      + `the slice: ${anon == null ? '-' : `${gb(anon)} GB`} in ${f.tasks?.current ?? '-'} tasks`, '',
+    f.room == null ? 'room: not known (no cap)' : `room for ${f.room} more world${f.room === 1 ? '' : 's'}`, ''].join('\n');
 }
 
 export function sinceMarkdown(inst, since, rows) {
@@ -358,13 +377,14 @@ export function sinceMarkdown(inst, since, rows) {
     table(['world', 'unplanned', 'reasons', 'complete'], rows.map((r) => [r.world, r.unplanned, Object.entries(r.reasons).map(([how, n]) => `${how} x${n}`).join(', ') || null, r.complete ? 'yes' : 'at least'])), ''].join('\n');
 }
 
-/** The slugs of the public world list (`/__sim/worlds.json`), or null when it cannot be read. */
+/** The public world list (`/__sim/worlds.json`): slug -> `{template, souls}`, or null when it cannot be read. */
 export async function worldList(url, { fetchImpl = fetch } = {}) {
   if (!url) return null;
   try {
     const r = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     const list = r.ok ? (await r.json())?.worlds : null;
-    return Array.isArray(list) ? new Set(list.filter((w) => w && !w.unlisted && typeof w.slug === 'string').map((w) => w.slug)) : null;
+    return Array.isArray(list) ? new Map(list.filter((w) => w && !w.unlisted && typeof w.slug === 'string')
+      .map((w) => [w.slug, { template: typeof w.template === 'string' ? w.template : null, souls: num(w.souls) }])) : null;
   } catch { return null; }
 }
 
@@ -376,7 +396,7 @@ async function dispatched(instances, mode, since, listUrl, io = {}) {
     const r = await lookAt(inst, io);
     if (!r.body) { out.push(`## ${inst.name}: no answer (${Object.values(r.checks)[0]})`, ''); code = 2; continue; }
     const names = publicNames(r.body, slugs);
-    out.push(mode === 'facts' ? factsMarkdown(inst.name, facts(r.body, names, io)) : sinceMarkdown(inst.name, since, reportSince(r.body, since, names)));
+    out.push(mode === 'facts' ? factsMarkdown(inst.name, facts(r.body, names, { ...io, list: slugs })) : sinceMarkdown(inst.name, since, reportSince(r.body, since, names)));
   }
   return { text: out.join('\n'), code };
 }

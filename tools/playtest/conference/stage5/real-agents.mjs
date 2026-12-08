@@ -112,7 +112,7 @@ export function summaryOf(turns) {
 }
 
 /** A seat's agent: a session over the seat's folder, a turn for each batch of `listen --follow` lines. */
-function agentOf({ seat, model, log, limited, tainted, names }) {
+export function agentOf({ seat, model, log, limited, tainted, names }) {
   let sessionId = randomUUID(), busy = null, idleSince = Date.now(), stopped = false;
   const queue = [], turns = [];
   const self = {
@@ -176,7 +176,7 @@ async function pairSeat({ world, page, dir, client, name, index }) {
 
 /** The cast's setup for one seat: its Soul walks to a clear spot and puts on its body preset, both through its own
  *  client; the wear's receipt is read, and a refusal stops the run. → {at, sequence} */
-async function dress(seat, preset, [x, z]) {
+export async function dress(seat, preset, [x, z]) {
   const walked = seat.cli('walk', `${x},${z}`, '--wait');
   assert(walked.ok !== false && !walked.refused, `${seat.name}: walk ${x},${z}: ${walked.code ?? walked.refused ?? walked.raw ?? 'refused'}`);
   const sent = seat.cli('wear', preset);
@@ -236,7 +236,7 @@ function processRows() {
 
 /** Ends what the run left in its folder: TERM to each such process by its pid, KILL to any still there 10 s later.
  *  → [{pid, args, killed}] for verdict.json */
-async function sweep(dir) {
+export async function sweep(dir) {
   const left = strayIn(processRows(), dir);
   for (const r of left) { try { process.kill(r.pid, 'SIGTERM'); } catch { /* gone */ } }
   if (left.length) await sleep(10_000);
