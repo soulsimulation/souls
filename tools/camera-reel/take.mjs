@@ -5,7 +5,8 @@
 //
 // The take also keeps the page's camera log (`?camera-log=1`, C03: one row per drawn frame with its world tick),
 // drained every 20 s and at the end, and the tick the page shows (`data-viewer-tick`) as it changes. It drives
-// nothing: it puts the camera on the scene's subject (as Follow does) and holds the take open until it is stopped.
+// nothing but the camera: it puts it on the scene's subject (as Follow does), with `seek` goes back to a past tick on the
+// time panel's bar as a viewer does (run.mjs --past, #5365), and holds the take open until it is stopped.
 //
 // Written to <dir>: <name>.frames/<n>.jpg, <name>.take.json ({url, viewport, gl, startedAt, faults, frames: [{f, at,
 // y}]}, `at` epoch ms, `y` the frame's mean luma), <name>.camera-log.json (the drains joined, the last drain's tables, `origin_ms` the epoch ms of the log's
@@ -80,7 +81,7 @@ export function faultsOf({ errors, contexts, frames }, startMs) {
 
 /** Opens one take. → {ready: Promise (the page plays steadily and frames are being captured), stop(): Promise<meta>,
  *  kill(), tick(): Promise<the world tick the page shows now>} */
-export function openTake({ url, name, dir, viewport = 'desktop', follow = null, software = false, gpu = null, arrivalMs = 180_000 }) {
+export function openTake({ url, name, dir, viewport = 'desktop', follow = null, software = false, gpu = null, arrivalMs = 180_000, seek = null }) {
   const vp = VIEWPORTS[viewport], framesDir = join(dir, `${name}.frames`), f = (ext) => join(dir, `${name}${ext}`);
   rmSync(framesDir, { recursive: true, force: true });
   mkdirSync(framesDir, { recursive: true });
@@ -115,6 +116,18 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     }, null, { timeout: arrivalMs, polling: 250 });
     if (follow) await page.evaluate((id) => window.dispatchEvent(new CustomEvent('sim:follow-soul', { detail: { soulId: id } })), follow);
     origin = await page.waitForFunction(() => window.__soulsCameraLog && performance.timeOrigin + window.__soulsCameraLog.start, null, { timeout: 60_000, polling: 250 }).then((h) => h.jsonValue());
+    if (seek !== null) {
+      // #5365 (run.mjs --past): back to tick `seek` as a viewer goes, on the time panel's bar, Follow kept; the live
+      // frames before are dropped from the log, so the take starts in the past
+      await page.waitForFunction(() => window.__soulsNewFollow?.pose || document.querySelector('[data-camera="follow"]'), null, { timeout: 30_000, polling: 250 }).catch(() => {});
+      await page.locator('button.time-pill').click();
+      const bar = page.locator('input[aria-label="Every moment since the world began"]');
+      await bar.waitFor({ timeout: 60_000 });
+      await bar.fill(String(seek));
+      await page.waitForFunction((t) => { const k = window.__reelTicks?.at(-1)?.tick; return k != null && k >= t && k < t + 200; }, seek, { timeout: arrivalMs, polling: 250 });
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => window.__soulsCameraLog?.drain());
+    }
     cdp = await page.context().newCDPSession(page);
     cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
       const file = `${String(frames.length).padStart(5, '0')}.jpg`;
