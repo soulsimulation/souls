@@ -541,6 +541,94 @@ async fn a6471_a_held_upload_is_listed_held_and_removed_freeing_the_quota() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #6471 (the read): a helper's token (`/v2/creator-helper`) is a creator's actor, but neither lists nor removes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_a_helper_neither_lists_nor_removes_uploads() {
+    let (base, creator, _, dir) = gateway("helper", true).await;
+    let (status, answer) = send(&base, &creator, &png("the creator's")).await;
+    assert_eq!(status, 200, "{answer}");
+    let hash = field(&answer, "hash").unwrap().to_owned();
+    let (status, _, body) = http(
+        &base,
+        "POST",
+        "/v2/creator-helper",
+        Some(creator.reveal()),
+        b"",
+    )
+    .await;
+    let minted = String::from_utf8(body).unwrap();
+    assert_eq!(status, 200, "{minted}");
+    let helper = field(&minted, "token").unwrap().to_owned();
+    let (status, _, _) = http(&base, "GET", "/v2/uploads", Some(&helper), b"").await;
+    assert_eq!(status, 401, "a helper lists nothing");
+    let at = format!("/v2/uploads/{hash}");
+    let (status, _, body) = http(&base, "DELETE", &at, Some(&helper), b"").await;
+    assert_eq!(status, 401, "a helper removes nothing");
+    assert_eq!(
+        field(&String::from_utf8(body).unwrap(), "refused"),
+        Some("token.refused")
+    );
+    assert!(dir.join("held").join(&hash).is_file(), "kept");
+    let (status, _, _) = http(&base, "GET", "/v2/uploads", Some(creator.reveal()), b"").await;
+    assert_eq!(status, 200, "the creator's own token lists");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #6471 (the read): removals while uploads are in flight. Every upload is kept (none loses its `.part` to a
+/// removal's count) and the quota counts exactly the files the folder holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_uploads_in_flight_during_removals_are_kept_and_counted() {
+    let (base, creator, _, dir) = gateway("in-flight", true).await;
+    let mut first = Vec::new();
+    for k in 0..12u8 {
+        let (status, answer) = send(&base, &creator, &png_of("first", 10 + k)).await;
+        assert_eq!(status, 200, "{answer}");
+        first.push(field(&answer, "hash").unwrap().to_owned());
+    }
+    let mut tasks = Vec::new();
+    for (k, hash) in first.iter().enumerate() {
+        let (b, c, at) = (
+            base.clone(),
+            creator.reveal().to_owned(),
+            format!("/v2/uploads/{hash}"),
+        );
+        tasks.push(tokio::spawn(async move {
+            let (status, _, body) = http(&b, "DELETE", &at, Some(&c), b"").await;
+            (status, String::from_utf8(body).unwrap())
+        }));
+        let (b, c) = (base.clone(), creator.reveal().to_owned());
+        let file = png_of("second", 100 + k as u8);
+        tasks.push(tokio::spawn(async move {
+            let (status, _, body) = http(&b, "POST", PATH, Some(&c), &file).await;
+            (status, String::from_utf8(body).unwrap())
+        }));
+    }
+    for t in tasks {
+        let (status, answer) = t.await.unwrap();
+        assert_eq!(status, 200, "{answer}");
+    }
+    let (_, _, body) = http(&base, "GET", "/v2/uploads", Some(creator.reveal()), b"").await;
+    let list = String::from_utf8(body).unwrap();
+    let on_disk: Vec<_> = std::fs::read_dir(dir.join("held"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(
+        on_disk.len(),
+        12,
+        "the second twelve, no part files: {on_disk:?}"
+    );
+    assert!(
+        list.contains("\"files\":12,"),
+        "counted as the folder holds: {list}"
+    );
+    for h in &first {
+        assert!(!list.contains(h.as_str()), "{h} removed: {list}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_world_s_byte_limit_holds_across_a_restart() {
     let first = png("the first picture");

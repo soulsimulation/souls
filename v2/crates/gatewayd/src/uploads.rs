@@ -25,7 +25,8 @@
 //!   and frees its share of the quota, unless a kind the world defines names it (`looks.model: "upload:<hash>"`, read
 //!   from the world's own definitions over the sync link): `upload.in-use` (409), naming the kind; `upload.unknown`
 //!   (404) for a file the world does not hold; `upload.unchecked` (503) when the world did not say which kinds name it,
-//!   and nothing is removed. A removed file is no longer served here, but copies already served may stay in caches
+//!   or an edit naming it passed here and may still reach the world, and nothing is removed. A helper's token
+//!   (`/v2/creator-helper`) neither lists nor removes. A removed file is no longer served here, but copies already served may stay in caches
 //!   for up to a year (`GET /v2/uploads/<hash>` is immutable): the answer says so.
 //! - **`GET /v2/uploads/<hash>`** serves an allowed upload's bytes, with their type and a year's immutable caching
 //!   (the bytes are their hash's); held, removed or unknown is 404. No sign-in: a page draws what a world shows.
@@ -44,8 +45,15 @@
 //! - **A kind's model (I2, 0.134):** a creator's edit whose kind definition names an uploaded model (`looks.model:
 //!   "upload:<hash>"`) is refused `kind.model-unknown` before the world sees it, unless the hash is an allowed upload
 //!   here ([`edit_refusal`]); held, unknown or misspelt names are the same refusal.
+//! - **Naming and removing are one at a time (#6471):** an edit naming an upload passes [`edit_refusal`] and a removal
+//!   marks its file under one lock ([`Naming`]). While a removal is under way, an edit naming that file is refused
+//!   `kind.model-unknown`; an edit that passed before is recorded until its expiry (at most [`NAMED_MOST_US`] on, and
+//!   [`NAMED_SLACK_US`] after), and a removal that finds no kind naming the file in the world still refuses
+//!   `upload.unchecked` until then, so a file is never removed from under a definition on its way. Keeping a file and
+//!   removing one both happen under the store's lock, so a removal never counts a file the store counted and has not
+//!   yet written, nor removes its `.part`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -97,6 +105,68 @@ pub struct Uploads {
     measuring: Mutex<()>,
     /// The SHA-256 of each body this gateway kept, and the hash it was kept under (at most [`SENT_KEPT`]).
     sent: Mutex<std::collections::BTreeMap<[u8; 32], String>>,
+    naming: Mutex<Naming>,
+}
+
+/// The longest an edit naming an upload keeps it from removal after it passed here, µs, whatever its expiry says.
+pub const NAMED_MOST_US: i64 = 3_600_000_000;
+/// How long past its expiry an edit naming an upload keeps it from removal, µs: one admitted at its expiry is applied
+/// within a few ticks.
+pub const NAMED_SLACK_US: i64 = 5_000_000;
+
+/// The uploads edits name and those being removed, under one lock (see the module's notes).
+#[derive(Default)]
+struct Naming {
+    /// The hashes whose removal is under way.
+    removing: BTreeSet<String>,
+    /// Each hash an edit that passed here named, and until when (unix µs) that edit may still reach the world.
+    named: BTreeMap<String, i64>,
+}
+
+impl Naming {
+    /// Whether edits naming `hashes` may go on, at `now`, sent with `expiry`: refused while any is being removed; else
+    /// each is recorded as named until the edit's expiry.
+    fn passes(&mut self, hashes: &[&str], expiry: i64, now: i64) -> bool {
+        if hashes.iter().any(|h| self.removing.contains(*h)) {
+            return false;
+        }
+        self.named.retain(|_, until| *until > now);
+        let until = expiry
+            .min(now.saturating_add(NAMED_MOST_US))
+            .saturating_add(NAMED_SLACK_US);
+        for h in hashes {
+            let at = self.named.entry((*h).to_owned()).or_insert(until);
+            *at = (*at).max(until);
+        }
+        true
+    }
+
+    /// Marks `hash` as being removed: false when another removal of it is under way.
+    fn start(&mut self, hash: &str) -> bool {
+        self.removing.insert(hash.to_owned())
+    }
+
+    /// Until when an edit that passed here may still name `hash`, when that is after `now`.
+    fn named_until(&self, hash: &str, now: i64) -> Option<i64> {
+        self.named.get(hash).copied().filter(|u| *u > now)
+    }
+}
+
+/// A removal under way: its hash stays marked until this is dropped.
+struct Removing<'a> {
+    up: &'a Uploads,
+    hash: String,
+}
+
+impl Drop for Removing<'_> {
+    fn drop(&mut self) {
+        self.up
+            .naming
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .removing
+            .remove(&self.hash);
+    }
 }
 
 impl Uploads {
@@ -129,23 +199,40 @@ impl Uploads {
             tops: Mutex::new(tops::Cache::new()),
             measuring: Mutex::new(()),
             sent: Mutex::new(std::collections::BTreeMap::new()),
+            naming: Mutex::new(Naming::default()),
         })
     }
 
-    /// Counts the folders again into a fresh store with the same limits and hold point: after a removal, so the
-    /// quota is what the folder holds (#6583's rule).
-    fn recount(&self) -> Result<(), String> {
+    /// Removes the file at `path` and counts the folders again into a fresh store with the same limits and hold point,
+    /// so the quota is what the folder holds (#6583's rule); both under the store's lock, under which every upload is
+    /// counted and written, so no upload is half kept meanwhile. The quota's figures after it.
+    fn remove_file(&self, path: &Path) -> Result<(WorldLimits, WorldLimits), String> {
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        std::fs::remove_file(path).map_err(|e| format!("not removed: {e}"))?;
         let minter = Minter::new(Scope([0x55; 16]));
         let mut fresh = Store::new(store.creator, minter, store.checker.clone());
         fresh.classifier = store.classifier.clone();
         fresh.classify_within = store.classify_within;
         fresh.limits = store.limits;
-        for folder in [self.dir.clone(), self.dir.join("held")] {
-            count_folder(&folder, &mut fresh)?;
+        let counted = [self.dir.clone(), self.dir.join("held")]
+            .iter()
+            .try_for_each(|folder| count_folder(folder, &mut fresh));
+        if let Err(e) = counted {
+            // The file is gone: the old count stays, one file over, until the next start counts the folders.
+            eprintln!("gatewayd: uploads not counted again: {e}");
+        } else {
+            *store = fresh;
         }
-        *store = fresh;
-        Ok(())
+        Ok((store.used(), store.limits))
+    }
+
+    /// Marks `hash` as being removed until the answer is dropped; `None` while another removal of it is under way.
+    fn start_removing(&self, hash: &str) -> Option<Removing<'_>> {
+        let mut naming = self.naming.lock().unwrap_or_else(|e| e.into_inner());
+        naming.start(hash).then(|| Removing {
+            up: self,
+            hash: hash.to_owned(),
+        })
     }
 
     /// Whether `body` is a file the world holds already: one this gateway kept (by its body) and still holds, or a
@@ -375,7 +462,6 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         );
     }
     let sent = body.clone();
-    let dir = up.dir.clone();
     let gw2 = gw.clone();
     let started = crate::times::stamp();
     let done = tokio::task::spawn_blocking(move || {
@@ -384,11 +470,18 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         store.creator = creator;
         let (receipt, bytes) = store.upload(actor, &body)?;
         let record = store.record(receipt.reference).cloned();
-        Ok::<_, assets::check::Refused>((receipt, record, bytes))
+        // Written under the store's lock, as it was counted: a removal counts the folders under it (#6471).
+        let hash = to_hex(&receipt.hash.to_bytes());
+        let wrote = match &receipt.state {
+            Kept::Allowed => write_once(&up.dir.join(&hash), &bytes),
+            Kept::Held(_) => write_once(&up.dir.join("held").join(&hash), &bytes),
+            _ => Ok(()),
+        };
+        Ok::<_, assets::check::Refused>((receipt, record, bytes, wrote))
     })
     .await;
     let ms = crate::times::stamp().saturating_sub(started) / 1000;
-    let (receipt, record, kept) = match done {
+    let (receipt, record, kept, wrote) = match done {
         Ok(Ok(r)) => r,
         Ok(Err(r)) => {
             (gw.log)(&format!(
@@ -406,14 +499,9 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         }
     };
     let hash = to_hex(&receipt.hash.to_bytes());
-    let (state, reason, path, bytes) = match &receipt.state {
-        Kept::Allowed => ("allowed", None, dir.join(&hash), kept),
-        Kept::Held(why) => (
-            "held",
-            Some(why.clone()),
-            dir.join("held").join(&hash),
-            kept,
-        ),
+    let (state, reason, bytes) = match &receipt.state {
+        Kept::Allowed => ("allowed", None, kept),
+        Kept::Held(why) => ("held", Some(why.clone()), kept),
         _ => {
             return refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -422,7 +510,7 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
             );
         }
     };
-    if let Err(e) = write_once(&path, &bytes) {
+    if let Err(e) = wrote {
         (gw.log)(&format!("gatewayd: upload {hash} not kept: {e}"));
         return refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -578,6 +666,11 @@ fn creator_of(gw: &Gateway, headers: &HeaderMap) -> Option<(Actor, replica::ids:
     }
 }
 
+/// [`creator_of`], the world's creator itself: a helper's token (#3727) is none.
+fn owner_of(gw: &Gateway, headers: &HeaderMap) -> Option<(Actor, replica::ids::Id)> {
+    creator_of(gw, headers).filter(|(_, id)| !crate::creator::is_helper(gw, *id))
+}
+
 /// The quota's figures as JSON members: `"files", "bytes", "most_files", "most_bytes"`.
 fn figures(used: WorldLimits, most: WorldLimits) -> String {
     format!(
@@ -627,11 +720,11 @@ pub async fn list(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Respons
             "this world takes no uploads",
         );
     };
-    if creator_of(&gw, &headers).is_none() {
+    if owner_of(&gw, &headers).is_none() {
         return refuse(
             StatusCode::UNAUTHORIZED,
             "token.refused",
-            "a creator's token lists the uploads",
+            "the creator's own token lists the uploads",
         );
     }
     let dir = up.dir.clone();
@@ -675,11 +768,11 @@ pub async fn remove(
             "this world takes no uploads",
         );
     };
-    let Some((_, creator)) = creator_of(&gw, &headers) else {
+    let Some((_, creator)) = owner_of(&gw, &headers) else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             "token.refused",
-            "a creator's token removes an upload",
+            "the creator's own token removes an upload",
         );
     };
     let unknown = || {
@@ -699,6 +792,14 @@ pub async fn remove(
         (held, "held")
     } else {
         return unknown();
+    };
+    // Marked first, so no edit naming it passes from here on (see the module's notes).
+    let Some(_removing) = up.start_removing(&hash) else {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "upload.unchecked",
+            "another removal of this upload is under way; nothing was removed",
+        );
     };
     // Only an allowed upload can be named by a kind (I2 refuses any other): ask the world which of its kinds name it.
     if state == "allowed" {
@@ -724,21 +825,38 @@ pub async fn remove(
                 );
             }
         }
+        let named = up
+            .naming
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .named_until(&hash, crate::socket::unix_us());
+        if let Some(until) = named {
+            let s = (until - crate::socket::unix_us()).max(0) / 1_000_000 + 1;
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "upload.unchecked",
+                &format!(
+                    "an edit naming this upload may still reach the world for {s} s; nothing was removed"
+                ),
+            );
+        }
     }
-    if let Err(e) = std::fs::remove_file(&path) {
-        (gw.log)(&format!("gatewayd: upload {hash} not removed: {e}"));
-        return refuse(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "upload.not-removed",
-            "the upload could not be removed",
-        );
-    }
-    if let Err(e) = up.recount() {
-        (gw.log)(&format!("gatewayd: uploads not counted again: {e}"));
-    }
-    let (used, most) = {
-        let store = up.store.lock().unwrap_or_else(|e| e.into_inner());
-        (store.used(), store.limits)
+    let up2 = gw.clone();
+    let removed = tokio::task::spawn_blocking(move || {
+        up2.uploads.get().expect("checked above").remove_file(&path)
+    })
+    .await
+    .unwrap_or_else(|_| Err("the removal stopped".into()));
+    let (used, most) = match removed {
+        Ok(figures) => figures,
+        Err(e) => {
+            (gw.log)(&format!("gatewayd: upload {hash} not removed: {e}"));
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "upload.not-removed",
+                "the upload could not be removed",
+            );
+        }
     };
     (gw.log)(&format!("gatewayd: upload {hash} ({state}) removed"));
     json(
@@ -888,7 +1006,8 @@ pub const MODEL_UNKNOWN: &str = "kind.model-unknown";
 
 /// I2: [`MODEL_UNKNOWN`] when `intent` is an edit placing a kind definition whose `looks.model` is `upload:<hash>` and
 /// the hash is not an allowed upload of this gateway's world (held, unknown, written wrong, or no uploads here). Any
-/// other intent passes: an edit the gateway cannot read is the world's to refuse by its own name.
+/// other intent passes: an edit the gateway cannot read is the world's to refuse by its own name. The same refusal
+/// while the hash's removal is under way; an edit that passes is recorded as naming it ([`Naming`]).
 pub fn edit_refusal(gw: &Gateway, intent: &Intent) -> Option<&'static str> {
     if intent.verb.as_str() != VERB {
         return None;
@@ -904,15 +1023,24 @@ pub fn edit_refusal(gw: &Gateway, intent: &Intent) -> Option<&'static str> {
         }
         _ => None,
     });
-    for model in named {
-        if !model
-            .strip_prefix("upload:")
-            .is_some_and(|h| allowed(gw, h))
-        {
-            return Some(MODEL_UNKNOWN);
+    let models: Vec<String> = named.collect();
+    if models.is_empty() {
+        return None;
+    }
+    let Some(up) = gw.uploads.get() else {
+        return Some(MODEL_UNKNOWN);
+    };
+    // #6471: each one allowed here and none being removed, and each recorded as named until the edit's expiry, all
+    // under the one lock a removal marks its file under.
+    let mut naming = up.naming.lock().unwrap_or_else(|e| e.into_inner());
+    let mut hashes = Vec::new();
+    for model in &models {
+        match model.strip_prefix("upload:") {
+            Some(h) if allowed(gw, h) => hashes.push(h),
+            _ => return Some(MODEL_UNKNOWN),
         }
     }
-    None
+    (!naming.passes(&hashes, intent.expiry, crate::socket::unix_us())).then_some(MODEL_UNKNOWN)
 }
 
 /// The entry's `looks.model` when it names an upload (`upload:` and anything after it).
@@ -929,4 +1057,44 @@ fn allowed(gw: &Gateway, hash: &str) -> bool {
             .uploads
             .get()
             .is_some_and(|up| up.dir.join(hash).is_file())
+}
+
+#[cfg(test)]
+mod naming_tests {
+    use super::*;
+
+    /// #6471: while a removal is under way an edit naming the file is refused; one that passed before keeps the file
+    /// from removal until its expiry (bounded, with the slack), and the record lapses after it.
+    #[test]
+    fn naming_and_removing_exclude_each_other() {
+        let (a, b) = (
+            format!("1220{}", "aa".repeat(32)),
+            format!("1220{}", "bb".repeat(32)),
+        );
+        let mut n = Naming::default();
+        assert!(n.start(&a), "a removal of a starts");
+        assert!(!n.start(&a), "a second removal of a waits for the first");
+        assert!(
+            !n.passes(&[&a, &b], 2_000_000, 0),
+            "an edit naming a is refused while it is removed"
+        );
+        assert_eq!(n.named_until(&b, 0), None, "a refused edit records nothing");
+        n.removing.remove(&a);
+        assert!(n.passes(&[&b], 2_000_000, 0));
+        assert_eq!(n.named_until(&b, 0), Some(2_000_000 + NAMED_SLACK_US));
+        assert_eq!(
+            n.named_until(&b, 2_000_000 + NAMED_SLACK_US),
+            None,
+            "lapsed at its expiry and the slack"
+        );
+        // An edit with no expiry keeps it for the bound alone.
+        assert!(n.passes(&[&a], i64::MAX, 10));
+        assert_eq!(
+            n.named_until(&a, 10),
+            Some(10 + NAMED_MOST_US + NAMED_SLACK_US)
+        );
+        // A later pass drops the lapsed records.
+        assert!(n.passes(&[&a], 20, 3_000_000 + NAMED_SLACK_US));
+        assert!(!n.named.contains_key(&b));
+    }
 }

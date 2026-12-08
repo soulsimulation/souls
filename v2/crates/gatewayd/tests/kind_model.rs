@@ -49,6 +49,17 @@ fn basis(sequence: u64) -> Value {
 
 /// An edit intent: `ops` from `actor` under `sequence`, planned against version `planned`.
 fn edit_intent(actor: Actor, sequence: u64, planned: u64, ops: &[Op]) -> Vec<u8> {
+    edit_intent_until(actor, sequence, planned, ops, i64::MAX)
+}
+
+/// [`edit_intent`] that the world takes until `expiry` (unix µs).
+fn edit_intent_until(
+    actor: Actor,
+    sequence: u64,
+    planned: u64,
+    ops: &[Op],
+    expiry: i64,
+) -> Vec<u8> {
     let i = Intent {
         actor,
         verb: Name::new(VERB).unwrap(),
@@ -56,7 +67,7 @@ fn edit_intent(actor: Actor, sequence: u64, planned: u64, ops: &[Op]) -> Vec<u8>
         parameters: parameters(ops),
         sequence,
         basis: basis(planned),
-        expiry: i64::MAX,
+        expiry,
         resources: Vec::new(),
         fallbacks: Vec::new(),
         replaces: None,
@@ -439,5 +450,52 @@ async fn a6471_a2_a_used_upload_is_kept_and_an_unused_one_is_removed_freeing_the
         !checked.contains("upload.quota"),
         "the quota no longer refuses: {checked}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #6471 (the read): an edit naming an upload that passed the gateway may still reach the world, so the upload is not
+/// removed until that edit's expiry (and the slack) has passed, though the world refused it and names nothing.
+// An intent's expiry is real time (T5), as the gateway reads it.
+#[allow(clippy::disallowed_methods)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_an_upload_an_edit_named_is_not_removed_before_that_edit_s_expiry() {
+    let dir = uploads_dir("a6471-named");
+    let pending = format!("1220{}", "ab".repeat(32));
+    std::fs::write(dir.join(&pending), b"glTF a model on its way").unwrap();
+    let (mut c, creator, _, base, token) = world_with("a6471-named", &dir, |u| u).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
+    // Under a parent the world does not hold: it passes the gateway, and the world refuses it.
+    let nowhere = Id::new(Scope([0x77; 16]), 9).unwrap();
+    let got = send(
+        &mut c,
+        edit_intent_until(
+            creator,
+            1,
+            0,
+            &[define(nowhere, &format!("upload:{pending}"))],
+            now + 1_000_000,
+        ),
+    )
+    .await;
+    assert_ne!(got.kind, 1, "refused by the world: {got:?}");
+    let at = format!("/v2/uploads/{pending}");
+    let (status, early) = http(&base, "DELETE", &at, &token, b"").await;
+    println!("removing it at once: {status} {early}");
+    assert_eq!(status, 503, "{early}");
+    assert!(
+        early.contains("\"refused\":\"upload.unchecked\"")
+            && early.contains("may still reach the world"),
+        "{early}"
+    );
+    assert!(dir.join(&pending).is_file(), "kept");
+    let lapse = 1_000_000 + gatewayd::uploads::NAMED_SLACK_US + 300_000;
+    tokio::time::sleep(Duration::from_micros(lapse as u64)).await;
+    let (status, later) = http(&base, "DELETE", &at, &token, b"").await;
+    println!("after its expiry: {status} {later}");
+    assert_eq!(status, 200, "{later}");
+    assert!(!dir.join(&pending).exists(), "removed");
     let _ = std::fs::remove_dir_all(&dir);
 }
