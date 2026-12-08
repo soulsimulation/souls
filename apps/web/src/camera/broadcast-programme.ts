@@ -285,7 +285,9 @@ export function trajectory(o: TrajectoryIn): { kind?: 'track' | 'lead' | 'trail'
  *  a second); when the room ends, the planner's own shot. A still subject on a medium beat (on the programme, any beat
  *  but a high wide): an arc, asked until the planner takes it or says why not. None on a close, a high wide or a ride. */
 export class Trajectories {
-  private cur: { beat: object; at: number; ask: Prefer | null | undefined; roomAt: number; took: 'arc' | 'push' | null; done: boolean } | null = null;
+  /** The beat, when it began, the ask (undefined: not chosen yet) and for what (a walker, or a still subject: a Soul
+   *  that starts or stops walking mid-beat is asked afresh), when the room was last looked at, the move taken. */
+  private cur: { beat: object; at: number; ask: Prefer | null | undefined; walker: boolean; roomAt: number; took: 'arc' | 'push' | null; done: boolean } | null = null;
   private readonly seed: number;
   constructor(seed = 0) { this.seed = seed | 0; }
   reset(): void { this.cur = null; }
@@ -298,17 +300,21 @@ export class Trajectories {
    *  the camera; `prior`: the last two shots on screen; `space`: the view rose's `trackRoom`. */
   ask(beat: object & { wide?: boolean }, scale: string | null, input: SubjectIn, last: Subject | null, walking: boolean, eye: readonly number[], now: number,
     prior: readonly { move: string }[], space: { trackRoom?(path: ArrayLike<number>, side: 'left' | 'right', distance: number): number }): Prefer | null {
-    if (!this.cur || this.cur.beat !== beat) this.cur = { beat, at: now, ask: undefined, roomAt: -Infinity, took: null, done: false };
+    if (!this.cur || this.cur.beat !== beat) this.cur = { beat, at: now, ask: undefined, walker: false, roomAt: -Infinity, took: null, done: false };
     const tr = this.cur, lead = input.members[0];
     if (tr.done || !lead || beat.wide || input.close || input.rider || input.carrier || input.kind === 'ride' || (scale !== null && scale !== 'M')) return null;
     const s = last && last.id === lead.id ? last : null, moving = s ? s.moving : walking;
-    const on = s && Math.sin(Math.atan2(eye[2] - s.centre[2], eye[0] - s.centre[0]) - s.front) > 0 ? 'right' as const : 'left' as const;
+    if (tr.ask !== undefined && tr.walker !== moving) { tr.ask = undefined; tr.roomAt = -Infinity; }
+    tr.walker = moving;
+    // (on the first frame of a new lead the planner has not seen it yet: its stretch is then the page's own known
+    // future of it, the planner's input, straight on past its end as the planner's forecast goes)
+    const w = s ?? (moving ? known(input) : null);
+    const on = w && Math.sin(Math.atan2(eye[2] - w.path[2], eye[0] - w.path[0]) - w.front) > 0 ? 'right' as const : 'left' as const;
     const until = (beat as { until?: number }).until ?? Infinity, base = { on, medium: true, length: until - tr.at, prior, draw: unit(this.seed, `${lead.id}@${tr.at}`) };
     if (moving) {
-      // (the planner's forecast is needed: on the first frame of a new lead it has none yet)
-      if (!s || s.kind !== 'soul' || s.rider || !space.trackRoom || now - tr.roomAt < 0.5) return s && tr.ask ? tr.ask : null;
+      if (!w || input.kind !== 'soul' || !space.trackRoom || now - tr.roomAt < 0.5) return tr.ask ?? null;
       tr.roomAt = now;
-      const room = stretchRoom(s, space.trackRoom.bind(space));
+      const room = stretchRoom(w, space.trackRoom.bind(space));
       if (tr.ask === undefined) tr.ask = trajectory({ ...base, room, still: false });
       else if (tr.ask?.side && !room[tr.ask.side]) { tr.ask = null; tr.done = true; }
       return tr.ask ?? null;
@@ -323,6 +329,17 @@ export class Trajectories {
     if (!tr || !tr.ask?.move || !said?.move || said.why === 'wait') return;
     tr.done = true; if (said.taken) tr.took = said.move;
   }
+}
+
+/** #6512: a walker's stretch from the page's own known future of it (`MemberIn.future`) and its goal: what the planner
+ *  is given, before it has a forecast of its own. Null when it holds no way of travel. */
+function known(input: SubjectIn): Pick<Subject, 'path' | 'goal' | 'goalDist' | 'front'> | null {
+  const m = input.members[0], f = m.future ?? [], path = [m.p[0], m.p[1], m.p[2]];
+  for (let i = 0; i + 3 < f.length; i += 4) path.push(f[i + 1], f[i + 2], f[i + 3]);
+  const n = path.length - 3, dx = path[n] - path[0], dz = path[n + 2] - path[2];
+  if (Math.hypot(dx, dz) < 0.2) return null;
+  const goal = input.goal ?? null;
+  return { path: Float64Array.from(path), goal, goalDist: goal ? Math.hypot(goal[0] - m.p[0], goal[2] - m.p[2]) : Infinity, front: Math.atan2(dz, dx) };
 }
 
 /** #6512: whether the view rose shows room for a camera TRAJECTORY.distance m beside the walker's next stretch, left
