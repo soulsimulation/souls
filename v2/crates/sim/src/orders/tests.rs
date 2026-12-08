@@ -39,6 +39,145 @@ const TICK: Micros = 50_000;
 const DOOR: (i64, i64) = (2_300_000, 3_200_000);
 const HALF: i64 = 29_000_000;
 
+#[test]
+fn precise_follow_rejects_invalid_duration_without_claims_or_effects() {
+    let mut w = world();
+    let body = w.body(0, 0);
+    let leader = w.body(1400, 0);
+    let i = w.intent(
+        body,
+        "souls:follow",
+        Some(leader),
+        vec![(
+            4,
+            Value::Array(vec![super::int(-1_399_999), Value::Uint(0)]),
+        )],
+        20_000_000,
+    );
+    for tick in [0, -1] {
+        let wh = W {
+            floor: w.floor,
+            slots: &w.slots,
+            gone: false,
+        };
+        let error = w
+            .orders
+            .accept_precise_follow(&mut w.c, &wh, &i, w.mint.mint().unwrap(), 0, tick)
+            .unwrap_err();
+        assert_eq!(error.name, "order-follow-arrival");
+        assert!(w.orders.open(body).is_none());
+        assert!(w.orders.log.is_empty());
+        assert!(w.c.claims(body).unwrap().running().is_empty());
+    }
+    let mut public = i.clone();
+    public.parameters.insert(6, Value::Uint(1));
+    assert_eq!(
+        w.accept(&public).unwrap_err().name,
+        "order-parameter-unknown"
+    );
+}
+
+#[test]
+fn precise_follow_restart_ends_the_profile_before_any_input() {
+    let mut w = world();
+    let body = w.body(0, 0);
+    let leader = w.body(1400, 0);
+    let i = w.intent(
+        body,
+        "souls:follow",
+        Some(leader),
+        vec![(
+            4,
+            Value::Array(vec![super::int(-1_399_999), Value::Uint(0)]),
+        )],
+        20_000_000,
+    );
+    let id = w.mint.mint().unwrap();
+    let wh = W {
+        floor: w.floor,
+        slots: &w.slots,
+        gone: false,
+    };
+    w.orders
+        .accept_precise_follow(&mut w.c, &wh, &i, id, 0, TICK)
+        .unwrap();
+    assert_eq!(
+        w.orders.follow_arrival(body),
+        skills::close::FollowArrival::Exact { tick: TICK }
+    );
+    let hd = header(w.floor);
+    let parts = vec![Part::of_effects(hd.hash().to_bytes(), w.orders.log.clone()).unwrap()];
+    let drivers: Vec<_> =
+        w.c.claims(body)
+            .unwrap()
+            .running()
+            .keys()
+            .copied()
+            .collect();
+    for driver in drivers {
+        w.c.release(body, driver).unwrap();
+    }
+    let before = w.c.body(body).unwrap().pose;
+    w.orders = Orders::new();
+    assert!(
+        w.orders
+            .resume(&mut w.c, &wh, &parts, 1)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(w.orders.open(body).is_none());
+    assert!(w.orders.stage(&mut w.c, &wh, 1).1.controls.is_empty());
+    assert_eq!(w.c.body(body).unwrap().pose, before);
+    let ended: Vec<_> = w
+        .orders
+        .log
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter_map(end_reason)
+        .collect();
+    assert_eq!(ended, vec!["souls:follow-arrival-restart"]);
+    assert!(
+        !w.orders
+            .log
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|e| e.name.as_str() == INPUT)
+    );
+}
+
+#[test]
+fn precise_follow_yields_to_a_newer_ordinary_order() {
+    let mut w = world();
+    let body = w.body(0, 0);
+    let leader = w.body(1400, 0);
+    let i = w.intent(
+        body,
+        "souls:follow",
+        Some(leader),
+        vec![(
+            4,
+            Value::Array(vec![super::int(-1_399_999), Value::Uint(0)]),
+        )],
+        20_000_000,
+    );
+    let wh = W {
+        floor: w.floor,
+        slots: &w.slots,
+        gone: false,
+    };
+    w.orders
+        .accept_precise_follow(&mut w.c, &wh, &i, w.mint.mint().unwrap(), 0, TICK)
+        .unwrap();
+    let newer = w.intent(body, "souls:hold", None, vec![], 20_000_000);
+    let id = w.accept(&newer).unwrap();
+    assert_eq!(w.orders.open(body).unwrap().intent, id);
+    assert_eq!(
+        w.orders.follow_arrival(body),
+        skills::close::FollowArrival::Ordinary
+    );
+    assert_eq!(w.c.input(body).unwrap().velocity, Vec3::ZERO);
+}
+
 fn name(t: &str) -> Name {
     Name::new(t).expect("a name")
 }

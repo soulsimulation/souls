@@ -30,7 +30,9 @@
 //! - My Souls (W11, #2749): a new Soul's request may name its `world`. Each listed Soul also carries `world`, `name`,
 //!   `description`, `picture` (a `data:` URL) and `retire_asked`. Signed in: `POST /v1/account/souls/profile`
 //!   `{soul, name?, description?}`, `POST /v1/account/souls/picture` `{soul, picture: <base64url>}` and
-//!   `POST /v1/account/souls/retire` `{soul, confirm: true}`. The agent asks a retire with
+//!   `POST /v1/account/souls/retire` `{soul, confirm: true}`. A listed Soul's `portrait` (a `data:` URL, or null) is
+//!   the face its owner's world page drew of it, kept by `POST /v1/account/souls/portrait` `{soul, portrait:
+//!   <base64url>}`, signed in (#7074). The agent asks a retire with
 //!   `POST /v1/pair/retire` `{token}`, which changes nothing until the owner's retire or keep
 //!   (`POST /v1/account/souls/keep` `{soul}`, signed in, which clears the ask). The agent sets its Soul's profile
 //!   with `POST /v1/pair/profile` `{token, name?, description?, picture?}` (`picture: null` clears it), answered with
@@ -63,15 +65,18 @@ fn refuse(status: u16, name: &str) -> Answer {
     json(status, json!({"refused": name}), name)
 }
 
-/// One of the owner's Souls as the list shows it; its picture as a `data:` URL (standard base64).
+/// An image as a `data:` URL (standard base64).
+fn data_url((format, bytes): &(String, Vec<u8>)) -> String {
+    let mut b = b64url(bytes).replace('-', "+").replace('_', "/");
+    b.push_str(&"=".repeat((4 - b.len() % 4) % 4));
+    format!("data:image/{format};base64,{b}")
+}
+
+/// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs.
 fn listed(m: &Mine) -> Value {
-    let picture = m.picture.as_ref().map(|(format, bytes)| {
-        let mut b = b64url(bytes).replace('-', "+").replace('_', "/");
-        b.push_str(&"=".repeat((4 - b.len() % 4) % 4));
-        format!("data:image/{format};base64,{b}")
-    });
     json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name, "description": m.description,
-           "picture": picture, "retire_asked": m.retire_asked})
+           "picture": m.picture.as_ref().map(data_url), "portrait": m.portrait.as_ref().map(data_url),
+           "retire_asked": m.retire_asked})
 }
 
 /// The signed-in account of a request, as W1 signs one in.
@@ -402,6 +407,7 @@ pub fn route(
                 Ok(m) => {
                     let mut row = listed(&m);
                     row["picture"] = json!(m.picture.as_ref().map(|(format, _)| format));
+                    row["portrait"] = json!(m.portrait.as_ref().map(|(format, _)| format));
                     json(200, json!({ "ok": true, "profile": row }), note)
                 }
                 Err(e) if e == "store" || e == "souls-file" => refuse(500, &e),
@@ -420,6 +426,7 @@ pub fn route(
             | "/v1/account/souls/revoke"
             | "/v1/account/souls/profile"
             | "/v1/account/souls/picture"
+            | "/v1/account/souls/portrait"
             | "/v1/account/souls/retire"
             | "/v1/account/souls/keep",
         ) => {
@@ -459,6 +466,12 @@ pub fn route(
                     match text(&b, "picture").and_then(|t| from_b64url(&t)) {
                         Some(file) => p.set_picture(&account, &soul, &file),
                         None => Err("picture".into()),
+                    }
+                }
+                "/v1/account/souls/portrait" => {
+                    match text(&b, "portrait").and_then(|t| from_b64url(&t)) {
+                        Some(file) => p.set_portrait(&account, &soul, &file),
+                        None => Err("portrait".into()),
                     }
                 }
                 // Never by following a link: a POST, signed in, that says it confirms.

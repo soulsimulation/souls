@@ -449,13 +449,6 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
   const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : [])));
-  // 0.134 T3: the bodies looping one activity's moves (a dance on one beat), by that activity.
-  const loops = new Map<string, Body[]>();
-  for (const b of bodies) for (const g of b.gestures ?? []) {
-    if (!g.run || !g.activity || !LOOPS.has(g.activity)) continue;
-    const l = loops.get(g.run) ?? [];
-    if (!l.includes(b)) loops.set(g.run, [...l, b]);
-  }
   for (const b of bodies) {
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
@@ -493,12 +486,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
       const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
-      // Dancers on one beat move in step: each names the first of them (by entity) its partner, whose phase the old
-      // renderer shares between partners; that first one names none.
-      const lead = g?.run && g.activity && LOOPS.has(g.activity)
-        ? (loops.get(g.run) ?? []).filter((o) => o.entity < b.entity && gestureNow(o.gestures, t)?.run === g.run).map((o) => o.entity).sort()[0] ?? null
-        : null;
-      const nextPartner = lead ?? (g && !g.hold && other ? other.entity : null);
+      // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
+      // never a guess from ids. Dancers on one beat start together, so they stay in step without one.
+      const nextPartner = g && !g.hold && other ? other.entity : null;
       if (k < ticks && nextPartner !== (partner ?? null)) { changes.push([k, b.entity, 'partner', nextPartner]); partner = nextPartner; }
       const press = pressAt(b.gestures, t), nextPress = JSON.stringify(press);
       const point = pointAimAt(b.gestures, t), nextPoint = JSON.stringify(point);

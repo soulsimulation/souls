@@ -100,7 +100,7 @@ test('an aimed gesture (0.134 B1) turns the standing body toward its target whil
   assert.equal(gestureFrom({ name: 'eden:clap', start: t0, ends: [t0 + 1] })!.toward, undefined, 'no target: unaimed');
 });
 
-test('0.134 T3: dancers on one beat dance on between cycles, in step (one partner phase), and stop after the last', () => {
+test('0.134 T3: dancers on one beat dance on between cycles, in step, and stop after the last; #6491: no partner from ids', () => {
   // Each cycle 0.8 s, the next on the next whole beat 0.3 s after it ends; aimed at the dancer's own body.
   const cycle = (node: string, start: number) => gestureFrom({ name: 'eden:dance', start, ends: [start + 400_000, start + 800_000], target: node, run: 'act-1' })!;
   const cycles = (node: string) => [cycle(node, t0), cycle(node, t0 + 1_100_000)];
@@ -112,12 +112,22 @@ test('0.134 T3: dancers on one beat dance on between cycles, in step (one partne
   for (const s of [0.4, 0.95, 1.5]) {
     assert.equal(at(s).v2_a.activity, 'dance', `A dances at ${s} s`);
     assert.equal(at(s).v2_b.activity, 'dance', `B dances at ${s} s`);
-    assert.equal(at(s).v2_b.state.partner, 'v2_a', 'B dances in step with A');
-    assert.equal(at(s).v2_a.state.partner ?? null, null, 'the first names none');
+    assert.equal(at(s).v2_b.state.partner ?? null, null, 'a dance at oneself names no partner (no id rule)');
+    assert.equal(at(s).v2_a.state.partner ?? null, null, 'nor does A');
     assert.ok(Math.abs(at(s).v2_a.yaw) < 0.01, 'a dance at oneself turns nothing');
   }
   assert.equal(at(0.4).v2_c.state.partner ?? null, null, 'another dance is not in step with this one');
   assert.equal(at((1_100_000 + 800_000 + LOOP_HOLD + 100_000) / 1e6).v2_a.activity, 'idle', 'stopped after the last cycle');
+});
+
+test('#6491: dancers in pairs each name the partner the world aims their move at, and only that one', () => {
+  // A and B a pair, C and D a pair, one activity on one beat: each move is aimed at the node's partner.
+  const cycle = (target: string) => gestureFrom({ name: 'eden:dance', start: t0, ends: [t0 + 400_000, t0 + 800_000], target, run: 'act-1' })!;
+  const body = (id: string, x: number, partner: string): Body =>
+    ({ entity: `v2_${id}`, node: `n-${id}`, soul: `s-${id}`, name: id, heading: 0, samples: [{ at: t0 - 1_000_000, p: [x, 0, 0] }], gestures: [cycle(`n-${partner}`)] });
+  const take = chunkOf([body('a', 0, 'b'), body('b', 600, 'a'), body('c', 2000, 'd'), body('d', 2600, 'c')], FROM, frame, 60).take as unknown as Take;
+  const e = sampleTake(take, 0.4).entities;
+  assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => e[`v2_${id}`].state.partner), ['v2_b', 'v2_a', 'v2_d', 'v2_c'], 'each its own partner');
 });
 
 test('0.134 T2: holding hands side by side, the left one holds with its right hand; let go, the arms come down', () => {

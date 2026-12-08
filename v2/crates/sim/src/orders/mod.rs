@@ -44,6 +44,7 @@ use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, show};
+use skills::close::FollowArrival;
 use skills::orders::{F_LINE, FOLLOW, HOLD, Hold, QUEUE, Queue, follow};
 
 use crate::controller::{Controller, Driver, Part as Set, Stance};
@@ -187,6 +188,7 @@ pub struct Take {
 }
 
 struct Open {
+    arrival: FollowArrival,
     order: Order,
     driver: Driver,
     last: Option<ControllerInput>,
@@ -509,6 +511,44 @@ impl Orders {
         id: Id,
         now: Micros,
     ) -> R<()> {
+        self.accept_with_arrival(c, w, intent, id, now, FollowArrival::Ordinary)
+    }
+
+    /// Trusted internal completion profile; the public Follow parameter schema is unchanged.
+    pub fn accept_precise_follow(
+        &mut self,
+        c: &mut Controller,
+        w: &dyn Where,
+        intent: &Intent,
+        id: Id,
+        now: Micros,
+        tick: Micros,
+    ) -> R<()> {
+        if tick <= 0 || intent.verb.as_str() != FOLLOW {
+            return refuse(
+                "order-follow-arrival",
+                "a Follow with a positive actual controller tick",
+            );
+        }
+        self.accept_with_arrival(c, w, intent, id, now, FollowArrival::Exact { tick })
+    }
+
+    pub fn follow_arrival(&self, body: Id) -> FollowArrival {
+        self.open
+            .get(&body)
+            .map_or(FollowArrival::Ordinary, |o| o.arrival)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accept_with_arrival(
+        &mut self,
+        c: &mut Controller,
+        w: &dyn Where,
+        intent: &Intent,
+        id: Id,
+        now: Micros,
+        arrival: FollowArrival,
+    ) -> R<()> {
         let named_open = |s: &Orders, seq: Option<u64>| {
             s.open
                 .values()
@@ -523,11 +563,26 @@ impl Orders {
             return Ok(());
         }
         let order = read(intent, id, now)?;
+        if matches!(arrival, FollowArrival::Exact { .. })
+            && !matches!(
+                order.what,
+                What::Follow {
+                    at: Some(_),
+                    beside: None,
+                    ..
+                }
+            )
+        {
+            return refuse(
+                "order-follow-arrival",
+                "exact completion requires an offset Follow",
+            );
+        }
         self.check(c, w, &order)?;
         if let Some(body) = named_open(self, intent.replaces) {
             self.end(c, w, body, REPLACED, now);
         }
-        self.begin(c, w, order, now, true)
+        self.begin(c, w, order, now, true, arrival)
     }
 
     /// What must hold for `o` to start: its target is there.
@@ -553,6 +608,7 @@ impl Orders {
         order: Order,
         now: Micros,
         record: bool,
+        arrival: FollowArrival,
     ) -> R<()> {
         let (body, until) = (order.body, order.expires);
         let skill: Box<dyn Skill> = match &order.what {
@@ -566,7 +622,7 @@ impl Orders {
                 beside,
                 at,
                 turn,
-            } => Box::new(follow(*leader, *band, *beside, *at, *turn, until)),
+            } => Box::new(follow(*leader, *band, *beside, *at, *turn, until).with_arrival(arrival)),
             What::Queue { .. } => Box::new(Queue { until }),
         };
         let driver = c.claim(body, &skill.shape())?;
@@ -590,6 +646,10 @@ impl Orders {
                 source.body = None;
             }
             ev.fields.insert(6, source.to_value());
+            if let FollowArrival::Exact { tick } = arrival {
+                ev.fields
+                    .insert(7, Value::Array(vec![Value::Uint(1), int(tick)]));
+            }
             self.entry(&order, now, ev);
         }
         // The claim cancelled any order this body held before (B2): it ends now, displaced.
@@ -631,6 +691,7 @@ impl Orders {
         self.open.insert(
             body,
             Open {
+                arrival,
                 order,
                 driver,
                 last: None,
@@ -934,6 +995,7 @@ impl Orders {
         now: Micros,
     ) -> R<Vec<Id>> {
         let mut sources: BTreeMap<Id, Intent> = BTreeMap::new();
+        let mut precise = std::collections::BTreeSet::new();
         for e in parts.iter().flat_map(|p| &p.effects) {
             for ev in e.events.iter().flatten() {
                 if ev.name.as_str() != ORDER {
@@ -946,7 +1008,11 @@ impl Orders {
                     name: "order-bad",
                     detail: e.to_string(),
                 })?;
-                sources.insert(read_id(id)?, Intent::read(&bytes)?);
+                let id = read_id(id)?;
+                if ev.fields.contains_key(&7) {
+                    precise.insert(id);
+                }
+                sources.insert(id, Intent::read(&bytes)?);
             }
         }
         let mut back = Vec::new();
@@ -976,9 +1042,14 @@ impl Orders {
                 }
             };
             order.body = o.body; // The trusted logged body, not a client-selected wire field.
-            let started = self
-                .check(c, w, &order)
-                .and_then(|()| self.begin(c, w, order.clone(), now, false));
+            if precise.contains(&o.intent) {
+                let ev = restart::ended(o.intent, "souls:follow-arrival-restart");
+                self.entry(&order, now, ev);
+                continue;
+            }
+            let started = self.check(c, w, &order).and_then(|()| {
+                self.begin(c, w, order.clone(), now, false, FollowArrival::Ordinary)
+            });
             match started {
                 Ok(()) => back.push(o.intent),
                 Err(r) => {
