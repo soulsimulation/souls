@@ -106,18 +106,23 @@ fn stalled(third: Vec3) -> (Bodies, Vec<Ended>, Vec<Effect>) {
     let mut b = ringed_south(third);
     let (mut ended, mut entries) = (Vec::new(), Vec::new());
     send(&mut b, w1(), id(6188), out());
-    for _ in 0..40 {
+    // Held behind the still body, its line aimed at its goal through the gap: where a form's stall watch finds it
+    // making no progress (it rocks there, its line at times aimed back behind it to make room).
+    let mut was = place(&b, w1());
+    loop {
         tick(&mut b, &mut ended, &mut entries);
         let p = place(&b, w1());
-        println!(
-            "#6188 probe t {} w1 ({}, {}) corner {:?}",
-            b.runner.now,
-            p.x - at1().x,
-            p.z - at1().z,
-            b.town.next_corner_toward(w1()).map(|(_, c, to)| (
-                (c[0] - at1().x, c[1] - at1().z),
-                to.map(|t| (t[0] - at1().x, t[1] - at1().z))
-            ))
+        let aimed = b
+            .town
+            .next_corner_toward(w1())
+            .is_some_and(|(_, c, _)| c == [out().x, out().z]);
+        if aimed && gap_of(p, was) < 2_000 && gap_of(p, at1()) > 200_000 {
+            break;
+        }
+        was = p;
+        assert!(
+            b.runner.now < 4_000_000,
+            "the walk stalls behind the still body"
         );
     }
     assert!(ended.is_empty(), "the walk is held, not ended: {ended:?}");
