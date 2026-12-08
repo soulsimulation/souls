@@ -11,7 +11,8 @@
 // worlds/, vendor/, .github/ ...) run every job; docs and tools-only changes run none (ci-ok still reports). A changelog
 // fragment beside other files selects nothing itself. The v2 legs each run on their own inputs (V2_PATHS).
 // No diff, an unreadable one or an empty one runs every job. Writes `matrix`, `any`, `scope` and `smoke` to $GITHUB_OUTPUT.
-// `smoke` (the browser local smoke, e2e/local-smoke.mjs) runs when apps/web, apps/server or e2e change, or with no diff.
+// `smoke` (the browser local smoke, e2e/local-smoke.mjs) runs when apps/web, e2e, v2/ (the world's programs and page) or
+// the start it uses (tools/playtest/arena/new-engine) change, or with no diff (#6564: no longer apps/server).
 //
 // The CI window (docs/testing.md#ci-window): a pull request run does its heavy jobs (the qualify matrix and the smoke)
 // whenever the PR is not a draft (--draft from the event), with no label, or when CI was requested for it by hand (--event request: `gh workflow run ci.yml --ref <branch> -f pr=<n>`, scoped by the PR's paths
@@ -180,7 +181,7 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
 }
 
 /** The local smoke job: changes under apps/web, apps/server or e2e; no diff or an empty one runs it too. */
-export const SMOKE_PATHS = /^(apps\/web|apps\/server|e2e)\//;
+export const SMOKE_PATHS = /^(apps\/web|e2e|v2|tools\/playtest\/arena\/new-engine)\//;
 export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.test(f));
 
 /** Events whose runs check everything regardless of the changed paths. */

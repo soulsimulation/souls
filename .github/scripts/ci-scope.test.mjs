@@ -127,7 +127,7 @@ test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing e
     assert.deepEqual(names(files), V2_NAMES, files.join());
     assert.deepEqual(jobsFor(files).include.map(j => j.leg), V2_LEGS);
     assert.equal(jobsFor(files).scope, 'none');
-    assert.equal(smokeFor(files), false);
+    assert.equal(smokeFor(files), true, 'the smoke draws a world of the new engine (#6564)');
   }
   for (const f of ['apps/server/src/world.ts', 'apps/web/src/App.tsx', 'docs/testing.md', 'tools/v2/x.mjs']) assert.ok(!names([f]).some(n => n.startsWith('v2')), f);
   for (const n of V2_NAMES) assert.ok(names(['pnpm-lock.yaml']).includes(n), `full scope includes ${n}`);
@@ -140,7 +140,7 @@ const plan = (files, event = 'merge_group') => run('--files', files.join(','), '
 test('affected paths: a client-only change runs the client and rust legs, not sim, worldd or WASM', () => {
   for (const event of ['merge_group', 'pull_request']) {
     const p = run('--files', 'v2/client/src/cli/souls.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
-    assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-client'], 'false'], event);
+    assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-client'], 'true'], event);
   }
   assert.deepEqual(names(['v2/client/src/hatch/hatch.test.mjs']), ['v2-rust', 'v2-sim', 'v2-client']);
   assert.deepEqual(names(['v2/client/src/history/history.mjs']), ['v2-rust', 'v2-wasm', 'v2-client']);
@@ -219,9 +219,9 @@ test('no usable base means run everything', () => {
   assert.deepEqual(changedFiles('abc', 'def', () => 'a\nb\n'), ['a', 'b']);
 });
 
-test('the local smoke runs for web, server and e2e changes, or with no base', () => {
-  for (const f of ['apps/web/src/main.ts', 'apps/server/src/world.ts', 'e2e/local-smoke.mjs']) assert.equal(smokeFor([f]), true, f);
-  for (const f of ['docs/testing.md', 'packages/kernel/src/x.ts', 'tools/playtest/x.mjs', 'apps/webby/x']) assert.equal(smokeFor([f]), false, f);
+test('the local smoke runs for web, e2e, v2 and its start\'s changes, or with no base; not for the old server (#6564)', () => {
+  for (const f of ['apps/web/src/main.ts', 'e2e/local-smoke.mjs', 'v2/crates/worldd/src/serve.rs', 'v2/web/src/main.ts', 'tools/playtest/arena/new-engine/old-page.mjs']) assert.equal(smokeFor([f]), true, f);
+  for (const f of ['apps/server/src/world.ts', 'docs/testing.md', 'packages/kernel/src/x.ts', 'tools/playtest/x.mjs', 'apps/webby/x', 'v2x/y']) assert.equal(smokeFor([f]), false, f);
   assert.equal(smokeFor(null), true);
 });
 
@@ -301,7 +301,7 @@ test('window CLI: the outputs ci.yml reads, for a draft, a ready PR with no labe
   assert.ok(out.selected.includes('latency'), 'the deferred jobs are still reported');
   assert.ok(out.daily.includes('server-0'), 'and the heavy legs left to after the merge');
   const inside = run(...server, '--event', 'pull_request', '--draft', 'false');
-  assert.deepEqual([inside.any, inside.smoke, inside.deferred], ['true', 'true', 'false'], 'a ready PR runs with no label');
+  assert.deepEqual([inside.any, inside.smoke, inside.deferred], ['true', 'false', 'false'], 'a ready PR runs with no label (the old server no longer selects the smoke, #6564)');
   assert.deepEqual(inside.matrix, names(['apps/server/src/world.ts']).filter(n => !JOBS.find(j => j.name === n).heavy));
   const requested = run(...server, '--event', 'request');
   assert.deepEqual([requested.scope, requested.deferred, requested.matrix], ['scoped', 'false', names(['apps/server/src/world.ts'])], 'a request is path-scoped, not full');
@@ -335,13 +335,13 @@ test('heavy legs: pull_request, merge_group and push runs select none; the daily
   const light = ['types-web', 'latency', 'soul-tools'];
   const pr = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["merge:ready"]');
   assert.deepEqual(pr.matrix, light, 'the light legs the paths pick still run on the PR');
-  assert.equal(pr.smoke, 'true', 'and the smoke');
+  assert.equal(pr.smoke, 'false', 'and not the smoke, which the old server no longer selects (#6564)');
   assert.deepEqual(pr.daily, names(['apps/server/src/world.ts']).filter(n => HEAVY.includes(n)));
   const group = run(...SERVER, '--event', 'merge_group');
-  assert.deepEqual([group.matrix, group.smoke, group.deferred], [light, 'true', 'false'], 'the queue runs the same light legs and the smoke');
+  assert.deepEqual([group.matrix, group.smoke, group.deferred], [light, 'false', 'false'], 'the queue runs the same light legs');
   assert.deepEqual(group.daily, pr.daily);
   const push = run(...SERVER, '--event', 'push');
-  assert.deepEqual([push.matrix, push.smoke, push.daily], [light, 'true', pr.daily], 'a push to main runs the same light set as its merge group');
+  assert.deepEqual([push.matrix, push.smoke, push.daily], [light, 'false', pr.daily], 'a push to main runs the same light set as its merge group');
   for (const event of FULL_EVENTS) {
     const main = run(...SERVER, '--event', event);
     assert.deepEqual([main.matrix, main.daily], [JOBS.map(j => j.name), []], `${event}: every heavy leg runs`);
@@ -358,8 +358,9 @@ test('ci-ok: a ready pull_request with only light legs green passes; a failed le
   const script = ok.slice(ok.indexOf('        run: |\n', ok.indexOf('SCOPE:')) + 15).split('\n').filter(l => l.startsWith('          ')).map(l => l.slice(10)).join('\n');
   assert.match(script, /test "\$SCOPE" = success/);
   const verdict = env => { try { execFileSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...env }, stdio: 'ignore' }); return 'pass'; } catch { return 'fail'; } };
-  const pr = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
+  const pr = run('--files', 'apps/web/src/main.ts', '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
   assert.equal(pr.deferred, 'false', 'the deferral step does not run');
+  assert.equal(pr.smoke, 'true');
   const needs = { SCOPE: 'success', REPO: 'success', QUALIFY: 'success', ANY: pr.any, SMOKE: 'success', SMOKE_SELECTED: pr.smoke };
   assert.equal(verdict(needs), 'pass');
   assert.equal(verdict({ ...needs, QUALIFY: 'failure' }), 'fail', 'a light leg that failed');
@@ -467,7 +468,8 @@ test('low-risk: exact prefixes; one file outside the allowlist runs the full bat
   for (const f of ['apps/server/src/world.ts', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
     assert.deepEqual(names([...LOW, f]), BY_DIFF_NO_PIN, f);
   assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), BY_DIFF_NO_PIN, 'an unmapped path, no fragment');
-  assert.equal(smokeFor([...LOW, 'apps/server/src/world.ts']), true);
+  assert.equal(smokeFor([...LOW, 'apps/web/src/main.ts']), true);
+  assert.equal(smokeFor([...LOW, 'apps/server/src/world.ts']), false, 'the old server no longer selects the smoke (#6564)');
 });
 
 test('low-risk: an empty, missing or unreadable diff runs the full battery', () => {
@@ -489,7 +491,7 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'apps/server/src/world.ts', 'changes/server.md'].join(','), '--event', 'merge_group');
-  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && j.name !== 'pickup' && j.name !== 'playtest').map(j => j.name), 'true']);
+  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && j.name !== 'pickup' && j.name !== 'playtest').map(j => j.name), 'false'], 'the old server selects no smoke (#6564)');
 });
 
 test('v2-worldd-nightly and v2-worldd-slots run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
@@ -605,7 +607,7 @@ test('green at head: a green head selects nothing and outputs green; a push, a c
   const green = run(...ready, '--green-at-head', 'true');
   assert.deepEqual([green.matrix, green.any, green.smoke, green.deferred, green.green], [[], 'false', 'false', 'false', 'true']);
   const red = run(...ready, '--green-at-head', 'false');
-  assert.deepEqual([red.any, red.smoke, red.green], ['true', 'true', 'false'], 'a head that was not green runs its jobs');
+  assert.deepEqual([red.any, red.smoke, red.green], ['true', 'false', 'false'], 'a head that was not green runs its jobs (the old server selects no smoke, #6564)');
   const closed = run(...SERVER, '--event', 'pull_request', '--draft', 'true', '--green-at-head', 'true');
   assert.deepEqual([closed.deferred, closed.green], ['true', 'false'], 'an earlier green never opens a closed window');
   for (const event of ['merge_group', 'push']) assert.equal(run(...SERVER, '--event', event).green, 'false', event);

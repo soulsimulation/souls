@@ -15,43 +15,54 @@ farm user. A job leaves `PLAYWRIGHT_BROWSERS_PATH` unset, and on the farm's Ubun
 
 ## Local smoke
 
-`local-smoke.md` is the quick proof that the app works: one command boots an isolated instance on a free port, opens
-the world list and one world, and checks that a person is drawn with no console errors and no failed requests. Any
-agent, laptop, cloud session or CI runner can run it; it takes about 30 seconds after the builds.
+`local-smoke.md` is the quick proof that the app works: one command starts the new engine's local world with the page
+in front of it, as on soul.game, makes one world on New world, pairs and joins one Soul, opens the world, and checks
+that the Soul is drawn with no console errors and no failed requests. Any agent, laptop, cloud session or CI runner can
+run it; after the builds it takes a few minutes, most of it the page waiting for its first frames under software GL.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm assets:pull --set web,runtime
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium
-node e2e/local-smoke.mjs --build                 # any free port; or --port 9950, or E2E_PORT=9950
+node e2e/local-smoke.mjs --build                 # any free block of ports; or --port 9950, or E2E_PORT=9950
 node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed clip of the whole run
 ```
 
-- **Isolated.** It runs the world launcher (`tools/world-launcher/launcher.mjs`) on the port and its one world on the
-  next two ports, with fake minds, dev sign-in and a data dir under the run directory. It creates a `hello-hamlet`
-  world as `dev:smoke` and one Soul, Ada. It refuses ports reserved in `e2e/config.mjs`, and ports in use.
-- **Checks**, step by step: the launcher answers healthy; a page whose code runs before `#root` is parsed (`main.css`
-  held back) still mounts once and shows New Soul, with no page error; the world list shows the world's card; clicking it opens
-  the world, whose canvas has a live WebGL context and draws Ada's figure (a skinned person rig) with no "could not be
-  prepared" notice; Explore → "Ada" → Enter follows her into the frame. The first of these page checks fails on any page
-  error; each later one on any console error, page error, failed request or HTTP error. Requests the page cancels itself (`net::ERR_ABORTED`, an AbortController
-  superseding a fetch) are listed as `cancelledRequests` and don't fail it.
-- **Output** in `.local/e2e/<UTC timestamp>/` (`--out` to choose): `summary.json` (status, commit, port, PIDs, timings,
-  every assertion, every error and failed request, teardown), `shots/1-world-list.png`, `2-world.png`,
-  `3-person.png`, `launcher.log`, and with `--clip` `clip.mp4` (`clip.webm` without ffmpeg).
-- **Teardown** always: it closes the browser and stops the launcher and its world by their exact PIDs, and records
-  in the summary that both are gone. The data dir is removed after a pass (`--keep-data` keeps it).
+- **What it starts** (#6564): `tools/playtest/arena/new-engine/old-page.mjs --create` with the run's data under the
+  run directory: `v2/tools/dev/run.sh` (world, gateway, directory with the dev sign-in, origin; it builds `v2/web`
+  each start), the launcher with no old world (it serves the page, `apps/web`, and makes worlds through the
+  directory), and the front door (`v2/tools/ops/proxy/soul-game.caddy`) on the port. run.sh alone serves no page at
+  `/w/<slug>/`. Nothing runs on the old server. The run uses the port and the next seven; it refuses ports reserved
+  in `e2e/config.mjs`, and ports in use. It needs `caddy` on `PATH` (or `CADDY`) and the engine's programs:
+  `V2_BIN` and `V2_REPLICA_PKG` when set (CI builds them), else this engine version's shared build
+  (`v2/tools/dev/engine-build.mjs`).
+- **Checks**, step by step: run.sh is ready and the page answers healthy with the dev sign-in; New world as the test
+  person Ada makes `smoke-hamlet` on the new engine; a Soul paired by Ada and named Ada joins it (no model runs: the
+  script's commands are its only controller); a page whose code runs before `#root` is parsed (`main.css` held back)
+  still mounts once and shows New Soul, with no page error; the world's canvas has a live WebGL context and draws
+  Ada's figure (a skinned person rig, found through the page's residents) with no "could not be prepared" notice;
+  Explore → "Ada" → Enter follows her into the frame. The first of these page checks fails on any page error; each
+  later one on any console error, page error, failed request or HTTP error. Requests the page cancels itself
+  (`net::ERR_ABORTED`, an AbortController superseding a fetch) are listed as `cancelledRequests` and don't fail it.
+- **Output** in `.local/e2e/<UTC timestamp>/` (`--out` to choose): `summary.json` (status, commit, ports, run.sh's
+  PID and world, the Soul, timings, every assertion, every error and failed request, teardown), `shots/2-world.png`,
+  `3-person.png`, `start.log`, the programs' logs under `data/logs` and `data/world/logs` (kept on a failure), and
+  with `--clip` `clip.mp4` (`clip.webm` without ffmpeg).
+- **Teardown** always: it closes the browser, ends the Soul's client, stops every process group the start made
+  (run.sh stops what it started), and records in the summary that run.sh is gone and every port of the run is free.
+  The data dir is removed after a pass (`--keep-data` keeps it).
 - **Exit** 0 pass, 1 a check failed, 2 a precondition is missing: the message names the command that fixes it
   (`--build` builds the web app and the viewer's static build when they are missing).
 - **People need the served character kit.** Preflight checks the selected `--mars-web` directory, otherwise the
-  launcher's `.lane/mars-web` overlay, otherwise `MARS_WEB_DIR` or the viewer build. It checks the kit manifest and
+  `.lane/mars-web` overlay, otherwise `MARS_WEB_DIR` or the viewer build. It checks the kit manifest and
   character animation file before launch. A valid viewer build does not repair an incomplete selected overlay.
   Pass `--mars-web <complete-isolated-overlay>` to select an already prepared overlay without changing the shared
   pointer. The V7 helper shows how it combines shared static assets with this checkout's modular assets. `--build`
   builds viewer assets only when the viewer directory is selected. These local checks do not qualify a production-CDN
   web build on loopback; production CDN/CORS behavior requires its live origin.
 
-- CI runs it on PRs that touch `apps/web`, `apps/server` or `e2e` (the `smoke` job in `.github/workflows/ci.yml`).
+- CI runs it on PRs that touch `apps/web`, `e2e`, `v2/` or `tools/playtest/arena/new-engine` (the `smoke` job in
+  `.github/workflows/ci.yml`, which builds the engine's programs and gets `caddy` first).
 - Use it as a PR's proof: upload `summary.json` and the screenshots (and the clip) with `node tools/proof/upload.mjs`.
   It is a scripted e2e, so it proves the page loads and draws; a T2 change still needs a clip of its own journey
   (the `proof` skill).

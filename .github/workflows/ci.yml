@@ -424,15 +424,16 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then echo "No body-authoring tests in this tree."; exit 0; fi
           node --experimental-transform-types --test --test-concurrency=1 "${files[@]}"
 
-  # The local smoke (e2e/local-smoke.mjs, docs/testing/e2e.md#local-smoke): an isolated fake-mind instance, the world
-  # list and one world in headless Chromium (SwiftShader, no GPU), a person drawn, no console errors or failed requests.
+  # The local smoke (e2e/local-smoke.mjs, docs/testing/e2e.md#local-smoke): the new engine's local world (run.sh) with
+  # the page in front of it, a world made on New world, one Soul joined and drawn in headless Chromium (SwiftShader, no
+  # GPU), no console errors or failed requests. Nothing runs on the old server (#6564).
   smoke:
     needs: scope
     if: needs.scope.outputs.smoke == 'true'
     # Always GitHub-hosted, whatever CI_HEAVY_RUNNER says: `playwright install --with-deps` installs Chromium's system
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.e2e/browsers
     steps:
@@ -476,8 +477,51 @@ jobs:
           sudo sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' \
             /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
           pw_install
+      # The engine's programs as the v2 legs build them: the pinned toolchain and the one v2 cargo cache, restored only
+      # (the v2 rust leg saves it). run.sh's programs (debug, as run.sh builds them in CI), register-world, which the
+      # start registers the world's creator with, and replica's WASM package, as v2/tools/ci.sh makes it.
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+          cargo --version
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-${{ runner.os }}-
+      - name: Build the engine's programs
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --locked -p assets --bin assets-check
+          cargo build --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # caddy for run.sh and the front door: the pinned release, checked against its published checksums (as timed-run.yml).
+      - name: Install caddy
+        env: { CADDY_VERSION: 2.10.0 }
+        run: |
+          case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) echo "::error::no caddy build for $(uname -m)"; exit 1;; esac
+          base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION" tgz="caddy_${CADDY_VERSION}_linux_$arch.tar.gz"
+          dir="$RUNNER_TEMP/caddy" && mkdir -p "$dir/bin"
+          curl -sSfL "$base/$tgz" -o "$dir/$tgz" && curl -sSfL "$base/caddy_${CADDY_VERSION}_checksums.txt" -o "$dir/checksums.txt"
+          (cd "$dir" && grep " $tgz\$" checksums.txt | sha512sum -c -) && tar -xzf "$dir/$tgz" -C "$dir/bin" caddy
+          echo "$dir/bin" >> "$GITHUB_PATH"
+          "$dir/bin/caddy" version
       - name: Local smoke
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
       # #5604: forced start failures against the build the smoke used: each shows its message and Try again opens the page
       - name: Start failures
@@ -491,7 +535,9 @@ jobs:
           path: |
             .local/e2e/ci/summary.json
             .local/e2e/ci/shots/
-            .local/e2e/ci/launcher.log
+            .local/e2e/ci/start.log
+            .local/e2e/ci/data/logs/
+            .local/e2e/ci/data/world/logs/
             .local/e2e/ci/boot-failure/results.json
           if-no-files-found: warn
           retention-days: 14
