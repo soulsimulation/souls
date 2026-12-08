@@ -44,3 +44,18 @@ test('domains: a POST that is not redirected, or a 302, is a problem', async () 
   assert.match(r.problems.join('\n'), /POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
   assert.match(r.problems.join('\n'), /GET https:\/\/sim\.eden\.art\/w\/eden\/\?view=map&x=1: 302 .*, want 301 or 308/);
 });
+
+test('poster: a page gets back in a moment (503, Retry-After, no-store) and an API path JSON naming retry; a bare 502 is a problem', async () => {
+  const stopped = (bare) => async (url) => {
+    const u = new URL(url);
+    if (bare) return new Response(null, { status: 502 });
+    if (u.pathname === '/v1/worlds') return answer(502, { refused: 'upstream-unavailable', retry: 5 }, { 'retry-after': '5' });
+    return new Response('<h1>Back in a moment</h1>', { status: 503, headers: { 'content-type': 'text/html', 'retry-after': '5', 'cache-control': 'no-store' } });
+  };
+  const ok = await frontCheck({ points: ['poster'], stopped: '/w/eden/', fetchImpl: stopped(false) });
+  assert.deepEqual(ok.problems, []);
+  const bare = await frontCheck({ points: ['poster'], stopped: '/w/eden/', fetchImpl: stopped(true) });
+  assert.equal(bare.problems.length, 2);
+  assert.match(bare.problems.join('\n'), /want 503 "back in a moment"/);
+  assert.match(bare.problems.join('\n'), /want JSON naming retry/);
+});

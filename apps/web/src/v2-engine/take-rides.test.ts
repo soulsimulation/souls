@@ -141,3 +141,48 @@ test('N14: in a still world (no part, only its pointer) the cabin and its rider 
   const f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT);
   assert.deepEqual([f.entities['alpine-cable-car#cabin-1'].p[2], f.entities[E].p[2]].map((x) => +x.toFixed(3)), [s, s], 'cabin and rider 4 m on, not held at 1 m');
 });
+
+// #6812: a ring of three seats that move with their cabins (a ride at (40, 0, 0) m, its seats 13 m round a centre 14.5 m
+// up, declared at the bottom and a third of a turn either side): their courses have them a third of a turn on, so the
+// seat declared high up (slot 3, 21 m) is at the bottom now.
+const R = 13_000, H = 14_500, at3 = (a: number): [number, number] => [Math.round(R * Math.cos(a)), Math.round(H + R * Math.sin(a))];
+const rests = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6].map(at3);
+const ringRide = { id: 'w.8', kind: 'eden:round_ride@1', parent: 'w.0', slot: null, pos: [40_000_000, 0, 0] as [number, number, number], rot, at: null,
+  origin: 'round-ride', slots: rests.map(([x, y], i) => [i + 1, x, y, 0, 0, 1]), seats: { 1: new Uint8Array([11]), 2: new Uint8Array([12]), 3: new Uint8Array([13]) } };
+const turned: CourseAt = (f) => { const [x, y] = at3([-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6][f[0] - 11] + (2 * Math.PI) / 3); return [BigInt(x * 1000), BigInt(y * 1000), 0n, 0n, 0n, 1_000_000n]; };
+
+test('#6812: a rider in a seat carried round its ring sits over its cabin floor wherever the seat is, never under the ground; the ring turns where the world has its seats', async () => {
+  const { coursePlaces } = await import('./course-samples.ts');
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, ringRide, { ...body, parent: 'w.8', slot: 3 }], removed: [] } });
+  for (let n = 0; n < 4; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(turned, [ringRide], p.from, p.to) } }); }
+  const tick = T0 / TICK_US + Math.round(1 / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+  const f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT), seated = f.entities[E];
+  // slot 3 is at the bottom seat's place (0, 1.5 m) now; its cabin floor is the ride's boarding height (1.5 m) under it.
+  // The seat is higher than the seated pose reaches from that floor, so the rider sits on the seat's point with its feet
+  // 0.3 m over the floor (seat top 1.2 m over its ground point)
+  assert.deepEqual([seated.p[0], seated.p[1], seated.p[2], seated.state.seatHeight].map((x) => +(x as number).toFixed(3)), [40, 0.3, 0, 1.2], 'the rider on its seat over its cabin floor at the bottom, not 19.5 m under it');
+  const turn = b.seatTurn('round-ride', T0 + 1_000_000);
+  assert.equal(turn?.axis, 'z');
+  assert.ok(Math.abs(turn!.angle - (2 * Math.PI) / 3) < 1e-3, `the ring a third of a turn on (${turn?.angle})`);
+  assert.equal(b.seatTurn('no-such-thing', T0), null);
+});
+
+// #6812: a body in a thing's slot names that thing in the take (`seatIn`), so the page draws it in the thing's drawn
+// frame; and a seat above what the seated pose reaches from the floor is drawn from a raised ground point, so the body
+// sits on the world's slot point (a horse), not on the floor under it. A raft here, with a low seat and a high one.
+test('a body in a thing\'s slot names the thing; a high seat is sat on at its point, feet off the floor', () => {
+  const raft = { id: 'w.5', kind: 'test:raft@1', parent: 'w.0', slot: null, pos: [4_000_000, 0, 2_000_000] as [number, number, number], rot, at: null,
+    origin: 'raft-id', slots: [[1, 0, 450, 0, 0, 1], [2, 1000, 1500, 0, 0, 1]], seats: undefined };
+  for (const [slot, seatTop, feet] of [[1, 0.45, 0], [2, 1.2, 0.3]] as const) {
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    const sitter = { ...body, parent: 'w.5', slot };
+    b.receive({ t: 'snapshot', s: { nodes: [world, raft, sitter], removed: [] } });
+    for (let n = 0; n < 6; n++) b.receive(part(n));
+    const c = b.view.takes.chunks[0], f = sampleTake(c.take as unknown as Take, 0.5).entities[E]!;
+    assert.equal(f.state.seatIn, 'raft-id', `slot ${slot}: in the raft`);
+    assert.ok(Math.abs((f.state.seatHeight as number) - seatTop) < 1e-9, `slot ${slot}: seat ${f.state.seatHeight}`);
+    // the drawn seat top (ground point + seat height) is the world's slot point
+    assert.ok(Math.abs(f.p[1] - feet) < 1e-6 && Math.abs(f.p[1] + seatTop - (slot === 1 ? 0.45 : 1.5)) < 1e-6, `slot ${slot}: ground point ${f.p[1]}`);
+  }
+});

@@ -28,7 +28,8 @@ export const AUDIENCES = Object.freeze(['agents', 'humans', 'both']);
 /** The one public contact, a role address at soul.game (the terms page names it); every other address is private. */
 export const CONTACT_EMAIL = 'hello@soul.game';   // scrub-guard: allow (the public role address Gene chose)
 const PRIVATE = [
-  [/(?:\/Users\/|\/home\/|(?:^|[\s(`'"=])~\/)/m, 'private.local-path'],
+  // `~/souls/` is the one path under `~/` a page may name: where every computer keeps the Souls client
+  [/(?:\/Users\/|\/home\/|(?:^|[\s(`'"=])~\/(?!souls\/))/m, 'private.local-path'],
   [/\b(?:127\.0\.0\.1|localhost|0\.0\.0\.0)\b/, 'private.local-host'],
   [/\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b/, 'private.ip'],
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/, 'private.email'],

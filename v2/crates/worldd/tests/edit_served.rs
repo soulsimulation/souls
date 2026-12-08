@@ -4956,13 +4956,22 @@ impl Hand {
 
 /// Every part the served world has logged, in order.
 fn logged(w: &Seeded) -> Vec<replica::effects::Part> {
+    logged_all(w)
+        .into_iter()
+        .filter(|p| !p.effects.is_empty())
+        .collect()
+}
+
+/// Every part of the world's log, in order, each entry with no effects among them: a tick whose only news is where its
+/// bodies are writes one, and a walk's last body rows can sit there (#5620). Every reader of the body rows
+/// (`answers::BODIES`) reads through this, not [`logged`].
+fn logged_all(w: &Seeded) -> Vec<replica::effects::Part> {
     sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
         .unwrap()
         .records
         .into_iter()
         .filter(|r| !sim::recorder::is_input(r))
         .map(|r| replica::effects::Part::read(&r).unwrap())
-        .filter(|p| !p.effects.is_empty())
         .collect()
 }
 
@@ -5093,17 +5102,33 @@ fn body_of(w: &Seeded, soul: Id) -> Id {
 
 /// Where body `body` last stood, as the log's body rows have it (bodies are not written to the tree as they walk).
 fn body_at(w: &Seeded, body: Id) -> Vec3 {
+    last_row_in(&logged_all(w), body).expect("a body row").0
+}
+
+/// The old reader of [`body_at`], kept to show what it missed (#5620): `body`'s last row among the log's entries with
+/// effects only ([`logged`]), with its tick. A walk's last rows can sit in entries with none, so it can be short of
+/// where the body rests.
+fn body_at_last_effect(w: &Seeded, body: Id) -> (Vec3, u64) {
+    last_row_in(&logged(w), body).expect("a body row")
+}
+
+/// `body`'s last body row in `parts`: its place and the tick of the part that holds it.
+fn last_row_in(parts: &[replica::effects::Part], body: Id) -> Option<(Vec3, u64)> {
     let mut at = None;
-    for p in logged(w) {
+    for p in parts {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 if b == body {
-                    at = Some(pose.position);
+                    let tick = match p.rest.get(&answers::TICK) {
+                        Some(Value::Uint(n)) => *n,
+                        _ => 0,
+                    };
+                    at = Some((pose.position, tick));
                 }
             }
         }
     }
-    at.expect("a body row")
+    at
 }
 
 fn v3(x: i64, y: i64, z: i64) -> Vec3 {
@@ -6639,7 +6664,7 @@ impl StandCrew {
     /// the log's body rows have them.
     fn rows(&self, (from, mut f, mut b): (usize, Vec3, Vec3)) -> Vec<(Vec3, Vec3)> {
         let mut out = Vec::new();
-        for p in &logged(&self.w)[from..] {
+        for p in &logged_all(&self.w)[from..] {
             if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
                 for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
                     match id {
@@ -6657,7 +6682,7 @@ impl StandCrew {
     /// The front's crew walk to `to`, the load's heading east, its back `span` behind: its end and its mark ([`Self::rows`]).
     fn led(&mut self, to: Vec3, span: i64) -> (Got, (usize, Vec3, Vec3)) {
         let mark = (
-            logged(&self.w).len(),
+            logged_all(&self.w).len(),
             body_at(&self.w, self.fb),
             body_at(&self.w, self.bb),
         );
@@ -8101,7 +8126,7 @@ fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
     }
     let body = body_of(&w, w.souls[0]);
     let mut way = Vec::new();
-    for p in logged(&w) {
+    for p in logged_all(&w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             way.extend(
                 rows.iter()
@@ -9292,7 +9317,7 @@ fn stand_now(w: &Seeded, a: Id, b: Id) -> Option<(Vec3, Vec3)> {
     };
     let (a, b) = (body(a)?, body(b)?);
     let mut at = BTreeMap::new();
-    for p in logged(w) {
+    for p in logged_all(w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 at.insert(id, pose.position);
@@ -12178,3 +12203,6 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
         "names the slot's turn: {got:?}"
     );
 }
+
+#[path = "edit_served/outline_slots.rs"]
+mod outline_slots;

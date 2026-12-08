@@ -662,3 +662,37 @@ test('a default body takes its hands from the world node\'s default family; with
   assert.equal(recordOf({ ...family, resources: family.resources.slice(0, 1) }), undefined, 'a family that names no hand adds nothing');
   assert.equal(nativeHandsOf(recordOf(family, { body: 'ab'.repeat(32) })), undefined, 'a body wearing a catalogue body is its kind file\'s to describe');
 });
+
+// #6361: the ticker's and heard turns' "already shown" keys are kept for a minute of world time, as spoken lines' are.
+const secondPart = (n: number, extra: object = {}) =>
+  ({ t: 'part' as const, p: { number: n, from: T0 + n * 1_000_000, to: T0 + (n + 1) * 1_000_000, nodes: [], removed: [], samples: [], ...extra } });
+const seenOf = (b: V2Bridge) => b as unknown as { tickerSeen: Map<string, number>; heardSeen: Map<string, number> };
+
+test('a page open for days keeps a minute of ticker and heard keys, not every one it ever showed', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...body, parent: 'w.0' }], removed: [] } });
+  const PER = 5, N = 50_000;
+  for (let n = 0; n < N / PER; n++) {
+    const at = (i: number) => T0 + n * 1_000_000 + i * 100_000;
+    // heard turns arrive on the member's stream between parts, and out of time order
+    for (let i = PER - 1; i >= 0; i--) b.heard({ conversation: 'c.1', speaker: 'b.7', at: at(i), words: 'hi' });
+    b.receive(secondPart(n, { happened: Array.from({ length: PER }, (_, i) => ({ at: at(PER - 1 - i), node: 'b.7', name: 'souls:wave' })) }));
+  }
+  const { tickerSeen, heardSeen } = seenOf(b);
+  assert.ok(tickerSeen.size < 1000, `ticker keys ${tickerSeen.size}`);
+  assert.ok(heardSeen.size < 1000, `heard keys ${heardSeen.size}`);
+  assert.equal(b.view.ticker.length, 40, 'every line was shown (the list keeps its last 40)');
+});
+
+test('inside the window a ticker event or a heard turn given again is shown once', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...body, parent: 'w.0' }], removed: [] } });
+  const wave = { moves: [{ body: 'b.7', name: 'souls:wave', start: T0 + 100_000, ends: [T0 + 900_000] }] };
+  const heard = { conversation: 'c.1', speaker: 'b.7', at: T0 + 200_000, words: 'meet me by the pond' };
+  b.heard(heard);
+  b.receive(secondPart(0, wave));
+  b.receive(secondPart(10, wave)); // ten seconds on, the same move again
+  b.heard(heard);
+  assert.deepEqual(b.view.ticker.map((l) => l.text), ['Ada waved']);
+  assert.equal(b.view.conversations.filter((m) => m.kind === 'conversation.turn').length, 1);
+});

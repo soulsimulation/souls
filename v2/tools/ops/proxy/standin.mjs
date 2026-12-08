@@ -8,9 +8,9 @@
 // /v2/kinds, the chat-app connector's card and its 401), and the real viewers' origin on a routes table naming eden and
 // new-town. sim.eden.art has no stand-in: the CDN redirects it before the machine sees it. Then, from outside with
 // front-check.mjs: before the install (must fail), `frontdoor-install.sh` as the owner runs it (production's paths and
-// ports swapped for the scratch host's), every point, the new system's parts (stream, gateway, pairing) with the
-// launcher stopped, `frontdoor-install.sh undo`, and again (must fail). The poster point is run with the launcher
-// stopped and reported, not required: the production file (soul-game-moved.caddy) has no poster today.
+// ports swapped for the scratch host's), every point; with the launcher stopped, the poster point (back in a moment for
+// a page, JSON naming `retry` for an API path, #6848) and the new system's parts (stream, gateway, pairing);
+// `frontdoor-install.sh undo`, and again (must fail).
 //   BRAIN_MODE=fake node v2/tools/ops/proxy/standin.mjs --web <the install's page folder> --today-web <apps/web build> [--keep]
 // (the page folder: the body files, v2/tools/ops/release/bodies.ts; the pairing card is the --today-web build's pair.html)
 // Needs caddy, curl and openssl on the path. Exit 0 when every step comes out as it should.
@@ -146,7 +146,7 @@ for (let i = 0; i < 100; i++) { try { await fetch(at(port.public) + '/robots.txt
 async function install(...args) {
   const env = { PATH: process.env.PATH, HOME: dir, ETC: etc, ROOT_UID: String(process.getuid()), RELOAD: `caddy reload --config ${caddyfile} --address localhost:${port.admin}`,
     SITE_LINE: at(port.public), FRONT: at(port.public), DIRECTORY: `127.0.0.1:${port.directory}`, ORIGIN: `127.0.0.1:${port.origin}`, MCP: `127.0.0.1:${port.mcp}`,
-    ROUTES: worldRoutes, WEB: todayWeb };
+    ROUTES: worldRoutes, WEB: todayWeb, POSTER: today };
   const r = await new Promise((ok) => execFile('bash', [join(here, 'frontdoor-install.sh'), ...args], { env, cwd: etc }, (e, out, err) => ok({ code: e ? e.code : 0, out: `${out}${err}` })));
   const last = r.out.trim().split('\n').at(-1);
   log(`frontdoor-install.sh ${args.join(' ') || 'install'} (exit ${r.code}): ${last}`);
@@ -170,17 +170,15 @@ try {
   const up = installed && await run('installed, everything up', { points: POINTS });
   await L.close();
   L = null;
-  const down = await run("installed, today's launcher stopped", { points: ['stream', 'gateway', 'pairing'], today: undefined });
-  const poster = await run("installed, today's launcher stopped: the poster (reported, not required: soul-game-moved.caddy has none)", { points: ['poster'], today: undefined, stopped: `/w/${slugs[1]}/` });
+  const down = await run("installed, today's launcher stopped: back in a moment, and the new system's parts", { points: ['poster', 'stream', 'gateway', 'pairing'], today: undefined, stopped: `/w/${slugs[1]}/` });
   L = await openLauncher(launcherCfg);
   const undone = await install('undo');
   const back = await run('undone (must fail as before the install)', { points: ['gateway', 'pairing'] }, true);
-  log(`the poster with the launcher stopped: ${poster ? 'shown' : 'not shown'}`);
   pass = !before && installed && up && down && undone && !back;
 } finally {
   for (const s of stops.reverse()) { try { await s(); } catch { /* stopping */ } }
   if (!pass) console.log(caddyLog.split('\n').filter((l) => /"level":"error"/.test(l)).slice(-5).join('\n'));
   if (!a.includes('--keep')) rmSync(dir, { recursive: true, force: true });
 }
-console.log(pass ? 'standin: PASS (fails before, passes installed, the new system up with the launcher stopped, fails again undone)' : 'standin: FAIL');
+console.log(pass ? 'standin: PASS (fails before, passes installed, back in a moment and the new system up with the launcher stopped, fails again undone)' : 'standin: FAIL');
 process.exitCode = pass ? 0 : 1;

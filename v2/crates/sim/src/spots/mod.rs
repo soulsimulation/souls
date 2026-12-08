@@ -104,9 +104,11 @@ pub const SWEEP_EVERY: Micros = 60_000_000;
 const LEVEL: i64 = 1_000_000;
 /// A place's way in (#6040). Within this of the asker, µm, a place is granted only if the asker's straight way to it
 /// keeps both radii and [`WAY_SLACK`] from every body at rest ([`way_shut`]); farther, only if bodies at rest have not
-/// walled it in ([`walled`]). So the places deep in a crowd go to those who can still walk in, in the order they
-/// arrive, whatever order their walks were sent in, and a walker asking again from inside a crowd keeps a place
-/// beside it.
+/// walled it in ([`walled`]) and the asker's straight way to it keeps as clear of the bodies at rest round the
+/// target, those among its table's places (#6776: a body beside a far asker shuts nothing, the line there is not yet
+/// the walk). So the places deep in a crowd go to those who can still walk in, in the order they arrive, whatever
+/// order their walks were sent in; a walker asking again from inside a crowd keeps a place beside it; and a walk
+/// granted again from outside a crowd is given a place at its edge, never one across it.
 pub const LANE: i64 = 6_000_000;
 /// Kept on top of both radii along a way out of a place, µm: the walk's own slack (`skills::route::SLACK`) and a margin.
 pub const WAY_SLACK: i64 = 20_000;
@@ -1621,6 +1623,21 @@ impl Spots {
                         .collect()
                 }
             };
+            // Of them, the bodies at rest among the table's own places: the crowd round the target (#6776).
+            let crowd: Vec<(Id, Vec3, Size)> = match walls {
+                false => Vec::new(),
+                true => {
+                    let mut b = (i64::MAX, i64::MIN, i64::MAX, i64::MIN);
+                    for q in tb.places.iter().map(|p| p.world) {
+                        b = (b.0.min(q.x), b.1.max(q.x), b.2.min(q.z), b.3.max(q.z));
+                    }
+                    rest_here
+                        .iter()
+                        .filter(|&&(_, o, _)| o.x >= b.0 && o.x <= b.1 && o.z >= b.2 && o.z <= b.3)
+                        .copied()
+                        .collect()
+                }
+            };
             // Whether place `p` is kept from the asker, `held` being the places held now. The chooser asks it of a place
             // only when it comes to weigh that place, so the rules below run for the few places it weighs, not for
             // every place of the table on every ask.
@@ -1675,8 +1692,15 @@ impl Spots {
                         // only the places given in its stead must have a way in.
                         || walls
                             && (p.ring, p.k) != (0, 0)
-                            && match way_from.filter(|w| flat(*w, p.world) <= LANE) {
-                                Some(w) => way_shut(&rest_here, a.who, *size, w, p.world),
+                            && match way_from {
+                                Some(w) if flat(w, p.world) <= LANE => {
+                                    way_shut(&rest_here, a.who, *size, w, p.world)
+                                }
+                                // From afar: not walled in, nor across the crowd round the target (#6776).
+                                Some(w) => {
+                                    walled(g, t.node, p, &rest_here, a.who, *size)
+                                        || way_shut(&crowd, a.who, *size, w, p.world)
+                                }
                                 None => walled(g, t.node, p, &rest_here, a.who, *size),
                             }
             };
