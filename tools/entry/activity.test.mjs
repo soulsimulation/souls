@@ -53,7 +53,7 @@ test('A3: an unknown key, or a role with no link count, is refused by name', () 
   assert.ok(errors.some((e) => e.path === 'roles.guest.size' && /unknown key/.test(e.reason)));
   assert.ok(errors.some((e) => e.path === 'roles.host.most' && /link's most/.test(e.reason)));
   const t = party();
-  t.roles.guest.places = {in: 'here', within_mm: 6000};
+  t.roles.guest.places = {in: 'here', posture: 'lie', within_mm: 6000};
   t.forms = {join_host: {}};
   const more = shortErrors(t);
   assert.ok(more.some((e) => e.path === 'roles.guest.places.posture'));
@@ -135,4 +135,20 @@ test('#6760: standing places on open ground expand to their hand-written entries
   assert.ok(errors.some((x) => x.path === 'roles.starter.join'), JSON.stringify(errors));
   assert.ok(errors.some((x) => x.path === 'roles.starter.howto'));
   assert.ok(errors.some((x) => x.path === 'roles.participant.places.within_mm'));
+});
+
+test('#6484: a member who stays where it is (no posture, no slots) joins by the link alone, and its cases pass', () => {
+  const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'band.json'), 'utf8'));
+  const e = expand(s);
+  assert.deepEqual(e.roles.player.places, {in: 'here', within_mm: 12000});
+  assert.equal(e.forms.join_player.takes, undefined);
+  assert.deepEqual(e.forms.join_player.steps, []);
+  assert.deepEqual(e.forms.join_player.effects.map((x) => x.change), ['link']);
+  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(validateEntry(e), []);
+  const {rules} = casesOf(e);
+  assert.ok(rules.cases.some((c) => c.name === 'band/join_player_every_need_met' && c.act.args === undefined));
+  assert.ok(!rules.cases.some((c) => c.name === 'band/join_player_its_place_is_taken'));
+  delete s.roles.player.places.within_mm;
+  assert.ok(shortErrors(s).some((x) => x.path === 'roles.player.places.within_mm'));
 });

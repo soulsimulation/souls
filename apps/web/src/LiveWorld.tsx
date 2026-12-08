@@ -108,6 +108,7 @@ import { earlyPosterShown, removeEarlyPoster, takeEarlyLayer, takeEarlyRender } 
 import { WorldWaterDetail, markHeight } from './WorldWaterDetail.ts';
 import { findSeats, surveySeats } from './WorldSeatSurvey.ts';
 import { visitorPreviewHour } from './visitor-hour.ts';
+import { localHost } from './visitor-counts.ts';
 import { realClockOf, setEquatorSun } from './sun-site.ts';
 import { setWorldZone } from './world-zone.ts';
 import { clockEaser } from './clock-ease.ts';
@@ -149,6 +150,14 @@ import { LiveClock } from './live-clock.ts';
 type OldSceneKit=typeof import('./old-scene-kit.ts');
 let oldKit:OldSceneKit|null=null,oldKitLoad:Promise<OldSceneKit>|null=null;
 const NO_OLD_PROFILES:OptionalAppearanceProfiles=Object.freeze({understory:false,nativeSocial:false});
+/** #6508: what stands in for the viewer's own Souls in Broadcast's lean, or null for the prop: none on a clean feed page
+ *  (`?feed=1`, #2492); on a local development host `?mine=<Soul id>[,<Soul id>]` (the camera reel's signed-out pages). */
+function broadcastMineStandIn():readonly string[]|null{
+  if(typeof location==='undefined')return null;
+  const q=new URLSearchParams(location.search);
+  if(q.get('feed')==='1')return [];
+  return localHost(location.hostname)&&q.has('mine')?(q.get('mine')??'').split(',').filter(Boolean):null;
+}
 const loadOldKit=()=>oldKitLoad??=import('./old-scene-kit.ts').then(m=>oldKit=m,e=>{oldKitLoad=null;throw e;});
 if(!newWorld)void loadOldKit().catch(()=>{});
 import { cameraModeAfterGesture, createWorldViewerHandle, viewerPresentation, type WorldViewerHandle, type WorldViewerState } from './WorldViewer.ts';
@@ -230,7 +239,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 type ShotPin = { eye: number[]; at: number[]; lifted: number; closer: number; raised: number };
 const shotPin = (): ShotPin | null => { const p = (window as unknown as { __shotCamera?: ShotPin }).__shotCamera; return p && p.eye?.length === 3 && p.at?.length === 3 && [...p.eye, ...p.at].every(Number.isFinite) ? p : null; };
 
-export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle, onViewerState, onInitialProgress, hideControls = false, embedded = false, hideSoulInfo = false, publishSpeechAnchors = false, humanPresets = false, viewportInsets, depictionBeatAt, edenExpansion = false, edenExpected = false, localClassroomPresentation, bootWorldId, ownedIds }: {
+export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle, onViewerState, onInitialProgress, hideControls = false, embedded = false, hideSoulInfo = false, publishSpeechAnchors = false, humanPresets = false, viewportInsets, depictionBeatAt, edenExpansion = false, edenExpected = false, localClassroomPresentation, bootWorldId, ownedIds, mySoulIds }: {
   sim: Souls; selected: string | null;
   /** #892: 'chip' when a touch followed this Soul: the App shows its bottom chip, not the full card. */
   onSelect(id: string | null, how?: 'chip'): void;
@@ -261,6 +270,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
   bootWorldId?:string;
   /** #2195: the viewer's own Souls: their name cards show first and stand out from a high or far camera. */
   ownedIds?:readonly string[];
+  /** #6508: the signed-in viewer's own Souls in this new-engine world (useV2AccountSouls): Broadcast leans toward them. */
+  mySoulIds?:readonly string[];
 }) {
   const mount = useRef<HTMLDivElement>(null);
   const ownerMemory = useRef<SceneOwnerMemory>({}), owner = sceneOwner(sim.conn.welcome, bootWorldId, ownerMemory.current);
@@ -295,8 +306,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
   const entitiesAt = useCallback((seq: number) => entityLayerRef.current?.entitiesAt(seq) ?? null, []);
   /** Entity worlds: the person's camera across scene re-mounts of this page (framed once, on first arrival). */
   const entityView = useRef<{eye:[number,number,number];target:[number,number,number];pending?:boolean;broadcast?:boolean}|null>(null);
-  const context = useRef({ placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds });
-  context.current = { placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds };
+  const context = useRef({ placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds, mySoulIds });
+  context.current = { placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds, mySoulIds };
   const past = useRef<Past | null>(null);
   /** The world's tick now as a seek was told it, where that is later than the stream's (headNow). */
   const nowFloor = useRef<{ tick: number; at: number } | null>(null);
@@ -565,7 +576,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const sunCache=light.baked?new SunShadowCache(renderer,scene,light.sun,light.baked,{enabled:()=>look.enabled&&look.follow&&entityLayer.active&&!expansion&&!eyes&&entityLayer.freezeSettled,statics:()=>{const out=entityLayer.shadowStatics([]);out.push(entityBatches.group,staticBatches.group);return out;},revision:()=>entityLayer.shadowRevision}):null;
     const broadcast = new WorldBroadcast();if(earlyWanted)broadcast.openingShown();  // phone arrival: the card lifted over the opening view seconds ago; the live world opens on its Souls
     let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
-    broadcast.hints=()=>({chunks:broadcastChunks,soulEntity:id=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
+    const soulEntity=(id:string)=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,mineStandIn=broadcastMineStandIn();
+    broadcast.hints=()=>({chunks:broadcastChunks,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
     const followMotion=new WorldFollowMotion();
     let followTick:number|null=null,followEpoch:string|null=null;
     let previousCameraMode: WorldCameraMode = 'broadcast';

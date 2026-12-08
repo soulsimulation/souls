@@ -20,7 +20,8 @@ header; which public paths go where is [`front-paths.json`](front-paths.json), a
 | `mcp-worlds.mjs` | run by the connector's unit | the chat-app connector's worlds from the routes table |
 | `moved-standin.mjs`, `standin.mjs` | not installed | the local stand-ins that prove the production file and command, and the local world's file (below) |
 
-`sim.eden.art` keeps today's `tools/world-launcher/deploy/caddy/sim-eden-art.caddy`; `cdn-trust.snippet` stays in
+`sim.eden.art` is an old domain the CDN redirects whole to `soul.game` (#4972); the machine never sees it, and
+`tools/world-launcher/deploy/caddy/sim-eden-art.caddy` stays in the tree as history. `cdn-trust.snippet` stays in
 Caddy's global options.
 
 ## Install (the owner, or a release's move, on the production host, as root)
