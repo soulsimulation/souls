@@ -414,7 +414,7 @@ mod tests {
         );
     }
 
-    /// The lifter's place says the tilt: lying at the top end, standing at the base, its hands never above 1.9 m and
+    /// The lifter's place says the tilt: lying at the top end, standing at the base, its hands never above 1.65 m and
     /// never off the post, the tilt a unit direction that only rises as the lifter comes in.
     #[test]
     fn the_tilt_follows_the_lifter_and_its_hands_stay_under_reach() {
