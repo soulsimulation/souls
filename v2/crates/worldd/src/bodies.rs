@@ -4071,10 +4071,11 @@ mod taken_tests {
         );
     }
 
-    /// #6950: a co-member at rest on a walker's very place. The walker's walk to it ends, named, and does not hang: it
-    /// stands as near as the body at rest allows, a body's clearance from it, and names it as what held it off.
+    /// #6950: a co-member at rest on a walker's very place keeps it: the walker is granted another place (a ring out,
+    /// as every crowded walk is), its walk ends there and does not hang, a body's room from the member, which is not
+    /// moved.
     #[test]
-    fn a_co_member_at_rest_on_a_walkers_place_holds_it_off_by_name() {
+    fn a_co_member_at_rest_on_a_walkers_place_keeps_it() {
         let (walker, member) = (id(1), id(2));
         let place = Vec3::new(0, 0, 30 * M);
         let (mut b, ground) = world(&[(walker, Vec3::new(0, 0, 33 * M)), (member, place)]);
@@ -4108,7 +4109,6 @@ mod taken_tests {
             nearest = nearest
                 .min((i128::from(p.x - place.x).pow(2) + i128::from(p.z - place.z).pow(2)).isqrt());
         }
-        let walk = walk.expect("a walk to the place");
         let moved = b
             .runner
             .controller
@@ -4116,18 +4116,12 @@ mod taken_tests {
             .expect("a body")
             .pose
             .position;
-        println!(
-            "walk ended {ended:?}; short {:?}; held off by {:?}; nearest {nearest} µm; the member at rest moved {} µm",
-            b.stopped_short.get(&walk),
-            b.held_off_by.get(&walk),
-            (i128::from(moved.x - place.x).pow(2) + i128::from(moved.z - place.z).pow(2)).isqrt()
-        );
-        assert!(ended.is_some(), "the walk ended");
+        println!("walk ended {ended:?}; nearest the member {nearest} µm");
+        assert!(walk.is_some() && ended.is_some(), "the walk ended");
         assert_eq!(moved, place, "the member at rest is not moved");
         assert!(
             nearest >= 2 * i128::from(Size::Standard.radius_mm()) * 1000,
             "the walker came {nearest} µm from the member at rest"
         );
-        assert_eq!(b.held_off_by.get(&walk), Some(&member), "held off by name");
     }
 }

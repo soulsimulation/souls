@@ -143,6 +143,62 @@ const WAYS: [(i64, i64); 16] = [
     (924, -383),
 ];
 
+/// How far a place may be stepped off a member at rest of the asker's own activity to clear it, µm (#6950).
+pub const NUDGE: i64 = 200_000;
+
+/// Where `asker` (of class `size`) may stand for place `p` of a table on `node`, by the bodies at rest in `still`
+/// (each with its class, in the ground's frame), `None` when one keeps it from the asker (#5617): every body at rest
+/// keeps both radii from a place (and 140 mm more for any pair but two standard bodies, or a fine place). A place
+/// that only members at rest of the asker's own activity (`places_of`) keep, and that stepping straight off them by at
+/// most [`NUDGE`] clears of every body at rest, onto ground the asker stands on, is the asker's there (#6950): its
+/// shape's place, as near as the bodies at rest allow, never inside one. A place on another node's frame than the
+/// ground's, or a member standing on the place itself, keeps it.
+fn nudge(
+    still: &[(Id, Vec3, Size)],
+    places_of: &BTreeMap<Id, Id>,
+    asker: Id,
+    size: Size,
+    p: &Place,
+    g: &dyn Ground,
+    node: Id,
+) -> Option<Vec3> {
+    let fine = p.ring == 0 && p.k > 0;
+    let room = |s: Size| {
+        let both = size.radius_mm() + s.radius_mm();
+        let extra = if size == Size::Standard && s == Size::Standard && !fine {
+            0
+        } else {
+            140
+        };
+        (both + extra) * 1000
+    };
+    let within = |w: Vec3, s: Size, q: Vec3| (w.y - q.y).abs() < LEVEL && flat(w, q) < room(s);
+    let mine = places_of.get(&asker);
+    let mut q = p.world;
+    for &(who, w, s) in still {
+        if !within(w, s, q) {
+            continue;
+        }
+        let d = flat(w, q);
+        if mine.is_none() || places_of.get(&who) != mine || d == 0 || p.at != p.world {
+            return None;
+        }
+        let c = i128::from(room(s));
+        let (dx, dz) = (i128::from(q.x - w.x), i128::from(q.z - w.z));
+        let d = i128::from(d);
+        q = Vec3::new(
+            w.x + (dx * c / d) as i64 + dx.signum() as i64,
+            q.y,
+            w.z + (dz * c / d) as i64 + dz.signum() as i64,
+        );
+    }
+    (q == p.world
+        || (flat(q, p.world) <= NUDGE
+            && !still.iter().any(|&(_, w, s)| within(w, s, q))
+            && g.stand(node, q).is_some()))
+    .then_some(q)
+}
+
 /// Whether a body of class `size` walking straight from `from` to `to` (the ground's frame) passes within both radii
 /// and [`WAY_SLACK`] of a body at rest in `rest` ahead of it (#6040): `who` itself aside, and bodies on another level
 /// or behind it.
@@ -1682,18 +1738,10 @@ impl Spots {
                         })
                         // A body at rest there that asks for no place holds the place it stands on, by the same
                         // room as a holder of another target (#5617); a crew's member is not among them. A member of
-                        // the activity whose place is asked keeps the room a holder of one of its places keeps (#6950):
-                        // none between two standard bodies off a fine place, both radii and 140 mm else.
-                        || {
-                            let fine = p.ring == 0 && p.k > 0;
-                            let mine = self.places_of.get(&a.who);
-                            still.iter().any(|&(who, w, s)| {
-                                let co = mine.is_some() && self.places_of.get(&who) == mine;
-                                room(s, fine, co).is_some_and(|c| {
-                                    (w.y - p.world.y).abs() < LEVEL && flat(w, p.world) < c
-                                })
-                            })
-                        }
+                        // the activity whose place is asked keeps that room too, but the place is not kept from the
+                        // asker when stepping it at most [`NUDGE`] straight off the member clears it (#6950): it is
+                        // granted there ([`nudge`]).
+                        || nudge(still, &self.places_of, a.who, *size, p, g, t.node).is_none()
                         // A place bodies at rest have walled in is not granted (#6040): it goes to one who can walk in.
                         // The target's own spot is the asker's to reach, by the ladder's make-way if need be (A2-4);
                         // only the places given in its stead must have a way in.
@@ -1804,6 +1852,21 @@ impl Spots {
                             (t.node, &mut tb.expect("the table").places[i])
                         }
                     };
+                    // A place nudged off a member at rest of the asker's own activity is granted where it was
+                    // nudged to (#6950).
+                    let (to, world) =
+                        match overflow {
+                            Some(_) => (p.at, p.world),
+                            None => nudge(still, &self.places_of, a.who, *size, p, &g, t.node)
+                                .map_or((p.at, p.world), |q| {
+                                    let at = Vec3::new(
+                                        p.at.x + q.x - p.world.x,
+                                        p.at.y,
+                                        p.at.z + q.z - p.world.z,
+                                    );
+                                    (at, q)
+                                }),
+                        };
                     p.holder = Some(a.who);
                     self.held.insert(
                         a.who,
@@ -1812,8 +1875,8 @@ impl Spots {
                             order: a.order,
                             index: i,
                             size: *size,
-                            at: p.at,
-                            world: p.world,
+                            at: to,
+                            world,
                             place: (p.ring, p.k),
                             node,
                             overflow,
@@ -1825,7 +1888,7 @@ impl Spots {
                             who: a.who,
                             target: t,
                             place: (p.ring, p.k),
-                            to: p.at,
+                            to,
                             cost,
                             cause: Cause::Intent(a.order),
                             actor: Actor::World,
