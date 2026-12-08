@@ -443,6 +443,8 @@ pub struct Door {
     syncs: Sender<ToSync>,
     /// The gateway's connections: an ended one's answers go to the next ([`crate::handover`]).
     pub handover: Arc<crate::handover::Handover>,
+    /// A served test's clock (#6999): the intents handed to the clock thread so far, counted once each is queued.
+    pub counted: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Door {
@@ -456,14 +458,19 @@ impl Door {
             .measures
             .as_ref()
             .map_or((Stamps::default(), 0), |m| m.arrive());
-        self.events
+        let sent = self
+            .events
             .send(Event::Arrival {
                 bytes,
                 reply,
                 stamps,
                 key,
             })
-            .is_ok()
+            .is_ok();
+        if let Some(n) = &self.counted {
+            n.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        sent
     }
 }
 
@@ -494,6 +501,9 @@ pub struct Ran {
     pub ways_kept: (usize, usize),
     /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
     pub still: bool,
+    /// Lockstep: every answer frame the answers thread sent since the last report, in the order sent (#6999: a
+    /// served test's clock reads which intents its ticks answered).
+    pub answered: Vec<Vec<u8>>,
 }
 
 /// How a start found the world (K18c, #3176): from the newest checkpoint and the log after it, or the whole log.
@@ -1416,6 +1426,7 @@ impl World {
             measures: self.measures.clone(),
             syncs: self.syncs.clone(),
             handover: self.handover.clone(),
+            counted: None,
         }
     }
 
@@ -5464,6 +5475,11 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
+            // Two walking hand in hand hold each other: a follow with a place beside its leader.
+            let beside = e.following().into_iter();
+            b.runner.holding_each_other(
+                beside.filter_map(|(_, leader, follower, _, w)| w.map(|_| (leader, follower))),
+            );
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
             let groups = e.activity_groups();
             b.runner
@@ -5884,6 +5900,20 @@ impl Clock {
             }
             effects.extend(e.out());
             assembled = e.assembled();
+        }
+        // #5730: a run's entries keep the time their step was due (#3991: a timer's at its own due time, even after a
+        // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
+        // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
+        // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
+        let mut floor = self
+            .effects
+            .iter()
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(Micros::MIN);
+        for e in &mut effects {
+            e.envelope.at = e.envelope.at.max(floor);
+            floor = e.envelope.at;
         }
         if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
@@ -7319,6 +7349,7 @@ impl Clock {
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
             still: self.still(),
+            answered: Vec::new(),
         }
     }
 }
@@ -7430,8 +7461,11 @@ fn answer_loop<S: Storage + 'static>(
     syncs: Sender<ToSync>,
     text: Arc<Store>,
     halted: Option<Box<dyn FnOnce(String) + Send>>,
+    lockstep: bool,
 ) {
     let trace = std::env::var_os("SOULS_JOIN_DELIVERY_TRACE").is_some_and(|v| v == "1");
+    // Lockstep: the answer frames sent since the last report, handed to the next (`Ran::answered`).
+    let mut answered: Vec<Vec<u8>> = Vec::new();
     // A failed log or text store ends the thread for good (`sim::log` rule 6), said by name and handed to `halted`.
     let mut halted = halted;
     let mut halt = |why: String| {
@@ -7585,13 +7619,17 @@ fn answer_loop<S: Storage + 'static>(
                         if sent.is_ok() { "queued" } else { "closed" },
                     );
                 }
+                if lockstep {
+                    answered.push(frame);
+                }
             }
             for (waiters, frame) in t.bare {
                 for w in waiters {
                     let _ = w.send(frame.clone());
                 }
             }
-            if let Some((done, ran)) = t.ran {
+            if let Some((done, mut ran)) = t.ran {
+                ran.answered = std::mem::take(&mut answered);
                 let _ = done.send(ran);
             }
             if let Some(m) = &measures {
@@ -8448,6 +8486,7 @@ pub fn start<S: Storage + 'static>(
     let answer_text = Arc::clone(&text);
     let halted = cfg.halted.take();
     let batch_bytes = cfg.batch_bytes;
+    let answer_lockstep = cfg.lockstep;
     let answering = thread::Builder::new()
         .name("answers".into())
         .spawn(move || {
@@ -8464,6 +8503,7 @@ pub fn start<S: Storage + 'static>(
                 answer_syncs,
                 answer_text,
                 halted,
+                answer_lockstep,
             )
         })
         .map_err(io)?;

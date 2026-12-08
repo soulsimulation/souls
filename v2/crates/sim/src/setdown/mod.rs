@@ -332,10 +332,19 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
             continue;
         }
         let actual = xform_to(tree, h, tree.root()).ok();
+        // A turned node whose boxes cannot be read is left out, as a level box's unreadable row is: one bad node never
+        // stops another's set-down.
+        let tilted = match actual.as_ref().map(|x| solid::tilted(x.rot)) {
+            Some(Err(_)) => continue,
+            Some(Ok(t)) => t,
+            None => false,
+        };
         if let Some(x) = actual
-            && solid::tilted(x.rot).map_err(err)?
+            && tilted
         {
-            let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
+            let Ok(selected) = solid::now(n.fields(), x.pos, x.rot) else {
+                continue;
+            };
             let has_boxes = !selected.is_empty();
             for b in selected {
                 out.push(Foot {

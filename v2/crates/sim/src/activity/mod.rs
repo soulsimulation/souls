@@ -347,6 +347,10 @@ pub struct Activities {
     /// Members still taking their places, by activity (0.135 G3); each activity's frame once set, with the node its
     /// members stand on (None: they stand where they are); and each member's stand, its index in its role.
     placing: BTreeMap<Id, BTreeSet<Id>>,
+    /// Members marked to take their places again while still taking an earlier one (#6481: a shape changed under a
+    /// walk on its way), by (activity, body): the walk on its way ends at its old place, so its end does not place
+    /// them; they are given the new one.
+    again: BTreeSet<(Id, Id)>,
     frames: BTreeMap<Id, Option<(Id, places::Frame)>>,
     stands: BTreeMap<Id, BTreeMap<Id, usize>>,
     /// The member leading each hold that walks hand in hand (0.135 R1), by activity.
@@ -382,6 +386,7 @@ impl Activities {
             stalled: BTreeSet::new(),
             ending: BTreeSet::new(),
             placing: BTreeMap::new(),
+            again: BTreeSet::new(),
             frames: BTreeMap::new(),
             stands: BTreeMap::new(),
             leaders: BTreeMap::new(),
@@ -957,8 +962,8 @@ impl Activities {
     }
 
     /// A joiner of a started activity, written ([`Activities::claim_joiner`]'s `driver`): its claims held for
-    /// `activity`, and it takes its place (0.135 G3) and its members face their new middle (#423). Nothing when it
-    /// joined before the start.
+    /// `activity`, and it takes its place (0.135 G3; in a shape sized by its count, every member takes its place again,
+    /// #6481) and its members face their new middle (#423). Nothing when it joined before the start.
     fn seat_joiner(&mut self, activity: Id, body: Id, driver: Option<Driver>) {
         let Some(d) = driver else {
             return;
@@ -969,7 +974,9 @@ impl Activities {
         l.drivers.insert(body, d);
         let kind = l.kind.clone();
         self.hold(&kind, body, activity);
-        self.mark_places(activity, Some(body));
+        // #6481: a shape sized by its count takes one more place, so every member takes its place again.
+        let only = (!self.kinds[&kind].shaped()).then_some(body);
+        self.mark_places(activity, only);
         self.to_face.push(activity);
     }
 
@@ -1551,6 +1558,7 @@ impl Activities {
         self.talking.retain(|_, a| *a != activity);
         self.stalled.retain(|(a, _)| *a != activity);
         self.placing.remove(&activity);
+        self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
         self.stands.remove(&activity);
         self.leaders.remove(&activity);
@@ -1751,7 +1759,7 @@ impl Activities {
             // #6373: a member of a role that says it does not turn (hands on a load) is not turned.
             let turning = turners(kind, l);
             if kind.follows.is_none()
-                && kind.roles.iter().all(|r| r.stands.is_empty())
+                && !kind.places_anyone()
                 && l.node.members.len() > 1
                 && !turning.is_empty()
             {
@@ -1903,6 +1911,11 @@ impl Activities {
                 .beats
                 .entry(activity)
                 .or_insert_with(|| first_beat(line, at));
+            // A move that has ended is no longer the member's (#6481: a member of a shape waits for its own to end
+            // before it takes its place again, `pending_places`).
+            if let Some(l) = self.live.get_mut(&activity) {
+                l.moves.retain(|_, n| moves.record(*n).is_some());
+            }
             let l = &self.live[&activity];
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
             let due_now: Vec<(Member, Name)> = l
@@ -2009,8 +2022,8 @@ impl Activities {
         !self.ending.is_empty()
     }
 
-    /// Marks every member of `activity` (or only `only`) whose role says where it stands as still to take its place
-    /// (0.135 G3).
+    /// Marks every member of `activity` (or only `only`) whose role says where it stands, or stands in a shape (#6481), as
+    /// still to take its place (0.135 G3).
     pub(crate) fn mark_places(&mut self, activity: Id, only: Option<Id>) {
         let Some(l) = self.live.get(&activity) else {
             return;
@@ -2021,11 +2034,19 @@ impl Activities {
             .members
             .iter()
             .filter(|m| only.is_none_or(|b| b == m.body))
-            .filter(|m| kind.role(&m.role).is_some_and(|r| !r.stands.is_empty()))
+            .filter(|m| kind.role(&m.role).is_some_and(|r| kind.placed(r)))
             .map(|m| m.body)
             .collect();
         if !bodies.is_empty() {
-            self.placing.entry(activity).or_default().extend(bodies);
+            let placing = self.placing.entry(activity).or_default();
+            // #6481: one still on its way to an earlier place is given the new one when that walk ends.
+            self.again.extend(
+                bodies
+                    .iter()
+                    .filter(|b| placing.contains(b))
+                    .map(|b| (activity, *b)),
+            );
+            placing.extend(bodies);
         }
     }
 
@@ -2034,8 +2055,11 @@ impl Activities {
     /// (`sim::index::place_of`). An activity's frame is set once, from where its members stand, and only when they
     /// all stand on one node; otherwise, or when the frame cannot be set, every member keeps where it stands and is
     /// taken as placed, as is a member on another node than the frame's, farther from its middle than its role's
-    /// `within`, or with no stand left in its role. A member
-    /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds.
+    /// `within` (in a shape, that far beyond the shape's reach at the count now), or with no stand left in its role. A
+    /// member
+    /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds. A member
+    /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; on the beat, they all wait
+    /// until every move among them has ended, then walk together.
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
@@ -2052,10 +2076,33 @@ impl Activities {
                 continue;
             };
             let kind = &self.kinds[&l.kind];
+            // #6481: the members in a shape take the places it has for their count now, by their order.
+            let arranged: Vec<_> = l
+                .node
+                .members
+                .iter()
+                .map(|m| {
+                    let r = kind.role(&m.role);
+                    (r.map(|r| &r.name), r.and_then(|r| kind.arranged(r)))
+                })
+                .collect();
+            let in_shape = places::in_shapes(&arranged);
+            // How far the shape reaches from its middle at the count now: a member in it is walked from within its
+            // role's `within` beyond that (a ring of thirty is wider than a small ring's `within`).
+            let reach = in_shape
+                .iter()
+                .flatten()
+                .map(|(p, _)| (i128::from(p.x).pow(2) + i128::from(p.z).pow(2)).isqrt())
+                .max()
+                .map_or(0, |r| i64::try_from(r).unwrap_or(i64::MAX));
             // Each member's stand: the one it holds, else the first of its role no other member holds.
             let held = self.stands.entry(*activity).or_default();
             let mut stands = Vec::new();
-            for m in &l.node.members {
+            for (i, m) in l.node.members.iter().enumerate() {
+                if arranged[i].1.is_some() {
+                    stands.push((m.clone(), in_shape[i], reach));
+                    continue;
+                }
                 let role = kind.role(&m.role).map_or(&[][..], |r| r.stands.as_slice());
                 let k = match held.get(&m.body) {
                     Some(k) => Some(*k),
@@ -2075,7 +2122,7 @@ impl Activities {
                     }
                     None => None,
                 };
-                stands.push((m.clone(), k.and_then(|k| role.get(k).copied())));
+                stands.push((m.clone(), k.and_then(|k| role.get(k).copied()), 0));
             }
             let frame = *self.frames.entry(*activity).or_insert_with(|| {
                 let pos: Option<Vec<(Id, Vec3)>> =
@@ -2087,18 +2134,27 @@ impl Activities {
                 }
                 let first = stands
                     .iter()
-                    .find_map(|(_, s)| s.map(|s| s.0))
+                    .find_map(|(_, s, _)| s.map(|s| s.0))
                     .unwrap_or(Vec3::ZERO);
                 let pts: Vec<Vec3> = pos.iter().map(|p| p.1).collect();
                 places::Frame::of(&pts, first).ok().map(|f| (node, f))
             });
-            for (m, s) in stands {
+            // #6481: the members of a shape on the beat take their places together, once every move among them has
+            // ended (a move may hold its legs; the next waits until they have): one left standing at rest while the
+            // others walk holds the spot it stands on from their places (the spot tables, #5617).
+            if kind.beat && kind.shaped() && bodies.iter().any(|b| l.moves.contains_key(b)) {
+                continue;
+            }
+            for (m, s, reach) in stands {
                 if !bodies.contains(&m.body) {
                     continue;
                 }
                 // On the frame's node, and near enough its middle where the role says how near (never walked from
-                // far away).
-                let within = kind.role(&m.role).and_then(|r| r.within);
+                // far away); in a shape, that far beyond the shape's reach.
+                let within = kind
+                    .role(&m.role)
+                    .and_then(|r| r.within)
+                    .map(|w| w.saturating_add(reach));
                 let place = frame.filter(|(node, f)| {
                     at(m.body).is_some_and(|(n, p)| {
                         let (dx, dz) = (i128::from(p.x - f.origin.x), i128::from(p.z - f.origin.z));
@@ -2122,8 +2178,12 @@ impl Activities {
         out
     }
 
-    /// `body` has taken its place in `activity` (0.135 G3).
+    /// `body` has taken its place in `activity` (0.135 G3). One marked again on its way there (#6481) has taken an
+    /// earlier place: it is still to take the one it was given since.
     pub fn placed(&mut self, activity: Id, body: Id) {
+        if self.again.remove(&(activity, body)) {
+            return;
+        }
         if let Some(p) = self.placing.get_mut(&activity) {
             p.remove(&body);
         }
@@ -2235,6 +2295,7 @@ impl Activities {
             self.beats.remove(&activity);
         }
         self.stalled.remove(&(activity, body));
+        self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
             p.remove(&body);
         }
@@ -2246,8 +2307,17 @@ impl Activities {
         }
         if !self.live.contains_key(&activity) {
             self.placing.remove(&activity);
+            self.again.retain(|(a, _)| *a != activity);
             self.frames.remove(&activity);
             self.stands.remove(&activity);
+        } else if self.started(activity)
+            && self
+                .live
+                .get(&activity)
+                .is_some_and(|l| self.kinds[&l.kind].shaped())
+        {
+            // #6481: a shape sized by its count closes up: every member left takes its place again.
+            self.mark_places(activity, None);
         }
         if self.holding.get(&body) == Some(&activity) {
             self.holding.remove(&body);

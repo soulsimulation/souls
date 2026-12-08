@@ -8,7 +8,7 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { drawsOf, moduleOf } from '../../../../tools/entry/draws.mjs';
 import { DRAWS } from './draws.generated.ts';
-import { GESTURES, LOOP_HOLD, LOOPS, SEATED_GESTURES, gestureFrom, gestureOf } from './take-gestures.ts';
+import { GESTURES, LOOP_HOLD, LOOPS, SEATED_GESTURES, gestureFrom, gestureOf, juggleFrom } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
@@ -28,7 +28,8 @@ test('every move draws its drawing, and a move with none draws nothing: the page
   const known = new Set([...ACTIVITY_OVERLAYS, ...CYCLES, ...LYING, ...FACE_DOWN]);
   for (const move of moves) {
     const d = DRAWS[move], activity = gestureOf(`eden:${move}@1`);
-    if (!d || d.hold) { assert.equal(activity, null, `${move} plays no pose`); continue; }
+    // a hold is drawn with the member it reaches; a toss (#5064) from the held thing and the clock: neither is a pose
+    if (!d || d.hold || d.toss) { assert.equal(activity, null, `${move} plays no pose`); if (d?.toss) assert.ok(juggleFrom({ name: `eden:${move}@1`, start: 1, ends: [2, 3], target: 'set' })?.juggle, `${move} tosses the held thing`); continue; }
     assert.equal(activity, d.activity, move);
     assert.equal(d.activity, d.pose ?? `keys:${move}`, `${move}: a keyed move has its own id space`);
     assert.ok(known.has(activity!), `${move}'s ${activity} is drawn`);
@@ -37,7 +38,7 @@ test('every move draws its drawing, and a move with none draws nothing: the page
     assert.equal(SEATED_GESTURES.has(activity!), d.seated_ok, `${move} over a seat`);
     assert.equal(LOOPS.has(activity!), d.loop, `${move} loops`);
   }
-  assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold).length);
+  assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
 });
 
 // A drawing made of keys that loops: one hand from rest up to the head and back, over a 2 s move.
@@ -67,7 +68,7 @@ test('a move whose drawing loops is drawn for as long as its record runs, and on
     // a take chunk is a second of world time: each time is read from the chunk that holds it
     return (s: number) => sampleTake(chunkOf([body], FROM + Math.floor(s * 20), frame).take as unknown as Take, s % 0.05).entities.v2_l.activity;
   };
-  const looped = Object.entries(DRAWS).filter(([, d]) => d.loop && !d.hold), once = Object.entries(DRAWS).filter(([, d]) => !d.loop && !d.hold && !RETURNS.has(d.activity!));
+  const looped = Object.entries(DRAWS).filter(([, d]) => d.loop && !d.hold), once = Object.entries(DRAWS).filter(([, d]) => !d.loop && !d.hold && !d.toss && !RETURNS.has(d.activity!));
   assert.ok(looped.length && once.length);
   for (const [move, d] of [...looped, ...once]) {
     const at = drawnFor(move);

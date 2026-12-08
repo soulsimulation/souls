@@ -140,7 +140,7 @@ function inCar(entities: Record<string, Entity | undefined>, me: Entity): boolea
 
 /** A body's node id from its entity id on the page: `entityOf(node)`, with a letter added when the page gave the body
  *  a default look (take-bodies.ts entityWithLook). */
-const nodeFor = (w: Shared, entity: string) => w.nodeOf.get(entity) ?? w.nodeOf.get(entity.replace(/_[abc]$/, '')) ?? null;
+export const nodeFor = (w: Shared, entity: string) => w.nodeOf.get(entity) ?? w.nodeOf.get(entity.replace(/_[abc]$/, '')) ?? null;
 /** The entity the page draws for a body's node, among those drawn this frame. */
 function entityFor(entities: Record<string, Entity | undefined>, node: string): string | null {
   const base = entityOf(node);
@@ -182,7 +182,8 @@ export class NewFollow {
   private t = 0;
   private live = false;
   /** The space map without the ride the subject is on, and that ride's bounds this frame (rides.ts). */
-  private readonly space: OwnSpace;
+  /** (#6511: Broadcast's found views ask its rose for an aerial's side, `space.backdrop`) */
+  readonly space: OwnSpace;
   private own: Own[] = [];
   /** What of the ride a look at the subject may pass through in the drawn scene: all of it, or at rest the rider's place. */
   private through: Own[] = [];

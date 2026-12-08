@@ -119,7 +119,7 @@ import { Agent, createServer, request } from 'node:http';
 const WORLD_AGENT = new Agent({ keepAlive: false });
 const hopless = (h) => { const { connection: _c, 'keep-alive': _k, ...rest } = h; return rest; };
 import { clientErrors } from './client-errors.mjs';
-import { platformFeed } from './feed.mjs';
+import { platformFeed, shippedFrom } from './feed.mjs';
 import { healthDash } from './health-dash.mjs';
 import { readGlitches } from './glitches.mjs';
 import { usageRollup } from './usage.mjs';
@@ -348,7 +348,7 @@ export async function openLauncher(cfg = {}) {
   const pageFlights = new Map();   // #2515: the world page being asked of the world now, by its key: arrivals meanwhile wait for it
   const partCache = new MicroCache({ maxEntries: 256, maxTotalBytes: 64 * 2 ** 20 });   // snapshot parts: long-lived, so bounded in bytes too
   const errors = clientErrors({ dir: join(dataDir, 'client-errors'), build: BUILD, log, limits: cfg.clientErrorLimits });   // lane ERR, client-errors.mjs
-  const feed = platformFeed({ dataDir, log });   // #1876: the platform feed, feed.mjs
+  const feed = platformFeed({ dataDir, log, shipped: shippedFrom(join(webDir, 'changelog.html')) });   // #1876: the platform feed, feed.mjs; #6353: only releases that shipped
   const usage = usageRollup({ dataDir, log, startMs: cfg.usageStartMs, everyMs: cfg.usageEveryMs });   // #1942: <data>/usage.sqlite, usage.mjs
   const origin = `http://127.0.0.1:${port}`;
   const publicOrigin = (cfg.publicOrigin ?? origin).replace(/\/$/, '');

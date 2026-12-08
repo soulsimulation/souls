@@ -5,7 +5,8 @@
   "Update ONLY as its own reviewed commit: node tools/test-harness/bundle-budget/budget.mjs --build --write (or --from <gate>/candidate/out/suite/bundle/current.json --write).",
   "The gate never writes this file. Sizes are of a plain `pnpm --filter @souls/web build`, as the gate builds it.",
   "2026-10-22 (lane BUDGET): written from main 41a5b530e (live 3.62). Lane DEPS is removing the ~460 KB viem chunk (assets/toViemAccount-moo9TJem.js) in parallel; the integrator (STACK) re-runs --write as its own reviewed commit after DEPS merges, so the smaller sizes become the budget.",
-  "2026-12-08 (#5366): re-written after Broadcast lost its old path: main.js 624.4 -> 600.9 KB raw (the mars shot solver and the tracker left it); the other moves are drift since 5 Dec."
+  "2026-12-08 (#5366): re-written after Broadcast lost its old path: main.js 624.4 -> 600.9 KB raw (the mars shot solver and the tracker left it); the other moves are drift since 5 Dec.",
+  "2026-12-08 (#6577): assets/broadcast-page.js 16.1 -> 20.2 KB raw: the live director's stage hooks since the last write (#6510 eventful stories, #6977, 19.7 KB on main) and the move round a story (+0.5 KB: the round beat reported unplanned, begun and refuse); only this entry is changed."
  ],
  "source": {
   "sha": "612828e0a942c04001fe44cd6044ceb26cb50bd0",
@@ -33,7 +34,7 @@
   "assets/BrainPanels.js": {"files":1,"bytes":11668,"gzip":4238},
   "assets/branch-line.js": {"files":1,"bytes":15577,"gzip":6595},
   "assets/bridge.js": {"files":1,"bytes":24284,"gzip":9014},
-  "assets/broadcast-page.js": {"files":1,"bytes":16459,"gzip":6621},
+  "assets/broadcast-page.js": {"files":1,"bytes":20650,"gzip":8338},
   "assets/BuildBar.js": {"files":1,"bytes":14462,"gzip":5193},
   "assets/building.worker.js": {"files":1,"bytes":236270,"gzip":69998},
   "assets/camera-trace.js": {"files":1,"bytes":4664,"gzip":2165},

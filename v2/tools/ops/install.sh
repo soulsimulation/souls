@@ -21,11 +21,12 @@
 # its uploads checker assets-check,
 # directoryd, register-world, deploy, gateway-upgrade, import-world, publish-template, the origin and the page's files); data in
 # /var/lib/souls; settings in /etc/souls (751), the secrets file root-owned; the units souls.slice, worldd@ (with its drop-in), souls-gateway@,
-# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in) and souls-mcp (the chat-app connector,
-# which each release moves and starts: release.sh mcp_move).
+# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), souls-mcp (the chat-app connector,
+# which each release moves and starts: release.sh mcp_move), and souls-cost (a service and its timer).
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
 # (souls-alarms, O2 #2731), which it enables and starts: it wakes only worlds that went to sleep, and with none it
-# waits. Uninstall stops and disables it. It never reads or
+# waits; and the cost meter's timer (souls-cost.timer, #6588), which samples each world's use each minute and starts
+# nothing else. Uninstall stops and disables both. It never reads or
 # writes today's units, users, data, proxy, DNS or firewall: it refuses, changing nothing, when anything it would
 # make is already there and not its own (install.state records what it made).
 set -euo pipefail
@@ -42,10 +43,11 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-alarms.service souls-mcp.service)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service
+COST_TIMER=souls-cost.timer
 # Everything it may make, and so everything it may remove: the user, three folders it owns whole, its units.
 OWNED=("user $ACCOUNT" "tree $LIB" "tree $DATA" "tree $ETC" "tree $DROPIN" "tree $ALARMS_DROPIN")
 for u in "${UNIT_FILES[@]}"; do OWNED+=("file $UNITS/$u"); done
@@ -275,6 +277,14 @@ SOULS_OPS_DIRECTORY=http://127.0.0.1:$DIRECTORY_PORT"
   elif [ "$UNITS_CHANGED" = 1 ]; then
     act "restart $ALARMS" systemctl restart "$ALARMS"
   fi
+  # The cost meter's timer (#6588), beside it: a sample each minute, reading files and the units' state only. A
+  # changed unit is read at the next minute's start after the daemon-reload; nothing to restart.
+  if [ -n "$R" ] || ! systemctl is-enabled --quiet "$COST_TIMER" 2> /dev/null; then
+    act "enable $COST_TIMER" systemctl enable --quiet "$COST_TIMER"
+  fi
+  if [ -n "$R" ] || ! systemctl is-active --quiet "$COST_TIMER"; then
+    act "start $COST_TIMER" systemctl start "$COST_TIMER"
+  fi
 }
 
 # The machine: Linux with systemd 254 or later (worldd@ uses RestartSteps) and cgroup v2; node for the origin.
@@ -316,6 +326,10 @@ uninstall() {
   if recorded "file $UNITS/$ALARMS"; then
     if systemctl is-active --quiet "$ALARMS"; then act "stop $ALARMS" systemctl stop "$ALARMS"; fi
     if systemctl is-enabled --quiet "$ALARMS" 2> /dev/null; then act "disable $ALARMS" systemctl disable --quiet "$ALARMS"; fi
+  fi
+  if recorded "file $UNITS/$COST_TIMER"; then
+    if systemctl is-active --quiet "$COST_TIMER"; then act "stop $COST_TIMER" systemctl stop "$COST_TIMER"; fi
+    if systemctl is-enabled --quiet "$COST_TIMER" 2> /dev/null; then act "disable $COST_TIMER" systemctl disable --quiet "$COST_TIMER"; fi
   fi
   units_quiet
   [ -f "$STATE" ] || {
@@ -364,6 +378,11 @@ check() {
   grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
   grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
   grep -qxF "would dir $DATA/views/w 755 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: views/w is not the account's in the plan"
+  # The cost meter (#6588): both units, the meter beside the ops scripts, and its timer enabled and started.
+  for l in "file $UNITS/souls-cost.service 644 root:root" "file $UNITS/$COST_TIMER 644 root:root" "file $LIB/ops/cost/cost.mjs 644 root:root" \
+    "enable $COST_TIMER" "start $COST_TIMER"; do
+    grep -q "^would $l" "$tmp/plan" || die "check: the cost meter's '$l' missing from plan"
+  done
   cp -R "$tmp/root" "$tmp/placed"
   mkdir -p "$tmp/placed$LIB/client" "$tmp/placed$ETC"
   printf '%s\n' "${OWNED[@]}" > "$tmp/placed$STATE"
@@ -469,6 +488,9 @@ ops_files() {
   # is-main.mjs is tools/lib's, kept beside the scripts: their import of it resolves where they are installed ($LIB/ops).
   cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$HERE/is-main.mjs" "$HERE/give-world.mjs" "$out/"
   cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
+  # The cost meter (#6588), which souls-cost.service runs as $LIB/ops/cost/cost.mjs; it imports ../is-main.mjs.
+  mkdir -p "$out/cost"
+  cp "$HERE/cost/cost.mjs" "$HERE/cost/prices.json" "$out/cost/"
 }
 
 # The watcher's look and what it imports, in the ops folder's own layout so its relative imports hold, as each release
@@ -476,10 +498,12 @@ ops_files() {
 watch_files() {
   local out=${1:?watch <out>}
   rm -rf "$out"
-  mkdir -p "$out/watch" "$out/health"
+  mkdir -p "$out/watch" "$out/health" "$out/cost"
   cp "$HERE/is-main.mjs" "$out/"
   cp "$HERE/watch/look.mjs" "$out/watch/"
   cp "$HERE/health/read.mjs" "$out/health/"
+  # Yesterday's dollars (#6588): the look prices the meter's day file with the meter's own code and prices.
+  cp "$HERE/cost/cost.mjs" "$HERE/cost/prices.json" "$out/cost/"
 }
 
 # The chat-app connector (K31, #6082; deployed by #6198), as each release (release.sh move, from mcp.tar) puts it in
@@ -569,7 +593,7 @@ main() {
       machine
       preflight
       install_all "${from:?apply --from <bundle>}"
-      echo "applied: $CHANGES changes (nothing started but $ALARMS)"
+      echo "applied: $CHANGES changes (nothing started but $ALARMS and $COST_TIMER)"
       ;;
     uninstall)
       [ -z "$R" ] || die "INSTALL_ROOT is for plans only"

@@ -551,9 +551,9 @@ fn give() -> R<ActivityKind> {
 /// The activity kinds a world's entries declare (C30, #3556): one for each entry whose `roles` (SA-G1a) name two or
 /// more roles (B5 refuses a kind of one), `<entry kind>_activity`, pinned by the hash of its entry's roles. A role
 /// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
-/// so a member walks, sits and talks while it plays; an offer lapses after a minute and a leave takes at most 0.4 s,
-/// as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
-/// member when the activity starts. The `now` line (SA-G1b) is not a role.
+/// so a member walks, sits and talks while it plays; an offer lapses after the kind's `lasts_s`, else a minute (three
+/// for a kind whose members stand in a shape, #6481), and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
+/// member when the activity starts. The `now` line (SA-G1b) and `lasts_s` are not roles.
 pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
     let mut by_kind = BTreeMap::new();
     for (kind, entry) in entries {
@@ -634,6 +634,37 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                     .collect(),
                 None => Vec::new(),
             };
+            // #6481: a shape sized by the count of its members (`places.shape`, `apart_mm`, `facing`), in place of
+            // slots; its facing is its shape's own when the entry gives none.
+            let shape = match v.get("places").and_then(|p| p.get("shape")) {
+                None => None,
+                Some(sh) => {
+                    use replica::arrange::{Arrange, Facing, Shape};
+                    const FACING: &str = "a role's facing is front, centre or partner (pairs)";
+                    let p = v.get("places").ok_or("a role's places")?;
+                    let shape = match sh.str() {
+                        Some("ring") => Shape::Ring,
+                        Some("rows") => Shape::Rows,
+                        Some("line") => Shape::Line,
+                        Some("pairs") => Shape::Pairs,
+                        _ => return Err("a role's shape is ring, rows, line or pairs".into()),
+                    };
+                    let facing = match p.get("facing").and_then(Json::str) {
+                        None if shape == Shape::Ring => Facing::Centre,
+                        None if shape == Shape::Pairs => Facing::Partner,
+                        None | Some("front") => Facing::Front,
+                        Some("centre") => Facing::Centre,
+                        Some("partner") if shape == Shape::Pairs => Facing::Partner,
+                        _ => return Err(FACING.into()),
+                    };
+                    Some(Arrange {
+                        shape,
+                        apart: mm(p.get("apart_mm")),
+                        row: None,
+                        facing,
+                    })
+                }
+            };
             // B10 (#4239): a role is one of the entry's links (SA-G1a); a member holds it on the entry's own thing
             // while it is a member of an activity offered or proposed there.
             let link = match entry
@@ -672,6 +703,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 claims: vec![Want::One(Class::Manipulator)],
                 mv,
                 stands,
+                shape,
                 within,
                 link,
                 least,
@@ -695,21 +727,41 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
         } else {
             String::new()
         };
+        // #6481: so is each role's shape; a kind with none keeps its pin.
+        let shapes = if out.iter().any(|r| r.shape.is_some()) {
+            let role = |r: &Role| r.shape.map_or(String::new(), |a| format!("{a:?}"));
+            format!(
+                "/shapes/{}",
+                out.iter().map(role).collect::<Vec<_>>().join("|")
+            )
+        } else {
+            String::new()
+        };
         let pin = to_hex(&sha256(
             format!(
-                "souls/activity/{kind}/{}{stands}",
+                "souls/activity/{kind}/{}{stands}{shapes}",
                 Json::Obj(roles.into_iter().cloned().collect()).to_json()
             )
             .as_bytes(),
         ));
         let name = Name::new(&format!("{kind}_activity@1220{pin}")).ok_or("an activity's name")?;
+        // #6481: how long a proposal lasts, as the kind says (`roles.lasts_s`, a member of its activity section as
+        // `now` is); else three minutes for a kind with a shape (an agent's turn often takes longer than a minute),
+        // one for the rest.
+        const LASTS: &str = "a kind's lasts_s is a whole number of seconds above zero";
+        let lasts_s: i64 = match entry.get("roles").and_then(|r| r.get("lasts_s")) {
+            Some(Json::Int(n)) => i64::try_from(*n).ok().filter(|n| *n > 0).ok_or(LASTS)?,
+            Some(_) => return Err(LASTS.into()),
+            None if out.iter().any(|r| r.shape.is_some()) => 180,
+            None => 60,
+        };
         by_kind.insert(
             kind.clone(),
             ActivityKind {
                 name,
                 revision: 1,
                 roles: out,
-                proposal_lasts: 60_000_000,
+                proposal_lasts: lasts_s.saturating_mul(1_000_000),
                 leave_within: 400_000,
                 most,
                 beat,
@@ -4637,6 +4689,14 @@ fn serve(args: &[String]) -> R<()> {
     let mut looks = BTreeMap::new();
     imported_births(&dir, initial.header(), &catalogue, &mut born, &mut looks)?;
     let mut cfg = Config::new(built.header.lineage, EPOCH);
+    // #6999: a served test's clock. `WORLDD_TEST_CLOCK=1` runs the world in lockstep, its ticks run only when the test
+    // asks on `<socket>.clock` (`test_clock_listen`), so each act lands on a named tick and a run repeats. Only the served
+    // tests set it; a world served without it runs on the machine's clock.
+    let test_clock = std::env::var_os("WORLDD_TEST_CLOCK").is_some_and(|v| v == "1");
+    cfg.lockstep = test_clock;
+    if test_clock {
+        eprintln!("worldd: on a test clock (WORLDD_TEST_CLOCK=1): ticks run only when a test asks");
+    }
     // #5378: how long a Soul's client is away before it leaves its activities, ms (a test shortens it; 1 s at least).
     if let Some(ms) = std::env::var("WORLDD_GONE_AFTER_MS")
         .ok()
@@ -4858,6 +4918,13 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
+    // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
+    // stream's first flush, which "listening" waits for, is its records (#6999).
+    if test_clock {
+        let (done, ran) = std::sync::mpsc::channel();
+        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
+        let _ = ran.recv();
+    }
     stamp("replay");
     println!(
         "restart: checkpoint {:?}, {} records read, {} applied",
@@ -4878,7 +4945,11 @@ fn serve(args: &[String]) -> R<()> {
         },
         compact_after,
     );
-    let door = world.door();
+    let mut door = world.door();
+    let counted = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    if test_clock {
+        door.counted = Some(Arc::clone(&counted));
+    }
     // The directory's word on the Souls (W11b): its file read now, before any intent is served, and again on a change.
     let told = arg(args, "--directory")
         .map(PathBuf::from)
@@ -4893,7 +4964,10 @@ fn serve(args: &[String]) -> R<()> {
         }
     });
     worldd::directory::watch(told, world.events.clone(), answers);
-    crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
+    if !test_clock {
+        crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    }
     let views_dir = views.clone();
     // "Listening" means servable: the public pointer (views/world.json) and the stream it names are there (#3746). A
     // restart already has them from its last run (the same header and key, so the same pointer); a fresh world waits
@@ -5233,6 +5307,13 @@ fn serve(args: &[String]) -> R<()> {
     }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;
+    if test_clock {
+        test_clock_listen(
+            &socket.with_extension("clock"),
+            world.events.clone(),
+            counted,
+        )?;
+    }
     stamp("listening");
     println!("listening {}", socket.display());
     crate::ready();
@@ -5319,6 +5400,74 @@ fn test_part_barrier(cfg: &mut Config) {
             std::thread::park();
         }
     });
+}
+
+/// How long a served test's clock waits for the intents a run names before it runs without them (#6999).
+const TEST_CLOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// #6999: a served test's clock, on its own socket beside the gateway's (only with `WORLDD_TEST_CLOCK=1`). Each request
+/// is 16 bytes, big-endian: the tick to run to (`i64`) and how many intents the world must have been handed first
+/// (`u64`, every intent the test sent, so none lands a tick late). The world runs every tick up to it, in lockstep,
+/// then answers: the tick it stands at (`i64`), the state hash there (32 bytes), the intents it has been handed (`u64`),
+/// and each answer frame sent since the last request (`u32` count, then each as a `u32` length and its bytes). The
+/// test's waits are these runs, so a run of the test repeats tick for tick. An intent the gateway answers itself (a
+/// refusal of its own) or holds back never reaches the world: the world waits [`TEST_CLOCK_WAIT`] for it, says so and
+/// runs on.
+fn test_clock_listen(
+    path: &Path,
+    events: std::sync::mpsc::Sender<answers::Event>,
+    counted: Arc<std::sync::atomic::AtomicU64>,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    let _ = std::fs::remove_file(path);
+    let listener = UnixListener::bind(path).map_err(io(path))?;
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            loop {
+                let mut ask = [0u8; 16];
+                if stream.read_exact(&mut ask).is_err() {
+                    break;
+                }
+                let tick = i64::from_be_bytes(ask[..8].try_into().unwrap_or([0; 8]));
+                let after = u64::from_be_bytes(ask[8..].try_into().unwrap_or([0; 8]));
+                // An intent the gateway answers itself or holds back never reaches the world: after `WAIT` the run
+                // goes on, said here, and the reply's count lets the test take it as the new start.
+                let asked = std::time::Instant::now();
+                while counted.load(std::sync::atomic::Ordering::Acquire) < after {
+                    if asked.elapsed() > TEST_CLOCK_WAIT {
+                        eprintln!(
+                            "test clock: {} of {after} intents reached the world in {} s; the run goes on",
+                            counted.load(std::sync::atomic::Ordering::Acquire),
+                            TEST_CLOCK_WAIT.as_secs()
+                        );
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let (done, ran) = std::sync::mpsc::channel();
+                if events.send(answers::Event::RunTo { tick, done }).is_err() {
+                    return;
+                }
+                let Ok(ran) = ran.recv() else { return };
+                let mut out = ran.tick.to_be_bytes().to_vec();
+                out.extend(ran.state);
+                out.extend(
+                    counted
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        .to_be_bytes(),
+                );
+                out.extend((ran.answered.len() as u32).to_be_bytes());
+                for f in &ran.answered {
+                    out.extend((f.len() as u32).to_be_bytes());
+                    out.extend(f);
+                }
+                if stream.write_all(&out).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -5475,6 +5624,44 @@ mod tests {
         // Every declared slot is offered or named: 5 declared, 3 offered, 2 named.
         let named: usize = not_on.iter().map(|t| t.slots.len()).sum();
         assert_eq!((all, found.len() + named), (5, 5));
+    }
+
+    /// #6481: the two shaped entries read their shapes, and a proposal lasts what the kind says (`roles.lasts_s`), else
+    /// three minutes for a kind with a shape; a `lasts_s` that is not a whole number of seconds above zero is refused.
+    #[test]
+    fn i6481_a_kind_says_how_long_its_proposal_lasts() {
+        let read = |t: &str| json::parse(t).unwrap();
+        let ring = read(include_str!(
+            "../../../../content/kinds/story_circle/oral_story_circle.json"
+        ));
+        let rows = read(include_str!(
+            "../../../../content/kinds/calisthenics/group_jumping_jacks.json"
+        ));
+        let kinds = activity_kinds(&[
+            ("eden:a".to_owned(), ring.clone()),
+            ("eden:b".to_owned(), rows),
+        ])
+        .unwrap();
+        for k in &kinds {
+            assert!(
+                k.roles.iter().any(|r| r.shape.is_some()),
+                "{}",
+                k.name.as_str()
+            );
+            assert_eq!(k.proposal_lasts, 180_000_000);
+        }
+        let with = |v: &str| {
+            let mut e = ring.clone();
+            if let Json::Obj(top) = &mut e
+                && let Some((_, Json::Obj(roles))) = top.iter_mut().find(|(k, _)| k == "roles")
+            {
+                roles.push(("lasts_s".to_owned(), json::parse(v).unwrap()));
+            }
+            activity_kinds(&[("eden:a".to_owned(), e)])
+        };
+        assert_eq!(with("90").unwrap()[0].proposal_lasts, 90_000_000);
+        assert!(with("0").is_err());
+        assert!(with("\"long\"").is_err());
     }
 
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at

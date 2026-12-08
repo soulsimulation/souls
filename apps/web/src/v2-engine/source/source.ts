@@ -148,7 +148,9 @@ export type MoveRec = { body: string; name: string; start: number; ends: number[
   /** Recorded resource names and target point name; no inferred hand or point coordinates. */
   limbs?: string[]; contact?: string;
   /** The move's authoritative field9 release, when present; time is world µs. */
-  ended?: { at: number; how: string } };
+  ended?: { at: number; how: string };
+  /** Field 10 (#6951): where and when the glide its contact began lands (world µs; `on` the node, position µm in its frame). */
+  land?: { at: number; on: string; position: [number, number, number] } };
 export type RunEndRec = { body: string; at: number; how: string; run?: string };
 
 /** What one part changed, in the order played; `samples` is every motion sample in it, in entry order; `said` every

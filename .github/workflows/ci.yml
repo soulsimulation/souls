@@ -115,8 +115,10 @@ jobs:
           .github/scripts/server-test-durations.test.mjs
           .github/scripts/guards.test.mjs
           tools/test-harness/browser-channel.test.mjs
+          tools/test-harness/web-checks.test.mjs
           .github/scripts/merge-train.test.mjs
           .github/scripts/nightly-report.test.mjs
+          .github/scripts/release-nightly.test.mjs
           .github/scripts/restack.test.mjs
           .github/scripts/install-hooks.test.mjs
           tools/proof/tier.test.mjs
@@ -124,6 +126,7 @@ jobs:
           tools/proof/acceptance.test.mjs
           tools/proof/upload.test.mjs
           tools/coordinator/status.test.mjs
+          tools/test-harness/docs-names.test.mjs
           tools/changelog/compile.test.mjs
           tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
@@ -144,7 +147,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || inputs.pr }}
-          WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch)\.test\.mjs|test/compat/.+)$'
+          WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch|calendar|climb|ground-walk|safety|speech)\.test\.mjs|test/compat/.+)$'
         run: |
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
           moved=$(printf '%s\n' "$files" | grep '^v2/client/' | grep -Ev "$WORLD_SIDE" || true)
@@ -170,6 +173,9 @@ jobs:
     # 21 Nov, job wall time in minutes, p95/max): native 15.0/17.8 -> 30; v2 10.0/29.6 (a cold cargo build) -> 45;
     # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli, latency
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
+    # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
+    # which reads qualify's result, does not count it.
+    continue-on-error: ${{ matrix.report || false }}
     timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
@@ -370,8 +376,9 @@ jobs:
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
               # by hash (gh, with GH_TOKEN), its kit's protocol the world's; then the compatibility tests against
               # released clients, the pinned one among them. Picked by the pin and these files alone (ci-scope.mjs).
+              # The pinned client's walk against a served world needs the engine's programs: the v2-client leg runs it (#6399).
               node v2/client/pin.mjs check
-              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/*.test.mjs
+              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/pinned.test.mjs
               ;;
             server)
               # The server shard, then (on the shard with `godSkill`, ci-scope.mjs) the god-skill unit tests, replay

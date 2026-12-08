@@ -1677,28 +1677,23 @@ impl Forms {
                 Step::WalkTo {
                     on: None, approach, ..
                 } => !*approach && !stays,
+                // An approach to a thing argument (#6980) is the binding's, not the form's: dropped as the others.
+                Step::WalkTo { approach, .. } => !*approach,
                 _ => true,
             });
         }
-        // An approach the binding put before a move at a point of the thing (`form_runner::approach`) is not walked by a
-        // body that move already reaches from where it is, seated or standing (#5796): it is dropped here, so a seated
-        // body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
+        // An approach the binding put before a move at a point of the thing (`form_runner::approach`), or at a thing
+        // argument (#6980), is not walked by a body that move already reaches from where it is, seated or standing
+        // (#5796): it is dropped here, so a seated body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
         // world's distance from the body to the point against the move's reach. Unknown is not near: the walk stays.
         // A form with a rise, a sit or a settle of its own moves the body and keeps its steps (a sit on the sofa asked
         // from a stool walks to the sofa, Eden indoor audit).
         if !steps
             .iter()
             .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
-            && let Some(k) = steps.iter().position(|s| {
-                matches!(
-                    s,
-                    Step::WalkTo {
-                        approach: true,
-                        on: None,
-                        ..
-                    }
-                )
-            })
+            && let Some(k) = steps
+                .iter()
+                .position(|s| matches!(s, Step::WalkTo { approach: true, .. }))
             && let Some(Step::Move {
                 name: mv,
                 at: Some(p),
@@ -1718,10 +1713,11 @@ impl Forms {
         // person gets up to go: its legs are the slot's, so the walk was refused `resource-held`. Not from a thing that
         // moves (a ride, a boat): its seats are left by its own forms. Asked while a sit or rise is still under way, it
         // waits behind that run and is decided when it starts (#4187): after a sit it rises first, after a rise it
-        // walks from where it stands. A form with a rise, a sit or a settle of its own keeps its steps (a sit at a seat
-        // walks there by itself), and a walk the runner would skip (an approach to a hand step's thing already within
-        // reach, a cup by the chair, #4086) needs no rise, so that take is made from the seat. Nor does a move the body
-        // reaches from its seat: its approach was dropped above (#5796).
+        // walks from where it stands. A form with a rise of its own keeps its steps. A sit, lie or settle of its own
+        // does not free the legs before its walk: a sit on the café's sofa asked from a stool rises, walks and sits
+        // (#6822). A walk the runner would skip (an approach to a hand step's thing already within reach, a cup by the
+        // chair, #4086) needs no rise, so that take is made from the seat. Nor does a move the body reaches from its
+        // seat: its approach was dropped above (#5796).
         let held_in = w.places.as_ref().and_then(|p| {
             p.slots
                 .held_by(body)
@@ -1730,9 +1726,7 @@ impl Forms {
         let rises_elsewhere = node != body
             && !in_its_slot
             && held_in.is_some()
-            && !steps
-                .iter()
-                .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
+            && !steps.iter().any(|s| matches!(s, Step::Rise))
             && steps.iter().enumerate().any(|(k, s)| match s {
                 Step::WalkTo { approach, .. } => {
                     !(*approach
@@ -2021,13 +2015,14 @@ impl Forms {
     ) -> Result<Asked, Refusal> {
         let args = form_runner::Args::new();
         self.commit_with(
-            w, audiences, names, body, node, entry, form, &args, intent, limits, now,
+            w, audiences, names, body, node, entry, form, &args, None, intent, limits, now,
         )
     }
 
     /// [`Forms::commit`] with the act's arguments `args` (F14, #3384), bound into the form's steps and effects
     /// ([`form_runner::bind_with`], [`form_runner::bind_effects_args`]). Refused as [`Forms::commit`] is, and
-    /// `arg-missing` for an argument the form uses and the act does not give.
+    /// `arg-missing` for an argument the form uses and the act does not give. `toward` is the thing argument a move is
+    /// at or toward, as [`crate::reach::targets`] returns it: the approach to that move walks to it (#6980).
     #[allow(clippy::too_many_arguments)]
     pub fn commit_with<G: Geometry, R: Reach>(
         &mut self,
@@ -2039,6 +2034,7 @@ impl Forms {
         entry: &replica::rules::json::Value,
         form: &str,
         args: &form_runner::Args,
+        toward: Option<Id>,
         intent: Intent,
         limits: Limits,
         now: Micros,
@@ -2046,10 +2042,13 @@ impl Forms {
         // A long form (F11) binds as its stages; any other as its steps and effects.
         let bound = match bind_stages(entry, form)? {
             Some(stages) => Err(stages),
-            None => Ok((
-                form_runner::bind_with(entry, form, args)?,
-                form_runner::bind_effects_args(entry, form, args)?,
-            )),
+            None => {
+                let mut steps = form_runner::bind_with(entry, form, args)?;
+                if let Some(t) = toward {
+                    crate::reach::approach_argument(&mut steps, t);
+                }
+                Ok((steps, form_runner::bind_effects_args(entry, form, args)?))
+            }
         };
         let known =
             self.by_intent.contains_key(&intent.id) || self.applied.contains_key(&intent.id);
@@ -3143,7 +3142,15 @@ impl Forms {
                                 fr.mv = None;
                                 self.wake(w, run, Woke::Moved(name(r.name)), t.due);
                             }
-                            None => self.wake(w, run, Woke::Contact, t.due),
+                            None => {
+                                // A step off the seat is written again with its landing (#6951).
+                                if let Some(r) =
+                                    w.moves.record(instance).filter(|r| r.land.is_some())
+                                {
+                                    self.out.push(seat_move(run, fr, t.node, r, t.due));
+                                }
+                                self.wake(w, run, Woke::Contact, t.due);
+                            }
                         }
                     }
                 }

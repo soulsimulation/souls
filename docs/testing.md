@@ -211,6 +211,14 @@ chunk missing; a world page and the homepage; desktop and the two-phase phone lo
 watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
 script failing still opens with no message. The CI `smoke` job runs it after the local smoke.
 
+The check scripts in `apps/web/test` that are not `node --test` files (`*.cpu.mjs`, `*.browser.mjs`, `*.fake0.mjs`)
+are listed in `tools/test-harness/web-checks.json` (#6363): `cpu` is run by the web leg (`tools/test-harness/web-suite.sh`,
+after the unit tests, one at a time with the web loader; a non-zero exit or a line starting `skip:` fails it), `browser`
+by the `smoke` job, and `unrun` names, for each script no job runs yet, the issue that will run or delete it. A new
+script goes in one of the three in the same pull request: `tools/test-harness/web-checks.test.mjs` fails on a script
+in that folder that is in none of them. Run one by hand with `node --import=./tools/test-harness/web-loader.mjs
+apps/web/test/<file>`.
+
 ### Browser channel
 
 Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the
@@ -306,9 +314,12 @@ worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (abou
 worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
 `WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
-to 23 minutes, and the real-grips step-out, about 15 (on 2 Dec, after edit_served's 23 minutes in one job, they ran
-into its 45-minute limit). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
+2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). The rack tests a3
+and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
+`v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
+failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
+`nightly:` (#6397). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
 for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that

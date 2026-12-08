@@ -1027,11 +1027,17 @@ pub fn slot_points(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<(u64, Ve
     Ok(out)
 }
 
-/// The boxes of every node of the subtree at `h`, in the frame of its ancestor `frame`.
+/// The boxes of every node of the subtree at `h`, in the frame of its ancestor `frame`. A node below `h` held in a slot
+/// its parent gives no point (a body standing in a stage's place, a carried load: [`carried`]) is not one of `h`'s own
+/// boxes and is passed over with what it holds, as the cut passes it over: a restart, which finds bodies held in a
+/// thing's places, reads the thing's boxes as a first start does (#6821).
 pub fn solids_under(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<Solid>, String> {
     let mut out = Vec::new();
     let mut stack = vec![h];
     while let Some(at) = stack.pop() {
+        if at != h && carried(tree, at) {
+            continue;
+        }
         solids_of(tree, at, &xform_to(tree, at, frame)?, &mut out)?;
         stack.extend(tree.children(at).unwrap_or(&[]).iter().copied());
     }

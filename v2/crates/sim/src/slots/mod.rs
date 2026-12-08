@@ -24,7 +24,7 @@
 //!   contact it is handed back onto the floor ([`Controller::stand`]), standing, where it sat. Neither is a jump (P4d):
 //!   over the sit's start-up the world glides the body from where it stands onto its place in the seat
 //!   ([`Controller::glide`], eased), so contact finds it there; from the rise's contact it glides it to the stand point
-//!   over [`STEP_OFF`]. Each glide's line is a way out, as a climb out's is; where it is not (a chair under a table) the
+//!   over [`STEP_OFF`], or at walking pace when the stand point is farther ([`step_off_time`]). Each glide's line is a way out, as a climb out's is; where it is not (a chair under a table) the
 //!   body is handed over at contact as before. A body that stood in a standing slot (its point is where the feet
 //!   are, perhaps raised: a lectern, a stage) is never glided or handed over at once: from the slot's point, its height
 //!   kept, the world carries it to the stand point at walking speed and no faster up or down than a walk climbs
@@ -183,6 +183,34 @@ pub fn rise_point_by(
         }
     }
     Ok(None)
+}
+
+/// Hands `body` into place `key.2` of seat `at` under driver `d` at `now`, held turned as its place faces (#6774), and
+/// marks it among the near where it is held: the place's point on the seat's floor. A sit at its contact and a restart
+/// handing a body back into its seat both take this one path, so a body restored into a seat is seen where it sits, as
+/// one that sat there is, never where the restart first added it standing (#6995).
+fn hand_in(
+    c: &mut Controller,
+    at: &PlaceAt,
+    key: Spot,
+    body: Id,
+    d: Driver,
+    now: Micros,
+) -> R<HandOff> {
+    let frame = Frame {
+        node: key.0,
+        slot: Some(key.1),
+    };
+    let spot = at.spot(key.2);
+    // Everything that can refuse is worked out first: a body is handed in and marked, or neither.
+    let turn = at.turn(key.2)?;
+    let o = at.facing.rotate(spot).map_err(|e| Refusal {
+        name: e.name(),
+        detail: "a place's offset".into(),
+    })?;
+    let h = c.slot_in_turned(body, d, frame, spot, turn, now)?;
+    c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+    Ok(h)
 }
 
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
@@ -491,9 +519,21 @@ pub fn placed_off(
 /// A rise's step off its seat, µm, below which the body is stood at the stand point at once (less than a tick's walk).
 pub const STEP_OFF_MIN: i64 = 50_000;
 
-/// How long a rise's step off its seat takes, from its contact: as long as a sit's lowering (P4d). It outlasts the
-/// rise's move; a walk asked meanwhile waits for its landing ([`crate::host::Runner`]).
+/// How long a rise's step off its seat takes at least, from its contact: as long as a sit's lowering (P4d). It outlasts
+/// the rise's move; a walk asked meanwhile waits for its landing ([`crate::host::Runner`]). A longer step takes longer
+/// ([`step_off_time`]).
 pub const STEP_OFF: Micros = 600_000;
+
+/// How long a rise's step off its seat takes over `len` µm, from its contact (#6823): [`STEP_OFF`], or as long as a walk
+/// ([`crate::gaits::WALK`]) takes over it when that is longer. A seat whose stand point is metres from it (a boat's
+/// seat and the bank it is boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in
+/// [`STEP_OFF`] (4.5 m in 0.6 s was 7.5 m/s, faster than any gait).
+pub fn step_off_time(len: i64) -> Micros {
+    let speed = crate::gaits::WALK.speed.unsigned_abs().max(1);
+    let walked = u128::from(len.unsigned_abs()) * 1_000_000;
+    let walked = walked.div_ceil(u128::from(speed));
+    STEP_OFF.max(Micros::try_from(walked).unwrap_or(Micros::MAX))
+}
 
 /// The world's carry of a climb out (E11d) or of its rest after a restart: along a straight line to `to` on `floor` at
 /// walking speed, waiting at its end while another body stands there (#4215).
@@ -1597,7 +1637,6 @@ impl Slots {
             return refuse("place-unknown", show(thing));
         };
         let n = place.place.slot;
-        let position = |k| place.spot(k);
         let own = was.and_then(|p| {
             (0..place.most())
                 .find(|&k| place.spot(k) == p && !self.held.contains_key(&(thing, n, k)))
@@ -1609,18 +1648,12 @@ impl Slots {
                 format!("{}: held by {}", show(thing), by.join(", ")),
             );
         };
-        let position = position(spot);
         if self.by_body.contains_key(&body) {
             return refuse("place-already-held", show(body));
         }
         let key = (thing, n, spot);
-        let frame = Frame {
-            node: thing,
-            slot: Some(n),
-        };
-        let turn = place.turn(spot)?;
         let d = c.claim(body, &seated_shape())?;
-        c.slot_in_turned(body, d, frame, position, turn, at)?;
+        hand_in(c, place, key, body, d, at)?;
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,
@@ -1853,7 +1886,7 @@ impl Slots {
 
     /// Runs a due timer through [`Moves::fire`], then does what it means for a seat: at a sit's contact the body is
     /// handed into the slot, at a rise's onto the floor where it sat (its surface in `floors`) and carried to the stand
-    /// point over [`STEP_OFF`] ([`Controller::glide`]), and the seat is released; a sit done leaves it seated; a sit cancelled before contact releases the seat. Returns what the move
+    /// point over [`step_off_time`] ([`Controller::glide`]), and the seat is released; a sit done leaves it seated; a sit cancelled before contact releases the seat. Returns what the move
     /// did and the hand-off made, or why it could not be (the move is then cancelled by that name: a rise's body stays
     /// seated, a sit's seat is released).
     #[allow(clippy::too_many_arguments)]
@@ -1890,14 +1923,8 @@ impl Slots {
         let (body, now) = (hold.body, t.due);
         let handed = match (&fired, hold.state) {
             (Fired::Phase { phase: 1, .. }, State::Lowering { .. }) => {
-                let frame = Frame {
-                    node: key.0,
-                    slot: Some(key.1),
-                };
                 let d = moves.driver(instance).unwrap_or(0);
-                let h = at
-                    .turn(key.2)
-                    .and_then(|turn| c.slot_in_turned(body, d, frame, at.spot(key.2), turn, now))
+                let h = hand_in(c, &at, key, body, d, now)
                     .and_then(|h| c.set(body, d, Part::Stance(hold.stance)).map(|()| h));
                 match &h {
                     Ok(_) => self.set(
@@ -1928,6 +1955,19 @@ impl Slots {
                     Ok(_) => {
                         let _ = c.set(body, d, Part::Stance(Stance::Stand));
                         self.release(key);
+                        // A step off the seat: its record says where and when it lands (#6951).
+                        if let (Some(by), Some((on, position))) =
+                            (c.glide_ends(body), c.lands_at(body))
+                        {
+                            moves.land(
+                                instance,
+                                replica::moves::Landing {
+                                    at: by,
+                                    on,
+                                    position,
+                                },
+                            );
+                        }
                     }
                     Err(r) => {
                         moves.cancel(c, due, instance, now, lit(r.name));
@@ -2029,7 +2069,7 @@ impl Slots {
     /// seat's point and carried by the world at walking speed in a straight line to the floor, never appearing there
     /// ([`ClimbOut`]). `off-surface` when there is no floor within [`CLIMB_BOUND`] by a way out: the body stays seated.
     /// With `step_off` (a rise's contact), a body rising at the stand point is put on its feet where it sat and glided
-    /// there in a straight line over [`STEP_OFF`], eased ([`Controller::glide`]): standing up is a step off the seat,
+    /// there in a straight line over [`step_off_time`], eased ([`Controller::glide`]): standing up is a step off the seat,
     /// never a jump to the stand point. Without it (a claim that took the legs), it stands there at once. A body that
     /// sat (not lay) stands facing the way the seat faces (P4d D5), under `driver`. A body that stood in its slot (a
     /// lectern, a stage, a phone box: #5669) is carried from the slot's point, its height kept, along a way out at
@@ -2156,7 +2196,8 @@ impl Slots {
             // out below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to
             // it: it is never set down beside its seat past a cut; it climbs out below instead.
             if !stood && (on_exit || way) {
-                if !step_off || (dx * dx + dz * dz).isqrt() < i128::from(STEP_OFF_MIN) || !way {
+                let len = (dx * dx + dz * dz).isqrt();
+                if !step_off || len < i128::from(STEP_OFF_MIN) || !way {
                     let h = c.stand(body, driver, placed, now)?;
                     self.face_seat(c, at, body, driver)?;
                     return Ok(h);
@@ -2171,7 +2212,8 @@ impl Slots {
                     crate::controller::Glide {
                         to: placed.pose.position,
                         from_at: now,
-                        by: now.saturating_add(STEP_OFF),
+                        by: now
+                            .saturating_add(step_off_time(i64::try_from(len).unwrap_or(i64::MAX))),
                         land: Some(at.floor),
                     },
                 )?;
