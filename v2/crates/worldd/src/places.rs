@@ -18,18 +18,6 @@ use sim::walk::town::Town;
 /// floor above the thing) and the stand points moved.
 /// `thing`'s own boxes in `floor`'s frame (E11d): what a body climbing out of one of its seats may pass over.
 pub fn footprint(tree: &replica::tree::Tree, thing: Id, floor: Id) -> sim::slots::Footprint {
-    if let (Some(h), Some(f)) = (tree.handle(thing), tree.handle(floor))
-        && let Err(e) = sim::ground::scene::solids_under(tree, h, f)
-    {
-        let kids: Vec<String> = tree
-            .children(h)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|&c| tree.node(c))
-            .map(|n| format!("{}:{}:place={}:slot={:?}", replica::world_model::show(n.id()), n.kind().as_str(), n.place().is_some(), n.slot()))
-            .collect();
-        eprintln!("DIAG6821 footprint {} err={e} kids={kids:?}", replica::world_model::show(thing));
-    }
     tree.handle(thing)
         .zip(tree.handle(floor))
         .and_then(|(h, f)| sim::ground::scene::solids_under(tree, h, f).ok())

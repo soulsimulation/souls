@@ -228,12 +228,6 @@ fn ask_by(b: &mut Bodies, who: Id, n: u64, ask: Ask, now: &mut i64) -> Result<()
         }
         *now += TICK;
         b.step(*now);
-        if let Some(o) = b.runner.controller.body(other()) {
-            let st = stand();
-            let nb: Vec<_> = b.runner.controller.near().bodies_within(o.pose.frame.node, [st.x, st.z], sim::controller::LANDING_ROOM)
-                .into_iter().map(|(i, d)| (i, d, b.runner.controller.near().body(i), b.runner.controller.input(i).map(|x| x.velocity))).collect();
-            println!("DIAG6821 ask tick {now}: other at ({}, {}) lin {:?} near_stand={nb:?}", o.pose.position.x, o.pose.position.z, o.linear);
-        }
         got = b.start(Vec::new());
     }
     got.remove(0).1
@@ -894,11 +888,9 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
     };
     ask_by(&mut b, other(), 1, across, &mut now).expect("the walk starts");
     let near = |b: &Bodies| dist(place_of(b, other()), (stand().x, stand().z));
-    println!("DIAG6821 sitter mark {:?}", b.runner.controller.near().body(body()));
     while near(&b) >= room {
         now += TICK;
         b.step(now);
-        println!("DIAG6821 walk tick {now}: other at {:?} gap {}", place_of(&b, other()), near(&b));
         assert!(now < at + 20_000_000, "never at the stand point");
     }
     let asked = now;
