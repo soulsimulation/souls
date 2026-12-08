@@ -491,7 +491,8 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
     const [back, front] = t.beams, c = await crew(front, [back]);
     for (const j of [1, 3, 0, 2]) {   // high left, high right, low left, low right
       const beam = beams[j], home = homes[beam];
-      const grips = [[back, 'carry', 'grip', beam, 'back', '--from', BEAM_FROM], [front, 'carry', 'grip', beam, 'front', '--from', BEAM_FROM]];
+      // at the bay's mouth, off the beam's line (as the one-bay take-down): the frames' holders stand at its ends
+      const grips = [[back, 'carry', 'grip', beam, 'back', '--from', BEAM_FROM, '--out', BEAM_OUT], [front, 'carry', 'grip', beam, 'front', '--from', BEAM_FROM, '--out', BEAM_OUT]];
       await all(...grips);
       await take(front, 'unseat', c, beam, grips);
       await carryTo(c, [back, front], home);
