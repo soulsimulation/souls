@@ -22,6 +22,7 @@ import {clerkNow,clerkOriginRoute,unsignedPreviewAuth,signInAsked,worldClerkNow,
 // P1 phones: the homepage (LauncherHome) and Clerk are lazy chunks, off a world page's critical path; a world's Clerk
 // loads only when the page needs it (ClerkWorld below).
 import type { LauncherList } from './god-ui/LauncherHome.tsx';
+import { HomeHero } from './god-ui/HomeHero.tsx';
 import {countPage} from './visitor-counts.ts';
 const LauncherRoot=lazy(()=>import('./LauncherRoot.tsx'));
 const ClerkBridge=lazyPart('Sign-in',()=>import('./ClerkBridge.tsx').then(m=>m.default),FloatRetry);  // #6356: its own boundary
@@ -137,5 +138,5 @@ function WorldList(){
 /** #2464: LauncherHome's own frame (its bar with the wordmark, the Worlds header; styled in styles.css, not the lazy
  *  chunk) while the list and the launcher's code load, so the page is drawn once in its place and the cards fill in. */
 function HomeFrame({children}:{children:ReactNode}){
- return <main className="world-list lh"><header className="lh-bar"><div className="lh-title"><EdenMark/><span className="lh-wordmark">Souls</span></div></header><div className="lh-list-head"><h1 className="lh-h">Worlds</h1></div>{children}</main>;
+ return <main className="world-list lh"><header className="lh-bar"><div className="lh-title"><EdenMark/><span className="lh-wordmark">Souls</span></div></header><HomeHero worlds={null}/><div className="lh-list-head"><h1 className="lh-h">Worlds</h1></div>{children}</main>;
 }

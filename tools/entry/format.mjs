@@ -20,6 +20,8 @@ export const FORMAT = 'souls-entry/1';
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
   looks: 20, text: 21, card: 22, howtos: 23, building: 24});
 export const BESIDE_FROM = 20;
+/** The key naming the short file an entry is written from (#6478): no section, never hashed. */
+export const FROM = 'from';
 /** Sections a later task defines. Until it lands, an entry that carries one is refused with that task's name. */
 export const RESERVED = Object.freeze({reactions: 'SA-F15'});
 
@@ -151,6 +153,8 @@ export function validateEntry(entry) {
     if (key === 'hatch') err(key, 'a hatch is declared by the form that uses it, under its "hatch" key; there is no section of this name');
     else if (key in RESERVED) err(key, `section "${key}" is not defined yet; ${RESERVED[key]} adds it`);
     else if (key === 'extends') err(key, 'a published kind is written out in full; it extends nothing');
+    // #6478: an entry written by tools/entry/activity.mjs names its short file first. A comment, in no section and no hash.
+    else if (key === FROM) { if (!(typeof entry.from === 'string' && /^content\/activities\/[a-z0-9_/-]+\.json$/.test(entry.from))) err(key, 'the short file this entry is written from, "content/activities/<name>.json"'); }
     else if (!(key in SECTIONS)) err(key, `unknown section "${key}"`);
   }
   if (entry.format !== FORMAT) err('format', `must be "${FORMAT}"`);
@@ -1308,7 +1312,7 @@ export function kindRefs(entry) {
 
 function split(entry, resolve) {
   const meaning = {}, beside = {};
-  for (const [k, v] of Object.entries(entry)) (SECTIONS[k] >= BESIDE_FROM ? beside : meaning)[SECTIONS[k]] = v;
+  for (const [k, v] of Object.entries(entry)) if (k !== FROM) (SECTIONS[k] >= BESIDE_FROM ? beside : meaning)[SECTIONS[k]] = v;
   // A referenced kind is covered by its own hash, so a change of meaning there renames this kind too.
   meaning.refs = kindRefs(entry).map(resolve);
   return {meaning, beside};

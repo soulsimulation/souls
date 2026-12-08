@@ -3124,3 +3124,220 @@ fn a5958_the_owner_lists_and_deletes_by_sign_in() {
         (200, json!({"deleted": true, "id": id}))
     );
 }
+
+/// #6584: the rows a request's code has in its table and each side table (request, world, former, name, answer), and
+/// whether its secret has a poll entry and its code an asker entry.
+fn kept(p: &Pairing, code: &str, secret: &str) -> ([usize; 5], bool, bool) {
+    let db = p.db.lock().expect("the store");
+    let count = |table: &str| -> usize {
+        db.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE code = ?1"),
+            params![code],
+            |r| r.get::<_, i64>(0),
+        )
+        .expect("a count") as usize
+    };
+    let rows = [
+        count("pair_requests_v1"),
+        count("pair_request_worlds_v1"),
+        count("pair_request_formers_v1"),
+        count("pair_request_names_v1"),
+        count("pair_answered_v1"),
+    ];
+    let polled = p
+        .polls
+        .lock()
+        .expect("polls")
+        .contains_key(&sha256(secret.as_bytes()));
+    let asked = p.askers.lock().expect("askers").contains_key(code);
+    (rows, polled, asked)
+}
+
+const DAY: u64 = 86_400;
+
+#[test]
+fn a1_6584_an_unanswered_request_and_everything_it_has_are_deleted_after_seven_days() {
+    let (p, _) = store();
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    p.ask_world(&code, "mars").expect("a world");
+    p.ask_former(&code, "s_former").expect("a former id");
+    p.ask_name(&code, "Rowan").expect("a name");
+    p.ask_from(&code, std::net::IpAddr::from([192, 0, 2, 7]), T0);
+    assert_eq!(kept(&p, &code, &secret), ([1, 1, 1, 1, 0], true, true));
+    assert_eq!(p.sweep(T0 + 6 * DAY).expect("swept"), Swept::default());
+    assert_eq!(kept(&p, &code, &secret), ([1, 1, 1, 1, 0], true, true));
+    assert_eq!(p.sweep(T0 + PENDING_FOR).expect("swept"), Swept::default());
+    let swept = p.sweep(T0 + PENDING_FOR + 1).expect("swept");
+    assert_eq!(
+        swept,
+        Swept {
+            unanswered: 1,
+            ..Swept::default()
+        }
+    );
+    assert_eq!(kept(&p, &code, &secret), ([0; 5], false, false));
+    // Its daemon's next poll is answered as for a code never issued; it asks again.
+    assert_eq!(
+        p.poll(&secret, T0 + PENDING_FOR + 2),
+        Poll::Refused("unknown-request".into(), None)
+    );
+    assert!(p.polls.lock().expect("polls").is_empty());
+}
+
+#[test]
+fn a2_6584_a_refused_request_goes_a_day_after_its_answer_and_approved_ones_stay() {
+    let (p, _) = store();
+    let (declined_secret, declined) = ask(&p, "phone", None, false, T0);
+    p.ask_world(&declined, "mars").expect("a world");
+    let answered = T0 + 100;
+    assert_eq!(
+        p.decline("acct_owner", &declined, answered),
+        Ok(Declined::Done)
+    );
+    // A request its home replaced is refused `superseded`, and goes the same way.
+    let (old_secret, old) = ask(&p, "phone", None, false, T0);
+    assert_eq!(
+        p.supersede(&old_secret, answered).expect("superseded"),
+        Some(old.clone())
+    );
+    // An approved Soul's token handed over (delivered), and one approved and not yet collected.
+    let (_, delivered) = pair_in(&p, "acct_a", "mars");
+    let (approved_secret, approved_code) = ask(&p, "tablet", None, false, T0);
+    p.ask_world(&approved_code, "mars").expect("a world");
+    let approved = p.approve("acct_b", &approved_code, T0).expect("approved");
+    assert_eq!(kept(&p, &declined, &declined_secret).0, [1, 1, 0, 0, 1]);
+    assert_eq!(
+        p.sweep(answered + 23 * 3600).expect("swept"),
+        Swept::default()
+    );
+    assert_eq!(kept(&p, &declined, &declined_secret).0, [1, 1, 0, 0, 1]);
+    assert!(matches!(
+        p.shown("acct_owner", &declined, answered + 23 * 3600),
+        Ok(Shown::Answered(_))
+    ));
+    let swept = p.sweep(answered + 25 * 3600).expect("swept");
+    assert_eq!(
+        swept,
+        Swept {
+            refused: 2,
+            ..Swept::default()
+        }
+    );
+    assert_eq!(
+        kept(&p, &declined, &declined_secret),
+        ([0; 5], false, false)
+    );
+    assert_eq!(kept(&p, &old, &old_secret), ([0; 5], false, false));
+    // Thirty days on, the approved and the delivered request are still there, and the world still lists both Souls.
+    assert_eq!(p.sweep(T0 + 30 * DAY).expect("swept"), Swept::default());
+    assert_eq!(
+        kept(&p, &approved_code, &approved_secret).0,
+        [1, 1, 0, 0, 1]
+    );
+    let mut visitors: Vec<String> = p
+        .visitors("mars", 20)
+        .expect("visitors")
+        .into_iter()
+        .map(|v| v.soul)
+        .collect();
+    visitors.sort();
+    let mut both = vec![delivered, approved.clone()];
+    both.sort();
+    assert_eq!(visitors, both);
+    // The approved one is still collected by its daemon.
+    assert!(matches!(
+        p.poll(&approved_secret, T0 + 30 * DAY),
+        Poll::Token { grant, .. } if grant == approved
+    ));
+}
+
+#[test]
+fn a3_6584_past_the_most_kept_the_oldest_unanswered_requests_go_first() {
+    let (mut p, _) = store();
+    p.pending_most = 5;
+    // An approved request is not counted and never trimmed.
+    let (_, approved) = pair_in(&p, "acct_a", "mars");
+    let asked: Vec<(String, String)> = (0..p.pending_most as u64 + 10)
+        .map(|n| ask(&p, "flood", None, false, T0 + n))
+        .collect();
+    for (n, (secret, code)) in asked.iter().enumerate() {
+        let there = kept(&p, code, secret);
+        if n < 10 {
+            assert_eq!(
+                there,
+                ([0; 5], false, false),
+                "request {n} is among the ten oldest"
+            );
+        } else {
+            assert_eq!(there.0[0], 1, "request {n} is kept");
+            assert!(there.1);
+        }
+    }
+    let requests: i64 =
+        p.db.lock()
+            .expect("the store")
+            .query_row("SELECT COUNT(*) FROM pair_requests_v1", [], |r| r.get(0))
+            .expect("a count");
+    assert_eq!(requests, 6, "five pending and the approved one");
+    assert!(p.polls.lock().expect("polls").len() as i64 <= requests);
+    assert!(
+        p.visitors("mars", 20)
+            .expect("visitors")
+            .iter()
+            .any(|v| v.soul == approved)
+    );
+    // Asked in the same second, the newest is still the one kept; and the sweep trims to a lowered limit as well.
+    let (newest_secret, newest) = (0..8)
+        .map(|_| ask(&p, "flood", None, false, T0 + 100))
+        .last()
+        .expect("asked");
+    p.pending_most = 1;
+    assert_eq!(
+        p.sweep(T0 + 101).expect("swept"),
+        Swept {
+            over: 4,
+            ..Swept::default()
+        }
+    );
+    assert_eq!(kept(&p, &newest, &newest_secret).0[0], 1);
+    assert_eq!(p.poll(&newest_secret, T0 + 102), Poll::Pending);
+}
+
+#[test]
+fn a1_6584_agent_login_requests_pending_or_cancelled_go_after_seven_days_and_ready_ones_stay() {
+    let (p, _) = store();
+    {
+        let db = p.db.lock().expect("the store");
+        for (id, state, created) in [
+            ("aq_pending", "pending", T0),
+            ("aq_cancelled", "cancelled", T0),
+            ("aq_ready", "ready", T0),
+            ("aq_young", "pending", T0 + 6 * DAY),
+        ] {
+            db.execute(
+                "INSERT INTO agent_login_requests_v1(id,device_id,device_name,label,secret_hash,idem_hash,input_hash,
+                   nonce,created,state) VALUES(?1,'dv','laptop','agent','h',?1,'i','n',?2,?3)",
+                params![id, created as i64, state],
+            )
+            .expect("a login request");
+        }
+    }
+    let swept = p.sweep(T0 + PENDING_FOR + 1).expect("swept");
+    assert_eq!(
+        swept,
+        Swept {
+            logins: 2,
+            ..Swept::default()
+        }
+    );
+    let db = p.db.lock().expect("the store");
+    let mut q = db
+        .prepare("SELECT id FROM agent_login_requests_v1 ORDER BY id")
+        .expect("a query");
+    let left: Vec<String> = q
+        .query_map([], |r| r.get(0))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("ids");
+    assert_eq!(left, ["aq_ready", "aq_young"]);
+}

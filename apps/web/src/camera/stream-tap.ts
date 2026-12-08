@@ -7,6 +7,9 @@ export const newCamera = (): boolean => typeof location !== 'undefined' && new U
 /** C21 (#5361): Broadcast on the planner, with the new camera. The default since #5708, after the owner had looked;
  *  `?broadcast=old` (or `?camera=old`) keeps the old Broadcast for one release. */
 export const newBroadcast = (): boolean => newCamera() && new URLSearchParams(location.search).get('broadcast') !== 'old';
+/** #6506: `?director=stories` (off by default): Broadcast's director offers what Souls do together first and keeps
+ *  their shots at 75 to 85% of the air time. Off until the planner films a story with its moving and close shots (#6507). */
+export const storiesFirst = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('director') === 'stories';
 /** `?camera-log=1` with `?camera=old` (C12): the camera log takes the stream itself, to read riding and rooms
  *  from the world's tree on the old camera too (log.ts). With the new camera the log reads the new Follow's tree. */
 export const logTakesStream = (): boolean => typeof location !== 'undefined' && !newCamera() && new URLSearchParams(location.search).get('camera-log') === '1';

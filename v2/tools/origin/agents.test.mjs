@@ -50,7 +50,13 @@ before(async () => {
   dir = mkdtempSync(join(scratch, 'v2-agents-'));
   // A gateway stand-in: answers its socket path with 101 and echoes what follows.
   // K3: an allowed upload answers its bytes, immutable; any other path 404
-  gateway = createServer((req, res) => (req.url === `/v2/uploads/1220${'cd'.repeat(32)}` ? res.writeHead(200, { 'content-type': 'model/gltf-binary', 'cache-control': 'public, max-age=31536000, immutable' }).end('glb') : res.writeHead(404).end()));
+  // #6342: a helper's token answers 200 and the path and query it was asked with
+  gateway = createServer((req, res) => {
+    asked = req.url;
+    if (req.url === `/v2/uploads/1220${'cd'.repeat(32)}`) return res.writeHead(200, { 'content-type': 'model/gltf-binary', 'cache-control': 'public, max-age=31536000, immutable' }).end('glb');
+    if (req.method === 'POST' && req.url.startsWith('/v2/creator-helper')) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, asked: req.url }));
+    res.writeHead(404).end();
+  });
   gateway.on('upgrade', (req, socket) => {
     asked = req.url;
     if (req.url !== '/v2/ws' && req.url !== '/v2/ws?free=1') return socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -104,6 +110,24 @@ test('a replaced agent\'s sign-in that asks only if its Soul is free keeps its `
     const other = await upgrade(path);
     other.s.destroy();
     assert.match(other.head, /^HTTP\/1\.1 (400|405) /, path);
+  }
+});
+
+test('#6342: a god\'s helper asked for minutes keeps its `?minutes=<n>` to the gateway; any other query on a creator post is refused', async () => {
+  const post = (path) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  for (const [path, want] of [['/w/eden/v2/creator-helper?minutes=30', '/v2/creator-helper?minutes=30'], ['/preview/w/eden/v2/creator-helper?minutes=9999', '/v2/creator-helper?minutes=9999'], ['/w/eden/v2/creator-helper', '/v2/creator-helper']]) {
+    asked = null;
+    const r = await post(path);
+    assert.equal(r.status, 200, path);
+    assert.equal((await r.json()).asked, want, path);
+    assert.equal(asked, want, path);
+  }
+  for (const path of ['/w/eden/v2/creator-helper?minutes=30&x=1', '/w/eden/v2/creator-helper?minutes=abc', '/w/eden/v2/creator-helper?minutes=12345', '/w/eden/v2/creator-helper?minutes=', '/w/eden/v2/creator-helper?x=1&minutes=30', '/w/eden/v2/creator-edit?minutes=30', '/w/eden/v2/creator-token?minutes=30']) {
+    asked = null;
+    const r = await post(path);
+    assert.equal(r.status, 400, path);
+    assert.equal((await r.json()).refused, 'world-route-query', path);
+    assert.equal(asked, null, `${path} never reaches the gateway`);
   }
 });
 

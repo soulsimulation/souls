@@ -28,6 +28,11 @@ that changes anything under `v2/client/` but the world's side: `release.json`, t
 `pin.test.mjs`, `served/serve.mjs`, `served/switch.mjs`, their two tests and `test/compat/`. What worlds serve is
 the pinned release, not a build of this tree.
 
+The kept words and away bell end to end (`served/e2e/away-bell.test.mjs`: a whisper to an away Soul is kept by the
+gateway, rings the owner's agent, and is read and acknowledged by the Soul's own client) is soul's: its `world` job
+runs it on every pull request there, against the kit's programs. The copy here is the carried tree's: nothing runs
+it, and it drives this tree's client, whose `find` no longer answers the asking Soul's own body (#6748).
+
 To serve a new release: tag it in soul, then `node v2/client/pin.mjs pin <x.y.z>` and `node v2/client/pin.mjs check`
 here, and open a pull request with the new `release.json`. Production serves it with the next Souls release, or at
 once by K43's switch.
