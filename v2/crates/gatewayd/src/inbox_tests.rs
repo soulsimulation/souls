@@ -870,33 +870,10 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
         children,
     );
     let root_hash = hash(&root);
-    // At version 2000 the first other Soul (id 5000) has a new body: a fact a proof at 2000 must see.
-    let moved = public(body_record(id(1500), id(5000)), vec![]);
-    let was = hash(&public(body_record(id(1000), id(5000)), vec![]));
-    let Value::Map(mut later) = decode(&root).unwrap().value else {
-        panic!()
-    };
-    let Some(Value::Array(kids)) = later.get_mut(&10) else {
-        panic!()
-    };
-    let first_other = kids
-        .iter()
-        .position(|k| matches!(k, Value::Bytes(h) if *h == was))
-        .unwrap();
-    kids[first_other] = Value::Bytes(hash(&moved));
-    let later = encode(&Value::Map(later)).unwrap();
-    let tree = records.len() + 1;
-    let later_hash = hash(&later);
     records.insert(root_hash.clone(), root);
-    records.insert(hash(&moved), moved);
-    records.insert(later_hash.clone(), later);
+    let tree = records.len();
     let served_records = Arc::new(AtomicUsize::new(0));
     let counted = served_records.clone();
-    let (sequence, ids_asked) = (
-        Arc::new(std::sync::atomic::AtomicU64::new(1_000)),
-        Arc::new(AtomicUsize::new(0)),
-    );
-    let (at, asked) = (sequence.clone(), ids_asked.clone());
     let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
     let world = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
@@ -917,17 +894,11 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
                 tokio::time::sleep(Duration::from_millis(25)).await;
                 let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
                 if m.contains_key(&wire::IDS) {
-                    asked.fetch_add(1, Ordering::SeqCst);
                     let version = Version {
                         lineage: Scope([7; 16]),
                         zone: id(0),
                         epoch: 1,
-                        sequence: at.load(Ordering::SeqCst),
-                    };
-                    let root_hash = if version.sequence >= 2_000 {
-                        later_hash.clone()
-                    } else {
-                        root_hash.clone()
+                        sequence: 1_000,
                     };
                     reply.insert(1, version.to_value());
                     reply.insert(wire::SCOPE, Value::Array(vec![id(90).to_value()]));
@@ -1058,43 +1029,6 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_reads_the_world_about_once
         read - first <= tree / 4,
         "later proofs read what changed, not the world again: {} records after {first}",
         read - first
-    );
-
-    // One event reaching a group's twelve Souls at once is proven by one walk of the world, not one each (the
-    // fillers are other Souls' bodies), at the event's version: the moved body is seen. At most one more walk is the
-    // capture's own recheck.
-    sequence.store(2_000, Ordering::SeqCst);
-    let before = ids_asked.load(Ordering::SeqCst);
-    let mut group = tokio::task::JoinSet::new();
-    for n in 0..12 {
-        let (runtime, gw) = (runtime.clone(), gw.clone());
-        group.spawn(async move {
-            let member = Grant::Actor(Actor::Soul(id(5000 + n)));
-            let body = runtime
-                .resolve(&gw, member, "member", 2_000)
-                .await
-                .map(|(r, _)| r.body);
-            (n, body)
-        });
-    }
-    let mut bodies = std::collections::BTreeSet::new();
-    while let Some(proof) = group.join_next().await {
-        let (n, body) = proof.unwrap();
-        let body = body.expect("each member's body is proven");
-        if n == 0 {
-            assert_eq!(
-                body,
-                id(1500),
-                "proven at the event's version, not an older walk's"
-            );
-        }
-        bodies.insert(body);
-    }
-    assert_eq!(bodies.len(), 12, "each member has its own body");
-    let walks = ids_asked.load(Ordering::SeqCst) - before;
-    assert!(
-        (1..=2).contains(&walks),
-        "{walks} walks of the world proved one event's twelve members"
     );
     gw.closing.send_replace(true);
     world_link.abort();

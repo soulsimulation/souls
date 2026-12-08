@@ -41,32 +41,19 @@ struct Read {
     descents: u64,
 }
 
-/// How often a capture checks again whose body its Soul has (the recipient it listens for), and how long a shared
-/// [`Walk`] answers such a check.
-const RECHECK: Duration = Duration::from_secs(2);
-
-/// One walk of the world's public records at a version, shared by every capture (#7045). One event addressed to the
-/// twelve members of a group reaches twelve captures at once; each proved its body with a walk of its own, and the
-/// world's one sync thread answered twelve walks while the members' own syncs waited. Now the first walks and the
-/// rest take its walk: what the world is asked for each event no longer grows with the Souls it reaches.
-struct Walk {
-    sequence: u64,
-    stream: Hash,
-    made: tokio::time::Instant,
-    /// The public records with links, the only ones that can name a recipient. What the walker could not see (a
-    /// closed container's contents) is not here: a Soul not found in the walk is looked for by a walk of its own.
-    linked: Vec<Arc<[u8]>>,
-}
+/// A word a capture proved and handed to the writer: who it is for, and where its bell rings.
+type Kept = (Arc<Gateway>, Grant, super::Item, tokio::runtime::Handle);
 
 pub struct Runtime {
     store: Mutex<Store>,
+    /// #7045: the kept words' writer, a thread of its own. The store syncs each write to disk; on a busy disk a capture
+    /// that wrote on the gateway's own threads held every socket's answers, and its queue filled. The writer keeps
+    /// what is waiting at once, one sync for each recipient's file ([`Store::put_burst`]), then rings and notifies.
+    writer: std::sync::mpsc::Sender<Kept>,
     profiles: PathBuf,
     running: Mutex<BTreeSet<String>>,
     reads: Semaphore,
     read: Mutex<Read>,
-    /// The newest shared [`Walk`], and the turn to make the next one: one walk at a time.
-    latest: Mutex<Option<Arc<Walk>>>,
-    walking: tokio::sync::Mutex<()>,
     changed: watch::Sender<u64>,
     bells: Mutex<Bells>,
     ringing: Mutex<BTreeSet<String>>,
@@ -75,20 +62,27 @@ pub struct Runtime {
 }
 impl Runtime {
     pub fn open(path: PathBuf, profiles: PathBuf) -> io::Result<Arc<Self>> {
-        Ok(Arc::new(Self {
-            bells: Mutex::new(Bells::open(path.join("bells"))?),
-            store: Mutex::new(Store::open(path)?),
+        let bells = Mutex::new(Bells::open(path.join("bells"))?);
+        let store = Mutex::new(Store::open(path)?);
+        let (writer, words) = std::sync::mpsc::channel();
+        let runtime = Arc::new(Self {
+            bells,
+            store,
+            writer,
             profiles,
             running: Mutex::new(BTreeSet::new()),
             reads: Semaphore::new(4),
             read: Mutex::new(Read::default()),
-            latest: Mutex::new(None),
-            walking: tokio::sync::Mutex::new(()),
             changed: watch::channel(0).0,
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
             grace_ms: AtomicU64::new(30_000),
-        }))
+        });
+        let weak = Arc::downgrade(&runtime);
+        std::thread::Builder::new()
+            .name("kept-words".into())
+            .spawn(move || write_kept(weak, words))?;
+        Ok(runtime)
     }
     /// `--bell-loopback` (local tests only): plain `http` to this machine's loopback may be registered. `grace`: how
     /// long a kept word waits for the Soul's own machine before its bell rings.
@@ -437,7 +431,7 @@ impl Runtime {
         let mut subscribed_stream = None;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
-        let mut retry = tokio::time::interval(RECHECK);
+        let mut retry = tokio::time::interval(Duration::from_secs(2));
         loop {
             if gw.connected(grant) == Some(true) {
                 let renewal = self
@@ -520,17 +514,11 @@ impl Runtime {
                             let fresh = self.resolve(gw,grant,&r.name,sequence).await;
                             if self.valid(gw,grant) {
                                 if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
-                                    let kept: Vec<_> = candidates.iter().filter_map(|item| checked.extract(&stream,item)).collect();
-                                    // #7045: the store syncs each write to disk. It waits on a thread kept for blocking
-                                    // work, never on one of the gateway's own: a slow disk held every socket's answers.
-                                    let n = kept.len();
-                                    let (runtime, g) = (self.clone(), grant.to_text());
-                                    let stored = tokio::task::spawn_blocking(move || {
-                                        kept.into_iter().map(|item| runtime.store().put(&g,item,now()).is_ok()).collect::<Vec<_>>()
-                                    }).await.unwrap_or_else(|_| vec![false; n]);
-                                    for ok in stored {
-                                        if ok { self.ring(gw,grant); } else { self.gap(grant); }
-                                        self.notify();
+                                    for item in &candidates {
+                                        if let Some(item) = checked.extract(&stream,item)
+                                            && self.writer.send((gw.clone(),grant,item,tokio::runtime::Handle::current())).is_err() {
+                                            self.gap(grant);
+                                        }
                                     }
                                 } else { self.gap(grant); }
                             }
@@ -546,7 +534,7 @@ impl Runtime {
     }
     /// Bounded metadata descent under this grant. No public speech stream is read. Ownership must be proven at
     /// least as recently as the candidate event before it can be retained; a stale seal fails closed.
-    pub(super) async fn resolve(
+    async fn resolve(
         &self,
         gw: &Gateway,
         grant: Grant,
@@ -567,113 +555,8 @@ impl Runtime {
         name: &str,
         minimum: u64,
     ) -> Option<(Recipient, Hash)> {
-        let walk = self.walk(gw, grant, minimum).await?;
-        let mut found = None;
-        for record in &walk.linked {
-            if let Some(r) = Recipient::from_record(grant, name, record) {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(r);
-            }
-        }
-        match found {
-            Some(r) => Some((r, walk.stream)),
-            None => self.descend(gw, grant, name, minimum).await,
-        }
-    }
-    /// The newest shared [`Walk`] if it is recent enough for this proof (at least `minimum`'s version; a recheck,
-    /// `minimum` 0, takes one made within [`RECHECK`], or the newest while another walk is under way, which may be
-    /// waiting for a version still to come), else a new one, walked as `grant`. One walk at a time: those asking
-    /// meanwhile wait for it and take it.
-    async fn walk(&self, gw: &Gateway, grant: Grant, minimum: u64) -> Option<Arc<Walk>> {
-        let newest = || {
-            self.latest
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-        };
-        let fresh = |w: &Walk| {
-            if minimum == 0 {
-                w.made.elapsed() < RECHECK
-            } else {
-                w.sequence >= minimum
-            }
-        };
-        let _turn = match self.walking.try_lock() {
-            Ok(turn) => turn,
-            Err(_) if minimum == 0 && newest().is_some() => return newest(),
-            Err(_) => self.walking.lock().await,
-        };
-        if let Some(w) = newest()
-            && fresh(&w)
-        {
-            return Some(w);
-        }
+        let _permit = self.reads.acquire().await.ok()?;
         let descent = self.descent();
-        let (cursor, stream, hashes) = self.root(gw, grant, minimum).await?;
-        let mut walk = Walk {
-            sequence: cursor,
-            stream,
-            made: tokio::time::Instant::now(),
-            linked: Vec::new(),
-        };
-        let mut queue: VecDeque<_> = hashes.into_iter().collect();
-        let mut seen = BTreeSet::new();
-        let mut bytes = 0usize;
-        while !queue.is_empty() {
-            if seen.len() > 16_384 || bytes > 16 * 1024 * 1024 {
-                return None;
-            }
-            let mut batch = Vec::new();
-            while batch.len() < 64
-                && let Some(h) = queue.pop_front()
-            {
-                if seen.insert(h.clone()) {
-                    batch.push(h);
-                }
-            }
-            if batch.is_empty() {
-                continue;
-            }
-            for record in self.records(gw, grant, descent, &batch).await? {
-                bytes += record.len();
-                if record.is_empty() {
-                    continue;
-                }
-                let v = decode(&record).ok()?.value;
-                let m = map(&v)?;
-                if !public(m) {
-                    continue;
-                }
-                if m.get(&9)
-                    .and_then(array)
-                    .is_some_and(|links| !links.is_empty())
-                {
-                    walk.linked.push(record.clone());
-                }
-                if let Some(children) = m.get(&10).and_then(array) {
-                    for child in children {
-                        if let Value::Bytes(h) = child {
-                            queue.push_back(h.clone());
-                        } else {
-                            return None;
-                        }
-                    }
-                }
-            }
-        }
-        let walk = Arc::new(walk);
-        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(walk.clone());
-        Some(walk)
-    }
-    /// The world's version (at least `minimum`), its stream and its root hashes, asked as `grant`.
-    async fn root(
-        &self,
-        gw: &Gateway,
-        grant: Grant,
-        minimum: u64,
-    ) -> Option<(u64, Hash, Vec<Vec<u8>>)> {
         let (cursor, hashes) = loop {
             let raw = gw
                 .link
@@ -700,24 +583,7 @@ impl Runtime {
             ]))
             .ok()?,
         );
-        Some((
-            cursor.sequence,
-            stream,
-            hashes.into_iter().flatten().collect(),
-        ))
-    }
-    /// A walk of `grant`'s own, through the records only it may read too: for a Soul the shared [`Walk`] did not find.
-    async fn descend(
-        &self,
-        gw: &Gateway,
-        grant: Grant,
-        name: &str,
-        minimum: u64,
-    ) -> Option<(Recipient, Hash)> {
-        let _permit = self.reads.acquire().await.ok()?;
-        let descent = self.descent();
-        let (_, stream, hashes) = self.root(gw, grant, minimum).await?;
-        let mut queue: VecDeque<_> = hashes.into_iter().collect();
+        let mut queue: VecDeque<_> = hashes.into_iter().flatten().collect();
         let mut seen = BTreeSet::new();
         let mut bytes = 0usize;
         let mut found = None;
@@ -858,6 +724,34 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
         _ => None,
     }
 }
+/// The kept words' writer (#7045): takes every word waiting, keeps them with one disk sync for each recipient's file,
+/// then rings each recipient's bell (on the runtime the word came from) or counts its gap, and tells the sockets.
+fn write_kept(runtime: std::sync::Weak<Runtime>, words: std::sync::mpsc::Receiver<Kept>) {
+    while let Ok(first) = words.recv() {
+        let mut burst = vec![first];
+        burst.extend(words.try_iter());
+        let Some(runtime) = runtime.upgrade() else {
+            return;
+        };
+        let mut to = Vec::with_capacity(burst.len());
+        let mut kept = Vec::with_capacity(burst.len());
+        for (gw, grant, item, handle) in burst {
+            kept.push((grant.to_text(), item));
+            to.push((gw, grant, handle));
+        }
+        let stored = runtime.store().put_burst(kept, now());
+        for ((gw, grant, handle), ok) in to.into_iter().zip(stored) {
+            let _on = handle.enter();
+            if ok {
+                runtime.ring(&gw, grant);
+            } else {
+                runtime.gap(grant);
+            }
+        }
+        runtime.notify();
+    }
+}
+
 fn source_sequence(item: &[u8]) -> Option<u64> {
     let v = decode(item).ok()?.value;
     let Value::Bytes(entry) = map(&v)?.get(&2)? else {
