@@ -1,0 +1,117 @@
+{
+ "source": "Recorded once from the old server (GodMode on an in-memory Db, apps/server/src/god, removed by #2839), server clock 1800000000000: the lead starts build church (Stone church, one step shell, site at [0,0] size [40,40]); 10 ms later attends it at [3,0,-4] from eye [20,12,18]. startMessages: what start emitted; attention: the message attend emitted; publicList: builds.publicList at that moment (#6404).",
+ "startedOk": true,
+ "attendOk": true,
+ "startMessages": [
+  {
+   "type": "edge",
+   "kind": "world-build",
+   "event": "started",
+   "rev": 1,
+   "now": 1800000000000,
+   "site": {
+    "id": "church",
+    "title": "Stone church",
+    "status": "active",
+    "rev": 1,
+    "lastAt": 1800000000000,
+    "pauseAfterMs": 600000,
+    "closed": true,
+    "step": {
+     "n": 1,
+     "label": "shell",
+     "of": 1
+    },
+    "site": {
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      40,
+      40
+     ],
+     "yaw": 0
+    },
+    "massing": [],
+    "roots": [],
+    "claims": [],
+    "reopensAt": 1800001800000
+   }
+  }
+ ],
+ "attention": {
+  "type": "edge",
+  "kind": "world-build",
+  "event": "attention",
+  "rev": 1,
+  "now": 1800000000010,
+  "delta": {
+   "id": "church",
+   "rev": 1,
+   "status": "active",
+   "lastAt": 1800000000000,
+   "attention": {
+    "at": [
+     3,
+     0,
+     -4
+    ],
+    "eye": [
+     20,
+     12,
+     18
+    ],
+    "t": 1800000000010
+   }
+  }
+ },
+ "publicList": {
+  "now": 1800000000010,
+  "rev": 1,
+  "builds": [
+   {
+    "id": "church",
+    "title": "Stone church",
+    "status": "active",
+    "rev": 1,
+    "lastAt": 1800000000000,
+    "pauseAfterMs": 600000,
+    "closed": true,
+    "step": {
+     "n": 1,
+     "label": "shell",
+     "of": 1
+    },
+    "site": {
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      40,
+      40
+     ],
+     "yaw": 0
+    },
+    "massing": [],
+    "roots": [],
+    "claims": [],
+    "reopensAt": 1800001800000,
+    "attention": {
+     "at": [
+      3,
+      0,
+      -4
+     ],
+     "eye": [
+      20,
+      12,
+      18
+     ],
+     "t": 1800000000010
+    }
+   }
+  ]
+ }
+}

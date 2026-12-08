@@ -71,11 +71,15 @@ const STUB = `(() => {
   const emit = () => { state = make(); for (const l of listeners) l({ ...state }); };
   window.Clerk = { loaded: false, status: 'loading', version: 'stub', sdkMetadata: {}, instanceType: 'production', frontendApi: 'clerk.example.test', isSatellite: false,
     get client() { return state.client; }, get session() { return state.session; }, get user() { return state.user; }, get organization() { return null; },
+    // Clerk Core 3's hooks read the last emitted resources once loaded (useAuth stays "not loaded" without them).
+    get __internal_lastEmittedResources() { return this.loaded ? state : undefined; },
     async load() { await new Promise((r) => setTimeout(r, 1200)); this.loaded = true; this.status = 'ready'; emit(); },
-    addListener(l) { listeners.add(l); l({ ...state }); return () => listeners.delete(l); },
+    addListener(l, o) { listeners.add(l); if (!o?.skipInitialEmit) l({ ...state }); return () => listeners.delete(l); },
     on(event, handler) { if (event === 'status' && typeof handler === 'function') setTimeout(() => handler(this.status), 0); }, off() {}, __internal_getOption() {}, __internal_updateProps() {}, telemetry: { record() {} },
     openSignIn() {}, openSignUp() {}, closeSignIn() {}, async signOut() { localStorage.removeItem(KEY); emit(); },
     async setActive() {}, buildSignInUrl() { return location.href; }, buildSignUpUrl() { return location.href; }, redirectToSignIn() {} };
+  // Clerk Core 3 (#4888) loads its UI as a second script and waits for this constructor; the stand-in draws no Clerk UI.
+  window.__internal_ClerkUICtor = class StubClerkUI {};
 })();`;
 
 /** One look at the page: is the approval there, visible, and the topmost thing at its centre? */
