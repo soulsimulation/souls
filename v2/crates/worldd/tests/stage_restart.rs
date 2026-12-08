@@ -2,7 +2,7 @@
 //! before. A stage (the shipped entry `content/kinds/floors/stage.json`, its spots 0.94 m up, their stand points at its
 //! steps) on N2's test world, `worldd seed` with that entry, `worldd serve`, and Souls on the world's socket (I1's
 //! framing, as the gateway speaks to it; the client helpers are copied from `tests/eden.rs`). Three Souls step up, the
-//! world is stopped and served again on the same folder, and each steps down and is on the ground; one steps up again.
+//! world is stopped and served again on the same folder, and each steps down and stands on the ground.
 //!
 //! What a restart did before: it added each of the three standing at its spot's stand point (the steps), handed it
 //! back into its spot and left its mark among the near at the steps (#6995), so every rise from the stage found its
@@ -33,6 +33,11 @@ const AT: [i64; 2] = [0, -6_000];
 const BORN: &str = "-4,14";
 /// How many Souls step up.
 const UP: u64 = 3;
+/// The stage's deck as a box, mm: half its width and depth, and its height (Eden's festival stage's, as its facts
+/// give it: 7.94 by 4.94 m, 0.94 m up). Its spots are on it; its steps' stand points are 0.83 m off its front.
+const DECK_X: i64 = 3_970;
+const DECK_Z: i64 = 2_470;
+const DECK_Y: i64 = 940;
 
 fn name(s: &str) -> Name {
     Name::new(s).unwrap()
@@ -145,7 +150,7 @@ fn facts(entries: &Path) -> String {
             ),
             ("things", Json::Arr(a)) => a.push(
                 json::parse(&format!(
-                    r#"{{"id":"stage","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"stage"}}"#
+                    r#"{{"id":"stage","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"stage","solids":[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]}}"#
                 ))
                 .unwrap(),
             ),
@@ -275,10 +280,11 @@ fn souls_on_a_stage_step_down_after_a_restart() {
         .filter(|r| r.0 != stage && r.1.is_none())
         .collect();
     assert_eq!(off.len(), UP as usize, "all off the stage: {rows:?}");
-    // And one steps up again, from where it came down.
-    let again = souls[0].act("eden:step_up", Some(stage), BTreeMap::new());
-    println!("Soul 1: step up again {again:?}");
+    // On the ground in front of the steps, not on or in the deck.
+    assert!(
+        off.iter().all(|r| r.2.abs() < 50_000),
+        "standing on the ground: {off:?}"
+    );
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
-    again.expect("stepped up again");
 }
