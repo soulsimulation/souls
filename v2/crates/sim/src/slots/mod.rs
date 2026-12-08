@@ -1513,6 +1513,9 @@ impl Slots {
         let turn = place.turn(spot)?;
         let d = c.claim(body, &seated_shape())?;
         c.slot_in_turned(body, d, frame, position, turn, at)?;
+        // Added standing only to be handed in, it leaves no mark among the near where it was added: bodies restored
+        // into one thing's slots were added round its stand points, where each one's rise would find them (#6821).
+        c.unmark(body);
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,

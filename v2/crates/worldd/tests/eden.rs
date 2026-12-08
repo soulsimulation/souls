@@ -418,10 +418,13 @@ fn a1_racks_turned_90_and_180_degrees_park_and_unpark_a_bicycle() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// C15 (#3447) A1: a form whose point a body cannot stand on acts from the nearest place within reach of it, and one
-/// with no such place answers `souls:no-way`, on a seeded Eden. The toy blocks by the hall (`by` lies within a
-/// body's clearance of the hall's wall) are knocked down from a place 0.1 m off `by`; the market stall whose
-/// `customer` point a barrel stands on (no place a body can stand within 4 m of it) refuses `take_apple` by name.
+/// C15 (#3447) A1: a form whose point a body cannot stand on acts from the nearest place within reach of it, on a seeded
+/// Eden. The toy blocks by the hall (`by` lies within a body's clearance of the hall's wall) are knocked down from a
+/// place 0.1 m off `by`. The market stall's `take_apple` is done: since #3940 it walks to `apple_side`, not to the
+/// `customer` point a barrel stands on, and the body stands 0.2 m from that point on the market pavilion's floor,
+/// clear of both barrels, within the slide's reach of the fruit. (The stall's `souls:no-way` was the route lane's
+/// open defect, #3940's note; a point with no place within reach is `sim::spots`'
+/// `a_point_with_no_place_within_reach_has_none`.)
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c15_a_point_with_no_room_is_acted_at_from_the_nearest_place_within_reach() {
@@ -434,16 +437,10 @@ fn c15_a_point_with_no_room_is_acted_at_from_the_nearest_place_within_reach() {
     println!("knock the toy blocks down: {knocked:?}");
     let apple = soul.act("eden:take_apple", Some(stall), BTreeMap::new());
     println!("take an apple at the market stall: {apple:?}");
-    if let Some(b) = track(&dir).last() {
-        println!("  the body at the end: ({:.3}, {:.3}) m", b.2, b.3);
-    }
-    for (at, names, _) in receipt_entries(&dir, apple.as_deref().unwrap_or(&[])) {
-        println!("  {at} µs: {names:?}");
-    }
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     knocked.expect("acted from the nearest place within reach");
-    assert_eq!(apple, Err("souls:no-way".to_owned()));
+    apple.expect("took an apple from beside the stall");
 }
 
 /// Today's Eden's seats: each thing's slots of kind `seat` or `bed` in the facts file (the bake today's engine sits
@@ -2411,7 +2408,7 @@ fn a_walk_before_a_sit_goes_to_the_seats_own_stand_point() {
 /// born a few metres off it: a channel walked along (today's e_c3bd69c8), a wood's glade (e_062ad11b), a flower
 /// garden wandered (e_71c560a7) and a hedge hidden behind (e_0b36856a). Each ends `done`.
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
 fn land_features_are_walked_to_on_their_own_shapes() {
     let ends = [
         (
@@ -2706,7 +2703,7 @@ fn edit_form(
 ///
 /// Without the argument the push is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`.
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
 fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     use replica::rules::json::{Value as J, parse};
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
@@ -2748,9 +2745,6 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     let mut each = |verb: &str, at: Id, a: BTreeMap<u64, Value>| {
         let done = soul.act(verb, Some(at), a);
         println!("{verb}: {done:?}");
-        if let Some(b) = track(&dir).last() {
-            println!("  the body at the end: ({:.3}, {:.3}) m", b.2, b.3);
-        }
         for (at, names, _) in receipt_entries(&dir, done.as_deref().unwrap_or(&[])) {
             println!("  {at} µs: {names:?}");
         }
@@ -8450,34 +8444,3 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// TEMP diagnostic for #6821 (removed before merge).
-#[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn diag_6821_stage_down() {
-    let facts = facts_path();
-    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
-    let (stage, lineage) = (im.nodes["e_569eb676"], im.nodes["world"].scope());
-    let (served, first, dir) = serve(&facts, "265,46", "diag6821", lineage);
-    let mut souls = vec![first];
-    let at = |dir: &Path| track(dir).last().map(|b| (b.1, b.2, b.3));
-    let up = souls[0].act("eden:step_up", Some(stage), BTreeMap::new());
-    println!("alone: up {up:?} at {:?}", at(&dir));
-    let down = souls[0].act("eden:step_down", Some(stage), BTreeMap::new());
-    println!("alone: down {down:?} at {:?}", at(&dir));
-    let up = souls[0].act("eden:step_up", Some(stage), BTreeMap::new());
-    println!("alone: up again {up:?}");
-    for n in 2..=40 {
-        let mut s = join(&dir, n, lineage);
-        let up = s.act("eden:step_up", Some(stage), BTreeMap::new());
-        if up.is_err() {
-            println!("Soul {n}: up {up:?}");
-        }
-        souls.push(s);
-    }
-    let down = souls[0].act("eden:step_down", Some(stage), BTreeMap::new());
-    println!("full: Soul 1 down {down:?} at {:?}", at(&dir));
-    let down = souls[39].act("eden:step_down", Some(stage), BTreeMap::new());
-    println!("full: Soul 40 down {down:?} at {:?}", at(&dir));
-    drop(served);
-    let _ = std::fs::remove_dir_all(&dir);
-}

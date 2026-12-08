@@ -1677,6 +1677,7 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
         .expect("restored");
     assert_eq!(w.slots.spot_of(b), Some((w.chair, 1, 1)), "its own place");
     assert_eq!(w.c.body(b).expect("b").pose.position, other, "not moved");
+    assert_eq!(w.c.near().body(b), None, "no mark where it was added standing");
     assert_eq!(
         w.slots.holders_in(w.chair, 1),
         vec![b],

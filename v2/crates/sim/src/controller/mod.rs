@@ -995,6 +995,12 @@ impl Controller {
         Ok(h)
     }
 
+    /// Takes `body`, held in a slot, out of "who is near": it stands on no floor. A restart hands a body into its slot
+    /// from where it was added standing (K18c), and that place is not where it is (#6821). False when it had no entry.
+    pub fn unmark(&mut self, body: Id) -> bool {
+        self.rested.contains_key(&body) && self.near.remove_body(body)
+    }
+
     /// The reverse of [`Controller::slot_in`]: hands `body` from its slot to `placed`, a surface's placement of it (its
     /// seat's stand point), at rest. `support-not-slot` when it is in no slot.
     pub fn stand(&mut self, body: Id, driver: Driver, placed: Moved, at: Micros) -> R<HandOff> {
