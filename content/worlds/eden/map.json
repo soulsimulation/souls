@@ -269,8 +269,7 @@
       "entry": "eden:hall_lecture",
       "forms": "own",
       "state": {
-        "phase": "default",
-        "left_us": "default"
+        "phase": "default"
       }
     }
   ]

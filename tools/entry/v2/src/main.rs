@@ -501,6 +501,9 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 mv: None,
                 stands: Vec::new(),
                 within: None,
+                // The kind's defaults when its entry gives none (`replica::activity`'s 7 and 8): one member, turned
+                least: 1,
+                turns: true,
                 link: matches!(from, Some("body" | "soul")).then(|| RoleLink {
                     ty: name(&replica::audience::link_type(kind, role)),
                     soul: from == Some("soul"),

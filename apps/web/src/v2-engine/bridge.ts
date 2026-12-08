@@ -308,7 +308,11 @@ export class V2Bridge {
   private nodesChanged(nodes: NodeRec[], removed: string[], at: number, defer: 'frame' | 'walk' | null = null, sampleTimes?: ReadonlyMap<string, number>, observedAt = at): NodeRec[] {
     const moved: NodeRec[] = [];
     if (nodes.length || removed.length) this.rings = null;
-    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= at; this.letGo(id, at); }
+    // #5585: a removed body's track ends one chunk after those already made, not at the part's start: on a still world
+    // the chunks run ahead of the parts, so `until` would fall in a chunk already made and no later one would carry its
+    // `leaving` mark (takes.ts chunkOf). Any body that leaves the public stream is beamed; today that is a retire
+    // (the world's life:leave).
+    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, at); }
     // V5 (0.133): every record first, so a body listed before the seat or room it is in is placed in it (a history
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
