@@ -3015,9 +3015,9 @@ impl Clock {
                 &e,
                 self.lineage,
                 &mut self.next_intent,
-                self.edits
-                    .as_ref()
-                    .map_or(0, |q| buildsafe::parts_ids(&e, &q.parts)),
+                self.edits.as_ref().map_or(0, |q| {
+                    buildsafe::parts_ids(&e, &q.parts, self.replica.tree())
+                }),
             ) {
                 Ok(reserved) => {
                     if let Some(tx) = &self.edits
@@ -8653,7 +8653,7 @@ fn edit_checker(
                         Some(c) => {
                             world.creator = c;
                             let mut e = e;
-                            buildsafe::with_buildings(&mut e, &entries, &world.kinds)
+                            buildsafe::with_buildings(&mut e, &entries, &world.kinds, copy.tree())
                                 .and_then(|parts| {
                                     buildsafe::stand_as_kinds(
                                         &mut e, &entries, &structure, &parts,
