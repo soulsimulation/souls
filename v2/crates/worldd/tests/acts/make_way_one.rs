@@ -104,9 +104,52 @@ type Ended = (Id, Result<(), String>);
 /// The first walker's walk, sent, stalled behind the still body; the second body sent walking to `sent` with it, if
 /// anywhere.
 fn stalled(third: Vec3, sent: Option<Vec3>) -> (Bodies, Vec<Ended>, Vec<Effect>) {
+    stalled_as(third, sent, false)
+}
+
+/// A seat `thing` whose body stands at `at` (no glide: it sits where it stands).
+fn seat(b: &mut Bodies, thing: Id, at: Vec3) {
+    b.add_place(sim::slots::PlaceAt {
+        thing,
+        place: replica::moves::Place {
+            slot: 1,
+            height: 450_000,
+            stand: [0, 0],
+        },
+        point: Vec3::new(at.x, 450_000, at.z),
+        facing: Quat::IDENTITY,
+        floor: ground(),
+        more: Vec::new(),
+        turns: Vec::new(),
+    })
+    .expect("a seat");
+}
+
+/// Asks `who` to sit on `thing` under intent `intent`.
+fn sit(b: &mut Bodies, who: Id, intent: Id, thing: Id) {
+    let started = b.start(vec![(
+        intent,
+        Asked {
+            body: who,
+            actor: Actor::Soul(who),
+            ask: Ask::Sit { thing },
+            fallbacks: Vec::new(),
+        },
+    )]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+}
+
+/// [`stalled`], the first walker's walk a form's (`form`: a sit's walk to a seat at its goal, one the ladder does not
+/// keep) or a walk the ladder keeps.
+fn stalled_as(third: Vec3, sent: Option<Vec3>, form: bool) -> (Bodies, Vec<Ended>, Vec<Effect>) {
     let mut b = ringed_south(third);
     let (mut ended, mut entries) = (Vec::new(), Vec::new());
-    send(&mut b, w1(), id(6188), out());
+    if form {
+        seat(&mut b, id(6190), out());
+        sit(&mut b, w1(), id(6188), id(6190));
+    } else {
+        send(&mut b, w1(), id(6188), out());
+    }
     if let Some(to) = sent {
         send(&mut b, w2(), id(6189), to);
     }
@@ -140,6 +183,26 @@ fn stalled(third: Vec3, sent: Option<Vec3>) -> (Bodies, Vec<Ended>, Vec<Effect>)
 /// body walked on into the second body.
 #[test]
 fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() {
+    a1(false);
+}
+
+/// A1 with the first walker's walk a form's own (a sit's walk to its seat), one the ladder does not keep: the make-way
+/// takes its order and speed from the walk itself.
+#[test]
+fn a1_6188_form_the_same_for_a_walk_the_ladder_does_not_keep() {
+    a1(true);
+}
+
+fn a1(form: bool) {
+    let stalled = |third: Vec3, sent: Option<Vec3>| {
+        let (b, ended, entries) = stalled_as(third, sent, form);
+        assert_eq!(
+            b.unstuck.ladder.leg(w1()).is_none(),
+            form,
+            "the first walk is the ladder's unless it is a form's"
+        );
+        (b, ended, entries)
+    };
     // Where the step aside goes with nobody in its way: the same ring, the second body far off.
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
     let (mut b, _, _) = stalled(far, None);
@@ -277,4 +340,39 @@ fn a2_6188_a_step_aside_for_a_form_walk_never_lands_on_a_granted_place() {
             gap_of(*end, granted)
         );
     }
+}
+
+/// #6188 review: a body sitting down (its sit begun, its seat held, not yet on it: no glide, it sits where it stands)
+/// is never stepped aside for a form's walk: carried off and then seated at contact would be a jump. The host keeps it
+/// in place ([`sim::host::Runner::in_place`]) whether or not a skill is moving it that tick.
+#[test]
+fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+    let (mut b, mut ended, mut entries) = stalled(far, None);
+    seat(&mut b, id(6191), gap());
+    sit(&mut b, still(), id(6192), id(6191));
+    let mut asked = 0;
+    for _ in 0..200 {
+        let body = *b.runner.controller.body(still()).expect("the sitter");
+        if body.pose.support == Support::Slot {
+            break;
+        }
+        if b.slots.held_by(still()).is_some() {
+            let aside = b.make_way(w1());
+            assert!(
+                aside.iter().all(|(s, _, _)| *s != still()),
+                "the sitter is stepped aside mid-sit at {}: {aside:?}",
+                b.runner.now
+            );
+            asked += 1;
+        }
+        tick(&mut b, &mut ended, &mut entries);
+    }
+    println!("B1 #6188: the make-way asked {asked} times while the sitter held its seat");
+    assert!(asked > 0, "the make-way was asked while the sitter sat down");
+    assert!(
+        gap_of(place(&b, still()), gap()) < 1_000,
+        "the sitter never left where it sits: {:?}",
+        place(&b, still())
+    );
 }

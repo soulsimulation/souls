@@ -2489,6 +2489,7 @@ impl Bodies {
                     }));
             }
             // The never-stuck ladder (0.133 N1): walk-outs, then each walker's rungs; its records are the world's.
+            self.keep_in_place();
             let rungs = self.unstuck.after(&mut self.runner, &mut self.town);
             self.wind_log.extend(rungs);
             // Every body in a seat move, with its seat: its reach for the next tick's phase timers.
@@ -2698,9 +2699,19 @@ impl Bodies {
         };
         let here = me.pose.position;
         let line = (here, Vec3::new(aim[0], here.y, aim[1]));
+        self.keep_in_place();
         self.unstuck
             .ladder
             .make_way_for(&mut self.runner, &self.town, walker, line)
+    }
+
+    /// Tells the runner which bodies a make-way never steps aside: each in a move of its own (a walk, a sit, a lie, a
+    /// rise) or holding a seat (#6188).
+    fn keep_in_place(&mut self) {
+        let keep = &mut self.runner.in_place;
+        keep.clear();
+        keep.extend(self.live.keys().copied());
+        keep.extend(self.slots.holders());
     }
 
     /// The move `body` is making of its own (a walk, or a walk to its place), by its intent, if any.

@@ -1532,7 +1532,7 @@ impl Ladder {
     /// The make-way for a walk the ladder does not keep (a form's walk: the walk inside a sit, a use, a step up, #6188):
     /// walker `walker`, stalled, asks each still body on its `line` (from where it stands to where it must get) within
     /// [`NEAR`] of it to step aside, as the make-way rung asks for a walk the ladder keeps ([`Ladder::make_way`]): the
-    /// same bodies, the same places kept, the same way aside, and each step guarded from the next tick on
+    /// same bodies, the same places kept, the same way aside, and each step guarded from its first tick
     /// ([`Ladder::guard_steps`]). Returns each body stepped aside, from where to where; none when nothing could be. The
     /// caller writes its record; a step the guard cuts is recorded by the ladder, where the body stops.
     pub fn make_way_for(
@@ -1555,16 +1555,23 @@ impl Ladder {
             line,
             far: None,
         };
-        self.make_way(runner, town, way, &mut Reads::default())
+        let moved: Vec<(Id, Vec3, Vec3)> = self
+            .make_way(runner, town, way, &mut Reads::default())
             .into_iter()
             .filter_map(|(s, step)| step.map(|(_, from, to)| (s, from, to)))
-            .collect()
+            .collect();
+        // Asked after this tick's guard ran: each step's first tick is guarded now, as every later one is (#6188).
+        for &(s, _, _) in &moved {
+            self.guard_step(runner, town, s);
+        }
+        moved
     }
 
     /// The one make-way (0.132 A2-3, #6188): each still body in `way`'s way is asked to step aside, and is carried
     /// there by the world by [`way_aside`]'s way, at the walker's speed. A body is in the way within [`NEAR`] of the
     /// walker on its node, or (a walker waiting at a link, or a held carry) within [`ROOM`] of the far end it waits at.
-    /// A still body has no walk, no move, no seat, no order to stay, is not carried and is not walking out. A body holding
+    /// A still body has no walk, no move (none the host keeps in place, [`Runner::in_place`]), no seat, no order to stay,
+    /// is not carried and is not walking out. A body holding
     /// a claimed part is still stepped aside here, as on main; never moving it is #6940. Its way aside keeps clear
     /// of every body (one the world is carrying, where it lands), of the places bodies stepped aside this tick go to,
     /// and of every place granted to a walker still on its way (#6040). Each body moved is kept in `stepping`, so each
@@ -1592,6 +1599,7 @@ impl Ladder {
                     !running.contains(&b.id)
                         && b.pose.support != Support::Slot
                         && !runner.staying.contains(&b.id)
+                        && !runner.in_place.contains(&b.id)
                         && !outs.contains(&b.id)
                         && !c.carried(b.id)
                 })
@@ -1706,66 +1714,74 @@ impl Ladder {
     /// where the body stands (#6196). A step cut short is recorded again on its walker, where the body stops (#6188).
     /// A step aside that has ended is let go.
     fn guard_steps(&mut self, runner: &mut Runner, town: &Town) {
-        let stepping: Vec<(Id, Stepping)> = self.stepping.iter().map(|(&s, &v)| (s, v)).collect();
-        for (s, mut e) in stepping {
-            let (Some(b), Some((node, _)), Some(line)) = (
-                runner.controller.body(s).copied(),
-                runner.controller.lands_at(s),
-                runner.controller.track_line(s),
-            ) else {
-                self.stepping.remove(&s);
-                continue;
+        let stepping: Vec<Id> = self.stepping.keys().copied().collect();
+        for s in stepping {
+            self.guard_step(runner, town, s);
+        }
+    }
+
+    /// [`Ladder::guard_steps`] for one body `s` being stepped aside.
+    fn guard_step(&mut self, runner: &mut Runner, town: &Town, s: Id) {
+        let Some(mut e) = self.stepping.get(&s).copied() else {
+            return;
+        };
+        let (Some(b), Some((node, _)), Some(line)) = (
+            runner.controller.body(s).copied(),
+            runner.controller.lands_at(s),
+            runner.controller.track_line(s),
+        ) else {
+            self.stepping.remove(&s);
+            return;
+        };
+        let p = b.pose.position;
+        let legal = town.legal(node_of(&b), p);
+        if legal {
+            e.last = p;
+        }
+        self.stepping.insert(s, e);
+        let next = along(p, line, e.speed * runner.tick / 1_000_000);
+        if next == p {
+            return;
+        }
+        let (n, here) = crate::index::place_of(&b);
+        let held = runner
+            .controller
+            .near()
+            .bodies_within(n, here, NEAR)
+            .into_iter()
+            .filter(|&(id, _)| id != s)
+            .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
+            .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
+            .any(|o| {
+                let (was, will) = (len(o, p), len(o, next));
+                will < was && was - will > ((was - APART) / 2).max(0)
+            });
+        if held {
+            // On its way back, or on legal ground (where `last` is), it stops where it stands.
+            let stop = if e.back { p } else { e.last };
+            let track = Track {
+                link: None,
+                line: vec![stop],
+                speed: e.speed,
+                to: node,
+                arrive: None,
+                hold: false,
             };
-            let p = b.pose.position;
-            let legal = town.legal(node_of(&b), p);
-            if legal {
-                e.last = p;
-            }
-            self.stepping.insert(s, e);
-            let next = along(p, line, e.speed * runner.tick / 1_000_000);
-            if next == p {
-                continue;
-            }
-            let (n, here) = crate::index::place_of(&b);
-            let held = runner
-                .controller
-                .near()
-                .bodies_within(n, here, NEAR)
-                .into_iter()
-                .filter(|&(id, _)| id != s)
-                .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
-                .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
-                .any(|o| {
-                    let (was, will) = (len(o, p), len(o, next));
-                    will < was && was - will > ((was - APART) / 2).max(0)
-                });
-            if held {
-                // On its way back, or on legal ground (where `last` is), it stops where it stands.
-                let stop = if e.back { p } else { e.last };
-                let track = Track {
-                    link: None,
-                    line: vec![stop],
-                    speed: e.speed,
-                    to: node,
-                    arrive: None,
-                    hold: false,
-                };
-                if runner.controller.carry_on(s, track).is_ok() {
-                    e.back = !legal;
-                    self.stepping.insert(s, e);
-                    // The step aside's record names where the body really stops (#6188).
-                    self.record(
-                        runner.now,
-                        e.walker,
-                        e.order,
-                        Rung::StepAside {
-                            body: s,
-                            node,
-                            from: e.from,
-                            to: stop,
-                        },
-                    );
-                }
+            if runner.controller.carry_on(s, track).is_ok() {
+                e.back = !legal;
+                self.stepping.insert(s, e);
+                // The step aside's record names where the body really stops (#6188).
+                self.record(
+                    runner.now,
+                    e.walker,
+                    e.order,
+                    Rung::StepAside {
+                        body: s,
+                        node,
+                        from: e.from,
+                        to: stop,
+                    },
+                );
             }
         }
     }
