@@ -487,12 +487,11 @@ fn a3_6940_a_walk_to_where_a_holder_stands_takes_another_place() {
     );
 }
 
-/// #6940: one shared activity is not a shared claim. Not a rack: two members of one started activity stand on the open
-/// ground, both in its crew. One holds with a hand (a part it keeps standing); the other, holding nothing of it, is
-/// sent to the very point the holder stands on. The holder never moves and nobody is stepped aside: only the one it
-/// holds, or a carrier of its own load, moves a holder ([`sim::host::Runner::shares_claim`]).
-#[test]
-fn a4_6940_a_holder_is_not_moved_for_a_walker_of_its_own_activity() {
+/// #6940's co-member scene, not a rack: two members of one started activity stand on the open ground, both in its
+/// crew. One holds with a hand; the other is sent to the very point the holder stands on. With `shares`, the two
+/// hold each other ([`sim::host::Runner::holding_each_other`]). Returns the ended walks, how far the holder moved
+/// (um) and the count of `souls:step-aside`.
+fn co_member_walks_to_a_holder(shares: bool) -> (Vec<Ended>, i64, usize) {
     use replica::bodies::{SkillShape, Want};
     let (town, ground) = town();
     let frame = Frame {
@@ -515,6 +514,9 @@ fn a4_6940_a_holder_is_not_moved_for_a_walker_of_its_own_activity() {
         (still(), activity.clone()),
         (w1(), activity),
     ]));
+    if shares {
+        b.runner.holding_each_other([(still(), w1())]);
+    }
     b.runner
         .controller
         .claim(
@@ -543,10 +545,34 @@ fn a4_6940_a_holder_is_not_moved_for_a_walker_of_its_own_activity() {
         .filter(|v| v.name.as_str() == "souls:step-aside")
         .count();
     println!(
-        "A4 #6940: the co-member's walk ended {ended:?}, {} um from the holder; the holder moved {moved} um; step \
-         asides {aside}",
+        "A4 #6940 (shares the claim: {shares}): the co-member's walk ended {ended:?}, {} um from the holder; the \
+         holder moved {moved} um; step asides {aside}",
         gap_of(place(&b, w1()), held_at)
     );
+    (ended, moved, aside)
+}
+
+/// #6940: one shared activity is not a shared claim. The holder never moves and nobody is stepped aside for a member
+/// of its activity that holds nothing of its: only the one it holds, or a carrier of its own load, moves a holder
+/// ([`sim::host::Runner::shares_claim`]). The walk ends all the same.
+#[test]
+fn a4_6940_a_holder_is_not_moved_for_a_walker_of_its_own_activity() {
+    let (ended, moved, aside) = co_member_walks_to_a_holder(false);
     assert_eq!(moved, 0, "the holder never moves");
     assert_eq!(aside, 0, "nobody is stepped aside");
+    assert!(
+        ended.iter().any(|(i, _)| *i == id(6940)),
+        "the walk ended: {ended:?}"
+    );
+}
+
+/// A4's twin: the same scene, but the two hold each other. The holder is stepped aside, as any still body.
+#[test]
+fn a4_6940_a_holder_is_stepped_aside_for_the_one_it_holds() {
+    let (ended, _, aside) = co_member_walks_to_a_holder(true);
+    assert!(aside >= 1, "the holder is stepped aside: {aside}");
+    assert!(
+        ended.iter().any(|(i, _)| *i == id(6940)),
+        "the walk ended: {ended:?}"
+    );
 }
