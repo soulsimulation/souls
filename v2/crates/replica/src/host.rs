@@ -89,6 +89,11 @@ pub const F_LINE: u64 = 48;
 /// (0.133 A2-4): 1. The world names it in the walk's `done` and takes it off.
 pub const F_SHORT: u64 = 49;
 
+/// A field a walker sets on its own body while it gives way to another (#6775): that body's id. Held head-on by a
+/// lower id where neither can go round, it stands and names it; the one named passes it one radius and slack off, as
+/// it passes a still body the world named ([`F_SHOULDER`]). Empty once it walks on.
+pub const F_GIVES_WAY: u64 = 51;
+
 /// How a skill's step ended (rule 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
