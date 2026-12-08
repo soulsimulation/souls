@@ -24,6 +24,10 @@ on:
       - .github/workflows/sleep-linux.yml
 permissions:
   contents: read
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   install:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
@@ -51,7 +55,7 @@ jobs:
           echo "BUNDLE=$d/bundle" >> "$GITHUB_ENV"
       - name: apply installs and starts the alarm daemon
         run: |
-          systemctl --version | head -1
+          systemctl --version | head -1 || true
           sudo env PATH="$PATH" bash "$BUNDLE/install.sh" apply --from "$BUNDLE" | tee "$RUNNER_TEMP/apply1"
           grep -qx 'did enable souls-alarms.service' "$RUNNER_TEMP/apply1"
           grep -qx 'did start souls-alarms.service' "$RUNNER_TEMP/apply1"

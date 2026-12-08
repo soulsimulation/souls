@@ -34,7 +34,9 @@ use std::fmt::Write;
 /// #6817: a link's end on the open ground stands on the dry ground a body lands on, at the height of the tops there. Of
 /// 1,237 answers, 9 routes are 8 to 9 mm longer (their `length` only) and 7 walks 9 mm longer; no spot, passage, place
 /// to stand or hop changed. Before: ac8927c2...
-const BEFORE: &str = "b4ecf5d9460db0d76b549fcdd74399cc2587988df5784c32de1a2a5c75de2095";
+/// Re-pinned by #6717: the start's and the goal's legs are weighed by the line inside their piece, not straight
+/// (alone on ac8927c2: 6 routes differ, each over the same number of patches and links). Before: b4ecf5d9...
+const BEFORE: &str = "3018d403b1fe63fe99705044a0b2f65f924bb5189581894f8d0d911b78d24908";
 
 #[test]
 fn s7_the_planner_answers_the_same_questions_the_same_way() {

@@ -137,6 +137,7 @@ a record closes when the next opens, so the records cover the take with no gap.
 | `souls` | the page's ids of the bodies the shot is of, its subject first; empty for a view |
 | `things` | empty for now |
 | `scale` | measured once, 2 s in (or at its close, if sooner), from the first Soul's share of the frame height: `A` a town view or a camera 25 m or more above the subject, `W` under 25%, `M` 25 to 60%, `C` above 60% |
+| `beat` | the programme step that asked the shot (`establish`, `medium`, `close`, `cutaway`, `angle`, `whole`, `closing`, `stay`; `soul`, `act`, `thing`, `place`), for counting shots by rule (#7010); unset for a view and the ride shot |
 | `move` | `pan`, `push-in`, `pull-out` (the stage's move); `track`, `lead`, `trail` (the planner's shot); a town view's or the tracker's move (`flyover`, `crane-up`, `crane-down`, `dolly`, `orbit`, `push`, `glide`, `detail`); `drift` (the ride); else `still` |
 | `mine` | unset until #6508 |
 | `eye0`, `look0`, `eye1`, `look1` | the camera's eye and look point when the record opened and when it closed |

@@ -14,6 +14,8 @@
 #                                               watch.tar; v2/docs/runbook/alerts.md)
 #   bash install.sh mcp <out> <wasm pkg dir> <version>   the chat-app connector alone, as $LIB/mcp holds it
 #                                               (release.sh bundle's mcp.tar; v2/docs/runbook/mcp.md)
+#   bash install.sh appearance <out>            release.sh `appearance binding`'s tool alone, as a release's
+#                                               ops/appearance holds it (release.sh bundle; needs zod in packages/ground)
 #   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle>
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
@@ -541,6 +543,55 @@ mcp_files() {
   printf 'MCP_VERSION=%s\n' "$version" > "$out/version.env"
 }
 
+# release.sh `appearance binding`'s tool (#6798), as each release (release.sh bundle, into ops/appearance) carries it:
+# tools/world-launcher/canonical-appearance.mjs and every file it imports (the world compiler's sources), in the
+# repository's layout, run by Node's own type stripping as in a checkout, since the host keeps no checkout of the
+# release it moves to. The workspace packages it names (@souls/ground, @souls/generators) are node_modules/@souls/<name>
+# links to their packages/ folders, as pnpm links them (Node strips no types under node_modules), and zod is vendored
+# from packages/ground, where the release run's `pnpm install --filter @souls/ground` puts it; without it this stops.
+appearance_files() {
+  local out=${1:?appearance <out>}
+  rm -rf "$out"
+  mkdir -p "$out"
+  APPEARANCE_BUILD="$HERE/../../client/served/build.mjs" APPEARANCE_REPO="$(cd "$HERE/../../.." && pwd)" APPEARANCE_OUT="$(cd "$out" && pwd)" node --input-type=module -e '
+    import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
+    import { dirname, join, relative, resolve } from "node:path";
+    const { APPEARANCE_BUILD: build, APPEARANCE_REPO: repo, APPEARANCE_OUT: out } = process.env;
+    const { vendored } = await import(build);
+    const ws = { "@souls/ground": "packages/ground", "@souls/generators": "packages/generators" };
+    const files = new Set(["tools/world-launcher/canonical-appearance.mjs"]), todo = [...files], named = new Map();
+    const add = (f) => { if (!files.has(f)) { files.add(f); if (/\.(mjs|ts)$/.test(f)) todo.push(f); } };
+    while (todo.length) {
+      const f = todo.pop(), text = readFileSync(join(repo, f), "utf8");
+      for (const m of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["\x27](\.\.?\/[^"\x27]+)["\x27]/g)) {
+        const dep = relative(repo, resolve(repo, dirname(f), m[1]));
+        if (existsSync(join(repo, dep))) add(dep);
+      }
+      for (const m of text.matchAll(/^\s*(?:import|export)\b[^"\x27]*?\bfrom\s*["\x27]([^"\x27.\/][^"\x27]*)["\x27]|\bimport\(\s*["\x27]([^"\x27.\/][^"\x27]*)["\x27]\s*\)/gm)) {
+        const spec = m[1] ?? m[2];
+        if (spec.startsWith("node:")) continue;
+        const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+        if (ws[name]) {
+          const pkg = JSON.parse(readFileSync(join(repo, ws[name], "package.json"), "utf8")), entry = pkg.exports?.["." + spec.slice(name.length)];
+          if (typeof entry !== "string") throw Error(`appearance: ${f} imports ${spec}, which ${name} does not export`);
+          add(join(ws[name], "package.json")); add(join(ws[name], entry));
+        } else if (!named.has(name)) named.set(name, f);
+      }
+    }
+    for (const f of files) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), readFileSync(join(repo, f))); }
+    for (const [name, dir] of Object.entries(ws)) {
+      if (!files.has(join(dir, "package.json"))) continue;
+      mkdirSync(join(out, "node_modules", dirname(name)), { recursive: true });
+      symlinkSync(relative(join(out, "node_modules", dirname(name)), join(out, dir)), join(out, "node_modules", name));
+    }
+    for (const [name, from] of named) {
+      if (name !== "zod") throw Error(`appearance: ${from} imports ${name}, which this payload does not carry`);
+      for (const [f, t] of Object.entries(vendored(name, "packages/ground/package.json", { strict: true }))) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), t); }
+    }
+    console.log(`appearance: ${files.size} files and ${named.size} vendored package(s) in ${out}`);
+  ' || die "appearance: the binding tool could not be put together"
+}
+
 bundle() {
   local out=$1 bins=$2 page=$3 p
   [ -d "$page" ] || die "no page build at $page"
@@ -614,8 +665,9 @@ main() {
     ops) ops_files "$@" ;;
     watch) watch_files "$@" ;;
     mcp) mcp_files "$@" ;;
+    appearance) appearance_files "$@" ;;
     remote) remote "$@" ;;
-    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|remote (see the top of $0)" ;;
+    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|appearance|remote (see the top of $0)" ;;
   esac
 }
 

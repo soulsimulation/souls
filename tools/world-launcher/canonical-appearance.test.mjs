@@ -1,11 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {execFileSync} from 'node:child_process';
 import {defSchema,hashOf} from '../../packages/world-compiler/src/index.ts';
-import {canonicalAppearance} from './canonical-appearance.mjs';
+import {canonicalAppearance,bindServedAppearance} from './canonical-appearance.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 export const KIND='eden:soup_bowl@12207564419b011f4ce981686d39b826d5d31c2efb240185c0fead65f515f3cd162f';
 export function appearanceFixture(){
@@ -66,4 +68,30 @@ test('every world template boots through the appearance check: its exported fact
   const p=canonicalAppearance({...f.input,world:'w',stream:'/s/w/',facts,kinds:'kinds',editKinds:t=>t==='kinds'?named:'{}'});
   assert.equal(p.sources.facts,sha(facts),n);
  }}finally{rmSync(dir,{recursive:true,force:true});}
+});
+test('the release binds each served world of the cutover binding to its placed folder\'s appearance, once (#6798)',async()=>{
+ const f=appearanceFixture(),tmp=mkdtempSync(join(tmpdir(),'bind-appearance-'));
+ try{
+  const pkg=join(tmp,'client'),worlds=join(tmp,'worlds'),name='a'.repeat(32)+'-'+'b'.repeat(32)+'-1',placed=join(worlds,name),out=join(tmp,'appearance');
+  mkdirSync(pkg,{recursive:true});mkdirSync(join(placed,'entries/food'),{recursive:true});
+  // The page's replica, answering this world's kinds line as the native decoder does.
+  writeFileSync(join(pkg,'replica.js'),`const line=${JSON.stringify(f.line)};export function initSync(){}export function editKinds(t){return JSON.stringify(t===line?{${JSON.stringify(KIND)}:{admits:['thing'],slots:{}}}:{});}`);
+  writeFileSync(join(pkg,'replica_bg.wasm'),'');
+  writeFileSync(join(placed,'facts.json'),f.input.facts);writeFileSync(join(placed,'world.kinds'),f.line);writeFileSync(join(placed,'entries/food/soup_bowl.json'),f.input.entries[0]);
+  const stream=`/s/w/${name}/views/`,routes=join(tmp,'routes.json'),file=join(tmp,'binding.json');
+  writeFileSync(routes,JSON.stringify({schema:'souls/world-routes/1',worlds:{meal:{stream,canonical:true},lab:{stream:'/s/w/gone/views/',canonical:true}}}));
+  writeFileSync(file,JSON.stringify({schema:'souls/cutover-binding/2',worlds:[{oldWorldId:'meal-1',canonicalSlug:'meal',routesFile:routes,clientDir:pkg},{oldWorldId:'lab-1',canonicalSlug:'lab',routesFile:routes,clientDir:pkg}]}));
+  const lines=[],first=await bindServedAppearance({binding:file,worlds,out,log:l=>lines.push(l)});
+  assert.equal(first.changed,1);
+  const [meal,lab]=JSON.parse(readFileSync(file,'utf8')).worlds,bytes=readFileSync(meal.appearance.file);
+  assert.deepEqual({...meal.appearance,file:undefined},{file:undefined,sha256:sha(bytes),world:'meal',stream});
+  assert.equal(meal.appearance.file,join(out,`${sha(bytes)}.json`));
+  const served=JSON.parse(bytes);assert.equal(served.stream,stream);assert.equal(served.rows.length,1);assert.equal(served.rows[0].kind,KIND);assert.deepEqual(served.rows[0].origins,['e_bowl0001']);
+  assert.equal(lab.appearance,undefined,'a world with no placed folder keeps its binding');
+  assert.match(lines.join('\n'),/appearance: meal bound to [0-9a-f]{12}… \(1 kinds drawn from their entries\)\nappearance: lab keeps its binding: ENOENT/);
+  // again, as the CLI the release runs: the same file, the binding not rewritten
+  const again=execFileSync(process.execPath,[new URL('./canonical-appearance.mjs',import.meta.url).pathname,'bind','--binding',file,'--worlds',worlds,'--out',out],{encoding:'utf8'});
+  assert.match(again,/appearance: meal already has/);
+  assert.equal(JSON.parse(readFileSync(file,'utf8')).worlds[0].appearance.sha256,sha(bytes));
+ }finally{rmSync(tmp,{recursive:true,force:true});}
 });

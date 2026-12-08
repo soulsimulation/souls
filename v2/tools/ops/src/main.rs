@@ -8,6 +8,9 @@
 //!   itself is `ops world target <dir> <bucket> <t0> <machine> --restore`.
 //! - `ship`, `rebuild` and `ship-count`: O3's drill and count (#2732), `drill.rs` (store from `ARCHIVE_STORE_*`).
 //! - `ops world ...`: one world process of a move or a restore, which `move` and `restore` start (`world.rs`).
+//! - `ops world-restore <instance> --to <folder> [--from <support>] [--store <store>]`: a placed world's folder, the one
+//!   `worldd serve` runs, rebuilt from the bucket alone (#6590), `world_restore.rs`; the operator's wrapper is
+//!   `world-restore.sh`.
 //!
 //! The shell tools beside it (`o1-*.sh`, `o3-kill.sh`, `o9-move.sh`) drive these and systemd. Runbook:
 //! `v2/docs/runbook/move-a-world.md`.
@@ -17,11 +20,13 @@ mod load;
 mod moving;
 mod restore;
 mod world;
+mod world_restore;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let out = match args.first().map(String::as_str) {
         Some("world") => world::run(&args[1..]),
+        Some("world-restore") => world_restore::run(&args[1..]),
         Some("move") => moving::run(&args[1..]),
         Some("restore") => restore::run(&args[1..]),
         Some("ship") => archive::store().and_then(|s| {
@@ -42,7 +47,7 @@ fn main() {
         Some("ship-count") => drill::count(std::path::Path::new(args.get(1).map_or("", |a| a))),
         _ => {
             eprintln!(
-                "usage: ops move|restore|world|ship|rebuild|ship-count ... (see the crate's docs)"
+                "usage: ops move|restore|world|world-restore|ship|rebuild|ship-count ... (see the crate's docs)"
             );
             std::process::exit(2);
         }

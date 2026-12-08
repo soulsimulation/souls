@@ -257,6 +257,17 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   `soul-actions-*` legs). They run in the daily scheduled run on main (see CI on main below), in a manual run, and in
   the remote gate before every release. The step summary lists the legs left to the daily run. The decision is
   `lightOnly` in `.github/scripts/ci-scope.mjs`.
+- **The launcher and the release tools have light legs (#6362).** `launcher-fast` runs on every change under
+  `tools/world-launcher/` (and every full-scope diff): the launcher test files measured under 10 s, `launcher.test.mjs`,
+  `cutover.test.mjs` and `create-new-engine.test.mjs`, and any launcher test file the change touches, itself or through
+  its source of the same name (`launcherFastFiles` in `ci-scope.mjs`), one at a time, within 10 minutes. A file with no
+  measured time runs there only when the change touches it. Runs that keep the `launcher-*` legs leave it out.
+  `ops-tools` runs `tools/release`, `tools/ci`, `v2/tools/ops/release` and `v2/tools/ops/proxy`'s tests when those
+  folders or the release workflows change, and in the daily run.
+- **`ci-ok` says what nothing checked.** The scope job outputs `unscoped`: the changed files no job of this run checks
+  (a heavy leg left to the daily run does not count; Markdown, `docs/`, `changes/` and images are left out; the repo
+  job's tests count for their sources). `ci-ok` prints them under "changed and checked by nothing", and fails when there
+  are some and no qualify job or smoke ran.
 - **Kinds' case files run only when they can change.** The `kinds` leg runs `tools/entry/*.test.mjs` and the
   form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `packages/form-rules/` or
   `tools/entry/` picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
