@@ -5291,7 +5291,8 @@ impl Clock {
                 &b.town,
                 now,
             );
-            // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have.
+            // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have, or
+            // are left off theirs where nothing more would move them (#7044).
             // A walk to a place no longer pending (its member left) ends here too. A member of any activity with
             // places that is already acting on its own (a harvest's pick sent as the offer was accepted, a tea made
             // while a hug is accepted) is placed where it stands: the place walk, a walk of its own Soul, would end
@@ -5301,9 +5302,9 @@ impl Clock {
                 .pending_places(&b.runner.controller)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
-            let mut done = b.take_places(&todo);
-            done.extend(acting.iter().map(|t| (t.0, t.1)));
-            e.placed(self.replica.tree(), &mut b.runner.controller, &done, now);
+            let mut taken = b.take_places(&todo);
+            taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
+            e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
         }
     }
 
