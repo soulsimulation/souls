@@ -54,7 +54,8 @@ jobs:
         run: |
           for n in ${NAMES//,/ }; do
             curl -fsS --max-time 30 "$SIM_ORIGIN/mars-assets/$n?v=$(date +%s)" -o "$RUNNER_TEMP/$n"
-            echo "$n: $(grep -cE 'sourcePath|localPath' "$RUNNER_TEMP/$n" || true) lines with a path key" | tee -a "$GITHUB_STEP_SUMMARY"
+            line="$n: $(grep -cE 'sourcePath|localPath' "$RUNNER_TEMP/$n" || true) lines with a path key"
+            echo "$line"; echo "$line" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: blobs-follow.mjs on the host
         env:
@@ -80,7 +81,7 @@ jobs:
           for n in ${NAMES//,/ }; do
             curl -fsS --max-time 30 "$SIM_ORIGIN/mars-assets/$n?v=$(date +%s)" -o "$RUNNER_TEMP/$n"
             c="$(grep -cE 'sourcePath|localPath' "$RUNNER_TEMP/$n" || true)"
-            echo "$n: $c lines with a path key" | tee -a "$GITHUB_STEP_SUMMARY"; [ "$c" = 0 ] || bad=1
+            echo "$n: $c lines with a path key"; echo "$n: $c lines with a path key" >> "$GITHUB_STEP_SUMMARY"; [ "$c" = 0 ] || bad=1
           done
           [ "$bad" = 0 ] || { echo "::error::a served manifest still carries a path key"; exit 1; }
       - name: Remove deploy credentials
