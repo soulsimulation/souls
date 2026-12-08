@@ -47,6 +47,11 @@ type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { 
 // This worker's own scope, taken once: a test harness that loads several workers in one process gives each its own.
 const scope = self as unknown as Worker;
 const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
+/** #6359: the page has been hidden a while (bridge.ts `hidden`): the reader reads nothing until it is shown again, then
+ *  polls at once. Only the poll pauses; a first install goes on to its end. */
+let hidden = false;
+/** The live poll, once the first install holds: run at once when the page is shown again. */
+let wake: (() => void) | null = null;
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -529,7 +534,7 @@ async function run(stream: URL) {
   // polls passed over; the first poll whose reads are all good goes back to the usual pace.
   let wait = 0;
   const poll = async () => {
-    if (busy) return;
+    if (hidden || busy) return;
     if (wait > 0) return void wait--;
     busy = true;
     refused = false;
@@ -583,10 +588,13 @@ async function run(stream: URL) {
       wait = Math.floor(backoffMs(fails) / POLL_MS);
     }
   };
+  // a back-off left from before a pause does not hold the read on return: the pointer is read at once
+  wake = () => { wait = 0; void poll(); };
   await poll();
   setInterval(poll, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean }>) => {
+  if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
   run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
 };
