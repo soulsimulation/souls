@@ -38,7 +38,8 @@
 #                                  ones; last, after the mailbox check, the chat-app connector (souls-mcp, $LIB/mcp) the
 #                                  same way, enabled once healthy, whose failure is `warn: release.mcp-unhealthy` (put
 #                                  back, or stopped if it was never healthy here), never the release's stop; each step done
-#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
+#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`;
+#                                  after the served client, `appearance binding`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
@@ -57,6 +58,12 @@
 #                                  $ETC/cutover-binding.json, as the launcher finds it) that names no catalogue gets
 #                                  bodiesDir $LIB/web/assets/bodies: its page draws the bodies Souls wear, served at
 #                                  /w/<slug>/v2/bodies/ (the launcher reads the file again within a second)
+#   appearance binding <sha>      each world of the cutover binding bound to its canonical appearance (#6798): the
+#                                  release's ops/appearance (install.sh appearance) over the world folder its route's stream names
+#                                  (its facts.json, world.kinds and entries/) with the replica the page loads (the
+#                                  binding's clientDir), the file in $DATA/appearance by its hash; the page's config then
+#                                  names it (`v2Appearance`) and draws a held thing of the world's own from its entry.
+#                                  move runs it after the served client; a world it cannot read keeps its binding
 #   mailbox plan|apply|check       the owner's messages (R13): plan prints what apply would change (the mailbox key,
 #                                  made once, 0600; `--mailbox-key` in directory.args; `--mailbox <directory>
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
@@ -202,6 +209,8 @@ bundle() {
   for t in "${TOOLS[@]}"; do install -m 755 "$bins/$t" "$out/bin/$t"; done
   install -m 755 "$0" "$out/release.sh"
   bash "$(dirname "$0")/../install.sh" ops "$out/ops"
+  # `appearance binding`'s tool (#6798) beside the placement scripts, so stage and placement carry it with them.
+  bash "$(dirname "$0")/../install.sh" appearance "$out/ops/appearance"
   mkdir -p "$out/reseed"
   for t in "${RESEED[@]}"; do install -m 755 "$(dirname "$0")/../cutover/$t" "$out/reseed/$t"; done
   cp -R "$(dirname "$0")/../../../../content/kinds" "$out/reseed/kinds"
@@ -396,6 +405,22 @@ bodies_binding() {
   fi
 }
 
+# The tool in its folder (install.sh appearance: the repository's layout, run by Node's type stripping).
+APPEARANCE_TOOL=tools/world-launcher/canonical-appearance.mjs
+appearance_binding() {
+  local sha=${1:-} rel file=${SOULS_CUTOVER_BINDING:-$ETC/cutover-binding.json}
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "appearance binding <sha>"
+  rel=$DATA/releases/$sha
+  if [ ! -f "$file" ]; then
+    echo "appearance: no cutover binding at $file"
+  elif [ ! -f "$rel/ops/appearance/$APPEARANCE_TOOL" ]; then
+    echo "appearance: release ${sha:0:12} carries no $APPEARANCE_TOOL; the binding is unchanged"
+  else
+    node "$rel/ops/appearance/$APPEARANCE_TOOL" bind --binding "$file" --worlds "$WORLDS_ROOT/worlds" --out "$DATA/appearance" \
+      || echo "appearance: the binding at $file could not be read; it is unchanged"
+  fi
+}
+
 # The owner's messages (R13): every world's gateway reads them from the directory with the install's mailbox key
 # (gatewayd --mailbox <directory> --mailbox-key <key>; directoryd --mailbox-key <key>). Without them a message sent
 # from a Soul's card is refused `no-mailbox`. MAILBOX_CFG <etc> plan|apply [<uid> <gid>]: the key made once (0600, the
@@ -564,6 +589,13 @@ bodies() {
   esac
 }
 
+appearance() {
+  case ${1:-} in
+    binding) shift && appearance_binding "$@" ;;
+    *) die "appearance binding <sha>" ;;
+  esac
+}
+
 # The Eden alias (#6199): the world-authority map's `aliases.<alias>` naming Eden, which register-world --alias writes
 # once and then refuses to change (`authority-conflict`). EDEN_ALIAS <map> <eden> <alias> plan|apply prints one line,
 # `eden-alias: <case>: …`, and a plan changes nothing: `created` (none was there), `unchanged` (it names Eden),
@@ -720,6 +752,7 @@ move() {
     touch "$rel/moved/client"
     echo "move: the served client is ${client:0:16}… ($LIB/client)"
   fi
+  appearance_binding "$sha"
   # Last, once the worlds and the gateway are on the release: the directory, then the viewers' origin. Each restart is
   # a blip of a second or two; the page tries again.
   local s
@@ -1250,11 +1283,11 @@ main() {
   local cmd=${1:-}
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | move | bodies | appearance | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
     eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|inbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|appearance|mailbox|inbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 
