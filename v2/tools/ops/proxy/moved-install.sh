@@ -50,6 +50,7 @@ ORIGIN="${ORIGIN:-localhost:7320}"
 MCP="${MCP:-localhost:7360}"   # the chat-app connector (souls-mcp.service, #6198), when the file routes to it
 ROUTES="${ROUTES:-/var/lib/souls/routes/worlds.json}"
 WEB="${WEB:-/srv/sim-worlds/production/apps/web/dist}"
+POSTER="${POSTER:-/srv/sim-worlds/production/tools/world-launcher/deploy/caddy}"   # poster.html, the page while nothing answers (#6848)
 # How this host reaches its own front door: https://soul.game through loopback, unless FRONT names another address.
 FRONT="${FRONT:-}"
 OLD_WORLD="${OLD_WORLD:-no-such-moved-world}"
@@ -102,7 +103,7 @@ host_values() { # PORT and PROXIES, today's launcher's loopback port and trusted
 render() { # SRC as it is written to LIVE: this host's values go into directives only, never into the comments
   sed -e "/^[[:space:]]*#/!s|@@LAUNCHER_PORT@@|$PORT|g" -e "/^[[:space:]]*#/!s|@@TRUSTED_PROXIES@@|$PROXIES|g" \
       -e "/^[[:space:]]*#/!s|localhost:7310|$DIRECTORY|g" -e "/^[[:space:]]*#/!s|localhost:7320|$ORIGIN|g" -e "/^[[:space:]]*#/!s|localhost:7360|$MCP|g" \
-      -e "s|/srv/sim-worlds/production/apps/web/dist|$WEB|g" -e "s|^https://soul.game {|$SITE_LINE {|" "$SRC"
+      -e "s|/srv/sim-worlds/production/apps/web/dist|$WEB|g" -e "s|/srv/sim-worlds/production/tools/world-launcher/deploy/caddy|$POSTER|g" -e "s|^https://soul.game {|$SITE_LINE {|" "$SRC"
 }
 
 case "${1:-}" in
@@ -138,6 +139,7 @@ install)
     say "$w: gatewayd at $p opens /v2/ws (101); bootstrap $([ "$kind" = world ] && echo 'moves (canonical)' || echo 'stays on the launcher (not canonical)'); page config now: $pg"
   done <<< "$LINES"
   [ -f "$WEB/pair.html" ] || { say "no pairing card at $WEB/pair.html: nothing changed"; exit 1; }
+  [ -f "$POSTER/poster.html" ] || { say "no back-in-a-moment page at $POSTER/poster.html: nothing changed"; exit 1; }
   cp -a "$LIVE" "$KEEP" || { say "could not save $LIVE: nothing changed"; exit 1; }
   if [ ! -f "$SAVED" ]; then cp -a "$LIVE" "$SAVED" || { rm -f "$KEEP"; say "could not save $LIVE: nothing changed"; exit 1; }; say "saved $LIVE as $SAVED (read for the launcher's port and trusted_proxies only)"; fi
   render > "$LIVE.new" && mv "$LIVE.new" "$LIVE" || { restore "$KEEP"; rm -f "$KEEP" "$LIVE.new"; say "could not write $LIVE: nothing changed, Caddy NOT reloaded"; exit 1; }

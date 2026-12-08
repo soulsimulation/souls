@@ -339,6 +339,75 @@ fn a_walker_held_with_its_way_in_shut_is_granted_again_from_where_it_stands() {
     )));
 }
 
+/// #6776: a place not walled in, whose straight way from the asker crosses bodies at rest, is not granted however far
+/// the asker is: the half of #6040's ring on the asker's side stands between it and the target's places, which are
+/// open on the far side. The asker, 12 m off, is granted a place its straight way reaches clear of every body: at the
+/// crowd's edge, not through it.
+#[test]
+fn a_place_whose_way_in_crosses_bodies_at_rest_is_not_granted_from_afar() {
+    let from = Vec3::new(-12_000_000, 0, 0);
+    let ask = ask_6040(from);
+    let crowd: Vec<_> = ring_6040()
+        .into_iter()
+        .filter(|&(_, _, p, _)| p.x <= 0)
+        .collect();
+    let rest: Vec<_> = crowd.iter().map(|&(id, _, p, s)| (id, p, s)).collect();
+    let mut spots = Spots::new();
+    spots
+        .write_sized(&mut Open6040, &[(ask, Size::Standard)], &crowd, 0)
+        .unwrap();
+    let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+    assert!(
+        !way_shut(&rest, ask.who, Size::Standard, from, got),
+        "its way in is open: {got:?}"
+    );
+    assert!(
+        got.x < 0 && flat(got, Vec3::ZERO) > 1_300_000,
+        "at the crowd's edge on the asker's side: {got:?}"
+    );
+    // The places of ring 1 are free and not walled in: the crowd alone keeps them from this asker.
+    let inner = spots
+        .table(&ask.target)
+        .unwrap()
+        .places
+        .iter()
+        .filter(|p| p.ring == 1)
+        .map(|p| p.world)
+        .collect::<Vec<_>>();
+    assert!(!inner.is_empty() && !inner.contains(&got), "{got:?}");
+    assert!(
+        inner
+            .iter()
+            .all(|&p| way_shut(&rest, ask.who, Size::Standard, from, p)),
+        "every place of ring 1 lies across the crowd"
+    );
+}
+
+/// #6776: bodies at rest beside a far asker shut no place: two stand 1 m ahead of it, 12 m from the target, across
+/// its straight way to every place. The asker is granted a place of ring 1 as if they were not there (the walk goes
+/// round them; the line that far off is not yet the walk).
+#[test]
+fn bodies_at_rest_beside_a_far_asker_shut_no_place() {
+    let from = Vec3::new(-12_000_000, 0, 0);
+    let ask = ask_6040(from);
+    let id = |n: u64| Id::new(replica::ids::Scope([0x60; 16]), n).unwrap();
+    let mut rest = ring_6040()[..1].to_vec();
+    for (k, z) in [(0, -300_000), (1, 300_000)] {
+        rest.push((
+            id(200 + k),
+            node(),
+            Vec3::new(-11_000_000, 0, z),
+            Size::Standard,
+        ));
+    }
+    let mut spots = Spots::new();
+    spots
+        .write_sized(&mut Open6040, &[(ask, Size::Standard)], &rest, 0)
+        .unwrap();
+    let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+    assert!(flat(got, Vec3::ZERO) < 1_000_000, "{got:?}");
+}
+
 /// Open ground beyond 1 m of the origin, and a pocket within 0.2 m of it that no walk from outside reaches: the ground
 /// under a school desk, walled in by its legs and the chairs round it (#4072).
 struct Pocket;

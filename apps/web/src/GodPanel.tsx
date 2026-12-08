@@ -10,6 +10,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { FloatRetry, lazyPart } from './optional-part.tsx';
 import { apiPath, worldKey } from './world-path.ts';
 import * as G from './god-ui/god-api.ts';
+import { pageHidden, whenVisible } from './poll-pace.ts';
 import { flyTo } from './god-ui/camera.ts';
 import { SMALL_SCREEN } from './HudMore.tsx';
 import { previewGhost, takePreviewKey, type GhostSummary } from './WorldPreviewGhost.ts';
@@ -109,11 +110,22 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     read();
     return () => { live = false; clearTimeout(timer); };
   }, [seq, owner, entitiesAt]);
-  // what the launcher saw (looks, an agent's calls) and the god's previews: a slower poll
+  // what the launcher saw (the world's name, its template): read once (#6359). Read again every 8 s only while its answer
+  // can be shown, the claim card of a world with no owner (a world the new engine runs always has one), and the god's
+  // previews; never while the page is hidden, and at once when it is shown again.
+  useEffect(() => { void G.launcherWorld().then(setLauncher); }, []);
+  const launcherShown = !!status && !status.hasOwner && !owner, previewsShown = owner && godFeature('previews');
   useEffect(() => {
-    const go = () => { void G.launcherWorld().then(setLauncher); if (owner && godFeature('previews')) void G.previews().then(setPreviews); };
-    go(); const t = setInterval(go, 8000); return () => clearInterval(t);
-  }, [owner]);
+    if (!launcherShown && !previewsShown) return;
+    const go = () => { if (launcherShown) void G.launcherWorld().then(setLauncher); if (previewsShown) void G.previews().then(setPreviews); };
+    if (previewsShown) void G.previews().then(setPreviews);
+    let shown: (() => void) | null = null;
+    const t = setInterval(() => {
+      if (!pageHidden()) return go();
+      shown ??= whenVisible(() => { shown = null; go(); });
+    }, 8000);
+    return () => { clearInterval(t); shown?.(); };
+  }, [launcherShown, previewsShown]);
 
   // ?preview=<id>: draw it as soon as the world's scene exists, then fly there
   const showPreview = useCallback(async (id: string, fly = true) => {

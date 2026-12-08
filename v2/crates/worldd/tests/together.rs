@@ -617,6 +617,7 @@ fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }

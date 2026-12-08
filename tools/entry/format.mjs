@@ -208,7 +208,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -222,6 +222,7 @@ export function validateEntry(entry) {
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
     // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
     if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
+    if (s.arrange !== undefined) arrange(s, points, `${p}.arrange`, err);
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);
@@ -256,6 +257,22 @@ export function validateEntry(entry) {
     else h.steps.forEach((s, i) => { if (!isObj(s) || !(s.form in forms)) err(`${p}.steps.${i}.form`, 'names a form of this kind'); });
   }
   return errors;
+}
+
+// #6479: how a body slot's several places stand (replica::arrange): a shape, its spacing, and which way each faces.
+const ARRANGE_SHAPES = Object.freeze(['grid', 'rows', 'line', 'pairs']);
+const ARRANGE_FACINGS = Object.freeze(['front', 'centre', 'partner']);
+function arrange(s, points, p, err) {
+  const a = s.arrange;
+  if (!isObj(a)) { err(p, 'an object: {shape, apart_mm, row_mm, facing}'); return; }
+  only(a, ['shape', 'apart_mm', 'row_mm', 'facing'], p, err);
+  if (!(s.admits === 'body' && isInt(s.most) && s.most > 1)) err(p, "a body's slot of several places only");
+  if (a.shape !== undefined && !ARRANGE_SHAPES.includes(a.shape)) err(`${p}.shape`, `one of ${ARRANGE_SHAPES.join(', ')}`);
+  for (const k of ['apart_mm', 'row_mm']) if (a[k] !== undefined && !(isInt(a[k]) && a[k] > 0)) err(`${p}.${k}`, 'whole millimetres above zero');
+  const f = a.facing;
+  if (f === undefined) return;
+  if (f === 'partner' && a.shape !== 'pairs') err(`${p}.facing`, 'partner is for pairs: the two of a pair face each other');
+  else if (!(ARRANGE_FACINGS.includes(f) || (typeof f === 'string' && Object.hasOwn(points, f)))) err(`${p}.facing`, `one of ${ARRANGE_FACINGS.join(', ')}, or a point of this entry each place faces`);
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.

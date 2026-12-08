@@ -136,6 +136,7 @@ fn bodies_with(place: &str, point: Vec3) -> Result<Bodies, replica::effects::Ref
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -163,6 +164,7 @@ fn bodies_and_bed() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -1323,6 +1325,7 @@ fn multi_slot_eligibility(ranked: bool) {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .unwrap();
     }
@@ -1337,6 +1340,7 @@ fn multi_slot_eligibility(ranked: bool) {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })
     .unwrap();
     b.begin(0);
@@ -1634,6 +1638,7 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .unwrap();
     }
