@@ -1,5 +1,5 @@
 //! #6185: a walker that slides along a solid face is meant to keep its own space (#4215) as any other walker does, and
-//! does not yet. On N2's test world a walker stands against the ring's west face (a solid block round (75, 0) m) and
+//! did not. On N2's test world a walker stands against the ring's west face (a solid block round (75, 0) m) and
 //! walks north along it, its way pressing it into the face, past a body standing just off the face.
 //!
 //! The cause: the walk skill's guard (`skills::route`) cuts the part of a step toward the body and keeps the side
@@ -8,14 +8,8 @@
 //! the walker does not move, forgets the face after ten ticks, and its next step slides along it unguarded: 13 to
 //! 53 mm nearer each eleven ticks, down to 155 mm here and 153 mm in the crowds of #5605.
 //!
-//! The test is ignored, not fixed, because the creep is what frees a walker held between an edge and a body today.
-//! With the edge kept while the walker is held there (the fix tried on #6185), this walker stays at 315 mm, and:
-//! the walker waits for the world's ladder, whose shoulder turn takes it to 165 mm of a body standing on its own
-//! spot beside the face, where its order ends and it rests (crowd `ring_face-n80` seed 1: two bodies at rest 165 mm
-//! apart, 153 mm walking before); `unstick`'s stair onto a narrow door ends three of four walks `goal-unreachable`
-//! at 38.1 s (four arrived at 23.45 s); and the stair swap of `turns` (A5) stops at 35 of 100 arrived (100 before,
-//! the nearest two bodies standing on one floor 154 mm apart). The guard's fix lands with an answer for a walker
-//! held so.
+//! Fixed (#6185): the edge's line is kept, not counted down, while the walker has not left it, and only a step pressing
+//! into the edge is taken as slid. This walker stays at 315 mm.
 //!
 //! [`SLID`]: skills::route::SLID
 
