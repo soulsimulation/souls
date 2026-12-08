@@ -58,7 +58,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     let unwatchHidden: (() => void) | null = null, paused = false;
     // #4176: doors, lamps and the weather as v2 has them, brought to the page's entity layer by its own world diffs
     const world = new WorldState(), edges = new EdgeLog();
-    let said: readonly unknown[] = [], seenSpeech: unknown = null, seenTurns: unknown = null;
+    let said: readonly unknown[] = [], seenSpeech: unknown = null, seenTurns: unknown = null, shown: readonly unknown[] = [];
     // 0.133 V1: a creator's kinds that exist only in the new format, drawn by the entity layer from their records
     const kinds = new CreatorKinds((h) => apiPath(`/v2/uploads/${h}`), setAssetSource); // K3: the world's own uploads, through the front door
     const releaseHeldKinds = setHeldKinds(kinds);
@@ -185,7 +185,10 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       }
       // one visible state for every way the stream can fail or stall: the page's own status line (LiveWorld, ViewerFrame)
       st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching });
-      force((n) => n + 1);
+      // #6578: the shell renders again only when something a render reads has changed (each by identity; the notice is a
+      // string). The anchor, the replica's tick and the moving frames are read through the ref each frame and need none.
+      const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
+      if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     }, 200);
     return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
