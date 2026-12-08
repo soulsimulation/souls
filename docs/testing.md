@@ -203,7 +203,6 @@ node e2e/local-smoke.mjs --build                 # any free port; --port N or E2
 `e2e/scenarios/` drive an isolated client fixture and write a proof bundle under `.e2e/runs/`; the `e2e` repo skill
 runs and authors them. Rendering diagnostics for camera follow and temporal stability are in `tools/render-checks/`; `strobe.mjs` there
 holds the camera still and fails on any region that flips between frames (#1265).
-The engine's own browser tests are in `mars/viewer/e2e/`.
 
 A page that cannot start (#5604): `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
 a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed

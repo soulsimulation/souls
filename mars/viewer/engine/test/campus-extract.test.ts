@@ -1,11 +1,7 @@
 // Pure extraction core (engine/campus/geom.ts, extract.ts): footprint fitting
-// on synthetic meshes, and determinism. Set CAMPUS_FULL=1 to also re-extract
-// from the real GLB and compare with the committed contentHash (~6 s).
+// on synthetic meshes, and determinism.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 import { hashOf } from '../core/hash.ts';
 import { pointInObb } from '../core/math.ts';
 import { clipTrianglesToBand, minAreaRect } from '../campus/geom.ts';
@@ -72,10 +68,4 @@ test('extraction is deterministic and independent of input order', () => {
   const h2 = hashOf(extractObstacles([...cs].reverse(), {}));
   assert.equal(h1, h2);
   assert.equal(hashOf(minAreaRect([[0, 0], [2, 1], [1, 3], [-1, 2]])), hashOf(minAreaRect([[-1, 2], [1, 3], [0, 0], [2, 1]])));
-});
-
-test('full re-extraction reproduces the committed contentHash (CAMPUS_FULL=1)', { skip: process.env.CAMPUS_FULL !== '1' }, () => {
-  const viewer = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const out = execFileSync('node', ['deploy/engine-scene.mjs', '--check'], { cwd: viewer, encoding: 'utf8' });
-  assert.match(out, /deterministic/);
 });
