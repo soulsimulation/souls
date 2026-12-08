@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Moves, MOVES, onScreen, soulInView, type MoveIn, type MoveOut } from './broadcast-moves.ts';
+import { Moves, MOVES, onScreen, soulInView, type MoveIn, type MoveOut, SCALES } from './broadcast-moves.ts';
 import type { Vec3 } from './planner/subject.ts';
 
 // The planner's camera in these cases: 10 m from the Souls, at eye height, looking at them; a 45° lens at 16:9.
@@ -128,4 +128,31 @@ test('a cut of the planner ends a move at once: the next shot starts on the plan
   assert.equal(m.move, 'pan');
   m.reset();
   assert.equal(m.move, null);
+});
+
+test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of the frame, W opens wider, with the move asked', () => {
+  const share = (fov: number, z: number) => SCALES.body / (2 * z * Math.tan((fov * Math.PI) / 360));
+  const soul = [[0, 0, 0]] as const, pose = (cut: boolean) => ({ eye: [0, 0.875, 6] as [number, number, number], look: [0, 0.875, 0] as [number, number, number], fov: 45, cut });
+  const run = (scale: 'W' | 'M' | 'C', move: 'still' | 'pan' | 'push-in' | 'pull-out', souls: readonly (readonly number[])[] = soul, kind: 'soul' | 'scene' = 'soul') => {
+    const m = new Moves(), beat = {}, out = [];
+    for (let t = 0; t <= 8; t += 0.5) out.push(m.apply({ t, pose: pose(t === 0), aspect: 16 / 9, beat, kind, wide: false, souls, cue: false, ask: { scale, move } }));
+    return out;
+  };
+  const M = run('M', 'still');
+  assert.ok(M.every((o) => o.move === null) && Math.abs(share(M[0].fov, 6) - SCALES.M) < 0.01, `M ${share(M[0].fov, 6)}`);
+  const C = run('C', 'push-in');
+  assert.equal(C[0].move, 'push-in');
+  assert.ok(Math.abs(share(C[0].fov, 6) - SCALES.Cfrom) < 0.02 && Math.abs(share(C.at(-1)!.fov, 6) - SCALES.C) < 0.01, `C ${share(C[0].fov, 6)} to ${share(C.at(-1)!.fov, 6)}`);
+  assert.ok(share(C[4].fov, 6) > 0.6, 'a close two seconds in measures C');
+  const W = run('W', 'pull-out', [[-2, 0, 0], [2, 0, 0]], 'scene');
+  assert.equal(W[0].move, 'pull-out'); assert.equal(W[0].fov, 45);
+  assert.ok(Math.abs(W.at(-1)!.fov - 45 * SCALES.wide) < 1e-9 && W.at(-1)!.move === null);
+  // a beat that opens with no cut (another scale of the same framing) zooms there from the lens on screen
+  const m = new Moves(), a = {}, b = {};
+  let o = m.apply({ t: 0, pose: pose(true), aspect: 16 / 9, beat: a, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'M', move: 'still' } });
+  const before = o.fov;
+  o = m.apply({ t: 1, pose: pose(false), aspect: 16 / 9, beat: b, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
+  assert.ok(o.move === 'push-in' && Math.abs(o.fov - before) < 0.01, 'starts where it was');
+  o = m.apply({ t: 1 + SCALES.reframe, pose: pose(false), aspect: 16 / 9, beat: b, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
+  assert.ok(Math.abs(share(o.fov, 6) - SCALES.C) < 0.01 && o.move === null);
 });

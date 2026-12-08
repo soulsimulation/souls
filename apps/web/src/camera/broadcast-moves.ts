@@ -13,6 +13,11 @@
 // #6507 (bound 3): the programme asks for variety (`want`): after two still shots the next shot opens with a move (a
 // push-in from its first frame, on any beat: it starts at the planner's own lens, so it needs no cut), never the move
 // type of the shot before, and after two shots at the medium scale a cut to a Soul opens closer (CLOSE).
+// #6509: a beat of the programme asks a scale and a movement (`ask`). The lens is set so the shot's first Soul fills
+// the share of the frame's height the scale asks (`SCALES`, the rundown's measure), never cropping a Soul of the shot
+// (a close keeps its Soul's head and chest), and the asked move is made on the cut that opens the beat: a pan across a
+// scene, a pull-out (to the wide lens for W), a push-in (into the close for C). A beat that opens with no cut (the same
+// framing, another scale) reaches its lens by a gentle zoom from the lens on screen, so nothing jumps.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 import type { Vec3 } from './planner/subject.ts';
 
@@ -31,6 +36,12 @@ export const MOVES = {
   /** A push-in starts at least this long after the last cut, on a cue no older than `cue` seconds. */
   settle: 2, cue: 3,
 };
+/** #6509: a beat's asked scale and movement (broadcast-programme.ts `Beat`). */
+export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind };
+/** #6509: the share of the frame's height the shot's first Soul fills at M and at C (the rundown's measure: W under 25%,
+ *  M 25 to 60%, C above), and where a push-in into a close starts; the lens of a wide (a share of the planner's: wider);
+ *  the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres). */
+export const SCALES = { M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.25, min: 0.2, max: 1.3, reframe: 1.5, body: 1.75 };
 /** #6507: a close opening: the lens a cut to a Soul starts at and closes to (shares of the planner's). */
 export const CLOSE = { from: 0.7, to: 0.55 };
 /** #6507: a close shot keeps the Soul's head and chest in the picture (its feet may leave it: that is what close is). */
@@ -59,6 +70,8 @@ export type MoveIn = {
   cue: boolean;
   /** #6507: what the programme asks of a shot that opens this frame (bound 3). */
   want?: Want;
+  /** #6509: the beat's scale and movement; `souls[0]` is the Soul the scale is measured on. */
+  ask?: Ask;
 };
 export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
 
@@ -108,12 +121,16 @@ export class Moves {
   private spent = false;
 
   /** Broadcast left the planner: nothing carries over. */
-  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; }
+  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; }
+  /** #6509: the lens shown last frame (a share of the planner's; null: none yet) and a change of lens running. */
+  private lens: number | null = null;
+  private zoom: { from: number; at: number; for: number; move: MoveKind } | null = null;
 
   /** The move on screen, or null. */
   get move(): MoveKind | null { return this.run?.kind ?? null; }
 
   apply(m: MoveIn): MoveOut {
+    if (m.ask) return this.asked(m, m.ask);
     const { t, pose } = m;
     if (m.beat !== this.beat) { this.beat = m.beat; this.beatAt = t; this.cueAt = -Infinity; }
     if (pose.cut) { this.lastCut = t; this.run = null; this.spent = false; }
@@ -121,6 +138,80 @@ export class Moves {
     if (!this.run && !this.spent && m.want && t === this.beatAt && this.opening(m, m.want)) return this.shape(m);
     if (!this.run && !this.spent) this.start(m);
     return this.shape(m);
+  }
+
+  /** #6509: a beat that asks a scale and a movement. */
+  private asked(m: MoveIn, a: Ask): MoveOut {
+    const { t, pose } = m;
+    if (pose.cut) this.lastCut = t;
+    if (m.beat !== this.beat) { this.beat = m.beat; this.beatAt = t; this.begin(m, a); }
+    else if (pose.cut && t - this.beatAt <= MOVES.late && !this.run && !this.zoom) this.begin(m, a);
+    const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
+    let look: Vec3 = [pose.look[0], pose.look[1], pose.look[2]], move: MoveKind | null = null;
+    const r = this.run;
+    if (r?.kind === 'pan') {
+      const x = (t - r.from) / r.for;
+      if (x >= 1) this.run = null; else { look = turned(eye, pose.look, r.turn * (1 - ease(x))); move = 'pan'; }
+    }
+    // the lens the scale asks, reached from where a change began
+    let k = this.aim(m, a, look);
+    const z = this.zoom;
+    if (z) {
+      const x = (t - z.at) / z.for;
+      if (x >= 1) this.zoom = null; else { k = z.from + (k - z.from) * ease(x); move = z.move; }
+    }
+    // a lens that would crop a Soul of the shot opens until it does not
+    for (let i = 0; i < 20 && k < SCALES.max && !this.seen(m, a, look, k); i++) k += 0.025;
+    this.lens = k;
+    return { eye, look, fov: pose.fov * k, move };
+  }
+
+  /** #6509: the beat opens: on a cut, its asked move (never the move of the shot before, #6507 bound 3); with no cut, a
+   *  zoom from the lens on screen to the scale asked. */
+  private begin(m: MoveIn, a: Ask): void {
+    const { t, pose } = m;
+    this.run = null; this.zoom = null; this.spent = true;
+    const k = this.aim(m, a, pose.look);
+    if (!pose.cut && this.lens !== null) {
+      if (Math.abs(this.lens - k) > 0.02) this.zoom = { from: this.lens, at: t, for: SCALES.reframe, move: k < this.lens ? 'push-in' : 'pull-out' };
+      return;
+    }
+    const not = m.want?.not ?? null;
+    let move = a.move === not ? 'still' : a.move;
+    if (move === 'pan') {
+      if (m.kind === 'scene' && !m.wide && m.souls.length >= 2) { this.start(m, not); this.spent = true; if ((this.run as Running | null)?.kind === 'pan') return; this.run = null; }
+      move = not === 'pull-out' ? 'still' : 'pull-out';
+    }
+    if (m.wide) return;
+    if (move === 'pull-out') {
+      const from = a.scale === 'W' ? 1 : k * 0.85;
+      if (from < k && this.seen(m, a, pose.look, from)) this.zoom = { from, at: t, for: MOVES.pull, move: 'pull-out' };
+    } else if (move === 'push-in') {
+      const from = a.scale === 'C' ? this.fill(m, SCALES.Cfrom, pose.look) : k / 0.85;
+      if (from > k && from <= SCALES.max) this.zoom = { from, at: t, for: MOVES.push, move: 'push-in' };
+    }
+  }
+
+  /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
+  private aim(m: MoveIn, a: Ask, look: Vec3): number {
+    if (a.scale === 'W') return m.wide ? 1 : SCALES.wide;
+    return this.fill(m, a.scale === 'C' ? SCALES.C : SCALES.M, look);
+  }
+  private fill(m: MoveIn, share: number, look: Vec3): number {
+    const p = m.souls[0], { eye, fov } = m.pose;
+    if (!p) return 1;
+    let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
+    const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+    const z = (p[0] - eye[0]) * fx + (p[1] + SCALES.body / 2 - eye[1]) * fy + (p[2] - eye[2]) * fz;
+    if (z <= 0.5) return 1;
+    const k = (2 * Math.atan(SCALES.body / (2 * z * share))) / (fov * D);
+    return Math.min(SCALES.max, Math.max(SCALES.min, k));
+  }
+  /** #6509: every Soul of the shot in the picture at lens `k` (a close: its Soul's head and chest). */
+  private seen(m: MoveIn, a: Ask, look: Vec3, k: number): boolean {
+    const { eye, fov } = m.pose;
+    if (!m.souls.length) return true;
+    return a.scale === 'C' ? headInView(eye, look, fov * k, m.aspect, m.souls[0]) : m.souls.every((p) => soulInView(eye, look, fov * k, m.aspect, p));
   }
 
   /** #6507 bound 3: a shot opening this frame moves from its first frame when asked (a scene's pan or pull-out on a cut,
