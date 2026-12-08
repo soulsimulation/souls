@@ -402,50 +402,10 @@ the gate compares adds its `tools/test-harness/renames.json` entry in the same c
 
 ## Capacity qualification workflow
 
-`.github/workflows/capacity-qualify.yml` runs the meetup bench (`tools/bench/capacity/meetup/meetup.mjs`, CW1/CW2)
-on a self-hosted runner. It is manual only, and one run at a time. The runner's labels come from the
-`QUALIFY_RUNNER` repository variable, a JSON array such as `["self-hosted","<neutral label>"]`; the default is
-`["self-hosted"]`. Keep labels, the runner name and the machine name neutral, because the public job log prints the
-runner and machine names. Someone with write access dispatches it with `ref` set to a branch that carries the bench.
-`ref` must be `main` or one `agent/<name>` branch of this repository; tags, commit SHAs and any other branch are
-refused before checkout. Until #791 and #793 merge, the bench is on `agent/736-hardware-qualification`:
-
-```bash
-gh workflow run capacity-qualify.yml -f ref=<branch> -f quiet_host=true \
-  [-f profile=even,meetup] [-f repeats=2] [-f short=false] [-f browser=false] [-f slice_cpu_quota=400%] [-f slice_memory_max=8G] \
-  [-f active_min=60] [-f telemetry=true]
-```
-
-- **Quiet.** The bench gets `--quiet-host --qualifying-executor` only when four things hold: the dispatcher sets
-  `quiet_host`; the Actions API shows no other job in progress on the same runner set; no other Soul server
-  process runs on the host; and the host's 1-minute load per core settles below 0.25 within 5 minutes. Otherwise the
-  run still measures, but it is labelled not-quiet, and every failing reason is recorded. The same checks run again
-  after the bench. If they fail then, the artifact's `VERDICT.md` carries a "not quiet after the fact" banner.
-  Before dispatching, turn off anything else that can use the runner, such as the `CI_HEAVY_RUNNER` variable.
-- **Nothing shared between runs.** The runner is persistent and the bench ref's code runs on it, so pnpm itself,
-  its store, cache and state, the media cache and any Chromium download live in a per-run directory under the job's
-  temp dir, and the last step deletes it. No step uses `actions/cache`. Each run therefore downloads its packages and
-  the web and runtime media again.
-- **Browser.** The bench's real browser (`--browser`: one headless Chromium holding world 0's page) is off by default
-  (`browser=false`). Browser-dependent measurements need a host that already has Playwright's Chromium system
-  libraries: the workflow downloads Chromium but never installs system packages (no `--with-deps`, no sudo). The
-  default self-hosted runner does not have them, because Playwright cannot install them for its OS, so leave
-  `browser` off there; if Chromium cannot start, the bench records the browser as unavailable.
-- **Allocation.** `slice_cpu_quota` and `slice_memory_max` run the worlds inside a `systemd-run --user --scope` with
-  those limits, and the run is refused if the host cannot apply them. Without them the allocation is the runner's
-  own cgroup. A memory limit it does not set leaves headroom unknown, so the verdict cannot be `passes`.
-- **Artifact** `capacity-qualify-<run id>`. It holds `VERDICT.md`, `summary.json` and `qualify.json` (the quiet
-  decision and its facts), plus each run's `REPORT.md`, `receipt.json` and `result.json`. Workspace, home, host and
-  user names are replaced with placeholders. The upload is refused if a file holds a Soul token. `souls/`,
-  `launcher/` and logs never leave the runner and are deleted at the end of the job.
-- **Slopes (CW7, #741).** `profile=slopes`, alone, runs `tools/bench/capacity/slopes/slopes.mjs` instead, with
-  `--cpu-prof`; see the bench README's "Slopes" section. The ctl script comes from the workflow's own commit, so until
-  this lands on `main`, dispatch the workflow from the branch that carries it (`gh workflow run … --ref <branch>`).
-  The artifact holds the top-level `REPORT.md`, `receipt.json` and `results.json`, plus each arm's `result.json`. The
-  calls, live samples, CPU profiles, templates and `souls/` stay on the runner.
-- **Long windows (CW8 A2, #955).** `active_min` sets the activity window, from 20 to 240 minutes; blank means 20. It is refused unless `(minutes + 15) × runs ≤ 280`, so the run fits the job's 300 min: for example, `profile=meetup repeats=1 active_min=60`. `telemetry=true` runs the launcher's collector beside the worlds. Each run's `result.json` carries `growth`, the trends after an explicit warm-up; see the bench README's "Long windows" section.
-- **What it qualifies.** The host is the maintainer's machine. Its verdict is labelled with `host_class` and is not
-  a production-class result unless that host is the production class.
+The manual capacity-qualification workflow and the benches it ran (the meetup, slopes, load and settled benches in
+`tools/bench/capacity/`) were removed in #6562: they started old-engine worlds, which no longer run. Its control
+script, `.github/scripts/capacity-qualify.mjs`, stays for the ref check and scrubbing that the timed-run workflow
+(`timed-run.yml`) imports.
 
 ## A hundred worlds at once (#2301)
 

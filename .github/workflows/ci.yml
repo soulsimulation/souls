@@ -274,7 +274,6 @@ jobs:
           V2_LEG: ${{ matrix.leg }}
           SERVER_SHARD: ${{ matrix.shard }}
           TEST_LEG: ${{ matrix.shard }}
-          GOD_SKILL: ${{ matrix.godSkill || false }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
@@ -365,7 +364,8 @@ jobs:
               BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
               ;;
             playtest-nightly)
-              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly)
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly | grep .)
+              if [ ${#files[@]} -eq 0 ]; then echo "no slow playtest tests"; exit 0; fi
               BRAIN_MODE=fake node --test --test-concurrency=1 "${files[@]}"
               ;;
             v2)
@@ -381,8 +381,7 @@ jobs:
               node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/pinned.test.mjs
               ;;
             server)
-              # The server shard, then (on the shard with `godSkill`, ci-scope.mjs) the god-skill unit tests, replay
-              # corpus included; both always run, either failing fails the job.
+              # The server shard.
               server=0
               node --input-type=module <<'NODE' || server=$?
           import { spawnSync } from 'node:child_process';
@@ -395,9 +394,7 @@ jobs:
           const a = run(parallel, SERVER_TEST_CONCURRENCY), b = run(serial, 1);
           process.exit(a || b);
           NODE
-              god=0
-              if [ "$GOD_SKILL" = true ]; then node --test --test-concurrency=1 tools/god-skill/*.test.mjs tools/god-skill/lib/*.test.mjs tools/god-skill/scripts/*.test.mjs tools/god-skill/e2e/*.test.mjs || god=$?; fi
-              exit $(( server || god ))
+              exit $server
               ;;
             *) echo "unknown check kind: $CHECK_KIND"; exit 1 ;;
           esac

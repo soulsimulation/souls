@@ -80,18 +80,22 @@ test('A3: reordering a file\'s keys does not change the hash; changing a form do
   assert.notEqual(hash(looks).beside, hash(kettle).beside);
 });
 
+// The old engine's Soul catalog names (its verbs, place verbs and contract tag), fixed: that engine is leaving and its
+// catalog no longer changes.
+const OLD_CATALOG_NAMES = ['bow', 'cheer', 'clap', 'dance', 'east', 'gather', 'hang-out', 'jog', 'jump', 'jumping-jacks', 'lie',
+  'nap', 'nod', 'point', 'pushups', 'rest', 'run', 'shake-head', 'sit-ground', 'situps', 'soul-catalog/1', 'stand', 'stretch',
+  'stroll', 'walk', 'walk-to', 'wander', 'wave', 'yoga'];
+
 // Today's engine's own names, read from its sources so that the list cannot fall behind them.
 function todaysNames() {
-  const schemas = read('packages/world-compiler/src/schemas.ts'), catalog = read('apps/server/src/edge/catalog/catalog.ts');
+  const schemas = read('packages/world-compiler/src/schemas.ts');
   const block = (src, start) => { const i = src.indexOf(start); assert.ok(i >= 0, start); return src.slice(i, src.indexOf('\n});', i)); };
   const names = new Set();
   for (const m of block(schemas, 'export const defSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const componentsSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const actionSchema').matchAll(/^ {2}([a-zA-Z]+):|op: z\.literal\('([a-z]+)'\)/gm)) names.add(m[1] ?? m[2]);
-  for (const m of catalog.matchAll(/\['([a-z-]+)', '/g)) names.add(m[1]);
-  for (const m of /PLACE_VERBS = \[([^\]]+)\]/.exec(catalog)[1].matchAll(/'([a-z-]+)'/g)) names.add(m[1]);
+  for (const n of OLD_CATALOG_NAMES) names.add(n);
   names.add(/DEF_SCHEMA = '([^']+)'/.exec(schemas)[1]);
-  names.add(/CATALOG_CONTRACT = '([^']+)'/.exec(catalog)[1]);
   return names;
 }
 
