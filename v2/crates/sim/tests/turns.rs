@@ -15,7 +15,7 @@ use sim::links::Kind;
 use sim::links::turns::{Facts, State, Turn, Turns};
 use sim::unstick::{APART, Ladder, Rung};
 use sim::walk::town::Town;
-use skills::route::{LEVEL, ROOM, SLACK};
+use skills::route::LEVEL;
 use std::collections::BTreeMap;
 
 const SPEED: i64 = 1_400_000; // µm a second
@@ -458,10 +458,10 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
             .filter(|e| matches!(e, Turn::Change { .. }))
             .count()
     );
-    // A walker no longer slides on along an edge into a standing body's space (#6185), so one let in between two
-    // arrived bodies standing nearer than two spaces apart is walled in, as in A1 to A3's seed 2: with no ladder
-    // here, nothing steps them aside, and the walkers waiting behind it wait on. 95 of 100 arrive (100 before, the
-    // nearest two bodies on one floor 154 mm apart); none is left on the stair.
+    // A walker no longer slides on along an edge into a standing body's space (#6185). The walker let in last here
+    // is held at the floor's edge by an arrived body standing 315 mm beside it, as A1 to A3's seed 2 is walled in:
+    // with no ladder in this run nothing steps that body aside, and those waiting behind it wait on. 90 of 100
+    // arrive (100 before, the nearest two bodies on one floor 154 mm apart); none is left on the stair.
     let held: Vec<(i64, u64, bool, bool)> = st
         .granted
         .and_then(|g| r.c.controller.body(g))
