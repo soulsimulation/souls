@@ -121,7 +121,8 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
       // frames before are dropped from the log, so the take starts in the past
       // Follow on first, every flight to the Soul ended (the chip says Following during a flight too; a seek during one
       // ends it in the past and leaves the camera free; the page's link and the take each ask for one): the camera log
-      // in Follow mode (1) for the last 5 s
+      // in Follow mode (1) for the last 5 s, counted from a second after the take's own ask (its flight starts a frame later)
+      await page.waitForTimeout(1000);
       await page.waitForFunction(() => {
         const d = window.__soulsCameraLog?.peek(), m = d?.frame.indexOf('mode'), t = d?.frame.indexOf('t'), rows = d?.rows ?? [], last = rows.at(-1);
         if (!last || last[t] - rows[0][t] < 5000) return false;
