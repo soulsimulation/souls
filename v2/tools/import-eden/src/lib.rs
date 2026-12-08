@@ -2661,9 +2661,9 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
     let um = |v: Option<&J>| -> Option<Vec3> {
         match v.and_then(J::arr)? {
             [J::Int(x), J::Int(y), J::Int(z)] => Some(Vec3::new(
-                i64::try_from(*x).ok()? * 1000,
-                i64::try_from(*y).ok()? * 1000,
-                i64::try_from(*z).ok()? * 1000,
+                i64::try_from(*x).ok()?.checked_mul(1000)?,
+                i64::try_from(*y).ok()?.checked_mul(1000)?,
+                i64::try_from(*z).ok()?.checked_mul(1000)?,
             )),
             _ => None,
         }
@@ -2675,10 +2675,10 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
         let box3 = |v: Option<&J>| match v.and_then(J::arr) {
             Some([J::Int(w), J::Int(h), J::Int(d)]) => Some((
                 [
-                    i64::try_from(*w).ok()? * 1000,
-                    i64::try_from(*d).ok()? * 1000,
+                    i64::try_from(*w).ok()?.checked_mul(1000)?,
+                    i64::try_from(*d).ok()?.checked_mul(1000)?,
                 ],
-                i64::try_from(*h).ok()? * 1000,
+                i64::try_from(*h).ok()?.checked_mul(1000)?,
             )),
             _ => None,
         };
