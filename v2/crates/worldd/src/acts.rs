@@ -3016,7 +3016,7 @@ impl Acts {
                     replica::world_model::show(soul),
                     replica::world_model::show(node)
                 );
-                if let Ok(why) = Name::new(r.name) {
+                if let Some(why) = Name::new(r.name) {
                     fields.insert(6, Value::Text(why));
                 }
             }
