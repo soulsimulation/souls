@@ -2411,6 +2411,13 @@ impl Bodies {
                     &self.town,
                     &t,
                 );
+                // A seat move whose contact began a glide of its body (a step off its seat) is written again with
+                // where and when the glide lands (#6951): the page times its clip by the world's step, not its own.
+                if let Some((Fired::Phase { instance, phase: 1 }, Some(Ok(_)))) = &fired
+                    && let Some(r) = self.moves.record(*instance).filter(|r| r.land.is_some())
+                {
+                    self.wind_log.push(seat_move(at, t.node, r));
+                }
                 // A seat move cut short (a walk took its legs) is written again with how it ended, whatever its act
                 // is now: the page cuts its clip there (P4d D6).
                 if let Some((Fired::Cancelled(r), _)) = &fired

@@ -784,6 +784,9 @@ pub struct Runner {
     crews: BTreeSet<Id>,
     /// All current activity memberships by body, supplied by the authoritative world each tick.
     activity_memberships: BTreeMap<Id, BTreeSet<Id>>,
+    /// The pairs of bodies that hold each other now (two walking hand in hand), lower id first, as the world last
+    /// read them. Set by the world each tick ([`Runner::holding_each_other`]).
+    held_pairs: BTreeSet<(Id, Id)>,
     /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
     /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
     places_of: BTreeMap<Id, Id>,
@@ -1219,6 +1222,7 @@ impl Runner {
             carried: Vec::new(),
             crews: BTreeSet::new(),
             activity_memberships: BTreeMap::new(),
+            held_pairs: BTreeSet::new(),
             places_of: BTreeMap::new(),
         }
     }
@@ -1523,6 +1527,25 @@ impl Runner {
     /// join or leave; only a shared current activity exempts a pair from follower clearance.
     pub fn activity_memberships(&mut self, memberships: BTreeMap<Id, BTreeSet<Id>>) {
         self.activity_memberships = memberships;
+    }
+
+    /// The pairs of bodies that hold each other now, in either order.
+    pub fn holding_each_other(&mut self, pairs: impl IntoIterator<Item = (Id, Id)>) {
+        self.held_pairs = pairs
+            .into_iter()
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
+    }
+
+    /// Whether bodies `a` and `b` share one claim now, as the world last said: they hold each other
+    /// ([`Runner::holding_each_other`]) or carry the same load ([`Runner::carrying`]). Being members of one activity
+    /// is not enough: a build's holder and its carrier hold different things.
+    pub fn shares_claim(&self, a: Id, b: Id) -> bool {
+        self.held_pairs.contains(&(a.min(b), a.max(b)))
+            || self
+                .carried
+                .iter()
+                .any(|l| l.carriers.contains(&a) && l.carriers.contains(&b))
     }
 
     /// Guard standing Follow orders before their inputs are handed on and logged. These skills belong to

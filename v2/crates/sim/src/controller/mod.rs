@@ -995,6 +995,22 @@ impl Controller {
         Ok(h)
     }
 
+    /// Enters `body`, held in a slot, among the near at `at` (x, z, µm) on `node`: where it is held on the floor its
+    /// seat stands on, so who is near sees it there and not where it last stood (#6995). False, and nothing marked, when
+    /// it is not held in a slot.
+    pub fn mark_held(&mut self, body: Id, node: Id, at: [i64; 2]) -> bool {
+        let held = self
+            .rested
+            .get(&body)
+            .or_else(|| self.bodies.get(&body))
+            .is_some_and(|s| s.moved.pose.support == Support::Slot);
+        if !held {
+            return false;
+        }
+        self.near.put_body(body, node, at);
+        true
+    }
+
     /// The reverse of [`Controller::slot_in`]: hands `body` from its slot to `placed`, a surface's placement of it (its
     /// seat's stand point), at rest. `support-not-slot` when it is in no slot.
     pub fn stand(&mut self, body: Id, driver: Driver, placed: Moved, at: Micros) -> R<HandOff> {
@@ -1300,6 +1316,11 @@ impl Controller {
             (None, Some((g, _))) => Some((g.land.unwrap_or(s.moved.pose.frame.node), g.to)),
             (None, None) => None,
         }
+    }
+
+    /// When the glide carrying `body` sets it down, if one carries it (#6951); where is [`Controller::lands_at`].
+    pub fn glide_ends(&self, body: Id) -> Option<Micros> {
+        self.bodies.get(&body)?.glide.map(|(g, _)| g.by)
     }
 
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).

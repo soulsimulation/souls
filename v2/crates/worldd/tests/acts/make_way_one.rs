@@ -486,3 +486,85 @@ fn a3_6940_a_walk_to_where_a_holder_stands_takes_another_place() {
         gap_of(end, held_at)
     );
 }
+
+/// #6940's co-member scene, not a rack: the ringed walker's walk is stalled behind the still body in the gap, its only
+/// way ([`stalled`]). The two are members of one started activity, both in its crew, and the still body then takes a
+/// hold with one hand. With `shares`, the two hold each other ([`sim::host::Runner::holding_each_other`]). The world
+/// makes way for the walker, then the clock runs until its walk ends. Returns the bodies the make-way stepped aside,
+/// the ended walks, how far the holder moved (um) and the count of `souls:step-aside`.
+fn stalled_behind_a_co_member_holder(shares: bool) -> (usize, Vec<Ended>, i64, usize) {
+    use replica::bodies::{SkillShape, Want};
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+    let (mut b, mut ended, mut entries) = stalled(far, None);
+    let activity = BTreeSet::from([id(6941)]);
+    b.runner.crews(BTreeSet::from([still(), w1()]));
+    b.runner.activity_memberships(BTreeMap::from([
+        (still(), activity.clone()),
+        (w1(), activity),
+    ]));
+    if shares {
+        b.runner.holding_each_other([(still(), w1())]);
+    }
+    b.runner
+        .controller
+        .claim(
+            still(),
+            &SkillShape {
+                name: name("test:hold"),
+                claims: vec![Want::One(Class::Manipulator)],
+                blocks: Vec::new(),
+                cancelled_by: Vec::new(),
+            },
+        )
+        .expect("its hand holds");
+    let made = b.make_way(w1()).len();
+    let mut moved = 0;
+    for _ in 0..1_200 {
+        tick(&mut b, &mut ended, &mut entries);
+        moved = moved.max(gap_of(place(&b, still()), gap()));
+        if ended.iter().any(|(i, _)| *i == id(6188)) {
+            break;
+        }
+    }
+    let aside = entries
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:step-aside")
+        .count();
+    println!(
+        "A4 #6940 (shares the claim: {shares}): the make-way stepped {made} aside; the walk ended {ended:?} at {} us, \
+         {} um from its goal; the holder moved {moved} um; step asides {aside}",
+        b.runner.now,
+        gap_of(place(&b, w1()), out())
+    );
+    (made, ended, moved, aside)
+}
+
+/// #6940: one shared activity is not a shared claim. A walker stalled behind a holder of its own activity, holding
+/// nothing of its, does not move it: the make-way steps nobody aside, the holder never moves, and the walk ends by
+/// name. Only the one it holds, or a carrier of its own load, moves a holder ([`sim::host::Runner::shares_claim`]).
+#[test]
+fn a4_6940_a_holder_is_not_moved_for_a_walker_of_its_own_activity() {
+    let (made, ended, moved, aside) = stalled_behind_a_co_member_holder(false);
+    assert_eq!(made, 0, "the make-way steps nobody aside");
+    assert_eq!(moved, 0, "the holder never moves");
+    assert_eq!(aside, 0, "nobody is stepped aside");
+    assert!(
+        ended.iter().any(|(i, _)| *i == id(6188)),
+        "the walk ended: {ended:?}"
+    );
+}
+
+/// A4's twin: the same scene, but the two hold each other. The holder is stepped aside, as any still body, and the
+/// walk ends. The step is read from the make-way's own answer and the holder's place: the `souls:step-aside` entry
+/// for a step asked this way is written by the world from that answer, not by the bodies.
+#[test]
+fn a4_6940_a_holder_is_stepped_aside_for_the_one_it_holds() {
+    let (made, ended, moved, _) = stalled_behind_a_co_member_holder(true);
+    assert_eq!(made, 1, "the make-way steps the holder aside");
+    assert!(moved > 0, "the holder is stepped aside: {moved} um");
+    assert!(
+        ended.iter().any(|(i, _)| *i == id(6188)),
+        "the walk ended: {ended:?}"
+    );
+}

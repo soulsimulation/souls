@@ -296,15 +296,14 @@ step client-memory node --test client/src/memory/*.test.mjs client/src/soul/*.te
 step client-history node --test client/src/history/*.test.mjs
 # A home on today's client comes across (R18, #2821): the released 2.36.2 client against the new answers, from v2/ alone.
 step client-upgrade node --test client/test/compat/*.test.mjs client/src/upgrade/*.test.mjs
-# Pairing a Soul to an agent (W2, #2705): from an empty folder to an accepted act, and the token found nowhere else;
-# then a paired Soul joins a served world, acts and leaves, through the gateway (C3, #3367).
-# Pairing to a served world writes the history it advertises, which `history --at` reads (R16b, #3480).
-step client-pair bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
-  node --test client/src/pair/*.test.mjs'
-# The served client (R17, #2818): the served files against the release's manifest; the one line, upgrade, rollback.
+# Pairing a Soul to an agent (client/src/pair) is soulsimulation/soul's: its own CI tests the source there, and the
+# carried copy here, which no pull request may change (`client-moved`), is not run (#6989).
+# The served client (R17, #2818): the served files against the release's manifest, and a machine's switch (K43).
 # The served client carries packages/ground's zod for the land verbs (#3695), so the build needs it installed.
+# The one line, upgrade and rollback (client/served/client.test.mjs) is soul's, tested there (#6989).
 step client-served bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
-  cargo build -p directoryd -p gatewayd -p worldd --locked --quiet && node --test client/served/*.test.mjs'
+  cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
+  node --test $(ls client/served/*.test.mjs | grep -v /client.test.mjs)'
 # The served-world gate (#1960): an Eden slice served by worldd, gatewayd and directoryd, two Souls paired and joined,
 # real acts through the thin command; the page's worker on the public stream and the client's copy, across a restart.
 # Assertions that wait on an open fix are marked PENDING #<issue> in the file and printed, never skipped silently.

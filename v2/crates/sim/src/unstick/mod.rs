@@ -38,7 +38,7 @@
 //!   once, through [`Ladder::make_way_for`]: one make-way (#6188). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, nor is a body holding a running claim (a hand on its crew's
 //!   load, or on a part it keeps standing, #6940: a step aside would take it off its hold; the spot tables give no
-//!   walk a place on it, `spots::HOLDER_ROOM`). The walker passes one staying (other bodies are a preference, not
+//!   walk a place on it, `spots::HOLDER_ROOM`), except for a walker that shares its claim. The walker passes one staying (other bodies are a preference, not
 //!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
 //!   (#6263).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
@@ -878,8 +878,8 @@ type Aside = (Id, Vec3, Vec3);
 /// run or changes the walk-outs, so 1,000 bodies on a node do not read each other again for each walker.
 #[derive(Default)]
 struct Reads {
-    /// The still bodies, as they stand now: body, node, point.
-    still: Option<Vec<(Id, Id, Vec3)>>,
+    /// The still bodies, as they stand now: body, node, point, and whether it holds a running claim (#6940).
+    still: Option<Vec<(Id, Id, Vec3, bool)>>,
     /// Every body's place and class by node: what a step aside keeps apart from.
     placed: Option<PlacesByNode>,
 }
@@ -1575,9 +1575,12 @@ impl Ladder {
     /// there by the world by [`way_aside`]'s way, at the walker's speed. A body is in the way within [`NEAR`] of the
     /// walker on its node, or (a walker waiting at a link, or a held carry) within [`ROOM`] of the far end it waits at.
     /// A still body has no walk, no move (none the host keeps in place, [`Runner::in_place`]), no seat, no order to stay,
-    /// is not carried, is not walking out, and holds no running claim (#6940): a body with a hand on what it holds is
-    /// never stepped aside, which would take it off its hold. A walk whose place is where such a body stands is given
-    /// another by the spot tables (`spots::HOLDER_ROOM`), or ends by name. Its way aside keeps clear
+    /// is not carried and is not walking out. One that holds a running claim (#6940: a hand on what it holds) is never
+    /// stepped aside for a walker that does not share that claim, which would take it off its hold; a walk whose
+    /// place is where it stands is given another by the spot tables (`spots::HOLDER_ROOM`), or ends by name. For a
+    /// walker that shares it ([`Runner::shares_claim`]: the one it holds, hand in hand, or a carrier of the same load)
+    /// it is stepped aside as any still body: the hold is between the two and moves with them. A member of the same
+    /// activity that holds something else (a build's carrier beside its holder) does not move it. Its way aside keeps clear
     /// of every body (one the world is carrying, where it lands), of the places bodies stepped aside this tick go to,
     /// and of every place granted to a walker still on its way (#6040). Each body moved is kept in `stepping`, so each
     /// of its steps is guarded ([`Ladder::guard_steps`], #6178). Returns each body asked, in order, and its step if it
@@ -1607,17 +1610,24 @@ impl Ladder {
                         && !runner.in_place.contains(&b.id)
                         && !outs.contains(&b.id)
                         && !c.carried(b.id)
-                        && c.claims(b.id).is_some_and(|k| k.running().is_empty())
                 })
-                .map(|b| (b.id, node_of(b), b.pose.position))
+                .map(|b| {
+                    let holds = c.claims(b.id).is_none_or(|k| !k.running().is_empty());
+                    (b.id, node_of(b), b.pose.position, holds)
+                })
                 .collect()
         });
-        let still: Vec<(Id, Id, Vec3)> = still.clone();
+        let still: Vec<(Id, Id, Vec3, bool)> = still.clone();
         let mut out = Vec::new();
-        for (s, sn, sp) in still {
+        for (s, sn, sp, holds) in still {
             let near = sn == node && len(sp, p) < NEAR;
             let blocks = far.is_some_and(|(fnode, fp)| sn == fnode && len(sp, fp) < ROOM);
             if s == who || !(near || blocks) {
+                continue;
+            }
+            // A body holding a running claim is never stepped aside for another's walk (#6940). For a walker sharing
+            // that claim it is: the two hold each other or one load. One shared activity is not enough.
+            if holds && !runner.shares_claim(who, s) {
                 continue;
             }
             // The line it blocks: the walker's to where it must get, or the link's far end it waits at.

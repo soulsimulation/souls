@@ -1206,6 +1206,7 @@ impl Stage {
                         facing: x.rot,
                         floor: ground_id(),
                         more: s.more,
+                        turns: s.turns,
                     })
                 })
                 .collect()
@@ -2439,6 +2440,7 @@ impl Stage {
                 &entry,
                 &form,
                 &args,
+                thing,
                 intent,
                 Limits::default(),
                 now,
@@ -2824,6 +2826,7 @@ impl Stage {
                 &entry,
                 "rise",
                 &Args::default(),
+                None,
                 intent,
                 Limits::default(),
                 now,
@@ -2924,6 +2927,7 @@ impl Stage {
                 &entry,
                 &sit,
                 &Args::default(),
+                None,
                 intent,
                 Limits::default(),
                 now,
