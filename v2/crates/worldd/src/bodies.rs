@@ -2489,6 +2489,7 @@ impl Bodies {
                     }));
             }
             // The never-stuck ladder (0.133 N1): walk-outs, then each walker's rungs; its records are the world's.
+            self.keep_in_place();
             let rungs = self.unstuck.after(&mut self.runner, &mut self.town);
             self.wind_log.extend(rungs);
             // Every body in a seat move, with its seat: its reach for the next tick's phase timers.
@@ -2681,10 +2682,9 @@ impl Bodies {
     }
 
     /// The only way is blocked (0.132 A2-3, Gene's decision: no Soul is left stuck): walker `walker`'s walk stalled,
-    /// and each still body on its line within [`sim::unstick::NEAR`] of it (no walk, no move, no seat, no order to stay,
-    /// not carried) is stepped aside by the world, by the smallest step that clears the line to the corner it aims at
-    /// (`sim::unstick::way_aside`: one straight step, else two), at walking speed. Returns each body stepped aside,
-    /// from where to where; none when nothing could be.
+    /// and each still body on its line to the corner it aims at, within [`sim::unstick::NEAR`] of it, is stepped aside
+    /// by the world: the ladder's one make-way (`sim::unstick::Ladder::make_way_for`, #6188), its steps guarded as a
+    /// gateway walk's are. Returns each body stepped aside, from where to where; none when nothing could be.
     pub fn make_way(&mut self, walker: Id) -> Vec<(Id, Vec3, Vec3)> {
         let Some(me) = self.runner.controller.body(walker).copied() else {
             return Vec::new();
@@ -2699,62 +2699,19 @@ impl Bodies {
         };
         let here = me.pose.position;
         let line = (here, Vec3::new(aim[0], here.y, aim[1]));
-        let c = &self.runner.controller;
-        let still: Vec<(Id, Vec3)> = c
-            .bodies()
-            .filter(|b| {
-                b.id != walker
-                    && sim::walk::node_of(b) == node
-                    && b.pose.support != Support::Slot
-                    && !self.runner.running(b.id)
-                    && !self.runner.staying.contains(&b.id)
-                    && !c.carried(b.id)
-                    && !self.live.contains_key(&b.id)
-                    && self.slots.held_by(b.id).is_none()
-                    && c.claims(b.id).is_some_and(|k| k.running().is_empty())
-            })
-            .map(|b| (b.id, b.pose.position))
-            .filter(|(_, at)| {
-                let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-                (d(at.x, here.x) + d(at.z, here.z)).isqrt() < i128::from(sim::unstick::NEAR)
-            })
-            .collect();
-        let mut moved: Vec<(Id, Vec3, Vec3)> = Vec::new();
-        for (s, from) in still {
-            // Each body's class: a place keeps both bodies' radii from another (`Size::apart_mm`, #6376).
-            let c = &self.runner.controller;
-            let size = |id: Id| c.build(id).map_or(Size::Standard, |b| b.size);
-            let taken: Vec<(Vec3, Size)> = c
-                .bodies()
-                .filter(|b| b.id != s && sim::walk::node_of(b) == node)
-                .map(|b| (b.pose.position, size(b.id)))
-                .chain(moved.iter().map(|&(m, _, to)| (to, size(m))))
-                .collect();
-            let walks = |_, to| {
-                self.runner
-                    .controller
-                    .body(s)
-                    .is_some_and(|b| self.town.may_walk_to(b, to))
-            };
-            let Some(way) =
-                sim::unstick::way_aside(&self.town, node, (from, size(s)), line, &taken, walks)
-            else {
-                continue;
-            };
-            let to = *way.last().expect("a way aside has an end");
-            let track = sim::controller::Track {
-                link: None,
-                line: way,
-                speed: WALK,
-                to: node,
-                arrive: None,
-                hold: false,
-            };
-            if self.runner.controller.carry(s, track).is_ok() {
-                moved.push((s, from, to));
-            }
-        }
-        moved
+        self.keep_in_place();
+        self.unstuck
+            .ladder
+            .make_way_for(&mut self.runner, &self.town, walker, line)
+    }
+
+    /// Tells the runner which bodies a make-way never steps aside: each in a move of its own (a walk, a sit, a lie, a
+    /// rise) or holding a seat (#6188).
+    fn keep_in_place(&mut self) {
+        let keep = &mut self.runner.in_place;
+        keep.clear();
+        keep.extend(self.live.keys().copied());
+        keep.extend(self.slots.holding_bodies());
     }
 
     /// The move `body` is making of its own (a walk, or a walk to its place), by its intent, if any.
