@@ -403,7 +403,7 @@ impl Pairing {
         for _ in 0..2 {
             let (device, previous) = validate().map_err(err)?;
             expected_world = previous;
-            let connected = authority.connected(&grant).map_err(err)?;
+            let connected = self.connected(&authority, &grant).map_err(err)?;
             if connected && !force {
                 return Err(("soul-connected", device));
             }
@@ -620,17 +620,7 @@ pub(super) fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        io::{Read, Write},
-        os::unix::{
-            fs::PermissionsExt,
-            net::{UnixListener, UnixStream},
-        },
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-    };
+    use std::sync::Arc;
     fn folder() -> std::path::PathBuf {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../.local")
@@ -717,65 +707,26 @@ mod tests {
     #[test]
     fn adoption_uses_live_control_without_db_lock_and_preserves_account_world_and_memory_authority()
     {
-        // Cargo starts tests in the package folder. Only this subprocess changes cwd, so the complete Unix
-        // address stays short under the repository's ignored scratch without racing parallel tests.
-        if std::env::var_os("SOULS_W15_ACCOUNT_CHILD").is_none() {
-            let status=std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact","pairing::account::tests::adoption_uses_live_control_without_db_lock_and_preserves_account_world_and_memory_authority","--nocapture"])
-                .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
-                .env("SOULS_W15_ACCOUNT_CHILD","1").status().unwrap();
-            assert!(status.success(), "owned account-presence child failed");
-            return;
-        }
-
         let root = folder();
         let instance = format!("{}-{}-0", "01".repeat(16), "02".repeat(16));
         let world = root.join("worlds").join(&instance);
         std::fs::create_dir_all(&world).unwrap();
         std::fs::write(world.join("tokens"), "").unwrap();
         let map = root.join("map.json");
-        std::fs::write(&map,json!({"format":"souls/world-authority/1","worldsRoot":root,"worlds":{"garden":{"instance":instance,"creator":format!("{}:0","03".repeat(16))}},"aliases":{"old-garden":"garden"}}).to_string()).unwrap();
+        std::fs::write(&map,json!({"format":"souls/world-authority/1","worlds":{"garden":{"instance":instance,"creator":format!("{}:0","03".repeat(16))}},"aliases":{"old-garden":"garden"}}).to_string()).unwrap();
         let mut p = Pairing::open(&root.join("db"), None, "https://example.invalid").unwrap();
         p.authority_file = Some(map);
+        let (hosts, gateway) = crate::host::stand_in::hosts(&[("here", &root, true)]);
+        p.hosts = Some(hosts);
         let p = Arc::new(p);
-        let socket = world.join("ctl.sock");
-        let cwd = std::env::current_dir().unwrap();
-        let short = socket.strip_prefix(&cwd).unwrap();
-        assert!(short.as_os_str().len() < 104);
-        let listener = UnixListener::bind(short).unwrap();
-        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let connected = Arc::new(AtomicBool::new(false));
-        let stopping = Arc::new(AtomicBool::new(false));
-        let worker = {
-            let p = p.clone();
-            let connected = connected.clone();
-            let stopping = stopping.clone();
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let mut s = stream.unwrap();
-                    if stopping.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    s.set_read_timeout(Some(std::time::Duration::from_secs(1)))
-                        .unwrap();
-                    let mut bytes = Vec::new();
-                    std::io::Read::by_ref(&mut s)
-                        .take(129)
-                        .read_to_end(&mut bytes)
-                        .unwrap();
-                    assert!(
-                        p.db.try_lock().is_ok(),
-                        "presence I/O holds no database mutex"
-                    );
-                    assert!(bytes.starts_with(b"presence/1 soul-"));
-                    s.write_all(if connected.load(Ordering::SeqCst) {
-                        b"connected\n"
-                    } else {
-                        b"disconnected\n"
-                    })
-                    .unwrap();
-                }
-            })
+        // The world's gateway, asked through its machine's host agent: never while the pairing store is locked.
+        let weak = Arc::downgrade(&p);
+        *gateway.on_presence.lock().unwrap() = Some(Box::new(move || {
+            let p = weak.upgrade().unwrap();
+            assert!(p.db.try_lock().is_ok(), "presence I/O holds no database mutex");
+        }));
+        let connected = |on: bool| {
+            *gateway.presence.lock().unwrap() = if on { "connected" } else { "disconnected" }.into();
         };
         let accounts = root.join("accounts");
         let imported = format!("{}:0", "04".repeat(16));
@@ -809,7 +760,7 @@ mod tests {
         );
         let mut approval = adopt.clone();
         approval["idempotencyKey"] = json!(id("import_"));
-        connected.store(true, Ordering::SeqCst);
+        connected(true);
         assert_eq!(
             p.account_pair(
                 &owner,
@@ -834,7 +785,7 @@ mod tests {
                 .unwrap(),
             0
         );
-        connected.store(false, Ordering::SeqCst);
+        connected(false);
         let result = p.account_pair(
             &owner,
             &approval,
@@ -877,7 +828,7 @@ mod tests {
             pairing(&p, &other, &json!({"world":"garden","soul":grant})),
             Err(("not-yours", None))
         );
-        connected.store(true, Ordering::SeqCst);
+        connected(true);
         assert_eq!(
             pairing(&p, &owner, &json!({"world":"garden","soul":grant})),
             Err(("soul-connected", Some("new computer".into())))
@@ -891,7 +842,7 @@ mod tests {
         assert_ne!(first, moved);
         let published = std::fs::read_to_string(world.join("tokens")).unwrap();
         assert!(published.contains(&hash(&moved)) && !published.contains(&hash(&first)));
-        connected.store(false, Ordering::SeqCst);
+        connected(false);
         // A stored token is not live presence: the ordinary (no --move) account adoption now succeeds.
         assert!(pairing(&p, &owner, &json!({"world":"garden","soul":grant})).is_ok());
         assert!(
@@ -936,10 +887,7 @@ mod tests {
                 .contains(&hash(&adopted)),
             "the adopted device holds the grant"
         );
-        stopping.store(true, Ordering::SeqCst);
-        drop(UnixStream::connect(short).unwrap());
-        worker.join().unwrap();
-        std::fs::remove_file(&socket).unwrap();
+        gateway.presence.lock().unwrap().clear();
         assert_eq!(
             pairing(
                 &p,
@@ -947,6 +895,16 @@ mod tests {
                 &json!({"world":"garden","soul":grant,"move":true})
             ),
             Err(("presence-unavailable", None))
+        );
+        // A machine whose host agent does not answer: a pairing there is refused `world-starting`.
+        gateway.stopped.lock().unwrap().insert("here".into());
+        assert_eq!(
+            pairing(
+                &p,
+                &owner,
+                &json!({"world":"garden","soul":grant,"move":true})
+            ),
+            Err(("world-starting", None))
         );
         std::fs::remove_dir_all(root).unwrap();
     }

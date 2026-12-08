@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::host::{Hosts, UNREACHABLE};
+
 /// How long a request waits for a world's owner record from the world store before it uses the owner last read
 /// (after a restart, the one the world's tokens file was last written with). A store stall (5 to 60 s on production,
 /// 24 Nov) never holds a request longer, and only one read per world is in flight at a time.
@@ -16,6 +18,8 @@ pub const OWNER_WITHIN: Duration = Duration::from_secs(2);
 pub(super) struct Owners {
     known: BTreeMap<String, (String, u64)>,
     reading: BTreeSet<String>,
+    /// The owner each world's tokens file was last written with, by instance, as its host agent took it (`tokens`).
+    written: BTreeMap<String, (String, u64)>,
 }
 
 impl Owners {
@@ -39,24 +43,9 @@ fn newer(a: &(String, u64), b: &(String, u64)) -> bool {
     (a.1, !a.0.is_empty()) > (b.1, !b.0.is_empty())
 }
 
-/// The owner a world's tokens file was last written with (`# souls-creator/1 <gen> <creator>`), if it names one.
-fn header(tokens: &Path) -> Option<(String, u64)> {
-    let text = std::fs::read_to_string(tokens).ok()?;
-    let line = text
-        .lines()
-        .take(4)
-        .find_map(|l| l.strip_prefix("# souls-creator/1 "))?;
-    let (generation, creator) = line.split_once(' ')?;
-    let creator = match creator {
-        "none" => String::new(),
-        c if crate::accounts::principal_from_text(c).is_some() => c.to_owned(),
-        _ => return None,
-    };
-    Some((creator, generation.parse().ok()?))
-}
-
 /// The waits before each further try of a removal's file write: a short-lived failure (a full disk freed, a
-/// temporary file in the way) costs at most 150 ms under the pairing store's lock.
+/// temporary file in the way) costs at most 150 ms under the pairing store's lock. A machine whose host agent did not
+/// answer is marked down by the first try ([`crate::host`]), so the later ones fail at once.
 const REMOVAL_RETRIES: [Duration; 2] = [Duration::from_millis(25), Duration::from_millis(125)];
 
 /// `write`, tried again after each of [`REMOVAL_RETRIES`] while it fails; its last error.
@@ -86,7 +75,8 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS paired_world_tokens_
 #[derive(Clone)]
 pub(super) struct Authority {
     pub world: String,
-    pub tokens: PathBuf,
+    /// The machine the world runs on (`None`: this one), whose host agent holds its files.
+    pub machine: Option<String>,
     pub creator: String,
     pub generation: u64,
     /// The registry's instance and founding creator, checked against the world's current owner record.
@@ -96,136 +86,9 @@ pub(super) struct Authority {
     pub fresh: bool,
 }
 
-macro_rules! io_error {
-    ($stage:literal, $refusal:literal) => {
-        |error: std::io::Error| {
-            #[cfg(test)]
-            eprintln!(
-                "directoryd: presence stage={} kind={:?} errno={:?}",
-                $stage,
-                error.kind(),
-                error.raw_os_error()
-            );
-            #[cfg(not(test))]
-            let _ = error;
-            $refusal
-        }
-    };
-}
-
 impl Authority {
     pub(super) fn creator_grant(&self) -> String {
         format!("creator-{}", self.creator.replace(':', "-"))
-    }
-
-    /// Only an exact trusted world's private gateway can say whether its session is live.
-    /// No mutex, worker thread, credential or public address is involved.
-    pub(super) fn connected(&self, grant: &str) -> Result<bool, &'static str> {
-        use std::io::Write;
-        use std::net::Shutdown;
-        use std::os::unix::{
-            fs::{FileTypeExt, PermissionsExt},
-            net::UnixStream,
-        };
-        use std::time::Duration;
-        const WITHIN: u64 = 1_000_000;
-        let stamp = || {
-            let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-            u64::try_from(t.tv_sec).unwrap_or(0) * 1_000_000
-                + u64::try_from(t.tv_nsec).unwrap_or(0) / 1_000
-        };
-        let started = stamp();
-        let remaining = || {
-            let left = WITHIN.saturating_sub(stamp().saturating_sub(started));
-            if left == 0 {
-                Err("presence-unavailable")
-            } else {
-                Ok(Duration::from_micros(left))
-            }
-        };
-        let path = self.tokens.with_file_name("ctl.sock");
-        regular(path.parent().ok_or("world-authority-invalid")?)?;
-        let meta = std::fs::symlink_metadata(&path).map_err(|_| "presence-unavailable")?;
-        if !meta.file_type().is_socket() || meta.permissions().mode() & 0o777 != 0o600 {
-            return Err("presence-invalid");
-        }
-        let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)
-            .map_err(io_error!("socket-create", "presence-unavailable"))?;
-        // A trusted absolute authority may be long in an isolated checkout. A shorter path from the current
-        // working directory names the same validated socket, without changing process-global cwd.
-        let cwd = std::env::current_dir().map_err(|_| "presence-unavailable")?;
-        let short = path.strip_prefix(cwd).unwrap_or(&path);
-        let address =
-            socket2::SockAddr::unix(short).map_err(io_error!("address", "presence-invalid"))?;
-        socket
-            .connect_timeout(&address, remaining()?)
-            .map_err(io_error!("connect", "presence-unavailable"))?;
-        let fd: std::os::fd::OwnedFd = socket.into();
-        let mut stream: UnixStream = fd.into();
-        let request = format!("presence/1 {grant}\n");
-        let mut written = 0;
-        while written < request.len() {
-            let timeout = remaining()?;
-            #[cfg(test)]
-            eprintln!(
-                "directoryd: presence write-timeout-us={}",
-                timeout.as_micros()
-            );
-            stream
-                .set_write_timeout(Some(timeout))
-                .map_err(io_error!("write-timeout", "presence-unavailable"))?;
-            let n = stream
-                .write(&request.as_bytes()[written..])
-                .map_err(io_error!("write", "presence-unavailable"))?;
-            if n == 0 {
-                return Err("presence-unavailable");
-            }
-            written += n;
-        }
-        stream
-            .shutdown(Shutdown::Write)
-            .map_err(io_error!("shutdown", "presence-unavailable"))?;
-        read_presence(&mut stream, remaining)
-    }
-}
-
-// Reading remains bounded by the original overall deadline. A closed peer can leave a complete
-// buffered response while some platforms reject further receive socket options, so use nonblocking
-// reads instead of changing SO_RCVTIMEO. EOF, not the first newline, validates the complete reply.
-fn read_presence(
-    stream: &mut std::os::unix::net::UnixStream,
-    remaining: impl Fn() -> Result<std::time::Duration, &'static str>,
-) -> Result<bool, &'static str> {
-    use std::io::{ErrorKind, Read};
-    use std::time::Duration;
-    stream
-        .set_nonblocking(true)
-        .map_err(io_error!("nonblocking", "presence-unavailable"))?;
-    let mut bytes = Vec::new();
-    loop {
-        remaining()?;
-        let mut part = [0; 16];
-        let n = match stream.read(&mut part) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                std::thread::sleep(remaining()?.min(Duration::from_millis(1)));
-                continue;
-            }
-            Err(error) => return Err(io_error!("read", "presence-unavailable")(error)),
-        };
-        bytes.extend_from_slice(&part[..n]);
-        if bytes.len() > 16 {
-            return Err("presence-invalid");
-        }
-    }
-    remaining()?;
-    match bytes.as_slice() {
-        b"connected\n" => Ok(true),
-        b"disconnected\n" => Ok(false),
-        b"unavailable\n" => Err("presence-unavailable"),
-        _ => Err("presence-invalid"),
     }
 }
 
@@ -265,7 +128,118 @@ fn current_owner(
     ))
 }
 
+/// The directory's own copy of the map of placed worlds (`DIRECTORYD_PLACED`, in its own folder): each world placed
+/// through it, `{instance, creator, machine}`, and no folder. Absent: none yet.
+pub const PLACED_ENV: &str = "DIRECTORYD_PLACED";
+const PLACED_FORMAT: &str = "souls/placed-worlds/1";
+
+fn placed(file: Option<&Path>) -> Result<serde_json::Map<String, Value>, &'static str> {
+    let Some(file) = file else {
+        return Ok(Default::default());
+    };
+    let bytes = match std::fs::read(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(_) => return Err("world-authority-unavailable"),
+        Ok(b) => b,
+    };
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "world-authority-invalid")?;
+    if value["format"] != PLACED_FORMAT {
+        return Err("world-authority-invalid");
+    }
+    value["worlds"]
+        .as_object()
+        .cloned()
+        .ok_or("world-authority-invalid")
+}
+
+/// Records a world placed on `machine` (`None`: this one) in the directory's copy of the map ([`PLACED_ENV`]'s file): written whole,
+/// renamed into place. A world already recorded with another instance is refused, and nothing is written.
+pub fn record_placed(
+    file: &Path,
+    world: &str,
+    instance: &str,
+    creator: &str,
+    machine: Option<&str>,
+) -> Result<(), &'static str> {
+    let mut worlds = placed(Some(file))?;
+    let mut row = serde_json::json!({"instance": instance, "creator": creator});
+    if let Some(m) = machine {
+        row["machine"] = m.into();
+    }
+    match worlds.get(world) {
+        Some(kept) if *kept == row => return Ok(()),
+        Some(kept) if kept["instance"] != instance => return Err("world-authority-conflict"),
+        _ => {}
+    }
+    worlds.insert(world.to_owned(), row);
+    let text = serde_json::json!({"format": PLACED_FORMAT, "worlds": worlds}).to_string();
+    crate::durable::replace(file, &file.with_extension("tmp"), text.as_bytes())
+        .map_err(|_| "world-authority-unavailable")
+}
+
 impl Pairing {
+    /// The host agents ([`crate::host`]): every world's files are written, and its gateway asked, only through them.
+    fn hosts(&self) -> Result<&Hosts, &'static str> {
+        self.hosts.as_ref().ok_or("world-authority-unavailable")
+    }
+
+    /// Whether the gateway of `authority`'s world holds a session of `grant` now, asked of its machine's host agent
+    /// outside the pairing store's lock. A machine that does not answer is `world-starting`.
+    pub(super) fn connected(&self, authority: &Authority, grant: &str) -> Result<bool, &'static str> {
+        let body = serde_json::json!({"world": authority.instance, "grant": grant});
+        match self.hosts()?.call(authority.machine.as_deref(), "presence", &body) {
+            Ok(a) => match a["presence"].as_str() {
+                Some("connected") => Ok(true),
+                Some("disconnected") => Ok(false),
+                Some("unavailable") => Err("presence-unavailable"),
+                _ => Err("presence-invalid"),
+            },
+            Err(e) if e == UNREACHABLE => Err("world-starting"),
+            Err(_) => Err("presence-unavailable"),
+        }
+    }
+
+    /// Whether the machine of `authority`'s world answers now: a pairing there is refused `world-starting` when not.
+    fn answering(&self, authority: &Authority) -> Result<(), &'static str> {
+        let body = serde_json::json!({"world": authority.instance});
+        self.hosts()?
+            .call(authority.machine.as_deref(), "souls", &body)
+            .map(|_| ())
+            .map_err(|_| "world-starting")
+    }
+
+    /// The owner `authority`'s tokens file was last written with, as its host agent took it.
+    fn header(&self, authority: &Authority) -> Option<(String, u64)> {
+        self.owners
+            .lock()
+            .ok()?
+            .written
+            .get(&authority.instance)
+            .cloned()
+    }
+
+    /// One world's files, handed whole to its machine's host agent (`tokens`): `tokens`, `souls` or both. Its answer
+    /// comes after the files are on that machine's disk; no answer, a refusal or a timeout is a failed write.
+    pub(super) fn send_files(
+        &self,
+        authority: &Authority,
+        tokens: Option<&str>,
+        souls: Option<&str>,
+    ) -> std::io::Result<()> {
+        let mut body = serde_json::json!({"world": authority.instance});
+        if let Some(t) = tokens {
+            body["tokens"] = t.into();
+        }
+        if let Some(s) = souls {
+            body["souls"] = s.into();
+        }
+        let hosts = self.hosts().map_err(std::io::Error::other)?;
+        hosts
+            .call(authority.machine.as_deref(), "tokens", &body)
+            .map(|_| ())
+            .map_err(std::io::Error::other)
+    }
+
     /// The registry as the root-owned file names it, without asking the world store: enough to know a world is
     /// placed. Its creators are the founding ones until [`Pairing::verified`] reads the current owner.
     fn registry(&self) -> Result<Option<BTreeMap<String, Authority>>, &'static str> {
@@ -281,20 +255,24 @@ impl Pairing {
         if value["format"] != "souls/world-authority/1" {
             return Err("world-authority-invalid");
         }
-        let root = PathBuf::from(
-            value["worldsRoot"]
-                .as_str()
-                .ok_or("world-authority-invalid")?,
-        );
-        if !root.is_absolute() {
-            return Err("world-authority-invalid");
-        }
-        regular(&root)?;
-        let mut out = BTreeMap::new();
-        for (world, row) in value["worlds"]
+        // The placement's map names this machine's worlds (and its folder, `worldsRoot`, which the directory never
+        // reads); the directory's own copy ([`placed`]) every world placed through it, with its machine.
+        let mut rows = value["worlds"]
             .as_object()
             .ok_or("world-authority-invalid")?
-        {
+            .clone();
+        for (world, row) in placed(self.placed_file.as_deref())? {
+            match rows.get(&world) {
+                Some(kept) if kept["instance"] != row["instance"] => {
+                    return Err("world-authority-invalid");
+                }
+                _ => {
+                    rows.insert(world, row);
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (world, row) in &rows {
             let instance = row["instance"].as_str().ok_or("world-authority-invalid")?;
             let parts: Vec<_> = instance.split('-').collect();
             if !super::souls::is_world(world)
@@ -310,11 +288,13 @@ impl Pairing {
             if crate::accounts::principal_from_text(creator).is_none() {
                 return Err("world-authority-invalid");
             }
-            let tokens = root.join("worlds").join(instance).join("tokens");
-            regular(&tokens)?;
+            let machine = match row.get("machine") {
+                None => None,
+                Some(m) => Some(m.as_str().ok_or("world-authority-invalid")?.to_owned()),
+            };
             let authority = Authority {
                 world: world.clone(),
-                tokens,
+                machine,
                 creator: creator.to_owned(),
                 generation: 0,
                 instance: instance.to_owned(),
@@ -433,14 +413,14 @@ impl Pairing {
     }
 
     /// The newer ([`newer`]) of the owner last read for this world and the one its tokens file was last written with
-    /// (all there is after a restart): what the world's gateway holds already.
+    /// by this run: what the world's gateway holds already.
     fn last_owner(&self, authority: &Authority) -> Option<(String, u64)> {
         let known = self
             .owners
             .lock()
             .ok()
             .and_then(|o| o.known.get(&authority.instance).cloned());
-        match (known, header(&authority.tokens)) {
+        match (known, self.header(authority)) {
             (Some(k), Some(f)) => Some(if newer(&f, &k) { f } else { k }),
             (k, f) => k.or(f),
         }
@@ -554,7 +534,9 @@ impl Pairing {
                 return Err("soul-in-another-world");
             }
         }
-        Ok(())
+        // Asked outside the store's lock: a machine that does not answer holds no other pairing.
+        drop(db);
+        self.answering(&authority)
     }
 
     pub(super) fn write_world_tokens(&self, db: &Connection) -> std::io::Result<bool> {
@@ -565,13 +547,12 @@ impl Pairing {
         Ok(true)
     }
 
-    /// Every world's tokens file, after the legacy upgrade.
+    /// Every world's tokens file.
     fn all_world_tokens(
         &self,
         db: &Connection,
         rows: &BTreeMap<String, Authority>,
     ) -> std::io::Result<()> {
-        Self::backfill_world_tokens(db, rows).map_err(std::io::Error::other)?;
         for (key, authority) in rows {
             if key == &authority.world {
                 self.world_tokens(db, authority)?;
@@ -587,7 +568,7 @@ impl Pairing {
     /// owed, so the recipient is named again from the next read once the handoff is finished.
     fn world_tokens(&self, db: &Connection, authority: &Authority) -> std::io::Result<()> {
         let ours = (authority.creator.clone(), authority.generation);
-        let authority = &match header(&authority.tokens) {
+        let authority = &match self.header(authority) {
             Some(file) if file.1 > ours.1 || (newer(&file, &ours) && !authority.fresh) => {
                 Authority {
                     creator: file.0,
@@ -622,20 +603,14 @@ impl Pairing {
                 text.push_str(&format!("{grant} {hash}\n"));
             }
         }
-        let temporary = authority.tokens.with_extension("tmp");
-        crate::durable::replace(&authority.tokens, &temporary, text.as_bytes())
-    }
-
-    /// Whether a token from before the registry is still to be bound to its world (then every world is written).
-    fn needs_backfill(db: &Connection) -> std::io::Result<bool> {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM paired_souls_v1 s LEFT JOIN soul_profiles_v1 p ON p.grant_text=s.grant_text
-             WHERE s.token_hash IS NOT NULL AND COALESCE(p.retired_at,0)=0
-             AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 w WHERE w.grant_text=s.grant_text))",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(std::io::Error::other)
+        self.send_files(authority, Some(&text), None)?;
+        if let Ok(mut owners) = self.owners.lock() {
+            owners.written.insert(
+                authority.instance.clone(),
+                (authority.creator.clone(), authority.generation),
+            );
+        }
+        Ok(())
     }
 
     /// The two files of one world, its gateway's tokens and its Souls notices, from the store: what a pairing,
@@ -645,15 +620,9 @@ impl Pairing {
         db: &Connection,
         authority: &Authority,
     ) -> std::io::Result<()> {
-        if Self::needs_backfill(db)? {
-            if !self.write_world_tokens(db)? {
-                return Ok(());
-            }
-        } else {
-            self.world_tokens(db, authority)?;
-        }
+        self.world_tokens(db, authority)?;
         let rows = self.registry().map_err(std::io::Error::other)?;
-        Self::world_souls(db, &rows.unwrap_or_default(), authority)
+        self.world_souls(db, &rows.unwrap_or_default(), authority)
     }
 
     /// The Souls of `grant`'s worlds: those its tokens are bound to and the one its profile names.
@@ -743,12 +712,11 @@ impl Pairing {
             return owe(None, "tokens-file");
         };
         let rows = rows.unwrap_or_default();
-        let backfill = Self::needs_backfill(db).map_err(|_| "store")?;
         for world in worlds {
             let Some(row) = rows.get(world) else {
                 continue;
             };
-            let Some((creator, generation)) = header(&row.tokens).filter(|_| !backfill) else {
+            let Some((creator, generation)) = self.header(row) else {
                 if self.publish_one(db, world).is_err() && !retire {
                     return Err("tokens-file");
                 }
@@ -763,7 +731,7 @@ impl Pairing {
                 owe(Some(world), "tokens-file")?;
                 continue;
             }
-            if retire && retried(|| Self::world_souls(db, &rows, &authority)).is_err() {
+            if retire && retried(|| self.world_souls(db, &rows, &authority)).is_err() {
                 owe(Some(world), "souls-file")?;
             }
         }
@@ -821,88 +789,6 @@ impl Pairing {
             self.owe(Some(world));
         }
     }
-
-    // A registry upgrade must preserve an already-delivered legacy token, never assign it to every world.
-    // Validate the complete migration before changing SQL or any file; an existing scoped row wins.
-    fn backfill_world_tokens(
-        db: &Connection,
-        rows: &BTreeMap<String, Authority>,
-    ) -> Result<(), String> {
-        let mut query = db
-            .prepare(
-                "SELECT s.grant_text,s.device,s.token_hash,p.world FROM paired_souls_v1 s
-            LEFT JOIN soul_profiles_v1 p ON p.grant_text=s.grant_text
-            WHERE s.token_hash IS NOT NULL AND COALESCE(p.retired_at,0)=0
-            AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 w WHERE w.grant_text=s.grant_text)
-            ORDER BY s.grant_text",
-            )
-            .map_err(|_| "store")?;
-        let legacy = query
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            })
-            .map_err(|_| "store")?;
-        let mut pending = Vec::new();
-        for item in legacy {
-            let (grant, device, hash, world) = item.map_err(|_| "store")?;
-            let device = device.ok_or("world-authority-upgrade-unbound")?;
-            let contains = |a: &Authority| -> Result<bool, String> {
-                let text = std::fs::read_to_string(&a.tokens)
-                    .map_err(|_| "world-authority-unavailable")?;
-                Ok(text.lines().any(|line| {
-                    let fields: Vec<_> = line.split_whitespace().collect();
-                    fields.len() == 2 && fields[0] == grant && fields[1] == hash
-                }))
-            };
-            let authority = if is_soul_grant(&grant) {
-                let authority = world
-                    .as_ref()
-                    .and_then(|world| rows.get(world))
-                    .ok_or("world-authority-upgrade-unbound")?;
-                if !contains(authority)? {
-                    return Err("world-authority-upgrade-mismatch".into());
-                }
-                authority
-            } else if is_creator_grant(&grant) {
-                let mut matches = Vec::new();
-                for (key, authority) in rows {
-                    if key == &authority.world
-                        && grant == authority.creator_grant()
-                        && contains(authority)?
-                    {
-                        matches.push(authority);
-                    }
-                }
-                if matches.len() != 1 {
-                    return Err("world-authority-upgrade-ambiguous".into());
-                }
-                matches[0]
-            } else {
-                return Err("world-authority-upgrade-unbound".into());
-            };
-            pending.push((grant, authority.world.clone(), device, hash));
-        }
-        db.execute_batch("SAVEPOINT world_authority_upgrade")
-            .map_err(|_| "store")?;
-        let changed = (|| {
-            for (grant, world, device, hash) in pending {
-                db.execute("INSERT INTO paired_world_tokens_v1(grant_text,world,device,token_hash) VALUES(?1,?2,?3,?4)",params![grant,world,device,hash]).map_err(|_| "store")?;
-            }
-            db.execute_batch("RELEASE world_authority_upgrade")
-                .map_err(|_| "store")
-        })();
-        if changed.is_err() {
-            let _ = db.execute_batch(
-                "ROLLBACK TO world_authority_upgrade; RELEASE world_authority_upgrade",
-            );
-        }
-        changed.map_err(str::to_owned)
-    }
 }
 
 impl Pairing {
@@ -959,7 +845,7 @@ impl Pairing {
                 .map_err(|_| "world-authority-publication".to_owned());
         };
         self.all_world_tokens(&db, &rows)
-            .and_then(|()| Self::all_world_souls(&db, &rows))
+            .and_then(|()| self.all_world_souls(&db, &rows))
             .map_err(|_| "world-authority-publication".to_owned())?;
         for (key, authority) in &rows {
             if key == &authority.world && !authority.fresh {
@@ -1047,13 +933,7 @@ impl Pairing {
         // The next marker is installed before final CAS. World admission still sees pending until that CAS.
         let mut next = authority;
         next.creator = crate::accounts::principal_text(pending.creator);
-        Self::needs_backfill(&db)
-            .and_then(|legacy| {
-                if legacy {
-                    self.write_world_tokens(&db)?;
-                }
-                self.world_tokens(&db, &next)
-            })
+        self.world_tokens(&db, &next)
             .map_err(|_| "world-authority-publication".to_owned())?;
         // The recipient is the owner last read from now on: a store that stalls before the finished handoff is read
         // never writes the pending `none` back over it.
@@ -1061,99 +941,5 @@ impl Pairing {
             owners.remember(&next.instance, (next.creator.clone(), next.generation));
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod presence_tests {
-    use super::read_presence;
-    use std::io::Write;
-    use std::net::Shutdown;
-    use std::os::unix::net::UnixStream;
-    use std::time::Duration;
-
-    fn stamp() -> u64 {
-        let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-        u64::try_from(t.tv_sec).unwrap() * 1_000_000 + u64::try_from(t.tv_nsec).unwrap() / 1_000
-    }
-
-    fn reply(
-        parts: Vec<&'static [u8]>,
-        hold: bool,
-        preclosed: bool,
-    ) -> (Result<bool, &'static str>, u64) {
-        let (mut client, mut peer) = UnixStream::pair().unwrap();
-        client.shutdown(Shutdown::Write).unwrap();
-        let worker = std::thread::spawn(move || {
-            for (index, part) in parts.into_iter().enumerate() {
-                if index != 0 {
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                peer.write_all(part).unwrap();
-            }
-            if hold {
-                std::thread::sleep(Duration::from_millis(2_000));
-            }
-        });
-        // Immediate close is joined before reading to deterministically cover the shutdown/buffered case.
-        let worker = if preclosed {
-            worker.join().unwrap();
-            None
-        } else {
-            Some(worker)
-        };
-        let started = stamp();
-        let result = read_presence(&mut client, || {
-            let left = 1_000_000u64.saturating_sub(stamp().saturating_sub(started));
-            if left == 0 {
-                Err("presence-unavailable")
-            } else {
-                Ok(Duration::from_micros(left))
-            }
-        });
-        let elapsed = stamp().saturating_sub(started);
-        if let Some(worker) = worker {
-            worker.join().unwrap();
-        }
-        (result, elapsed)
-    }
-
-    #[test]
-    fn closed_peer_buffered_reply_and_strict_eof() {
-        assert_eq!(reply(vec![b"disconnected\n"], false, true).0, Ok(false));
-        assert_eq!(reply(vec![b"connected\n"], false, true).0, Ok(true));
-        assert_eq!(
-            reply(vec![b"unavailable\n"], false, true).0,
-            Err("presence-unavailable")
-        );
-        assert_eq!(
-            reply(vec![b"disconnected\nx"], false, true).0,
-            Err("presence-invalid")
-        );
-        assert_eq!(
-            reply(vec![b"disconnected"], false, true).0,
-            Err("presence-invalid")
-        );
-        assert_eq!(
-            reply(vec![b"01234567890123456"], false, true).0,
-            Err("presence-invalid")
-        );
-    }
-
-    #[test]
-    fn fragmented_reply_is_accepted_only_at_eof() {
-        assert_eq!(
-            reply(vec![b"dis", b"connected\n"], false, false).0,
-            Ok(false)
-        );
-    }
-
-    #[test]
-    fn peer_held_past_total_deadline_is_unavailable() {
-        // Keep the peer open so fragments are consumed separately, and reject even a complete line without EOF.
-        let (result, elapsed) = reply(vec![b"dis", b"connected\n"], true, false);
-        assert_eq!(result, Err("presence-unavailable"));
-        assert!(elapsed >= 1_000_000);
-        assert!(elapsed < 1_500_000, "bounded reader outlives peer hold");
     }
 }

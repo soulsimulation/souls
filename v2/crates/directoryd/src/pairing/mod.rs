@@ -33,6 +33,7 @@
 
 mod account;
 mod authority;
+pub use authority::{PLACED_ENV, record_placed};
 pub mod operator;
 pub mod removal;
 pub mod route;
@@ -181,6 +182,10 @@ pub struct Pairing {
     /// The gateway's tokens file, rewritten from the stored hashes after each pairing.
     tokens_file: Option<PathBuf>,
     authority_file: Option<PathBuf>,
+    /// The directory's own copy of the map of placed worlds ([`authority::PLACED_ENV`]).
+    placed_file: Option<PathBuf>,
+    /// Every world machine's host agent, the only way to a world's files and its gateway ([`crate::host`]).
+    hosts: Option<crate::host::Hosts>,
     owner_reader: std::sync::OnceLock<OwnerReader>,
     /// Each placed world's owner as last read from the world store, by instance, and the reads in flight: a request
     /// waits at most [`authority::OWNER_WITHIN`] for a read, then uses this (local-first, as R15's stream).
@@ -318,6 +323,8 @@ impl Pairing {
             db: Mutex::new(db),
             tokens_file,
             authority_file: std::env::var_os("DIRECTORYD_AUTHORITY_MAP").map(PathBuf::from),
+            placed_file: std::env::var_os(authority::PLACED_ENV).map(PathBuf::from),
+            hosts: None,
             owner_reader: std::sync::OnceLock::new(),
             owners: std::sync::Arc::default(),
             owed: Mutex::default(),
@@ -337,7 +344,13 @@ impl Pairing {
         c.pairing
             .as_ref()
             .map(|path| {
-                let pairing = Pairing::open(path, c.gateway_tokens.clone(), &c.public_url)?;
+                let mut pairing = Pairing::open(path, c.gateway_tokens.clone(), &c.public_url)?;
+                if pairing.authority_file.is_some() {
+                    // The host keys are read once, here; a listed machine with no key refuses the start.
+                    let hosts = crate::host::configured()
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+                    pairing.hosts = Some(hosts.clone());
+                }
                 if pairing.authority_file.is_none() {
                     let db = pairing.db.lock().expect("the store");
                     pairing

@@ -967,6 +967,7 @@ fn w3b_world_bound_normal_soul_creator_and_retirement_authority() {
         "worlds":{"one":{"instance":instance_a,"creator":creator},"two":{"instance":instance_b,"creator":creator}},
         "aliases":{"old-one":"one"}}).to_string()).unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let file_a = root.join("worlds").join(instance_a).join("tokens");
     let file_b = root.join("worlds").join(instance_b).join("tokens");
     let (secret, code) = ask(&p, "agent", None, false, T0);
@@ -1061,144 +1062,6 @@ fn w3b_world_bound_normal_soul_creator_and_retirement_authority() {
         !legacy.exists(),
         "mapped operation never writes the legacy all-world file"
     );
-}
-
-#[test]
-fn w3b_registry_upgrade_preserves_exact_legacy_world_hash_and_refuses_ambiguity() {
-    let (mut p, legacy) = store();
-    let root = legacy.parent().unwrap().canonicalize().unwrap();
-    let (token, grant) = pair_in(&p, "acct_owner", "imported-eden");
-    let hash = to_hex(&sha256(token.as_bytes()));
-    let creator = "0123456789abcdef0123456789abcdef:0";
-    let instances = [
-        "11111111111111111111111111111111-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-0",
-        "22222222222222222222222222222222-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-0",
-    ];
-    let files: Vec<_> = instances
-        .iter()
-        .map(|instance| {
-            let dir = root.join("worlds").join(instance);
-            std::fs::create_dir_all(&dir).unwrap();
-            let file = dir.join("tokens");
-            std::fs::write(&file, "# unchanged empty world\n").unwrap();
-            file
-        })
-        .collect();
-    let original = std::fs::read(&legacy).unwrap();
-    std::fs::write(&files[0], &original).unwrap();
-    let registry = root.join("authority.json");
-    std::fs::write(&registry,serde_json::json!({"format":"souls/world-authority/1","worldsRoot":root,
-        "worlds":{"eden":{"instance":instances[0],"creator":creator},"other":{"instance":instances[1],"creator":creator}},
-        "aliases":{"imported-eden":"eden"}}).to_string()).unwrap();
-    p.authority_file = Some(registry.clone());
-    // A wrong-world token is not evidence for this Soul's explicit imported-world profile.
-    std::fs::write(&files[0], "# wrong world\n").unwrap();
-    std::fs::write(&files[1], &original).unwrap();
-    let before: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
-    assert!(p.write_tokens(&p.db.lock().unwrap()).is_err());
-    assert_eq!(
-        files
-            .iter()
-            .map(|f| std::fs::read(f).unwrap())
-            .collect::<Vec<_>>(),
-        before
-    );
-    assert_eq!(
-        p.db.lock()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM paired_world_tokens_v1", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    std::fs::write(&files[0], &original).unwrap();
-    std::fs::write(&files[1], "# unchanged empty world\n").unwrap();
-    p.write_tokens(&p.db.lock().unwrap()).unwrap();
-    assert!(
-        std::fs::read_to_string(&files[0])
-            .unwrap()
-            .contains(&format!("{grant} {hash}"))
-    );
-    assert!(!std::fs::read_to_string(&files[1]).unwrap().contains(&grant));
-    let device: String =
-        p.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT device FROM paired_world_tokens_v1 WHERE grant_text=?1 AND world='eden'",
-                params![grant],
-                |r| r.get(0),
-            )
-            .unwrap();
-    assert_eq!(device, "studio laptop");
-    let db_path = root.join("pairing.sqlite");
-    drop(p);
-    let mut p = Pairing::open(&db_path, Some(legacy.clone()), "https://example.invalid").unwrap();
-    p.authority_file = Some(registry);
-    // Once scoped, a stale global value cannot replace the preserved scoped device/hash on restart.
-    p.db.lock()
-        .unwrap()
-        .execute(
-            "UPDATE paired_souls_v1 SET token_hash=?2 WHERE grant_text=?1",
-            params![grant, "a".repeat(64)],
-        )
-        .unwrap();
-    p.write_tokens(&p.db.lock().unwrap()).unwrap();
-    assert!(
-        std::fs::read_to_string(&files[0])
-            .unwrap()
-            .contains(&format!("{grant} {hash}"))
-    );
-    assert_eq!(
-        p.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT device FROM paired_world_tokens_v1 WHERE grant_text=?1 AND world='eden'",
-                params![grant],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-        "studio laptop"
-    );
-    let creator_grant = "creator-0123456789abcdef0123456789abcdef-0".to_owned();
-    let creator_hash = "b".repeat(64);
-    p.db.lock().unwrap().execute("INSERT INTO paired_souls_v1(grant_text,account,device,token_hash) VALUES(?1,'acct_owner','creator-device',?2)",params![creator_grant,creator_hash]).unwrap();
-    for file in &files {
-        let text = std::fs::read_to_string(file).unwrap();
-        std::fs::write(file, format!("{text}{creator_grant} {creator_hash}\n")).unwrap();
-    }
-    let before: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
-    assert!(p.write_tokens(&p.db.lock().unwrap()).is_err());
-    assert_eq!(
-        files
-            .iter()
-            .map(|f| std::fs::read(f).unwrap())
-            .collect::<Vec<_>>(),
-        before
-    );
-    assert_eq!(
-        p.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT COUNT(*) FROM paired_world_tokens_v1 WHERE grant_text=?1",
-                params![creator_grant],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        0
-    );
-    std::fs::write(&files[1], "# unchanged empty world\n").unwrap();
-    p.write_tokens(&p.db.lock().unwrap()).unwrap();
-    assert!(
-        std::fs::read_to_string(&files[0])
-            .unwrap()
-            .contains(&creator_grant)
-    );
-    assert!(
-        !std::fs::read_to_string(&files[1])
-            .unwrap()
-            .contains(&creator_grant)
-    );
-    assert_eq!(std::fs::read(&legacy).unwrap(), original);
 }
 
 #[test]
@@ -1353,6 +1216,7 @@ fn w16_scoped_handoff_revokes_creator_preserves_souls_other_world_and_reopens() 
     );
     assert_eq!(p.world_keys("garden"), Ok(vec!["garden".to_owned()]));
     p.authority_file = Some(registry.clone());
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let mut keys = p.world_keys("garden").unwrap();
     keys.sort();
     let mut named = vec![
@@ -1481,6 +1345,7 @@ fn w16_scoped_handoff_revokes_creator_preserves_souls_other_world_and_reopens() 
     drop(p);
     let mut p = Pairing::open(&database, Some(legacy), "http://127.0.0.1:1").unwrap();
     p.authority_file = Some(registry.clone());
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let reader_owner = owner.clone();
     p.current_owner_reader(Arc::new(move |world| {
         let mut value = reader_owner.read().unwrap().clone();
@@ -1666,6 +1531,7 @@ fn a_request_for_one_world_never_reads_another_worlds_owner() {
     )
     .unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     // The world store times out on every read, as an object store does when it stalls.
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = reads.clone();
@@ -1785,6 +1651,7 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
         .unwrap();
     };
     p.authority_file = Some(registry.clone());
+    p.hosts = Some(crate::host::stand_in::here(&root));
     reader(&p);
     p.reconcile_current_authority().unwrap();
     let header = format!(
@@ -1834,32 +1701,22 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
             .contains(&line)
     );
 
-    // A restart into a stalled store starts from the owner the files were last written with.
+    // A restart into a stalled store: the owner the files were last written with is kept in memory only (#6591),
+    // so with no owner read yet the start is degraded by name, never ended, and nothing is lost.
     let database = root.join("pairing.sqlite");
     drop(p);
     stand_in.stall_reads(10_000, Duration::from_secs(30), "world-");
-    let mut p = Pairing::open(&database, Some(legacy.clone()), "http://127.0.0.1:1").unwrap();
-    p.authority_file = Some(registry.clone());
-    reader(&p);
-    let started = Instant::now();
-    p.reconcile_current_authority().unwrap();
-    assert!(started.elapsed() < authority::OWNER_WITHIN * 2 + Duration::from_secs(1));
-    assert!(
-        std::fs::read_to_string(&files["garden"])
-            .unwrap()
-            .contains(&line)
-    );
-
-    // With no owner ever read for a world, the start is degraded by name, never ended, and nothing is lost.
     std::fs::write(&files["garden"], "").unwrap();
-    drop(p);
     let mut p = Pairing::open(&database, Some(legacy), "http://127.0.0.1:1").unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     reader(&p);
+    let started = Instant::now();
     assert_eq!(
         p.reconcile_current_authority(),
         Err("world-authority-unavailable".into())
     );
+    assert!(started.elapsed() < authority::OWNER_WITHIN * 2 + Duration::from_secs(1));
     p.owe_all();
     assert!(p.copy_owed(), "owed while the store stalls");
     stand_in.stall_reads(0, Duration::ZERO, "");
@@ -1929,6 +1786,7 @@ fn two_worlds(
     )
     .unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let gate = Mutex::new(gate);
     p.current_owner_reader(Arc::new(move |world| {
         if world != "forest" {
@@ -2367,6 +2225,7 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
     let mut pairing =
         Pairing::open(&root.join("pairing.sqlite"), None, "http://127.0.0.1:1").unwrap();
     pairing.authority_file = Some(registry.clone());
+    pairing.hosts = Some(crate::host::stand_in::here(&root));
     let store: &'static (dyn crate::directory::store::Store + Send + Sync) =
         Box::leak(Box::new(Memory::default()));
     let mut templates = BTreeMap::new();
@@ -2599,6 +2458,7 @@ fn a_created_world_names_its_creator_in_its_tokens_file_once_placed() {
     let mut pairing =
         Pairing::open(&root.join("pairing.sqlite"), None, "http://127.0.0.1:1").unwrap();
     pairing.authority_file = Some(registry.clone());
+    pairing.hosts = Some(crate::host::stand_in::here(&root));
     let store: &'static (dyn crate::directory::store::Store + Send + Sync) =
         Box::leak(Box::new(Memory::default()));
     let zone = replica::ids::Id::new(replica::ids::Scope([0xe0; 16]), 1).unwrap();
@@ -2697,6 +2557,7 @@ fn w7_who_may_remove_words() {
         "worlds":{"one":{"instance":instance_a,"creator":mine},"two":{"instance":instance_b,"creator":theirs}}})
         .to_string()).unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let (_, fern) = pair_in(&p, "acct_fern", "one");
     let (_, moss) = pair_in(&p, "acct_moss", "one");
     let creator_grant = format!("creator-{}", mine.replace(':', "-"));

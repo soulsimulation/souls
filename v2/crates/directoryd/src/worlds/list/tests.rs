@@ -1234,10 +1234,10 @@ fn the_souls_in_each_world_come_from_its_health_file() {
         format!("{}:{}", parts[1], parts[2]),
         busy["zone"].as_str().expect("a zone")
     );
-    std::fs::create_dir_all(root.join(&folder)).expect("a world folder");
+    std::fs::create_dir_all(root.join("worlds").join(&folder)).expect("a world folder");
     let health_at = |n: u64, at_s: u64| {
         std::fs::write(
-            root.join(&folder).join("health.json"),
+            root.join("worlds").join(&folder).join("health.json"),
             format!(
                 "{{\"at_unix_ms\":{},\"written\":3,\"activities\":{},\"souls\":{n}}}\n",
                 at_s * 1000,
@@ -1248,7 +1248,7 @@ fn the_souls_in_each_world_come_from_its_health_file() {
     };
     let health = |n: u64| health_at(n, crate::accounts::serve::now());
     health(4);
-    w.souls_root = Some(root.clone());
+    w.hosts = Some(crate::host::stand_in::here(&root));
     assert_eq!(row(&w, "busy")["souls"], 4);
     assert_eq!(row(&w, "busy")["activities"], 2, "a fresh file's count");
     assert_eq!(
@@ -1260,7 +1260,7 @@ fn the_souls_in_each_world_come_from_its_health_file() {
     // Read again only once SOULS_EVERY has passed.
     health(5);
     let t = crate::accounts::serve::now() + 1;
-    let counts = |now| w.counts_of(std::slice::from_ref(&folder), now)[&folder];
+    let counts = |now| w.counts_of(&[(folder.clone(), None)], now)[&folder];
     let at = |now| counts(now).souls;
     assert_eq!(
         at(t),
@@ -1281,7 +1281,7 @@ fn the_souls_in_each_world_come_from_its_health_file() {
     );
     // A fresh file that does not say (a worldd whose stream has not counted yet): no activities, its Souls still.
     std::fs::write(
-        root.join(&folder).join("health.json"),
+        root.join("worlds").join(&folder).join("health.json"),
         format!(
             "{{\"at_unix_ms\":{},\"souls\":1}}\n",
             (t + 4 * SOULS_EVERY) * 1000

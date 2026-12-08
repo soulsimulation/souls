@@ -544,20 +544,22 @@ impl Pairing {
 
     /// Every placed world's Souls file.
     pub(super) fn all_world_souls(
+        &self,
         db: &rusqlite::Connection,
         rows: &std::collections::BTreeMap<String, super::authority::Authority>,
     ) -> std::io::Result<()> {
         for (key, authority) in rows {
             if key == &authority.world {
-                Self::world_souls(db, rows, authority)?;
+                self.world_souls(db, rows, authority)?;
             }
         }
         Ok(())
     }
 
-    /// One placed world's Souls file, beside its tokens file: its Souls' notices only. `rows` (the registry) tells
-    /// which world a Soul's world name, alias or instance is.
+    /// One placed world's Souls file (`tokens.souls`, beside its tokens file, written by its machine's host agent):
+    /// its Souls' notices only. `rows` (the registry) tells which world a Soul's world name, alias or instance is.
     pub(super) fn world_souls(
+        &self,
         db: &rusqlite::Connection,
         rows: &std::collections::BTreeMap<String, super::authority::Authority>,
         authority: &super::authority::Authority,
@@ -597,23 +599,13 @@ impl Pairing {
                 ));
             }
         }
-        let name = format!(
-            "{}.souls",
-            authority
-                .tokens
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-        );
-        let file = authority.tokens.with_file_name(name);
-        let temporary = file.with_extension("souls-tmp");
-        crate::durable::replace(&file, &temporary, text.as_bytes())
+        self.send_files(authority, None, Some(&text))
     }
 
     /// Writes the Souls file beside the gateway's tokens file (W11b), when there is one.
     pub(super) fn write_souls(&self, db: &rusqlite::Connection) -> std::io::Result<()> {
         if let Some(authorities) = self.authorities().map_err(std::io::Error::other)? {
-            return Self::all_world_souls(db, &authorities);
+            return self.all_world_souls(db, &authorities);
         }
         let Some(tokens) = &self.tokens_file else {
             return Ok(());

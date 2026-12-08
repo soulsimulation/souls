@@ -24,23 +24,24 @@
 //!    the world's row, `picture`, a `data:` URL; a row without one lists `picture: null`.
 //! 8. **The welcome** (#3702), set by the creator ([`Worlds::set_welcome`]): words a visitor is shown on arrival, one
 //!    field of the row, `welcome`, so the list carries it and a Soul's pairing answer names it.
-//! 9. **The Souls in it now** (26 Nov), `souls` on each row: what the world's `health.json` on this machine says
-//!    (worldd's count of the Souls embodied there, written every 2 s), under [`SOULS_ROOT_ENV`]'s folder of world
-//!    folders. The files are read at most every [`SOULS_EVERY`] seconds, outside the directory's lock, so the list
-//!    still asks no world anything. A world with no such file here (on another machine, never started, or the
-//!    variable unset), or one written more than [`SOULS_FRESH`] seconds ago (not running here now), lists
-//!    `souls: null`. The home page's card shows it. `activities` beside it (#6808) is read from the same file under the
-//!    same rule: the started joint activities with two or more members in the world's public copy (worldd's stream
-//!    writer counts them every 10 s of world time); `activities: null` when the file does not say or is not fresh.
+//! 9. **The Souls in it now** (26 Nov), `souls` on each row: what the world's `health.json` says (worldd's count of
+//!    the Souls embodied there, written every 2 s), asked of its machine's host agent (`souls`, #6591), at most every
+//!    [`SOULS_EVERY`] seconds a world, outside the directory's lock, so the list still asks no world anything. Each
+//!    machine is asked on its own thread: one that does not answer within its 2 s lists no Souls for its worlds and
+//!    holds no other machine's. A world with no such file (never started), or one written more than [`SOULS_FRESH`]
+//!    seconds ago (not running now), lists `souls: null`. The home page's card shows it. `activities` beside it
+//!    (#6808) comes from the same answer under the same rule: the started joint activities with two or more members
+//!    in the world's public copy (worldd's stream writer counts them every 10 s of world time); `activities: null`
+//!    when the file does not say or is not fresh.
 //! 10. **A create ends** (27 Nov). A create the placement has not finished within [`PLACE_WITHIN`] of its `made` is
 //!     asked of the placement once more ([`Start::probe`]): placed, its row is ready; not placed, it ends, its row
 //!     taken off the list and its name record removed, and its click is answered `create-failed`. Every create checks
 //!     the others ([`Worlds::end_stale_creates`]), and so does the directory at its start, so no unplaced name is held
 //!     for good. A placement not known (its status unreadable or unparseable, or written in the last ten minutes)
 //!     keeps the create, and so does a row any ready row shares a name and lineage with. The name record goes only after
-//!     the row itself was removed and a second probe still finds no placement. The probe reads this machine's placement
-//!     folder: rule 10 assumes the one directory, on the machine that places (today's production). A directory on
-//!     another machine over a shared store ends other machines' unplaced creates.
+//!     the row itself was removed and a second probe still finds no placement. The probe asks the placement of the
+//!     machine the row names (`status` of its host agent, #6591), wherever the directory runs; a machine that does not
+//!     answer is not known, so its creates are kept.
 //! 11. **The machine's room** (#5491). A new create the machine cannot hold is refused `world-limit-machine`, for
 //!     every account, site owners too: the directory reads its own slice's live numbers at that moment ([`fit`]).
 
@@ -81,9 +82,6 @@ pub const PICTURE_BYTES: u64 = 131_072;
 pub const PICTURE_SIDE: u64 = 1280;
 /// The most characters a world's welcome may have (#3702).
 pub const WELCOME_MOST: usize = 500;
-/// The folder that holds this machine's world folders (`<lineage hex>-<zone scope hex>-<counter>`), whose
-/// `health.json` gives each listed world's Souls (rule 9); unset, the list gives none.
-pub const SOULS_ROOT_ENV: &str = "DIRECTORYD_WORLDS_ROOT";
 /// How old, in seconds, the Souls the list gives may be (rule 9).
 pub const SOULS_EVERY: u64 = 30;
 /// A world's `health.json` written longer ago than this, in seconds, gives no Souls (rule 9).
@@ -213,6 +211,8 @@ pub struct Start<'a> {
     /// Only ask whether this world was placed (Ok) or not (`world-starting`); nothing is started. Any other refusal is
     /// not known. A probe names no request: it is matched by name and lineage.
     pub probe: bool,
+    /// The machine the world's row names (`None`: this one), whose host agent places it.
+    pub machine: Option<&'a str>,
 }
 
 pub type Starter = Box<dyn Fn(&Start) -> R<()> + Send + Sync>;
@@ -265,8 +265,9 @@ pub struct Worlds<S: Store> {
     /// Rule 4: accounts no limit applies to ([`SITE_OWNERS_ENV`]).
     pub site_owners: std::collections::BTreeSet<String>,
     starter: Starter,
-    /// Rule 9: the folder of this machine's world folders, and the counts read from it: when (seconds) and by folder.
-    pub souls_root: Option<PathBuf>,
+    /// The host agent of every world machine (#6591): where a world is placed, and its Souls asked (rule 9).
+    pub hosts: Option<crate::host::Hosts>,
+    /// Rule 9: the counts asked of the worlds' machines: when (seconds), and by world folder.
     counts_read: Mutex<(u64, BTreeMap<String, Counts>)>,
     /// Rule 11: what one more world is counted at, and the slice whose numbers are read (`None`: not checked).
     pub fit: fit::Fit,
@@ -288,23 +289,21 @@ pub struct Counts {
     pub activities: Option<u64>,
 }
 
-/// What a world's `health.json` counts (rule 9), if it was written within [`SOULS_FRESH`] seconds of `now`: an older
-/// file is a world not running here (asleep, stopped or moved away), whose counts may no longer hold.
-fn counts_in(root: &Path, folder: &str, now: u64) -> Counts {
-    (|| {
-        let text = std::fs::read(root.join(folder).join("health.json")).ok()?;
-        let health = serde_json::from_slice::<Json>(&text).ok()?;
-        let at = health.get("at_unix_ms")?.as_u64()? / 1000;
-        if at.saturating_add(SOULS_FRESH) < now {
-            return None;
-        }
-        let n = |k: &str| health.get(k).and_then(Json::as_u64);
-        Some(Counts {
-            souls: n("souls"),
-            activities: n("activities"),
-        })
-    })()
-    .unwrap_or_default()
+/// What a world's `health.json` counts (rule 9), as its machine's host agent says (`souls`), if it was written within
+/// [`SOULS_FRESH`] seconds: an older file is a world not running there now (asleep, stopped or moved away).
+fn counts_of_answer(answer: &Json) -> Counts {
+    let fresh = answer
+        .get("age_ms")
+        .and_then(Json::as_u64)
+        .is_some_and(|age| age / 1000 <= SOULS_FRESH);
+    if !fresh {
+        return Counts::default();
+    }
+    let n = |k: &str| answer.get(k).and_then(Json::as_u64);
+    Counts {
+        souls: n("souls"),
+        activities: n("activities"),
+    }
 }
 
 fn row_creator(row: &Json) -> Option<&str> {
@@ -325,31 +324,55 @@ impl<S: Store> Worlds<S> {
             limits: Limits::default(),
             site_owners: Default::default(),
             starter,
-            souls_root: None,
+            hosts: None,
             counts_read: Mutex::new((0, BTreeMap::new())),
             fit: fit::Fit::default(),
             slice: None,
         }
     }
 
-    /// Rule 9: each folder's counts, read again once [`SOULS_EVERY`] seconds have passed since the last read, or the
-    /// clock went back past it (a folder not read before is read now).
-    fn counts_of(&self, folders: &[String], now: u64) -> BTreeMap<String, Counts> {
-        let Some(root) = &self.souls_root else {
+    /// Rule 9: each world's counts (`(folder, machine)`), asked again once [`SOULS_EVERY`] seconds have passed since
+    /// the last asking, or the clock went back past it (a world not asked before is asked now). Each machine is asked
+    /// on its own thread, so one that does not answer never holds the others; once one of its worlds gets no answer,
+    /// its other worlds are not asked this time ([`crate::host`] marks it down) and list no Souls.
+    fn counts_of(&self, worlds: &[(String, Option<String>)], now: u64) -> BTreeMap<String, Counts> {
+        let Some(hosts) = &self.hosts else {
             return BTreeMap::new();
         };
         let mut read = self.counts_read.lock().unwrap_or_else(|e| e.into_inner());
         if now < read.0 || now - read.0 >= SOULS_EVERY {
             *read = (now, BTreeMap::new());
         }
-        for f in folders {
-            if !read.1.contains_key(f) {
-                read.1.insert(f.clone(), counts_in(root, f, now));
+        let mut by_machine: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (folder, machine) in worlds {
+            if !read.1.contains_key(folder) {
+                by_machine
+                    .entry(hosts.machine(machine.as_deref()))
+                    .or_default()
+                    .push(folder);
             }
         }
-        folders
+        let asked: Vec<(String, Counts)> = std::thread::scope(|scope| {
+            let threads: Vec<_> = by_machine
+                .into_iter()
+                .map(|(machine, folders)| {
+                    scope.spawn(move || {
+                        folders
+                            .into_iter()
+                            .map(|folder| {
+                                let answer = hosts.call(Some(machine), "souls", &json!({"world": folder}));
+                                (folder.to_owned(), answer.map(|a| counts_of_answer(&a)).unwrap_or_default())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            threads.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+        });
+        read.1.extend(asked);
+        worlds
             .iter()
-            .map(|f| (f.clone(), read.1.get(f).copied().unwrap_or_default()))
+            .map(|(f, _)| (f.clone(), read.1.get(f).copied().unwrap_or_default()))
             .collect()
     }
 
@@ -454,6 +477,7 @@ impl<S: Store> Worlds<S> {
             claim: None,
             request: "",
             probe: true,
+            machine: text("machine"),
         }) {
             Ok(()) => Some(true),
             Err(e) if e.name == "world-starting" => Some(false),
@@ -557,8 +581,14 @@ impl<S: Store> Worlds<S> {
         }
         drop(inner);
         // Rule 9: the Souls and the joint activities in each world now, read outside the directory's lock.
-        let folders: Vec<String> = rows.iter().filter_map(folder_of).collect();
-        let counts = self.counts_of(&folders, crate::accounts::serve::now());
+        let worlds: Vec<(String, Option<String>)> = rows
+            .iter()
+            .filter_map(|r| {
+                let machine = r.get("machine").and_then(Json::as_str).map(str::to_owned);
+                folder_of(r).map(|f| (f, machine))
+            })
+            .collect();
+        let counts = self.counts_of(&worlds, crate::accounts::serve::now());
         for row in &mut rows {
             let c = folder_of(row)
                 .and_then(|f| counts.get(&f).copied())
@@ -688,11 +718,24 @@ impl<S: Store> Worlds<S> {
                     return refuse("name-taken", ask.name.clone());
                 }
                 let lineage: [u8; 16] = random();
-                let value = json!({"request": request, "ask": fingerprint, "row": {
+                let mut value = json!({"request": request, "ask": fingerprint, "row": {
                     "name": ask.name, "label": label, "template": ask.template,
                     "lineage": to_hex(&lineage), "zone": principal_text(template.zone),
                     "creator": who, "made": now, "ready": false,
                 }});
+                // Where it runs (#6591): the first listed machine marked accepting, written at placement. A row that
+                // names no machine is on this one.
+                if let Some(hosts) = &self.hosts {
+                    let Some(machine) = hosts.accepting() else {
+                        return Err(Refusal {
+                            name: fit::MACHINE_FULL,
+                            detail: json!({"limit": fit::MACHINE_FULL_LINE, "retry_after": null}).to_string(),
+                        });
+                    };
+                    if machine != hosts.here {
+                        value["row"]["machine"] = json!(machine);
+                    }
+                }
                 inner.dir.store.put(
                     &intent_key,
                     &serde_json::to_vec(&value).unwrap(),
@@ -786,6 +829,7 @@ impl<S: Store> Worlds<S> {
             claim: claim.as_ref(),
             request: &request,
             probe: false,
+            machine: row.get("machine").and_then(Json::as_str),
         })?;
         row["ready"] = json!(true);
         let (etag, rows) = read_rows(&inner.dir.store)?;
@@ -1049,12 +1093,17 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
             name: "machine-name",
             detail: machine.to_owned(),
         })?;
+        // Every world machine's host agent, this one's too (#6591): the keys are read once, here.
+        let hosts = crate::host::configured()
+            .or_else(|e| refuse("host-key-missing", e))?
+            .clone();
+        let placed = std::env::var_os(crate::pairing::PLACED_ENV).map(PathBuf::from);
         let mut worlds = Worlds::new(
             Directory::new(store, machine),
             found,
-            placement::starter(var("DIRECTORYD_PLACEMENT", "placement")),
+            placement::starter(hosts.clone(), placed),
         );
-        worlds.souls_root = std::env::var_os(SOULS_ROOT_ENV).map(PathBuf::from);
+        worlds.hosts = Some(hosts);
         worlds.fit = fit::Fit::from_env();
         let slice = var(fit::SLICE_ENV, fit::SLICE_DEFAULT);
         eprintln!(
