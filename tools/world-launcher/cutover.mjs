@@ -85,12 +85,12 @@ const machines = () => {
   if (machineListFor !== key) { machineListFor = key; try { machineList = readMachines(); } catch { machineList = false; } }
   return machineList;
 };
-// A route's gateway as every reader of the routes accepts it (world-machines.mjs `gatewayOf`), when it is here: the port
-// the launcher dials on loopback, else null. A world on another listed machine has no port here: its agents reach it
-// through the relay (v2/tools/origin/agents.mjs), which dials that machine's address.
-const loopbackPort = (route) => {
+// A route's gateway as every reader of the routes accepts it (world-machines.mjs `gatewayOf`): where the launcher dials
+// it, `{ host, port }`, else null. A world here is dialled on loopback (or at this machine's own listed address); a
+// world on another listed machine at that machine's address. The host comes from the two root-owned files alone.
+const dialOf = (route) => {
   const list = machines(), g = list === false ? null : gatewayOf(route, list);
-  return g?.here && g.port && (g.host === '127.0.0.1' || g.host === 'localhost') ? g.port : null;
+  return g?.port && g.host !== '[::1]' ? { host: g.host === 'localhost' ? '127.0.0.1' : g.host, port: g.port } : null;
 };
 // B3-2b: the owner's box reaches the world's gateway (a same-origin WebSocket path) and the directory (this origin's
 // `/v1/account/*`, which the front door sends to it), as the v2 page does on soul.game (v2/tools/ops/proxy/soul-game.caddy)
@@ -235,7 +235,7 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
     inspect: (registry) => load()?.inspect(registry),
     v2Stream: (w) => load()?.v2Stream(w) ?? null,
     v2World: (w) => load()?.v2World(w) ?? null,
-    gatewayPort: (w) => load()?.gatewayPort(w) ?? null,
+    gatewayAt: (w) => load()?.gatewayAt(w) ?? null,
     v2Bodies: (w) => load()?.v2Bodies(w) ?? null,
     v2Fields: (w) => load()?.v2Fields(w) ?? null,
     publish: (w, read) => load()?.publish(w, read) ?? Promise.resolve(null),
@@ -285,7 +285,7 @@ function withRouteOnly(fence, bindings, edge) {
     if (!routedAny(slug, r)) return null;
     const base = `/w/${slug}`;
     if (bootstrap) return { bootstrap: { world: slug, stream: r.stream, ...(publicStream(r.history) ? { history: r.history } : {}), directory: '/', gateway: `${base}/v2/ws`, creatorToken: `${base}/v2/creator-token` } };
-    return { port: loopbackPort(r) };
+    return { port: null, ...dialOf(r) };
   };
   const of = (w) => {
     const slug = typeof w?.worldId === 'string' && w.worldId.startsWith('v2:') ? w.worldId.slice(3) : null;
@@ -302,7 +302,7 @@ function withRouteOnly(fence, bindings, edge) {
     inspect: (registry) => ({ ...fence.inspect(registry), routeOnly: routeOnly() }),
     v2Stream: (w) => (of(w) ?? fence).v2Stream(w),
     v2World: (w) => (of(w) ?? fence).v2World(w),
-    gatewayPort: (w) => (of(w) ?? fence).gatewayPort(w),
+    gatewayAt: (w) => (of(w) ?? fence).gatewayAt(w),
     v2Bodies: (w) => (of(w) ?? fence).v2Bodies(w),
     v2Fields: (w) => (of(w) ?? fence).v2Fields(w),
     publish: (w, read) => (of(w) ? Promise.resolve(null) : fence.publish(w, read)),
@@ -325,7 +325,7 @@ function fenceOf(binding, edge) {
     inspect: (registry) => ({ configured: true, worlds: fences.map((f) => f.inspect(registry)) }),
     v2Stream: (w) => of(w)?.v2Stream(w) ?? null,
     v2World: (w) => of(w)?.v2World(w) ?? null,
-    gatewayPort: (w) => of(w)?.gatewayPort(w) ?? null,
+    gatewayAt: (w) => of(w)?.gatewayAt(w) ?? null,
     v2Bodies: (w) => of(w)?.v2Bodies(w) ?? null,
     v2Fields: (w) => of(w)?.v2Fields(w) ?? null,
     publish: (w, read) => of(w)?.publish(w, read) ?? Promise.resolve(null),
@@ -424,11 +424,11 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
     /** The world's name in the new engine (its routes key, the `world` its Souls are paired for), under the same rule as
      *  `v2Stream` (routed, else null): the home page's My Souls reads a moved world's Souls from the directory by it. */
     v2World(w) { return this.v2Stream(w) ? canonicalSlug : null; },
-    /** #6381: the loopback port of the world's gatewayd (its route's `gateway`), under the same rule as `v2Stream`
+    /** #6381: where the world's gatewayd is dialled, `{ host, port }` (its route's `gateway`; #6537: on its machine), under the same rule as `v2Stream`
      *  (routed, else null): the world list asks it whether the world answers (launcher.mjs `lookGateways`). */
-    gatewayPort(w) {
+    gatewayAt(w) {
       if (!this.v2Stream(w)) return null;
-      try { return loopbackPort(route()); } catch { return null; }
+      try { return dialOf(route()); } catch { return null; }
     },
     /** #4177: the body catalogue's directory for the page, under the same rule as `v2Stream` (routed, else null). */
     v2Bodies(w) { return v2Bodies && this.v2Stream(w) ? v2Bodies : null; },

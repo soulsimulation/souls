@@ -152,9 +152,9 @@ until it is fixed and the program restarted; with no list every reader behaves a
 The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world-on-another-machine).
 
 Not yet covered, each a later task of the plan: placing a world on machine 2 (#6538), the directory from another
-machine (#6539), install, release and health on every machine (#6541). Today's launcher dials a world's gateway on
-loopback only (its world list's look and its fallback relay), so it reports a world on another machine as not
-answering there; agents and viewers reach that world through the relay and the origin.
+machine (#6539), install, release and health on every machine (#6541). Today's launcher uses the same check: its world
+list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
+machine.
 
 ## The owner's checklist
 
