@@ -3025,7 +3025,7 @@ fn i6481_a_ring_forms_from_members_clustered_where_they_accepted() {
 }
 
 /// #6491 A1 and A2 on a served world: Soul 1 offers the partner dance to Souls 2, 3 and 4, who accept. They stand as
-/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.6 m apart facing each other, and on one beat each holds
+/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.6 m apart facing each other, and each pair on one beat holds
 /// its partner's hand (its held move aimed at its partner). Soul 4 leaves: Soul 3's hand is let go at once, Souls 1
 /// and 2 hold on, and Soul 3 stays a member where it stands. Soul 4 walks off and joins again: it walks to the free
 /// place facing Soul 3 and the two hold hands.
@@ -3063,8 +3063,24 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
         (soul(4), soul(3)),
     ]);
     assert_eq!(holds(&run), pairs, "each holds its partner's hand");
-    let beats: BTreeSet<Micros> = run.starts(dance).into_iter().map(|s| s.1).collect();
-    assert_eq!(beats.len(), 1, "on one beat: {beats:?}");
+    // On the world's beat: each pair's holds start together, on a whole beat (a pair whose partner is still walking
+    // to its place starts on the next beat after it arrives, as any later joiner does, 0.135 G3).
+    let line = replica::time::Timeline::start(
+        replica::time::Mapping::new(0, 0, 1, 1).unwrap(),
+        replica::time::TickRate::new(0, 0, 20).unwrap(),
+        replica::time::Tempo::per_minute(0, 0, 120).unwrap(),
+    )
+    .unwrap();
+    let on_beat = |t: Micros| line.beat_of(t).and_then(|k| line.beat_time(k)) == Ok(t);
+    let together = |starts: &[(Id, Micros)], a: u64, b: u64| {
+        let at = |n: u64| starts.iter().find(|s| s.0 == soul(n)).map(|s| s.1);
+        assert!(at(a).is_some() && at(a) == at(b), "Souls {a} and {b} on one beat: {starts:?}");
+        assert!(on_beat(at(a).unwrap_or(1)), "a whole beat: {starts:?}");
+    };
+    let starts = run.starts(dance);
+    assert_eq!(starts.len(), 4, "one hold each: {starts:?}");
+    together(&starts, 1, 2);
+    together(&starts, 3, 4);
     assert!(run.ended().is_empty(), "held while all stay");
 
     // Soul 4 leaves: only Soul 3's hand is let go with its own, at once; Soul 3 stays, where it stands.
@@ -3091,6 +3107,7 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
     .expect("Soul 4 walks off");
     std::thread::sleep(Duration::from_millis(3_000));
     let touched = run.touches().len();
+    let started = run.starts(dance).len();
     c[3].act(
         "activity:join",
         Some(dance),
@@ -3098,7 +3115,11 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
     )
     .expect("Soul 4 joins again");
     std::thread::sleep(Duration::from_millis(6_000));
-    assert!(apart(run.last(4).0, stood4) <= 100_000, "Soul 4 at the free place: {:?}", run.last(4).0);
+    assert!(
+        apart(run.last(4).0, stood4) <= 100_000,
+        "Soul 4 at the free place: {:?}",
+        run.last(4).0
+    );
     facing(&run, 3, 4);
     let again: BTreeSet<(Id, Id)> = run.touches()[touched..]
         .iter()
@@ -3109,5 +3130,6 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
         BTreeSet::from([(soul(3), soul(4)), (soul(4), soul(3))]),
         "the new pair holds hands"
     );
+    together(&run.starts(dance)[started..], 3, 4);
     run.stop();
 }
