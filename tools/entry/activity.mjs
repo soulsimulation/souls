@@ -59,6 +59,7 @@ export function shortErrors(s) {
   if (!isObj(s.geometry)) err('geometry', 'the entry\'s geometry, as written in an entry');
   if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => r !== 'now')) { err('roles', 'an object of at least one role'); return errors; }
   const verbs = new Set();
+  const anyShape = Object.entries(s.roles).some(([n, r]) => n !== 'now' && r?.places?.shape !== undefined);
   for (const [name, r] of Object.entries(s.roles)) {
     if (name === 'now') continue; // the activity's now line, carried as written
     const p = `roles.${name}`;
@@ -88,6 +89,12 @@ export function shortErrors(s) {
       if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member stands, whole millimetres above zero');
       ownSlots();
       for (const k of ['join', 'leave', 'howto']) if (r[k] !== undefined) err(`${p}.${k}`, 'a standing place is joined through the activity\'s offer and accept: no join or leave form is written');
+    } else if (pl.in === 'here' && (pl.shape !== undefined || (anyShape && pl.posture === undefined))) {
+      // #6481: a shape on open ground sized by its members' count (the entry's own check reads it), or a lead role
+      // standing in another role's shape: joined through the offer and accept, as standing places are.
+      only(pl, ['in', 'within_mm', 'shape', 'apart_mm', 'facing'], `${p}.places`, err);
+      if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member stands, whole millimetres above zero');
+      for (const k of ['join', 'leave', 'howto']) if (r[k] !== undefined) err(`${p}.${k}`, 'a place in a shape is joined through the activity\'s offer and accept: no join or leave form is written');
     } else if (pl.in === 'here') {
       only(pl, ['in', 'posture', 'within_mm', 'slots'], `${p}.places`, err);
       if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member is, whole millimetres above zero');
@@ -126,14 +133,20 @@ export function shortErrors(s) {
 export function expand(s, {from} = {}) {
   const roles = Object.entries(s.roles).filter(([n]) => n !== 'now');
   const links = {}, points = {}, slots = {}, entryRoles = {}, forms = {}, howtos = {}, howtoText = {};
+  const anyShape = roles.some(([, r]) => r.places.shape !== undefined);
   roles.forEach(([name, r], i) => {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
     const role = {};
     for (const k of CARRIED) if (r[k] !== undefined) role[k] = r[k];
-    const standing = r.places.in === 'here' && r.places.slots !== undefined;
+    // #6481: a role in a shape (its own, or a lead's in another role's) stands as standing places do, with no form.
+    const shaped = r.places.in === 'here' && r.places.slots === undefined && (r.places.shape !== undefined || (anyShape && r.places.posture === undefined));
+    const standing = r.places.in === 'here' && (r.places.slots !== undefined || shaped);
     const stays = r.places.in === 'here' && !standing && r.places.posture === undefined;
     const seated = r.places.in === 'here' && !standing && !stays;
-    if (seated) role.places = {in: 'here', posture: 'sit', within_mm: r.places.within_mm};
+    if (shaped) {
+      role.places = {in: 'here', within_mm: r.places.within_mm};
+      for (const k of ['shape', 'apart_mm', 'facing']) if (r.places[k] !== undefined) role.places[k] = r.places[k];
+    } else if (seated) role.places = {in: 'here', posture: 'sit', within_mm: r.places.within_mm};
     else if (stays) role.places = {in: 'here', within_mm: r.places.within_mm};
     else {
       for (const [slot, d] of Object.entries(r.places.slots)) {

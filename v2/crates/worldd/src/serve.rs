@@ -551,8 +551,8 @@ fn give() -> R<ActivityKind> {
 /// The activity kinds a world's entries declare (C30, #3556): one for each entry whose `roles` (SA-G1a) name two or
 /// more roles (B5 refuses a kind of one), `<entry kind>_activity`, pinned by the hash of its entry's roles. A role
 /// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
-/// so a member walks, sits and talks while it plays; an offer lapses after a minute (the entry's `roles.lasts_s`, else
-/// three for a kind whose members stand in a shape, #6481) and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
+/// so a member walks, sits and talks while it plays; an offer lapses after a minute (three for a kind whose members
+/// stand in a shape, #6481) and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
 /// member when the activity starts. The `now` line (SA-G1b) is not a role.
 pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
     let mut by_kind = BTreeMap::new();
@@ -744,13 +744,12 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
             .as_bytes(),
         ));
         let name = Name::new(&format!("{kind}_activity@1220{pin}")).ok_or("an activity's name")?;
-        // #6481: how long a proposal lasts, the entry's `roles.lasts_s`; else three minutes for a kind with a shape
-        // (an agent's turn often takes longer than a minute), one for the rest.
-        let lasts_s = match entry.get("roles").and_then(|r| r.get("lasts_s")) {
-            Some(Json::Int(n)) if *n > 0 => i64::try_from(*n).map_err(|_| "a kind's lasts_s")?,
-            Some(_) => return Err("a kind's lasts_s is whole seconds above zero".into()),
-            None if out.iter().any(|r| r.shape.is_some()) => 180,
-            None => 60,
+        // #6481: a proposal of a kind with a shape lasts three minutes (an agent's turn often takes longer than a
+        // minute), the rest's one.
+        let lasts_s: i64 = if out.iter().any(|r| r.shape.is_some()) {
+            180
+        } else {
+            60
         };
         by_kind.insert(
             kind.clone(),

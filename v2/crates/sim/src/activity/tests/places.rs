@@ -8,6 +8,7 @@
 use replica::activity::RoleLink;
 use replica::encode::Name;
 use replica::ids::Id;
+use replica::pose::Vec3;
 use replica::time::Micros;
 
 use super::{PAIR, World, n, world};
@@ -320,4 +321,197 @@ fn any_takes_the_free_role_with_the_fewest_members() {
             "test:second"
         ]
     );
+}
+
+// --- #6481: open-ground groups stand in a shape sized by who joined ------------------------------------------------
+
+/// The pair with its second role standing in `shape` and taking `most`, the first a lead (no place of its own) that
+/// stands in the shape too; the kind takes one more than `most`.
+fn shaped(w: &mut World, shape: replica::arrange::Shape, apart: i64, most: u64) {
+    let k = w.acts.kinds.get_mut(&n(PAIR)).expect("the pair");
+    k.most = usize::try_from(most).unwrap() + 1;
+    k.roles[1].shape = Some(replica::arrange::Arrange {
+        shape,
+        apart: Some(apart),
+        row: None,
+        facing: match shape {
+            replica::arrange::Shape::Ring => replica::arrange::Facing::Centre,
+            _ => replica::arrange::Facing::Front,
+        },
+    });
+    k.roles[1].link = Some(RoleLink {
+        ty: n("test:second"),
+        soul: false,
+        on: "test:book".into(),
+        most: Some(most),
+    });
+}
+
+/// Where each body stands, as `take` leaves them: a place taken is walked to (as worldd's `take_places` does).
+type At = std::collections::BTreeMap<Id, Vec3>;
+
+fn standing(w: &World) -> At {
+    w.bodies
+        .iter()
+        .map(|b| (*b, w.c.body(*b).expect("a body").pose.position))
+        .collect()
+}
+
+/// The places still to take, each taken at once: the bodies given one, by body.
+fn take(w: &mut World, at: &mut At) -> Vec<Id> {
+    let root = w.root;
+    let todo = w
+        .acts
+        .pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    for t in &todo {
+        assert_eq!(t.3, root);
+        at.insert(t.1, t.4);
+        w.acts.placed(t.0, t.1);
+    }
+    todo.iter().map(|t| t.1).collect()
+}
+
+fn apart(a: Vec3, b: Vec3) -> i64 {
+    let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+    i64::try_from((dx * dx + dz * dz).isqrt()).unwrap()
+}
+
+/// A body's clearance across, µm: two standard radii.
+const CLEAR: i64 = 2 * 280_000;
+
+/// The members of `act` stand on one ring of the radius its count gives, `max(apart * n / 2π, 600 mm)`, round one
+/// middle (`middle`, once known), no two nearer than a body's clearance.
+fn on_ring(w: &World, act: Id, at: &At, middle: &mut Option<Vec3>) {
+    let members: Vec<Vec3> = w.acts.members(act).expect("live").iter().map(|m| at[&m.body]).collect();
+    let count = members.len() as i64;
+    let mid = middle.get_or_insert_with(|| {
+        let s = members.iter().fold((0, 0), |s, p| (s.0 + p.x, s.1 + p.z));
+        Vec3::new(s.0 / count, 0, s.1 / count)
+    });
+    let want = (900_000 * count * 1000 / 6283).max(600_000);
+    for p in &members {
+        let d = apart(*p, *mid);
+        assert!((d - want).abs() <= 5_000, "{count} on a ring of {want} µm: one {d} µm out");
+    }
+    for (i, a) in members.iter().enumerate() {
+        for b in &members[i + 1..] {
+            assert!(apart(*a, *b) >= CLEAR, "{count}: two {} µm apart", apart(*a, *b));
+        }
+    }
+}
+
+/// A1, issue step 5: a story ring grows from 3 to 12, one join at a time after it started, and shrinks to 5: after each
+/// join and leave every member takes its place again on one ring round the same middle, sized by the count, the lead
+/// on it too. The kind's eight is gone: the ninth to twelfth join.
+#[test]
+fn i6481_a_ring_grows_from_three_to_twelve_and_closes_to_five() {
+    let mut w = world(12, 0x61);
+    shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
+    let mut at = standing(&w);
+    let act = w.propose(0, 1_000);
+    w.join_at(0, act, "test:first", 1_000).expect("the lead");
+    for who in [1, 2] {
+        w.join_at(who, act, "souls:any", 1_000).expect("a listener");
+    }
+    let ask = w.ask(0, 2_000);
+    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    assert_eq!(take(&mut w, &mut at).len(), 3);
+    let mut middle = None;
+    on_ring(&w, act, &at, &mut middle);
+    for who in 3..12 {
+        assert_eq!(w.join_at(who, act, "souls:any", 3_000), Ok(n("test:second")), "join {who}");
+        let moved = take(&mut w, &mut at);
+        assert_eq!(moved.len(), who + 1, "every member takes its place again");
+        on_ring(&w, act, &at, &mut middle);
+    }
+    for who in [2, 4, 5, 7, 8, 10, 11] {
+        w.leave(who, act, 4_000);
+        let moved = take(&mut w, &mut at);
+        let left = w.acts.members(act).expect("live").len();
+        assert_eq!(moved.len(), left, "the ring closes up");
+        on_ring(&w, act, &at, &mut middle);
+    }
+    assert_eq!(w.acts.members(act).expect("live").len(), 5);
+    println!("i6481: a ring of 3 grew to 12 and closed to 5 round one middle");
+}
+
+/// A2's places, issue step 5: twenty join rows before the start and take five across and four deep, all facing one
+/// way, none nearer another than the rows' 1.5 m.
+#[test]
+fn i6481_twenty_stand_in_rows() {
+    let mut w = world(20, 0x62);
+    shaped(&mut w, replica::arrange::Shape::Rows, 1_500_000, 30);
+    let mut at = standing(&w);
+    let act = w.propose(0, 1_000);
+    w.join_at(0, act, "test:first", 1_000).expect("the starter");
+    for who in 1..20 {
+        w.join_at(who, act, "souls:any", 1_000).expect("a member");
+    }
+    let ask = w.ask(0, 2_000);
+    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    let root = w.root;
+    let todo = w
+        .acts
+        .pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    assert_eq!(todo.len(), 20);
+    assert!(todo.iter().all(|t| t.5 == todo[0].5), "all face one way");
+    for t in &todo {
+        at.insert(t.1, t.4);
+    }
+    let all: Vec<Vec3> = todo.iter().map(|t| t.4).collect();
+    for (i, a) in all.iter().enumerate() {
+        let nearest = all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, b)| apart(*a, *b)).min().unwrap();
+        assert!((nearest - 1_500_000).abs() <= 5_000, "a place's nearest is {nearest} µm off");
+    }
+    println!("i6481: twenty in rows, 1.5 m apart, facing one way");
+}
+
+/// Issue step 5: a place that cannot be taken is skipped and its member keeps where it stands (today's rule: one
+/// farther from the middle than its role's `within`); the rest take theirs. A member of a shape on the beat whose move
+/// still plays takes its place once it ends.
+#[test]
+fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
+    let mut w = world(5, 0x63);
+    shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
+    for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
+        r.within = Some(3_000_000);
+    }
+    let mut at = standing(&w);
+    // Body 4 stands 40 m off.
+    at.insert(w.bodies[4], Vec3::new(40_000_000, 0, 0));
+    let act = w.propose(0, 1_000);
+    w.join_at(0, act, "test:first", 1_000).expect("the lead");
+    for who in 1..5 {
+        w.join_at(who, act, "souls:any", 1_000).expect("a listener");
+    }
+    let ask = w.ask(0, 2_000);
+    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    let root = w.root;
+    let first = w.acts.pending_places(|b| {
+        // The frame from where the four near stand: body 4 is not yet far.
+        let p = if b == w.bodies[4] { Vec3::new(4_000_000, 0, 0) } else { at[&b] };
+        Some((root, p))
+    });
+    assert_eq!(first.len(), 5);
+    for t in &first {
+        w.acts.placed(t.0, t.1);
+        if t.1 != w.bodies[4] {
+            at.insert(t.1, t.4);
+        }
+    }
+    // One leaves: the rest take their places again; body 4, 40 m off, is skipped and keeps where it stands.
+    w.leave(1, act, 3_000);
+    let moved = take(&mut w, &mut at);
+    assert_eq!(moved.len(), 3, "{moved:?}");
+    assert!(!moved.contains(&w.bodies[4]));
+    assert_eq!(at[&w.bodies[4]], Vec3::new(40_000_000, 0, 0));
+    // On the beat: body 2's move still plays when body 3 leaves, so it waits; once its move is over it takes its place.
+    w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").beat = true;
+    w.acts.live.get_mut(&act).expect("live").moves.insert(w.bodies[2], 7);
+    w.leave(3, act, 4_000);
+    let moved = take(&mut w, &mut at);
+    assert!(moved.contains(&w.bodies[0]) && !moved.contains(&w.bodies[2]), "{moved:?}");
+    w.acts.live.get_mut(&act).expect("live").moves.remove(&w.bodies[2]);
+    assert_eq!(take(&mut w, &mut at), vec![w.bodies[2]]);
+    println!("i6481: one far off kept where it stood; one in a move took its place when it ended");
 }

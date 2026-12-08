@@ -122,9 +122,17 @@ test('#6760: standing places on open ground expand to their hand-written entries
   const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'group_jumping_jacks.json'), 'utf8'));
   const e = expand(s);
   assert.deepEqual(e.forms, {});
-  assert.deepEqual(e.roles.participant.places, {in: 'here', slots: ['s1', 's2', 's3', 's4', 's5', 's6', 's7'], within_mm: 3000});
-  assert.deepEqual(e.slots.s4, {admits: 'body', most: 1, at_mm: [-2400, 0, -1200], stand: 'by_s4'});
+  // #6481: its participants stand in rows sized by who joined, the starter (no shape of its own) in them too.
+  assert.deepEqual(e.roles.participant.places, {in: 'here', within_mm: 5000, shape: 'rows', apart_mm: 1500});
+  assert.deepEqual(e.roles.starter.places, {in: 'here', within_mm: 5000});
+  assert.equal(e.links.participant.most, 30);
+  assert.equal(e.slots, undefined);
   assert.deepEqual(validateEntry(e), []);
+  for (const [bad, path] of [[{shape: 'blob'}, 'shape'], [{facing: 'partner'}, 'facing'], [{apart_mm: 0}, 'apart_mm'], [{slots: ['x']}, 'slots']]) {
+    const v = structuredClone(e);
+    Object.assign(v.roles.participant.places, bad);
+    assert.ok(validateEntry(v).some((x) => x.path === `roles.participant.places.${path}`), JSON.stringify(bad));
+  }
   const {rules, effects} = casesOf(e);
   assert.equal(rules.cases.length + effects.cases.length, 0);
   // A standing place takes no join, leave or how-to, and needs its distance.
