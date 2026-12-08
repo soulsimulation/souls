@@ -1680,11 +1680,7 @@ impl Spots {
                                 .places_of
                                 .get(who)
                                 .is_some_and(|w| self.places_of.get(&a.who) == Some(w));
-                            // A crew's member holding a claim keeps its room from an asker in no crew: the world
-                            // never steps it aside (#6188).
-                            let crew = self.crews.contains(who)
-                                && (!self.holding.contains(who) || self.crews.contains(&a.who));
-                            let free = h.target == t || crew || one_thing;
+                            let free = h.target == t || self.crews.contains(who) || one_thing;
                             let Some(clearance) =
                                 room(h.size, fine((p.ring, p.k)) || fine(h.place), free)
                             else {
