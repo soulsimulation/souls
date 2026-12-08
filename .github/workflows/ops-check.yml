@@ -1,0 +1,96 @@
+# Read-only checks on production, for a maintainer or a lane without ssh (#6380). Dispatch from main:
+#   gh workflow run ops-check.yml --ref main -f check=creator-verifier
+# creator-verifier  whether the creator-verifier switch file (creator-auth.mjs) is in the launcher's data directory:
+#                   the --data of SIM_WORLDS_ARGS in the live production conf, parsed as deploy/install.sh does.
+#                   Prints exactly one line: `creator-verifier: present` or `creator-verifier: absent`.
+# Read-only: the host script only reads; it writes, restarts and reloads nothing. Nothing else from the host is printed:
+# its output is printed only when it is one of the allowed lines, so no path, host name or file content can leak.
+# A new check adds one option to `check` and one case to the host script, and prints only its own fixed lines.
+# Secrets: DEPLOY_SSH_KEY, SIM_DEPLOY_KNOWN_HOSTS (production environment), SIM_DEPLOY_HOST, SIM_DEPLOY_USER (as release.yml).
+name: ops-check
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: The read-only check to run on production
+        type: choice
+        options:
+          - creator-verifier
+        default: creator-verifier
+permissions:
+  contents: read
+concurrency:
+  group: ops-check
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Inputs and secrets
+        env:
+          REF: ${{ github.ref }}
+          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SIM_DEPLOY_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          for v in SIM_DEPLOY_HOST SIM_DEPLOY_USER; do [ -z "${!v}" ] || echo "::add-mask::${!v}"; done
+          [ "$REF" = refs/heads/main ] || { echo "::error::ops-check runs from main only (got $REF)"; exit 1; }
+          missing=()
+          for v in SIM_DEPLOY_HOST SIM_DEPLOY_USER DEPLOY_SSH_KEY SIM_DEPLOY_KNOWN_HOSTS; do [ -n "${!v}" ] || missing+=("$v"); done
+          [ ${#missing[@]} = 0 ] || { echo "::error::missing: ${missing[*]}"; exit 1; }
+      - name: SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SIM_DEPLOY_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS }}
+          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SIM_DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          printf 'Host %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' \
+            "$SIM_DEPLOY_HOST" "$SIM_DEPLOY_USER" > ~/.ssh/config && chmod 600 ~/.ssh/config
+      - name: Check (${{ inputs.check }})
+        env:
+          CHECK: ${{ inputs.check }}
+          SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+        run: |
+          s="$RUNNER_TEMP/check.sh"; umask 077
+          {
+            printf 'CHECK=%q\n' "$CHECK"
+            cat <<'HOST'
+          set -euo pipefail
+          CONF=/etc/sim-worlds/production.conf
+          case "$CHECK" in
+            creator-verifier)
+              [ -r "$CONF" ] || { echo "no-conf"; exit 3; }
+              ARGS="$(sed -n 's/^SIM_WORLDS_ARGS=//p' "$CONF")"
+              DATA="$(printf '%s\n' "$ARGS" | sed -nE 's/(^|.* )--data ([^ ]+).*/\2/p')"
+              [ -n "$DATA" ] || { echo "no-data"; exit 3; }
+              [ -d "$DATA" ] || { echo "no-data-dir"; exit 3; }
+              if [ -e "$DATA/creator-verifier" ]; then echo "creator-verifier: present"; else echo "creator-verifier: absent"; fi
+              ;;
+            *) echo "unknown-check"; exit 2 ;;
+          esac
+          HOST
+          } > "$s"
+          # the script on ssh's stdin as root (sudo -n when the deploy user is not root); nothing on the command line
+          rc=0
+          out="$(ssh -o BatchMode=yes -o ConnectTimeout=20 "$SIM_DEPLOY_USER@$SIM_DEPLOY_HOST" \
+            'if [ "$(id -u)" = 0 ]; then exec bash -s; else exec sudo -n bash -s; fi' < "$s" 2>/dev/null)" || rc=$?
+          rm -f "$s"
+          # only the fixed lines are ever printed; anything else from the host is withheld
+          case "$out" in
+            "creator-verifier: present"|"creator-verifier: absent")
+              echo "$out"; echo "$out" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+            no-conf) echo "::error::the host has no readable production conf" ;;
+            no-data) echo "::error::the production conf names no --data" ;;
+            no-data-dir) echo "::error::the production conf's --data is not a directory on the host" ;;
+            unknown-check) echo "::error::the host script does not know this check" ;;
+            *) echo "::error::the check failed (ssh exit $rc); the host's output is withheld" ;;
+          esac
+          exit 1
