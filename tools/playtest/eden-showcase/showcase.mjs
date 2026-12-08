@@ -64,6 +64,22 @@ export function plansIn(dir = PATCHES, only = null) {
   return plans;
 }
 
+/** How many times a plan is applied at most. A world under load (a loaded build machine, the page and seven seats
+ *  beside it) can answer an edit after its 8 s: the op ends `refused` (`act.timed-out`, `edit.checker-busy`), and so
+ *  does every op placed in it. A plan is applied again then: what landed is `already` and sends nothing (#7058). */
+export const APPLY_TRIES = 3;
+
+/** One plan applied by the creator (`god`, rack-bay.mjs `pairCreator`), again while some op is left and fewer than
+ *  APPLY_TRIES tries are made. → the last answer, with `tries` and each try's counts. */
+export async function applyPlan(god, file, tries = APPLY_TRIES) {
+  const counts = [];
+  for (let k = 1; ; k++) {
+    const answer = await god('apply-batch', file);
+    counts.push(answer.counts ?? answer.code ?? null);
+    if (answer.ok || k >= tries || !answer.counts) return { ...answer, tries: k, counts: answer.counts ?? null, each: counts };
+  }
+}
+
 const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 /** Every plan's views, checked: `{area, name, from, at, fov, file}`. A bad view stops the run before the world starts. */
 export function viewsOf(plans) {
@@ -190,9 +206,9 @@ async function main() {
     // a creator's daemon just started has no copy of the world yet: its describe is empty until it has one
     for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
     for (const p of plans) {
-      const answer = await god('apply-batch', p.file);
-      run.plans.push({ area: p.area, folder: p.folder, ok: !!answer.ok, counts: answer.counts ?? null, answer });
-      log(`plan ${p.folder}: ${answer.ok ? 'applied' : `NOT ALL APPLIED ${answer.code ?? ''}`} ${JSON.stringify(answer.counts ?? answer.detail ?? '')}`);
+      const answer = await applyPlan(god, p.file);
+      run.plans.push({ area: p.area, folder: p.folder, ok: !!answer.ok, counts: answer.counts, tries: answer.tries, answer });
+      log(`plan ${p.folder}: ${answer.ok ? 'applied' : `NOT ALL APPLIED ${answer.code ?? ''}`} ${JSON.stringify(answer.each ?? answer.detail ?? '')}`);
       save();
     }
     const ids = {};
