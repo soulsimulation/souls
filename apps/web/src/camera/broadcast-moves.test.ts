@@ -203,3 +203,20 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
   // with the lens alone (no nearer camera), 15 m off, a lens of 0.5 holds the Soul near 30%: it would measure M
   assert.ok(share([0, 0, 15], FOV * 0.5) < 0.35);
 });
+
+test('#6977: a second close of a Soul within three minutes is from another side than the first', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  const { SpaceMap } = await import('./space-map/space-map.ts');
+  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 60, at: number[] = [];
+  let view = { eye: [0, 3, 15] as Vec3, look: [0, 1, 0] as Vec3, fov: FOV, aspect: ASPECT };
+  // closes asked over [6, 14) and [30, 38), a fresh medium between
+  const close = (t: number) => (t >= 6 && t < 14) || (t >= 30 && t < 38), starts = [6, 14, 30];
+  for (let i = 0; i * dt < 38; i++) {
+    const t = i * dt, first = starts.some((s) => Math.abs(t - s) < dt / 2);
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(close(t) ? { close: true as const } : {}), ...(first ? { fresh: true as const } : {}) }, view);
+    if (Math.abs(t - 13.9) < dt / 2 || Math.abs(t - 37.9) < dt / 2) at.push(Math.atan2(pose.eye[2], pose.eye[0]));
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  const turn = Math.abs(Math.atan2(Math.sin(at[1] - at[0]), Math.cos(at[1] - at[0])));
+  assert.ok(turn >= Math.PI / 4 - 1e-6, `the second close from another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
+});

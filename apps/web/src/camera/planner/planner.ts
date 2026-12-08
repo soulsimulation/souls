@@ -124,6 +124,8 @@ const tmp: Vec3 = [0, 0, 0], tmp2: Vec3 = [0, 0, 0];
 
 /** #6939: how far round the subject a shot back from a close stands from the medium the close replaced (radians). */
 const ASIDE = 45 * DEG;
+/** #6977: how long where the camera stood for a subject is remembered (seconds: the rundown's repeat window). */
+const RECENT = 180;
 
 export class FollowPlanner {
   /** The running shot and its successor (null before the first frame, or when nothing else stands). */
@@ -175,6 +177,11 @@ export class FollowPlanner {
   /** #6939: where the camera stood when an asked close began (the medium it replaced): the next fresh shot, back from
    *  the close, is taken from another side of the subject than that one where one stands. Null: none pending. */
   private beforeClose: Vec3 | null = null;
+  /** #6977: where the camera has stood for each subject (a scene's id, else its lead's) in the last `RECENT` seconds: a
+   *  fresh shot is taken from another side than each shot of its kind (a close, or not), where one stands. Broadcast
+   *  only (`direct`). */
+  private stood: { key: string; eye: Vec3; t: number; close: boolean }[] = [];
+  private subjectKey = '';
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -239,7 +246,7 @@ export class FollowPlanner {
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
     // C19: the scene this subject belongs to; a new one (or none) forgets the side of the last one's line
-    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close;
+    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
     // (#5771: the scene on screen stays the scene: a beat from it to one of its members, or back, is no change of scene)
     this.glide = this.direct && (this.same || this.fresh || (!!this.sceneIn && this.sceneIn.id === this.sceneId));
     if ((this.sceneIn?.id ?? null) !== this.sceneId) { this.sceneId = this.sceneIn?.id ?? null; this.sceneSide = 0; }
@@ -359,13 +366,16 @@ export class FollowPlanner {
     // (#6977: from another side than the view in hand, where one stands: the shot after it opens where it ends)
     const c0 = s.centre, from = (eye: readonly number[]) => (c: { shot: Shot }) => Math.abs(wrap(c.shot.frame + c.shot.az - Math.atan2(eye[2] - c0[2], eye[0] - c0[0]))) >= ASIDE;
     const closes = this.near ? list.filter((c) => c.shot.kind === 'close' && c.v.parts.seen > 0.999) : [];
-    const near = this.near ? pick(closes.filter(from(view.eye))) ?? pick(closes) : null;
+    this.stood = this.stood.filter((x) => t - x.t <= RECENT && x.t <= t);
+    const been = this.stood.filter((x) => x.key === this.subjectKey), anew = (c: { shot: Shot }) => been.every((x) => x.close !== (c.shot.kind === 'close') || from(x.eye)(c));
+    const near = this.near ? pick(closes.filter((c) => from(view.eye)(c) && anew(c))) ?? pick(closes.filter(anew)) ?? pick(closes.filter(from(view.eye))) ?? pick(closes) : null;
     const rest = near ? [] : list.filter((c) => c.shot.kind !== 'close');
     // (#6939: back from a close, a fresh shot is from another side than the medium the close replaced)
     const back = !near && this.fresh ? this.beforeClose : null;
     const aside = (c: { shot: Shot }) => !back || from(back)(c);
     const fresh = this.fresh ? rest.filter((c) => this.clearly(s, c.shot, view.eye)) : [];
-    const best = near ?? (back ? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh) : null) ?? pick(rest);
+    const best = near ?? (back ? pick(fresh.filter((c) => aside(c) && anew(c))) ?? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh.filter(anew)) ?? pick(fresh) : null) ?? pick(rest);
+    if (best && this.direct) this.stood.push({ key: this.subjectKey, eye: eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), t, close: best.shot.kind === 'close' });
     if (near && !this.beforeClose) this.beforeClose = [view.eye[0], view.eye[1], view.eye[2]];
     else if (!near && this.fresh) this.beforeClose = null;
     const fallback: Shot = { kind: 'hold', az: 0, frame: s.front, dist: Math.hypot(view.eye[0] - s.centre[0], view.eye[2] - s.centre[2]), height: view.eye[1] - s.centre[1], fov: view.fov, anchor: [view.eye[0], view.eye[1], view.eye[2]] };
