@@ -183,6 +183,7 @@ fn world() -> World {
             facing: Quat::IDENTITY,
             floor,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .expect("a place");
     World {
