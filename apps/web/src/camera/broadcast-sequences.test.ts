@@ -320,6 +320,20 @@ test('#6577: a move round the story runs its length from its first frame; refuse
   assert.ok(later.every((b) => b.move !== 'round'), 'the visit has had its chance');
 });
 
+test('#7069: a move round the story is left for the planner (the closing wide) no sooner than 6 s after the last cut', () => {
+  // (the reel: a move round a crowd cut into, its story over 0.2 s later, and the closing wide cut in at once)
+  const four = { ...choice('crowd:x', 'a', ['a', 'b', 'c', 'd']), tier: 1 }, g = group('group:4', 5, ['a', 'b', 'c', 'd']);
+  const p = new Programme(4), first = p.next(0, four, g, 0, 0);
+  assert.ok(isBeat(first) && first.move === 'round');
+  p.begun(0);
+  let b = p.next(0.25, four, g, 0, 0, () => true, [], { ended: true });
+  assert.ok(isBeat(b) && b.move === 'round', 'the move goes on: leaving it now would be a second cut');
+  b = p.next(5.75, four, g, 0, 0, () => true, [], { ended: true });
+  assert.ok(isBeat(b) && b.move === 'round');
+  b = p.next(6, four, g, 0, 0, () => true, [], { ended: true });
+  assert.ok(isBeat(b) && b.why === 'closing' && b.move === 'pull-out', 'then the closing wide');
+});
+
 test('#6510: a Soul and a thing: the Soul, the thing (act or not), then the place the change lit or opened, once', () => {
   const p = new Programme(6), c: ProgrammeChoice = { ...choice('change:lamp', 'a'), tier: 2, story: { things: ['lamp'] } };
   const beats = film(p, c, null, 0, 60);

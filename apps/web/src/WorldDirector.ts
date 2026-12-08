@@ -350,6 +350,8 @@ export class WorldDirector {
   private seen = new Map<string, [number, number]>();
   private eventSeen = new Map<string, [number, number]>();
   private lastCut = -Infinity;
+  /** #7069: the last cut Broadcast showed on screen (`noteCut`), whatever path made it. */
+  private screenCut = -Infinity;
   /** DIRECTOR2: a paired gesture lasts 2.5-5 s; when it starts inside the cut window of an unrelated cut it would be over
    *  before the camera may move. It stays a candidate for PAIR_LINGER s after it ends (the two are still face to face). */
   private pairs = new Map<string, { c: SubjectChoice; until: number }>();
@@ -376,17 +378,19 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; }
+  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
     // A downstream solver can reject the still-held choice after its partition disappeared.
     if (raw !== undefined && !this.talkRaw.has(key)) this.talkBanned.set(raw, Math.max(this.talkBanned.get(raw) ?? -Infinity, until));
-    else this.banned.set(key, until); if (this.current?.key === key) { this.since = -Infinity; this.lastCut = -Infinity; } }
+    // (#7069: the choice on screen is left at once only when nothing was cut on screen for it: one the planner filmed
+    // with a cut is left MIN_CUT after that cut, as any choice is; the rejected choice is held meanwhile, not filmed)
+    else this.banned.set(key, until); if (this.current?.key === key) { this.since = -Infinity; this.lastCut = this.screenCut; } }
 
   /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
    *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
-  noteCut(now: number) { this.lastCut = Math.max(this.lastCut, now); }
+  noteCut(now: number) { this.lastCut = Math.max(this.lastCut, now); this.screenCut = Math.max(this.screenCut, now); }
 
   private normalizeTalk(all: SubjectChoice[]) {
     const circles = all.filter(c => c.key.startsWith('talk:'));
@@ -482,7 +486,8 @@ export class WorldDirector {
     this.act(input, all);
     const choice = this.decide(input, all, floor, mine);
     if (choice) this.soulFirst = false;
-    // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected is the only exception).
+    // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
+    // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
       if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
       this.lastCut = now; this.noise.clear();

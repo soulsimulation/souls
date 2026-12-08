@@ -11,7 +11,8 @@
 //   event sequence (`event`): a medium on the Soul (the planner travels with a walker), a close when it acts, the Soul
 //   with the thing it uses. A step whose facts do not hold (no one to film, Souls just left, a third shot at one scale
 //   in a row) is skipped, never waited for. Lengths are drawn from the seed within each step's range;
-// - one cut rule for everything: a beat with another lead waits until `cut` seconds after the last cut on screen
+// - one cut rule for everything: a beat with another lead (#7069: or between a move round a story and the planner)
+//   waits until `cut` seconds after the last cut on screen
 //   (Broadcast's one cut clock: the planner's cuts, the director's, a switch to or from the old path), unless the old
 //   lead is gone; and a close held through a spoken line is not left, for anything, until the line ends, its Soul
 //   leaves, or `line` seconds pass;
@@ -263,7 +264,11 @@ export class Sequences {
     // #6883: within one choice, a beat that would bring back Souls left less than `again` seconds ago is not made: the
     // choice has nothing new left (its first beat is the director's to choose, and its bounds are the same)
     if (cur && want !== cur && cur.key === choice.key && this.back(this.souls(want), t)) { const on = this.stay(t, choice, drawn); if (!on) { this.cur = null; return { why: 'spent' }; } return on; }
-    if (cur && want !== cur && want.lead !== cur.lead && t - lastCutAt < SEQUENCES.cut && drawn(cur.lead)) return this.shown(cur, t);
+    // (#7069: and a beat that goes from a move round the story to the planner, or back, is a cut too: the tracker's
+    // path and the planner's are two cameras. A move round cut into, left 0.2 to 4 s later for the closing wide or the
+    // establish again, was two cuts under 6 s apart on the reel)
+    const cuts = !!cur && want !== cur && (want.lead !== cur.lead || (want.move === 'round') !== (cur.move === 'round'));
+    if (cur && cuts && t - lastCutAt < SEQUENCES.cut && drawn(cur.lead)) return this.shown(cur, t);
     this.cur = want;
     return this.shown(want, t);
   }

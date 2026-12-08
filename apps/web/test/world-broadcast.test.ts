@@ -73,6 +73,29 @@ test('#7069: a town view\'s own cut to its next move is on the one cut clock: th
   for (const t of changes) { const before = Math.max(...own.filter(x => x < t)); assert.ok(!(t - before < MIN_CUT - 1e-9), `a change of view at ${t} s, ${(t - before).toFixed(1)} s after the view's own cut`); }
 });
 
+test('#7069: a choice the planner refuses just after cutting to it is held, not left, until MIN_CUT after that cut', async () => {
+  // (the reel: a beat cut, then the planner answered `spent` and the director cut away 0.2 to 1.2 s later)
+  const loader = fakeStage(), camera = new WorldBroadcast(loader); camera.hints = eden;
+  await loaded();
+  const inner = camera as unknown as { picker: { noteCut(now: number): void }; choice: { key: string; kind: string } | null };
+  let cutAt = NaN, refusedAt = NaN, leftAt = NaN, key: string | null = null;
+  const noteCut = inner.picker.noteCut.bind(inner.picker);
+  inner.picker.noteCut = now => { if (Number.isNaN(cutAt) && inner.choice?.kind === 'subjects') { cutAt = now; key = inner.choice.key; } noteCut(now); };
+  let last: unknown = null;
+  for (let i = 0; i < 600 && Number.isNaN(leftAt); i++) {
+    const t = i / 10;
+    if (!Number.isNaN(cutAt) && Number.isNaN(refusedAt) && t >= cutAt + .5) { loader.stage.answer = 'reject'; refusedAt = t; }
+    const s = camera.sample(frame,records,scene,100+t*3,.05,16/9,t,1/10);
+    assert.ok(s?.pose, `${t} s: a view`);
+    if (!Number.isNaN(refusedAt) && inner.choice?.key !== key) leftAt = t;
+    else if (!Number.isNaN(refusedAt) && t > refusedAt) assert.deepEqual(s.pose, last, `${t} s: the refused choice holds the view on screen`);
+    last = s.pose;
+  }
+  assert.ok(Number.isFinite(cutAt), 'the planner cut to a Soul');
+  assert.ok(Number.isFinite(leftAt), 'the refused choice was left');
+  assert.ok(leftAt - cutAt >= MIN_CUT - 1e-9, `left ${(leftAt - cutAt).toFixed(2)} s after the cut on screen`);
+});
+
 test('A3: the planner failing to load twice is reported once, and Broadcast goes on with views', async () => {
   const g = globalThis as unknown as { __soulsBroadcastLog?: { ev: string; key: string }[] };
   g.__soulsBroadcastLog = [];
