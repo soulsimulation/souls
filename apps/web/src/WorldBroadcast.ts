@@ -7,7 +7,7 @@ import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts'
 import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import { WorldDirector, MIN_CUT, placeOf, landmarkPose, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
-import { WorldTour, type TourView } from './WorldTour.ts';
+import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
 import { speakingNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
@@ -18,12 +18,17 @@ import type { Sequences } from './camera/broadcast-sequences.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
+import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
+/** #6511: the found views' module (its own chunk). */
+type ViewsModule = typeof import('./camera/broadcast-views.ts');
 
 /** C21 (#5361): which kinds of choice the planner films. Souls and scenes are the planner's (#5366: Broadcast has no
  *  other path for them); rides and town views stay on their own shots (the owner likes them). */
 const ROUTE = { soul: 'new', scene: 'new', ride: 'old', view: 'old' } as const;
 /** The lens the planner composes Broadcast's shots for (the page's own, LiveWorld's logicalFov). */
 const PLANNER_FOV = 45;
+/** #6511: how far (m) a found view (an aerial over Souls who walk on) moves before its kept tour is remade. */
+const VIEW_MOVED = 15;
 /** What the camera log is told of a planner shot (camera/log.ts `mark`). */
 export type PlannedMark = { shot: string; reason: string; high: boolean; cut: boolean };
 
@@ -62,7 +67,7 @@ export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
 const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
-export type StageLoader = { load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
+export type StageLoader = { views?: () => Promise<ViewsModule>; load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
   /** #6509: `?shots=sequences` only. */
   sequences?: (seed: number) => Promise<Sequences> }>; retryMs?: number };
 
@@ -174,7 +179,23 @@ export class WorldBroadcast {
     void retryImport('Broadcast camera', () => load().then(async m => new m.BroadcastStage(seed, sequencesOn() && m.sequences ? await m.sequences(seed) : undefined)), loader.retryMs ?? STAGE_RETRY_MS)
       .then(s => { this.stage = s; })
       .catch((e: unknown) => { broadcastLog('stage-failed', errorText(e)); console.warn(`Broadcast: the camera planner did not load (${errorText(e)}); showing views and rides only`); });
+    // #6511: the found views (areas where Souls are, the world itself) are their own chunk; until it loads, the named views
+    void (loader.views ?? (() => import('./camera/broadcast-views.ts')))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));
   }
+  /** #6511: the found views' module once loaded; what was drawn at the last pick (its Souls, scene, roots and clock); and
+   *  the found views made from it (remade once a second), with the tour that films them where nothing is named. */
+  private viewsModule: ViewsModule | null = null;
+  private drawn: { bodies: { p: readonly number[] }[]; scene: SpatialScene; roots: readonly THREE.Object3D[]; now: number } | null = null;
+  private found: { at: number; base: string; views: readonly FoundView[]; merged: { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } } | null = null;
+  private foundTour: WorldTour | null = null;
+  private mapBuilt: { updates: number; things: { p: [number, number, number]; top: number }[] } | null = null;
+  /** #6511: a bridge films its one view (the tour would draw its own two times in three). */
+  /** #6511: a tour of each view the director chose, kept, so a view shown again opens on another move (the tour never
+   *  makes the same move type twice running) from a side drawn again; remade, between shots only, when the view has
+   *  moved VIEW_MOVED metres (an aerial follows its Souls). */
+  private viewTours = new Map<string, { at: readonly number[]; tour: WorldTour }>();
+  /** (the `since` of the view choice on screen: its tour is kept through the shot) */
+  private viewOn: number | null = null;
   /** C21: Broadcast's planner once its chunk has loaded; and the Soul it films this frame. */
   private stage: BroadcastStage | null = null;
   private staged: string | null = null;
@@ -238,11 +259,47 @@ export class WorldBroadcast {
   /** The establishing views of this world: Eden's town, a god world's own landmarks, or none. */
   private viewsOf(hints: ReturnType<NonNullable<WorldBroadcast['hints']>> | undefined): { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null {
     if (!hints) return null;
+    return this.withFound(hints, this.namedOf(hints));
+  }
+  /** The world's named views: Eden's town, a god world's own landmarks, or none. */
+  private namedOf(hints: NonNullable<ReturnType<NonNullable<WorldBroadcast['hints']>>>): { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null {
     if (hints.eden) return { tour: this.tour, views: TOUR_VIEWS, landmarks: EDEN_LANDMARKS };
     if (!hints.views?.length) return null;
     const key = JSON.stringify(hints.views.map(v => [v.id, v.p, v.target]));
     if (this.godViews?.key !== key) this.godViews = { key, tour: new WorldTour(hints.views), views: hints.views, landmarks: hints.views.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target })) };
     return this.godViews;
+  }
+  /** #6511 (camera/broadcast-views.ts): the named views and the found ones, an aerial over each cluster of Souls and,
+   *  where nothing is named, the world itself; remade once a second from what was drawn, each found view checked
+   *  against the drawn scene before it is offered (its first and last pose, as `tourShot` checks a move). The tour keeps
+   *  its memory across a remake (WorldTour.setViews); a move running keeps the view it began with. Until the module has
+   *  loaded, the named views alone. */
+  private withFound(hints: NonNullable<ReturnType<NonNullable<WorldBroadcast['hints']>>>, named: { tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null) {
+    const m = this.viewsModule, d = this.drawn;
+    if (!m || !d) return named;
+    const base = named ? named.views.map(v => v.id).join('|') : '';
+    if (this.found && this.found.base === base && d.now - this.found.at < 1 && d.now >= this.found.at) return this.found.merged;
+    const sun = d.roots.length ? m.sunOf(d.roots as unknown as Parameters<ViewsModule['sunOf']>[0]) : null, built = m.builtOf(d.scene);
+    const follow = this.stage?.follow as { space?: { backdrop?: Backdrop }; world?: { space?: { map?: { tiles?: Map<number, Parameters<ViewsModule['builtFromMap']>[0] extends Iterable<infer T> ? T : never> }; stats?: { updates: number } } } } | undefined;
+    const space = follow?.space, backdrop = space?.backdrop ? space.backdrop.bind(space) : null, client = follow?.world?.space;
+    // (where things are built: the drawn scene's obstacles, else the space map's, remade when the map changes)
+    if (!built.things.length && client?.map?.tiles && client.stats) { if (this.mapBuilt?.updates !== client.stats.updates) this.mapBuilt = { updates: client.stats.updates, things: m.builtFromMap(client.map.tiles.values()) }; built.things = this.mapBuilt.things; }
+    if (!built.built && built.things.length) { const xs = built.things.map(t => t.p[0]), zs = built.things.map(t => t.p[2]); built.bounds = [Math.min(...xs) - 4, Math.min(...zs) - 4, Math.max(...xs) + 4, Math.max(...zs) + 4]; built.built = built.things.length; }
+    const all = m.viewsFor({ named: named?.views ?? [], bodies: d.bodies, bounds: built.bounds, built: built.built, things: built.things, daylight: hints.daylight ?? null, sun, backdrop,
+      ground: (x, z) => { const s = d.scene.surfaces.find(f => f.level === 0 && Math.abs(f.obb.c[0] - x) <= f.obb.half[0] + 1e-6 && Math.abs(f.obb.c[1] - z) <= f.obb.half[1] + 1e-6); return s ? s.y : null; } });
+    let prepared = false;
+    const ok = (v: FoundView) => { if (!d.roots.length) return true; if (!prepared) { this.rendered.prepare(d.roots); prepared = true; }
+      const end = openingMove(v).at(1);
+      return this.rendered.evaluate(() => this.rendered.clear(v.p, .8) && this.rendered.clear(end.position, .8) && this.rendered.reach(v.p, v.target) >= Math.min(Math.hypot(v.p[0] - v.target[0], v.p[1] - v.target[1], v.p[2] - v.target[2]) * .6, 25)); };
+    const found = all.filter(v => v.kind !== 'named' && ok(v));
+    const rank = new Map(all.map(v => [v.id, v.rank]));
+    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? m.nightRank(l) })), ...found.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank }))];
+    const views = [...(named?.views ?? []), ...found];
+    let tour = named?.tour ?? null;
+    if (!tour) { if (!found.length) { this.found = null; return null; } tour = this.foundTour ??= new WorldTour(views); }
+    tour.setViews(views);
+    this.found = { at: d.now, base, views: found, merged: { tour, views, landmarks } };
+    return this.found.merged;
   }
 
   /** Phone arrival: the opening view was on screen under the lifted card already; the first shot with Souls goes to them
@@ -257,7 +314,7 @@ export class WorldBroadcast {
     this.rendered.reset();
     this.lastTick = -Infinity;
     this.stage?.leave(); this.staged = null;
-    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null;
+    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null;
     this.tracker.reset(); this.round = null; this.trackPrepared = -Infinity;
   }
 
@@ -301,6 +358,7 @@ export class WorldBroadcast {
     if (!scene || !Number.isFinite(tick) || !Number.isFinite(dt) || dt <= 0) return null;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
     const people = Object.keys(frame).filter(id => records[id]?.kind === 'human').sort();
+    this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (!people.length) { // nobody here at all: the town tour (Eden), else nothing to direct
       const hints = this.hints?.(), v = this.viewsOf(hints);this.lastTick = tick;
       return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
@@ -334,6 +392,15 @@ export class WorldBroadcast {
       const hints = this.hints?.(), v = this.viewsOf(hints);
       if (!v) { this.choice = null; return null; }
       const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
+      // #6511: a bridge, and with the director's stories on any view, films the director's view (the tour's moves of it),
+      // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world
+      if ((choice.bridge || this.storiesFirst) && prefer) {
+        const kept = this.viewTours.get(prefer.id), on = this.viewOn === choice.since;
+        const moved = !kept || Math.hypot(kept.at[0] - prefer.target[0], kept.at[2] - prefer.target[2]) > VIEW_MOVED;
+        const t = kept && (on || !moved) ? kept.tour : new WorldTour([prefer], Math.floor(wallSeconds * 1000));
+        if (kept?.tour !== t) this.viewTours.set(prefer.id, { at: prefer.target, tour: t });
+        this.viewOn = choice.since;
+        return this.tourShot(wallSeconds, hints?.daylight ?? null, prefer, renderRoots, t); }
       return this.tourShot(wallSeconds, hints?.daylight ?? null, prefer, renderRoots, v.tour);
     }
     const { focus } = choice, members = choice.members.filter(id => frame[id]);
