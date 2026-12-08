@@ -95,7 +95,7 @@ export function shortErrors(s) {
     } else if (pl.in === 'here' && (pl.shape !== undefined || (anyShape && pl.posture === undefined))) {
       // #6481: a shape on open ground sized by its members' count (the entry's own check reads it), or a lead role
       // standing in another role's shape: joined through the offer and accept, as standing places are.
-      only(pl, ['in', 'within_mm', 'shape', 'apart_mm', 'facing'], `${p}.places`, err);
+      only(pl, ['in', 'within_mm', 'shape', 'apart_mm', 'row_mm', 'facing'], `${p}.places`, err);
       if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member stands, whole millimetres above zero');
       for (const k of ['join', 'leave', 'howto']) if (r[k] !== undefined) err(`${p}.${k}`, 'a place in a shape is joined through the activity\'s offer and accept: no join or leave form is written');
     } else if (pl.in === 'here') {
@@ -148,7 +148,7 @@ export function expand(s, {from} = {}) {
     const seated = r.places.in === 'here' && !standing && !stays;
     if (shaped) {
       role.places = {in: 'here', within_mm: r.places.within_mm};
-      for (const k of ['shape', 'apart_mm', 'facing']) if (r.places[k] !== undefined) role.places[k] = r.places[k];
+      for (const k of ['shape', 'apart_mm', 'row_mm', 'facing']) if (r.places[k] !== undefined) role.places[k] = r.places[k];
     } else if (seated) role.places = {in: 'here', posture: 'sit', within_mm: r.places.within_mm};
     else if (stays) role.places = {in: 'here', within_mm: r.places.within_mm};
     else {

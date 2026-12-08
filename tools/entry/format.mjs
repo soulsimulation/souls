@@ -823,20 +823,21 @@ function roles(entry, err) {
 }
 
 /** #6481: a role standing on open ground in a shape sized by its members' count, in place of a list of slots: `shape`
- *  (ring, rows, line or pairs), `apart_mm` (how far apart its places are) and `facing` (front, centre, or partner for
+ *  (ring, rows, line or pairs), `apart_mm` (how far apart its places are), `row_mm` (rows, and the two of a pair: #6491) and `facing` (front, centre, or partner for
  *  pairs; left out, a ring faces its middle and pairs each other). The engine works the places out
  *  (`replica::arrange::around`). A role with no slots and no shape in such an activity stands in it too. */
 export const ROLE_SHAPES = Object.freeze(['ring', 'rows', 'line', 'pairs']);
-const SHAPE_KEYS = ['shape', 'apart_mm', 'facing'];
+const SHAPE_KEYS = ['shape', 'apart_mm', 'row_mm', 'facing'];
 function roleShape(pl, pp, err) {
   if (pl.shape === undefined) {
-    for (const k of ['apart_mm', 'facing']) if (pl[k] !== undefined) err(`${pp}.${k}`, 'a shape\'s, with "shape"');
+    for (const k of ['apart_mm', 'row_mm', 'facing']) if (pl[k] !== undefined) err(`${pp}.${k}`, 'a shape\'s, with "shape"');
     return;
   }
   if (!ROLE_SHAPES.includes(pl.shape)) err(`${pp}.shape`, `one of ${ROLE_SHAPES.join(', ')}`);
   if (pl.slots !== undefined) err(`${pp}.slots`, 'a shape or a list of slots, not both');
   if (pl.posture !== undefined) err(`${pp}.posture`, 'a shape stands its members: no posture');
   if (pl.apart_mm !== undefined && !(isInt(pl.apart_mm) && pl.apart_mm > 0)) err(`${pp}.apart_mm`, 'how far apart its places are, whole millimetres above zero');
+  if (pl.row_mm !== undefined && !(isInt(pl.row_mm) && pl.row_mm > 0)) err(`${pp}.row_mm`, 'how far apart its rows, or the two of a pair, are, whole millimetres above zero');
   if (pl.facing !== undefined && !(['front', 'centre'].includes(pl.facing) || (pl.facing === 'partner' && pl.shape === 'pairs'))) err(`${pp}.facing`, 'front, centre, or partner for pairs');
 }
 
