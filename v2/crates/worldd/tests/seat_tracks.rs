@@ -900,9 +900,12 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
     let asked = now;
     ask(&mut b, 2, Ask::Rise, &mut now).expect("the rise starts");
     let gap = near(&b);
+    // The walker came inside the stand point's room at `asked` and the rise started at the first tick it was out.
     println!(
-        "rise started {} ms after it was asked, the walker {gap} µm from the stand point",
-        (now - asked) / 1000
+        "rise started {} ms after it was asked, the walker {gap} µm from the stand point; the walker was inside its \
+         room for {} ticks",
+        (now - asked) / 1000,
+        (now - asked) / TICK
     );
     assert!(gap >= room, "started only once the stand point was clear");
     assert!(now - asked > 2 * TICK, "it waited");

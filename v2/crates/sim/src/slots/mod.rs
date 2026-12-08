@@ -202,11 +202,13 @@ fn hand_in(
         slot: Some(key.1),
     };
     let spot = at.spot(key.2);
-    let h = c.slot_in_turned(body, d, frame, spot, at.turn(key.2)?, now)?;
+    // Everything that can refuse is worked out first: a body is handed in and marked, or neither.
+    let turn = at.turn(key.2)?;
     let o = at.facing.rotate(spot).map_err(|e| Refusal {
         name: e.name(),
         detail: "a place's offset".into(),
     })?;
+    let h = c.slot_in_turned(body, d, frame, spot, turn, now)?;
     c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
     Ok(h)
 }
