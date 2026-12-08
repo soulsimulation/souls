@@ -136,8 +136,11 @@ pub const GIVE: u32 = 20;
 pub const GIVE_MOST: u32 = 100;
 /// A yielding walker stands this many ticks while the lower id holding it is near.
 pub const BACK: u32 = 10;
-/// How many of the points it stood at lately a walker keeps, the way it came (#6185): two seconds of walking.
-pub const TRAIL: usize = 40;
+/// How many of the points it stood at lately a walker keeps, the way it came (#6185), each [`TRAIL_STEP`] from the
+/// one before: two metres of its way.
+pub const TRAIL: usize = 20;
+/// The points kept of the way it came are this far apart, µm.
+pub const TRAIL_STEP: i64 = 100_000;
 
 /// The turns a stalled step is tried at, in order: none, then 45 degrees either way, then 70 either way (cosine and
 /// sine in thousandths).
@@ -203,7 +206,8 @@ pub struct Route {
     rounded: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
-    /// Where it stood lately on this node, oldest first, at most [`TRAIL`]: the way it came (#6185).
+    /// Where it stood lately on this node, oldest first, [`TRAIL_STEP`] apart and at most [`TRAIL`]: the way it came
+    /// (#6185).
     trail: Vec<Vec3>,
     /// The line of the ground edge it slid along lately, the way into the edge (the part of its step the mover took
     /// off), and the ticks it is still taken to be there.
@@ -1113,20 +1117,11 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
-        if probe_on(body, host.now()) {
-            let nb: Vec<String> = near
-                .iter()
-                .map(|n| format!("{}@({},{})v({},{})d{}", n.id.counter(), n.position.x / 1000, n.position.z / 1000, n.velocity.x / 1000, n.velocity.z / 1000, dist(n) / 1000))
-                .collect();
-            eprintln!(
-                "PROBE t {} b {} p ({},{}) aim ({},{}) leg ({},{}) link {} want ({},{}) step ({},{}) turn {} slide {:?} detour {:?} blocked {} wait {} short {} rounded {:?} near {:?}",
-                host.now() / 50_000, body.counter(), p.x / 1000, p.z / 1000, aim.x / 1000, aim.z / 1000, leg.to.x / 1000, leg.to.z / 1000,
-                leg.link.is_some(), want[0] / 1000, want[1] / 1000, step[0] / 1000, step[1] / 1000, turn,
-                self.slide.map(|(t, n, k)| (t, n, k)), self.detour.map(|(s, _, l)| (s.x / 1000, s.z / 1000, l)), self.blocked, wait, self.short,
-                self.rounded.iter().map(|i| i.counter()).collect::<Vec<_>>(), nb
-            );
-        }
-        if self.trail.last() != Some(&p) {
+        if self
+            .trail
+            .last()
+            .is_none_or(|q| len([p.x - q.x, p.z - q.z]) >= TRAIL_STEP)
+        {
             if self.trail.len() >= TRAIL {
                 self.trail.remove(0);
             }
@@ -1136,16 +1131,6 @@ impl Skill for Route {
         walk(host, step);
         Progress::Going
     }
-}
-
-/// WIP probe (#6185, to be removed): ROUTE_PROBE=counter,t0,t1
-#[allow(clippy::disallowed_methods)]
-fn probe_on(body: Id, now: Micros) -> bool {
-    let Ok(s) = std::env::var("ROUTE_PROBE") else {
-        return false;
-    };
-    let v: Vec<i64> = s.split(',').filter_map(|x| x.parse().ok()).collect();
-    v.len() == 3 && body.counter() == v[0] as u64 && now / 50_000 >= v[1] && now / 50_000 <= v[2]
 }
 
 impl Route {
