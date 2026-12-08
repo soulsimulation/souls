@@ -39,6 +39,18 @@ test('#6507 bound 1: a development lets them back; with nothing else to show the
   assert.equal(c?.key,'soul:a');assert.equal(c?.kind==='subjects'&&c.why,'bound-1 waived');
 });
 
+test('#6883: when every candidate would come back too soon and a town view may be shown, the view is shown, not the waiver', () => {
+  const L:Landmark[]=['p','q'].map((id,i)=>({id,label:id,p:[i*50,20,30],target:[i*50,1,0]}));
+  // one Soul, left 5 s before the first look; with views it is not shown again within 120 s, without them it is waived
+  const one=(t:number,views:Landmark[]):DirectorInput=>({now:t,landmarks:views,speaking:new Map(),bodies:[body('a',0,0,'read')]});
+  for(let s=1;s<=5;s++)for(const views of [L,[]]){
+    const d=new WorldDirector(s);d.remember(shot('soul:a',['a'],0,45));
+    const seen=[50,55,60,65,70,75,80].map(t=>d.choose(one(t,views)));
+    if(views.length)assert.ok(seen.every(c=>c?.kind==='landmark'),`seed ${s}: ${seen.map(key)}`);
+    else assert.ok(seen[0]?.kind==='subjects'&&seen[0].why==='bound-1 waived',`seed ${s}, no view: the waiver (${key(seen[0])})`);
+  }
+});
+
 test('#6507 A2: a story with a Soul of the viewer\'s may return after 60 s and not before; one without, after 120 s', () => {
   const mine=new Set(['a']),left=[shot('soul:a',['a'],0,50)];
   const at=(t:number,m?:ReadonlySet<string>)=>new Set(Array.from({length:40},(_,s)=>key(first(s+1,left,two(t,m)))));

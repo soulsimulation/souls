@@ -620,6 +620,12 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
 
 - **who** may: `anyone`, `holder`, `world` (a form a timer starts, and only such a form), or `{"link": <type>}`.
 - **starts**: `act` (a Soul's act) or `timer` (set by a `timer` change).
+- **ends** (#6929, optional): a key of the text table, why the thing's activity is over once this form's effects are
+  written (a dance floor's `stop_the_music`: `the_music_stopped`; a timer's world form: its time is up). The world
+  tells every holder of one of the entry's roles, each at its own body and caused by this form's act:
+  `souls:activity-ended {1: the thing, 2: <namespace>:<key>, 3: souls:leave}`, the reason and the one command each
+  sends next, its `leave` of the thing. It releases no one: each member leaves by its own leave, as ever. Only an
+  entry whose roles are its links may say it.
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, `in`: `this`,
@@ -712,7 +718,9 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   out-of-date poster; it writes only this thing's own links, Engine v2 T6's rule that an entry writes its own node),
   `create` (a kind, `here`, in a slot or in the hand; `set`, a list of `{field, to}`, gives the made thing fields chosen at
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
-  gate checks them against the made kind), `remove` (the actor, this thing or a `thing` argument), `timer`, `transfer`,
+  gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
+  are done, not where the source thing lay: the world finds a clear place for every piece the form makes at once, or
+  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument), `timer`, `transfer`,
   `draw`. The body's `pick_up` and `push` reparent a thing argument into a free hand (a push holds the thing while it
   moves), and its `put` sets a held one down `here` by a placement word and an anchor described by a selector; another
   body has no `motion`, so it is never picked up or pushed. `packages/form-rules/README.md` ("What a form does")
@@ -794,6 +802,8 @@ not prove visible contact.
   rule for leaving. A `required` role leaving ends the activity. A `replaceable` one re-opens its place: its link
   and its slot are free for the next Soul. An `optional` one changes nothing. A one-off activity also ends when its
   last member leaves.
+- **Saying it is over** (#6929): a form that ends the activity says so by its `ends` (see a form, above), so a member is
+  told by the world when it is over and why, and never guesses it from silence.
 - **Ending** releases every member: each is unlinked from its role. A body seated in another thing's slot stays
   seated. A body still in the activity's own slots is moved out to the place the activity is in, so removing the
   activity removes no body. Then the activity is removed. The rules name the two events `released` and `ended`.

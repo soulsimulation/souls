@@ -63,7 +63,7 @@ use replica::effects::{Change, Event, Refusal, read_id};
 use replica::encode::{Name, Value};
 use replica::host::{
     Answer, Ask, F_CROSSING, F_GIVES_WAY, F_HELD, F_ROUTE, F_SETTLED, F_SHORT, F_SHOULDER,
-    F_WAITING, Host, Near, Progress, Seen, Skill, WalkPlan,
+    F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
 use replica::pose::{ControllerInput, Vec3};
@@ -95,6 +95,11 @@ pub trait Geometry {
             .map_or(WalkPlan::Unplanned, |legs| {
                 WalkPlan::Legs(legs.into_iter().map(|l| (l.to, l.link)).collect())
             })
+    }
+    /// Places for the things of `kinds` `body`'s form step `step` makes where it stands ([`Host::plan_makes`], #6520);
+    /// refused by default.
+    fn plan_makes(&self, _body: Id, _step: usize, _kinds: &[Name]) -> MakePlan {
+        MakePlan::Refused(Name::new("effect-not-built").unwrap_or_else(|| unreachable!("a name")))
     }
     /// A node the world holds outside the tree for now (a body's pose in the controller, a link's turn state, T9b
     /// A3), as of the tick's start; `None` reads the tree.
@@ -343,6 +348,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn plan_walk(&self, step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
         self.count();
         self.geometry.plan_walk(self.body, step, node, at, reach)
+    }
+
+    fn plan_makes(&self, step: usize, kinds: &[Name]) -> MakePlan {
+        self.count();
+        self.geometry.plan_makes(self.body, step, kinds)
     }
 
     fn within_reach(&self, node: Id) -> Option<bool> {
@@ -721,6 +731,10 @@ pub struct Runner {
     pub runs: Vec<Run>,
     /// The bodies staying where they are by their own order (E3's order; a scripted marker here): no run moves them.
     pub staying: BTreeSet<Id>,
+    /// The bodies the host keeps where they are for a move of their own (a walk, a sit, a lie, a rise, a sitter on
+    /// the floor before contact) or a place they hold (a seat taken or being taken): a make-way never steps one aside
+    /// (#6188). The host sets it before the ladder runs and before it asks a make-way.
+    pub in_place: BTreeSet<Id>,
     pub tick: Micros,
     /// World time, µs: the end of the last tick.
     pub now: Micros,
@@ -1181,6 +1195,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
+            in_place: BTreeSet::new(),
             tick,
             now: 0,
             ended: BTreeMap::new(),

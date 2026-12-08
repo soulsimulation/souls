@@ -5,7 +5,7 @@
 // the takes joined side by side.
 //
 //   node tools/camera-reel/run.mjs (--scene <id>[,<id>…] | --set tuning|held-out) [--variants old,new]
-//        [--out <folder>] [--port 7440] [--jobs N] [--software | --gpu <name>]
+//        [--out <folder>] [--port 7440] [--jobs N] [--software | --gpu <name>] [--past]
 //
 // --variants  comma-separated names: `old` (the old Follow, `?camera=old`), `new` (the page's default, the new Follow
 //             since C13), or `name=query` for any other (`old,old-b=camera=old` films two pages of the old camera;
@@ -17,6 +17,10 @@
 // --jobs      how many world templates run at once (default 1), each in its own process of this runner with its own 20
 //             ports (the first job's from --port, the next 20 above, …). For a machine with cores and a GPU to spare:
 //             the report's frame rates say whether it had them.
+// --past      (#5365) film the scene's past instead: the scene plays with no page open, then, once the world's history
+//             covers it, one page per variant opens live with Follow on the subject, as a viewer goes back on the
+//             time panel's bar to just before the scene, plays it at x1, and is cut on the same ticks. scene.json `past` has the range and how far
+//             apart in time and space the subject's places are in the history the page plays (`samples`).
 // --software  record with SwiftShader instead of the machine's GPU.
 // --gpu       the GPU Chromium draws with: on macOS the ANGLE backend (`metal`, `gl`), on Linux an EGL device's render
 //             node (`/dev/dri/renderD129`) or an ANGLE backend (`gl-egl`, `vulkan`). The take names the renderer the
@@ -56,6 +60,7 @@ import { sidecar } from '../recording-meta/meta.mjs';
 import { openTake } from './take.mjs';
 import { renderLabels } from './labels.mjs';
 import { printRundown, scoreRundown } from './score.mjs';
+import { historyCovering } from '../launch-video/scene.mjs';
 
 const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
 /** The escape hatch (#5342): two pages of one world further apart than this after alignment are reported first. */
@@ -76,6 +81,8 @@ function bodyCatalogue() {
 const WORLD_START_MS = 600_000, SHELL_WAIT_MS = 540_000;
 /** Recorded before the scene's clock starts, so every page shows its first tick. */
 const PREROLL_MS = 2000;
+/** --past: the pages open this long before the scene's first moment, so Follow has the subject before it starts. */
+const PAST_LEAD_S = 4;
 /** What an interrupted run must stop: the scene's world and its pages (SIGINT, SIGTERM). */
 const running = new Set();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -151,12 +158,12 @@ async function setupStep(step, ctx, poll = true) {
 
 /** Opens one take per variant (take.mjs); `takesReady` waits until every one is capturing. `$a` to `$f` in a variant's
  *  query are that seat's Soul id (#6508: `mine=mine=$d`). */
-function openTakes({ scene, variants, page, follow, dir, software, gpu, souls = {} }) {
+function openTakes({ scene, variants, page, follow, dir, software, gpu, souls = {}, seek = null }) {
   const viewport = scene.shape === 'portrait' ? 'phone' : 'desktop', hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
   return variants.map((v) => {
     const query = v.query.replace(/\$([a-f])\b/g, (m, k) => { if (!souls[k]) throw new StageError(`variant ${v.name}: no seat ${k}`); return souls[k]; });
     const url = variantUrl(page, { query: [query, `hour=${hour}`, 'camera-log=1'].filter(Boolean).join('&') }, follow);
-    return { variant: v, url, ...openTake({ url, name: v.name, dir, viewport, follow, software, gpu }) };
+    return { variant: v, url, ...openTake({ url, name: v.name, dir, viewport, follow, software, gpu, seek }) };
   });
 }
 
@@ -209,6 +216,7 @@ export async function startWorld(name, { cat, out, port = 7440, bin, say = (s) =
     const t0 = Date.now(), wdir = join(dir, `world-${attempt}`);
     rmSync(wdir, { recursive: true, force: true });
     try {
+      world.pageDir = wdir;
       world.old = await startOldPage({ template: w.template, facts, bodies: bodyCatalogue(), dir: wdir, port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, shellWaitMs: SHELL_WAIT_MS, log });
       world.startS = +((Date.now() - t0) / 1000).toFixed(1);
       world.attempts.push({ ok: true, s: world.startS });
@@ -234,7 +242,7 @@ export async function stopWorld(world) {
 }
 
 /** Stages and films one scene on a running world. → its record (also written to <dir>/scene.json) */
-export async function runScene(scene, { cat, world, variants, out, labels, software = false, gpu = null, say = (s) => console.error(s) }) {
+export async function runScene(scene, { cat, world, variants, out, labels, software = false, gpu = null, past = false, say = (s) => console.error(s) }) {
   const dir = resolve(out, scene.id), t0 = Date.now();
   for (const d of ['aligned']) rmSync(join(dir, d), { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -283,7 +291,8 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     const s0 = Date.now();
     // the pages open (a minute or more on a busy machine) while the setup places the Souls
     const follow = scene.camera?.mode === 'follow' ? seats[scene.camera.subject].soul : null;
-    takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software, gpu, souls: Object.fromEntries(scene.souls.map((id) => [id, seats[id].soul])) });
+    const souls = Object.fromEntries(scene.souls.map((id) => [id, seats[id].soul]));
+    takes = openTakes({ scene, variants: past ? [] : variants, page: world.old.page, follow, dir, software, gpu, souls });
     const opened = takesReady(takes, log).then(() => Date.now());
     opened.catch(() => {});
     for (const step of before) await setupStep(step, sctx);
@@ -309,7 +318,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     log(`staged; ${scene.length_s} s on the clock`);
     const endMs = startMs + scene.length_s * 1000;
     const playing = playSteps(scene, ctx, { startMs, endMs });
-    const startTick = await takes[0].tick();
+    const startTick = takes[0] ? await takes[0].tick() : null;
     await sleep(Math.max(0, endMs - Date.now()));
     for (const id of scene.souls) ctx.log({ who: id, words: ['stop'], answer: await seats[id].cli('stop') });
     // a page on a busy machine can play the world slower than it runs: each take stays open until its page has shown
@@ -319,6 +328,30 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     record.timings.catchUpS = +((Date.now() - w0) / 1000).toFixed(1);
     record.timings.closeS = await endTakes(takes, startMs);
     await Promise.race([playing, sleep(5000)]);
+    if (past) {
+      // #5365: the same range again, from the world's history: each page lands on a moment link and plays it at x1
+      const fromUs = startMs * 1000, toUs = endMs * 1000, p0 = Date.now();
+      // a world whose Souls stand still writes no bundle after the scene's last one, which then never covers its end: the
+      // subject waves once the scene is over, so the world writes on
+      ctx.log({ who: scene.camera.subject, words: ['act', 'wave', 'for=2s'], answer: await seats[scene.camera.subject].cli('act', 'wave', 'for=2s') });
+      const h = await historyCovering({ history: join(world.pageDir, 'world/world/history'), fromUs, toUs, log });
+      // the subject's samples (the history names its node `<hex>.0` where the client says `<hex>-0`), not the seek's own
+      // place at the range's first moment
+      const node = world.bodies[scene.camera.subject].replace(/-(\d+)$/, '.$1');
+      record.past = { fromUs, toUs, samples: sampleGaps(h.places.filter((x) => x.id === node && x.at > fromUs)) };
+      log(`history covers the scene; the subject's places in it: ${JSON.stringify(record.past.samples)}`);
+      takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software, gpu, souls, seek: Math.floor((fromUs - PAST_LEAD_S * 1e6) / 1000 / (TICK_S * 1000)) });
+      await takesReady(takes, log);
+      const endTick = toUs / 1000 / (TICK_S * 1000), w1 = Date.now();
+      while (Date.now() - w1 < (scene.length_s + PAST_LEAD_S + 60) * 1000 && (await Promise.all(takes.map((t) => t.tick()))).some((k) => k === null || k < endTick)) await sleep(500);
+      await endTakes(takes, startMs);
+      // the cut's clock: when the first page showed the scene's first moment (it played the past from then)
+      const rows = logRows(JSON.parse(readFileSync(join(dir, `${takes[0].variant.name}.camera-log.json`), 'utf8')));
+      const shown = rows.find(([, k]) => k >= fromUs / 1000 / (TICK_S * 1000));
+      if (!shown) failStage('the past pages never showed the scene\'s first moment');
+      record.liveStartMs = startMs; record.startMs = shown[0];
+      record.timings.pastS = +((Date.now() - p0) / 1000).toFixed(1);
+    }
   } catch (e) {
     record.reason = e instanceof StageError ? e.message : `error: ${String(e?.message ?? e).slice(0, 400)}`;
     if (takes) await Promise.all(takes.map((t) => t.kill()));
@@ -395,10 +428,20 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--software') o.software = true;
+    else if (k === '--past') o.past = true;
     else if (['--scene', '--set', '--variants', '--out', '--port', '--jobs', '--part', '--gpu'].includes(k)) o[k.slice(2)] = argv[++i];
     else throw Error(`unknown argument ${k}`);
   }
   return o;
+}
+
+/** --past (#5365): how far apart a body's places are in the history the page plays ([{at µs, p}] in time order): the
+ *  median and largest gap in seconds, and the largest step in metres. */
+export function sampleGaps(places) {
+  const l = [...places].sort((a, b) => a.at - b.at), dt = [], dm = [];
+  for (let i = 1; i < l.length; i++) { dt.push((l[i].at - l[i - 1].at) / 1e6); dm.push(Math.hypot(l[i].p[0] - l[i - 1].p[0], l[i].p[2] - l[i - 1].p[2])); }
+  const sorted = [...dt].sort((a, b) => a - b), r = (x) => +x.toFixed(3);
+  return { places: l.length, medianS: dt.length ? r(sorted[sorted.length >> 1]) : null, maxS: dt.length ? r(sorted.at(-1)) : null, maxStepM: dm.length ? r(Math.max(...dm)) : null };
 }
 
 /** Scenes grouped by world, the worlds in order of their first scene, the scenes in the order asked. */
@@ -426,7 +469,7 @@ if (isMain(import.meta.url)) {
       for (let next; (next = queue.shift());) {
         const [i, [name, list]] = next;
         mkdirSync(join(out, '_worlds', name), { recursive: true });
-        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : []), ...(o.gpu ? ['--gpu', o.gpu] : [])],
+        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : []), ...(o.past ? ['--past'] : []), ...(o.gpu ? ['--gpu', o.gpu] : [])],
           { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, V2_BIN: bin } });
         const end = async () => { child.kill('SIGTERM'); };
         running.add(end);
@@ -450,11 +493,11 @@ if (isMain(import.meta.url)) {
       report.worlds.push(row);
       for (const scene of list) {
         console.error(`== ${scene.n} ${scene.id} (${scene.world})`);
-        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu });
+        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu, past: o.past });
         if (!r.staged && scene.fallback && world.old) {
           console.error(`${scene.id}: ${r.reason}; trying its fallback`);
           const { note: _note, ...fields } = scene.fallback;
-          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu })), fallback: true, firstReason: r.reason };
+          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu, past: o.past })), fallback: true, firstReason: r.reason };
           writeFileSync(join(out, scene.id, 'scene.json'), JSON.stringify(r, null, 1));
         }
         const { commands: _c, ...brief } = r;

@@ -2635,7 +2635,8 @@ pub fn body_slots_of(
     out
 }
 
-/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, its places); with whether
+/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, its places, and what lays them
+/// again in another box, [`Fit`]); with whether
 /// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`), and its footprint
 /// across x and z, µm, when its geometry gives bounds.
 type ByKind<'a> = BTreeMap<
@@ -2643,7 +2644,7 @@ type ByKind<'a> = BTreeMap<
     (
         bool,
         Option<[i64; 2]>,
-        Vec<(u64, bool, Vec3, Vec3, i64, Laid)>,
+        Vec<(u64, bool, Vec3, Vec3, i64, Laid, Option<Fit<'a>>)>,
     ),
 >;
 
@@ -2654,6 +2655,18 @@ struct Laid {
     more: Vec<Vec3>,
     facings: Vec<i64>,
     turns: Vec<i64>,
+}
+
+/// What a slot of several places needs to lay them again in another box ([`OnOutline::fit`], #6480): the entry's slot
+/// and points, how many it holds, its space's size and origin (µm, the thing's axes) and the slot's facing.
+#[derive(Clone)]
+struct Fit<'a> {
+    slot: &'a replica::rules::json::Value,
+    points: Option<&'a replica::rules::json::Value>,
+    most: u64,
+    size: [i64; 2],
+    origin: Vec3,
+    yaw: i64,
 }
 
 fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKind<'_> {
@@ -2712,7 +2725,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => None,
                 };
                 let Some((size, origin)) = space else {
-                    return Some((n, lie, at, stand, board, Laid::default()));
+                    return Some((n, lie, at, stand, board, Laid::default(), None));
                 };
                 // Its arrangement (#6479); one the entry gets wrong leaves the slot out, as a slot with no stand does.
                 let a =
@@ -2727,7 +2740,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     most,
                     arrange::Space {
                         size,
-                        at: Vec3::new(at.x - origin.x, 0, at.z - origin.z),
+                        at: Vec3::new(at.x.checked_sub(origin.x)?, 0, at.z.checked_sub(origin.z)?),
                         yaw,
                     },
                 );
@@ -2748,7 +2761,15 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     facings,
                     turns,
                 };
-                Some((n, lie, at, stand, board, laid))
+                let fit = Fit {
+                    slot: d,
+                    points: e.get("points"),
+                    most,
+                    size,
+                    origin,
+                    yaw,
+                };
+                Some((n, lie, at, stand, board, laid, Some(fit)))
             })
             .collect();
         if !found.is_empty() {
@@ -2803,9 +2824,11 @@ fn slots_on(
     let has_slots = matches!(fields.get(&F_SLOTS), Some(Value::Array(rows)) if !rows.is_empty());
     let course = fields.contains_key(&replica::schedule::F_COURSE);
     let bare_ride = !has_slots && (course || (*aloft && on_ground));
-    // A thing drawn by its outline with no slots of its own (an area placed at its parent's origin: Eden's tennis
-    // courts) has its entry's places laid on that outline ([`OnOutline`]), not about its origin, far from it.
-    let laid = if has_slots {
+    // A thing drawn by its outline (an area placed at its parent's origin: Eden's tennis courts, a god's `place --rect`
+    // or `--size`) has its entry's places laid on that outline ([`OnOutline`]), not about its origin, far from it; a
+    // slot of several places has them laid out again in its box stretched to the outline (#6480). Not a thing that
+    // borrows another kind's entry with slots of its own: its places are at its own slots.
+    let laid = if has_slots && entry != plain(kind) {
         None
     } else {
         bounds.and_then(|b| OnOutline::of(fields, b))
@@ -2814,8 +2837,9 @@ fn slots_on(
     out.extend(
         found
             .iter()
-            .filter_map(|(slot, lie, at, stand, board, places)| {
-                let (slot, lie, at, stand, board) = (*slot, *lie, *at, *stand, *board);
+            .filter_map(|(slot, lie, at, stand, board, places, fit)| {
+                let (slot, lie, raw, stand, board) = (*slot, *lie, *at, *stand, *board);
+                let at = raw;
                 let (at, stand) = if borrowed {
                     let own = slot_point(fields, slot)?;
                     (
@@ -2827,7 +2851,12 @@ fn slots_on(
                 } else {
                     (at, stand)
                 };
-                // A borrowed entry's places were fitted to the entry's shape, not this thing's: one body.
+                // #6480: the places of a slot of several on an outline, laid out in its stretched box. A borrowed
+                // entry's places were fitted to the entry's shape, not this thing's: one body.
+                let refit = match (&laid, fit) {
+                    (Some(l), Some(f)) if !places.more.is_empty() => Some(l.fit(f, raw)?),
+                    _ => None,
+                };
                 let Laid {
                     more,
                     facings,
@@ -2835,7 +2864,7 @@ fn slots_on(
                 } = if borrowed {
                     Laid::default()
                 } else {
-                    places.clone()
+                    refit.unwrap_or_else(|| places.clone())
                 };
                 Some(BodySlot {
                     thing: id,
@@ -2853,12 +2882,67 @@ fn slots_on(
     found.len()
 }
 
+/// The box an outline (field 11, mm) spans, µm.
+enum OutlineBox {
+    /// No outline of three points or more.
+    Absent,
+    /// A point, or the box's size or middle, does not fit in whole µm.
+    OutOfRange,
+    /// Its least and greatest x and z.
+    Spans([i64; 2], [i64; 2]),
+}
+
+fn outline_box(fields: &BTreeMap<u64, Value>) -> OutlineBox {
+    let Some(Value::Array(rows)) = fields.get(&F_OUTLINE) else {
+        return OutlineBox::Absent;
+    };
+    // A coordinate in µm: `None` when it is not a number, `Some(None)` when µm cannot hold it.
+    let um = |v: Option<&Value>| match v? {
+        Value::Uint(u) => Some(i64::try_from(*u).ok().and_then(|u| u.checked_mul(1000))),
+        Value::Nint(u) => Some(
+            i64::try_from(*u)
+                .ok()
+                .and_then(|u| (-u - 1).checked_mul(1000)),
+        ),
+        _ => None,
+    };
+    let mut points = Vec::with_capacity(rows.len());
+    for r in rows {
+        let Value::Array(c) = r else {
+            return OutlineBox::Absent;
+        };
+        match (um(c.first()), um(c.get(1))) {
+            (Some(Some(x)), Some(Some(z))) => points.push([x, z]),
+            (Some(_), Some(_)) => return OutlineBox::OutOfRange,
+            _ => return OutlineBox::Absent,
+        }
+    }
+    if points.len() < 3 {
+        return OutlineBox::Absent;
+    }
+    let lo = [0, 1].map(|k| points.iter().map(|p| p[k]).min().unwrap_or(0));
+    let hi = [0, 1].map(|k| points.iter().map(|p| p[k]).max().unwrap_or(0));
+    if (0..2).any(|k| hi[k].checked_sub(lo[k]).is_none() || lo[k].checked_add(hi[k]).is_none()) {
+        return OutlineBox::OutOfRange;
+    }
+    OutlineBox::Spans(lo, hi)
+}
+
+/// Whether `fields` carry an outline whose points, or the box they span, do not fit in whole µm (#6480). A god's edit
+/// placing a thing with one is refused by name (`edit.outline-out-of-range`, worldd `buildsafe::stand_as_kinds`).
+pub fn outline_out_of_range(fields: &BTreeMap<u64, Value>) -> bool {
+    matches!(outline_box(fields), OutlineBox::OutOfRange)
+}
+
 /// An entry's places laid on a thing's own outline (field 11, `[x, z]` mm, as an area placed at its parent's origin
 /// carries it): the entry's footprint (its bounds across x and z) fitted to the outline's box. Unlike
 /// `worldd::acts::on_drawn_shape`'s points, which are never turned, the entry's long side goes along the box's long
 /// side, a quarter turn when they differ (the entry's x to the box's z, its z to the box's -x, as a pose's quarter turn
-/// carries them), so a court's two sides stay across its net; each axis is stretched from the entry's to the box's. A
-/// place's height is kept, and a slot's other places (`more`) are not laid.
+/// carries them; never for a square box, which has no long side), so a court's two sides stay across its net; each
+/// axis is stretched from the entry's to the box's. A
+/// place's height is kept. A slot's other places (`more`) are not stretched: they are laid out again by the slot's
+/// arrangement in its own space stretched so ([`OnOutline::fit`], #6480), as far apart as the entry says, so a small
+/// outline holds fewer and a large one up to the slot's `most`.
 struct OnOutline {
     /// The box's middle and its size across x and z, µm.
     middle: [i64; 2],
@@ -2869,29 +2953,13 @@ struct OnOutline {
 }
 
 impl OnOutline {
-    /// The outline of `fields`, for an entry of footprint `bounds`; `None` with no outline of three points or more, or
-    /// a box or footprint of no width.
+    /// The outline of `fields`, for an entry of footprint `bounds`; `None` with no outline of three points or more, a
+    /// box or footprint of no width, or an outline whose points or box do not fit in whole µm ([`outline_box`]).
     fn of(fields: &BTreeMap<u64, Value>, bounds: [i64; 2]) -> Option<OnOutline> {
-        let num = |v: &Value| match v {
-            Value::Uint(u) => i64::try_from(*u).ok(),
-            Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),
-            _ => None,
-        };
-        let Value::Array(rows) = fields.get(&F_OUTLINE)? else {
+        let OutlineBox::Spans(lo, hi) = outline_box(fields) else {
             return None;
         };
-        let points: Vec<[i64; 2]> = rows
-            .iter()
-            .map(|r| match r {
-                Value::Array(c) => Some([num(c.first()?)? * 1000, num(c.get(1)?)? * 1000]),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
-        if points.len() < 3 {
-            return None;
-        }
-        let lo = [0, 1].map(|k| points.iter().map(|p| p[k]).min().unwrap_or(0));
-        let hi = [0, 1].map(|k| points.iter().map(|p| p[k]).max().unwrap_or(0));
+        // `outline_box` checked that both fit.
         let size = [hi[0] - lo[0], hi[1] - lo[1]];
         if size.iter().chain(&bounds).any(|&v| v <= 0) {
             return None;
@@ -2900,7 +2968,8 @@ impl OnOutline {
             middle: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2],
             size,
             bounds,
-            turned: (bounds[0] >= bounds[1]) != (size[0] >= size[1]),
+            // A square box has no long side: the entry keeps its own axes (#6895).
+            turned: size[0] != size[1] && (bounds[0] >= bounds[1]) != (size[0] > size[1]),
         })
     }
 
@@ -2916,8 +2985,145 @@ impl OnOutline {
         } else {
             (stretch(p.x, bx, sx)?, stretch(p.z, bz, sz)?)
         };
-        Some(Vec3::new(self.middle[0] + x, p.y, self.middle[1] + z))
+        Some(Vec3::new(
+            self.middle[0].checked_add(x)?,
+            p.y,
+            self.middle[1].checked_add(z)?,
+        ))
     }
+
+    /// A slot of several places whose point is `at` (the entry's frame, µm) laid out again on the outline (#6480): its
+    /// space stretched as [`OnOutline::lay`] stretches points (each axis, and turned with them), its places worked out
+    /// there by its arrangement (`replica::arrange::places`), at most its `most` and as many as fit. Each place's offset
+    /// from the laid slot point, its facing in the thing's axes and its turn from the laid slot's front; facings and turns
+    /// only for more than one place.
+    fn fit(&self, f: &Fit<'_>, at: Vec3) -> Option<Laid> {
+        const QUARTER: i64 = 90_000;
+        let stretch = |v: i64, from: i64, to: i64| {
+            i64::try_from(i128::from(v) * i128::from(to) / i128::from(from)).ok()
+        };
+        let [bx, bz] = self.bounds;
+        let [sx, sz] = self.size;
+        let [fx, fz] = f.size;
+        let size = if self.turned {
+            [stretch(fz, bz, sx)?, stretch(fx, bx, sz)?]
+        } else {
+            [stretch(fx, bx, sx)?, stretch(fz, bz, sz)?]
+        };
+        // The entry's x to the box's z and its z to the box's -x is a yaw of a quarter turn.
+        let yaw = if self.turned { f.yaw + QUARTER } else { f.yaw };
+        let origin = self.lay(f.origin)?;
+        let at = self.lay(at)?;
+        let a = arrange::Arrange::of(f.slot, f.points, &|p| {
+            let q = self.lay(p).unwrap_or(p);
+            [q.x.saturating_sub(origin.x), q.z.saturating_sub(origin.z)]
+        })
+        .ok()?;
+        let all = arrange::places(
+            &a,
+            f.most,
+            arrange::Space {
+                size,
+                at: Vec3::new(at.x.checked_sub(origin.x)?, 0, at.z.checked_sub(origin.z)?),
+                yaw,
+            },
+        );
+        let more = all.iter().skip(1).map(|(o, _)| *o).collect();
+        let facings: Vec<i64> = if all.len() > 1 {
+            all.iter().map(|p| p.1).collect()
+        } else {
+            Vec::new()
+        };
+        // Each place's turn from the laid slot's front, the shortest way round (#6774).
+        let turns = facings
+            .iter()
+            .map(|f| 180_000 - (180_000 - (f - yaw)).rem_euclid(360_000))
+            .collect();
+        Some(Laid {
+            more,
+            facings,
+            turns,
+        })
+    }
+}
+
+/// #6480: the slot rows (field 13, `[[n, x, y, z, yaw mdeg, capacity]]` mm, as `replica::kinds::defined::slots_of`
+/// makes them from `entry`) of a thing of `kind` placed with `fields` that give it an outline: each slot's point laid
+/// on the outline ([`OnOutline`]) and turned with it, and a body slot's capacity the places that fit there
+/// ([`OnOutline::fit`]), so a body handed into a slot stands where its places are and an agent counts the places it
+/// has. `None` when nothing lays them: no outline, no bounds, or an entry borrowed from another kind (field 27).
+pub fn slot_rows_on_outline(
+    kind: &str,
+    entry: &replica::rules::json::Value,
+    fields: &BTreeMap<u64, Value>,
+) -> Option<Value> {
+    use replica::rules::json::Value as J;
+    if entry_name(kind, fields) != plain(kind) {
+        return None;
+    }
+    let bounds = match entry.get("geometry")?.get("bounds_mm")?.arr()? {
+        [J::Int(w), _, J::Int(d)] => [
+            i64::try_from(*w).ok()?.checked_mul(1000)?,
+            i64::try_from(*d).ok()?.checked_mul(1000)?,
+        ],
+        _ => return None,
+    };
+    let laid = OnOutline::of(fields, bounds)?;
+    let Value::Array(rows) = replica::kinds::defined::slots_of(entry)? else {
+        return None;
+    };
+    // The body slots as a thing of these fields has them, its own slot rows aside (they are what is made here).
+    let mut bare = fields.clone();
+    bare.remove(&F_SLOTS);
+    let thing = Id::new(Scope([0; 16]), 1)?;
+    let body: BTreeMap<u64, (Vec3, usize)> = body_slots_of(
+        thing,
+        kind,
+        &bare,
+        &[(plain(kind).to_owned(), entry.clone())],
+    )
+    .into_iter()
+    .map(|b| (b.slot, (b.at, 1 + b.more.len())))
+    .collect();
+    let num = |v: &Value| match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),
+        _ => None,
+    };
+    let int = |n: i64| match u64::try_from(n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    let mm = |um: i64| um.div_euclid(1000) + i64::from(um.rem_euclid(1000) >= 500);
+    let out = rows
+        .iter()
+        .map(|r| {
+            let Value::Array(r) = r else { return None };
+            let [n, x, y, z, yaw, most] = [0, 1, 2, 3, 4, 5].map(|k| r.get(k).and_then(num));
+            let n = n?;
+            let (at, capacity) = match body.get(&u64::try_from(n).ok()?) {
+                Some((at, fit)) => (*at, i64::try_from(*fit).ok()?.min(most?)),
+                None => (
+                    laid.lay(Vec3::new(
+                        x?.checked_mul(1000)?,
+                        y?.checked_mul(1000)?,
+                        z?.checked_mul(1000)?,
+                    ))?,
+                    most?,
+                ),
+            };
+            let yaw = (yaw? + if laid.turned { 90_000 } else { 0 }).rem_euclid(360_000);
+            Some(Value::Array(vec![
+                int(n),
+                int(mm(at.x)),
+                int(mm(at.y)),
+                int(mm(at.z)),
+                int(yaw),
+                int(capacity),
+            ]))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Value::Array(out))
 }
 
 #[cfg(test)]

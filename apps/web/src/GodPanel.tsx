@@ -12,13 +12,14 @@ import { apiPath, worldKey } from './world-path.ts';
 import * as G from './god-ui/god-api.ts';
 import { pageHidden, whenVisible } from './poll-pace.ts';
 import { flyTo } from './god-ui/camera.ts';
+import { watchFreshBuilds } from './god-ui/fresh-build.ts';
 import { SMALL_SCREEN } from './HudMore.tsx';
 import { previewGhost, takePreviewKey, type GhostSummary } from './WorldPreviewGhost.ts';
 import { useSession } from './auth-session.ts';
 import { ApprovalDialog } from './god-ui/ApprovalDialog.tsx';
 import { offerApproval, useCardIsOpen } from './pairing-slot.ts';
 import { OwnerGod, ago as since } from './god-ui/GodModal.tsx';
-import { closeGod, openGod, useGod, watchInbox } from './god-ui/god-store.ts';
+import { closeGod, godState, openGod, useGod, watchInbox } from './god-ui/god-store.ts';
 import { agentPaired } from './god-ui/god-agent-state.ts';
 import { ConstitutionBody } from './god-ui/Constitution.tsx';
 import { ForsakeWorld } from './god-ui/WorldOwnerOps.tsx';
@@ -176,6 +177,8 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   // the world's directory, which holds its creator (V2ForsakeWorld, #5006).
   // 0.133 item 6: Build (BuildBar.tsx) places, moves and removes things with the same socket's edits.
   const v2 = G.v2Creator();
+  // #6933: the creator's agent builds from its own chat; a fresh build the page is not showing comes into view once
+  useEffect(() => (owner && v2 ? watchFreshBuilds({ open: () => godState().open, close: closeGod }) : undefined), [owner, !!v2]);
   // #5006 row 15: a v2 world's prayers on the creator's socket (the directory's list for this creator's worlds), each
   // named as the page names its Soul
   const nameRef = useRef(soulName); nameRef.current = soulName;
