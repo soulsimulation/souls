@@ -906,6 +906,11 @@ pub enum Effect {
     /// The actor stays where it is (a `reparent` of the actor `here` no step carries, C24): nothing moves, and a body
     /// in a slot of the node is refused `body-seated`.
     Here,
+    /// The node's activity is over (#6929, the form's `ends`): every holder of one of its roles' links `roles` (the
+    /// tree's link types) is told at its own node, `why` (`<namespace>:<text key>`, the entry's words of the reason)
+    /// and the one command each sends next, its `leave`. Bound last, after the form's own effects. It changes nothing
+    /// and releases no one: each member leaves by its own leave.
+    End { why: Name, roles: Vec<Name> },
 }
 
 /// A thing an effect names: the node the form is done at, or a thing argument, bound to its id.
@@ -1355,7 +1360,46 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             });
         }
     }
+    if let Some(end) = ends(entry, f)? {
+        out.push(end);
+    }
     Ok(out)
+}
+
+/// A form's `ends` (#6929): the text key of why its activity is over once its effects are written, bound to
+/// [`Effect::End`] over every role of the entry that is one of its links; `effect-malformed` for a key the entry's
+/// text table does not hold, or an entry with no role.
+fn ends(entry: &Value, f: &Value) -> Result<Option<Effect>, Refusal> {
+    let Some(why) = f.get("ends") else {
+        return Ok(None);
+    };
+    let malformed = |d: &str| refuse("effect-malformed", format!("ends: {d}"));
+    let Some(key) = why
+        .str()
+        .filter(|k| entry.get("text").and_then(|t| t.get(k)).is_some())
+    else {
+        return malformed("a key of the entry's text table");
+    };
+    let kind = text(entry.get("kind"), "kind")?;
+    let roles: Vec<Name> = entry
+        .get("roles")
+        .and_then(Value::obj)
+        .map(|rs| {
+            rs.iter()
+                .filter(|(r, _)| r != "now")
+                .filter(|(r, _)| entry.get("links").and_then(|l| l.get(r)).is_some())
+                .map(|(r, _)| a_name(&replica::audience::link_type(kind, r)))
+                .collect::<Result<_, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    if roles.is_empty() {
+        return malformed("an entry whose roles are links");
+    }
+    Ok(Some(Effect::End {
+        why: a_name(&format!("{}:{key}", namespace(entry)))?,
+        roles,
+    }))
 }
 
 /// The count field of the stock of `entry` whose `take` is form `form` and which yields `kind` (#6369), if one does.

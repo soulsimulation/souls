@@ -204,6 +204,17 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
   }
 });
 
+test('#6929: a form may say it ends its activity (`ends`, the words of why, by key); a wrong key or a kind with no roles is refused', () => {
+  const floor = load('content/kinds/together/dance_floor.json');
+  assert.equal(floor.forms.stop_the_music.ends, 'the_music_stopped');
+  assert.ok(floor.text.the_music_stopped);
+  const unknown = copy(floor); unknown.forms.stop_the_music.ends = 'quiet';
+  refused(unknown, 'forms.stop_the_music.ends', 'text table');
+  const kettle = load('content/kinds/kitchen/kettle.json'), form = Object.keys(kettle.forms)[0];
+  const lone = copy(kettle); lone.forms[form].ends = 'card'; lone.text.card ??= 'A kettle.';
+  refused(lone, `forms.${form}.ends`, 'roles are its links');
+});
+
 test('#6592: a role may say `open` and `part`; a wrong shape of either is refused by name', () => {
   const floor = load('content/kinds/together/dance_floor.json'), chess = load('content/kinds/games/chess_table.json');
   assert.deepEqual(floor.roles.dancer.part, {act: 'dance', while: {field: 'playing', is: true}, on_beat: true});
