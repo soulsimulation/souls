@@ -36,7 +36,11 @@
 // under the slice (unitFacts), and `held_bytes` and `in_use_bytes` from an awake world's health file (`memory`,
 // worldd's measures.rs). A unit with no folder (a stopped or sleeping world) is null, a file it lacks (`memory.peak` on
 // an older kernel) a null field, never 0. systemd makes the folder afresh at each start, so `peak_bytes` and `cpu_usec`
-// are since `last_start_ms` (the restart record's last `start`).
+// are since `last_start_ms` (the restart record's last `start`). `max_bytes` is the unit's own cap (`memory.max`), null
+// for none.
+// The day (#6527), from the restart record alone: each row's `day` sums the 24 hours before the look (daily()), and
+// `ticks` `{count, over_budget}` are an awake world's own counters since its process started (its health file); the
+// watcher takes the difference between two runs.
 // Each look writes `<root>/watcher.json` ({"at_unix_ms"}), which the site owner's health page shows as the watcher's
 // last look (A4). It reports; it restarts nothing.
 //
@@ -65,6 +69,7 @@ export const CGROUP = '/sys/fs/cgroup/souls.slice';
 export const ROUTES = '/var/lib/souls/routes/worlds.json';
 export const STARTS_WINDOW_MS = 15 * 60_000;
 export const KEPT_LINES = 200;      // the lines of a restart record the supervisor keeps (health.rs KEEP)
+export const DAY_MS = 24 * 3600_000;
 /** The machine's own units that should be up when their unit file is enabled (v2/tools/ops/units). */
 export const SERVICES = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp'];
 export const GATEWAY = (world) => `souls-gateway@${world}`;
@@ -95,12 +100,12 @@ export function sliceMemory(cgroup) {
   return { anon_bytes: anon, cap_bytes: /^\d+$/.test(max) ? Number(max) : null, oom_kill: field(join(cgroup, 'memory.events'), 'oom_kill') ?? 0 };
 }
 
-/** One unit's own numbers under the slice: `{anon_bytes, current_bytes, peak_bytes, tasks, cpu_usec}` (`memory.stat`
- *  anon, `memory.current`, `memory.peak`, `pids.current`, `cpu.stat` usage_usec), a field null when its file is not
- *  there; null when the unit has no folder (not running). */
+/** One unit's own numbers under the slice: `{anon_bytes, current_bytes, peak_bytes, max_bytes, tasks, cpu_usec}`
+ *  (`memory.stat` anon, `memory.current`, `memory.peak`, `memory.max`, `pids.current`, `cpu.stat` usage_usec), a field
+ *  null when its file is not there (or `max`, no cap); null when the unit has no folder (not running). */
 export function unitFacts(cgroup, unit) {
   const dir = join(cgroup, `${unit}.service`), num = (f) => { const v = (text(join(dir, f)) ?? '').trim(); return /^\d+$/.test(v) ? Number(v) : null; };
-  const out = { anon_bytes: field(join(dir, 'memory.stat'), 'anon'), current_bytes: num('memory.current'), peak_bytes: num('memory.peak'),
+  const out = { anon_bytes: field(join(dir, 'memory.stat'), 'anon'), current_bytes: num('memory.current'), peak_bytes: num('memory.peak'), max_bytes: num('memory.max'),
     tasks: num('pids.current'), cpu_usec: field(join(dir, 'cpu.stat'), 'usage_usec') };
   return Object.values(out).every((v) => v == null) ? null : out;
 }
@@ -174,8 +179,53 @@ export function unplanned(events) {
   });
 }
 
+/** The 24 hours before `now`, from the restart record alone (#6527): `{up_ms, asleep_ms, stopped_ms, planned,
+ *  planned_s, unplanned, reasons, complete}`, or null with no record. Up is from a `ready` to the next `stop`, `exit`
+ *  or `asleep`; asleep from an `asleep` to the next start (#6377 writes it; before that a sleep is a `stop`, so its
+ *  time is stopped); stopped from a `stop`, or an exit unplanned() judges planned, to the next start, and before the
+ *  record's first line when the record is not full (the world was not there yet). A start's way to its `ready`, and a
+ *  run after an unplanned end, are in none of them: that is the time down. `planned` counts the starts after a stop
+ *  (a release's, an operator's; a wake is not one), `planned_s` their seconds from the stop to the next `ready` (or
+ *  to `now`); `unplanned` and `reasons` are unplanned()'s, its verdict taken as it is. `complete` is false when the
+ *  record is full and begins inside the day: it may have dropped lines, so counts are "at least" and the time before
+ *  its first line is in no sum. */
+export function daily(events, now) {
+  if (!events?.length) return null;
+  const from = now - DAY_MS, bad = unplanned(events).filter((u) => u.started_ms > from && u.started_ms <= now);
+  const unplannedAt = new Set(unplanned(events).map((u) => u.started_ms));
+  const out = { up_ms: 0, asleep_ms: 0, stopped_ms: 0, planned: 0, planned_s: 0, unplanned: bad.length, reasons: {},
+    complete: events.length < KEPT_LINES || events[0].at <= from };
+  for (const u of bad) out.reasons[u.how] = (out.reasons[u.how] ?? 0) + 1;
+  const keys = { up: 'up_ms', asleep: 'asleep_ms', stopped: 'stopped_ms' };
+  let state = events.length < KEPT_LINES ? 'stopped' : null, at = from, plannedMs = 0;
+  const spend = (until) => {
+    const a = Math.max(at, from), b = Math.min(until, now);
+    if (b > a && keys[state]) out[keys[state]] += b - a;
+    at = until;
+  };
+  events.forEach((e, i) => {
+    spend(e.at);
+    const next = events[i + 1];
+    if (e.what === 'ready') state = 'up';
+    else if (e.what === 'stop') state = 'stopped';
+    else if (e.what === 'asleep') state = 'asleep';
+    else if (e.what === 'exit') state = next?.what === 'start' && !unplannedAt.has(next.at) ? 'stopped' : 'down';
+    else {
+      state = 'starting';
+      const before = events[i - 1];
+      if (before && before.what !== 'asleep' && !unplannedAt.has(e.at) && e.at > from && e.at <= now) {
+        out.planned += 1;
+        plannedMs += Math.min(events.slice(i + 1).find((r) => r.what === 'ready')?.at ?? now, now) - before.at;
+      }
+    }
+  });
+  spend(now);
+  out.planned_s = Math.round(plannedMs / 1000);
+  return out;
+}
+
 /** From the restart record: starts within STARTS_WINDOW_MS of `now`, the last `exit oom-kill`'s time, every
- *  unplanned start it holds (null with no record), and the record's first line's time and its line count. */
+ *  unplanned start it holds (null with no record), the record's first line's time and its line count, and the day. */
 export function restarts(root, world, now) {
   const events = record(root, world);
   const oom = events?.findLast((e) => e.what === 'exit' && e.how.split(' ')[0] === 'oom-kill');
@@ -186,6 +236,7 @@ export function restarts(root, world, now) {
     unplanned: events && unplanned(events),
     record_from_ms: events?.[0]?.at ?? null,   // the record's first line and its length: a full record that begins
     record_lines: events?.length ?? null,      // after a time asked about may have dropped lines from after it (#6582)
+    day: daily(events, now),
   };
 }
 
@@ -219,8 +270,8 @@ export function names(routes) {
 }
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
- *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, unit, gateway, held_bytes,
- *  in_use_bytes}]}`. `systemctl` is `services`' run (null: no rows),
+ *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,
+ *  unit, gateway, held_bytes, in_use_bytes, ticks}]}`. `systemctl` is `services`' run (null: no rows),
  *  `statfs` `disk`'s; tests pass stand-ins. */
 export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs } = {}) {
   const sleeping = asleep(alarms);
@@ -232,11 +283,12 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
     const state = sleeping.has(world) ? 'asleep' : (sup?.state ?? 'unknown');
-    const awake = AWAKE.has(state), mem = awake ? healthFile(root, world)?.memory : null;
+    const awake = AWAKE.has(state), live = awake ? healthFile(root, world) : null, mem = live?.memory;
     const row = { world, name: named.get(world) ?? null, state, trouble: null, detail: null,
       oom_kill: field(join(cgroup, `worldd@${world}.service`, 'memory.events'), 'oom_kill'), ...restarts(root, world, t),
       unit: unitFacts(cgroup, `worldd@${world}`), gateway: unitFacts(cgroup, GATEWAY(world)),
-      held_bytes: Number.isFinite(mem?.held_bytes) ? mem.held_bytes : null, in_use_bytes: Number.isFinite(mem?.in_use_bytes) ? mem.in_use_bytes : null };
+      held_bytes: Number.isFinite(mem?.held_bytes) ? mem.held_bytes : null, in_use_bytes: Number.isFinite(mem?.in_use_bytes) ? mem.in_use_bytes : null,
+      ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null };
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };
     const h = healthFile(root, world), before = first.get(world);
