@@ -74,11 +74,18 @@ paths stay on the launcher; and `frontdoor-install.sh` through each of its endin
 CDN trust, a file whose check fails after the write (put back), OK, `unchanged` with no reload, a third world added to
 the routes table and reached after the next install with no file edited, and `undo`.
 
-The local world's file (`soul-game.caddy`; needs a built `apps/web` and the install's page folder):
+Every point of `v2/tools/ops/front-check.mjs` against production's file, installed by `frontdoor-install.sh` (fake
+minds; `caddy`, `curl` and `openssl` on the path; a built `apps/web` and the install's page folder; no Rust build):
 
 ```sh
 BRAIN_MODE=fake node v2/tools/ops/proxy/standin.mjs --web <folder> --today-web apps/web/dist
 ```
+
+It puts a real launcher behind a scratch Caddy that starts from the live-shaped file, with `souls-game.caddy` beside
+it and stand-ins for the directory, a gatewayd and the connector. front-check fails before the install, passes every
+point after `frontdoor-install.sh`, keeps the stream, gateway and pairing with the launcher stopped, and fails again
+after `frontdoor-install.sh undo`. It also reports the poster with the launcher stopped (not required: the production
+file has none).
 
 ## World gateway/bootstrap metadata (O19b)
 

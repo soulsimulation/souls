@@ -809,7 +809,8 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity;
   `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
   are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
-  or `howto`, and has no case file.
+  or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
+  it is (a band's player at its instrument, #6484): its join is the link alone and its leave the unlink alone.
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
   `leave_<role>` (rise if seated; unlink; reparent into the place). `join` and `leave` (`{"events", "needs", "steps",
   "effects"}`) add needs, steps and effects after the written ones and name the link and place events (left out:

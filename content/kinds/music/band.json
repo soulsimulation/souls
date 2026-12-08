@@ -1,0 +1,555 @@
+{
+  "from": "content/activities/band.json",
+  "format": "souls-entry/1",
+  "kind": "eden:band",
+  "owner": "thing",
+  "state": {
+    "tune": {
+      "n": 28,
+      "type": "enum",
+      "values": [
+        "waltz",
+        "harbour_lights",
+        "low_tide",
+        "night_train",
+        "paper_lanterns",
+        "open_window"
+      ],
+      "default": "waltz",
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "playing": {
+      "n": 29,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "leader": {
+      "n": 1,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "player": {
+      "n": 2,
+      "from": "body",
+      "most": 12,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "listener": {
+      "n": 3,
+      "from": "body",
+      "most": 60,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "points": {
+    "behind_the_stand": {
+      "role": "stand",
+      "at_mm": [
+        0,
+        0,
+        -500
+      ],
+      "yaw_mdeg": 0
+    }
+  },
+  "slots": {
+    "at_the_stand": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        0,
+        0,
+        -500
+      ],
+      "stand": "behind_the_stand"
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      500,
+      1250,
+      900
+    ]
+  },
+  "roles": {
+    "leader": {
+      "need": "replaceable",
+      "places": {
+        "in": "this",
+        "slots": [
+          "at_the_stand"
+        ]
+      }
+    },
+    "player": {
+      "need": "optional",
+      "open": true,
+      "places": {
+        "in": "here",
+        "within_mm": 12000
+      }
+    },
+    "listener": {
+      "need": "optional",
+      "places": {
+        "in": "here",
+        "posture": "sit",
+        "within_mm": 12000
+      }
+    },
+    "now": {
+      "floor": "leader"
+    }
+  },
+  "forms": {
+    "join_leader": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "select": {
+            "of": "free_slots",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "place"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "leader",
+          "from": "actor",
+          "event": "took_the_lead"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "place"
+          },
+          "event": "stood_at_the_stand"
+        }
+      ]
+    },
+    "leave_leader": {
+      "who": {
+        "link": "leader"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "leader",
+          "from": "actor",
+          "event": "gave_up_the_lead"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "left_the_stand"
+        }
+      ]
+    },
+    "join_player": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "player",
+          "from": "actor",
+          "event": "joined_the_band"
+        }
+      ]
+    },
+    "leave_player": {
+      "who": {
+        "link": "player"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "player",
+          "from": "actor",
+          "event": "left_the_band"
+        }
+      ]
+    },
+    "join_listener": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {
+          "type": "slot",
+          "select": {
+            "of": "free_slots",
+            "in": "parent",
+            "anchor": "this",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "seat"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "seat"
+          }
+        },
+        {
+          "step": "sit",
+          "slot": {
+            "arg": "seat"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "listener",
+          "from": "actor",
+          "event": "sat_in_to_listen"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "seat"
+          },
+          "event": "sat_down"
+        }
+      ]
+    },
+    "leave_listener": {
+      "who": {
+        "link": "listener"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "rise"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "listener",
+          "from": "actor",
+          "event": "stopped_listening"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "stood_up"
+        }
+      ]
+    },
+    "call_tune": {
+      "who": {
+        "link": "leader"
+      },
+      "starts": "act",
+      "takes": {
+        "tune": {
+          "type": "value",
+          "of": [
+            "waltz",
+            "harbour_lights",
+            "low_tide",
+            "night_train",
+            "paper_lanterns",
+            "open_window"
+          ]
+        }
+      },
+      "needs": [
+        {
+          "need": "state",
+          "field": "playing",
+          "is": false,
+          "says": "end_the_tune_first"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "tune",
+          "to": {
+            "arg": "tune"
+          },
+          "event": "tune_called"
+        }
+      ]
+    },
+    "count_in": {
+      "who": {
+        "link": "leader"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "playing",
+          "is": false,
+          "says": "already_playing"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "playing",
+          "to": true,
+          "event": "counted_in"
+        },
+        {
+          "change": "timer",
+          "form": "tune_over",
+          "after_us": 96000000,
+          "event": "will_end"
+        }
+      ]
+    },
+    "end_tune": {
+      "who": {
+        "link": "leader"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "playing",
+          "is": true,
+          "says": "not_playing"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "playing",
+          "to": false,
+          "event": "tune_ended"
+        }
+      ]
+    },
+    "tune_over": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [
+        {
+          "need": "state",
+          "field": "playing",
+          "is": true
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "playing",
+          "to": false,
+          "event": "tune_ended"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "how": "fixed"
+  },
+  "loose": {
+    "ever": true
+  },
+  "looks": {
+    "shape": {
+      "round": 4,
+      "palette": {
+        "metal": "#2f3338",
+        "paper": "#f3efe2"
+      },
+      "tags": [
+        "music",
+        "band",
+        "stand"
+      ],
+      "shapes": [
+        {
+          "kind": "cyl",
+          "at": [
+            0,
+            15,
+            0
+          ],
+          "r": 200,
+          "h": 30,
+          "segments": 12,
+          "tint": "metal"
+        },
+        {
+          "kind": "cyl",
+          "at": [
+            0,
+            560,
+            0
+          ],
+          "r": 14,
+          "h": 1060,
+          "segments": 8,
+          "tint": "metal"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            1120,
+            -20
+          ],
+          "size": [
+            480,
+            300,
+            16
+          ],
+          "tint": "metal"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            1125,
+            -32
+          ],
+          "size": [
+            420,
+            270,
+            4
+          ],
+          "tint": "paper"
+        }
+      ]
+    },
+    "table": [
+      {
+        "do": "sound",
+        "sound": "tune",
+        "field": "playing",
+        "at": {
+          "true": 700,
+          "false": 0
+        },
+        "tune": "tune:sunday_stroll",
+        "link": "player",
+        "reach_mm": 24000
+      }
+    ]
+  },
+  "text": {
+    "card": "A band: a leader calls a tune and counts in; players play along; listeners sit.",
+    "music": "music",
+    "band": "band",
+    "jam": "jam",
+    "set_list": "set list",
+    "howto_lead": "Take the stand, call a tune, count in; end the tune or give up the lead to go.",
+    "howto_play_along": "Sit at an instrument and play it, then join the band as a player; leave the band to go.",
+    "howto_listen": "Sit down near the band to listen; stop listening to go.",
+    "end_the_tune_first": "end the tune first",
+    "already_playing": "the band is playing already",
+    "not_playing": "the band is not playing"
+  },
+  "card": {
+    "text": "card",
+    "category": "music",
+    "synonyms": [
+      "band",
+      "jam",
+      "set_list"
+    ]
+  },
+  "howtos": {
+    "lead": {
+      "text": "howto_lead",
+      "steps": [
+        {
+          "form": "join_leader"
+        },
+        {
+          "form": "leave_leader"
+        }
+      ]
+    },
+    "play_along": {
+      "text": "howto_play_along",
+      "steps": [
+        {
+          "form": "join_player"
+        },
+        {
+          "form": "leave_player"
+        }
+      ]
+    },
+    "listen": {
+      "text": "howto_listen",
+      "steps": [
+        {
+          "form": "join_listener"
+        },
+        {
+          "form": "leave_listener"
+        }
+      ]
+    }
+  }
+}
