@@ -714,8 +714,13 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const loader = new GLTFLoader(manager).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
     const releaseAssetLoader = setAssetLoader(loader);
     const releaseTexturePreparation = newWorld ? setTextureRenderer(renderer,scene,camera) : () => {};
-    if(newWorld){MeshoptDecoder.useWorkers?.(2);renderer.debug.checkShaderErrors=false;}  // lane PERF: paced GLB texture uploads, meshopt decoding in 2 workers, no sync link-status reads (new worlds only)
-    else if(quality.tier==='phone'&&!import.meta.env.DEV)renderer.debug.checkShaderErrors=false;  // F12: an old world on a phone skips the sync link-status/info-log reads too (~0.2 s of /w/eden's first compile at 4x)
+    if(newWorld)MeshoptDecoder.useWorkers?.(2);  // lane PERF: paced GLB texture uploads, meshopt decoding in 2 workers (new worlds only)
+    // #5957: no sync link-status/info-log reads in a production build, for every world and device: each one waits for
+    // the GPU to finish all queued work (Eden's arrival froze on it). A development build keeps them to show shader errors.
+    if(!import.meta.env.DEV)renderer.debug.checkShaderErrors=false;
+    // #5957: programs linked by the card's end and ten seconds later (one made after the card links alone and can stall a
+    // frame); read by tools/speed/profile-arrival.mjs.
+    void whenMarked('card-done').then(()=>{if(abort.signal.aborted)return;const out={atCard:renderer.info.programs?.length??0,later:null as number|null,checkShaderErrors:renderer.debug.checkShaderErrors};(window as unknown as {__arrivalPrograms?:typeof out}).__arrivalPrograms=out;setTimeout(()=>{if(!abort.signal.aborted)out.later=renderer.info.programs?.length??0;},10_000);});
     const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures });
     const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
     let capturedPlatforms:readonly PlatformFloor[]|null=null;

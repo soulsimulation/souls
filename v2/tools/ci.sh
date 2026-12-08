@@ -325,7 +325,8 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
 client_steps() {
 # The pinned client walks this checkout's world (#6399): the `soul` release v2/client/release.json pins (and each one it
 # lists as supported), fetched by hash from its served set into an empty folder, pairs, looks, finds, acts and answers
-# its owner, in the shape its served skill.md gives. Never this tree's client source.
+# its owner, in the shape its served skill.md gives, and gets words kept for it while it was stopped (#6535). Never
+# this tree's client source.
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
 step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
   node --test client/test/compat/pinned/walk.test.mjs'

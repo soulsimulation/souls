@@ -39,17 +39,25 @@ fix.**
   can take the job over later with the same command (`--every 60` keeps it running).
 
   ```text
-  node v2/tools/ops/watch/watch.mjs --instances v2/tools/ops/watch/instances.production.json --state state.json --sink discord-webhook
+  node v2/tools/ops/watch/watch.mjs --instances v2/tools/ops/watch/instances.production.json --state state.json --sink github-issue --world-list https://soul.game/__sim/worlds.json
   ```
 
-  It needs two repository secrets, set once by the owner: `WATCH_TOKEN` (the look's token) and
-  `WATCH_DISCORD_WEBHOOK` (the channel's webhook). With either missing a run prints `watcher: not configured` and
-  ends green. Its log and summary are public: a scheduled run prints counts only (`{"at":…,"looks":3,"down":0,"sent":0}`:
+  **It needs no secret set by hand (#5640).** The look's token: the repository secret `WATCH_TOKEN` when the owner has
+  set one; else the job, which runs in the `production` environment for its deploy key (as `offsite-backup.yml`
+  does), reads `WATCH_TOKEN` from the host's `/etc/souls/watch.env` (the file `souls-watch-look.service` reads) at
+  each run: `v2/tools/ops/watch/look-token.sh`, one ssh call that reads that one line and nothing else. The value is
+  masked (`::add-mask::`) before anything else and reaches the later steps only through `$GITHUB_ENV`; neither it nor
+  the host is printed. Its log line is `token: the repository secret`, `token: read from the host's watch env file`, or
+  `token: none (...)` with the reason; with no token a run prints `watcher: not configured` and ends green. Where the
+  messages go: the Discord channel when the repository secret `WATCH_DISCORD_WEBHOOK` is set, else the repository's
+  open issue `Souls watcher` (below). If the `production` environment gains a required reviewer, every scheduled run
+  waits for it; the repository secret `WATCH_TOKEN` alone does not avoid that, since the job is in the environment.
+  Its log and summary are public: a scheduled run prints counts only (`{"at":…,"looks":3,"down":0,"sent":0}`:
   looks answered, checks down, messages sent), never a message, the token or the webhook.
 
   - See its runs: `gh run list --workflow watch.yml`; one run's log: `gh run view <id> --log`.
-  - Send the test message: `gh workflow run watch.yml --ref main -f mode=test` (the channel gets `Souls watcher:
-    test message from the scheduled workflow`; the run is red when it is not delivered).
+  - Send the test message: `gh workflow run watch.yml --ref main -f mode=test` (the channel or the issue gets `Souls
+    watcher: test message from the scheduled workflow`; the run is red when it is not delivered).
   - Read production without a shell there: `-f mode=facts` (the slice's memory and cap, one row per world) or
     `-f mode=restarts -f since=2026-12-01T00:00:00Z` (each world's unplanned restarts since then, by reason), then
     `gh run view <id>`; the table is in the job summary. Both send nothing and change nothing. A world is named by its
@@ -107,7 +115,8 @@ lines) is the only source. **A start is judged by how the run before it ended:**
 
 | the record says, before the start | the start is |
 |---|---|
-| `stop`: a release's or an operator's stop, or a sleep (exit 75), so a wake | planned |
+| `stop`: a release's or an operator's stop | planned |
+| `asleep`: a sleep (exit 75), so the start is its wake (#6377) | planned |
 | `exit timeout (killed KILL)` of a run that had served: a planned stop that took over 10 s, so systemd killed it | planned |
 | nothing: the record's first line | not counted |
 | `exit exit-code (exited 101)`, `exit signal (dumped SEGV)`, ...: a crash | unplanned |
@@ -159,6 +168,14 @@ anything else keeps what it was. So:
 
 ## Where messages go
 
+- `--sink github-issue`: the delivery when no webhook is set (#5640): a comment on this repository's open issue titled
+  `Souls watcher`, found by its title as the nightly report finds its issue (`.github/scripts/nightly-report.mjs`); the
+  first message opens it, and closing it starts a new one on the next message. `GH_TOKEN` (the workflow's token, with
+  `issues: write`) and `GITHUB_REPOSITORY` from the environment. **An issue is public**, so this sink is public: a run
+  names each world as `-f mode=facts` does (`--world-list`: its slug only when the public world list has it, else
+  `unlisted-<n>`, or `world-<n>` when the list cannot be read), a gateway by its world's public name, and every
+  message loses any world id (`a world` for one no longer on the machine), IP address, URL and absolute path
+  (`publicText`, `scrubAddresses` in `watch.mjs`). The canary's messages go through the same sink.
 - `--sink discord-webhook`: the delivery (Gene, 29 Nov: alerts go to Discord), a post to one Discord channel's
   webhook. The URL is read at each send from the file `DISCORD_WEBHOOK_FILE` names (one line, mode 600, as the
   operator's `notify` keeps its channels), else from `DISCORD_WEBHOOK_URL`; never from the repository, never printed.
@@ -208,8 +225,8 @@ here restarts a world.
 
    Expected: `200`, then `401`.
 
-3. The watcher. Its home is the scheduled workflow (above): add the two repository secrets, then send the test
-   message. Only when a machine of our own takes the job over, on `$WATCHER`, each minute: a checkout of this repository, the look's token copied across without
+3. The watcher. Its home is the scheduled workflow (above): it reads the token from step 1's file and posts to the
+   issue, so nothing is to be added; send the test message. Only when a machine of our own takes the job over, on `$WATCHER`, each minute: a checkout of this repository, the look's token copied across without
    being printed, and the Discord channel's webhook in `~/.config/notify/webhooks/souls.url` (one line, mode 600,
    put there by the owner). The watcher asks over IPv4 first: the watcher's machine had no working IPv6 route on 29 Nov,
    and a look tried over it timed out (a false `unreachable`). Node 20 or later.
@@ -328,8 +345,8 @@ gh workflow run watch.yml --ref main
 ```
 
 Expected: `"in_world":true`, then `"phase":"done"`; the dispatched run's `canary` job prints one line with `"ok":true`.
-The job needs `WATCH_DISCORD_WEBHOOK` too (the watcher's step 3 above); without either secret it prints
-`canary: not configured` and ends green. `--pack` refuses to print to a terminal. To retire the Soul:
+Its messages go where the watcher's go: the Discord channel when `WATCH_DISCORD_WEBHOOK` is set, else the issue
+`Souls watcher`. Without `CANARY_SOUL` it prints `canary: not configured` and ends green. `--pack` refuses to print to a terminal. To retire the Soul:
 `node v2/tools/ops/test-soul retire <soul> --directory "$DIRECTORY_ORIGIN"` and `gh secret delete CANARY_SOUL`.
 
 ### What its messages mean

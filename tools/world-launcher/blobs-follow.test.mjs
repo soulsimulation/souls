@@ -50,6 +50,18 @@ test('a staged /mars-assets file the release changed is restaged from the releas
   assert.deepEqual(follow(web, root), [], 'a second run finds nothing to do');
 });
 
+test('--only keeps to the named files, and --dry-run names them and changes nothing', () => {
+  const { root, web, legacy, staged } = setup();
+  const run = (...a) => execFileSync(process.execPath, [join(HERE, 'deploy/blobs-follow.mjs'), web, '--root', root, ...a], { encoding: 'utf8' }).trim();
+  assert.equal(run('--only', 'static-manifest.json', '--dry-run'), 'blobs-follow: {"dryRun":true,"stale":["static-manifest.json"]}');
+  assert.equal(readFileSync(join(legacy, 'static-manifest.json'), 'utf8'), staged['static-manifest.json'], 'a dry run changes nothing');
+  assert.equal(run('--only', 'static-manifest.json'), 'blobs-follow: {"restaged":["static-manifest.json"]}');
+  assert.equal(readFileSync(join(legacy, 'static-manifest.json'), 'utf8'), '{"files":[]}');
+  assert.equal(readFileSync(join(legacy, 'campus-manifest.json'), 'utf8'), staged['campus-manifest.json'], 'a name not asked for is left alone');
+  // a folder that is not a release's mars-web is refused, so a wrong path never reads as "nothing stale"
+  assert.throws(() => execFileSync(process.execPath, [join(HERE, 'deploy/blobs-follow.mjs'), join(web, 'none'), '--root', root], { stdio: 'pipe' }));
+});
+
 test('no blobs folder: nothing to follow', () => {
   const t = mkdtempSync(join(tmpdir(), 'blobs-follow-'));
   assert.deepEqual(follow(join(t, 'mars-web'), join(t, 'none')), []);

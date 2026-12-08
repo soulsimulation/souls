@@ -14,6 +14,13 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { isMain } from '../lib/is-main.mjs';
 
+/** Text the walk keeps (log, transcript, report, this hand's log) with the tester's sign-in token (#7018) cut out,
+ *  whatever printed it. */
+export function hideSignIn(text, env = process.env) {
+  const token = env.CLAUDE_CODE_OAUTH_TOKEN;
+  return token ? String(text).replaceAll(token, '[sign-in token]') : text;
+}
+
 /** A client command, today's (`node eden.mjs …`) or one home's (`node ~/souls/soul.mjs …`, #6415). */
 export const CLIENT_RE = /^node\s+(?:\S*\/)?(?:soul|eden)\.mjs(?:\s|$)/;
 
@@ -73,7 +80,7 @@ export function serve({ log, home = null, input = process.stdin, output = proces
     if (m.method === 'tools/call') {
       const args = m.params?.arguments ?? {};
       const a = answerAsk(rules, args, home);
-      if (log) appendFileSync(log, JSON.stringify({ at: Date.now(), ...a }) + '\n');
+      if (log) appendFileSync(log, hideSignIn(JSON.stringify({ at: Date.now(), ...a })) + '\n');
       return send({ id: m.id, result: { content: [{ type: 'text', text: JSON.stringify({ behavior: 'allow', updatedInput: args.input ?? {} }) }] } });
     }
     if (m.id != null && m.method) send({ id: m.id, error: { code: -32601, message: `no method ${m.method}` } });
