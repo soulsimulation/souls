@@ -276,7 +276,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 Err(_) => Box::new(Systemd),
             };
             let (tx, rx) = std::sync::mpsc::channel();
-            supervisor::wake::listen(&socket, tx).map_err(|e| format!("alarms: {e}"))?;
+            supervisor::wake::listen(&socket, &root, tx).map_err(|e| format!("alarms: {e}"))?;
             with_store(&root, |s| {
                 let record = alarm::Record::load(s, &machine)?;
                 let armed = record.alarms.values().filter(|d| d.is_some()).count();

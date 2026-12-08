@@ -10,6 +10,8 @@
 // this centre never steps with a gait or a sample seam. Past the known future the forecast goes straight on at the
 // speed in hand.
 
+import type { ShotKind } from './shots.ts';
+
 export type Vec3 = [number, number, number];
 
 export type MemberIn = {
@@ -70,7 +72,13 @@ export type SubjectIn = {
   /** #6939: with `direct`: the close shot is asked (Broadcast's close, head and shoulders): the planner frames the subject
    *  from near (shots.ts `CLOSE`), not from where it stands with a narrower lens. Unset in Follow. */
   close?: true;
+  /** #6512: with `direct` only (Broadcast sets it; Follow never does): the shot the stage would like. `kind`: a
+   *  travelling shot of that kind for a walker, `side` the side of its line of travel to stand on (where the view rose
+   *  shows room); `move`: the planner's own slow move round a still subject, an arc of 20 to 40 degrees or a push. A
+   *  preference that fails the planner's own checks is ignored, and the planner says why (`FollowPlanner.preferred`). */
+  prefer?: Prefer;
 };
+export type Prefer = { kind?: ShotKind; side?: 'left' | 'right'; move?: 'arc' | 'push' };
 export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */

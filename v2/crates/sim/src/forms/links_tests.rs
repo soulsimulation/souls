@@ -850,7 +850,7 @@ fn i6485_an_away_member_holding_the_turn_passes_it_on_and_the_last_ends_the_roun
     assert_eq!(b.act(soul(51), id(2), circle, "begin"), "done");
     let away = |b: &mut Bench, k: u64| -> bool {
         let mut m = Minter::new(Scope([0xa5; 16]));
-        let (entries, ended) = super::leave_links(
+        let left = super::leave_links(
             &b.tree,
             circle,
             soul(50 + k),
@@ -858,9 +858,11 @@ fn i6485_an_away_member_holding_the_turn_passes_it_on_and_the_last_ends_the_roun
             &leave,
             &mut m,
             b.now,
-        )
-        .expect("an away member is always taken out");
-        for (node, audience, body) in entries {
+            None,
+        );
+        assert_eq!(left.unpassed, None);
+        let ended = left.ended;
+        for (node, audience, body) in left.entries {
             b.forms.out.push(Effect {
                 envelope: replica::effects::Envelope {
                     sequence: 0,
@@ -901,4 +903,65 @@ fn i6485_an_away_member_holding_the_turn_passes_it_on_and_the_last_ends_the_roun
     assert_eq!(b.act(soul(53), id(4), circle, "join"), "done");
     assert_eq!(b.act(soul(53), id(4), circle, "begin"), "done");
     assert_eq!(b.joined(circle, "test:teller"), vec![soul(53)]);
+}
+
+/// #7028: a pass the world cannot write for an away holder (no id left to mint the next holder's link) takes the turn
+/// down only, never leaving it with the one who has gone: the round is over, the refusal is named, and a member's
+/// `begin` starts a new round.
+#[test]
+fn i7028_an_away_holders_pass_that_cannot_be_written_takes_the_turn_down_and_names_why() {
+    let entry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json"),
+    )
+    .expect("the cases' story circle");
+    let leave = bind_effects_with(&parse(&entry).expect("JSON"), "leave", &BTreeMap::new())
+        .expect("the leave binds");
+    let mut b = Bench::with(&entry, 3);
+    let circle = id(100);
+    for k in [1, 2, 3] {
+        assert_eq!(b.act(soul(50 + k), id(1 + k), circle, "join"), "done");
+    }
+    assert_eq!(b.act(soul(51), id(2), circle, "begin"), "done");
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(51)]);
+    // Every counter given out: the next holder's link cannot be minted.
+    let mut spent = Minter::at(Scope([0xa5; 16]), u64::MAX);
+    assert!(spent.mint().is_err(), "the minter is spent");
+    let left = super::leave_links(
+        &b.tree,
+        circle,
+        soul(51),
+        id(2),
+        &leave,
+        &mut spent,
+        b.now,
+        None,
+    );
+    assert_eq!(
+        left.unpassed.as_ref().map(|r| r.name),
+        Some("id-counter-exhausted")
+    );
+    assert!(left.ended, "the round is over");
+    for (node, audience, body) in left.entries {
+        b.forms.out.push(Effect {
+            envelope: replica::effects::Envelope {
+                sequence: 0,
+                at: b.now,
+                cause: replica::effects::Cause::World,
+                actor: Actor::World,
+                audience,
+                node,
+            },
+            body,
+            events: None,
+            rest: replica::effects::Rest::new(),
+        });
+    }
+    b.flush();
+    // The turn is not stranded with the away member: nobody holds it, and it is out of the circle.
+    assert_eq!(b.joined(circle, "test:teller"), vec![]);
+    assert_eq!(b.joined(circle, "test:member"), vec![soul(52), soul(53)]);
+    assert_eq!(b.act(soul(52), id(3), circle, "begin"), "done");
+    assert_eq!(b.joined(circle, "test:teller"), vec![soul(52)]);
 }

@@ -82,6 +82,9 @@ export type CameraLogSource = {
   /** A body's root (feet), world metres; null when it is not drawn. */
   position(id: string): Vec | null;
   object(id: string): THREE.Object3D | null;
+  /** #7054: a drawn body with no Head bone that floats (a floater): its drawn top and centre, which the log reads as its
+   *  head and torso, not points over the ground it hovers above. Null for any other body. */
+  floater?(id: string): { top: readonly [number, number, number]; centre: readonly [number, number, number] } | null;
   /** 1 aboard a ride or vehicle, 0 not, -1 unknown. */
   riding(id: string, p: Vec): number;
   roots(): readonly THREE.Object3D[];
@@ -200,8 +203,9 @@ export class CameraLog {
     const cover = sampled && started - this.coverAt >= 500, seconds = tick * 0.05, tree = treeOfPage();
     for (const id of ids) {
       const p = where.get(id)!, o = s.object(id), bones = o ? this.bonesOf(o) : { head: null, torso: null };
-      const head = bones.head ? bones.head.getWorldPosition(this.v.a) : this.v.a.set(p[0], p[1] + 1.62, p[2]);
-      const torso = bones.torso ? bones.torso.getWorldPosition(this.v.b) : this.v.b.set(p[0], p[1] + 1.1, p[2]);
+      const fl = !bones.head && !bones.torso ? s.floater?.(id) ?? null : null;
+      const head = bones.head ? bones.head.getWorldPosition(this.v.a) : fl ? this.v.a.set(...fl.top) : this.v.a.set(p[0], p[1] + 1.62, p[2]);
+      const torso = bones.torso ? bones.torso.getWorldPosition(this.v.b) : fl ? this.v.b.set(...fl.centre) : this.v.b.set(p[0], p[1] + 1.1, p[2]);
       const [fx, fz] = this.front(id, p, seconds, o);
       const screen = (q: THREE.Vector3) => { const depth = this.v.c.copy(q).sub(eye).dot(forward); this.v.c.copy(q).project(cam); return [round(this.v.c.x, 1e4), round(this.v.c.y, 1e4), round(depth)]; };
       const [hx, hy, hd] = screen(head), [tx, ty, td] = screen(torso), [bx, by] = screen(this.v.c.set(p[0], p[1], p[2]).clone());
