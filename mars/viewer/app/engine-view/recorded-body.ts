@@ -6,10 +6,13 @@ export type RenderBody={family:'humanoid'|'floater';type?:'humanoid'|'ceramic'|'
  *  start from the ground point and lift a floater themselves. The body's catalogue record names that height
  *  (`poseLift`); the ground point is the pose less it. 0 for any other record, and while the body is in a seat: a seat
  *  holds the body at its slot point, not at its hover. #5979: the take's `inSeat` says when (the world's newest sample
- *  has the body in a seat); a record without it (an older take) goes by the activity's name, `sit`. */
+ *  has the body in a seat); a record without it (an older take) goes by the activity's name, `sit`. The take blends it
+ *  from 0 to 1 over the one tick in which the world moves the body into the seat, as it blends the pose, so the lift
+ *  taken off is the same share of it and the ground point never steps. */
 export function poseLift(body:RenderBody|null,activity?:string,state?:Readonly<Record<string,unknown>>):number{
- const lift=body?.poseLift,inSeat=typeof state?.inSeat==='boolean'?state.inSeat:activity==='sit';
- return typeof lift==='number'&&lift>0&&lift<=3&&!inSeat?lift:0;
+ const lift=body?.poseLift,v=state?.inSeat;
+ const inSeat=typeof v==='number'&&Number.isFinite(v)?Math.min(Math.max(v,0),1):typeof v==='boolean'?+v:activity==='sit'?1:0;
+ return typeof lift==='number'&&lift>0&&lift<=3?lift*(1-inSeat):0;
 }
 /** #5775: `entities` with each one's pose put on its ground point (poseLift); untouched entries are kept as they are. */
 export function groundPoses<E extends {p:readonly number[];activity?:string;state?:Readonly<Record<string,unknown>>}>(entities:Record<string,E>,records:Readonly<Record<string,{body?:unknown}|undefined>>):Record<string,E>{

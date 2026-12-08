@@ -5,8 +5,9 @@
 //! | "<a point of the entry>"}`. Absent, it is today's `grid`. [`places`] is the one place every slot's places are worked
 //! out: a pure function of the arrangement, the count, the space the places must fit in and the slot's point and
 //! facing, integers only. Its order is the fill order, and the first place is the slot's point (a seat's place 0). The
-//! world hands a body that sits into the lowest free place, but one handed in standing into the free place nearest it
-//! (`sim::slots`, #5883), so standing bodies follow this order only when they come from the front.
+//! world sends each walker to a standing slot of several places to its lowest free place (`worldd::acts`'s
+//! `aim_places`), and hands a body into the place it walked to (`sim::slots`, #5883), so bodies fill in this order. A
+//! body in its place is turned to its facing (#6774).
 //!
 //! - `grid`: the points of a triangular grid around the slot's point, ring by ring outward (E16, #5883).
 //! - `rows`: rows across the slot's front (its `yaw_mdeg`), the front one first (its first place the slot's point), each filled from the slot's point's column, then from its middle outward, each further back by `row_mm`:
