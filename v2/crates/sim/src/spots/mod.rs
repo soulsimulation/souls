@@ -41,6 +41,8 @@
 //!   off the ring's grid, so it can block up to three places, more than a holder's one; in a full room with no
 //!   overflow that can leave none free. One seated or lying (the controller's rested bodies, which have no mark),
 //!   carried or on its way keeps none. Read from the marks the tables already take, at the first ask a pass answers.
+//!   A crew's member at rest that holds a claim (its grip on what it holds) keeps its room too, from the places of a
+//!   walker in no crew: the world never steps it aside (#6188), so no walk is given a place on it.
 //!
 //! - **A place to act from** (C15, #3447, [`within`]). A form's walk to a point a body cannot stand on goes to the
 //!   nearest place within the body's reach of it, by the same rule on finer rings ([`REACH_PITCH`]), held by no one:
@@ -469,6 +471,9 @@ pub struct Spots {
     /// The bodies in a crew, as the marks of this pass say (#5605): a place one holds keeps no room from another
     /// target's places, as the world moves it with its crew's load or keeps it at its grip.
     pub crews: BTreeSet<Id>,
+    /// The crew's members at rest that hold a claim, as the marks of this pass say (#6188): each is among the bodies at
+    /// rest, keeping its room from the places of an asker in no crew, never from its crew's.
+    pub holding: BTreeSet<Id>,
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
     /// keep no room from each other, as the thing's def spaced them.
     pub places_of: BTreeMap<Id, Id>,
@@ -1358,7 +1363,8 @@ impl Spots {
         // Where each body that asks for no place stands, in the ground's frame, and its class; one the ground gives no
         // start keeps no place from anyone here (seated and lying bodies are not among `others`: they have no mark).
         // Read once, at the first ask to be answered.
-        let mut still: Option<Vec<(Vec3, Size)>> = None;
+        // Two lists: every one, for an asker in no crew; and those not holding a claim in a crew, for a crew's (#6188).
+        let mut still: Option<[Vec<(Vec3, Size)>; 2]> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
             for (who, h) in holders {
@@ -1553,14 +1559,21 @@ impl Spots {
             if a.carried {
                 continue;
             }
-            let still: &[(Vec3, Size)] = still.get_or_insert_with(|| {
-                others
-                    .iter()
-                    .filter_map(|&(_, node, p, size)| {
-                        grounds.start(size, node, p).map(|(_, world)| (world, size))
-                    })
-                    .collect()
+            let holding = &self.holding;
+            let lists = still.get_or_insert_with(|| {
+                let mut lists = [Vec::new(), Vec::new()];
+                for &(who, node, p, size) in others {
+                    if let Some((_, world)) = grounds.start(size, node, p) {
+                        lists[0].push((world, size));
+                        if !holding.contains(&who) {
+                            lists[1].push((world, size));
+                        }
+                    }
+                }
+                lists
             });
+            // A crew's member holding a claim keeps no room from a crew's places: its crew spaces its own (#6188).
+            let still: &[(Vec3, Size)] = &lists[usize::from(self.crews.contains(&a.who))];
             let t = a.target;
             let mut g = Selected {
                 ground: grounds,
