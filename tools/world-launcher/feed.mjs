@@ -40,8 +40,29 @@ export function checkPost(b, has) {
   return [null, { kind: b.kind, title, body: body ?? '', ...(url ? { url } : {}), ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}), ...(place ? { place } : {}), ...(minClient ? { minClient } : {}), ...(version ? { version } : {}), ...(replaces ? { replaces } : {}) }];
 }
 
-/** The feed of one launcher: its file, its read counts, and the two routes (mounted by launcher.mjs). */
-export function platformFeed({ dataDir, log = () => {}, now = () => new Date() }) {
+/** #6353: the changelog anchors (`id="v…"`) in a changelog page's HTML, and the one a release item's url names (or null). */
+export const changelogAnchors = (html) => new Set([...String(html).matchAll(/\bid="v([^"]+)"/g)].map((m) => m[1]));
+export const releaseAnchor = (item) => (item?.kind === 'release' ? /#v([^#\s]+)$/.exec(item.url ?? '')?.[1] ?? null : null);
+
+/** #6353: `shipped(item)` for platformFeed: false for a release item whose changelog entry the served build's changelog
+ *  page (`file`) lacks, a release that never shipped. Read once and again when the file changes; while it cannot be
+ *  read, every item is served, so the feed never goes empty because of this rule. */
+export function shippedFrom(file) {
+  let anchors = null, seen = '';
+  return (item) => {
+    const v = releaseAnchor(item);
+    if (!v) return true;
+    try {
+      const st = statSync(file), key = `${st.size}:${st.mtimeMs}`;
+      if (key !== seen) { anchors = changelogAnchors(readFileSync(file, 'utf8')); seen = key; }
+    } catch { anchors = null; seen = ''; }
+    return !anchors || anchors.has(v);
+  };
+}
+
+/** The feed of one launcher: its file, its read counts, and the two routes (mounted by launcher.mjs). `shipped(item)`
+ *  (optional, shippedFrom) leaves out a release item that never shipped, as a replaced item is left out. */
+export function platformFeed({ dataDir, log = () => {}, now = () => new Date(), shipped = () => true }) {
   const file = join(dataDir, 'feed.jsonl'), statsFile = join(dataDir, 'feed-reads.json');
   let items = [], seen = '', lastId = 0;
   const load = () => {   // re-read only when the file changed (another launcher process may have appended during a handover)
@@ -65,11 +86,11 @@ export function platformFeed({ dataDir, log = () => {}, now = () => new Date() }
     for (const old of Object.keys(days).sort().slice(0, -FEED_LIMITS.daysKept)) delete days[old];
     if (!timer) { timer = setTimeout(flush, FEED_LIMITS.flushMs); timer.unref?.(); }
   };
-  /** One page after the cursor: replaced items left out, `next` past everything scanned. */
+  /** One page after the cursor: replaced items and releases that never shipped left out, `next` past everything scanned. */
   const page = (after, limit) => {
     const all = load(), from = after ? num({ id: after }) : 0, hidden = new Set(all.map((i) => i.replaces).filter(Boolean));
     const out = []; let next = after ?? null;
-    for (const i of all.filter((x) => num(x) > from)) { if (out.length >= limit) break; next = i.id; if (!hidden.has(i.id)) out.push(i); }
+    for (const i of all.filter((x) => num(x) > from)) { if (out.length >= limit) break; next = i.id; if (!hidden.has(i.id) && shipped(i)) out.push(i); }
     return { items: out, next };
   };
   return {

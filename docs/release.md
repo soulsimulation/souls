@@ -97,9 +97,10 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for
    the eyes' probe, then runs [ship.sh](#shipsh) with `--no-eyes` (and `--no-switch` in a dry run). After the
-   activation and healthz a real ship posts one `release` item to the site feed, whatever the browser checks then
-   say. **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`:
-   the probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
+   activation and healthz the release is live; its `release` item, naming the client the worlds serve (#6352), goes
+   to the site feed only once publish has tagged it (the job `feed`, #6353), and the feed serves no release item whose changelog entry the served page lacks.
+   **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`: the
+   probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
    ship waits up to 45 minutes for the verdict and fails closed without a pass.
 6. **eden-check** and **controls**, once ship has passed. eden-check reads `/w/eden/`: it answers and names the build
    it should. controls clicks every main header control on every moved world's page on the GPU runner, and fails on
@@ -108,7 +109,7 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    `CHANGELOG.md`, tags `v<version>` on the sha, creates the GitHub Release and opens the changelog commit as a pull
    request (`release/changelog-<version>`; the ruleset refuses a direct push to main).
 
-The job `feed` runs only for `feed_only`. **Built by the release run:** the engine in `release-v2.yml`'s job
+The job `feed` runs after publish, and alone for `feed_only` (the retry). **Built by the release run:** the engine in `release-v2.yml`'s job
 `release`, the page in `release.yml`'s job `ship` (`tools/world-launcher/deploy/release.sh`, inside ship.sh's stage).
 A re-run of either builds again.
 
