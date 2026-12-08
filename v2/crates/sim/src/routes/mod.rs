@@ -718,7 +718,6 @@ impl Map {
         threads: usize,
     ) -> Result<Cut, String> {
         let radius = size.radius_mm();
-        let pt = std::time::Instant::now();
         let gh = tree.handle(ground).ok_or("no such ground")?;
         let mut m = Map {
             size,
@@ -769,7 +768,6 @@ impl Map {
                 }
             }
         }
-        let q1 = pt.elapsed().as_micros();
         // Each building: its floors, in its frame, and its stairs and ladders.
         // A thing carried (in a body's hands, on a crew's carry) is nowhere on the ground: it has no place to read a
         // floor at, so neither it nor what it holds is a building while it is carried (racks T9).
@@ -832,8 +830,6 @@ impl Map {
                     .collect::<Vec<_>>()
             })
         };
-        let q2 = pt.elapsed().as_micros();
-        let nb = placed.len();
         for ((id, place), b) in placed.into_iter().zip(reads) {
             let b = match b {
                 Ok(b) => b,
@@ -874,9 +870,7 @@ impl Map {
         for (b, _) in &buildings {
             m.add_links(b, &all);
         }
-        let q3 = pt.elapsed().as_micros();
         m.add_water(open_ground, ground, gv, threads);
-        eprintln!("edit-prof build_cut {size:?} patches+portals {q1} read {nb} buildings {} floors+gates+joins+links {} water {} us", q2 - q1, q3 - q2, pt.elapsed().as_micros() - q3);
         // The open ground's gates are kept as a building of the ground's own, replaced when a square cut again
         // changes their meets (G3b, #3449).
         m.scratch.fit(m.portals.len());

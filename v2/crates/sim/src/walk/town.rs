@@ -1397,19 +1397,10 @@ impl Town {
             }
             Ok((fresh, after, why))
         };
-        let kind = |f: &Fresh| match f {
-            Fresh::Whole(_) => "whole".to_owned(),
-            Fresh::Squares(sq, _, bs) => format!("squares {} buildings {}", sq.len(), bs.len()),
-            Fresh::Buildings(bs) => format!("buildings {}", bs.len()),
-        };
-        let t = std::time::Instant::now();
         let (fresh, mut after, why) = class(basis)?;
-        eprintln!("edit-prof rebuild class {:?} {} why {:?} {} us", basis.size, kind(&fresh), why, t.elapsed().as_micros());
         let mut classes = BTreeMap::new();
         for (&size, b) in &basis.classes {
-            let t = std::time::Instant::now();
             let (f, a, w) = class(b)?;
-            eprintln!("edit-prof rebuild class {:?} {} why {:?} {} us", size, kind(&f), w, t.elapsed().as_micros());
             after.classes.insert(size, a);
             classes.insert(size, (f, w));
         }
@@ -1702,13 +1693,17 @@ impl Town {
                 (Some(old), _) => old,
                 (None, Some(_)) => {
                     new_ones += 1;
-                    if new_ones > 1 { eprintln!("edit-prof read_again none: second new building {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
+                    if new_ones > 1 {
+                        return None;
+                    }
                     &none
                 }
-                (None, None) => { eprintln!("edit-prof read_again none: unknown building, no cut {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; },
+                (None, None) => return None,
             };
             // A building that shared a step with another's floor (#3227) before the edit: the whole.
-if basis.joined.contains(&thing) { eprintln!("edit-prof read_again none: joined before {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
+            if basis.joined.contains(&thing) {
+                return None;
+            }
             // A building removed with the squares it stood on cut again (S13): a building of nothing, whose floors
             // and links leave the map, when its links met the open ground on those squares only. So is a thing left
             // with no floor (#5216: a deck whose one floor was removed): a whole build lists it no longer.
@@ -1718,7 +1713,9 @@ if basis.joined.contains(&thing) { eprintln!("edit-prof read_again none: joined 
                         .iter()
                         .any(|(sq, m)| m.link == *l && !cut.is_some_and(|c| c.contains(sq)))
                 };
-if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone building meets elsewhere {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
+                if old.iter().any(elsewhere) {
+                    return None;
+                }
                 let gone = Building {
                     thing,
                     links: Vec::new(),
@@ -1729,16 +1726,15 @@ if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone buildi
                 out.push((gone, BTreeMap::new()));
                 continue;
             }
-            let Some(b) = read(thing) else { eprintln!("edit-prof read_again none: unreadable {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; };
+            let b = read(thing)?;
             // Or after it: the buildings within its reach are read again, and none may share a step with it.
-            let Some(new) = reach(&b) else { eprintln!("edit-prof read_again none: no reach {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; };
+            let new = reach(&b)?;
             let near = basis
                 .reach
                 .iter()
                 .filter(|(o, r)| **o != thing && overlap(new, **r))
                 .map(|(o, _)| read(*o))
-                .collect::<Option<Vec<_>>>();
-            let Some(near) = near else { eprintln!("edit-prof read_again none: near unreadable {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; };
+                .collect::<Option<Vec<_>>>()?;
             if !near.is_empty() {
                 let bs: Vec<&Building> = std::iter::once(&b).chain(&near).collect();
                 let joins = floor_joins(&bs);
@@ -1748,14 +1744,18 @@ if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone buildi
                             .iter()
                             .flatten()
                             .any(|e| b.floors.contains_key(&e.floor))
-                }) { eprintln!("edit-prof read_again none: joins after {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
+                }) {
+                    return None;
+                }
             }
             let now: BTreeSet<Id> = b.links.iter().map(|l| l.id).collect();
             if old.symmetric_difference(&now).any(|l| {
                 open.meets
                     .iter()
                     .any(|(sq, m)| m.link == *l && !cut.is_some_and(|c| c.contains(sq)))
-            }) { eprintln!("edit-prof read_again none: links changed elsewhere {:?} thing {:?} {:?}", basis.size, thing, after.handle(thing).and_then(|h| after.node(h)).map(|n| n.kind().as_str().to_owned())); return None; }
+            }) {
+                return None;
+            }
             let surfaces = b
                 .floors
                 .iter()
@@ -2097,11 +2097,8 @@ if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone buildi
     ) -> Result<Assembled, String> {
         // One cut of the open ground and one read of its buildings, shared with the map (S5, 0.133): the squares cut
         // on at most `threads` threads, and the buildings the map read, in the same order as reading them again gave.
-        let pt = std::time::Instant::now();
         let open = OpenGround::of(tree, ground, size.radius_mm())?;
-        let p1 = pt.elapsed().as_micros();
         let cuts = open.cut_all(threads);
-        let p2 = pt.elapsed().as_micros();
         // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
         let terrain = open.terrain().cloned().map(Arc::new);
         // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
@@ -2155,10 +2152,8 @@ if old.iter().any(elsewhere) { eprintln!("edit-prof read_again none: gone buildi
         } else {
             (map_of(), ground_of())
         };
-        let p3 = pt.elapsed().as_micros();
         let (map, mut read, joins) = built?;
         let (surface, meets, squares, square_pieces, square_flags) = ground_part;
-        eprintln!("edit-prof assemble {size:?} open_of {p1} cut_all {} ({} squares) index+map+ground {} us", p2 - p1, cuts.len(), p3 - p2);
         let mut surfaces = BTreeMap::new();
         let gdoors = ground_doors(tree, ground)?;
         surfaces.insert(ground, surface);

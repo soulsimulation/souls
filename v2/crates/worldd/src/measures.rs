@@ -743,10 +743,6 @@ impl EditChecks {
             total += us.get();
         }
         self.longest_us.fetch_max(total, Ordering::Relaxed);
-        eprintln!(
-            "edit-prof edit total {total} us stages {:?}",
-            stages.us.iter().map(|u| u.get()).collect::<Vec<_>>()
-        );
         let ground = stages.ground.get();
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         last.0 = ground;
