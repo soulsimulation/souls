@@ -293,6 +293,23 @@ The rerun: `REMOTE_PKG=<the world's replica package> modal run tools/bench/capac
 after it read `soul.game/s/` again; an open page reads the CDN until it reloads). If the CDN itself is wrong, also set
 the record to DNS only. The site file can stay.
 
+**Which worlds read from the CDN (#6529, measured 8 Dec 2026 on 0.157).** `node tools/release/cdn-state.mjs
+https://soul.game` prints one line per listed world (release.yml's `eden-check` writes it to the run's summary). Of the
+seven, only Eden reads its stream from `stream.soul.game`; no world loads its code (`appCdn`) or its library
+(`v2ReplicaCdn`) from `cdn.soul.game`. The stream: each world is a bound world (its registry id is `<slug>-<n>`, not a
+created world's `v2:<slug>`), and a world is added to the binding by `tools/world-launcher/v2-switch.mjs`, whose
+`v2Switch` (lines 74 to 76) gives a new entry only the first world's routes, client and bodies folders, never
+`v2StreamOrigin` or `firstLoadOrigin`; only Eden was switched by hand (step 5 above). A world with no old twin gets its
+fence in `cutover.mjs` `withRouteOnly` (lines 283 to 287), which follows the first binding's `firstLoadOrigin` but not its
+`v2StreamOrigin`. So every viewer of the other six reads the host: about 4 requests a second measured from a far
+viewer (the pointer every 500 ms, because the page skips a poll while the last one's reads are in flight, plus 2
+parts), up to 6 nearer the host. The code and library: the CDN holds no copy of the live build (its replica version and
+its file set's marker both answer 404 at `cdn.soul.game`), so the launcher names neither to any page whatever the
+binding says; `mirror-first-load.mjs --apply` has not run for this build. The replica goes as zstd (0.70 MB) to a
+browser that asks for it and as gzip (0.77 MB) to one that does not, never brotli. The two commands that change it,
+per world, as root on the host: `stream-cdn-switch.mjs <slug> on` (the stream) and `stream-cdn-switch.mjs --first-load
+<slug> on` (code and library, once the mirror above has run for the live build).
+
 ## A new viewer's first load
 
 The `soul.game` record is DNS only, so whatever the page asks `soul.game` for comes from the host, once per new
