@@ -490,6 +490,63 @@ async fn two_clients_of_a_soul_share_one_numbering() {
     assert!(r.answered.load(Ordering::SeqCst) > before);
 }
 
+/// #6901: a replaced client always gets the gateway's word and its close by name, though it is still sending when the
+/// other client signs in. A socket dropped with what its client sent still unread is reset, and the reset took the
+/// last frames with it: the client saw a dropped connection (1006), signed in again at once and took the Soul back.
+/// Thirty replacements in a row, each while the replaced client floods pings.
+#[tokio::test]
+async fn a_replaced_client_that_is_still_sending_gets_its_close_by_name() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(23));
+    let r = start("replaced-sending", tokens).await;
+    let (mut holder, o) = connect(&r.url, t.reveal(), None).await;
+    assert_eq!(o, "stream.started");
+    for round in 0..30 {
+        let (mut sink, mut stream) = holder.split();
+        let flood = tokio::spawn(async move {
+            while sink
+                .send(Message::Ping(vec![round as u8; 4096].into()))
+                .await
+                .is_ok()
+            {}
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        let (next_holder, o) = connect(&r.url, t.reveal(), None).await;
+        assert_eq!(o, "stream.started", "round {round}");
+        let told = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut text = None;
+            loop {
+                match stream.next().await {
+                    Some(Ok(Message::Text(t))) => text = Some(t.as_str().to_owned()),
+                    Some(Ok(Message::Close(c))) => {
+                        return (
+                            text,
+                            c.map(|c| (u16::from(c.code), c.reason.to_string())),
+                            None,
+                        );
+                    }
+                    Some(Ok(_)) => continue,
+                    Some(Err(e)) => return (text, None, Some(e.to_string())),
+                    None => return (text, None, Some("ended with no close".to_owned())),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("round {round}: no close within 10 s"));
+        flood.abort();
+        assert_eq!(
+            (told.0.as_deref(), told.1, told.2),
+            (
+                Some(r#"{"replaced":{"read":0}}"#),
+                Some((gatewayd::REPLACED, "agent.replaced".to_owned())),
+                None
+            ),
+            "round {round}"
+        );
+        holder = next_holder;
+    }
+}
+
 /// A sign-in that asks only if the Soul is free (`?free=1`, a client another took the Soul from) is closed as
 /// `agent.held` while a live socket holds it, and that socket goes on; once none holds it, the same sign-in takes it.
 #[tokio::test]
