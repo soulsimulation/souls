@@ -360,9 +360,7 @@ fn standing(w: &World) -> At {
 /// The places still to take, each taken at once: the bodies given one, by body.
 fn take(w: &mut World, at: &mut At) -> Vec<Id> {
     let root = w.root;
-    let todo = w
-        .acts
-        .pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    let todo = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
     for t in &todo {
         assert_eq!(t.3, root);
         at.insert(t.1, t.4);
@@ -382,7 +380,13 @@ const CLEAR: i64 = 2 * 280_000;
 /// The members of `act` stand on one ring of the radius its count gives, `max(apart * n / 2π, 600 mm)`, round one
 /// middle (`middle`, once known), no two nearer than a body's clearance.
 fn on_ring(w: &World, act: Id, at: &At, middle: &mut Option<Vec3>) {
-    let members: Vec<Vec3> = w.acts.members(act).expect("live").iter().map(|m| at[&m.body]).collect();
+    let members: Vec<Vec3> = w
+        .acts
+        .members(act)
+        .expect("live")
+        .iter()
+        .map(|m| at[&m.body])
+        .collect();
     let count = members.len() as i64;
     let mid = middle.get_or_insert_with(|| {
         let s = members.iter().fold((0, 0), |s, p| (s.0 + p.x, s.1 + p.z));
@@ -391,11 +395,18 @@ fn on_ring(w: &World, act: Id, at: &At, middle: &mut Option<Vec3>) {
     let want = (900_000 * count * 1000 / 6283).max(600_000);
     for p in &members {
         let d = apart(*p, *mid);
-        assert!((d - want).abs() <= 5_000, "{count} on a ring of {want} µm: one {d} µm out");
+        assert!(
+            (d - want).abs() <= 5_000,
+            "{count} on a ring of {want} µm: one {d} µm out"
+        );
     }
     for (i, a) in members.iter().enumerate() {
         for b in &members[i + 1..] {
-            assert!(apart(*a, *b) >= CLEAR, "{count}: two {} µm apart", apart(*a, *b));
+            assert!(
+                apart(*a, *b) >= CLEAR,
+                "{count}: two {} µm apart",
+                apart(*a, *b)
+            );
         }
     }
 }
@@ -414,12 +425,18 @@ fn i6481_a_ring_grows_from_three_to_twelve_and_closes_to_five() {
         w.join_at(who, act, "souls:any", 1_000).expect("a listener");
     }
     let ask = w.ask(0, 2_000);
-    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, act)
+        .expect("started");
     assert_eq!(take(&mut w, &mut at).len(), 3);
     let mut middle = None;
     on_ring(&w, act, &at, &mut middle);
     for who in 3..12 {
-        assert_eq!(w.join_at(who, act, "souls:any", 3_000), Ok(n("test:second")), "join {who}");
+        assert_eq!(
+            w.join_at(who, act, "souls:any", 3_000),
+            Ok(n("test:second")),
+            "join {who}"
+        );
         let moved = take(&mut w, &mut at);
         assert_eq!(moved.len(), who + 1, "every member takes its place again");
         on_ring(&w, act, &at, &mut middle);
@@ -448,11 +465,11 @@ fn i6481_twenty_stand_in_rows() {
         w.join_at(who, act, "souls:any", 1_000).expect("a member");
     }
     let ask = w.ask(0, 2_000);
-    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, act)
+        .expect("started");
     let root = w.root;
-    let todo = w
-        .acts
-        .pending_places(|b| at.get(&b).map(|p| (root, *p)));
+    let todo = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
     assert_eq!(todo.len(), 20);
     assert!(todo.iter().all(|t| t.5 == todo[0].5), "all face one way");
     for t in &todo {
@@ -460,8 +477,17 @@ fn i6481_twenty_stand_in_rows() {
     }
     let all: Vec<Vec3> = todo.iter().map(|t| t.4).collect();
     for (i, a) in all.iter().enumerate() {
-        let nearest = all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, b)| apart(*a, *b)).min().unwrap();
-        assert!((nearest - 1_500_000).abs() <= 5_000, "a place's nearest is {nearest} µm off");
+        let nearest = all
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, b)| apart(*a, *b))
+            .min()
+            .unwrap();
+        assert!(
+            (nearest - 1_500_000).abs() <= 5_000,
+            "a place's nearest is {nearest} µm off"
+        );
     }
     println!("i6481: twenty in rows, 1.5 m apart, facing one way");
 }
@@ -485,11 +511,17 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
         w.join_at(who, act, "souls:any", 1_000).expect("a listener");
     }
     let ask = w.ask(0, 2_000);
-    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, act)
+        .expect("started");
     let root = w.root;
     let first = w.acts.pending_places(|b| {
         // The frame from where the four near stand: body 4 is not yet far.
-        let p = if b == w.bodies[4] { Vec3::new(4_000_000, 0, 0) } else { at[&b] };
+        let p = if b == w.bodies[4] {
+            Vec3::new(4_000_000, 0, 0)
+        } else {
+            at[&b]
+        };
         Some((root, p))
     });
     assert_eq!(first.len(), 5);
@@ -507,11 +539,24 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
     assert_eq!(at[&w.bodies[4]], Vec3::new(40_000_000, 0, 0));
     // On the beat: body 2's move still plays when body 3 leaves, so it waits; once its move is over it takes its place.
     w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").beat = true;
-    w.acts.live.get_mut(&act).expect("live").moves.insert(w.bodies[2], 7);
+    w.acts
+        .live
+        .get_mut(&act)
+        .expect("live")
+        .moves
+        .insert(w.bodies[2], 7);
     w.leave(3, act, 4_000);
     let moved = take(&mut w, &mut at);
-    assert!(moved.contains(&w.bodies[0]) && !moved.contains(&w.bodies[2]), "{moved:?}");
-    w.acts.live.get_mut(&act).expect("live").moves.remove(&w.bodies[2]);
+    assert!(
+        moved.contains(&w.bodies[0]) && !moved.contains(&w.bodies[2]),
+        "{moved:?}"
+    );
+    w.acts
+        .live
+        .get_mut(&act)
+        .expect("live")
+        .moves
+        .remove(&w.bodies[2]);
     assert_eq!(take(&mut w, &mut at), vec![w.bodies[2]]);
     println!("i6481: one far off kept where it stood; one in a move took its place when it ended");
 }
@@ -530,7 +575,9 @@ fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
         w.join_at(who, act, "souls:any", 1_000).expect("a listener");
     }
     let ask = w.ask(0, 2_000);
-    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, act)
+        .expect("started");
     assert_eq!(take(&mut w, &mut at).len(), 6);
     let before = at.clone();
     let kinds = vec![w.acts.kinds[&n(PAIR)].clone()];
@@ -544,7 +591,11 @@ fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
     assert_eq!(again.len(), 6);
     for t in &again {
         let d = apart(t.4, before[&t.1]);
-        assert!(d <= 5_000, "{:?} is given a place {d} µm from where it stood", t.1);
+        assert!(
+            d <= 5_000,
+            "{:?} is given a place {d} µm from where it stood",
+            t.1
+        );
     }
     println!("i6481: after a restart each of six is given the place it stands on");
 }
@@ -562,7 +613,9 @@ fn i6481_one_on_its_way_when_the_ring_changes_takes_the_new_place() {
         w.join_at(who, act, "souls:any", 1_000).expect("a listener");
     }
     let ask = w.ask(0, 2_000);
-    w.acts.start(&mut w.tree, &mut w.c, ask, act).expect("started");
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, act)
+        .expect("started");
     let root = w.root;
     // Each is sent toward its place in a ring of three (a walk on its way: not yet placed).
     let old = w.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));

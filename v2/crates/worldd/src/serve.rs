@@ -654,7 +654,9 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                         None | Some("front") => Facing::Front,
                         Some("centre") => Facing::Centre,
                         Some("partner") if shape == Shape::Pairs => Facing::Partner,
-                        _ => return Err("a role's facing is front, centre or partner (pairs)".into()),
+                        _ => {
+                            return Err("a role's facing is front, centre or partner (pairs)".into());
+                        }
                     };
                     Some(Arrange {
                         shape,

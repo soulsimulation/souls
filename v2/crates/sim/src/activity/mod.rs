@@ -1888,8 +1888,12 @@ impl Activities {
         if !bodies.is_empty() {
             let placing = self.placing.entry(activity).or_default();
             // #6481: one still on its way to an earlier place is given the new one when that walk ends.
-            self.again
-                .extend(bodies.iter().filter(|b| placing.contains(b)).map(|b| (activity, *b)));
+            self.again.extend(
+                bodies
+                    .iter()
+                    .filter(|b| placing.contains(b))
+                    .map(|b| (activity, *b)),
+            );
             placing.extend(bodies);
         }
     }

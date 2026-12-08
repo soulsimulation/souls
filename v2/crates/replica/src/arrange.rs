@@ -336,10 +336,16 @@ pub fn around(a: &Arrange, n: u64) -> Vec<(Vec3, i64)> {
                 Vec3::new(across(cols), 0, (rows - 1) * row / 2),
             )
         }
-        Shape::Line => ([2 * r + 2, count * pitch + 2], Vec3::new(0, 0, (count - 1) * pitch / 2)),
+        Shape::Line => (
+            [2 * r + 2, count * pitch + 2],
+            Vec3::new(0, 0, (count - 1) * pitch / 2),
+        ),
         Shape::Pairs => {
             let cols = (count + 1) / 2;
-            ([cols * pitch + 2, 2 * row + 2], Vec3::new(across(cols), 0, row / 2))
+            (
+                [cols * pitch + 2, 2 * row + 2],
+                Vec3::new(across(cols), 0, row / 2),
+            )
         }
     };
     places(a, n, Space { size, at, yaw: 0 })

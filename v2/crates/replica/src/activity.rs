@@ -174,9 +174,10 @@ fn arrangement(a: &BTreeMap<u64, Value>) -> R<Arrange> {
     };
     let apart = match a.get(&2) {
         None => None,
-        Some(Value::Uint(n)) if *n > 0 => Some(i64::try_from(*n).or_else(|_| {
-            refuse("not-an-activity", "a role's shape's apart is too large")
-        })?),
+        Some(Value::Uint(n)) if *n > 0 => Some(
+            i64::try_from(*n)
+                .or_else(|_| refuse("not-an-activity", "a role's shape's apart is too large"))?,
+        ),
         Some(_) => return refuse("not-an-activity", "a role's shape's apart is µm above zero"),
     };
     let facing = match a.get(&3) {
@@ -713,7 +714,10 @@ mod tests {
         );
         assert!(b.stands.is_empty());
         // The other role names no stands: it stands on the ring too, ahead of its members.
-        assert_eq!(ring.arranged(&ring.roles[0]).map(|r| &r.name), Some(&b.name));
+        assert_eq!(
+            ring.arranged(&ring.roles[0]).map(|r| &r.name),
+            Some(&b.name)
+        );
         assert!(ring.shaped() && ring.places_anyone());
         let rows = with(Value::Map(BTreeMap::from([(1, Value::Uint(2))]))).expect("rows");
         assert_eq!(rows.roles[1].shape.map(|a| a.facing), Some(Facing::Front));
