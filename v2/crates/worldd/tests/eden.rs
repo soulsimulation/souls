@@ -6741,7 +6741,7 @@ fn indoor_things_do_what_a_person_asks() {
             }
         }
         drop(served);
-        let _ = std::fs::remove_dir_all(&dir);
+        println!("DEBUG6822 kept {}", dir.display());
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
