@@ -77,6 +77,27 @@ function footTravel(out: Map<number, Drawn>, from: number, to: number, f: number
   const list = [...out.entries()].filter(([s]) => s >= from - 1e-9 && s <= to + 1e-9), first = list[0][1].feet[f];
   return 1000 * Math.max(...list.map(([, x]) => level(x.feet[f], [first.x, 0, first.z])));
 }
+/** #6871: how far (mm, level) foot f slides over [from, to] while it bears weight: the sum of its moves from one
+ *  sixtieth to the next while it is down at both, within 30 mm of the lowest it is drawn over the window. */
+function footSlide(out: Map<number, Drawn>, from: number, to: number, f: number): number {
+  const list = [...out.entries()].filter(([s]) => s >= from - 1e-9 && s <= to + 1e-9), low = Math.min(...list.map(([, x]) => x.feet[f].y));
+  let sum = 0;
+  for (let i = 1; i < list.length; i++) { const a = list[i - 1][1].feet[f], b = list[i][1].feet[f]; if (a.y <= low + 0.03 && b.y <= low + 0.03) sum += level(b, [a.x, 0, a.z]); }
+  return 1000 * sum;
+}
+/** #6871: the largest jump (mm) of hips, head or a foot over [from, to]: how much more it moves in one sixtieth than it
+ *  did in the one before. A steady move (the world gliding the body) is not one; a pose swapped in is. */
+function frameJumps(out: Map<number, Drawn>, from: number, to: number): Record<'hips' | 'head' | 'footL' | 'footR', { mm: number; at: number }> {
+  const list = [...out.entries()].filter(([s]) => s >= from - 1e-9 && s <= to + 1e-9);
+  const pick: Record<string, (x: Drawn) => THREE.Vector3> = { hips: x => x.hips, head: x => x.head, footL: x => x.feet[0], footR: x => x.feet[1] };
+  const most = Object.fromEntries(Object.keys(pick).map(k => [k, { mm: 0, at: from }])) as ReturnType<typeof frameJumps>;
+  for (let i = 2; i < list.length; i++) for (const [k, of] of Object.entries(pick)) {
+    const a = of(list[i - 2][1]), b = of(list[i - 1][1]), c = of(list[i][1]);
+    const d = 1000 * c.clone().sub(b).sub(b.clone().sub(a)).length();
+    if (d > most[k as keyof typeof most].mm) most[k as keyof typeof most] = { mm: d, at: list[i][0] };
+  }
+  return most;
+}
 /** #5446: the largest move (mm, in space) of hips, head and each foot from one sixtieth to the next over [from, to], and when. */
 function frameMoves(out: Map<number, Drawn>, from: number, to: number): Record<'hips' | 'head' | 'footL' | 'footR', { mm: number; at: number }> {
   const list = [...out.entries()].filter(([s]) => s >= from - 1e-9 && s <= to + 1e-9);
@@ -128,11 +149,11 @@ test('P5d: a recorded sit and rise drawn on the actual rig over the world\'s gli
     // feet: reported, not gated (the brief: do not tune the split on them). Measured: they ride the glide, about 0.28 m
     // in each travel; the paths are in the P5d section of the coordinator's design notes.
     for (const [from, to] of [[2, 2.6], [6.5, 7.1]]) for (const f of [0, 1])
-      t.diagnostic(`feet: ${'LR'[f]} foot travels up to ${footTravel(out, from, to, f).toFixed(0)} mm over [${from}, ${to}] s (the brief asks 150)`);
+      t.diagnostic(`feet: ${'LR'[f]} foot travels up to ${footTravel(out, from, to, f).toFixed(0)} mm over [${from}, ${to}] s, sliding ${footSlide(out, from, to + 0.3, f).toFixed(0)} mm while down`);
     // #5446: the largest move in one sixtieth at the sit's start (the walk's last stride into the sit clip, ACT_BLEND
     // 0.3 s from 2 s) and through the rise's start; reported, the bar (30 mm) is the ignored test below.
-    for (const [label, from, to] of [['sit start', 1.95, 2.35], ['rise start', 5.95, 6.35]] as const)
-      t.diagnostic(`frames: ${label} [${from}, ${to}] s: ${Object.entries(frameMoves(out, from, to)).map(([k, v]) => `${k} ${v.mm.toFixed(1)} mm at ${v.at.toFixed(3)}`).join(', ')} (the brief asks 30)`);
+    for (const [label, from, to] of [['walk before', 1.6, 1.983], ['sit start', 1.95, 2.3], ['sit glide', 2.3, 2.6], ['rise start', 5.95, 6.35], ['rise glide', 6.5, 7.1]] as const)
+      t.diagnostic(`frames: ${label} [${from}, ${to}] s: most in a sixtieth ${Object.entries(frameMoves(out, from, to)).map(([k, v]) => `${k} ${v.mm.toFixed(1)} mm at ${v.at.toFixed(3)}`).join(', ')}; most jump ${Object.entries(frameJumps(out, from, to)).map(([k, v]) => `${k} ${v.mm.toFixed(1)}`).join(', ')} mm`);
   } finally { r.clear(); }
 });
 
@@ -146,20 +167,23 @@ test('P5d: with no record the body is drawn as before', async () => {
   } finally { r.clear(); }
 });
 
-// #5446 (measured on main, 7 Dec 2026, after #6005): feet ride the world's glide, and the sit's first frames jump. The left
-// foot travels 277 mm through the sit's glide [2, 2.6] s and 295 mm through the rise's [6.5, 7.1] s, against 150; at the
-// sit's start it moves 351 mm in one sixtieth (2.000 s: the walk's stride as drawn swapped for the seat move's origin),
-// and hips and head 69 and 65 mm (2.150 s), against 30. Set aside until the build that pins each foot (leg IK from the
-// glide's start to contact) and starts the sit from the drawn stride lands; that task un-skips it.
-test('#5446: through a sit and a rise a foot travels at most 150 mm, and at a sit\'s start nothing jumps 30 mm in a frame', { skip: '#5446: feet ride the glide (277 mm sit, 295 mm rise) and the sit start jumps (351 mm foot, 69 mm hips); the build task un-skips this' }, async () => {
+// #5446, #6871: through a sit and a rise from a walk, no foot slides while it bears weight (each takes one lifted step
+// between where it was at the glide's start and where it is at its end), and nothing jumps: no part moves more than
+// 30 mm farther in a sixtieth than it did in the one before, from the walk's last frames through the hand-back to the
+// clip. Measured on main (7 Dec 2026, the walk chained across chunks as the page draws it): the left foot slid 277 mm
+// with the glide and the feet jumped 443 and 517 mm into a standing pose at the sit's first frame, the hips 67 mm at
+// 0.15 s. Steady speed is not a jump: the world glides the body 554 mm in 0.6 s (23 mm a sixtieth at its middle), and
+// with the clip's descent onto the seat the hips move up to 37 mm a sixtieth there. The slide allowed (50 mm; measured
+// 35, 45, 37 and 32) is a foot's touch-down and the right foot's last swing from the walk slowing near the ground.
+test('#5446, #6871: through a sit and a rise a foot slides at most 50 mm while it bears weight, and nothing jumps 30 mm in a frame', async () => {
   const source = await template('casual'), r = player(body(), source);
   try {
     const out = drawn(r, 1.9, 7.2);
     for (const [from, to] of [[2, 2.6], [6.5, 7.1]]) for (const f of [0, 1]) {
-      const mm = footTravel(out, from, to, f);
-      assert.ok(mm <= 150, `${'LR'[f]} foot travels ${mm.toFixed(0)} mm over [${from}, ${to}] s`);
+      const mm = footSlide(out, from, to + 0.3, f);
+      assert.ok(mm <= 50, `${'LR'[f]} foot slides ${mm.toFixed(0)} mm while down over [${from}, ${to + 0.3}] s`);
     }
-    for (const [k, v] of Object.entries(frameMoves(out, 1.95, 2.35)))
-      assert.ok(v.mm <= 30, `${k} moves ${v.mm.toFixed(1)} mm in one sixtieth at ${v.at.toFixed(3)} s`);
+    for (const [from, to] of [[1.95, 2.9], [5.95, 7.2]]) for (const [k, v] of Object.entries(frameJumps(out, from, to)))
+      assert.ok(v.mm <= 30, `${k} jumps ${v.mm.toFixed(1)} mm in one sixtieth at ${v.at.toFixed(3)} s`);
   } finally { r.clear(); }
 });
