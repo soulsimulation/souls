@@ -30,9 +30,9 @@ enum Profile {
 /// pruned.
 const KEPT_DESCENTS: u64 = 8;
 
-/// The world's records the ownership descents have read and checked, by hash (#7045). A record is its hash's bytes, so
-/// a descent asks the world only for the records it has not read yet: after the first, a small change costs the
-/// records on its path, not the whole world. Each record keeps the number of the last descent that read it; one no
+/// The world's public records the ownership descents have read and checked, by hash (#7045). A record is its hash's
+/// bytes, so a descent asks the world only for the records it has not read yet: after the first, a small change costs
+/// the records on its path, not the whole world. A private record is never kept: the world gives it to each actor. Each record keeps the number of the last descent that read it; one no
 /// descent of the last [`KEPT_DESCENTS`] read is dropped, so what is held is about one world's records.
 #[derive(Default)]
 struct Read {
@@ -671,10 +671,8 @@ impl Runtime {
                     continue;
                 }
                 let record: Arc<[u8]> = fetched.next()?.into();
-                if !record.is_empty() {
-                    if !checked(hash, &record) {
-                        return None;
-                    }
+                // A private record is the world's to give each actor, so it is asked for every time.
+                if !record.is_empty() && checked(hash, &record)? {
                     read.records.insert(hash.clone(), (record.clone(), descent));
                 }
                 *slot = Some(record);
@@ -687,20 +685,16 @@ impl Runtime {
 fn public(m: &BTreeMap<u64, Value>) -> bool {
     matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)))
 }
-/// Whether `record` is the record `hash` names, read for its audience as the world hashed it.
-fn checked(hash: &[u8], record: &[u8]) -> bool {
-    let Some(m) = decode(record).ok().map(|d| d.value) else {
-        return false;
-    };
-    let Some(m) = map(&m) else {
-        return false;
-    };
-    let purpose = if public(m) {
+/// Whether `record` is public, if it is the record `hash` names (read for its audience as the world hashed it).
+fn checked(hash: &[u8], record: &[u8]) -> Option<bool> {
+    let v = decode(record).ok()?.value;
+    let public = public(map(&v)?);
+    let purpose = if public {
         Purpose::StatePublic
     } else {
         Purpose::StatePrivate
     };
-    Hash::of(purpose, record).to_bytes() == *hash
+    (Hash::of(purpose, record).to_bytes() == *hash).then_some(public)
 }
 fn now() -> i64 {
     i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX)
