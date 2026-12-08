@@ -18,9 +18,9 @@
 //!   activity as it holds it); `most`, how many such children at most, is part of the meaning, so the kind's hash
 //!   covers it, and a child with none is refused (`entry-value`), as the format bounds every child.
 //!
-//! A `closed` section (9, `{"audience": rule, "fields": [...]}`, the format's section 9) is read for its audience: a
-//! state field with no audience of its own takes the section's (the fields it names declare none, #6968), so every
-//! reader of an entry gets the same kind. The section itself is the view tier's rule and is in no section here.
+//! A `closed` section (9, `{"audience": rule, "fields": [...]}`, the format's section 9) is read for its audience: the
+//! state fields it names, which declare no audience of their own, take the section's (#6968), so every reader of an
+//! entry gets the same kind. The section itself is the view tier's rule and is in no section here.
 //!
 //! Any other meaning section (forms, areas, ...) is refused by name, `entry-section-not-read`, rather than
 //! dropped: a kind named without it would be named by less than its meaning. Sections 20 and up (looks, text, card,
@@ -36,7 +36,17 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
     if e.get("format").and_then(Value::str) != Some("souls-entry/1") {
         return Err("entry-format: not a souls-entry/1 entry".into());
     }
+    // The fields a `closed` section names take its audience (they declare none of their own; the format's section 9,
+    // as `rules::audience_of` reads a need on one).
     let closed = e.get("closed").and_then(|c| c.get("audience"));
+    let named: Vec<&str> = e
+        .get("closed")
+        .and_then(|c| c.get("fields"))
+        .and_then(Value::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(Value::str)
+        .collect();
     let mut out: Vec<(u64, String)> = Vec::new();
     for (key, v) in e.obj().unwrap_or(&[]) {
         let section = match key.as_str() {
@@ -45,7 +55,12 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
             }
             "kind" => (1, quoted(v)?),
             "owner" => (2, quoted(v)?),
-            "state" => (3, numbered_by_n(v, &|n, f| state_field(n, f, closed))?),
+            "state" => (
+                3,
+                numbered_by_n(v, &|n, f| {
+                    state_field(n, f, closed.filter(|_| named.contains(&n)))
+                })?,
+            ),
             "links" => (4, numbered_by_n(v, &link_type)?),
             "points" => (5, in_order(v, point)?),
             "slots" => (6, in_order(v, slot)?),
@@ -189,9 +204,9 @@ fn name(n: &str) -> Result<String, String> {
     quoted(&Value::s(n))
 }
 
-/// A state field, its audience its own, else the `closed` section's (`closed`, #6968).
+/// A state field, its audience the `closed` section's when the section names it (`closed`, #6968), else its own.
 fn state_field(n: &str, f: &Value, closed: Option<&Value>) -> Result<String, String> {
-    let rule = f.get("audience").or(closed).and_then(|a| a.get("rule"));
+    let rule = closed.or(f.get("audience")).and_then(|a| a.get("rule"));
     // A text field with no words yet has `null` for its default: no reference, `{}`.
     let default = match f.get("default") {
         Some(Value::Null) if f.get("type").and_then(Value::str) == Some("text") => {
@@ -376,5 +391,26 @@ mod tests {
                 "{file}: its own kept"
             );
         }
+        // Another rule on another number, and a field with no audience the section does not name: still refused.
+        let entry = |names: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "x:box", "owner": "thing",
+                    "state": {{"count": {{"n": 31, "type": "int", "default": 2}}}},
+                    "closed": {{"audience": {{"rule": "owner"}}, "fields": [{names}]}}}}"#
+            )
+        };
+        let text = entry_to_kind(&entry(r#""count""#)).expect("numbered");
+        let mut kinds = crate::kinds::Kinds::default();
+        let named = kinds.load(&[("box", text.as_str())]);
+        assert_eq!(named.len(), 1, "loaded: {:?}", kinds.refused());
+        let def = kinds.get(named[0].as_str()).expect("its kind");
+        assert_eq!(def.state[&31].audience.as_str(), "owner");
+        let text = entry_to_kind(&entry("")).expect("numbered");
+        let mut kinds = crate::kinds::Kinds::default();
+        assert!(
+            kinds.load(&[("box", text.as_str())]).is_empty(),
+            "not named: no audience"
+        );
+        assert_eq!(kinds.refused()[0].name, "kind-state");
     }
 }
