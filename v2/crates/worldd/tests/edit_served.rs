@@ -94,6 +94,33 @@ struct TestClock {
 static CLOCKS: std::sync::Mutex<BTreeMap<PathBuf, Arc<std::sync::Mutex<TestClock>>>> =
     std::sync::Mutex::new(BTreeMap::new());
 
+/// #7013: what each connection to the world's socket on a test clock waits on: the last intent sent on it (its clock,
+/// actor and sequence) and the socket it went to, by the connection's descriptor. [`socket_answer`] runs the clock until
+/// the world has answered it, so a raw connection's answer comes on a named tick as [`GwSoul`]'s does.
+#[allow(clippy::type_complexity)]
+static WAITS: std::sync::Mutex<
+    BTreeMap<i32, (Arc<std::sync::Mutex<TestClock>>, Id, u64, PathBuf)>,
+> = std::sync::Mutex::new(BTreeMap::new());
+
+/// The socket `s` is connected to.
+fn peer_of(s: &UnixStream) -> Option<PathBuf> {
+    s.peer_addr().ok()?.as_pathname().map(Path::to_path_buf)
+}
+
+/// One intent of `who`'s (sequence `seq`) sent on `s` to a world on `clock`: counted and waited for, and its answer
+/// waited on by [`socket_answer`]. Nothing on the wall clock.
+fn clock_sent(s: &UnixStream, clock: Option<&Arc<std::sync::Mutex<TestClock>>>, who: Id, seq: u64) {
+    use std::os::fd::AsRawFd;
+    let (Some(c), Some(at)) = (clock, peer_of(s)) else {
+        return;
+    };
+    c.lock().unwrap().sent_one();
+    WAITS
+        .lock()
+        .unwrap()
+        .insert(s.as_raw_fd(), (Arc::clone(c), who, seq, at));
+}
+
 /// The world's tick, µs (`answers::Config`'s default).
 const TICK_US: i64 = 50_000;
 
@@ -189,7 +216,14 @@ impl TestClock {
 
 /// [`serve_with`] (no store) on the test clock (#6999, [`TestClock`]).
 fn serve_clocked(w: &Seeded, socket: &Path) -> Served {
-    let s = serve_env(w, socket, None, &[("WORLDD_TEST_CLOCK", "1")]);
+    serve_clocked_env(w, socket, &[])
+}
+
+/// [`serve_clocked`] with `envs` too.
+fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served {
+    let mut all = envs.to_vec();
+    all.push(("WORLDD_TEST_CLOCK", "1"));
+    let s = serve_env(w, socket, None, &all);
     CLOCKS.lock().unwrap().insert(
         w.dir.clone(),
         Arc::new(std::sync::Mutex::new(TestClock {
@@ -1208,6 +1242,23 @@ fn read_answer(v: &Value) -> Got {
 
 /// The next answer on the world's socket.
 fn socket_answer(s: &mut UnixStream) -> Got {
+    use std::os::fd::AsRawFd;
+    let fd = s.as_raw_fd();
+    let wait = WAITS.lock().unwrap().get(&fd).cloned();
+    if let Some((c, who, seq, at)) = &wait
+        && peer_of(s).as_ref() == Some(at)
+    {
+        c.lock().unwrap().until_answered(*who, *seq);
+    }
+    let got = socket_read(s);
+    if wait.is_some() && got.kind != 3 {
+        WAITS.lock().unwrap().remove(&fd);
+    }
+    got
+}
+
+/// The next answer on the world's socket, as it comes.
+fn socket_read(s: &mut UnixStream) -> Got {
     let mut len = [0u8; 4];
     s.read_exact(&mut len).expect("an answer");
     let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
@@ -5044,6 +5095,8 @@ struct Hand {
     sequence: u64,
     /// The crew this Soul last acted in ([`crew_mark`]).
     crew: Option<Id>,
+    /// The world's test clock, when it is served on one ([`TestClock`], #7013).
+    clock: Option<Arc<std::sync::Mutex<TestClock>>>,
 }
 
 /// #5373: a test Soul's walk names the crew it last acted in (walk parameter 4), as the client's `carry to` does, so a
@@ -5077,6 +5130,7 @@ impl Hand {
             lineage: w.root.scope(),
             sequence: 0,
             crew: None,
+            clock: clock_of(&w.dir),
         }
     }
 
@@ -5106,6 +5160,7 @@ impl Hand {
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.s.write_all(&bytes).unwrap();
+        clock_sent(&self.s, self.clock.as_ref(), self.soul, self.sequence);
     }
 
     fn act(&mut self, verb: &str, target: Id, parameters: BTreeMap<u64, Value>) -> Got {
@@ -6699,7 +6754,9 @@ fn stand_crew_env(
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let s = serve_env(&w, &socket, None, envs);
+    // #7013: on the test clock, so each act lands on a named tick and a run repeats.
+    let s = serve_clocked_env(&w, &socket, envs);
+    let clock = clock_of(&w.dir);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
@@ -6714,6 +6771,7 @@ fn stand_crew_env(
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         world.write_all(&bytes).unwrap();
+        clock_sent(&world, clock.as_ref(), creator_id, edits);
         let got = socket_answer(&mut world);
         planned = planned.max(got.version);
         if got.reason != "edit.stale" {
@@ -6775,6 +6833,7 @@ fn stand_crew_env(
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         world.write_all(&bytes).unwrap();
+        clock_sent(&world, clock.as_ref(), creator_id, edits);
         let got = socket_answer(&mut world);
         planned = planned.max(got.version);
         if got.reason != "edit.stale" {
