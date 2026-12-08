@@ -24,9 +24,10 @@
 # souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), souls-mcp (the chat-app connector,
 # which each release moves and starts: release.sh mcp_move), and souls-cost (a service and its timer).
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
-# (souls-alarms, O2 #2731), which it enables and starts: it wakes only worlds that went to sleep, and with none it
-# waits; and the cost meter's timer (souls-cost.timer, #6588), which samples each world's use each minute and starts
-# nothing else. Uninstall stops and disables both. It never reads or
+# (souls-alarms, O2 #2731), which it enables and starts: it wakes only a world it holds asleep (its acknowledged
+# alarm, until the world says awake or an operator says stopped, #6377), and with none it waits; and the cost meter's
+# timer (souls-cost.timer, #6588), which samples each world's use each minute and starts nothing else. Uninstall
+# stops and disables both. It never reads or
 # writes today's units, users, data, proxy, DNS or firewall: it refuses, changing nothing, when anything it would
 # make is already there and not its own (install.state records what it made).
 set -euo pipefail

@@ -112,11 +112,13 @@ test('a look: down, stalled, lag, restart-loop; asleep and stopped are healthy; 
   m.set(W(6), { state: 'stopped', frozen: true, ageMs: 600_000 });         // a planned stop
   m.set(W(7), { state: 'running', frozen: true, ageMs: 600_000 });         // gone to sleep: the directory says so
   m.sleep(W(7));
+  m.set(W(8), { state: 'asleep', frozen: true, ageMs: 600_000 });          // gone to sleep: its health record says so (#6377)
   const t = Date.now();
   const r = await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() });
   const trouble = Object.fromEntries(r.worlds.map((w) => [w.world, w.trouble]));
-  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null });
+  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null });
   assert.equal(r.worlds.find((w) => w.world === W(7)).state, 'asleep');
+  assert.equal(r.worlds.find((w) => w.world === W(8)).state, 'asleep');
   assert.ok(readWorlds(m.root, t).every((row) => row.watcher === t), 'every row shows the last look');
 });
 
@@ -304,7 +306,8 @@ test('M10.2 restarting: one message when a world started three times in 15 minut
 const MIN = 60_000;
 /** How a run ends and what follows, as the supervisor writes each (health.rs `exit_name`, systemd's exit variables). */
 const PLANNED = {
-  'a planned stop, a deploy or a wake (exit 75 is a stop)': ['start', 'ready', 'stop', 'start', 'ready'],
+  'a planned stop, a deploy or a wake': ['start', 'ready', 'stop', 'start', 'ready'],
+  'a sleep (exit 75) and its wake (#6377)': ['start', 'ready', 'asleep', 'start', 'ready'],
   'a deploy while the world is starting': ['start', 'stop', 'start', 'ready'],
   'a planned stop that took too long and was killed': ['start', 'ready', 'exit timeout (killed KILL)', 'start', 'ready'],
   'a first start': ['start', 'ready'],
