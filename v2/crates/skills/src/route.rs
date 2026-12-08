@@ -15,8 +15,8 @@
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
 //!   it walks first to a point beside that body, or sideways past the end of a row of them, that a straight walk
 //!   reaches clear of every body; hemmed in, it steps back and looks again from there; with no step back either (an
-//!   edge behind it), it walks to the middle of a gap ahead between that body and another standing by it that two
-//!   bodies' rooms fit, sliding round that body at the guard's bound (#6185). A standing body never pushes it
+//!   edge behind it), it walks to the middle of a gap ahead, between that body and another standing ahead by it,
+//!   that two bodies' rooms fit, sliding round that body at the guard's bound (#6185). A standing body never pushes it
 //!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
 //!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
@@ -666,8 +666,9 @@ impl Skill for Route {
                 // them, so it never stands in the mouth that walker goes to (#4215, N8).
                 let reach = 2 * (2 * self.room + SLACK);
                 // For its own link, only one farther from the end than itself, or one that touches it: one nearer
-                // the end beside it, held at an edge, is held by it (#6185). A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
-                // one too, so a queue never walls a walker in (#4215).
+                // the end beside it, held at an edge, is held by it (#6185). A walker not waiting that it touches
+                // (within two spaces and two steps): it stands aside from that one too, so a queue never walls a
+                // walker in (#4215).
                 let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
                 let by =
                     near.iter()
@@ -1164,17 +1165,22 @@ impl Route {
             return Some((back, true));
         }
         // No step back either (held at that body's room with an edge behind or beside it): the middle of a gap ahead,
-        // between that body and another standing by it, that two bodies' rooms fit, the nearest first. The guard
-        // keeps that body's room, so the walk slides round it where the straight way would cut through; every other
-        // body is passed clear as before (#6185).
+        // between that body and another standing ahead by it, that two bodies' rooms fit, the nearest first. The
+        // guard keeps that body's room, so the walk slides round it where the straight way would cut through; every
+        // other body is passed clear as before (#6185). A body beside or behind the walker makes no gap ahead: one
+        // ringed in stays held, for the world's make-way.
         if wait {
             return None;
         }
         let room = 2 * self.room + SLACK;
+        let ahead = |q: Vec3| {
+            i128::from(q.x - p.x) * i128::from(d[0]) + i128::from(q.z - p.z) * i128::from(d[1]) > 0
+        };
         let mut gaps: Vec<(i64, Id, Vec3)> = near
             .iter()
             .filter(|n| {
                 (n.position.x != b.x || n.position.z != b.z)
+                    && ahead(n.position)
                     && self
                         .resting
                         .iter()
@@ -1185,10 +1191,7 @@ impl Route {
                 let m = Vec3::new((n.position.x + b.x) / 2, p.y, (n.position.z + b.z) / 2);
                 (len([m.x - p.x, m.z - p.z]), n.id, m)
             })
-            .filter(|(_, _, m)| {
-                i128::from(m.x - p.x) * i128::from(d[0]) + i128::from(m.z - p.z) * i128::from(d[1])
-                    > 0
-            })
+            .filter(|(_, _, m)| ahead(*m))
             .collect();
         gaps.sort_by_key(|g| (g.0, g.1));
         for (_, _, m) in gaps {
