@@ -4030,6 +4030,14 @@ mod taken_tests {
             .collect();
         let mut left = todo.clone();
         let mut now = b.runner.now;
+        // Each walker keeps a body's clearance from every body at rest all the way (both radii, 560 mm): its place is
+        // its walk's goal, never a way into another body.
+        let resting: Vec<Vec3> = at
+            .iter()
+            .filter(|(who, _)| who.counter() % 2 == 0)
+            .map(|(_, p)| *p)
+            .collect();
+        let mut nearest = i128::MAX;
         for _ in 0..600 {
             let done = b.take_places(&left);
             left.retain(|t| !done.contains(&(t.0, t.1)));
@@ -4038,7 +4046,18 @@ mod taken_tests {
             }
             now += 50_000;
             b.step(now);
+            for t in &todo {
+                let p = b.runner.controller.body(t.1).expect("a body").pose.position;
+                for q in &resting {
+                    nearest = nearest
+                        .min((i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt());
+                }
+            }
         }
+        assert!(
+            nearest >= 2 * i128::from(Size::Standard.radius_mm()) * 1000,
+            "a walker came {nearest} µm from a body at rest"
+        );
         let off: Vec<i128> = todo
             .iter()
             .map(|t| {
@@ -4050,5 +4069,65 @@ mod taken_tests {
             off.iter().all(|d| *d <= 150_000),
             "off their places {off:?} µm"
         );
+    }
+
+    /// #6950: a co-member at rest on a walker's very place. The walker's walk to it ends, named, and does not hang: it
+    /// stands as near as the body at rest allows, a body's clearance from it, and names it as what held it off.
+    #[test]
+    fn a_co_member_at_rest_on_a_walkers_place_holds_it_off_by_name() {
+        let (walker, member) = (id(1), id(2));
+        let place = Vec3::new(0, 0, 30 * M);
+        let (mut b, ground) = world(&[(walker, Vec3::new(0, 0, 33 * M)), (member, place)]);
+        b.runner.activity_memberships(
+            [walker, member]
+                .into_iter()
+                .map(|who| (who, BTreeSet::from([id(100)])))
+                .collect(),
+        );
+        let todo = [(id(100), walker, id(200), ground, place, Quat::IDENTITY)];
+        let mut now = b.runner.now;
+        let (mut walk, mut ended, mut nearest) = (None, None, i128::MAX);
+        for _ in 0..600 {
+            if b.take_places(&todo).contains(&(id(100), walker)) {
+                break;
+            }
+            walk = walk.or_else(|| b.place_moves.get(&(id(100), walker)).copied());
+            now += 50_000;
+            for (w, how) in b.step(now) {
+                if Some(w) == walk {
+                    ended = Some(how);
+                }
+            }
+            let p = b
+                .runner
+                .controller
+                .body(walker)
+                .expect("a body")
+                .pose
+                .position;
+            nearest = nearest
+                .min((i128::from(p.x - place.x).pow(2) + i128::from(p.z - place.z).pow(2)).isqrt());
+        }
+        let walk = walk.expect("a walk to the place");
+        let moved = b
+            .runner
+            .controller
+            .body(member)
+            .expect("a body")
+            .pose
+            .position;
+        println!(
+            "walk ended {ended:?}; short {:?}; held off by {:?}; nearest {nearest} µm; the member at rest moved {} µm",
+            b.stopped_short.get(&walk),
+            b.held_off_by.get(&walk),
+            (i128::from(moved.x - place.x).pow(2) + i128::from(moved.z - place.z).pow(2)).isqrt()
+        );
+        assert!(ended.is_some(), "the walk ended");
+        assert_eq!(moved, place, "the member at rest is not moved");
+        assert!(
+            nearest >= 2 * i128::from(Size::Standard.radius_mm()) * 1000,
+            "the walker came {nearest} µm from the member at rest"
+        );
+        assert_eq!(b.held_off_by.get(&walk), Some(&member), "held off by name");
     }
 }
