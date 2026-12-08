@@ -331,6 +331,9 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     if (past) {
       // #5365: the same range again, from the world's history: each page lands on a moment link and plays it at x1
       const fromUs = startMs * 1000, toUs = endMs * 1000, p0 = Date.now();
+      // a world whose Souls stand still writes no bundle after the scene's last one, which then never covers its end: the
+      // subject waves once the scene is over, so the world writes on
+      ctx.log({ who: scene.camera.subject, words: ['act', 'wave', 'for=2s'], answer: await seats[scene.camera.subject].cli('act', 'wave', 'for=2s') });
       const h = await historyCovering({ history: join(world.pageDir, 'world/world/history'), fromUs, toUs, log });
       // the subject's samples (the history names its node `<hex>.0` where the client says `<hex>-0`), not the seek's own
       // place at the range's first moment
