@@ -65,7 +65,7 @@ use crate::links::{
     Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
 };
 use crate::mover::{Body, Surface};
-use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_on, on_pieces};
+use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Value, encode};
@@ -1637,7 +1637,7 @@ impl Town {
         let on =
             |sq: (i32, i32), p: [i64; 2]| open.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
         let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
-        let near = |p: [i64; 2]| nearest_on(&square, p, END_ON_EDGE);
+        let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let o = Open {
             ground,
             place: crate::ground::scene::Xform::IDENTITY,
@@ -1671,7 +1671,7 @@ impl Town {
         let on =
             |sq: (i32, i32), p: [i64; 2]| open.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
         let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
-        let near = |p: [i64; 2]| nearest_on(&square, p, END_ON_EDGE);
+        let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let read = |thing: Id| {
             let o = Open {
                 ground,

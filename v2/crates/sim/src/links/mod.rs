@@ -409,7 +409,7 @@ pub struct Open<'a> {
     /// its passage overlaps, and only one whose middle lies on its square's ground is an end there.
     pub on: &'a dyn Fn((i32, i32), [i64; 2]) -> bool,
     /// The point of the open ground's dry ground nearest a point (mm, the ground's frame) within [`END_ON_EDGE`], if
-    /// any (`crate::routes::nearest_on`): where a link's end there stands, on the ground a body lands on (#6817).
+    /// any (`crate::routes::nearest_dry`): where a link's end there stands, on the ground a body lands on (#6817).
     pub near: &'a dyn Fn([i64; 2]) -> Option<[i64; 2]>,
     /// The doors standing on the open ground, by the doorway each stands in ([`ground_doors`]): a building's outer
     /// door may be a thing of the ground, not of the building.

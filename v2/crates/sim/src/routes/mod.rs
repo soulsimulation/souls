@@ -733,7 +733,6 @@ impl Map {
         };
         let mut ground_meets = Vec::new();
         // The open ground, square by square, and each piece's stretches along its square's edges.
-        let open = open_ground;
         let gv = version(ground);
         // Edge stretches by line: (true for x = c, c) → (lo, hi, square, piece).
         let mut lines: BTreeMap<(bool, i64), Vec<Stretch>> = BTreeMap::new();
@@ -787,7 +786,7 @@ impl Map {
             stack.extend(kids.iter().rev().copied());
         }
         let gdoors = ground_doors(tree, ground)?;
-        // The squares' pieces as cut, where a link's end on the open ground is stood ([`nearest_on`]).
+        // The squares' pieces as cut, where a link's end on the open ground is stood ([`nearest_dry`]).
         let by_square: HashMap<(i32, i32), &[Piece]> =
             cuts.iter().map(|(sq, p)| (*sq, &p.pieces[..])).collect();
         let square = |sq: (i32, i32)| by_square.get(&sq).copied();
@@ -805,7 +804,7 @@ impl Map {
             let m = &m;
             let read = |&(id, place): &(Id, Xform)| {
                 let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
-                let near = |p: [i64; 2]| nearest_on(&square, p, END_ON_EDGE);
+                let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
                 let open = Open {
                     ground,
                     place,
@@ -844,7 +843,7 @@ impl Map {
         }
         // The open ground's own links (gates in walls and fences), then every link's ends as portals.
         let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
-        let near = |p: [i64; 2]| nearest_on(&square, p, END_ON_EDGE);
+        let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let open = Open {
             ground,
             place: Xform::IDENTITY,
@@ -3054,7 +3053,7 @@ fn gap_in(pc: &Piece, bounds: &[[i64; 4]], p: [i64; 2]) -> (u32, i64, [i64; 2]) 
 /// from `square`, as [`Map::spot_near`] finds it there: `p` itself on a piece; else the nearest point of the nearest
 /// piece (in [`squares_at`]'s order), taken a millimetre at a time towards its triangle's middle until it lies on it.
 /// Where a link's end on the open ground stands (#6817), for a reader with the map or without it.
-pub fn nearest_on<'a>(
+pub fn nearest_dry<'a>(
     square: &dyn Fn((i32, i32)) -> Option<&'a [Piece]>,
     p: [i64; 2],
     tol: i64,
