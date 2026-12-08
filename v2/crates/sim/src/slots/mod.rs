@@ -24,7 +24,7 @@
 //!   contact it is handed back onto the floor ([`Controller::stand`]), standing, where it sat. Neither is a jump (P4d):
 //!   over the sit's start-up the world glides the body from where it stands onto its place in the seat
 //!   ([`Controller::glide`], eased), so contact finds it there; from the rise's contact it glides it to the stand point
-//!   over [`STEP_OFF`]. Each glide's line is a way out, as a climb out's is; where it is not (a chair under a table) the
+//!   over [`STEP_OFF`], or at walking pace when the stand point is farther ([`step_off_time`]). Each glide's line is a way out, as a climb out's is; where it is not (a chair under a table) the
 //!   body is handed over at contact as before. A body that stood in a standing slot (its point is where the feet
 //!   are, perhaps raised: a lectern, a stage) is never glided or handed over at once: from the slot's point, its height
 //!   kept, the world carries it to the stand point at walking speed and no faster up or down than a walk climbs
@@ -491,9 +491,21 @@ pub fn placed_off(
 /// A rise's step off its seat, µm, below which the body is stood at the stand point at once (less than a tick's walk).
 pub const STEP_OFF_MIN: i64 = 50_000;
 
-/// How long a rise's step off its seat takes, from its contact: as long as a sit's lowering (P4d). It outlasts the
-/// rise's move; a walk asked meanwhile waits for its landing ([`crate::host::Runner`]).
+/// How long a rise's step off its seat takes at least, from its contact: as long as a sit's lowering (P4d). It outlasts
+/// the rise's move; a walk asked meanwhile waits for its landing ([`crate::host::Runner`]). A longer step takes longer
+/// ([`step_off_time`]).
 pub const STEP_OFF: Micros = 600_000;
+
+/// How long a rise's step off its seat takes over `len` µm, from its contact (#6823): [`STEP_OFF`], or as long as a walk
+/// ([`crate::gaits::WALK`]) takes over it when that is longer. A seat whose stand point is metres from it (a boat's
+/// seat and the bank it is boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in
+/// [`STEP_OFF`] (4.5 m in 0.6 s was 7.5 m/s, faster than any gait).
+pub fn step_off_time(len: i64) -> Micros {
+    let speed = crate::gaits::WALK.speed.unsigned_abs().max(1);
+    let walked = u128::from(len.unsigned_abs()) * 1_000_000;
+    let walked = walked.div_ceil(u128::from(speed));
+    STEP_OFF.max(Micros::try_from(walked).unwrap_or(Micros::MAX))
+}
 
 /// The world's carry of a climb out (E11d) or of its rest after a restart: along a straight line to `to` on `floor` at
 /// walking speed, waiting at its end while another body stands there (#4215).
@@ -1853,7 +1865,7 @@ impl Slots {
 
     /// Runs a due timer through [`Moves::fire`], then does what it means for a seat: at a sit's contact the body is
     /// handed into the slot, at a rise's onto the floor where it sat (its surface in `floors`) and carried to the stand
-    /// point over [`STEP_OFF`] ([`Controller::glide`]), and the seat is released; a sit done leaves it seated; a sit cancelled before contact releases the seat. Returns what the move
+    /// point over [`step_off_time`] ([`Controller::glide`]), and the seat is released; a sit done leaves it seated; a sit cancelled before contact releases the seat. Returns what the move
     /// did and the hand-off made, or why it could not be (the move is then cancelled by that name: a rise's body stays
     /// seated, a sit's seat is released).
     #[allow(clippy::too_many_arguments)]
@@ -2029,7 +2041,7 @@ impl Slots {
     /// seat's point and carried by the world at walking speed in a straight line to the floor, never appearing there
     /// ([`ClimbOut`]). `off-surface` when there is no floor within [`CLIMB_BOUND`] by a way out: the body stays seated.
     /// With `step_off` (a rise's contact), a body rising at the stand point is put on its feet where it sat and glided
-    /// there in a straight line over [`STEP_OFF`], eased ([`Controller::glide`]): standing up is a step off the seat,
+    /// there in a straight line over [`step_off_time`], eased ([`Controller::glide`]): standing up is a step off the seat,
     /// never a jump to the stand point. Without it (a claim that took the legs), it stands there at once. A body that
     /// sat (not lay) stands facing the way the seat faces (P4d D5), under `driver`. A body that stood in its slot (a
     /// lectern, a stage, a phone box: #5669) is carried from the slot's point, its height kept, along a way out at
@@ -2156,7 +2168,8 @@ impl Slots {
             // out below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to
             // it: it is never set down beside its seat past a cut; it climbs out below instead.
             if !stood && (on_exit || way) {
-                if !step_off || (dx * dx + dz * dz).isqrt() < i128::from(STEP_OFF_MIN) || !way {
+                let len = (dx * dx + dz * dz).isqrt();
+                if !step_off || len < i128::from(STEP_OFF_MIN) || !way {
                     let h = c.stand(body, driver, placed, now)?;
                     self.face_seat(c, at, body, driver)?;
                     return Ok(h);
@@ -2171,7 +2184,8 @@ impl Slots {
                     crate::controller::Glide {
                         to: placed.pose.position,
                         from_at: now,
-                        by: now.saturating_add(STEP_OFF),
+                        by: now
+                            .saturating_add(step_off_time(i64::try_from(len).unwrap_or(i64::MAX))),
                         land: Some(at.floor),
                     },
                 )?;

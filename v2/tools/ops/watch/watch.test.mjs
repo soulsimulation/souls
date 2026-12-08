@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
+import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
 import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
 import { TEST_LINE, dailyMarkdown, facts, factsMarkdown, publicNames, reportSince, room, run, sinceMarkdown, sink, tickShare, worldList } from './watch.mjs';
 
@@ -907,4 +908,36 @@ test('#6527 --daily prints the day\'s table by public name, ticks on time since 
   assert.match(text, /\| eden \| 99\.99 % \| 0 \| - \| 1 \| 2 \| 99\.50 % \| 512 MB of 2048 MB \(25 %\) \| 0 % \| not metered \| complete \|/);
   assert.match(text, /\| unlisted-1 \| no record \| - \| - \| - \| - \| 100\.00 % \| - \| - \| not metered \| cut: at least \|/);
   for (const n of [1, 2]) assert.ok(!text.includes(W(n)), 'no world id in the public text');
+});
+
+test('#6588 A2 a world with yesterday\'s day file has its dollars, one without has null; the line says "example price" until the invoice', async () => {
+  const m = machine(), t = Date.now(), day = utcDay(t - DAY_MS), at = Date.parse(`${day}T12:00:00Z`);
+  m.set(W(1), { state: 'running' });
+  m.set(W(2), { state: 'running' });
+  const body0 = await look(m.root, { ...fresh(m), now: () => t });
+  assert.deepEqual(body0.worlds.map((w) => w.cost_usd_day), [null, null], 'no day file: null, never 0');
+  assert.deepEqual(body0.cost, { day, example_price: true });
+  // The meter's day file for yesterday (UTC): W(1) up an hour, a core busy and 1 GiB held; W(2) never sampled.
+  const samples = [
+    { at_ms: at, world: W(1), pid: 7, cpu_s: 0, rss_bytes: 2 ** 30, disk_bytes: 1e9 },
+    { at_ms: at + 3_600_000, world: W(1), pid: 7, cpu_s: 3600, rss_bytes: 2 ** 30, disk_bytes: 1e9 },
+  ];
+  mkdirSync(join(m.root, 'health', 'cost'), { recursive: true });
+  writeFileSync(join(m.root, 'health', 'cost', `${day}.jsonl`), samples.map((s) => JSON.stringify(s)).join('\n') + '\n');
+  const body = await look(m.root, { ...fresh(m), now: () => t });
+  const u = unitPrices(JSON.parse(readFileSync(PRICES, 'utf8')));
+  const [one, two] = body.worlds.map((w) => w.cost_usd_day);
+  assert.ok(Math.abs(one - (3600 * u.processor + u.memory + u.local_disk)) < 1e-9, `${one}: an hour's core, GiB and GB`);
+  assert.equal(two, null, 'a world the day file does not have');
+  const names = new Map([[W(1), 'one'], [W(2), 'two']]);
+  const text = dailyMarkdown('m1', body, names);
+  assert.match(text, new RegExp(`\\| one \\|.*\\| \\${money(one).replace('.', '\\.')} \\(example price\\) \\|`));
+  assert.match(text, /\| two \|.*\| not metered \|/);
+  // The owner's invoice in prices.json: the same dollars, and no "example price".
+  const invoice = join(m.root, 'prices.json'), p = JSON.parse(readFileSync(PRICES, 'utf8'));
+  p.machine.source = "The owner's invoice of 1 Dec 2026";
+  writeFileSync(invoice, JSON.stringify(p));
+  const billed = await look(m.root, { ...fresh(m), now: () => t, prices: invoice });
+  assert.deepEqual(billed.cost, { day, example_price: false });
+  assert.doesNotMatch(dailyMarkdown('m1', billed, names), /example price/);
 });

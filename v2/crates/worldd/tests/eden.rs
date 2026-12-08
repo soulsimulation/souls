@@ -2046,7 +2046,9 @@ fn c22_a2_the_desks_write_ends_done() {
 /// #1960 seat approach: a boat afloat is boarded from the bank. Its seat's stand point is on the water, with no ground
 /// within a form's reach of it; the seat's `board_mm` lets the world move it to the nearest clear ground within that of
 /// the seat, from which the straight step onto the seat crosses no other solid (`worldd::places`). Born on the bank, a
-/// Soul rides the boat (a walk to that point, then the sit), rises, and is set down on that ground, the bank.
+/// Soul rides the boat (a walk to that point, then the sit), rises, and is set down on that ground, the bank. The rise
+/// answers before its step off lands (P4d), and a step of metres is walked (#6823, `sim::slots::step_off_time`): the
+/// body is read once it stands still.
 fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank: f64) {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
@@ -2056,7 +2058,17 @@ fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank
     let seated = track(&dir).last().map(|b| (b.2, b.3));
     let rose = soul.act("eden:rise", None, BTreeMap::new());
     println!("rise: {rose:?}");
-    let off = track(&dir).last().map(|b| (b.2, b.3));
+    let answered = track(&dir).last().map(|b| (b.2, b.3));
+    let mut off = answered;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(500));
+        let now = track(&dir).last().map(|b| (b.2, b.3));
+        if now == off {
+            break;
+        }
+        off = now;
+    }
+    println!("at the rise's answer at {answered:?} m");
     println!("in the seat at {seated:?} m; off it at {off:?} m");
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
@@ -2135,7 +2147,8 @@ fn a_soul_rows_the_harbour_rowing_boat_out_and_gets_off_at_its_landing() {
             break;
         }
     }
-    std::thread::sleep(Duration::from_secs(2));
+    // The step off onto the quay, metres from the oars, is walked (#6823).
+    std::thread::sleep(Duration::from_secs(4));
     let home = punt_place(&dir, boat);
     let end = last_places(&dir);
     println!("off at its landing: {off:?}; the boat at {home:?} m; the body {end:?}");
@@ -4413,7 +4426,8 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         }
     }
     println!("rise at the plank: {off:?}");
-    std::thread::sleep(Duration::from_secs(2));
+    // The step off to the plank, 3.75 m, is walked (#6823): 2.7 s from the rise's contact.
+    std::thread::sleep(Duration::from_secs(4));
     let stood = track(&dir).last().copied();
     println!("the body's last logged place: {stood:?}");
     let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
@@ -4495,8 +4509,13 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         h.pose.position.x as f64 / 1e6,
         h.pose.position.z as f64 / 1e6,
     );
-    let d = ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
-    assert!(d < 1.5, "out at the plank: {d:.2} m from it");
+    // Handed out where it sat (P4d: standing up is a step off the seat, never a jump to the stand point), and stepped
+    // to the plank (`stood`, above) at walking pace (#6823). Its seat, slot 1, is 0.65 m from the punt's middle on the
+    // side away from the plank, 3.1 m out on the other (`content/kinds/vehicles/rowing_punt.json`).
+    let k = -0.65 / 3.1;
+    let (sx, sz) = (hx + (px - hx) * k, hz + (pz - hz) * k);
+    let d = ((x - sx).powi(2) + (z - sz).powi(2)).sqrt();
+    assert!(d < 0.3, "out where it sat: {d:.2} m from its seat");
 }
 
 /// 0.131 parity C25 (#3688): one Soul, born at `at` (`x,z` m), does each `(today's id, form, ending)` in turn on a
