@@ -45,8 +45,8 @@ test('refusals: each broken page names its problem', () => {
   assert.ok(codes(page(FM, '# A page\n\nRun it from /Users/someone/souls.')).includes('private.local-path'));
   // the Souls client's own place is the one path under `~/` a page may name
   assert.deepEqual(codes(page(FM, '# A page\n\nEvery client command is `node ~/souls/soul.mjs <command>`, from any folder.')), []);
-  assert.ok(codes(page(FM, '# A page\n\nKeep it in `~/projects/x`.')).includes('private.local-path'));
-  assert.ok(codes(page(FM, '# A page\n\nKeep it in ~/soulsmith/x or ~/souls-old/x.')).includes('private.local-path'));
+  assert.ok(codes(page(FM, '# A page\n\nKeep it in `~/projects/x`.')).includes('private.local-path'));   // scrub-guard: allow (a made-up path the docs check must refuse)
+  assert.ok(codes(page(FM, '# A page\n\nKeep it in ~/soulsmith/x or ~/souls-old/x.')).includes('private.local-path'));   // scrub-guard: allow (a made-up path the docs check must refuse)
   assert.ok(codes(page(FM, '# A page\n\nRun `node ~/souls/soul.mjs look` from /home/someone/souls/.')).includes('private.local-path'));
   assert.ok(codes(page(FM, '# A page\n\n```\ncurl http://127.0.0.1:4980/\n```')).includes('private.local-host'));
   assert.ok(codes(page(FM, '# A page\n\nThe box at 192.168.1.20.')).includes('private.ip'));
