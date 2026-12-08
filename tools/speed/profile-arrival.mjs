@@ -92,6 +92,8 @@ try {
   // #5957: a program linked after the card is counted 10 s later; Live may come after the card too
   // and the frame intervals of the 10 s after the card (the steady frame)
   await page.waitForFunction(() => window.__arr.frames && (!window.__arrivalPrograms || typeof window.__arrivalPrograms.later === 'number'), null, { timeout: 13_000, polling: 250 }).catch(() => {});
+  // a slowed public load can read Live more than 10 s after the card: wait for it (up to a minute) rather than leave it out
+  await page.waitForFunction(() => window.__arr.marks.live !== undefined, null, { timeout: 60_000, polling: 250 }).catch(() => {});
   frames = await page.evaluate(() => window.__arr.frames ?? null);
   arrivalPrograms = await page.evaluate(() => window.__arrivalPrograms ?? null);
   renderer = await page.evaluate(() => { try { const g = document.createElement('canvas').getContext('webgl2') ?? document.createElement('canvas').getContext('webgl'); const x = g?.getExtension('WEBGL_debug_renderer_info'); return g ? String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)) : null; } catch { return null; } });
