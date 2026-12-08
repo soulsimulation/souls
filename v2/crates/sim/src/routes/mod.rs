@@ -11,7 +11,8 @@
 //! - **Coarse.** A search (A*, the heuristic the straight distance in the ground's frame) over portals: within a
 //!   piece, from each portal to each other; across a link, from one end to the other, never straight back across
 //!   the link just crossed. The distance between two portals of one piece is its line inside the piece (below),
-//!   computed on first use and cached with the piece.
+//!   computed on first use and cached with the piece; the start's leg to a portal of its piece, and a portal's leg to
+//!   the goal on the goal's piece, are lines inside the piece too (#6717), never straight through what stands on it.
 //! - **Fine.** Inside one piece, done as a walker enters it, the shortest line on the piece (#5595): straight where
 //!   the two ends walk straight to each other (a walk across the triangles the segment passes, exact integer side
 //!   tests). Else a search over its triangles by the distance between their middles and string pulling (the funnel)
@@ -2438,7 +2439,10 @@ impl Map {
 
     /// A* over portals from `from` to `to` for a body with `has`: whether the goal was reached (the way back is left in
     /// `seen`), how many portals were taken from the queue, and the links it came to and could not use, each with
-    /// why and how near its far end is to the goal.
+    /// why and how near its far end is to the goal. The start's leg to each portal of its piece, and each portal's leg
+    /// to the goal on the goal's piece, is the line inside that piece, as between two portals (#6717): a straight
+    /// leg cuts through what stands on the piece, so the way to a portal behind a building beside the walker looked
+    /// as short as the way through the portal at its side, and walkers walked to one edge and back round to another.
     fn search(
         &self,
         sc: &mut Scratch,
@@ -2453,8 +2457,8 @@ impl Map {
         let goal_w = self.world(to.piece, to.at);
         let goal_xz = [to.at[0], to.at[2]];
         let start_xz = [from.at[0], from.at[2]];
-        // From a piece back to it (a shore left and come back to): the start's and the goal's legs are lines inside
-        // it, not straight, or the way round a pond would look as short as the way across.
+        // From a piece back to it (a shore left and come back to): the direct line inside it is weighed by
+        // [`Map::route`], not here, so the goal is reached from the start's piece only after leaving it.
         let same = from.piece == to.piece;
         // Ties between ways of one cost are broken by where things are, never by their numbers (#5963): a local
         // rebuild numbers the portals of the squares it cuts again otherwise than a whole build, and both must choose
@@ -2495,11 +2499,7 @@ impl Map {
                 continue;
             }
             let mid = self.portals[p as usize].mid();
-            let g = if same {
-                self.run(sc, from.piece, start_xz, mid)
-            } else {
-                len2(start_xz, mid) as u32
-            };
+            let g = self.run(sc, from.piece, start_xz, mid);
             let h = h_of(self, p);
             relax(
                 &mut sc.seen,
@@ -2535,11 +2535,7 @@ impl Map {
                 // direct route, which [`Map::route`] weighs against this search.
                 if q == to.piece && !(same && sc.seen[u as usize].3 == q) {
                     let mid = self.portals[u as usize].mid();
-                    let d = if same {
-                        self.run(sc, q, mid, goal_xz)
-                    } else {
-                        len2(mid, goal_xz) as u32
-                    };
+                    let d = self.run(sc, q, mid, goal_xz);
                     relax(&mut sc.seen, &sc.closed, &mut heap, goal, g + d, 0, u, q);
                 }
                 for k in 0..self.pieces[q as usize].portals.len() {
