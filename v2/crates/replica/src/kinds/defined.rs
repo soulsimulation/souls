@@ -18,7 +18,9 @@
 //! - `kind.floor-outside`: a record that declares floors, stairs or ladders with no `geometry.bounds_mm`, or a floor
 //!   that reaches outside them (#6859);
 //! - `kind.place-outside`: a record with a slot that admits a body and no `geometry.bounds_mm`, or such a slot whose
-//!   point lies outside them (#6877); a length of such a place past [`BOUNDS_MOST_MM`] is `kind.too-large`;
+//!   point, or the space its other bodies take (`fits_mm`), reaches outside them (#6877); a length of such a place
+//!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
+//! - `kind.board-too-far`: such a place boarded from farther than [`BOARD_MOST_MM`] (`board_mm`);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -58,6 +60,9 @@ pub const BOUNDS_MOST_MM: i64 = 1_000_000;
 /// A ring of forms that start each other by timer must take at least this long to go round, µs (one tick, 50 ms), so
 /// one record never fires every tick for ever.
 pub const TIMER_LEAST_US: i64 = 50_000;
+/// The farthest a creator's place for a body is boarded from (`board_mm`, #6877): content's farthest, a boat moored off
+/// a bank. The world's search for clear ground to board from grows with it (`worldd::places::board_from`).
+pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, and those beside its meaning.
 const SECTIONS: [&str; 15] = [
     "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
@@ -357,10 +362,22 @@ fn places_within(entry: &Json) -> Result<(), Why> {
             continue;
         }
         let what = |k: &str| format!("slots.{name}.{k}");
-        row(d.get("fits_mm"), 3, &what("fits_mm"))?;
-        for k in ["apart_mm", "board_mm"] {
-            if let Some(v) = d.get(k) {
-                mm(v, &what(k))?;
+        let fits = row(d.get("fits_mm"), 3, &what("fits_mm"))?;
+        if let Some(v) = d.get("apart_mm") {
+            mm(v, &what("apart_mm"))?;
+        }
+        // Boarded from clear ground at most [`BOARD_MOST_MM`] off (a boat moored off a bank): the world searches rings
+        // out to it for each such place it registers, so a farther one is refused, never searched.
+        if let Some(v) = d.get("board_mm") {
+            let board = mm(v, &what("board_mm"))?;
+            if !(0..=BOARD_MOST_MM).contains(&board) {
+                return Err((
+                    "kind.board-too-far",
+                    format!(
+                        "{} is {board} mm; a place is boarded from 0 to {BOARD_MOST_MM} mm off",
+                        what("board_mm")
+                    ),
+                ));
             }
         }
         if let Some(p) = d.get("stand").and_then(Json::str)
@@ -380,14 +397,16 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                 "a record with a slot that admits a body states geometry.bounds_mm [x, y, z] in whole mm".to_owned(),
             ));
         };
-        // Each value is within a kilometre, so twice one is within `i64`.
-        let within = |at: i64, span: i64| 2 * at.abs() <= span;
-        if !within(at[0], w) || !within(at[2], dd) || !(0..=h).contains(&at[1]) {
+        // Each value is within a kilometre, so twice one is within `i64`. The space a place's other bodies take
+        // (`fits_mm`, centred on its point, where a slot holds more than one) lies within the bounds too.
+        let (fx, fz) = fits.as_ref().map_or((0, 0), |f| (f[0].abs(), f[2].abs()));
+        let within = |at: i64, size: i64, span: i64| 2 * at.abs() + size <= span;
+        if !within(at[0], fx, w) || !within(at[2], fz, dd) || !(0..=h).contains(&at[1]) {
             return Err((
                 "kind.place-outside",
                 format!(
-                    "slots.{name}.at_mm {at:?} mm lies outside geometry.bounds_mm [{w}, {h}, {dd}]; a body's place is on \
-                     the thing"
+                    "slots.{name}.at_mm {at:?} mm (fits_mm across x and z {fx}, {fz}) reaches outside \
+                     geometry.bounds_mm [{w}, {h}, {dd}]; a body's place is on the thing"
                 ),
             ));
         }
@@ -1033,7 +1052,6 @@ mod tests {
                 "[0, 0, 500]",
                 r#", "apart_mm": 9223372036854775807"#,
             ),
-            ("[0, 450, 0]", "[0, 0, 500]", r#", "board_mm": 1000001"#),
             (
                 "[0, 450, 0]",
                 "[0, 0, 500]",
@@ -1046,6 +1064,49 @@ mod tests {
                 "{at} {front} {more}"
             );
         }
+        // The space a slot's other bodies take lies on the thing too: centred on its point, within the bounds.
+        assert_eq!(
+            place(
+                b,
+                "[0, 450, 0]",
+                "[0, 0, 500]",
+                r#", "fits_mm": [440, 10, 440]"#
+            ),
+            Ok(())
+        );
+        for (at, fits) in [
+            ("[0, 450, 0]", "[441, 10, 100]"),
+            ("[0, 450, 0]", "[100, 10, 441]"),
+            ("[100, 450, 0]", "[300, 10, 100]"),
+            ("[0, 450, 0]", "[1000000, 10, 1000000]"),
+        ] {
+            assert_eq!(
+                place(b, at, "[0, 0, 500]", &format!(r#", "fits_mm": {fits}"#)),
+                Err("kind.place-outside"),
+                "{at} {fits}"
+            );
+        }
+        // Boarded from at most 4 m off; farther is refused by name, never searched.
+        assert_eq!(
+            place(b, "[0, 450, 0]", "[0, 0, 500]", r#", "board_mm": 4000"#),
+            Ok(())
+        );
+        for board in ["4001", "1000000", "-1"] {
+            assert_eq!(
+                place(
+                    b,
+                    "[0, 450, 0]",
+                    "[0, 0, 500]",
+                    &format!(r#", "board_mm": {board}"#)
+                ),
+                Err("kind.board-too-far"),
+                "{board}"
+            );
+        }
+        assert_eq!(
+            place(b, "[0, 450, 0]", "[0, 0, 500]", r#", "board_mm": 1000001"#),
+            Err("kind.too-large")
+        );
         assert_eq!(
             place(b, "[0, 450]", "[0, 0, 500]", ""),
             Err("kind.invalid"),
