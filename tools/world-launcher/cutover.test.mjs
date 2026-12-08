@@ -350,7 +350,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   // the directory's world list names them; quiet is unlisted
   const { createServer } = await import('node:http');
   const directory = createServer((req, res) => res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' })
-    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000, souls: 3 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
+    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000, souls: 3, activities: 1 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, started = [];
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, v2DirectoryUrl: `http://127.0.0.1:${D}`,
@@ -364,6 +364,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
   assert.deepEqual(list.worlds.map(w => w.slug).sort(), ['eden', 'fresh'], 'the unlisted, previewed and archived routes are not listed');
   assert.equal(fresh.souls, 3, '26 Nov: the Souls in it now, from the directory\'s row');
+  assert.equal(fresh.activities, 1, '#6808: its started joint activities, from the directory\'s row');
 
   const page = await get('/w/fresh/');
   assert.equal(page.status, 200); assert.equal(page.headers.get('x-souls-engine'), 'new');
@@ -502,7 +503,7 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
   // the directory's world list counts the Souls in eden now (worldd's health.json, read by directoryd's list)
   const { createServer } = await import('node:http');
   let directoryAsked = 0;
-  const directory = createServer((req, res) => { directoryAsked += req.url === '/v1/worlds'; res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden', souls: 4 }] })); });
+  const directory = createServer((req, res) => { directoryAsked += req.url === '/v1/worlds'; res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden', souls: 4, activities: 2 }] })); });
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
   t.after(() => directory.close());
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, asked = [];
@@ -543,6 +544,9 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
   // 26 Nov: the registry's 23 is the old engine's count (the homepage showed "Eden 2026 · 23 Souls" while Explore listed 4):
   // the card shows the Souls in it now, the directory's count, and no "things" figure from the old engine
   assert.deepEqual([listed.souls, listed.entities], [4, null], 'the new engine\'s Souls, not the old engine\'s 23 Souls and 5020 things');
+  // #6808: a moved world's started joint activities are its directory row's; a world the old engine runs counts none
+  const all = (await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds;
+  assert.deepEqual(all.map(w => [w.slug, w.activities]).sort(), [['eden', 2], ['other', null]]);
   // the list asks the directory at most every 10 s, whatever the page asks
   for (let i = 0; i < 20; i++) await fetch(`${base}/__sim/worlds.json`).then(r => r.arrayBuffer());
   assert.equal(directoryAsked, 1, 'twenty more lists, no more asks of the directory');
