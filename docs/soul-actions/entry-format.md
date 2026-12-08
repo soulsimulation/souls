@@ -877,6 +877,16 @@ hand-written entries, which keep their bytes; for those the check compares apart
 engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`) reads past `from`; `raise_a_toast` is the first entry
 published from a short file.
 
+Two sides and a score (#6490) are written with these blocks and nothing else: the pétanque piste
+(`content/activities/petanque_piste.json`) and the quiz (`content/activities/quiz.json`) each have two open roles of
+the same `most`, `side_a` and `side_b`, so a plain join fills them evenly (the open role with the fewest holders); an
+`int` field per side whose name ends in `_score`, raised by a form's `set` with `by: 1` while neither count has reached the target (two `state` needs `at_most`); a `winner` enum and a `phase`
+enum that `roles.now.stage` names; a form per side that anyone may send once a `state` need `at_least` the target is
+met, setting `winner` and `phase` `over`; and `new_game`, which sets them back. A form's `who` names one link, so
+"anyone on a side" is written as `anyone` for the end and the new game: the end is guarded by the count, and a new game
+by nobody, so a game a group walked away from can be started again. The result stays on the thing until the
+next game. The Soul client's `to_join` line says a thing's stage, its other enum fields and its `_score` counts.
+
 ### Unsupported top-level activity sections
 
 `standing` and `pair` are not entry sections: the validator's closed `SECTIONS` table rejects them. Earlier

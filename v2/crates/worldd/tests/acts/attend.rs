@@ -235,7 +235,9 @@ fn entry(kind: &str) -> Json {
         TENT => include_str!("../../../../../content/kinds/containers/tent.json"),
         CARD_GAME => include_str!("../../../../../content/kinds/games/card_game.json"),
         POOL => include_str!("../../../../../content/kinds/play/pool_table.json"),
-        PETANQUE => include_str!("../../../../../content/kinds/play/petanque_piste.json"),
+        // #6490: a thing of one standing slot of six bodies, the piste's entry before it had two sides (its live entry
+        // has one-body places now); this test is about a slot of several bodies across a restart, not about pétanque.
+        PETANQUE => include_str!("one_slot_of_six.json"),
         DANCE_FLOOR => include_str!("../../../../../content/kinds/together/dance_floor.json"),
         PIANO => include_str!("../../../../../content/kinds/rest/piano.json"),
         AUDIENCE => include_str!("../../../../../content/kinds/hall/audience_floor.json"),
