@@ -358,9 +358,6 @@ pub struct Bodies {
     step_back: BTreeMap<Id, StepBack>,
     /// Each member's walk to its place in an activity (0.135 G3), by (activity, body).
     place_moves: BTreeMap<(Id, Id), Id>,
-    /// #6481: a member whose walk to its place ended short of it or could not start: the walks it has had, and the
-    /// calls of [`Bodies::take_places`] (ticks) it waits before the next, by (activity, body).
-    place_tries: BTreeMap<(Id, Id), (u32, u32)>,
     /// Each body the rule put to sleep on the ground: the driver holding it lying.
     sleeping: BTreeMap<Id, Driver>,
     /// The things with a seat in each room, by kind (#3178): under the floor each seat is on and each node above its
@@ -619,7 +616,6 @@ impl Bodies {
             wind_moves: BTreeMap::new(),
             step_back: BTreeMap::new(),
             place_moves: BTreeMap::new(),
-            place_tries: BTreeMap::new(),
             sleeping: BTreeMap::new(),
             rooms: BTreeMap::new(),
         })
@@ -3095,15 +3091,10 @@ impl Bodies {
     /// Members taking their places (0.135 G3, `sim::activity::places`): `(activity, body, Soul, node, place,
     /// facing)`, the place in `node`'s axes. Each walks there by the path every walk intent takes
     /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 5 cm only turns. The
-    /// place is a target, never a constraint: a walk that ends short, or cannot start, is tried again a second later,
-    /// four walks in all (#6481: in a crowd another body stands in the way until it has taken its own place), then
-    /// ends the taking where the member stands, and a
+    /// place is a target, never a constraint: a walk that ends short, or cannot start, still ends the taking, and a
     /// seated member, or one no longer on `node`, is placed where it is. A walk to a place no longer in `todo` (its
     /// member left) ends. Returns the members that have taken their places, by (activity, body).
     pub fn take_places(&mut self, todo: &[(Id, Id, Id, Id, Vec3, Quat)]) -> Vec<(Id, Id)> {
-        // #6481: how many walks a member is given to reach its place, and the ticks between two (a second).
-        const PLACE_WALKS: u32 = 4;
-        const PLACE_WAIT: u32 = 20;
         let gone: Vec<((Id, Id), Id)> = self
             .place_moves
             .iter()
@@ -3117,8 +3108,6 @@ impl Bodies {
                 self.live.remove(&body);
             }
         }
-        self.place_tries
-            .retain(|(a, b), _| todo.iter().any(|t| (t.0, t.1) == (*a, *b)));
         let mut done = Vec::new();
         for &(activity, body, _, node, to, facing) in todo {
             let Some(m) = self.runner.controller.body(body) else {
@@ -3141,39 +3130,13 @@ impl Bodies {
                     continue;
                 }
                 self.place_moves.remove(&(activity, body));
+            } else if !near
+                && let Ok(id) = self.mint.mint()
+                && self.walk_own(body, node, to, id, activity).is_ok()
+            {
+                self.place_moves.insert((activity, body), id);
+                continue;
             }
-            // #6481: one not there (its walk ended short of the place, or could not start: another body stood in the
-            // way, or on it) walks again once others have moved, up to PLACE_WALKS walks, PLACE_WAIT ticks apart;
-            // then it keeps where it stands, as before.
-            if !near {
-                let (walks, wait) = self.place_tries.entry((activity, body)).or_insert((0, 0));
-                if *walks < PLACE_WALKS {
-                    if *wait > 0 {
-                        *wait -= 1;
-                        continue;
-                    }
-                    *walks += 1;
-                    *wait = PLACE_WAIT;
-                    let walks = *walks;
-                    if let Ok(id) = self.mint.mint() {
-                        match self.walk_own(body, node, to, id, activity) {
-                            Ok(()) => {
-                                self.place_moves.insert((activity, body), id);
-                            }
-                            Err(r) => eprintln!(
-                                "i6481: {} place walk {} refused: {r:?}",
-                                body.counter(),
-                                walks
-                            ),
-                        }
-                    }
-                    continue;
-                }
-            }
-            if !near {
-                eprintln!("i6481: {} keeps where it stands, {} µm short", body.counter(), (dx * dx + dz * dz).isqrt());
-            }
-            self.place_tries.remove(&(activity, body));
             // Arrived (or the walk could not start): turn to the place's facing, by a driver of its legs.
             let c = &mut self.runner.controller;
             let turn = SkillShape {
