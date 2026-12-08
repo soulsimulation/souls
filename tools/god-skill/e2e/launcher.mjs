@@ -53,7 +53,7 @@ async function shot(name) { const file = join(out, `${name}.png`); await page.sc
 // ---------- the launcher (own process, own data, fake minds)
 const env = { ...process.env, ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', TYPESAFE_API_KEY: '', BRAIN_MODE: 'fake', SEED_NATIVES: '0' };
 const logFd = openSync(join(out, 'launcher.log'), 'a');
-const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', '/worlds', '--web', web, '--mars-web', marsWeb, '--dev-auth'], { cwd: root, env, stdio: ['ignore', logFd, logFd] });
+const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', '/worlds', '--web', web, '--mars-web', marsWeb, '--dev-auth'], { cwd: root, env, stdio: ['ignore', logFd, logFd] });
 const stopLauncher = () => { try { launcher.kill('SIGTERM'); } catch { /* gone */ } };
 process.on('exit', () => { if (!args.keep) stopLauncher(); });
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { stopLauncher(); process.exit(130); });
