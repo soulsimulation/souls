@@ -35,12 +35,22 @@
 // or its tasks + TASKS_PER_WORLD over its task cap. The two share no code (one is Rust, one runs off the machine), so
 // both tests use the same table and each names the other.
 //
+// The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
+// the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
+// restart) is skipped and keeps the last verdict. And one daily message, the watcher's heartbeat: at the first run on
+// or after `--daily-hour` (7) UTC each day, once (the day posted is kept in the state; a message not delivered is
+// tried again on the next run). For each world the look's `day` (look.mjs daily(), the 24 hours before the look), its
+// ticks on time since the last daily message, its memory against its cap, and dollars (not metered); for each machine
+// the services seen down since the last daily message, the disk and the days until it is full, and the room; then the
+// same sums over the last seven days posted (KEEP_DAYS).
+//
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
-//     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2]
+//     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7]
+//   node watch.mjs --instances <file> --daily [--world-list <url>]           the day's table, markdown; sends nothing
 //   node watch.mjs --test --sink <sink>               the one test line through the sink; 1 when not delivered
 //   node watch.mjs --instances <file> --facts [--world-list <url>]                      the look's numbers, markdown
 //   node watch.mjs --instances <file> --report-since <ISO time> [--world-list <url>]    unplanned restarts, markdown
-// `--facts` and `--report-since` look once, send nothing and exit 2 when a look did not answer. Their text may be
+// `--facts`, `--report-since` and `--daily` look once, send nothing and exit 2 when a look did not answer. Their text may be
 // public: a world is its slug only when the public world list (`--world-list`) has it, else `unlisted-<n>`, and
 // `world-<n>` when the list cannot be read. A run prints counts only: `{"at", "looks", "down", "sent"}`.
 // instances.json: {"instances": [{"name": "<short name>", "url": "https://<host>/ops/watch", "token_env": "<VAR>"}]}
@@ -63,6 +73,10 @@ export const DISK_PCT = 10;
 export const NEW_WORLD_GB = 1;      // the directory's DIRECTORYD_FIT_NEW_BYTES default (#5491)
 export const RESERVE_GB = 2;        // its DIRECTORYD_FIT_RESERVE_BYTES default
 export const TASKS_PER_WORLD = 45;  // a world's ~30 threads and its gateway's
+export const ON_TIME = 0.99;        // `late ticks` under this share of ticks on time, two runs in a row
+export const DAILY_HOUR = 7;        // UTC
+export const KEEP_DAYS = 7;
+const DAY_MS = 24 * 3600_000;
 
 const stamp = (ms) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 
@@ -82,7 +96,7 @@ async function answer(inst, { fetchImpl = fetch, env = process.env } = {}) {
   try {
     const headers = inst.token_env && env[inst.token_env] ? { authorization: `Bearer ${env[inst.token_env]}` } : {};
     const r = await fetchImpl(inst.url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!r.ok) return { checks: { [name]: `HTTP ${r.status}` } };
+    if (!r.ok) return { checks: { [name]: `HTTP ${r.status}${r.status === 401 && inst.token_env && !env[inst.token_env] ? ` (no token: ${inst.token_env} is not set)` : ''}` } };
     body = await r.json();
   } catch (e) {
     return { checks: { [name]: e?.name === 'TimeoutError' ? `no answer in ${TIMEOUT_MS / 1000} s` : `unreachable (${e?.cause?.code ?? e?.name ?? 'error'})` } };
@@ -182,6 +196,40 @@ export function unplannedRestarts(instName, prev, body, checks) {
   return { lines, told };
 }
 
+/** Ticks on time since the last run, per world: `{share, ticks, over}` (`ticks` counted, `over` over budget), from
+ *  the look's `ticks` counters against `prev` (`{[world]: {count, over_budget}}`, the last run's); null with no last
+ *  run, no counters (a world not awake), no tick since, or counters that fell (a restart: that run is skipped). */
+export function tickShare(prev, body) {
+  return Object.fromEntries(body.worlds.map((w) => {
+    const was = prev?.[w.world], is = w.ticks;
+    if (!was || !Number.isFinite(is?.count) || !Number.isFinite(was.count)) return [w.world, null];
+    const ticks = is.count - was.count, over = (is.over_budget ?? 0) - (was.over_budget ?? 0);
+    return [w.world, ticks > 0 && over >= 0 && over <= ticks ? { share: 1 - over / ticks, ticks, over } : null];
+  }));
+}
+
+const pct = (x, places = 0) => `${(100 * x).toFixed(places)} %`;
+
+/** `late ticks` for one instance's look: the checks as three looks (`seen`), the verdicts to keep (`late`), and the
+ *  ticks counted per world since the last daily message (`day`, added to `prev.day_ticks`). */
+function lateTicks(instName, prev, body) {
+  const shares = tickShare(prev?.ticks, body), seen = {}, late = {}, day = structuredClone(prev?.day_ticks ?? {});
+  for (const w of body.worlds) {
+    const s = shares[w.world], key = `late ticks of world ${w.world} on ${instName}`, was = prev?.late?.[w.world] === true;
+    if (!s) {   // not awake: not late; counters that fell: skipped, the verdict kept
+      if (w.ticks && was) late[w.world] = true;
+      seen[key] = Array(LOOKS).fill(w.ticks ? undefined : null);
+      continue;
+    }
+    const d = (day[w.world] ??= { ticks: 0, over: 0 });
+    d.ticks += s.ticks; d.over += s.over;
+    late[w.world] = s.share < ON_TIME;
+    const reason = `late ticks: ${who(w)} on time ${pct(s.share, 1)} of ${s.ticks} ticks since the last run, late on the run before too, alert under ${pct(ON_TIME)}`;
+    seen[key] = Array(LOOKS).fill(!late[w.world] ? null : was ? reason : undefined);
+  }
+  return { seen, late, day };
+}
+
 /** Three looks: `seen` `{[check]: [reason | null | undefined, ...]}` (undefined: not seen on that look), and each
  *  instance's last answered look. */
 export async function looks(instances, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...opts } = {}) {
@@ -204,7 +252,7 @@ export function transitions(prev, seen, instances, now) {
   for (const [name, vals] of Object.entries(seen)) {
     if (vals.every((v) => typeof v === 'string') && !checks[name]) {
       checks[name] = { since: now, reason: vals[LOOKS - 1] };
-      down.push(`- ${name}: ${vals[LOOKS - 1]} (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`);
+      down.push(`- ${name}: ${vals[LOOKS - 1]}${name.startsWith('late ticks') ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
     } else if (vals.every((v) => v === null) && checks[name]) {
       up.push(`- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)`);
       delete checks[name];
@@ -213,7 +261,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of )?world .+|memory|service .+|disk|full) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of )?world .+|memory|service .+|disk|full) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push(`- ${name} (no longer on the machine)`);
       delete checks[name];
@@ -222,10 +270,12 @@ export function transitions(prev, seen, instances, now) {
   return { down, up, checks };
 }
 
-/** One run: three looks, then the messages. `send(text)` is true when delivered. Returns the new state. */
-export async function run(instances, state, send, { now = Date.now, ...io } = {}) {
+/** One run: three looks, then the messages, then the daily message when it is due (`dailyHour`, UTC; null: none,
+ *  the command line gives DAILY_HOUR). `send(text)` is true when delivered. Returns the new state. */
+export async function run(instances, state, send, { now = Date.now, dailyHour = null, ...io } = {}) {
   const { seen, bodies } = await looks(instances, io);
-  const t = now();
+  const t = now(), ticked = {};
+  for (const [name, body] of Object.entries(bodies)) Object.assign(seen, (ticked[name] = lateTicks(name, state.kills?.[name], body)).seen);
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
   for (const [name, body] of Object.entries(bodies)) {
@@ -234,7 +284,10 @@ export async function run(instances, state, send, { now = Date.now, ...io } = {}
     unplanned.push(...r.lines);
     restarting.push(...serviceRestarts(name, prev, body));
     const units = Array.isArray(body.services) ? Object.fromEntries(body.services.map((s) => [s.unit, s.restarts])) : prev?.services;
-    counted[name] = { ...counters(body), told: r.told, at: t, ...(units ? { services: units } : {}) };
+    const downNow = Object.keys(checks).flatMap((c) => { const m = /^service (.+) on (.+)$/.exec(c); return m && m[2] === name ? [m[1]] : []; });
+    counted[name] = { ...counters(body), told: r.told, at: t, ...(units ? { services: units } : {}),
+      ticks: Object.fromEntries(body.worlds.map((w) => [w.world, w.ticks ?? null])), late: ticked[name].late, day_ticks: ticked[name].day,
+      day_down: [...new Set([...(prev?.day_down ?? []), ...downNow])] };
   }
   const msgs = [];
   if (killed.length) msgs.push(`Souls alert: the kernel ended a world for memory\n${killed.join('\n')}`);
@@ -244,9 +297,105 @@ export async function run(instances, state, send, { now = Date.now, ...io } = {}
   if (up.length) msgs.push(`Souls recovered:\n${up.join('\n')}`);
   let delivered = true;
   for (const m of msgs) delivered = (await send(m)) && delivered;
-  return delivered
-    ? { checks, kills: counted, last: { at: t, seen, sent: msgs, delivered } }
-    : { checks: state.checks ?? {}, kills: state.kills ?? counted, last: { at: t, seen, sent: msgs, delivered } };
+  const kept = delivered ? counted : (state.kills ?? counted), day = new Date(t).toISOString().slice(0, 10);
+  let daily = state.daily ?? null, posted = false;
+  if (dailyHour != null && new Date(t).getUTCHours() >= dailyHour && daily?.posted_day !== day) {
+    const d = dailyMessage(instances, bodies, kept, daily, t, io);
+    if (await send(d.text)) {
+      posted = true;
+      daily = { posted_day: day, posted_at: t, days: [...(daily?.days ?? []), d.record].slice(-KEEP_DAYS), free_bytes: d.free_bytes };
+      for (const name of Object.keys(bodies)) if (kept[name]) kept[name] = { ...kept[name], day_ticks: {}, day_down: [] };
+    }
+  }
+  const last = { at: t, seen, sent: msgs, delivered, daily: posted };
+  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), last };
+}
+
+/** One world's day: its share of time up (null when it was stopped or asleep all day), restarts, ticks on time
+ *  (`ticks` `{ticks, over}`, or null), memory against its cap, share of the day asleep. */
+function dayRow(w, label, ticks) {
+  const d = w.day, base = d ? DAY_MS - d.asleep_ms - d.stopped_ms : 0;
+  return { world: label, key: w.world, up: d && base > 0 ? d.up_ms / base : null, up_ms: d?.up_ms ?? null, base_ms: d ? base : null,
+    asleep: d ? d.asleep_ms / DAY_MS : null, unplanned: d?.unplanned ?? null, reasons: d?.reasons ?? {}, planned: d?.planned ?? null,
+    planned_s: d?.planned_s ?? null, complete: d?.complete ?? false, ticks: ticks?.ticks ?? 0, over: ticks?.over ?? 0,
+    on_time: ticks?.ticks > 0 ? 1 - ticks.over / ticks.ticks : null,
+    held_bytes: num(w.held_bytes) ?? num(w.unit?.anon_bytes), cap_bytes: num(w.unit?.max_bytes) };
+}
+
+/** One instance's day: its machine (`services` seen down, `disk`, `room`) and one row per world. */
+export function dailyRows(body, names, ticksOf, down, opts = {}) {
+  return { disk: body.disk ?? null, room: room(body, opts), down,
+    worlds: body.worlds.map((w) => dayRow(w, names.get(w.world) ?? w.world, ticksOf(w))).sort((a, b) => (a.world < b.world ? -1 : 1)) };
+}
+
+const atLeast = (r) => (r.complete ? '' : 'at least ');
+const reasonsOf = (r) => Object.entries(r.reasons).map(([how, n]) => `${how} x${n}`).join(', ');
+const perfect = (r) => r.up === 1 && r.unplanned === 0 && r.complete && (r.on_time == null || r.on_time >= ON_TIME);
+const upPct = (x) => pct(Math.floor(x * 1e4) / 1e4, 2);   // rounded down: a world with any time down never reads 100.00 %
+const upOf = (r) => (r.up != null ? upPct(r.up) : r.unplanned == null ? 'no record' : 'stopped or asleep all day');
+const memOf = (r) => (r.held_bytes == null ? '-' : `${mb(r.held_bytes)}${r.cap_bytes ? ` of ${mb(r.cap_bytes)} (${pct(r.held_bytes / r.cap_bytes)})` : ', no cap'}`);
+const daysToFull = (free, before, posted_at, t) => {
+  if (!Number.isFinite(before) || !Number.isFinite(posted_at) || t <= posted_at) return 'days to full not known yet';
+  const perDay = ((before - free) * DAY_MS) / (t - posted_at);
+  return perDay > 0 ? `about ${Math.floor(free / perDay)} days to full` : 'not filling';
+};
+
+/** The daily message (#6527) and what the state keeps of it: `{text, record, free_bytes}`. Under Discord's cut it
+ *  names every world; over it, the machines and the worlds not at 100 %, then how many are. */
+export function dailyMessage(instances, bodies, kept, daily, t, opts = {}) {
+  const head = `Souls daily, ${new Date(t).toISOString().slice(0, 10)}: the 24 h to ${stamp(t)}`, machines = [], rows = [], free_bytes = {};
+  const record = { day: new Date(t).toISOString().slice(0, 10), worlds: {} };
+  for (const inst of instances) {
+    const body = bodies[inst.name], k = kept[inst.name];
+    if (!body) { machines.push(`${inst.name}: no answer`); continue; }
+    const names = new Map(body.worlds.map((w) => [w.world, w.name ?? w.world]));
+    const r = dailyRows(body, names, (w) => k?.day_ticks?.[w.world] ?? null, k?.day_down ?? [], opts);
+    if (r.disk) free_bytes[inst.name] = r.disk.free_bytes;
+    machines.push(`${inst.name}: services down: ${r.down.length ? r.down.join(', ') : 'none'}; `
+      + `disk ${r.disk ? `${gb(r.disk.free_bytes)} GB free of ${gb(r.disk.total_bytes)} GB, ${daysToFull(r.disk.free_bytes, daily?.free_bytes?.[inst.name], daily?.posted_at, t)}` : 'not read'}; `
+      + `${r.room == null ? 'room not known (no cap)' : `room for ${r.room} more world${r.room === 1 ? '' : 's'}`}`);
+    for (const w of r.worlds) {
+      rows.push({ ...w, world: instances.length > 1 ? `${w.world} on ${inst.name}` : w.world });
+      record.worlds[`${w.key} on ${inst.name}`] = { label: rows.at(-1).world, up_ms: w.up_ms ?? 0, base_ms: w.base_ms ?? 0, unplanned: w.unplanned ?? 0,
+        planned: w.planned ?? 0, planned_s: w.planned_s ?? 0, ticks: w.ticks, over: w.over, complete: w.complete };
+    }
+  }
+  const line = (r) => `- ${r.world}: up ${upOf(r)}; unplanned ${atLeast(r)}${r.unplanned ?? '-'}${r.unplanned ? ` (${reasonsOf(r)})` : ''}; `
+    + `planned ${r.planned ?? '-'}${r.planned ? ` (${r.planned_s} s)` : ''}; ticks on time ${r.on_time == null ? '-' : pct(r.on_time, 2)}; `
+    + `memory ${memOf(r)}; asleep ${r.asleep == null ? '-' : pct(r.asleep)}; dollars not metered`;
+  const week = {};
+  for (const d of [...(daily?.days ?? []), record].slice(-KEEP_DAYS)) {
+    for (const [key, w] of Object.entries(d.worlds)) {
+      const s = (week[key] ??= { world: w.label, up_ms: 0, base_ms: 0, unplanned: 0, planned: 0, planned_s: 0, ticks: 0, over: 0, complete: true, days: 0 });
+      for (const f of ['up_ms', 'base_ms', 'unplanned', 'planned', 'planned_s', 'ticks', 'over']) s[f] += w[f] ?? 0;
+      s.complete &&= w.complete !== false; s.world = w.label; s.days += 1;
+    }
+  }
+  const days = Math.min(KEEP_DAYS, (daily?.days?.length ?? 0) + 1);
+  const weekRows = Object.values(week).map((s) => ({ ...s, up: s.base_ms > 0 ? s.up_ms / s.base_ms : null, on_time: s.ticks > 0 ? 1 - s.over / s.ticks : null }))
+    .sort((a, b) => (a.world < b.world ? -1 : 1));
+  const weekLine = (s) => `- ${s.world}: up ${s.up == null ? '-' : upPct(s.up)}; unplanned ${atLeast(s)}${s.unplanned}; planned ${s.planned}${s.planned ? ` (${s.planned_s} s)` : ''}; ticks on time ${s.on_time == null ? '-' : pct(s.on_time, 2)}`;
+  const text = (all) => {
+    const shown = all ? rows : rows.filter((r) => !perfect(r)), hidden = rows.length - shown.length;
+    return [head, ...machines, ...shown.map(line), ...(hidden ? [`and ${hidden} world${hidden === 1 ? '' : 's'} at 100 %`] : []),
+      `The last ${days} day${days === 1 ? '' : 's'} posted:`, ...(all ? weekRows : weekRows.filter((s) => !perfect(s))).map(weekLine)].join('\n');
+  };
+  const full = text(true);
+  return { text: full.length <= 1900 ? full : text(false), record, free_bytes };
+}
+
+/** `--daily`: one instance's day as markdown, for a public job summary (names from publicNames). Ticks on time are
+ *  since each world's process started (one look has no last run to take a difference from). */
+export function dailyMarkdown(inst, body, names, opts = {}) {
+  const down = Array.isArray(body.services) ? body.services.filter((s) => !s.active).map((s) => publicUnit(s.unit, names)) : null;
+  const r = dailyRows(body, names, (w) => (Number.isFinite(w.ticks?.count) ? { ticks: w.ticks.count, over: w.ticks.over_budget ?? 0 } : null), down, opts);
+  return [`## ${inst}: the 24 h to ${new Date(body.at_unix_ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`, '',
+    `services down now: ${down == null ? 'not read (no systemctl)' : down.length ? down.join(', ') : 'none'}; `
+      + `disk ${r.disk ? `${gb(r.disk.free_bytes)} GB free of ${gb(r.disk.total_bytes)} GB` : 'not read'}; `
+      + `${r.room == null ? 'room not known (no cap)' : `room for ${r.room} more world${r.room === 1 ? '' : 's'}`}`, '',
+    table(['world', 'up', 'unplanned', 'reasons', 'planned', 'planned s', 'ticks on time (since start)', 'memory', 'asleep', 'dollars', 'record'],
+      r.worlds.map((w) => [w.world, upOf(w), w.unplanned == null ? null : `${atLeast(w)}${w.unplanned}`, reasonsOf(w) || null, w.planned, w.planned_s,
+        w.on_time == null ? null : pct(w.on_time, 2), memOf(w), w.asleep == null ? null : pct(w.asleep), 'not metered', w.complete ? 'complete' : 'cut: at least'])), ''].join('\n');
 }
 
 /** `discord-webhook`, `dry`, `file:<path>` or `discord-dm`. */
@@ -388,7 +537,7 @@ export async function worldList(url, { fetchImpl = fetch } = {}) {
   } catch { return null; }
 }
 
-/** `--facts` or `--report-since`: one look at each instance, markdown out; 2 when a look did not answer. */
+/** `--facts`, `--report-since` or `--daily`: one look at each instance, markdown out; 2 when a look did not answer. */
 async function dispatched(instances, mode, since, listUrl, io = {}) {
   const slugs = await worldList(listUrl, io), out = [];
   let code = 0;
@@ -396,7 +545,8 @@ async function dispatched(instances, mode, since, listUrl, io = {}) {
     const r = await lookAt(inst, io);
     if (!r.body) { out.push(`## ${inst.name}: no answer (${Object.values(r.checks)[0]})`, ''); code = 2; continue; }
     const names = publicNames(r.body, slugs);
-    out.push(mode === 'facts' ? factsMarkdown(inst.name, facts(r.body, names, { ...io, list: slugs })) : sinceMarkdown(inst.name, since, reportSince(r.body, since, names)));
+    out.push(mode === 'facts' ? factsMarkdown(inst.name, facts(r.body, names, { ...io, list: slugs }))
+      : mode === 'daily' ? dailyMarkdown(inst.name, r.body, names, io) : sinceMarkdown(inst.name, since, reportSince(r.body, since, names)));
   }
   return { text: out.join('\n'), code };
 }
@@ -407,17 +557,18 @@ if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
   const instances = read(opt('instances')).instances ?? [];
   const judge = { memoryPct: Number(opt('memory-pct', MEMORY_PCT)), diskPct: Number(opt('disk-pct', DISK_PCT)),
-    newWorldGb: Number(opt('new-world-gb', NEW_WORLD_GB)), reserveGb: Number(opt('reserve-gb', RESERVE_GB)) };
+    newWorldGb: Number(opt('new-world-gb', NEW_WORLD_GB)), reserveGb: Number(opt('reserve-gb', RESERVE_GB)), dailyHour: Number(opt('daily-hour', DAILY_HOUR)) };
   if (argv.includes('--test')) {
     const sent = await sink(opt('sink'))(TEST_LINE);
     console.log(JSON.stringify({ sent: sent ? 1 : 0 }));
     process.exit(sent ? 0 : 1);
   }
-  if (argv.includes('--facts') || argv.includes('--report-since')) {
+  if (argv.includes('--facts') || argv.includes('--report-since') || argv.includes('--daily')) {
     const since = argv.includes('--report-since') ? Date.parse(opt('report-since')) : null;
     if (since !== null && !Number.isFinite(since)) { console.error('--report-since: not a time (give one like 2026-11-30T12:00:00Z)'); process.exit(2); }
     if (!instances.length) { console.error('no instances'); process.exit(2); }
-    const r = await dispatched(instances, since === null ? 'facts' : 'since', since, opt('world-list'), judge);
+    const mode = argv.includes('--daily') ? 'daily' : since === null ? 'facts' : 'since';
+    const r = await dispatched(instances, mode, since, opt('world-list'), judge);
     console.log(r.text);
     process.exit(r.code);
   }
@@ -429,7 +580,8 @@ if (isMain(import.meta.url)) {
     renameSync(`${statePath}.tmp`, statePath);
     // Counts only: the log may be public (#6582).
     const looks = instances.reduce((n, i) => n + (state.last.seen[`instance ${i.name}`] ?? []).filter((v) => v === null).length, 0);
-    console.log(JSON.stringify({ at: state.last.at, looks, down: Object.keys(state.checks).length, sent: state.last.sent.length }));
+    // `daily`: 1 when the day's message was delivered on this run, the watcher's heartbeat (#6527).
+    console.log(JSON.stringify({ at: state.last.at, looks, down: Object.keys(state.checks).length, sent: state.last.sent.length, daily: state.last.daily ? 1 : 0 }));
     if (!every) break;
     await new Promise((r) => setTimeout(r, Math.max(0, every - (Date.now() - started))));
   }

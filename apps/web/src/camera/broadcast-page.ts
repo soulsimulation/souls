@@ -15,7 +15,8 @@ import { freshOpening, inView, Programme, type Beat, type ProgrammeChoice } from
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 
-export type StageShot = { pose: Pose; beat: Beat; lead: string; move: MoveKind | null };
+/** `souls` (#6883): the Souls the shot films. */
+export type StageShot = { pose: Pose; beat: Beat; lead: string; move: MoveKind | null; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -48,9 +49,10 @@ export class BroadcastStage {
   /** #6506: the last call's stories (null before the first). */
   private told: Story[] | null = null;
   /** #6506: what Souls are doing together now (broadcast-interest.ts), from the published activities `groupsIn` reads
-   *  and the drawn bodies; called at the director's rate, filming or not. No planning, no rays. */
-  stories(entities: Record<string, Entity | undefined>, tick: number, dt: number, speaking: ReadonlyMap<string, { at: number }>, now: number): Story[] {
-    const g = groupsIn(this.follow.world, entities, [], tick, dt, null);
+   *  and the drawn bodies; called at the director's rate, filming or not. No planning, no rays. In the past (#5365) the
+   *  published activities are the present's: no story from them, only what is drawn. */
+  stories(entities: Record<string, Entity | undefined>, tick: number, dt: number, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false): Story[] {
+    const g = groupsIn(this.follow.world, entities, [], tick, dt, null, past);
     return this.told = stories({ activities: g.activities ?? [], bodies: g.bodies, speaking, now, before: this.told });
   }
 
@@ -78,7 +80,7 @@ export class BroadcastStage {
     this.follow.advance(f);
     this.t += f.step;
     const focus = f.entities[choice.focus];
-    this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null));
+    this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past));
     const g = [choice.focus, ...choice.members].map((id) => this.finder.of(id)).find((x) => !!x) ?? null;
     const group = g ? { id: g.id, age: this.t - g.since, cast: g.cast, members: g.members.map((m) => m.id) } : null;
     const pose = this.follow.pose;
@@ -117,7 +119,9 @@ export class BroadcastStage {
     const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior) });
     this.planned = out;
     this.moved = m.move ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
-    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move };
+    // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
+    const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
+    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move, souls: shows };
   }
 }
 
