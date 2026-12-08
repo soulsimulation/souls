@@ -92,11 +92,12 @@ export const SEQUENCES = {
   /** #6509: the story ended while it is filmed: a pull-out wide, then the choice is spent. */
   closing: { why: 'closing', scale: 'W', move: 'pull-out', on: 'group', len: [6, 10] } as Step,
   /** #6509: the event sequence (one Soul): a medium (the planner travels with a walker), a close when it acts, then the
-   *  Soul with the thing it uses. The close is taken only on an act, `settle` seconds or more into a beat. */
+   *  Soul with the thing it uses, wide (#6977). The close is taken only on an act, `settle` seconds or more into a beat. */
   event: [
     { why: 'soul', scale: 'M', move: 'still', on: 'soul', len: [8, 14] },
     { why: 'act', scale: 'C', move: 'push-in', on: 'soul', len: [6, 10] },
-    { why: 'thing', scale: 'M', move: 'still', on: 'soul', len: [8, 14], fresh: true },
+    // (#6977: wide, the Soul in its place: at M it was the sequence's first shot again)
+    { why: 'thing', scale: 'W', move: 'pull-out', on: 'soul', len: [8, 14], fresh: true },
   ] as readonly Step[],
   settle: 2,
   /** #6509: a close held through a spoken line ends this long after it began, line or not (seconds; the owner: no
@@ -310,7 +311,10 @@ export class Sequences {
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
       const wide = this.lastShown(group, t) === -Infinity;
       this.sceneMembers.set(group.id, group.members);
-      return { ...this.held(t, choice, SEQUENCES.sequence[0], 0, 0, 'scene', group.id, group.id, order, 'scene'), wide, why: wide ? 'establish' : 'establish-again' };
+      const opening: Held = { ...this.held(t, choice, SEQUENCES.sequence[0], 0, 0, 'scene', group.id, group.id, order, 'scene'), wide, why: wide ? 'establish' : 'establish-again' };
+      // #6977: a scene shown within `rewide` is not established again (its wide and medium would be the ones shown):
+      // the story goes on with its close on whoever speaks or acts now, where one may be filmed
+      return wide ? opening : this.after(t, { ...opening, step: 1 }, choice, group, drawn) ?? opening;
     }
     // #6509: the story is over: a pull-out wide, then the choice is spent
     if (this.talk.ended) {

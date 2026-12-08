@@ -178,7 +178,7 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
       const t = i * dt, back = t >= backAt - dt / 2, c = t >= cAt - dt / 2 && !back, first = (c && t - cAt < dt / 2) || (back && t - backAt < dt / 2);
       const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(c ? { close: true as const } : {}), ...(first ? { fresh: true as const } : {}) }, view);
       const o = lens.apply({ t, pose, aspect: ASPECT, beat: c ? close : medium, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: c ? { scale: 'C', move: 'push-in' } : { scale: 'M', move: 'still' } });
-      out.push({ t, c, ...o, d: Math.hypot(o.eye[0], o.eye[2]), share: share(o.eye, o.fov), at: Math.atan2(pose.eye[2], pose.eye[0]) });
+      out.push({ t, c, ...o, d: Math.hypot(o.eye[0], o.eye[2]), share: share(o.eye, o.fov), at: Math.atan2(pose.eye[2], pose.eye[0]), cut: pose.cut });
       view = { ...view, eye: pose.eye, look: pose.look };
     }
     return out;
@@ -190,10 +190,33 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
     assert.ok(end.share > 0.6 && end.fov <= FOV + 1e-9, `the close measures C: ${end.share.toFixed(2)} at ${(end.fov / FOV).toFixed(2)} of the lens, ${end.d.toFixed(1)} m`);
     assert.ok(end.d < 4.5, `from near: ${end.d.toFixed(1)} m`);
   }
+  // #6977: the close itself is from another side than the medium before it (the shot after it opens where it ends)
+  const near = film(6, 14), k = near.findIndex((f) => f.c) - 1, closeEnd = near.at(-1)!;
+  const round = Math.abs(Math.atan2(Math.sin(closeEnd.at - near[k].at), Math.cos(closeEnd.at - near[k].at)));
+  assert.ok(round >= Math.PI / 4 - 1e-6, `the close from another side: ${((round * 180) / Math.PI).toFixed(0)}°`);
   // back from the close, a fresh medium is from another side than the medium the close replaced (45° or more round)
   const back = film(6, 24, 14), medium = back.find((f) => f.c)!, after = back.at(-1)!, i = back.indexOf(medium) - 1;
   const turn = Math.abs(Math.atan2(Math.sin(after.at - back[i].at), Math.cos(after.at - back[i].at)));
   assert.ok(turn >= Math.PI / 4 - 1e-6, `another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
+  // #6977: by a cut (a move would open where the close stood)
+  assert.ok(back.some((f) => f.t >= 14 - 1e-9 && f.t < 14.1 && f.cut), 'the shot back from the close opens with a cut');
   // with the lens alone (no nearer camera), 15 m off, a lens of 0.5 holds the Soul near 30%: it would measure M
   assert.ok(share([0, 0, 15], FOV * 0.5) < 0.35);
+});
+
+test('#6977: a second close of a Soul within three minutes is from another side than the first', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  const { SpaceMap } = await import('./space-map/space-map.ts');
+  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 60, at: number[] = [];
+  let view = { eye: [0, 3, 15] as Vec3, look: [0, 1, 0] as Vec3, fov: FOV, aspect: ASPECT };
+  // closes asked over [6, 14) and [30, 38), a fresh medium between
+  const close = (t: number) => (t >= 6 && t < 14) || (t >= 30 && t < 38), starts = [6, 14, 30];
+  for (let i = 0; i * dt < 38; i++) {
+    const t = i * dt, first = starts.some((s) => Math.abs(t - s) < dt / 2);
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(close(t) ? { close: true as const } : {}), ...(first ? { fresh: true as const } : {}) }, view);
+    if (Math.abs(t - 13.9) < dt / 2 || Math.abs(t - 37.9) < dt / 2) at.push(Math.atan2(pose.eye[2], pose.eye[0]));
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  const turn = Math.abs(Math.atan2(Math.sin(at[1] - at[0]), Math.cos(at[1] - at[0])));
+  assert.ok(turn >= Math.PI / 4 - 1e-6, `the second close from another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
 });
