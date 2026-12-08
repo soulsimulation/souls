@@ -522,6 +522,18 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                     Vec3::new(0, 0, -900_000),
                 ],
             ),
+            // #6929: its `at_the_deck` (its first slot), the DJ's, stood on its own point.
+            (
+                dance_floor(),
+                1,
+                "[0, 0]".to_owned(),
+                {
+                    let (d, _) = at_of(DANCE_FLOOR, "slots", "at_the_deck");
+                    let f = dance_floor_at();
+                    Vec3::new(f.x + d.x, f.y + d.y, f.z + d.z)
+                },
+                Vec::new(),
+            ),
         ] {
             let place = replica::moves::Place::from_value(
                 &decode(&replica::effects::fixture_bytes(&format!(
