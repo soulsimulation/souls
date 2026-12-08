@@ -203,7 +203,7 @@ pub(super) fn unlink(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Passed {
     /// `end` held none: nothing changed.
-    Held,
+    NoneHeld,
     /// It went to the role's next holder.
     On(Id),
     /// No other holder of the role is left: it was only taken down (the round is over).
@@ -233,7 +233,7 @@ pub(crate) fn pass(
     if mine.is_empty() {
         return Ok((
             vec![(node, Audience::Everyone, changes(Vec::new()))],
-            Passed::Held,
+            Passed::NoneHeld,
         ));
     }
     let mut out: Vec<Change> = mine
@@ -262,11 +262,26 @@ pub(crate) fn pass(
     Ok((vec![(node, Audience::Everyone, changes(out))], passed))
 }
 
+/// What [`leave_links`] writes for an away member.
+#[derive(Debug)]
+pub struct LeftLinks {
+    /// The world's entries, in order.
+    pub entries: Vec<Entry>,
+    /// A link it passed on found nobody left to take it, or could not be passed on: the round it went round is over.
+    pub ended: bool,
+    /// #7028: why a link it held could not be passed on (the next holder's link not written, say no id left to mint).
+    /// That link is only taken down, so it never stays with the away member.
+    pub unpassed: Option<Refusal>,
+}
+
 /// #6485: the links a thing's own leave (its `effects`, bound) takes down from an actor whose Soul is away, as the
 /// world writes them for it at `node` on `tree`: each unlink of the actor's own (its Soul's `soul`, its body's `body`),
 /// in order, a link it passes on going to the role's next holder ([`pass`]). No other effect of the leave is written:
-/// the world takes the member out and never moves its body nor acts for it. Each entry sees the ones before it. With
-/// whether a link it passed on found nobody left to take it (the round it went round is over).
+/// the world takes the member out and never moves its body nor acts for it. Each entry sees the ones before it. Never
+/// refused: a pass the world cannot write (#7028) takes the link down only, the round over, with why
+/// ([`LeftLinks::unpassed`]), so a turn is never left with one who has gone. With `no_pass` (why the world passes
+/// nothing on: its write of this leave was refused too often), every link it would pass on is only taken down so.
+#[allow(clippy::too_many_arguments)]
 pub fn leave_links(
     tree: &replica::tree::Tree,
     node: Id,
@@ -275,11 +290,20 @@ pub fn leave_links(
     effects: &[skills::form_runner::Effect],
     m: &mut Minter,
     at: replica::time::Micros,
-) -> R<(Vec<Entry>, bool)> {
+    no_pass: Option<Refusal>,
+) -> LeftLinks {
     use replica::effects::{Actor, Cause, Effect, Envelope};
     let mut written: Vec<Effect> = Vec::new();
     let mut out: Vec<Entry> = Vec::new();
     let mut ended = false;
+    let mut unpassed = None;
+    let taken_down = |view: &View, ty: &Name, end: Id| -> Vec<Entry> {
+        owned(view, node, ty)
+            .into_iter()
+            .filter(|(_, other, _)| *other == end)
+            .map(|(link, _, audience)| (node, audience, changes(vec![Change::Unlink { link }])))
+            .collect()
+    };
     for e in effects {
         let skills::form_runner::Effect::Unlink {
             ty,
@@ -296,16 +320,22 @@ pub fn leave_links(
             out: &written,
         };
         let entries = match to {
-            Some(role) => {
-                let (entries, passed) = pass(&view, m, node, ty, role, end)?;
-                ended |= passed == Passed::Ended;
-                entries
-            }
-            None => owned(&view, node, ty)
-                .into_iter()
-                .filter(|(_, other, _)| *other == end)
-                .map(|(link, _, audience)| (node, audience, changes(vec![Change::Unlink { link }])))
-                .collect(),
+            Some(role) => match no_pass
+                .clone()
+                .map_or_else(|| pass(&view, m, node, ty, role, end), Err)
+            {
+                Ok((entries, passed)) => {
+                    ended |= passed == Passed::Ended;
+                    entries
+                }
+                Err(r) => {
+                    let gone = taken_down(&view, ty, end);
+                    ended |= !gone.is_empty();
+                    unpassed.get_or_insert(r);
+                    gone
+                }
+            },
+            None => taken_down(&view, ty, end),
         };
         for (n, audience, body) in entries {
             if matches!(&body, Body::Changes(c) if c.is_empty()) {
@@ -327,5 +357,9 @@ pub fn leave_links(
             out.push((n, audience, body));
         }
     }
-    Ok((out, ended))
+    LeftLinks {
+        entries: out,
+        ended,
+        unpassed,
+    }
 }
