@@ -989,14 +989,14 @@ mod tests {
         assert_eq!(solids_of(&entry), None);
     }
 
-    /// #6877: a creator's seat lies on its thing and every length of it is bounded, or the record is refused by name.
+    /// #6877: a creator's place for a body lies on its thing and every length of it is bounded, or the record is refused by name.
     #[test]
-    fn a_creators_seat_lies_within_its_bounds_and_its_lengths_are_bounded() {
-        let seat = |bounds: &str, at: &str, front: &str, more: &str| {
+    fn a_creators_body_place_lies_within_its_bounds_and_its_lengths_are_bounded() {
+        let place = |bounds: &str, at: &str, front: &str, more: &str| {
             let text = format!(
-                r#"{{"format": "souls-entry/1", "kind": "yard:seat", "owner": "thing", {bounds}
+                r#"{{"format": "souls-entry/1", "kind": "yard:perch", "owner": "thing", {bounds}
                     "points": {{"front": {{"role": "stand", "at_mm": {front}}}}},
-                    "slots": {{"seat": {{"admits": "body", "posture": "sit", "most": 1, "at_mm": {at},
+                    "slots": {{"rest": {{"admits": "body", "posture": "sit", "most": 1, "at_mm": {at},
                                          "stand": "front"{more}}}}}}}"#
             );
             read(text.as_bytes(), &|_| false)
@@ -1004,9 +1004,9 @@ mod tests {
                 .map_err(|e| e.0)
         };
         let b = r#""geometry": {"bounds_mm": [440, 900, 440]},"#;
-        assert_eq!(seat(b, "[0, 450, 10]", "[0, 0, 500]", ""), Ok(()));
+        assert_eq!(place(b, "[0, 450, 10]", "[0, 0, 500]", ""), Ok(()));
         // At the edge of the box, and its top: taken. The stand point is off the thing, as a chair's is.
-        assert_eq!(seat(b, "[220, 900, -220]", "[0, 0, 500]", ""), Ok(()));
+        assert_eq!(place(b, "[220, 900, -220]", "[0, 0, 500]", ""), Ok(()));
         for (at, why) in [
             ("[221, 450, 0]", "past x"),
             ("[0, 450, -221]", "past z"),
@@ -1014,13 +1014,13 @@ mod tests {
             ("[0, -1, 0]", "below the foot"),
         ] {
             assert_eq!(
-                seat(b, at, "[0, 0, 500]", ""),
+                place(b, at, "[0, 0, 500]", ""),
                 Err("kind.place-outside"),
                 "{why}"
             );
         }
         assert_eq!(
-            seat("", "[0, 450, 10]", "[0, 0, 500]", ""),
+            place("", "[0, 450, 10]", "[0, 0, 500]", ""),
             Err("kind.place-outside"),
             "no bounds"
         );
@@ -1041,13 +1041,13 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                seat(b, at, front, more),
+                place(b, at, front, more),
                 Err("kind.too-large"),
                 "{at} {front} {more}"
             );
         }
         assert_eq!(
-            seat(b, "[0, 450]", "[0, 0, 500]", ""),
+            place(b, "[0, 450]", "[0, 0, 500]", ""),
             Err("kind.invalid"),
             "a point is three numbers"
         );

@@ -136,14 +136,14 @@ impl Projection {
                 // seat keeps its places as start-up gave them, at its own slots. A creator's kind (#6877), defined in
                 // the world or in this edit, gives its record's, as start-up reads it ([`crate::places::register`]).
                 let entry_kind = import_eden::entry_name(n.kind().as_str(), n.fields());
-                let own = entries
+                let record = entries
                     .get(entry_kind)
                     .is_none()
                     .then(|| {
                         replica::kinds::defined::entry_named(preview.tree(), n.kind().as_str())
                     })
                     .flatten();
-                if let Some(entry) = entries.get(entry_kind).or(own.as_ref()) {
+                if let Some(entry) = entries.get(entry_kind).or(record.as_ref()) {
                     let slots = import_eden::body_slots_of(
                         thing,
                         n.kind().as_str(),
