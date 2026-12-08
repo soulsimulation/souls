@@ -549,10 +549,24 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
             busy = false;
         }
         let searched = t.spent.get().searches;
+        let (r0, stale0) = (ladder.replans.len(), t.stale.len());
+        let ts = Instant::now();
         ladder
             .step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         ticks.push(t0.elapsed().as_micros());
+        // DIAG (lane 13, not for commit)
+        if inst > 0 || ladder.replans.len() > r0 {
+            println!(
+                "DIAG tick {n}: {:.2} ms; install {:.2}; step {:.2}; replans {}; stale {} -> {}",
+                *ticks.last().unwrap() as f64 / 1000.0,
+                inst as f64 / 1000.0,
+                ts.elapsed().as_micros() as f64 / 1000.0,
+                ladder.replans.len() - r0,
+                stale0,
+                t.stale.len()
+            );
+        }
         if *ticks.last().unwrap() >= 20_000 {
             println!(
                 "  tick {n}: {:.2} ms; install {:.2} ms, walks it made stale {stale}; lines searched {}",
