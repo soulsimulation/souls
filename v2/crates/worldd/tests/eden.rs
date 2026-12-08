@@ -165,7 +165,8 @@ fn serve(facts: &str, at: &str, tag: &str, lineage: Scope) -> (Served, Client, P
     (served, soul, dir)
 }
 
-/// [`serve`], with the lines `worldd serve` printed before it listened.
+/// [`serve`], with the lines `worldd seed` printed (the rides' courses, given at seed since #5065), then those
+/// `worldd serve` printed before it listened.
 fn serve_lines(
     facts: &str,
     at: &str,
@@ -220,7 +221,11 @@ fn serve_seeded(
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
-    let (mut line, mut lines) = (String::new(), Vec::new());
+    let mut lines: Vec<String> = String::from_utf8_lossy(&seeded.stdout)
+        .lines()
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let mut line = String::new();
     while out.read_line(&mut line).unwrap() > 0 && !line.contains("listening ") {
         lines.push(std::mem::take(&mut line));
     }
@@ -665,8 +670,9 @@ fn last_frames(dir: &Path) -> BTreeMap<Id, (Id, Option<u64>)> {
 /// C19 (#3457) A2 and A3: three Souls share a sofa on a seeded Eden, each in its own slot, and keep their slots over a
 /// restart. The roundhouse south of the library (e_9e423940, at (67.5, -18.5) m, its front door open at z -15.6 m) has
 /// a three-seat sofa (e_3bfd13e0). Four Souls are born outside the front door. Three in turn walk to the sofa and sit
-/// on it through the gateway, naming only the sofa: the world picks each the free slot nearest it. The fourth's sit is
-/// refused `place-taken`. The world is stopped and served again on the same folder: the three are seated in the same
+/// on it through the gateway, naming only the sofa: the world picks each the free slot nearest it. The fourth's sit,
+/// naming no slot either, is refused `place.none-free` (`sim::commit::bind`: no free slot to pick, as
+/// [`i3802_a_form_with_no_slot_takes_the_nearest_free_one`]'s fourth). The world is stopped and served again on the same folder: the three are seated in the same
 /// slots, the fourth is still refused, and each of the three rises.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -691,7 +697,7 @@ fn c19_three_souls_share_a_sofa_each_in_its_own_slot_over_a_restart() {
     }
     let fourth = souls[3].act("eden:sit", Some(sofa), BTreeMap::new());
     println!("Soul 4: sit on the full sofa {fourth:?}");
-    assert_eq!(fourth, Err("place-taken".to_owned()));
+    assert_eq!(fourth, Err("place.none-free".to_owned()));
     let frames = last_frames(&dir);
     let mut slots: Vec<Option<u64>> = frames
         .values()
@@ -736,7 +742,7 @@ fn c19_three_souls_share_a_sofa_each_in_its_own_slot_over_a_restart() {
     let after = last_frames(&dir);
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(again, Err("place-taken".to_owned()), "still full");
+    assert_eq!(again, Err("place.none-free".to_owned()), "still full");
     for r in rose {
         r.expect("each rises from its own slot");
     }
@@ -4828,7 +4834,8 @@ fn i3802_souls_step_up_onto_the_stage_and_stand_there_over_a_restart() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (stage, lineage) = (im.nodes["e_569eb676"], im.nodes["world"].scope());
-    let (served, first, dir) = serve(&facts, "265,39", "i3802", lineage);
+    // Born 8.7 m in front of the steps, so the crowd waiting its turn stands clear of each one's way up (P4e R1).
+    let (served, first, dir) = serve(&facts, "265,46", "i3802", lineage);
     let mut souls = vec![first];
     for n in 2..=41 {
         souls.push(join(&dir, n, lineage));
@@ -5105,7 +5112,7 @@ fn projected_courses(v: &Value, out: &mut Vec<replica::schedule::course::Course>
     }
 }
 
-/// #3691: the rides Eden's entries declare get their courses from their `ride` data at serve. The three festival
+/// #3691: the rides Eden's entries declare get their courses from their `ride` data at seed (#5065). The three festival
 /// balloons (`ride` stops one point, the air, no line back) each fly a loop aloft round their homes and their courses
 /// are in the public stream's baseline; the rides with two stops get none. A Soul born by the first balloon's door
 /// boards it in its boarding stop by the balloon's own `ride` form, is carried aloft in its slot (a rise there is
