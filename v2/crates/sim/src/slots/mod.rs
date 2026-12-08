@@ -2055,7 +2055,33 @@ impl Slots {
                 i128::from(placed.pose.position.z - here.point.z),
             );
             let way = clear.way_out(placed.pose.position);
-            eprintln!("DIAG6821 way {} stood={stood} p={p:?} way={way}", show(body));
+            {
+                let from = clear.from;
+                let to = placed.pose.position;
+                let grow = (build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
+                let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+                let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
+                let samples: Vec<(i64, i64, bool, bool, bool)> = (0..=n)
+                    .map(|k| {
+                        let q = Vec3::new(
+                            from.x + (dx * i128::from(k) / i128::from(n)) as i64,
+                            0,
+                            from.z + (dz * i128::from(k) / i128::from(n)) as i64,
+                        );
+                        (
+                            q.x,
+                            q.z,
+                            floor.place_built(body, clear.frame(), q, at.facing, build).is_ok(),
+                            all.wet(at.floor, q),
+                            own.iter().any(|r| near_ring(r, [q.x, q.z], grow)),
+                        )
+                    })
+                    .collect();
+                eprintln!(
+                    "DIAG6821 way {} stood={stood} p={p:?} way={way} own={own:?} samples={samples:?}",
+                    show(body)
+                );
+            }
             if stood && way {
                 let mut from = placed;
                 from.pose.position = here.point;
