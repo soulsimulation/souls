@@ -22,6 +22,18 @@ import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { findPlaywright } from '../god-skill/lib/look.mjs';
 import { launchArgs } from '../playtest/lib/platform.mjs';
+import { isMain } from '../lib/is-main.mjs';
+
+/** How long the tool waits, after the steady-frame window, for the pill to read Live (#5957): a slowed public load can
+ *  read Live well over 10 s after the card, and the summary used to leave it out. */
+export const LIVE_WAIT_MS = 60_000;
+/** The arrival ends at Live or at the card's end, whichever is later; its long tasks are those that start by then. */
+export function arrivalWindow(marks, longtasks) {
+  const arrivalEnd = Math.max(marks.cardDone ?? 0, marks.live ?? 0), inside = longtasks.filter((l) => l[0] <= arrivalEnd);
+  return { arrivalEnd, longestTaskMs: inside.reduce((n, l) => Math.max(n, l[1]), 0), arrivalLongtaskMs: inside.reduce((n, l) => n + l[1], 0) };
+}
+
+async function main() {
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
 
 const require = createRequire(import.meta.url);
@@ -92,8 +104,7 @@ try {
   // #5957: a program linked after the card is counted 10 s later; Live may come after the card too
   // and the frame intervals of the 10 s after the card (the steady frame)
   await page.waitForFunction(() => window.__arr.frames && (!window.__arrivalPrograms || typeof window.__arrivalPrograms.later === 'number'), null, { timeout: 13_000, polling: 250 }).catch(() => {});
-  // a slowed public load can read Live more than 10 s after the card: wait for it (up to a minute) rather than leave it out
-  await page.waitForFunction(() => window.__arr.marks.live !== undefined, null, { timeout: 60_000, polling: 250 }).catch(() => {});
+  await page.waitForFunction(() => window.__arr.marks.live !== undefined, null, { timeout: LIVE_WAIT_MS, polling: 250 }).catch(() => {});
   frames = await page.evaluate(() => window.__arr.frames ?? null);
   arrivalPrograms = await page.evaluate(() => window.__arrivalPrograms ?? null);
   renderer = await page.evaluate(() => { try { const g = document.createElement('canvas').getContext('webgl2') ?? document.createElement('canvas').getContext('webgl'); const x = g?.getExtension('WEBGL_debug_renderer_info'); return g ? String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)) : null; } catch { return null; } });
@@ -168,9 +179,7 @@ const timeline = [], bucketMs = Number(opt('bucket', '500'));  // --bucket <ms>:
 const timelineRows = timeline.filter(Boolean).map((r) => ({ atMs: r.atMs, busyPct: Math.round(100 * r.busy / r.samples), top: Object.entries(r.hits).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k.replace(/^.*\//, '')} ${Math.round(100 * v / r.samples)}%`) }));
 const top = (m, n) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => [k, Math.round(v / 1000)]);
 const ms = (v) => Math.round(v / 1000);
-const arrivalEnd = Math.max(marks.cardDone ?? 0, marks.live ?? 0);
-const longestTaskMs = longtasks.filter((l) => l[0] <= arrivalEnd).reduce((n, l) => Math.max(n, l[1]), 0);
-const arrivalLongtaskMs = longtasks.filter((l) => l[0] <= arrivalEnd).reduce((n, l) => n + l[1], 0);
+const { longestTaskMs, arrivalLongtaskMs } = arrivalWindow(marks, longtasks);
 const pct = (a, q) => { const v = [...a].sort((x, y) => x - y); return v.length ? v[Math.min(v.length - 1, Math.floor(q * v.length))] : null; };
 const frameMs = frames?.length ? { n: frames.length, p50: pct(frames, 0.5), p95: pct(frames, 0.95) } : null;
 const summary = { url, cpu, mbps, desktop, warm, viewport: `${vw}x${vh}@${dpr}`, gpu: gpuArgs, renderer, arrivalPrograms, longestTaskMs, arrivalLongtaskMs, frameMs, marks: Object.fromEntries(Object.entries(marks).map(([k, v]) => [k, Math.round(v)])), totalsMs: Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, ms(v)])),
@@ -185,3 +194,5 @@ console.log('-- timeline (profile clock; starts just before navigation)');
 for (const r of timelineRows) console.log(String(r.atMs).padStart(6), String(r.busyPct).padStart(3) + '%', r.top.join(' | '));
 console.log('-- inclusive');
 for (const [k, v] of summary.inclusive.slice(0, 50)) console.log(String(v).padStart(6), 'ms', k);
+}
+if (isMain(import.meta.url)) await main();
