@@ -33,7 +33,9 @@
 //!   reserves, or of one holding it, and an unlink of every end of a node another run holds, are refused
 //!   `thing-reserved`, never done from under the body using it.
 //!
-//! Not here: a source whose amount changes with time (F5's timed fields are not transferred), a thing made or set down
+//! - **Make here** (#6520) writes the place the world planned off the clock for each piece ([`Cx::made_here`]).
+//!
+//! Not here: a source whose amount changes with time (F5's timed fields are not transferred), a thing set down
 //! where there is no slot (E4), the second hand a two-handed thing fills (B4's `free_hands` reads the zone's rules).
 
 use std::collections::BTreeMap;
@@ -42,6 +44,7 @@ use replica::effects::{
     Body, Change, ChangeRec, Effect, Header, Refusal, Rest, TimerRec, TransferRec,
 };
 use replica::encode::{Name, Value};
+use replica::host::Made;
 use replica::ids::{Id, Minter};
 use replica::kinds::{Field, Kinds, Type};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -520,6 +523,37 @@ impl Cx<'_> {
         Ok(transfer(header, thing, self.view.audience(thing), to, id).to_vec())
     }
 
+    /// A thing of `kind` made where the body stands (#6520), at the place the world planned for it off the clock: one
+    /// `Create` with the planned id, parent and pose, written by its parent's entry, with the kind's made fields, the
+    /// planner's and those its `create` sets (#4104, read against the kind's own; one refused, nothing is made). The
+    /// planner's id is the one committed, so no id is minted here. Refused `thing-missing` when the parent is gone.
+    pub fn made_here(&self, kind: &Name, inits: &[(Name, Init)], place: Made) -> R<Vec<Entry>> {
+        if self.view.at(place.parent).is_none() && self.view.tree.root() != place.parent {
+            return refuse("thing-missing", show(place.parent));
+        }
+        let inits = inits
+            .iter()
+            .map(|(name, to)| self.init(kind, name, to))
+            .collect::<R<Vec<_>>>()?;
+        let mut fields = made_fields(self.view.tree, kind);
+        fields.extend(place.fields);
+        fields.extend(inits);
+        Ok(vec![(
+            place.parent,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Create {
+                    node: place.node,
+                    kind: kind.clone(),
+                    pose: place.pose,
+                    audience: Audience::Everyone,
+                    fields,
+                },
+                rest: Rest::new(),
+            }]),
+        )])
+    }
+
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
     /// that is gone (removed, or under a thing removed, this tick or before) is refused `thing-missing`.
     pub fn entries(&self, m: &mut Minter, e: &Bound) -> R<Vec<Entry>> {
@@ -640,6 +674,8 @@ impl Cx<'_> {
                 let frame = match into {
                     Place::Hand => self.free_hand()?,
                     Place::Slot(s) => self.free_slot(self.node, *s)?,
+                    // Placed by the world off the clock ([`Cx::made_here`]): never worked out here.
+                    Place::Here => return refuse("effect-not-built", "create here with no place"),
                 };
                 // The fields its `create` sets (#4104), each read against the made kind's own before any id is
                 // minted: one refused, nothing is made.
