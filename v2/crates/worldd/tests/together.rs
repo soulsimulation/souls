@@ -618,7 +618,8 @@ fn indoors(n: u64) -> Vec3 {
 }
 
 /// The bodies; `indoor`, Souls 1 and 2 on the building's ground floor ([`indoors`]).
-fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
+/// The test world's bodies, each where the log last had it standing (`placed`, a restart), else at its start point.
+fn bodies_on(indoor: bool, placed: &worldd::bodies::Placed) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
     let on = |n: u64| {
         let node = if indoor && n <= 2 { floor() } else { ground };
@@ -626,10 +627,10 @@ fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
         let frame = Frame { node, slot: None };
         town.surfaces[&node].place(soul(n), frame, p, Quat::IDENTITY)
     };
-    let placed = (1..=4).map(on).collect::<Result<Vec<_>, _>>()?;
+    let starts = (1..=4).map(on).collect::<Result<Vec<_>, _>>()?;
     let mut b = Bodies::new(town, 50_000)?;
-    for p in placed {
-        b.add_body(humanoid(), p)?;
+    for p in starts {
+        b.add_body_at(humanoid(), p, placed)?;
     }
     // 0.135 R1: a chair north-west of the Souls, out of every other test's way, facing +z.
     let place = Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?;
@@ -782,8 +783,8 @@ fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
 fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.gone_after = gone_after;
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-        bodies_on(indoor)
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_on(indoor, placed)
     }));
     cfg.engine = Some((
         tree_rules(),
@@ -2906,15 +2907,21 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
         assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
     };
     walked(&run, from);
-    // The restart. This test world builds its bodies at their start points at each start (`bodies_on`), not where
-    // the log last had them, so the ring is no longer where they stand.
+    // The restart: each is set down where it stood, and the activity moves nobody.
+    let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let lefts = run.lefts();
     let store = run.store.clone();
     drop(c);
     run.stop();
     let run = serve_on("ring-2", store);
     let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
     std::thread::sleep(Duration::from_millis(1_500));
-    // One leaves: the three left close up on a ring derived again where they now stand, its frame and order new.
+    assert_eq!(run.lefts(), lefts, "the ring is still on after the restart");
+    for n in 1..=4u64 {
+        let d = apart(run.last(n).0, before[n as usize - 1]);
+        assert!(d <= 20_000, "Soul {n} kept its place over the restart: {d} µm off");
+    }
+    // One leaves: the three left close up on the ring for three, its frame and order derived again where they stand.
     let from = run.poses().len();
     c[1].act("activity:leave", Some(ring), &[]).expect("left");
     std::thread::sleep(Duration::from_millis(4_000));
