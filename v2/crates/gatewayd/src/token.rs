@@ -634,15 +634,15 @@ mod tests {
             let start = replaces.load(Ordering::Relaxed);
             let mut calls = 0;
             let bad = loop {
+                // Counted before the call, so the last call starts after `REPLACES` replaces have landed.
+                let replaced = replaces.load(Ordering::Relaxed) - start;
                 let got = source.creator(&tokens, god(7), true);
                 calls += 1;
                 if got != Ok(mark) {
                     break Some(got);
                 }
                 // A writer that stopped on its own panicked; its panic fails the test when the scope joins it.
-                if writer.is_finished()
-                    || (calls >= CALLS && replaces.load(Ordering::Relaxed) - start >= REPLACES)
-                {
+                if writer.is_finished() || (calls >= CALLS && replaced >= REPLACES) {
                     break None;
                 }
             };
