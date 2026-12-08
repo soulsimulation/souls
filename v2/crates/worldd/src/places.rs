@@ -31,7 +31,13 @@ pub fn register(
     town: &mut Town,
     kinds: &[(String, Json)],
 ) -> (Vec<PlaceAt>, usize, usize, usize, usize) {
-    let (found, all) = import_eden::body_slots(&town.tree, kinds);
+    let (mut found, mut all) = import_eden::body_slots(&town.tree, kinds);
+    let own = creator_slots(&town.tree, kinds);
+    if !own.is_empty() {
+        all += own.len();
+        found.extend(own);
+        found.sort_by_key(|s| (s.thing, s.slot));
+    }
     let (buildings, ground) = (town.buildings.clone(), town.ground);
     let view = town.view();
     let (mut out, mut moved) = (Vec::new(), 0);
@@ -116,6 +122,40 @@ pub fn register(
     let mut things: Vec<Id> = out.iter().map(|p| p.thing).collect();
     things.dedup();
     (out, things.len(), all, left, moved)
+}
+
+/// The body slots of the things of a creator's kind (#6877): those whose entry is none of `kinds` and whose kind is
+/// defined in `tree` (`souls:kind`), each read from its own revision's record, as a god edit's places are
+/// (`edit_places::Projection::prepare`), so a god's chair has its seat again after a restart.
+fn creator_slots(
+    tree: &replica::tree::Tree,
+    kinds: &[(String, Json)],
+) -> Vec<import_eden::BodySlot> {
+    use replica::world_model::plain;
+    let boot: std::collections::BTreeSet<&str> = kinds.iter().map(|(k, _)| plain(k)).collect();
+    let mut records: std::collections::BTreeMap<String, Option<Json>> = Default::default();
+    let mut out = Vec::new();
+    let mut next = vec![tree.root()];
+    while let Some(h) = next.pop() {
+        next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = tree.node(h) else { continue };
+        let kind = n.kind().as_str();
+        if boot.contains(import_eden::entry_name(kind, n.fields())) {
+            continue;
+        }
+        let record = records
+            .entry(kind.to_owned())
+            .or_insert_with(|| replica::kinds::defined::entry_named(tree, kind));
+        if let Some(entry) = record {
+            out.extend(import_eden::body_slots_of(
+                n.id(),
+                kind,
+                n.fields(),
+                &[(kind.to_owned(), entry.clone())],
+            ));
+        }
+    }
+    out
 }
 
 /// Moves `place`'s stand point, on its floor at height `floor_y`, where a body can stand, as [`register`] does at
