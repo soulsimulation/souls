@@ -25,7 +25,7 @@ const report = { port, range, startedAt: new Date().toISOString(), steps: [], sh
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PAGE_MS = 300000;
 
-const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', range, '--data', join(out, 'launcher')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', range, '--data', join(out, 'launcher')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let llog = ''; launcher.stdout.on('data', (d) => { llog += d; }); launcher.stderr.on('data', (d) => { llog += d; });
 process.on('exit', () => { try { launcher.kill(); } catch { /* gone */ } });
 for (let i = 0; i < 600; i++) { try { if ((await fetch(`${origin}/__sim/templates.json`)).ok) break; } catch { /* booting */ } await sleep(100); }

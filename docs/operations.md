@@ -235,9 +235,9 @@ gh workflow run offsite-backup.yml --ref main -f configure=false -f copy=false -
 
 The copy step copies without a new local snapshot and deletes nothing, then runs `restic check` on the off-site
 repository. The drill restores the latest off-site snapshot into an empty temporary directory on the host (after a
-free-disk check, never a production path), quick-checks every database, boots the smallest world from it with fake
-minds on a free loopback port, prints its state hash and deletes the directory. The workflow prints counts and sizes
-only.
+free-disk check, never a production path), quick-checks every database and deletes the directory: it proves the
+copy restores and its databases are whole, and starts no world (#6380; the new engine's restore drill is #6533). The
+workflow prints counts and sizes only.
 
 **The recovery key.** The restic password (`/etc/sim-worlds/restic.pass`) lives only on the host, and without a
 password the off-site copy cannot be opened. The maintainer keeps his own: a password saved in his password manager

@@ -94,7 +94,7 @@ async function getJ(url, { headers = {}, ms = 5000 } = {}) {
   catch { return { status: 0, j: null, rttMs: mono() - t }; }
 }
 const LAUNCHER_ENV = { SIM_UNWATCHED_PACE: '1', SIM_WORLD_IDLE_EXIT_MIN: '0', SIM_PREWARM: '0' };
-const LAUNCHER_ARGS = (ldata) => ['--port', String(PORT), '--data', ldata, '--range', RANGE, '--public-origin', `http://localhost:${PORT}`, '--world-heap-mb', String(HEAP_MB),
+const LAUNCHER_ARGS = (ldata) => ['--old-engine', '--port', String(PORT), '--data', ldata, '--range', RANGE, '--public-origin', `http://localhost:${PORT}`, '--world-heap-mb', String(HEAP_MB),
   '--mars-web', MARS_WEB, '--eager', String(FIXTURES.length), '--max-running', String(FIXTURES.length), '--sleep-ms', '0'];
 async function bootLauncher(dir, run) {
   // a launcher already on the port would silently take the run's place: refuse instead

@@ -23,7 +23,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const report={status:'running',checks:[],timings:{}};
 const check=(name,ok,detail)=>{report.checks.push({name,ok:!!ok,...(detail===undefined?{}:{detail})});console.log(`${ok?'PASS':'FAIL'} ${name}${detail===undefined?'':' '+JSON.stringify(detail)}`);return ok;};
 
-const launcher=spawn(process.execPath,['tools/world-launcher/launcher.mjs','--port',String(port),'--range',range,'--data',join(out,'data'),'--base',BASE,
+const launcher=spawn(process.execPath,['tools/world-launcher/launcher.mjs','--old-engine','--port',String(port),'--range',range,'--data',join(out,'data'),'--base',BASE,
   '--web',resolve(web),'--dev-auth','--public-origin',origin,...(arg('mars-web')?['--mars-web',resolve(arg('mars-web'))]:[])],{cwd:root,stdio:['ignore','pipe','pipe']});
 let log='';launcher.stdout.on('data',d=>{log+=d;});launcher.stderr.on('data',d=>{log+=d;});
 const stop=()=>{try{launcher.kill('SIGTERM');}catch{}};process.on('exit',stop);for(const s of ['SIGINT','SIGTERM'])process.on(s,()=>{stop();process.exit(130);});

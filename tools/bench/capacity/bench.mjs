@@ -181,7 +181,7 @@ async function bootLauncher(dir, { settle = true, rw = null } = {}) {
   writeFileSync(join(ldata, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', worlds: [row] }, null, 2) + '\n');
   mkdirSync(join(dir, 'home'), { recursive: true });
   if (WORLD_USER) sh('chown', ['-R', `${WORLD_USER}:${WORLD_USER}`, dir]);
-  const args = [join(ROOT, 'tools/world-launcher/launcher.mjs'), '--port', String(PORT), '--data', ldata, '--range', CHILD_RANGE, '--public-origin', `http://localhost:${PORT}`,
+  const args = [join(ROOT, 'tools/world-launcher/launcher.mjs'), '--old-engine', '--port', String(PORT), '--data', ldata, '--range', CHILD_RANGE, '--public-origin', `http://localhost:${PORT}`,
     '--world-heap-mb', String(HEAP_MB), '--mars-web', MARS_WEB, '--eager', '1'];
   // the launcher's environment: no Eyes, no handover pre-warm (one world, one port pair); children never inherit the rest
   const env = { ...process.env, SIM_PREWARM: '0', ...(WORLD_USER ? { HOME: join(dir, 'home'), USER: WORLD_USER, LOGNAME: WORLD_USER } : {}) }; for (const k of Object.keys(env)) if (k.startsWith('EDGE_EYES') || /KEY|TOKEN|SECRET/.test(k)) delete env[k];
