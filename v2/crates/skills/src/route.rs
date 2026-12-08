@@ -195,6 +195,9 @@ pub struct Route {
     names: Option<Id>,
     /// The bodies it gave way to that did not pass: not given way to again while they stay near.
     vain: Vec<Id>,
+    /// The standing bodies near it has gone round through a gap ahead: once each while that body stays near, so a
+    /// walker in a crowd never weaves on for ever (#6185).
+    rounded: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
     /// The line of the ground edge it slid along lately, the way into the edge (the part of its step the mover took
@@ -238,6 +241,7 @@ impl Route {
             giving: None,
             names: None,
             vain: Vec::new(),
+            rounded: Vec::new(),
             seen: Vec::new(),
             slide: None,
             short: false,
@@ -841,6 +845,7 @@ impl Skill for Route {
             };
         }
         self.vain.retain(|id| near.iter().any(|n| n.id == *id));
+        self.rounded.retain(|id| near.iter().any(|n| n.id == *id));
         let was = std::mem::take(&mut self.seen);
         self.seen = near
             .iter()
@@ -1071,6 +1076,14 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(b.position);
+                        } else if !wait
+                            && !self.rounded.contains(&b.id)
+                            && let Some(m) = self.gap_ahead(host, (p, aim), b.position, &near)
+                        {
+                            // No way round and no step back: a gap ahead beside that body, once.
+                            self.detour = Some((m, self.leg, DETOUR_TICKS));
+                            self.yielding = None;
+                            self.rounded.push(b.id);
                         }
                     }
                 }
@@ -1118,7 +1131,9 @@ impl Route {
                     b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
                 );
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
-                if !self.clear_to(p, s, near, None) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
+                if !self.clear_to(p, s, near, None)
+                    || (wait && len([aim.x - s.x, aim.z - s.z]) >= l)
+                {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
@@ -1164,14 +1179,23 @@ impl Route {
         {
             return Some((back, true));
         }
-        // No step back either (held at that body's room with an edge behind or beside it): the middle of a gap ahead,
-        // between that body and another standing ahead by it, that two bodies' rooms fit, the nearest first. The
-        // guard keeps that body's room, so the walk slides round it where the straight way would cut through; every
-        // other body is passed clear as before (#6185). A body beside or behind the walker makes no gap ahead: one
-        // ringed in stays held, for the world's make-way.
-        if wait {
-            return None;
-        }
+        None
+    }
+
+    /// With no way round `b` and no step back (held at that body's room with an edge behind or beside it): the middle
+    /// of a gap ahead, between that body and another standing ahead by it, that two bodies' rooms fit, the nearest
+    /// first. The guard keeps that body's room, so the walk slides round it where the straight way would cut through;
+    /// every other body is passed clear as on any way round (#6185). A body beside or behind the walker makes no gap
+    /// ahead: one ringed in stays held, for the world's make-way.
+    fn gap_ahead(
+        &self,
+        host: &mut dyn Host,
+        (p, aim): (Vec3, Vec3),
+        b: Vec3,
+        near: &[Near],
+    ) -> Option<Vec3> {
+        let body = host.body();
+        let d = [aim.x - p.x, aim.z - p.z];
         let room = 2 * self.room + SLACK;
         let ahead = |q: Vec3| {
             i128::from(q.x - p.x) * i128::from(d[0]) + i128::from(q.z - p.z) * i128::from(d[1]) > 0
@@ -1194,14 +1218,10 @@ impl Route {
             .filter(|(_, _, m)| ahead(*m))
             .collect();
         gaps.sort_by_key(|g| (g.0, g.1));
-        for (_, _, m) in gaps {
-            if self.clear_to(p, m, near, Some(b))
+        gaps.into_iter().map(|(_, _, m)| m).find(|&m| {
+            self.clear_to(p, m, near, Some(b))
                 && matches!(host.ask(&Ask::Toward { from: body, to: m }), Some(Answer::Point(q)) if q.x == m.x && q.z == m.z)
-            {
-                return Some((m, false));
-            }
-        }
-        None
+        })
     }
 
     /// Whether a straight walk from `p` to `s` keeps out of every near body's space: no point of it comes nearer a
