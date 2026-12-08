@@ -296,7 +296,10 @@ While its line is over the floor's cut (its thing's own boxes, the solids a thin
 slot's height, and it comes down only where the line first stands on the floor, so it never sinks into a collider.
 With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`. A
 stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
-line through its drawn deck: steps or a ramp are content. A sit (not a lie) turns the body the way the seat
+line through its drawn deck: steps or a ramp are content. Getting on is its mirror (#5695): a body handed in
+standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
+the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
+tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat
 faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
 seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
 body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
