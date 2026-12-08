@@ -434,6 +434,12 @@ fn c15_a_point_with_no_room_is_acted_at_from_the_nearest_place_within_reach() {
     println!("knock the toy blocks down: {knocked:?}");
     let apple = soul.act("eden:take_apple", Some(stall), BTreeMap::new());
     println!("take an apple at the market stall: {apple:?}");
+    if let Some(b) = track(&dir).last() {
+        println!("  the body at the end: ({:.3}, {:.3}) m", b.2, b.3);
+    }
+    for (at, names, _) in receipt_entries(&dir, apple.as_deref().unwrap_or(&[])) {
+        println!("  {at} µs: {names:?}");
+    }
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     knocked.expect("acted from the nearest place within reach");
@@ -2742,6 +2748,9 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     let mut each = |verb: &str, at: Id, a: BTreeMap<u64, Value>| {
         let done = soul.act(verb, Some(at), a);
         println!("{verb}: {done:?}");
+        if let Some(b) = track(&dir).last() {
+            println!("  the body at the end: ({:.3}, {:.3}) m", b.2, b.3);
+        }
         for (at, names, _) in receipt_entries(&dir, done.as_deref().unwrap_or(&[])) {
             println!("  {at} µs: {names:?}");
         }
@@ -8437,6 +8446,39 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
         refused.contains("field_differs"),
         "refused by its need on apples: {refused}"
     );
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// TEMP diagnostic for #6820 (removed before merge).
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn diag_6820_lavender() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let (garden, ground) = (im.nodes["e_71c560a7"], im.nodes["ground"]);
+    let (served, mut soul, dir) = serve(&facts, "-190.0,55.0", "diag6820", im.nodes["world"].scope());
+    let pt = |x: i64, z: i64| {
+        BTreeMap::from([(
+            1,
+            Value::Array(
+                [x * 1000, 0, z * 1000]
+                    .map(|v: i64| {
+                        u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+                    })
+                    .to_vec(),
+            ),
+        )])
+    };
+    let at = |dir: &Path| track(dir).last().map(|b| (b.2, b.3));
+    println!("born at {:?}", at(&dir));
+    for (x, z) in [(-190_000, 52_000), (-190_000, 58_000), (-190_000, 62_000), (-190_000, 77_000), (-170_000, 70_000)] {
+        let w = soul.act("eden:walk", Some(ground), pt(x, z));
+        println!("walk to ({x}, {z}) mm: {w:?}, at {:?}", at(&dir));
+    }
+    let w = soul.act("eden:wander", Some(garden), BTreeMap::new());
+    println!("wander from there: {w:?}, at {:?}", at(&dir));
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
 }
