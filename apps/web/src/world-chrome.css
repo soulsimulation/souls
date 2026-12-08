@@ -56,7 +56,7 @@
  .human-world:not(.has-advanced) .world-hud.slim .eden-tour{min-width:0;flex:1 1 auto}
  .human-world:not(.has-advanced) .world-hud.slim .eden-tour select{width:100%;max-width:190px}
  .human-world:not(.has-advanced) .viewer-status .viewer-reason{max-width:110px}
- .human-world:not(.has-advanced) .viewer-status .asset-download-note{display:none} /* P6 for P1: it squeezed the clock to "1." while art loads */
+ .human-world:not(.has-advanced) .viewer-history .asset-download-note{display:none} /* P6 for P1: it squeezed the clock to "1." while art loads */
  .human-world:not(.has-advanced) .viewer-status{padding:5px 10px;font-size:11.5px}
  .human-world:not(.has-advanced) .human-panel{top:auto;left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));bottom:calc(8px + var(--sa-b));width:auto;max-height:52dvh;padding:16px 16px 12px}
 }
@@ -67,6 +67,13 @@
 .human-world:not(.has-advanced) .world-scenery-note{display:none}
 .human-world:not(.has-advanced) .viewer-status{max-width:100%;box-sizing:border-box;overflow:hidden}
 .human-world:not(.has-advanced) .viewer-status button.time-pill{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* #6333: the pill keeps the width of its widest arrival word from the first paint ("Loading…", "Catching up", then
+ * "Live"), so the camera chip, sound, Explore and God after it never move as the page goes live. The sizer is a
+ * pseudo-element: no text is added to the pill. The art note hangs under the pill, out of the row. */
+.human-world:not(.has-advanced) .viewer-status button.time-pill{display:inline-grid;justify-items:stretch;text-align:center}
+.human-world:not(.has-advanced) .viewer-status button.time-pill::after{content:'Catching up';height:0;overflow:hidden;visibility:hidden;font-weight:650}
+.human-world:not(.has-advanced) .viewer-history{position:relative}
+.human-world:not(.has-advanced) .viewer-history>.asset-download-note{position:absolute;top:calc(100% + 4px);left:0;padding:2px 10px;border-radius:999px;border:1px solid var(--glass-line);background:var(--glass);color:var(--dim);font-size:11.5px;white-space:nowrap;pointer-events:none}
 .human-world:not(.has-advanced) .viewer-status [data-viewer-status].loading{color:var(--dim)}
 .viewer-arrival{position:fixed;inset:0;z-index:2147480001;display:grid;place-items:center;padding:16px;overflow:hidden;pointer-events:none;background:#000;color:#000;font:15px/1.5 system-ui,sans-serif}
 /* #1166: above early-render.ts's poster (z-index 2147480000), so a phone's world dissolves in like any other */
@@ -139,6 +146,8 @@
 @keyframes viewer-follow-hint-in{from{opacity:0;transform:translate(-50%,-4px)}to{opacity:1;transform:translate(-50%,0)}}
 @media (max-width:700px){.viewer-follow-hint{bottom:auto;top:calc(var(--app-hud-bottom,50px) + 10px);font-size:11.5px;padding:6px 12px;border-radius:14px}}
 @media (prefers-reduced-motion:reduce){.viewer-follow-hint{animation:none}}
+/* #6517: the stranger line (StrangerLine.tsx) wears the Follow hint's box; only its link takes pointer input */
+.viewer-follow-hint.stranger-line{width:max-content}.viewer-follow-hint.stranger-line a{pointer-events:auto;color:var(--accent,inherit);font-weight:600;text-decoration:underline}
 
 .my-souls{display:flex;gap:5px;align-items:center}.my-souls-label{font-size:11px;color:var(--muted)}.my-souls>button{padding:0;border-radius:50%;overflow:hidden;width:34px;height:34px;border:1px solid var(--line)}.soul-avatar{display:block;width:32px;height:32px;object-fit:cover;border-radius:50%}.soul-avatar.initials{display:grid;place-items:center;color:white;font-size:11px;font-weight:650}.my-souls-gone{font-size:10px;color:var(--muted)}.my-souls-more{position:relative;font-size:11px}.my-souls-more>div{position:absolute;right:0;top:100%;background:var(--panel);padding:8px;border:1px solid var(--line);z-index:8;min-width:120px}.my-souls-more button{display:block;white-space:nowrap}
 @media(max-width:700px){.my-souls-label{display:none}.my-souls{gap:3px}.my-souls>button{width:28px;height:28px}.soul-avatar{width:26px;height:26px}}
@@ -178,6 +187,7 @@
 /* Every header control participates in layout, including long world and Follow names. */
 .hud-explore-group .explore-control{min-width:0;flex:0 1 auto}
 .hud-explore-group .explore-open{max-width:100%;min-width:0}
+.hud-explore-group .explore-open:disabled{opacity:.55;cursor:default}
 .hud-explore-group .explore-open>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hud-explore-group .explore-open svg,.hud-explore-group .explore-open kbd,.hud-explore-group .my-souls,.hud-explore-group .god-control{flex-shrink:0}
 .invite-link-dialog::backdrop{background:#0008}

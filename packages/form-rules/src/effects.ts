@@ -22,7 +22,8 @@
 // - A timer is not a change to state: it is returned beside the changes, with its event. A timer is named by the
 //   form it starts; starting one replaces the node's pending timer of that form, which it names in `replaces`, so the
 //   engine clears it (Engine v2 T6 rule 15: a clear is "fired or cancelled"). A lamp put out early and lit again is
-//   not put out by the earlier timer.
+//   not put out by the earlier timer. A timer effect with `keep_pending: true` keeps a pending timer of its form and
+//   sets none (a plant watered again does not move its next growth step); with none pending it sets one.
 // - Every value is one Engine v2's encoding profile holds (T0, v2/docs/encoding.md): whole numbers and names,
 //   never a float, a boolean or null. A flag is 0 or 1, text is a key by reference `{text: <key>}` (never
 //   words), and a value that is missing is left out: a `set` without `to` clears the field to its default.
@@ -142,22 +143,23 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
     const name = sorted(hands).find((k) => hands[k] === null || hands[k] === undefined);
     return name === undefined ? null : { node: actor, hand: name };
   };
-  const slotPlace = (ref: unknown): Place | string => {
+  // `moving`: the node going in; a place it already holds is not taken by it (the DJ stepping back to its own deck)
+  const slotPlace = (ref: unknown, moving?: string | null): Place | string => {
     const v = arg(ref, args);
     const at = typeof v === 'string' ? { node: self, slot: v } : (v as { node?: unknown; slot?: unknown } | null);
     if (!at || typeof at.node !== 'string' || typeof at.slot !== 'string') return 'malformed_slot';
     const holder = has(work, at.node) ? work[at.node] : undefined;
     const def = holder?.kind && has(kinds, holder.kind) ? kinds[holder.kind].slots?.[at.slot] : undefined;
     if (!def) return 'no_such_slot';
-    return (holder!.slots?.[at.slot]?.length ?? 0) < def.most ? { node: at.node, slot: at.slot } : 'slot_taken';
+    return (holder!.slots?.[at.slot] ?? []).filter((n) => n !== moving).length < def.most ? { node: at.node, slot: at.slot } : 'slot_taken';
   };
-  const place = (into: unknown): Place | string => {
+  const place = (into: unknown, moving?: string | null): Place | string => {
     if (into === 'actor_hand') return freeHand() ?? 'no_free_hand';
     if (into === 'here') {
       const where = here(work, actor);
       return where === null ? 'nowhere' : { node: where };
     }
-    return slotPlace(into);
+    return slotPlace(into, moving);
   };
   // The node an effect moves or removes: the actor, this thing, a thing argument of the form (a body's pick_up), or
   // `{link}`: the one thing at the end of that link of this node (what a give hands over, SA-G4); never a body.
@@ -239,7 +241,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         out.push({ change: e.change, node: self, link: e.link!, n: def.n, end: actor });
       }
     } else if (e.change === 'reparent' || e.change === 'create') {
-      const to = place(e.into);
+      const to = place(e.into, e.change === 'reparent' ? subject(e.what) : null);
       if (typeof to === 'string') return refuse(i, to === 'no_free_hand' || to === 'slot_taken' ? to : 'bad_input', { what: to });
       if (e.change === 'create') {
         if (typeof e.kind !== 'string' || !has(kinds, e.kind)) return refuse(i, 'bad_input', { what: 'no_such_kind', kind: e.kind ?? null });
@@ -270,9 +272,10 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       if (!node) return refuse(i, 'bad_input', { what: 'malformed_subject' });
       out.push({ change: 'remove', node });
     } else if (e.change === 'timer') {
-      if (typeof e.form !== 'string' || !Number.isSafeInteger(e.after_us) || e.after_us! <= 0) return refuse(i, 'bad_input', { what: 'malformed_timer' });
+      if (typeof e.form !== 'string' || !Number.isSafeInteger(e.after_us) || e.after_us! <= 0 || (has(e, 'keep_pending') && e.keep_pending !== true)) return refuse(i, 'bad_input', { what: 'malformed_timer' });
       const pending = (Array.isArray(work[self].timers) ? work[self].timers! : []).filter((t) => t && t.form === e.form).map((t) => t.id);
-      done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
+      // `keep_pending`: a timer of this form already pending is kept, and none is set; the event is still written.
+      if (!(e.keep_pending && pending.length)) done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
     } else return refuse(i, 'bad_input', { what: 'unknown_change', change: e.change ?? null });
 
     event = { event: e.event.includes(':') ? e.event : namespace + e.event, node: self, changes: [] };

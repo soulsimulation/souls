@@ -153,7 +153,7 @@ try {
   // New Soul on new worlds is just the copy prompt (Gene, 2026-10-11): the page shows the line to give one's agent
   await page.goto(`${base}/#join`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => /Give this prompt to your agent/.test(document.body.innerText), null, { timeout: 120_000 });
-  const line = (await page.locator('body').innerText()).match(/Read the instructions at \S+instructions\.md[^\n]*/)?.[0] ?? '';
+  const line = (await page.locator('body').innerText()).match(/Read \S+instructions\.md[^\n]*/)?.[0] ?? '';
   check('New Soul: the page shows the prompt to give one\'s agent (this world\'s instructions.md)', line.includes(`${base}/instructions.md`), { line });
   await shot('07-join-line');
   const soulDir = mkdtempSync(join(tmpdir(), 'fixx-soul-')), soul = sect('Soul mode');

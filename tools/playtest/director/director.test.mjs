@@ -172,13 +172,13 @@ test('chat queued behind a running turn: turn linked, queuedSec recorded, budget
   assert.equal(rec.queuedSec, 4);
 });
 
-test('scenario defaults: persona scenarios seed natives; the scripted basics batteries do not; god requests get 600 s', async () => {
+test('scenario defaults: persona scenarios seed natives; scripted ones and battery ones (judged against a scripted dry arm) do not; god requests get 600 s', async () => {
   const { readdirSync } = await import('node:fs');
   const dir = new URL('../scenarios/', import.meta.url);
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
     const s = JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
     if (!s.world) continue; // catalogue/manifests are not runnable scenarios
-    if ((s.director?.mode ?? 'persona') === 'persona') assert.equal(s.world.natives, true, f);
+    if ((s.director?.mode ?? 'persona') === 'persona' && !s.battery) assert.equal(s.world.natives, true, f);
     else assert.notEqual(s.world.natives, true, f);
   }
   assert.equal(budgetMsFor({ scenario: {}, god: true }), 600000);

@@ -117,8 +117,8 @@ pub fn wire_sign_in(token: &str, cursor: &[u8], seen: Option<u32>) -> Result<Vec
 
 /// One frame from the gateway as a line: `outcome <name>`, `answer <sequence> <version hex> <kind> <reason or
 /// outcome> <names> <op>[ <detail>]`, with `-` for any the frame has none of (an answer the gateway gives itself has
-/// no version), a refusal's detail (its words, with spaces) or a progress answer's `left_us=<µs>` last when it has
-/// one, or
+/// no version), a refusal's detail (its words, with spaces) or a progress answer's `left_us=<µs>` (and a walk's
+/// ` expected_us=<µs>`) last when it has one, or
 /// `sync <n> <refusal name or ->` for the answer to sync request `n` (R5b), which [`WasmCopy`] reads.
 #[wasm_bindgen(js_name = wireFrame)]
 pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
@@ -169,9 +169,13 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
     // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one. An act's
     // progress answer (accepted, with the µs it has left until its deadline in 5: worldd's `answers::progress`) says
     // that there as `left_us=<µs>`: the longest the world gives the act (a dance for a minute, an hour's held one).
+    // A walk's also says how long it is expected to take (6: its route at its gait, #6621), as ` expected_us=<µs>`.
     let detail = match (a.get(&8), a.get(&5)) {
         (Some(Value::Bytes(b)), _) if kind == "2" => format!(" {}", String::from_utf8_lossy(b)),
-        (_, Some(Value::Uint(left))) if kind == "3" => format!(" left_us={left}"),
+        (_, Some(Value::Uint(left))) if kind == "3" => match a.get(&6) {
+            Some(Value::Uint(expected)) => format!(" left_us={left} expected_us={expected}"),
+            _ => format!(" left_us={left}"),
+        },
         _ => String::new(),
     };
     Ok(format!(
@@ -1119,6 +1123,16 @@ fn held(copy: &Copy, wanted: &BTreeSet<(Id, u64)>) -> Result<BTreeMap<Id, Held>,
         let Value::Map(m) = decode(bytes).map_err(|e| e.to_string())?.value else {
             return Err("a record is a map".into());
         };
+        // A chunk's record (no id, `tree::CHUNK`) continues its node's children: its hashes are walked as theirs.
+        if !m.contains_key(&1) {
+            if let Some(Value::Array(cs)) = m.get(&10) {
+                todo.extend(cs.iter().filter_map(|c| match c {
+                    Value::Bytes(b) => Some(b.clone()),
+                    _ => None,
+                }));
+            }
+            continue;
+        }
         let id = read_id(m.get(&1).ok_or("a record's id")?).map_err(|e| e.to_string())?;
         let kind = match m.get(&2) {
             Some(Value::Text(k)) => k.as_str().to_owned(),

@@ -22,7 +22,7 @@ import { sha256Hex, stableStringify } from '../../../packages/world-compiler/src
 import { BODY_SOURCE_FILES } from '../../web/body-assets.ts';
 import { decodeBaked } from '../../web/src/crowd/bake.ts';
 import { decoderBytes } from './decode-draco.ts';
-import { imported, measure, measured, validate, write, type Report, type Imported } from './import-body.ts';
+import { imported, measure, measured, SIZES_1, validate, write, type Report, type Imported } from './import-body.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
@@ -90,19 +90,32 @@ export async function importPresets(out: string, media = REPO) {
   const tmp = mkdtempSync(join(scratch, 'presets-'));
   const bodies: Entry[] = [];
   let stage = 'catalogue';
-  function install(preset: string, body: Imported, extra: object = {}) {
-    const result = write(body, out), entry = result.file.replace(/\.diag$/, '.json');
+  function install(preset: string, body: Imported, extra: object = {}, name?: string) {
+    const result = write(body, out, name), entry = result.file.replace(/\.diag$/, '.json');
     // entryHash also binds additive native resource tuples; diag/model content hashes stay unchanged.
     const file = join(out, entry), data = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...data, ...extra }) + '\n');
-    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset, body.hoverMm)] });
+    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset.replace(/@\d+$/, ''), body.hoverMm)] });
   }
+  // #6265, #6268: a preset's revisions, oldest first. The newest is worn by its name and its files are `<kind>_<n>`; each
+  // earlier one stays in the catalogue as `<preset>@<k>`, its bytes and files unchanged (revision 1's files: `<kind>`),
+  // so a Soul or a world that recorded its hash keeps its body and its class.
+  function installRevisions(preset: string, revisions: Imported[], extra: object = {}) {
+    const kind = revisions[0].kind.slice(revisions[0].kind.indexOf(':') + 1), file = (k: number) => k === 1 ? undefined : `${kind}_${k}`;
+    install(preset, revisions[revisions.length - 1], extra, file(revisions.length));
+    for (let k = revisions.length - 1; k >= 1; k--) install(`${preset}@${k}`, revisions[k - 1], extra, file(k));
+  }
+  // #6268: a body the medium class newly fits is a new revision in it; one whose class it leaves alone keeps the kind it
+  // had, made with the classes before medium (`SIZES_1`), which its `size` enum lists. A preset added after #6268 has no
+  // earlier kind to keep: install it with `SIZES` alone.
+  const medium = (revisions: Imported[], now: Imported) => now.size === revisions[revisions.length - 1].size ? revisions : [...revisions, now];
   try {
     for (const model of FLOATER_MODELS) {
       stage = model.id;
       const bytes = pinnedScan(model.id, readFileSync(join(media, 'worlds/littlemartians/characters', model.file)));
       const report: Report = { admitted: { assetId: 'body_' + sha(bytes), name: model.id, type: 'ceramic', bytes: bytes.length, triangles: measured(bytes).triangles }, report: { profile: 'rigid', actions: { supported: [...rigidActions, 'dance'].map((action) => ({ action })) } } };
-      install(model.id, imported(bytes, report, await measure(bytes, LITTLE_MARTIANS_MOTION)), { yaw: model.facingYaw, motion: LITTLE_MARTIANS_MOTION });
+      const m = await measure(bytes, LITTLE_MARTIANS_MOTION);
+      installRevisions(model.id, medium([imported(bytes, report, m, SIZES_1)], imported(bytes, report, m)), { yaw: model.facingYaw, motion: LITTLE_MARTIANS_MOTION });
     }
     const casual = join(media, 'mars/viewer/public/modular/environment/animated-casual.glb');
     const authors: [string, () => { bytes: Uint8Array; manifest: object }][] = [
@@ -118,10 +131,18 @@ export async function importPresets(out: string, media = REPO) {
       if (admitted.assetId !== coreAsset(preset as 'pip' | 'monster' | 'ghost' | 'centaur')) throw Error('body.released-source-pin');
       const glb = join(tmp, preset + '.glb'), manifest = join(tmp, preset + '.json');
       writeFileSync(glb, bytes); writeFileSync(manifest, JSON.stringify(made.manifest));
-      const body = imported(bytes, validate(glb, manifest), await measure(bytes, (made.manifest as { motion?: typeof LITTLE_MARTIANS_MOTION }).motion));
+      const report = validate(glb, manifest), motion = (made.manifest as { motion?: typeof LITTLE_MARTIANS_MOTION }).motion;
+      const walking = await measure(bytes, motion);
+      const [body, first, now] = [imported(bytes, report, walking, SIZES_1), imported(bytes, report, await measure(bytes, motion, 'all-clips'), SIZES_1), imported(bytes, report, walking)];
       // Name stays the released preset id even when its display name contains spaces.
-      body.kind = `body:${preset}`; body.text = body.text.replace(/^\{1: "body:[^"]+"/m, `{1: "body:${preset}"`);
-      install(preset, body, { motion: (made.manifest as { motion?: unknown }).motion });
+      for (const b of [body, first, now]) { b.kind = `body:${preset}`; b.text = b.text.replace(/^\{1: "body:[^"]+"/m, `{1: "body:${preset}"`); }
+      // #6265: its footprint measured standing and walking, when it differs from revision 1's (measured across every
+      // clip, gestures included), is a new revision.
+      const walked = (b: Imported) => (b.text = b.text.replace('measured from the mesh across its clips.', 'measured from the mesh standing and walking.'), b);
+      // A body measured the same either way (a rigid one, or one with no gesture wider than its walk) keeps revision 1's
+      // words in a medium revision too.
+      const revisions = first.text === body.text ? [first] : [first, walked(body)];
+      installRevisions(preset, medium(revisions, revisions.length > 1 ? walked(now) : now), { motion: (made.manifest as { motion?: unknown }).motion });
     }
     for (const species of CREATURE_IDS) {
       stage = species;
@@ -130,8 +151,12 @@ export async function importPresets(out: string, media = REPO) {
       const mesh = { position: new Float32Array(geometry.getAttribute('position').array), normal: new Float32Array(geometry.getAttribute('normal').array), color: new Float32Array(geometry.getAttribute('color').array), uv: new Float32Array(geometry.getAttribute('uv').array), material: new Uint16Array(geometry.getAttribute('position').count), skinIndex: new Uint16Array(geometry.getAttribute('skinIndex').array), skinWeight: new Float32Array(geometry.getAttribute('skinWeight').array), index: new Uint32Array(geometry.index!.array) };
       for (const group of geometry.groups) for (let i = group.start; i < group.start + group.count; i++) mesh.material[mesh.index[i]] = group.materialIndex ?? 0;
       const report: Report = { admitted: { assetId: 'body_' + sha(bytes), name: species, type: 'creature', bytes: bytes.length, triangles: model.triangles[0] }, report: { profile: 'rigid', actions: { supported: rigidActions.map((action) => ({ action })) } } };
-      const body = imported(bytes, report, { radius: model.radius!, height: model.height, hover: 0, clips: model.clips.map((c) => c.name), mesh, simple });
-      body.full.format = 'baked'; install(species, body);
+      const baked = (classes?: typeof SIZES_1) => {
+        const body = imported(bytes, report, { radius: model.radius!, height: model.height, hover: 0, clips: model.clips.map((c) => c.name), mesh, simple }, classes);
+        body.full.format = 'baked';
+        return body;
+      };
+      installRevisions(species, medium([baked(SIZES_1)], baked()));
     }
     writeFileSync(join(out, 'bodies.json'), JSON.stringify({ format: 'souls/bodies/1', bodies, legacyDefaults }) + '\n');
     stage = 'default-assets';

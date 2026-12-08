@@ -46,7 +46,7 @@
     }
   },
   "roles": {
-    "player": {"need": "required", "places": {"in": "this", "slots": ["north", "east", "south", "west"], "posture": "sit"}}
+    "player": {"need": "required", "open": true, "places": {"in": "this", "slots": ["north", "east", "south", "west"], "posture": "sit"}}
   },
   "motion": {"how": "pushed_by_one"},
   "loose": {"ever": true},

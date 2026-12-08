@@ -658,6 +658,14 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 }),
                 _ => None,
             };
+            // #6373: how many it needs to start (`least`; else none when `optional`, one otherwise) and whether its
+            // members are turned to face the others (`turns: false` when hands hold a load).
+            let least = match v.get("least") {
+                Some(Json::Int(n)) => usize::try_from(*n).map_err(|_| "a role's least")?,
+                Some(_) => return Err("a role's least is a whole number".into()),
+                None => usize::from(v.get("need").and_then(Json::str) != Some("optional")),
+            };
+            let turns = v.get("turns") != Some(&Json::Bool(false));
             out.push(Role {
                 name: Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?,
                 place: Name::new(&place).ok_or("a role's place")?,
@@ -666,6 +674,8 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
                 stands,
                 within,
                 link,
+                least,
+                turns,
             });
         }
         // 0.135 G3: the stands its roles resolve to (from the entry's slots and points) are part of what is pinned; a
@@ -833,18 +843,9 @@ fn served_activities(entries: &[(String, Json)], kinds: &[ActivityKind], moves: 
             .filter_map(|mv| moves.iter().find(|m| m.name == *mv))
             .map(|m| m.reach)
             .min();
-        // Offered (`activity:offer`) only as the engine takes an offer: a pair's kind, or a crew's three roles, the
-        // third taken by several (`sim::activity::offer`); any other is proposed at its thing, and has no offerer.
-        let crew = roles.len() == 3 && a.most > 3;
-        let offerer = (roles.len() == 2 || crew)
-            .then(|| {
-                roles
-                    .iter()
-                    .take(2)
-                    .find(|(_, m)| *m == 1)
-                    .map(|(n, _)| n.clone())
-            })
-            .flatten();
+        // Offered (`activity:offer`) only as the engine takes an offer (#6373): its first role takes one place, and
+        // the offerer takes it; any other is proposed at its thing, and has no offerer.
+        let offerer = a.offerer().map(|r| r.name.as_str().to_owned());
         let asks: i128 = roles
             .iter()
             .filter(|(n, _)| Some(n) != offerer.as_ref())
@@ -1048,14 +1049,19 @@ fn build_from(
         Some(data) => {
             let w =
                 worldd::stock::World::of(data, &json::parse(facts)?, &im.nodes, &im.tree, entries)?;
-            // A placed copy of a yielded kind carries its row from the world's start: in its import's create.
+            // A placed copy of a yielded kind carries its row from the world's start, and a stocked copy starts with
+            // its row's count (#6369): both in its import's create.
             for e in &mut im.effects {
                 if let replica::effects::Body::Changes(cs) = &mut e.body {
                     for c in cs {
                         if let replica::effects::Change::Create { node, fields, .. } = &mut c.change
-                            && let Some(f) = w.placed.get(node)
                         {
-                            fields.extend(f.clone());
+                            if let Some(f) = w.placed.get(node) {
+                                fields.extend(f.clone());
+                            }
+                            if let Some((field, count)) = w.counts.get(node) {
+                                fields.insert(*field, count.clone());
+                            }
                         }
                     }
                 }
@@ -2449,13 +2455,213 @@ fn history_mutable_key(key: &str) -> bool {
                 .next()
                 .is_some_and(|n| n.parse::<i64>().is_ok()))
 }
+/// The first word of [`Pending`]'s first line while the file lists every key whose public copy may differ from the
+/// store's; the line goes on with the starts since the last whole copy and that copy's time (Unix seconds). A file
+/// without it, or none, is no such list: the next start copies every public key, as every start did before #5485.
+const PENDING_FORMAT: &str = "souls/history-pending/2";
+/// How many bytes [`Pending`]'s file grows by its appends before it is written again with only what is still pending:
+/// about 250 keys, so a start reads at most that many placed keys again (a few views' writes a minute; one more whole
+/// write of a small file each few minutes).
+const PENDING_MOST: u64 = 16 << 10;
+/// Every this many starts, and once the last whole copy is [`PENDING_AGE_S`] old, a start copies every public key
+/// again: it heals what no list can show (an export file changed by hand, an older worldd killed between a store write
+/// and its copy) at a sixteenth of the old cost.
+const PENDING_STARTS: u64 = 16;
+const PENDING_AGE_S: u64 = 7 * 24 * 3600;
+
+/// Wall time in Unix seconds, for [`Pending`]'s age only (operations: never on a tick).
+#[allow(clippy::disallowed_methods)]
+fn unix_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The public keys whose copy in the export directory may differ from the store's (#5485), in a file beside it
+/// (`history.pending`). A key is added, and synced, before its store write, and stays while its copy is not placed. A
+/// start reads the file before it writes anything, then copies from the store only the keys it lists and the ones
+/// missing from the export directory ([`Again::restore_public`]), not the whole public history: a world killed (or a
+/// machine cut off) between a store write and its copy has that key listed, and so has one whose copy failed. A file
+/// that is not a complete list (none yet, or a write of it that failed) has the start copy every key, and so has every
+/// [`PENDING_STARTS`]th start and one a week after the last whole copy; the list is complete again from that start on.
+/// One archiver thread writes it at a time ([`Again`]): a key's line, store write and copy never interleave with
+/// another's.
+struct Pending {
+    path: PathBuf,
+    state: std::sync::Mutex<PendingState>,
+}
+struct PendingState {
+    /// Starts since the last whole copy, this one counted, and that copy's time (Unix seconds): the first line's.
+    starts: u64,
+    since: u64,
+    /// The thread that writes the list (debug builds check that it is one).
+    #[cfg(debug_assertions)]
+    writer: Option<std::thread::ThreadId>,
+    /// The keys the last run left pending, kept until this start has copied them; `None` when its file was not a
+    /// complete list.
+    before: Option<std::collections::BTreeSet<String>>,
+    /// Whether this start's copy has run: from then on the file is a complete list.
+    restored: bool,
+    /// The keys whose store write or copy failed in this run.
+    failed: std::collections::BTreeSet<String>,
+    /// Bytes appended since the file was last written whole.
+    appended: u64,
+    /// An append or a whole write failed: the file is not a complete list until it is next written whole.
+    lost: bool,
+}
+impl Pending {
+    fn open(path: PathBuf) -> Pending {
+        Self::opened(path, unix_s())
+    }
+    /// [`Pending::open`] at Unix second `now`.
+    fn opened(path: PathBuf, now: u64) -> Pending {
+        let listed = std::fs::read_to_string(&path).ok().and_then(|text| {
+            let mut lines = text.lines();
+            let mut first = lines.next()?.split(' ');
+            if first.next() != Some(PENDING_FORMAT) {
+                return None;
+            }
+            let starts = first.next()?.parse::<u64>().ok()?;
+            let since = first.next()?.parse::<u64>().ok()?;
+            let keys = lines.filter(|l| !l.is_empty()).map(str::to_owned).collect();
+            Some((starts + 1, since, keys))
+        });
+        // A list that is not complete, or one due a whole copy, copies every key; the count starts again after it.
+        let (starts, since, before) = match listed {
+            Some((starts, since, keys))
+                if starts < PENDING_STARTS && now.saturating_sub(since) < PENDING_AGE_S =>
+            {
+                (starts, since, Some(keys))
+            }
+            _ => (0, now, None),
+        };
+        Pending {
+            path,
+            state: std::sync::Mutex::new(PendingState {
+                starts,
+                since,
+                #[cfg(debug_assertions)]
+                writer: None,
+                before,
+                restored: false,
+                failed: std::collections::BTreeSet::new(),
+                appended: 0,
+                lost: false,
+            }),
+        }
+    }
+    fn lock(&self) -> std::sync::MutexGuard<'_, PendingState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// What is pending, the last run's and this one's failures, or `None` when every key is to be copied.
+    fn before(&self) -> Option<std::collections::BTreeSet<String>> {
+        let s = self.lock();
+        let last = if s.restored {
+            Some(std::collections::BTreeSet::new())
+        } else {
+            s.before.clone()
+        };
+        last.map(|mut keys| {
+            keys.extend(s.failed.iter().cloned());
+            keys
+        })
+    }
+    /// Before the store write of public `key`: its line appended and synced, so no power cut leaves the store holding
+    /// bytes the list does not name.
+    fn begin(&self, key: &str) {
+        let mut s = self.lock();
+        #[cfg(debug_assertions)]
+        {
+            let here = std::thread::current().id();
+            debug_assert_eq!(
+                *s.writer.get_or_insert(here),
+                here,
+                "one archiver thread writes history.pending"
+            );
+        }
+        let line = format!("{key}\n");
+        let appended = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .and_then(|mut f| {
+                f.write_all(line.as_bytes())?;
+                f.sync_data()
+            });
+        match appended {
+            Ok(()) => s.appended += line.len() as u64,
+            // Kept in memory and the file written whole with it, before its store write.
+            Err(_) => {
+                s.failed.insert(key.to_owned());
+                self.rewrite(&mut s);
+            }
+        }
+    }
+    /// `key`'s store write or copy failed: it stays pending.
+    fn failed(&self, key: &str) {
+        self.lock().failed.insert(key.to_owned());
+    }
+    /// `key`'s copy is placed. Nothing else is between its store write and its copy now (one archiver writes), so the
+    /// file may be written whole here.
+    fn placed(&self, key: &str) {
+        let mut s = self.lock();
+        s.failed.remove(key);
+        if s.lost || s.appended > PENDING_MOST {
+            self.rewrite(&mut s);
+        }
+    }
+    /// The start's copy is done: what the last run left is placed.
+    fn restored(&self) {
+        let mut s = self.lock();
+        s.restored = true;
+        s.before = None;
+        self.rewrite(&mut s);
+    }
+    /// The file written whole with what is still pending (every such key is in memory too), its first line only once
+    /// it is a complete list. A whole write that fails takes the file away (best effort): an append after that starts
+    /// a file with no first line, so no list that misses a key is ever taken as complete.
+    fn rewrite(&self, s: &mut PendingState) {
+        let mut text = String::new();
+        if s.restored || s.before.is_some() {
+            text.push_str(&format!("{PENDING_FORMAT} {} {}\n", s.starts, s.since));
+        }
+        for key in s.before.iter().flatten().chain(&s.failed) {
+            text.push_str(key);
+            text.push('\n');
+        }
+        match view_out::write_whole(&self.path, text.as_bytes()) {
+            Ok(()) => (s.appended, s.lost) = (0, false),
+            Err(_) => {
+                let _ = std::fs::remove_file(&self.path);
+                s.lost = true;
+            }
+        }
+    }
+}
+
+/// The archiver's store: each public key's write mirrored into the export directory. Its clones share one [`Pending`]
+/// list, which one archiver thread writes at a time (the archive's open, then its loop, on the thread [`archiving`]
+/// starts): a key's line, its store write and its copy never interleave with another key's. Debug builds check it.
 #[derive(Clone)]
 struct Again {
     store: Under<Bucket>,
     public: PathBuf,
     header: Vec<u8>,
+    /// The keys a start copies again ([`Pending`]), in `<public>.pending`.
+    pending: Arc<Pending>,
 }
 impl Again {
+    fn new(store: Under<Bucket>, public: PathBuf, header: Vec<u8>) -> Again {
+        let mut name = public.file_name().unwrap_or_default().to_owned();
+        name.push(".pending");
+        let pending = Arc::new(Pending::open(public.with_file_name(name)));
+        Again {
+            store,
+            public,
+            header,
+            pending,
+        }
+    }
     /// The public copy of `key`: its bytes checked ([`Again::check`]), then placed ([`Again::place`]), either refusal
     /// returned (the tests' strict form of [`Again::mirrored`]).
     #[cfg(test)]
@@ -2583,16 +2789,29 @@ impl Again {
         }
         view_out::write_whole(&path, bytes)
     }
+    /// The store's public keys copied into the export directory at the start (#5485): the keys the last run left
+    /// pending ([`Pending`]) and those the directory lacks, each read and checked; every key when the last run's list
+    /// is not complete. A key already in the directory and not pending is not read: the start reads and writes what
+    /// the last run left undone, not the whole public history.
     fn restore_public(&self) -> Result<(), Refusal> {
+        let before = self.pending.before();
         for key in self.store.list("")? {
-            if history_public_key(&key) {
-                let object = self.store.get(&key)?.ok_or_else(|| Refusal {
-                    name: "history-export",
-                    detail: "public object disappeared".into(),
-                })?;
-                self.mirrored(&key, &object.bytes)?;
+            if !history_public_key(&key) {
+                continue;
             }
+            if let Some(pending) = &before
+                && !pending.contains(&key)
+                && std::fs::symlink_metadata(self.public_path(&key)).is_ok_and(|m| m.is_file())
+            {
+                continue;
+            }
+            let object = self.store.get(&key)?.ok_or_else(|| Refusal {
+                name: "history-export",
+                detail: "public object disappeared".into(),
+            })?;
+            self.mirrored(&key, &object.bytes)?;
         }
+        self.pending.restored();
         Ok(())
     }
     /// [`Again::mirror`], whose placing ends nothing: the store holds the key, a public copy that cannot be placed is
@@ -2602,8 +2821,17 @@ impl Again {
         if !history_public_key(key) {
             return Ok(());
         }
-        self.check(key, bytes)?;
-        if let Err(e) = self.place(key, bytes) {
+        if let Err(e) = self.check(key, bytes) {
+            self.pending.failed(key);
+            return Err(e);
+        }
+        let placed = self.place(key, bytes);
+        if placed.is_ok() {
+            self.pending.placed(key);
+        } else {
+            self.pending.failed(key);
+        }
+        if let Err(e) = placed {
             let fault = refusal(e);
             if measures::HISTORY_EXPORT.fault(key, &fault) {
                 let _ = writeln!(
@@ -2687,32 +2915,57 @@ impl Store for Again {
         self.answered(|| self.store.list(prefix))
     }
     fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        // Listed as pending before the store holds it, until its copy is placed (#5485).
+        if history_public_key(key) {
+            self.pending.begin(key);
+        }
         // A try the store did not answer may have been done: a later try refused on its condition is then read back,
         // and these bytes there are this write's.
         let mut unanswered = false;
-        let result = self.answered(|| {
-            let tried = match self.store.put(key, bytes, when) {
-                Err(e)
-                    if e.name == "precondition-failed" && (when == When::Absent || unanswered) =>
-                {
-                    match self.store.get(key)? {
-                        Some(old) if old.bytes == bytes => Ok(old.etag),
-                        Some(old) if when == When::Absent && history_mutable_key(key) => {
-                            self.store.put(key, bytes, When::Is(&old.etag))
+        let result = self
+            .answered(|| {
+                let tried = match self.store.put(key, bytes, when) {
+                    Err(e)
+                        if e.name == "precondition-failed"
+                            && (when == When::Absent || unanswered) =>
+                    {
+                        match self.store.get(key)? {
+                            Some(old) if old.bytes == bytes => Ok(old.etag),
+                            Some(old) if when == When::Absent && history_mutable_key(key) => {
+                                self.store.put(key, bytes, When::Is(&old.etag))
+                            }
+                            _ => Err(e),
                         }
-                        _ => Err(e),
                     }
+                    other => other,
+                };
+                if tried.as_ref().is_err_and(|e| e.name == "store-unreachable") {
+                    unanswered = true;
                 }
-                other => other,
-            };
-            if tried.as_ref().is_err_and(|e| e.name == "store-unreachable") {
-                unanswered = true;
-            }
-            tried
-        })?;
+                tried
+            })
+            .inspect_err(|_| {
+                if history_public_key(key) {
+                    self.pending.failed(key);
+                }
+            })?;
+        #[cfg(test)]
+        if KILLED_AFTER_STORE.get() {
+            return Err(Refusal {
+                name: "killed",
+                detail: "staged kill after the store write (test)".into(),
+            });
+        }
         self.mirrored(key, bytes)?;
         Ok(result)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Staged kill: [`Again::put`] ends right after its store write, before its copy, as a process killed there would
+    /// (tests only; the test then drops its `Again`, and what it held in memory with it).
+    static KILLED_AFTER_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Where each record on the disk goes off the machine: the shipper, and the archiver (parts only, numbered among
@@ -3128,14 +3381,56 @@ fn archiving(
     waits: &'static [u64],
 ) -> std::thread::JoinHandle<Result<(), Refusal>> {
     measures::ARCHIVE.recovering();
+    // #5731: at a stop (SIGTERM, SIGINT) the archiver is asked first, before the stream's drain, and publishes its open
+    // window as it stands beside that drain; after the drain the stop waits for it in what time the stop has left, never
+    // more than [`LAST_WINDOW_WITHIN`]. A store that does not answer loses the last seconds, and the line says so.
+    let last = Arc::new(LastWindow::default());
+    // The order matters: this ask is set on the serve thread before the world listens, so before the stream's hook (set
+    // on its own thread once it serves); asked after the drain instead, the archiver would have no time left.
+    {
+        let last = Arc::clone(&last);
+        crate::stopped::on_stop(move |_| {
+            last.asked.store(true, std::sync::atomic::Ordering::Release)
+        });
+    }
+    {
+        let last = Arc::clone(&last);
+        crate::stopped::on_stop_after(move |by| {
+            let until = by.min(std::time::Instant::now() + LAST_WINDOW_WITHIN);
+            while !last.done.load(std::sync::atomic::Ordering::Acquire)
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            eprintln!(
+                "worldd: the history's last window {} before the stop",
+                if last.done.load(std::sync::atomic::Ordering::Acquire) {
+                    "is written"
+                } else {
+                    "is not written"
+                }
+            );
+        });
+    }
     std::thread::spawn(move || {
         // The open is the world's start too: its reads are patient (#1960), and tried again until answered (R17).
         let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?;
         // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
         // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
-        persistently(waits, || archive_parts(a, &mut feed, &text, &closed))
+        persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
             .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))
     })
+}
+
+/// The longest a stop waits for the archiver's last window after the stream's drain (#5731).
+const LAST_WINDOW_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A stop's ask of the archiver (#5731): `asked` once the stop has come, `done` once its open window as it stood then is
+/// written.
+#[derive(Default)]
+struct LastWindow {
+    asked: std::sync::atomic::AtomicBool,
+    done: std::sync::atomic::AtomicBool,
 }
 
 /// The archiver's loop once open ([`archiving`]).
@@ -3144,6 +3439,7 @@ fn archive_parts(
     feed: &mut Feed,
     text: &sim::text::Store,
     closed: &impl Fn(u64),
+    last: &LastWindow,
 ) -> Result<(), Refusal> {
     // How far its closed objects reach, for the log's compactor (#3837).
     let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
@@ -3153,6 +3449,32 @@ fn archive_parts(
     // Whether the last batch read from the log moved on: the next is read at once.
     let mut reading = false;
     loop {
+        // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
+        // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
+        // signal. Looked at each pass, at least every `POLL * 20`.
+        if last.asked.load(std::sync::atomic::Ordering::Acquire) {
+            while let Ok((n, bytes)) = feed.rx.try_recv() {
+                feed.handover.took(bytes.len());
+                if a.is_based() {
+                    a.refresh_redactions(text.redactions())?;
+                }
+                a.push(n, bytes)?;
+            }
+            while from_log(&mut a, feed, text)? {}
+            if a.is_based() {
+                a.refresh_redactions(text.redactions())?;
+            }
+            a.publish_open()?;
+            for (k, v) in a.open_views()? {
+                a.shelf.put_view(&k, &v)?;
+            }
+            a.shelf.flush()?;
+            publish(&a);
+            last.done.store(true, std::sync::atomic::Ordering::Release);
+            loop {
+                std::thread::park();
+            }
+        }
         if a.is_based() && a.refresh_redactions(text.redactions())? {
             fresh = true;
         }
@@ -3547,14 +3869,14 @@ fn off_machine(
     });
     let mut based = false;
     let mut archive_base = 0;
-    let again = Again {
-        store: Under {
+    let again = Again::new(
+        Under {
             store: store.clone(),
             prefix,
         },
-        public: dir.join("history"),
-        header: built.header.stored().to_vec(),
-    };
+        dir.join("history"),
+        built.header.stored().to_vec(),
+    );
     let mut archive_floor = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
     let feed = |rx, based, base| Feed {
@@ -4679,7 +5001,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
                 if let Some(d) = writer.drainer() {
                     let stopping = Arc::clone(&stopping);
-                    crate::stopped::on_stop(move || {
+                    crate::stopped::on_stop(move |_| {
                         use std::sync::atomic::Ordering;
                         stopping.0.store(true, Ordering::Release);
                         let parked = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -5170,6 +5492,84 @@ mod tests {
         );
     }
 
+    /// #6373: what a role needs, whether it turns and who may offer are read from the entry, never from its shape. The
+    /// carry offers in its front, needs none at its side and turns nobody; the hall panel (three roles, 125 members, as
+    /// the carry's shape was) is not offered, its first role taking four places; frisbee's three one each take is.
+    #[test]
+    fn roles_least_turns_and_offerer_come_from_the_entry() {
+        let read = |t: &str| json::parse(t).unwrap();
+        let entries = [
+            (
+                "mars:carry".to_owned(),
+                read(include_str!(
+                    "../../../../content/kinds/construction/carry.json"
+                )),
+            ),
+            (
+                "eden:hall_panel".to_owned(),
+                read(include_str!("../../../../content/kinds/hall/panel.json")),
+            ),
+            (
+                "eden:frisbee".to_owned(),
+                read(include_str!("../../../../content/kinds/play/frisbee.json")),
+            ),
+        ];
+        let kinds = activity_kinds(&entries).unwrap();
+        let of = |k: &str| {
+            kinds
+                .iter()
+                .find(|a| a.name.as_str().starts_with(&format!("{k}_activity@")))
+                .unwrap()
+        };
+        let facts = |k: &ActivityKind| -> Vec<(String, usize, usize, bool)> {
+            k.roles
+                .iter()
+                .map(|r| (r.name.as_str().to_owned(), k.places(r), r.least, r.turns))
+                .collect()
+        };
+        let row = |n: &str, p, l, t| (n.to_owned(), p, l, t);
+        let carry = of("mars:carry");
+        assert_eq!(
+            facts(carry),
+            [
+                row("mars:front", 1, 1, false),
+                row("mars:back", 1, 1, false),
+                row("mars:side", 4, 0, false)
+            ]
+        );
+        let offerer = |k: &ActivityKind| k.offerer().map(|r| r.name.as_str().to_owned());
+        assert_eq!(offerer(carry).as_deref(), Some("mars:front"));
+        let panel = of("eden:hall_panel");
+        assert_eq!(
+            facts(panel),
+            [
+                row("eden:speaker", 4, 1, true),
+                row("eden:listener", 120, 0, true),
+                row("eden:moderator", 1, 1, true)
+            ]
+        );
+        assert_eq!((panel.most, offerer(panel)), (125, None));
+        let frisbee = of("eden:frisbee");
+        assert_eq!(offerer(frisbee).as_deref(), Some("eden:end_a"));
+        assert_eq!(
+            frisbee.roles.iter().map(|r| r.least).collect::<Vec<_>>(),
+            [1, 1, 0]
+        );
+        // The served facts say the same: the panel has no offerer.
+        let served = served_activities(&entries, &kinds, &worldd::moves::library().unwrap());
+        let list = served.get("activities").and_then(Json::arr).unwrap();
+        let said = |k: &str| {
+            list.iter()
+                .find(|a| a.get("kind").and_then(Json::str) == Some(k))
+                .and_then(|a| a.get("offerer"))
+                .and_then(Json::str)
+                .map(str::to_owned)
+        };
+        assert_eq!(said("mars:carry").as_deref(), Some("mars:front"));
+        assert_eq!(said("eden:hall_panel"), None);
+        assert_eq!(said("eden:frisbee").as_deref(), Some("eden:end_a"));
+    }
+
     #[test]
     fn v9b_public_history_live_binds_restored_header_and_refuses_unsafe_exports() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -5615,14 +6015,14 @@ mod tests {
         let bucket = supervisor::bucket::Bucket::parse(&format!("{}/w", s.url("souls")), keys)
             .unwrap()
             .for_world();
-        let again = Again {
-            store: Under {
+        let again = Again::new(
+            Under {
                 store: Shared(Arc::new(Patient::new(bucket.into()))),
                 prefix: "h/w/".into(),
             },
-            public: dir.join("history"),
-            header: w.header.stored().to_vec(),
-        };
+            dir.join("history"),
+            w.header.stored().to_vec(),
+        );
         let (header, opening) = (w.header.clone(), again.clone());
         let open = move || Archiver::open(opening.clone(), "", &header, root, kind.clone());
         let text = Arc::new(
@@ -6178,14 +6578,14 @@ mod tests {
             .into(),
         )));
         let public = dir.join("public");
-        let adapter = Again {
-            store: Under {
+        let adapter = Again::new(
+            Under {
                 store: bucket.clone(),
                 prefix: "w/".into(),
             },
-            public: public.clone(),
-            header: header.stored().to_vec(),
-        };
+            public.clone(),
+            header.stored().to_vec(),
+        );
         let (day, hour) = (20781, 5);
         let day_bytes = EventIndex {
             day,
@@ -6282,6 +6682,195 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #5485: a start copies from the store only what the last run left pending and what the export directory lacks,
+    /// and its directory is then what a start that copies every key makes of the same store: after a kill between a
+    /// store write and its copy too. A key neither pending nor missing is not read.
+    #[test]
+    fn a_start_copies_only_what_the_last_run_left_pending() {
+        use directoryd::directory::store::Store;
+        use replica::history::events::{EventIndex, events_key};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("pending-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = || Under {
+            store: bucket.clone(),
+            prefix: "w/".into(),
+        };
+        let (public, pending) = (dir.join("history"), dir.join("history.pending"));
+        let again = || Again::new(under(), public.clone(), header.stored().to_vec());
+        // A write straight to the store, past any run's mirror.
+        let overwrite = |key: &str, bytes: &[u8]| {
+            let old = under().get(key).unwrap().unwrap();
+            under().put(key, bytes, When::Is(&old.etag)).unwrap();
+        };
+        let index = |day: i64, split: Vec<i64>| {
+            EventIndex {
+                day,
+                hour: None,
+                split,
+                rows: Vec::new(),
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        let keys: Vec<String> = (0..4).map(|d| events_key(20781 + d, None)).collect();
+        // A run: each key written through the archiver's store, then its first start's copy, which copies all
+        // (no list yet) and leaves a complete, empty one.
+        let run = again();
+        run.put("header", header.stored(), When::Absent).unwrap();
+        for (d, key) in keys.iter().enumerate() {
+            run.put(key, &index(20781 + d as i64, Vec::new()), When::Absent)
+                .unwrap();
+        }
+        run.restore_public().unwrap();
+        // The list's lines: its first line's word and count, then its keys.
+        let listed = || {
+            let text = std::fs::read_to_string(&pending).unwrap();
+            let mut lines = text.lines().map(str::to_owned);
+            let first: Vec<String> = lines
+                .next()
+                .unwrap()
+                .split(' ')
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(first[0], PENDING_FORMAT);
+            (first[1].parse::<u64>().unwrap(), lines.collect::<Vec<_>>())
+        };
+        assert_eq!(listed(), (0, Vec::new()));
+        // The next run is killed right after a store write, before its copy (a staged kill in `Again::put`): the key
+        // is listed, the copy never made, and all the run held in memory goes with it.
+        let killed = again();
+        KILLED_AFTER_STORE.set(true);
+        let refused = killed
+            .put(&keys[0], &index(20781, vec![1]), When::Absent)
+            .unwrap_err();
+        KILLED_AFTER_STORE.set(false);
+        assert_eq!(refused.name, "killed");
+        assert_eq!(
+            under().get(&keys[0]).unwrap().unwrap().bytes,
+            index(20781, vec![1])
+        );
+        assert_eq!(
+            std::fs::read(public.join(&keys[0])).unwrap(),
+            index(20781, Vec::new())
+        );
+        // Beside it, a key whose copy went missing, and one changed in the store with no run's write (no world does
+        // that: it shows that a key neither pending nor missing is not read).
+        std::fs::remove_file(public.join(&keys[1])).unwrap();
+        overwrite(&keys[2], &index(20783, vec![2]));
+        drop(killed);
+        let start = again();
+        start.restore_public().unwrap();
+        assert_eq!(
+            std::fs::read(public.join(&keys[0])).unwrap(),
+            index(20781, vec![1])
+        );
+        assert_eq!(
+            std::fs::read(public.join(&keys[1])).unwrap(),
+            index(20782, Vec::new())
+        );
+        assert_eq!(
+            std::fs::read(public.join(&keys[2])).unwrap(),
+            index(20783, Vec::new()),
+            "not pending and not missing: not read"
+        );
+        assert_eq!(listed(), (1, Vec::new()));
+        // The same store copied whole into a fresh directory, as every start did before: the same bytes, the key
+        // changed behind the runs' backs aside.
+        let whole = dir.join("whole");
+        Again::new(under(), whole.clone(), header.stored().to_vec())
+            .restore_public()
+            .unwrap();
+        for key in ["header"]
+            .into_iter()
+            .chain(keys.iter().map(String::as_str))
+        {
+            let (ours, theirs) = (
+                std::fs::read(public.join(key)).unwrap(),
+                std::fs::read(whole.join(key)).unwrap(),
+            );
+            if key == keys[2] {
+                assert_ne!(ours, theirs);
+            } else {
+                assert_eq!(ours, theirs, "{key}");
+            }
+        }
+        // A list that is not complete (no first line: a file from before #5485, or one whose whole write failed)
+        // copies every key.
+        std::fs::write(&pending, format!("{}\n", keys[3])).unwrap();
+        again().restore_public().unwrap();
+        assert_eq!(
+            std::fs::read(public.join(&keys[2])).unwrap(),
+            index(20783, vec![2])
+        );
+        // Runs append, and a placed copy takes nothing out until the list is written whole again.
+        let more = again();
+        more.restore_public().unwrap();
+        more.put(&keys[3], &index(20784, vec![3]), When::Absent)
+            .unwrap();
+        assert_eq!(listed(), (1, vec![keys[3].clone()]));
+        // ... and past 16 KB of appends the list is written whole again, with only what is still pending.
+        let mut longest = 0;
+        for n in 0..600 {
+            more.put(&keys[3], &index(20784, vec![n % 7]), When::Absent)
+                .unwrap();
+            longest = longest.max(std::fs::metadata(&pending).unwrap().len());
+        }
+        assert!(longest <= PENDING_MOST + 200, "{longest}");
+        let (count, left) = listed();
+        assert_eq!(count, 1);
+        assert!(left.len() < 600 && left.iter().all(|k| *k == keys[3]));
+        drop(more);
+        // A list that cannot be written (here a directory in its place) is never taken as complete: the start after
+        // copies every key, and the list is complete again once it can be written.
+        std::fs::remove_file(&pending).unwrap();
+        std::fs::create_dir(&pending).unwrap();
+        let blocked = again();
+        blocked.restore_public().unwrap();
+        blocked
+            .put(&keys[1], &index(20782, vec![5]), When::Absent)
+            .unwrap();
+        assert!(Pending::open(pending.clone()).lock().before.is_none());
+        std::fs::remove_dir(&pending).unwrap();
+        blocked
+            .put(&keys[1], &index(20782, vec![6]), When::Absent)
+            .unwrap();
+        assert_eq!(listed(), (0, Vec::new()));
+        drop(blocked);
+        // Every 16th start, and a week after the last whole copy, copies every key; the count starts again after it.
+        let now = unix_s();
+        let at = |starts: u64, since: u64| {
+            std::fs::write(&pending, format!("{PENDING_FORMAT} {starts} {since}\n")).unwrap();
+            Pending::opened(pending.clone(), now)
+                .lock()
+                .before
+                .is_some()
+        };
+        assert!(at(0, now) && at(PENDING_STARTS - 2, now));
+        assert!(!at(PENDING_STARTS - 1, now));
+        assert!(at(3, now - PENDING_AGE_S + 60));
+        assert!(!at(3, now - PENDING_AGE_S));
+        std::fs::write(
+            &pending,
+            format!("{PENDING_FORMAT} {} {now}\n", PENDING_STARTS - 1),
+        )
+        .unwrap();
+        let due = again();
+        due.restore_public().unwrap();
+        assert_eq!(listed(), (0, Vec::new()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn w3c_public_history_mirror_is_strict_immutable_and_symlink_safe() {
         use directoryd::directory::store::Store;
@@ -6299,14 +6888,14 @@ mod tests {
             .into(),
         )));
         let public = dir.join("public");
-        let adapter = Again {
-            store: Under {
+        let adapter = Again::new(
+            Under {
                 store: bucket.clone(),
                 prefix: "archive-test/".into(),
             },
-            public: public.clone(),
-            header: header.stored().to_vec(),
-        };
+            public.clone(),
+            header.stored().to_vec(),
+        );
         adapter
             .put("header", header.stored(), When::Absent)
             .unwrap();

@@ -171,6 +171,26 @@
           "kind": "eden:garment",
           "into": "actor_hand",
           "event": "taken"
+        },
+        {
+          "change": "timer",
+          "form": "restock",
+          "after_us": 600000000,
+          "event": "restock_due"
+        }
+      ]
+    },
+    "restock": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "garments",
+          "to": 6,
+          "event": "restocked"
         }
       ]
     }
@@ -233,7 +253,11 @@
     "storage": "storage",
     "closet": "closet",
     "armoire": "armoire",
-    "howto_dress": "Open the doors, take a garment with a hand free, then close the doors."
+    "howto_dress": "Open the doors, take a garment with a hand free, then close the doors.",
+    "hanging_rail": "hanging rail",
+    "clothes_rail": "clothes rail",
+    "doors": "doors",
+    "wardrobe_doors": "wardrobe doors"
   },
   "card": {
     "text": "card",
@@ -241,6 +265,22 @@
     "synonyms": [
       "closet",
       "armoire"
+    ],
+    "parts": [
+      {
+        "name": "hanging_rail",
+        "aka": [
+          "clothes_rail"
+        ],
+        "at": "rail"
+      },
+      {
+        "name": "doors",
+        "aka": [
+          "wardrobe_doors"
+        ],
+        "at": "doors"
+      }
     ]
   },
   "howtos": {

@@ -1,0 +1,950 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:hall_panel (#6092, from #5882): two speakers take their own places, the floor passes between them (taken while open, taken over from its holder, yielded, opened by the moderator), a moderator and a listener sit and leave, and both speakers step down, the one with the floor dropping it. A floor taken from its holder leaves exactly one holder. A fifth speaker is refused link_full.",
+ "cases": [
+  {
+   "name": "hall_panel_two_speakers_pass_the_floor_and_step_down",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "h1",
+       "k1"
+      ]
+     },
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "h1",
+      "form": "take_a_place",
+      "args": {
+       "place": {
+        "node": "h1",
+        "slot": "place_1"
+       }
+      }
+     },
+     "receipt": "hp1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "speaker",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "h1",
+         "slot": "place_1"
+        }
+       },
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "phase",
+        "n": 28,
+        "to": "speaking"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_a_place",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_at_the_panel",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:panel_began",
+        "node": "h1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "h1",
+      "form": "take_a_place",
+      "args": {
+       "place": {
+        "node": "h1",
+        "slot": "place_2"
+       }
+      }
+     },
+     "receipt": "hp2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "speaker",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "h1",
+         "slot": "place_2"
+        }
+       },
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "phase",
+        "n": 28,
+        "to": "speaking"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_a_place",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_at_the_panel",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:panel_began",
+        "node": "h1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "h1",
+      "form": "take_the_floor"
+     },
+     "receipt": "hp3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:floor_taken_over",
+        "node": "h1",
+        "changes": []
+       },
+       {
+        "event": "eden:took_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "h1",
+      "form": "take_the_floor"
+     },
+     "receipt": "hp4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:floor_taken_over",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:took_the_floor",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "h1",
+      "form": "yield_the_floor"
+     },
+     "receipt": "hp5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:yielded_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "h1",
+      "form": "moderate",
+      "args": {
+       "seat": {
+        "node": "k1",
+        "slot": "left"
+       }
+      }
+     },
+     "receipt": "hp6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "moderator",
+        "n": 3,
+        "end": "b3"
+       },
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "k1",
+         "slot": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:began_moderating",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "h1",
+      "form": "attend",
+      "args": {
+       "seat": {
+        "node": "k1",
+        "slot": "right"
+       }
+      }
+     },
+     "receipt": "hp7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "listener",
+        "n": 2,
+        "end": "b4"
+       },
+       {
+        "change": "reparent",
+        "node": "b4",
+        "to": {
+         "node": "k1",
+         "slot": "right"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_audience",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "h1",
+      "form": "take_the_floor"
+     },
+     "receipt": "hp8",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:floor_taken_over",
+        "node": "h1",
+        "changes": []
+       },
+       {
+        "event": "eden:took_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "h1",
+      "form": "open_the_floor"
+     },
+     "receipt": "hp9",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:opened_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "h1",
+      "form": "take_the_floor"
+     },
+     "receipt": "hp10",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:floor_taken_over",
+        "node": "h1",
+        "changes": []
+       },
+       {
+        "event": "eden:took_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "h1",
+      "form": "leave"
+     },
+     "receipt": "hp11",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "listener",
+        "n": 2,
+        "end": "b4"
+       },
+       {
+        "change": "reparent",
+        "node": "b4",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_the_audience",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "h1",
+      "form": "stop_moderating"
+     },
+     "receipt": "hp12",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "moderator",
+        "n": 3,
+        "end": "b3"
+       },
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:stopped_moderating",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "h1",
+      "form": "step_down"
+     },
+     "receipt": "hp13",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b2"
+       },
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "speaker",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stepped_down",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:left_the_panel",
+        "node": "h1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "h1",
+      "form": "take_the_floor"
+     },
+     "receipt": "hp14",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:floor_taken_over",
+        "node": "h1",
+        "changes": []
+       },
+       {
+        "event": "eden:took_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "h1",
+      "form": "step_down"
+     },
+     "receipt": "hp15",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "speaker",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_the_floor",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stepped_down",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:left_the_panel",
+        "node": "h1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "h1": {
+     "kind": "eden:hall_panel",
+     "links": {
+      "speaker": [],
+      "floor": [],
+      "moderator": [],
+      "listener": []
+     },
+     "slots": {
+      "place_1": [],
+      "place_2": []
+     },
+     "fields": {
+      "phase": "speaking"
+     }
+    }
+   }
+  },
+  {
+   "name": "hall_panel_the_floor_taken_from_its_holder_has_one_holder",
+   "state": {
+    "actor": "b2",
+    "nodes": {
+     "room": {
+      "loose": [
+       "h1"
+      ]
+     },
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1",
+        "b2"
+       ],
+       "floor": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b2",
+     "act": {
+      "this": "h1",
+      "form": "take_the_floor"
+     },
+     "receipt": "hp20",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "h1",
+        "link": "floor",
+        "n": 4,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:floor_taken_over",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:took_the_floor",
+        "node": "h1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "h1": {
+     "kind": "eden:hall_panel",
+     "links": {
+      "speaker": [
+       "b1",
+       "b2"
+      ],
+      "floor": [
+       "b2"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "hall_panel_a_fifth_speaker_is_refused_link_full",
+   "state": {
+    "actor": "b5",
+    "nodes": {
+     "room": {
+      "loose": [
+       "h1",
+       "b4",
+       "b5"
+      ]
+     },
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+       ]
+      },
+      "slots": {
+       "place_1": [
+        "b1"
+       ],
+       "place_2": [
+        "b2"
+       ],
+       "place_3": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b5": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "h1",
+      "form": "take_a_place",
+      "args": {
+       "place": {
+        "node": "h1",
+        "slot": "place_4"
+       }
+      }
+     },
+     "receipt": "hp30",
+     "expect": {
+      "verdict": "no",
+      "reason": "link_full",
+      "effect": 0,
+      "detail": {
+       "link": "speaker",
+       "most": 4
+      }
+     }
+    }
+   ],
+   "after": {
+    "h1": {
+     "kind": "eden:hall_panel",
+     "links": {
+      "speaker": [
+       "b1",
+       "b2",
+       "b3",
+       "b4"
+      ]
+     },
+     "slots": {
+      "place_1": [
+       "b1"
+      ],
+      "place_2": [
+       "b2"
+      ],
+      "place_3": [
+       "b3"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

@@ -128,9 +128,15 @@
   "ever": true
  },
  "text": {
-  "card": "A 6 ft 2x4 joist: two carry it and seat it across a deck bay's two beams."
+   "card": "A 6 ft 2x4 joist: two carry it and seat it across a deck bay's two beams.",
+   "joist": "joist",
+   "plank": "plank"
  },
  "card": {
-  "text": "card"
+   "text": "card",
+   "synonyms": [
+     "joist",
+     "plank"
+   ]
  }
 }

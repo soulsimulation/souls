@@ -61,8 +61,9 @@
     "getting_around": "transport",
     "boat": "boat",
     "kayak": "kayak",
-    "howto_paddle": "Sit at the back, then paddle toward where you are going."
+    "howto_paddle": "Sit at the back, then paddle toward where you are going.",
+    "paddle": "paddle"
   },
-  "card": {"text":"card","category":"getting_around","synonyms":["boat","kayak"]},
+  "card": { "text": "card", "category": "getting_around", "synonyms": ["boat", "kayak"], "parts": [{ "name": "paddle", "at": "paddle" }] },
   "howtos": {"paddle":{"text":"howto_paddle","steps":[{"form":"ride"},{"form":"steer"}]}}
 }

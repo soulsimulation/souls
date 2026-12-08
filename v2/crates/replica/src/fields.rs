@@ -56,6 +56,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::host::F_HELD, "host::F_HELD", On::Body),
     r(crate::host::F_SETTLED, "host::F_SETTLED", On::Body),
     r(crate::host::F_LINE, "host::F_LINE", On::Body),
+    r(crate::host::F_GIVES_WAY, "host::F_GIVES_WAY", On::Body),
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),
     r(crate::sky::F_CIVIL_ORIGIN, "sky::F_CIVIL_ORIGIN", On::World),
@@ -106,6 +107,15 @@ const RESERVED: &[Reserved] = &[
     r(103, "import_eden::F_GROUND_PALETTE", On::Thing),
     // Racks T6: a floor that is ground only while a part joined to its thing sits at its height.
     r(104, "import_eden::F_WHILE_JOINED", On::Thing),
+    // The Soul catalog (docs/design/soul-catalog.md, K01 #6051): a creator's description of any node, a named
+    // place's building and storey, and a labelled part's box. The client writes them; the engine reads none.
+    r(106, "catalog F_DESCRIPTION (#6051)", On::Thing),
+    r(107, "catalog F_PLACE_IN (#6051)", On::Place),
+    r(108, "catalog F_PART_BOX (#6051)", On::Thing),
+    // A creator's uses of any node, one a line (#6447), and the world's own words for a kind (#6449). Kept on things so
+    // no kind's state takes either; the engine reads neither.
+    r(109, "catalog F_USES (#6447)", On::Thing),
+    r(110, "catalog F_KIND_WORDS (#6449)", On::Thing),
     // E107: a thing whose kind's entry says `geometry.under: "open"`, given no box under its slots.
     r(
         crate::kinds::defined::F_UNDER_OPEN,

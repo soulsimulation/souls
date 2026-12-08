@@ -102,14 +102,14 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
-      - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog and guard tests
+      - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog, guard and conference seat tests
         run: >-
           node --test --test-concurrency=1
           tools/assets/manifest.test.mjs
           tools/assets/mars-web.test.mjs
+          tools/assets/mars-web.paths.test.mjs
           .github/scripts/ci-scope.test.mjs
           .github/scripts/ci-main.test.mjs
-          .github/scripts/codex-files.test.mjs
           .github/scripts/gate-renames.test.mjs
           .github/scripts/server-test-files.test.mjs
           .github/scripts/server-test-durations.test.mjs
@@ -125,14 +125,14 @@ jobs:
           tools/proof/upload.test.mjs
           tools/coordinator/status.test.mjs
           tools/changelog/compile.test.mjs
+          tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
 
-  # Codex's files (Gene, 26 Nov; #5068): a lane's PR (a commit with a `Co-Authored-By: Claude` trailer) fails when it
-  # changes a file in tools/ci/codex-files.txt (a `warn` entry only reports); Codex's PRs pass. It reads the PR's
-  # changed files, commits and labels from the API
-  # and checks out just the script and the list. Labels start no run: after the coordinator adds `codex:files-ok`,
-  # re-run the failed jobs; the labels are read when the job runs. .github/scripts/codex-files.mjs
-  codex-files:
+  # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
+  # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
+  # anything else there fails here, with one line that names soul. By path, with no label. It reads the PR's files
+  # from the API, no checkout.
+  client-moved:
     if: github.event_name == 'pull_request' || inputs.pr != ''
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -140,19 +140,19 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: |
-            .github/scripts/codex-files.mjs
-            tools/ci/codex-files.txt
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22 }
-      - name: No Codex files changed outside Codex's PRs
+      - name: No client changes here (they go to soulsimulation/soul)
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || inputs.pr }}
-        run: node .github/scripts/codex-files.mjs --repo "$GITHUB_REPOSITORY" --pr "$PR"
+          WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch)\.test\.mjs|test/compat/.+)$'
+        run: |
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          moved=$(printf '%s\n' "$files" | grep '^v2/client/' | grep -Ev "$WORLD_SIDE" || true)
+          if [ -n "$moved" ]; then
+            echo "::error title=The client moved::Change the Soul client in soulsimulation/soul, then pin its release here (node v2/client/pin.mjs pin <x.y.z>); under v2/client/ this repository keeps only the pin, pin.mjs, serve.mjs, switch.mjs, their tests and test/compat/. Changed here: $(printf '%s' "$moved" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "no client files changed beyond the world's side of v2/client/"
 
   qualify:
     name: ${{ matrix.name }}
@@ -272,6 +272,11 @@ jobs:
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
+          # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
+          # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
+          # (contents: read on it) is what reads it.
+          GH_TOKEN: ${{ (matrix.kind == 'pickup' || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -342,9 +347,31 @@ jobs:
               node --test --test-concurrency=4 tools/entry/*.test.mjs
               node --test --test-concurrency=4 packages/form-rules/src/*.test.ts
               ;;
+            playtest)
+              # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
+              # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
+              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool);
+              # the hosted image has neither.
+              if ! command -v magick >/dev/null && ! command -v convert >/dev/null && ! command -v ffmpeg >/dev/null; then
+                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends imagemagick >/dev/null
+              fi
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs ci)
+              BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
+              ;;
+            playtest-nightly)
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly)
+              BRAIN_MODE=fake node --test --test-concurrency=1 "${files[@]}"
+              ;;
             v2)
               # Engine v2 (K15, #2637): not a gate step; picked by ci-scope.mjs from its own paths
               bash v2/tools/ci.sh "$V2_LEG"
+              ;;
+            pickup)
+              # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
+              # by hash (gh, with GH_TOKEN), its kit's protocol the world's; then the compatibility tests against
+              # released clients, the pinned one among them. Picked by the pin and these files alone (ci-scope.mjs).
+              node v2/client/pin.mjs check
+              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/*.test.mjs
               ;;
             server)
               # The server shard, then (on the shard with `godSkill`, ci-scope.mjs) the god-skill unit tests, replay
@@ -498,7 +525,8 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           if ! printf '%s' "$channel" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::no pinned channel in v2/rust-toolchain.toml"; exit 1; fi
-          keep="$HOME/.cache/souls-group-check/${RUNNER_NAME:-runner}"
+          # No spaces in the path (a hosted runner is "GitHub Actions <n>"): jemalloc's configure refuses a prefix with one.
+          keep="$HOME/.cache/souls-group-check/$(printf '%s' "${RUNNER_NAME:-runner}" | tr -c 'A-Za-z0-9._-' '_')"
           export RUSTUP_HOME="$keep/rustup" CARGO_HOME="$keep/cargo"
           if ! "$CARGO_HOME/bin/rustup" run "$channel" cargo --version > /dev/null 2>&1; then
             mkdir -p "$keep"
@@ -553,7 +581,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, codex-files, qualify, smoke, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -574,12 +602,12 @@ jobs:
           GREEN: ${{ needs.scope.outputs.green }}
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
-          CODEX_FILES: ${{ needs.codex-files.result }}
+          CLIENT_MOVED: ${{ needs.client-moved.result }}
         run: |
-          echo "scope=$SCOPE repo=$REPO codex_files=$CODEX_FILES qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
+          echo "scope=$SCOPE repo=$REPO qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
           if [ "$EVENT" = merge_group ]; then echo "merge group: the PR's own ci-ok passed at its head; the combined code compiles: group-check=$GROUP"; test "$GROUP" = success; exit 0; fi
           test "$SCOPE" = success
-          case "$CODEX_FILES" in failure|cancelled) echo "codex-files: $CODEX_FILES (#5068)"; exit 1;; esac
+          case "$CLIENT_MOVED" in failure|cancelled) echo "client-moved: $CLIENT_MOVED (#6216: client work goes to soulsimulation/soul)"; exit 1;; esac
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi

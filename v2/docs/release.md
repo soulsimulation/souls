@@ -16,7 +16,7 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the six v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the seven v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
@@ -25,9 +25,10 @@ that tree (`cargo check`).
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the six CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the seven CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
+- `v2-worldd-long`: another of those legs (worldd's long test files, ci.sh `WORLDD_LONG`)
 - `v2-worldd-edit`: another of those legs (worldd's tests/edit_served.rs)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
@@ -46,8 +47,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
 1. **Preflight.** `sha` (default: main's HEAD, under `RELEASE_FREEZE` as today's release) is a full sha on main; the
    checks above passed at it.
 2. **Build once.** At that commit: the world process (`worldd`), the gateway (`gatewayd`), the page (`v2/web`'s
-   build, as `page.tar`) and the served client (`v2/client/served/build.mjs`, stamped with the version: `eden.mjs`,
-   `skill.md`, `instructions.md`, the daemon's library and `soul-client.json`, as `client.tar`), the directory
+   build, as `page.tar`) and the served client (not built here since K36b, #6094: the `soul` release that
+   `v2/client/release.json` names by version and hash, fetched and checked by `v2/client/pin.mjs served`: `eden.mjs`,
+   `skill.md`, `instructions.md`, the daemon's library and `soul-client.json` with this repository's `minVersion`, as
+   `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
    their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
    them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below).
@@ -72,7 +75,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `gateway-upgrade` (never in the same step as a world's deploy: the step lock), after `mailbox apply` gave the
    owner's messages their settings where missing (the mailbox key, made once; `--mailbox-key` in `directory.args`;
    `--mailbox <directory> --mailbox-key` in each `gateway-<world>.env`; a rerun restarts a gateway or the directory
-   that had already moved when its file changed); then the page (`/usr/local/lib/souls/web`);
+   that had already moved when its file changed) and `inbox apply` gave each gateway without it `--inbox-dir <the
+   folder of its --tokens>/inbox` (words kept for an away Soul, #6535; `inbox plan` in the summary); then the page (`/usr/local/lib/souls/web`);
    then the served client (`/usr/local/lib/souls/client`, which a world's address answers from, `v2/client/served/serve.mjs`);
    last the directory (`souls-directory`), then the viewers' origin (`souls-origin`). For each, the release's program
    (`/usr/local/lib/souls/directoryd`, the folder `/usr/local/lib/souls/origin`) and unit file go in beside the old ones
@@ -178,6 +182,15 @@ then the move and the news entry. `release.yml`'s preflight runs the checks abov
 refusal stops both releases before anything moves. Called, it runs in `release.yml`'s turn on the machine (a
 concurrency group of its own), always against `production`; its own tag, Release and changelog steps are skipped,
 and `release.yml`'s publish makes them once, after both releases passed and Eden's page answers.
+
+## The served client without a release
+
+`v2/client/served/switch.mjs --served /usr/local/lib/souls/client --pin <release.json> --from <file or address>
+[--check <world address>]` serves a client release chosen by version and the SHA-256 of its file, with no restart
+(K43, [soul-repository.md](../../docs/design/soul-repository.md#4-the-soul-release)). A file that hashes to anything
+else is refused before anything is touched; the folder before is kept as `client.previous`, and put back when the
+world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
+The `client-ship.yml` that will run it needs a concurrency group of its own, so two switches never run at once.
 
 ## A rollback
 

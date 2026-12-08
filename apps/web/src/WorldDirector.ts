@@ -16,8 +16,19 @@
  *   a subject, place (a 20 m cell) and shot type shown recently weigh less (`exp(-age/90 s)`). The draw is among the
  *   candidates within 20 % of the best priority (Gumbel-max, one draw per cut), so an important event still comes
  *   first. With nothing eventful on, the town views are a plain shuffle (`drawLandmark`).
+ * - #6508: each page leans toward the viewer's own Souls (`mine`): inside the draw's band, a candidate with one of them
+ *   weighs more (`MINE_LEAN`); a candidate with several members closes on theirs; each of theirs is checked in on now
+ *   and then (`mine:<id>`); all of it is off once their Souls had MINE_CAP of the last MINE_WINDOW seconds on screen.
+ *   With no `mine` (or an empty one) no line runs differently.
+ * - #6507: never repetitive. A memory of the last MEMORY seconds of shots (the rundown's records, `remember`) and hard
+ *   bounds checked before each draw (`allowed`): no return of the same Souls within RETURN seconds (MINE_RETURN for
+ *   the viewer's own) unless something new happened to them; no third shot running in one 20 m place unless tier 1;
+ *   no town view again within MEMORY seconds while others exist. A candidate that breaks one leaves the draw unless
+ *   nothing else is in it (`why: 'bound-N waived'`). A return after that is marked `returning` (the planner then opens
+ *   on a clearly different framing: bound 2). Bounds 3 and 4 are the programme's (camera/broadcast-programme.ts).
  * Pure logic over plain data, so it is unit-tested without a renderer. */
 import { rng } from './WorldTour.ts';
+import { freshness, live, FRESH_DEVELOP, type Story } from './camera/broadcast-interest.ts';
 
 /** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), from boarding on. */
 export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean };
@@ -31,8 +42,31 @@ export type DirectorInput = {
   landmarks: readonly Landmark[];
   /** DIRECTOR2: entity id → when it arrived in the world (WorldDirector fills this from what it has seen). */
   arrivals?: ReadonlyMap<string, number>;
+  /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
+  daylight?: number | null;
+  /** #6508: the bodies of the viewer's own Souls present (empty or absent: the plain programme). */
+  mine?: ReadonlySet<string>;
+  /** #6506: what Souls are doing together, from the world's published facts (camera/broadcast-interest.ts); none or
+   *  absent until the stage has loaded, and then the choices are exactly as without it. */
+  stories?: readonly Story[];
 };
-export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean };
+/** #6506: `tier` 1 is Souls together (a story, a conversation, a paired gesture); `why` what made it a choice, for the
+ *  rundown; `story` the story a candidate is made from. */
+export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean;
+  tier?: 1 | 2 | 3 | 4; why?: string; story?: Story;
+  /** #6507: these Souls were on screen in the last MEMORY seconds and are back (the planner opens clearly unlike). */
+  returning?: true };
+/** #6507: one shot as the rundown closed it, on the director's clock: its choice's key, its Souls (the subject first),
+ *  start and end, scale (A/W/M/C), move, view id (a town view) and 20 m place, tier and whether a Soul of the viewer's
+ *  was in it. */
+export type ShotRecord = { key: string; souls: readonly string[]; t0: number; t1: number; scale: string | null; move: string;
+  view: string | null; place: string | null; tier: number | null; mine?: boolean };
+/** #6507: the last MEMORY seconds of shots. */
+export class Memory {
+  readonly list: ShotRecord[] = [];
+  add(r: ShotRecord) { this.list.push(r); while (this.list.length && this.list[0].t1 < r.t1 - MEMORY) this.list.shift(); }
+  clear() { this.list.length = 0; }
+}
 export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number };
 export type DirectorChoice = SubjectChoice | LandmarkChoice;
 
@@ -54,13 +88,35 @@ const IN_WATER_Y = -.8, NEAR = 3.2, GROUP = 6, CONVERSATION_RECENT = 40, BAN_SEC
  *  PLACE_CELL-metre grid cell; activity changes count as motion for MOTION_WINDOW seconds. */
 export const NOVELTY = 90, BAND = .2, PLACE_CELL = 20;
 const MOTION_WINDOW = 20, SPEECH_RECENT = 10;
+/** #5182: below NIGHT daylight it is night; a view is lit by people when a Soul is within VIEW_NEAR metres of its target. */
+export const NIGHT = .2, VIEW_NEAR = 30;
+/** #6508: the lean's strength (a candidate with a Soul of the viewer's weighs 1 + MINE_LEAN × (1 − their share of the
+ *  Souls present) inside the band); a Soul of theirs is checked in on MINE_FIRST s after it first appears, then MINE_EVERY s
+ *  after it was last on screen, for MINE_HOLD to MINE_HOLD + MINE_HOLD_MORE s; no check-in when they own over MINE_MOST of
+ *  the Souls present; the lean and the check-ins stop while shots with theirs had MINE_CAP of the last MINE_WINDOW s. */
+export const MINE_LEAN = 1, MINE_FIRST = 20, MINE_EVERY = 180, MINE_HOLD = 8, MINE_HOLD_MORE = 4, MINE_MOST = .5, MINE_CAP = .35, MINE_WINDOW = 180;
+/** #6507: the memory's length; the Souls of a shot do not return within RETURN seconds of leaving the screen
+ *  (MINE_RETURN when one of them is the viewer's own); at most PLACE_RUN shots in a row in one 20 m place. */
+export const MEMORY = 300, RETURN = 120, MINE_RETURN = 60, PLACE_RUN = 2;
+const night = (i: DirectorInput) => i.daylight != null && i.daylight < NIGHT;
+const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
+/** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
+export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
 
 const WORKING = /dance|paint|garden|plant|eat|read|write|cook|drink|play|craft|yoga|stretch|jump|pushup|situp|browse|piano|game|wave|post-letter|work|bow|clap|cheer|point|nod|shake-head|give|take|sing|fish|feed|swing|seesaw|picnic|tell-story/;
 /** Paired touch gestures (together.ts PAIRED, and a hand-over: the giver poses give, the taker take; both bodies share one
  *  start) and the CN5 choreographed games. */
 const PAIRED = /^(hug|high-five|handshake|dance|give)$/, GAME = /^play-(frisbee|petanque|volleyball)$/;
-const EVENT = /^(conversation:|game:|pair:|arrival:|ride:)/;
+const EVENT = /^(conversation:|game:|pair:|arrival:|ride:|activity:|crowd:)/;
+/** #6506: a story's candidate films at most STORY_CAST of its members (the nearest to its place). Its air time: −1 for
+ *  every SHOWN_STEP seconds on screen in the last SHOWN_WINDOW, at most −SHOWN_MOST. The floor: while a story is live,
+ *  tier-1 shots have FLOOR_LOW to FLOOR_HIGH of the air time over the last FLOOR_WINDOW seconds; over FLOOR_HIGH the
+ *  camera leaves them only once a story has been live FLOOR_AFTER seconds. */
+export const STORY_CAST = 6, SHOWN_STEP = 15, SHOWN_WINDOW = 180, SHOWN_MOST = 4;
+export const FLOOR_WINDOW = 120, FLOOR_LOW = .75, FLOOR_HIGH = .85, FLOOR_AFTER = 60;
 const RESTING = /^(sit|warm|sit-ground|rest)$/;
+/** #6506: what is no gesture: standing, walking, sitting, lying. */
+const PLAIN = /^(idle|stand|walk|jog|run|turn|stroll|sit|lie|sleep|rest)/;
 export function activityScore(activity = ''): { score: number; label: string } {
   const a = activity.replace(/^mars:/, '');
   if (/present|talk-floor/.test(a)) return { score: 9, label: 'presenting' };
@@ -94,7 +150,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     const recent = input.now - t.last < 10 ? 2 : 0;
     members.forEach(id => inConversation.add(id));
     out.push({ kind: 'subjects', key: 'conversation:' + thread, label: members.length > 1 ? 'conversation' : 'speaking', score: (members.length > 1 ? 10 : 7) + recent,
-      focus: members[0], members, phase: 'conversing', twoShot: members.length > 1 });
+      focus: members[0], members, phase: 'conversing', twoShot: members.length > 1, tier: 1 });
   }
   // Native talk/listen circles (no edge feed): one candidate whose focus follows whoever is talking.
   for (const b of bodies) {
@@ -103,7 +159,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     if (circle.length < 2) continue;
     circle.forEach(id => inConversation.add(id));
     const speaker = circle.find(id => /^talk$|convers/.test(byId.get(id)!.activity ?? '')) ?? circle[0];
-    out.push({ kind: 'subjects', key: 'talk:' + circle[0], label: 'conversation', score: 9, focus: speaker, members: circle, phase: 'conversing', twoShot: false });
+    out.push({ kind: 'subjects', key: 'talk:' + circle[0], label: 'conversation', score: 9, focus: speaker, members: circle, phase: 'conversing', twoShot: false, tier: 1 });
   }
   // DIRECTOR2: a game (players of the same CN5 game within a court's reach) is one shot of the whole court.
   for (const b of bodies) {
@@ -127,7 +183,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     if (!partner) continue;
     const pair = [b.id, partner.id].sort(); pair.forEach(id => { inConversation.add(id); paired.add(id); });
     out.push({ kind: 'subjects', key: 'pair:' + a + ':' + pair.join(':'), label: a === 'dance' ? 'dancing together' : a, score: a === 'dance' ? 8.5 : 10.5,
-      focus: pair[0], members: pair, phase: 'working', twoShot: true });
+      focus: pair[0], members: pair, phase: 'working', twoShot: true, tier: 1 });
   }
   // Someone riding (in a carrier's basket, from boarding) and someone who just arrived are events of their own.
   for (const b of bodies) {
@@ -159,8 +215,23 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     const phase = label === 'walking' ? 'walking' : label === 'presenting' ? 'presenting' : score >= 4 ? 'working' : 'idle';
     out.push({ kind: 'subjects', key: (label === 'group' ? 'group:' : 'soul:') + b.id, label, score, focus: b.id, members, phase, twoShot: false });
   }
+  // #6506: each live story is one candidate; its members are not also offered alone
+  const inStory = new Set<string>();
+  for (const s of input.stories ?? []) {
+    if (!live(s, input.now)) continue;
+    const at = s.members.filter(id => byId.has(id));
+    if (at.length < (s.kind === 'crowd' ? 3 : 2)) continue;
+    const d = (id: string) => Math.hypot(byId.get(id)!.p[0] - s.place[0], byId.get(id)!.p[2] - s.place[1]);
+    const near = new Set([...at].sort((a, b) => d(a) - d(b)).slice(0, STORY_CAST)), members = at.filter(id => near.has(id));
+    // its focus: the member who spoke last, else the first (the director adds who began a gesture last)
+    const spoke = members.map(id => ({ id, at: input.speaking.get(id)?.at ?? -Infinity })).sort((a, b) => b.at - a.at)[0];
+    at.forEach(id => inStory.add(id));
+    out.push({ kind: 'subjects', key: s.key, label: s.kind === 'crowd' ? 'crowd' : 'together', score: s.base, focus: Number.isFinite(spoke.at) ? spoke.id : members[0], members,
+      phase: 'working', twoShot: false, tier: 1, why: s.kind === 'crowd' ? 'crowd forming' : 'activity started', story: s });
+  }
   // One group per cluster: keep the best-scoring anchor of each overlapping group.
   const seen = new Set<string>();
+  if (inStory.size) for (let i = out.length - 1; i >= 0; i--) if (/^(soul|group|arrival):/.test(out[i].key) && inStory.has(out[i].focus)) out.splice(i, 1);
   return out.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)).filter(c => {
     if (!c.key.startsWith('group:')) return true;
     if (c.members.some(id => seen.has(id))) return false;
@@ -169,29 +240,35 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
 }
 
 /** #2202: the next town view, a shuffle: none of the last half of the views shown, weighted by the people around each
- *  (1 + crowd), so with nobody about it is a plain shuffle. */
-export function drawLandmark(input: DirectorInput, recent: readonly string[], random: () => number): Landmark | null {
-  const all = input.landmarks;
+ *  (1 + crowd), so with nobody about it is a plain shuffle. #5182: at night only views with a Soul near, when any has. */
+export function drawLandmark(input: DirectorInput, recent: readonly string[], random: () => number, shown: ReadonlySet<string> = new Set()): Landmark | null {
+  // #6507 bound 5: a view shown in the memory is not drawn again while others are left
+  const near = night(input) ? nearViews(input) : [], every = near.length ? near : input.landmarks, unseen = every.filter(l => !shown.has(l.id)), all = unseen.length ? unseen : every;
   if (!all.length) return null;
   const skip = new Set(recent.slice(-Math.floor(all.length / 2)));
   const pool = all.filter(l => !skip.has(l.id));
   const from = pool.length ? pool : all;
-  const w = from.map(l => 1 + input.bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < 30).length);
+  const w = from.map(l => 1 + nearView(l, input.bodies));
   let x = random() * w.reduce((a, b) => a + b, 0);
   for (let i = 0; i < from.length; i++) { x -= w[i]; if (x <= 0) return from[i]; }
   return from[from.length - 1];
 }
 const cell = (p: readonly number[]) => Math.floor(p[0] / PLACE_CELL) + ',' + Math.floor(p[2] / PLACE_CELL);
+/** #6507: the 20 m place a point is in (the memory's `place`). */
+export const placeOf = cell;
 
 type TalkScene = { id: string; rawKey: string; members: readonly string[] };
 
 export class WorldDirector {
   /** #2202: seeded once per page load; tests pass a seed. */
-  constructor(seed: number = Date.now(), options: { cast?: boolean } = {}) { this.random = rng(seed); this.cast = !!options.cast; }
+  constructor(seed: number = Date.now(), options: { cast?: boolean; stories?: boolean } = {}) { this.random = rng(seed); this.cast = !!options.cast; this.stories = !!options.stories; }
   private random: () => number;
   /** C21 (Broadcast on the planner, `?broadcast=new`): with nothing happening, town views and walking Souls take turns
    *  (`cast:<id>`). Without it no line runs differently. */
   private readonly cast: boolean;
+  /** #6506 (`?director=stories`, off by default): stories are offered and the tier-1 floor holds. Off, `input.stories`
+   *  is ignored and every choice is as before it. */
+  private readonly stories: boolean;
   /** #2202: when each subject (entity), place (cell) and shot type (label) was last on screen. */
   private shown = { subject: new Map<string, number>(), place: new Map<string, number>(), type: new Map<string, number>() };
   /** #2202: one Gumbel draw per candidate key, kept until the next cut, so the choice is stable between cuts. */
@@ -205,6 +282,8 @@ export class WorldDirector {
    *  view was the establishing shot already. The first opening is then over at once: the first choice is the Souls, not
    *  7 to 14 s more of the same view. Survives reset() (the first take's scene resets the broadcast); used by one opening. */
   openingShown = false;
+  /** #5182: the opening was skipped at night with Souls drawn; until the first choice, a walker beats a dark empty view. */
+  private nightFirst = false;
   private banned = new Map<string, number>();
   private cooling = new Map<string, number>();
   /** Only the preceding inferred-circle partition; explicit threads own their own identities. */
@@ -228,7 +307,24 @@ export class WorldDirector {
   /** #5708 (`cast` only): seconds a ride was on screen, by when (the last RIDE_WINDOW), and the last `choose` time. */
   private air: { t: number; dt: number }[] = [];
   private lastNow: number | null = null;
-  reset() { this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; }
+  /** #6508: seconds a Soul of the viewer's was on screen, by when (the last MINE_WINDOW); the last `choose` time for it;
+   *  when each of theirs first appeared; this call's weight per candidate; and a check-in's drawn length. */
+  private mineAir: { t: number; dt: number }[] = [];
+  private mineLast: number | null = null;
+  private mineSeen = new Map<string, number>();
+  private lean: (c: SubjectChoice) => number = () => 1;
+  private mineHold = MINE_HOLD;
+  /** #6507: the shots of the last MEMORY seconds (WorldBroadcast hands each record as the rundown closes it). */
+  readonly memory = new Memory();
+  remember(r: ShotRecord) { this.memory.add(r); }
+  /** #6506: the air time of each choice over the last SHOWN_WINDOW seconds (key and tier, by when), the last `choose`
+   *  time it was counted at, and since when a story has been live (null: none is). */
+  private ledger: { t: number; dt: number; key: string; tier: number | null; live: boolean }[] = [];
+  /** #6506: whether a story was live at the last call (its air time counts in the floor's share). */
+  private wasLive = false;
+  private ledgerAt: number | null = null;
+  private liveSince: number | null = null;
+  reset() { this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.nightFirst = false; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
@@ -296,10 +392,15 @@ export class WorldDirector {
   }
 
   choose(input: DirectorInput): DirectorChoice | null {
+    if (!this.stories && input.stories) input = { ...input, stories: undefined };
     const now = input.now;
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
-    if (input.landmarks.length && this.started === null) { this.started = this.openingShown ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity; }
+    // #5182: at night with Souls drawn there is no opening hold either (the first view would be dark ground).
+    if (input.landmarks.length && this.started === null) {
+      this.nightFirst = night(input) && input.bodies.length > 0;
+      this.started = this.openingShown || this.nightFirst ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity;
+    }
     for (const [k, until] of this.banned) if (until <= now) this.banned.delete(k);
     for (const [k, until] of this.cooling) if (until <= now) this.cooling.delete(k);
     for (const aliases of [this.talkBanned, this.talkCooling]) for (const [k, until] of aliases) if (until <= now) aliases.delete(k);
@@ -313,10 +414,15 @@ export class WorldDirector {
       else if (!this.banned.has(k) && !all.some(c => c.key === k)) all.push(p.c);
     }
     if (this.cast) this.share(input, all);
+    this.count(input);
     for (const c of all) if (EVENT.test(c.key)) { const e = this.eventSeen.get(c.key); if (!e || now - e[1] > 5) this.eventSeen.set(c.key, [now, now]); else e[1] = now; }
     for (const [k, e] of this.eventSeen) if (now - e[1] > 5) this.eventSeen.delete(k);
     this.track(input);
-    const choice = this.decide(input, all);
+    for (const c of all) if (c.story) c.focus = this.storyFocus(c, input);
+    const mine = this.leanFor(input, all);
+    const floor = this.floor(input, all);
+    const choice = this.decide(input, all, floor, mine);
+    if (choice) this.nightFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected is the only exception).
     if (choice && choice.key !== this.current?.key) {
       if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
@@ -337,6 +443,91 @@ export class WorldDirector {
     while (this.air.length && this.air[0].t <= now - RIDE_WINDOW) this.air.shift();
     const used = this.air.reduce((a, x) => a + x.dt, 0), cap = RIDE_SHARE * RIDE_WINDOW;
     for (let i = all.length - 1; i >= 0; i--) if (riding.has(all[i].focus) && (all[i].key === cur?.key ? used >= cap : used + MIN_HOLD > cap)) all.splice(i, 1);
+  }
+  /** #6508: the viewer's Souls present, their share of the Souls present, and whether the lean is on (their shots had
+   *  under MINE_CAP of the last MINE_WINDOW s). Sets this call's weights, and gives a candidate with several members the
+   *  first of theirs as its focus. With none, nothing is touched. */
+  private leanFor(input: DirectorInput, all: SubjectChoice[]): { ids: string[]; share: number; on: boolean } | null {
+    const set = input.mine, now = input.now;
+    this.lean = () => 1;
+    if (!set?.size) { this.mineLast = null; return null; }
+    const ids = input.bodies.map(b => b.id).filter(id => set.has(id)).sort();
+    for (const id of ids) if (!this.mineSeen.has(id)) this.mineSeen.set(id, now);
+    const cur = this.current;
+    if (this.mineLast !== null && cur?.kind === 'subjects' && cur.members.some(id => set.has(id))) this.mineAir.push({ t: now, dt: Math.min(1, Math.max(0, now - this.mineLast)) });
+    this.mineLast = now;
+    while (this.mineAir.length && this.mineAir[0].t <= now - MINE_WINDOW) this.mineAir.shift();
+    if (!ids.length) return null;
+    const share = ids.length / input.bodies.length, on = this.mineAir.reduce((a, x) => a + x.dt, 0) < MINE_CAP * MINE_WINDOW;
+    for (const c of all) if (c.members.length > 1) { const m = c.members.find(id => set.has(id)); if (m) c.focus = m; }
+    if (on) this.lean = c => c.members.some(id => set.has(id)) ? 1 + MINE_LEAN * (1 - share) : 1;
+    return { ids, share, on };
+  }
+  /** #6508: the Soul of the viewer's due a check-in (the longest overdue), or null: last on screen MINE_EVERY s ago, or
+   *  never and first seen MINE_FIRST s ago. */
+  private mineDue(ids: readonly string[], now: number): string | null {
+    let due: string | null = null, most = 0;
+    for (const id of ids) {
+      const last = this.shown.subject.get(id), over = last !== undefined ? now - last - MINE_EVERY : now - (this.mineSeen.get(id) ?? now) - MINE_FIRST;
+      if (over >= 0 && (due === null || over > most)) { due = id; most = over; }
+    }
+    return due;
+  }
+  /** #6506: the time since the last call is the air time of the choice on screen. */
+  private count(input: DirectorInput) {
+    const now = input.now, cur = this.current;
+    if (this.ledgerAt !== null && cur) this.ledger.push({ t: now, dt: Math.min(1, Math.max(0, now - this.ledgerAt)), key: cur.key, tier: cur.kind === 'subjects' ? cur.tier ?? null : null, live: this.wasLive });
+    this.ledgerAt = now;
+    while (this.ledger.length && this.ledger[0].t <= now - SHOWN_WINDOW) this.ledger.shift();
+  }
+  /** #6506: seconds a choice was on screen since `from`. */
+  private aired(key: string, from: number) { let a = 0; for (const x of this.ledger) if (x.key === key && x.t > from) a += x.dt; return a; }
+  /** #6506: a story's focus is the member who spoke or began a gesture (an activity other than standing, walking,
+   *  sitting or lying) last; else the one its candidate named. Of the members who stay: one walking at CAST_SPEED or
+   *  more is leaving (it is out of the story a moment later, and the planner would cut to a new lead), unless they all
+   *  move, together. */
+  private storyFocus(c: SubjectChoice, input: DirectorInput): string {
+    const still = c.members.filter(id => (this.motion.get(id)?.speed ?? 0) < CAST_SPEED), from = still.length ? still : c.members;
+    let best = from.includes(c.focus) ? c.focus : from[0], at = -Infinity;
+    for (const id of from) {
+      const m = this.motion.get(id), began = m && Number.isFinite(m.changed) && !PLAIN.test(m.activity.replace(/^mars:/, '')) ? m.changed : -Infinity;
+      const t = Math.max(input.speaking.get(id)?.at ?? -Infinity, began);
+      if (t > at) { at = t; best = id; }
+    }
+    return best;
+  }
+  /** #6506: the tier-1 floor. While a story is live: under FLOOR_LOW of the last FLOOR_WINDOW seconds on tier-1 shots,
+   *  only tier-1 candidates are in the draw ('only'); over FLOOR_HIGH, once a story has been live FLOOR_AFTER seconds,
+   *  the tier-1 shot on screen gives way to a candidate of another tier worth LANDMARK_SCORE (any, in a world with no
+   *  views), or a view, when there is one ('away'). The share is of the air time while a story was live. Both are decided
+   *  early enough to keep the share inside: a change of tier is a cut, held at least MIN_CUT, and over it the share can
+   *  move twice as fast as it is filled (the window's other end drops out), so a tier-1 shot is left only with room for
+   *  that (FLOOR_LOW + LEAVE) and returned to only with room for it (FLOOR_HIGH − LEAVE); the shot on screen changes
+   *  tier a decision step (STEP) before a bound. */
+  private floor(input: DirectorInput, all: SubjectChoice[]): 'only' | 'away' | null {
+    const now = input.now;
+    this.wasLive = (input.stories ?? []).some(s => live(s, now));
+    if (!this.wasLive) { this.liveSince = null; return null; }
+    this.liveSince ??= now;
+    // (the share is of the air time while a story was live, as the reel's yardstick counts it)
+    let total = 0, first = 0;
+    for (const x of this.ledger) if (x.live && x.t > now - FLOOR_WINDOW) { total += x.dt; if (x.tier === 1) first += x.dt; }
+    const share = total > 0 ? first / total : 0;
+    const on = this.current?.kind === 'subjects' && this.current.tier === 1, LEAVE = 2 * MIN_CUT / FLOOR_WINDOW, STEP = 1 / FLOOR_WINDOW;
+    const keep = (f: (c: SubjectChoice) => boolean) => { const k = all.filter(f); all.length = 0; all.push(...k); };
+    if (share < FLOOR_LOW + (on ? LEAVE : STEP)) {
+      if (!all.some(c => c.tier === 1)) return null;
+      keep(c => c.tier === 1); return 'only';
+    }
+    // (it cuts away from a tier-1 shot; the shot cut to then has the usual rules, as any other, so a story takes the
+    // camera back after one cut, as the director's other turns away do)
+    if (on && share > FLOOR_HIGH - STEP && now - this.liveSince >= FLOOR_AFTER) {
+      // (in a world with no town views any subject is worth a shot, as everywhere in the director)
+      const other = (c: SubjectChoice) => c.tier !== 1 && (!input.landmarks.length || this.effective(c, now) >= LANDMARK_SCORE);
+      if (!all.some(other) && !input.landmarks.length) return null;
+      keep(other); return 'away';
+    }
+    return null;
   }
   /** #2202: activity changes and speed of every body, for motion energy. */
   private track(input: DirectorInput) {
@@ -390,17 +581,75 @@ export class WorldDirector {
       if (p < (1 - BAND) * top) continue;
       let g = this.noise.get(c.key);
       if (g === undefined) { g = -Math.log(-Math.log(Math.min(1 - 1e-12, Math.max(1e-12, this.random())))); this.noise.set(c.key, g); }
-      if (Math.log(p) + g > bestKey) { bestKey = Math.log(p) + g; best = c; }
+      const w = Math.log(p * this.lean(c)) + g;
+      if (w > bestKey) { bestKey = w; best = c; }
     }
     return best;
   }
-  /** Fresh: an event that started within FRESH seconds and the camera has not shown yet. */
-  private fresh(c: SubjectChoice, now: number) { const e = this.eventSeen.get(c.key); return !!e && now - e[0] < FRESH && this.current?.key !== c.key; }
-  private decide(input: DirectorInput, all: SubjectChoice[]): DirectorChoice | null {
+  /** Fresh: an event that started within FRESH seconds and the camera has not shown yet. #6506: or a story that
+   *  developed within FRESH_DEVELOP seconds and has not been on screen since (once). */
+  /** #6507: the Souls a candidate films as one set (a lone Soul's shot is its focus alone). */
+  private static set(c: SubjectChoice): string { return [...new Set(c.members.length ? c.members : [c.focus])].sort().join(','); }
+  /** #6507: when this candidate's Souls (its key, or the same set of Souls) last left the screen, or -Infinity. */
+  private left(c: SubjectChoice): number {
+    const set = WorldDirector.set(c), focus = c.focus;
+    let at = -Infinity;
+    for (const r of this.memory.list) {
+      if (r.key.startsWith('mine:') || !r.souls.length) continue; // (a check-in is not a leaving: #6508)
+      const rs = [...new Set(r.souls)].sort().join(',');
+      if ((r.key === c.key || rs === set || (r.souls.length === 1 && r.souls[0] === focus && c.members.length <= 1)) && r.t1 > at) at = r.t1;
+    }
+    return at;
+  }
+  /** #6507: something new happened to a candidate's Souls since `since`: a fresh event, a story that developed (#6506),
+   *  or a member who began doing something (not standing, walking, sitting or lying). */
+  private developed(c: SubjectChoice, input: DirectorInput, since: number): boolean {
+    if (this.fresh(c, input.now) || (c.story && c.story.developed > since)) return true;
+    return c.members.some(id => { const m = this.motion.get(id); return !!m && m.changed > since && !PLAIN.test(m.activity.replace(/^mars:/, '')); });
+  }
+  /** #6507: the first hard bound a candidate breaks (1: a return too soon; 5: a third shot running in one place), or 0.
+   *  The choice on screen breaks none (it is not a return). */
+  allowed(c: SubjectChoice, input: DirectorInput): number {
+    const now = input.now, mem = this.memory.list;
+    if (!mem.length || c.key === this.current?.key) return 0;
+    const left = this.left(c), mine = !!input.mine?.size && c.members.some(id => input.mine!.has(id));
+    if (now - left < (mine ? MINE_RETURN : RETURN) && !this.developed(c, input, left)) return 1;
+    const f = input.bodies.find(b => b.id === c.focus), place = f ? cell(f.p) : null, last = mem.filter(r => !r.view).slice(-PLACE_RUN);
+    if (place && c.tier !== 1 && last.length === PLACE_RUN && last.every(r => r.place === place && r.key !== c.key)) return 5;
+    return 0;
+  }
+  /** #6507: `pool` without the candidates that break a bound; when that leaves none, the pool as it was, and the bound
+   *  waived is written on what is drawn from it (`why`). The waiver changes nothing else (the lean, the floor). */
+  private bounded(pool: SubjectChoice[], input: DirectorInput): { pool: SubjectChoice[]; waived: number } {
+    if (!this.memory.list.length || !pool.length) return { pool, waived: 0 };
+    const broken = pool.map(c => this.allowed(c, input)), kept = pool.filter((_, i) => !broken[i]);
+    return kept.length ? { pool: kept, waived: 0 } : { pool, waived: Math.min(...broken) };
+  }
+  /** #6507: a drawn candidate, marked as a waiver of `waived` or as a return of Souls shown in the memory. */
+  private marked(c: SubjectChoice | null, waived: number, now: number): SubjectChoice | null {
+    if (!c || c.key === this.current?.key) return c;
+    const back = this.left(c) > now - MEMORY;
+    return waived || back ? { ...c, ...(waived ? { why: `bound-${waived} waived` } : {}), ...(back ? { returning: true as const } : {}) } : c;
+  }
+  private fresh(c: SubjectChoice, now: number) {
+    if (this.current?.key === c.key) return false;
+    const e = this.eventSeen.get(c.key);
+    if (!!e && now - e[0] < FRESH) return true;
+    const s = c.story;
+    return !!s && now - s.developed < FRESH_DEVELOP && this.aired(c.key, s.developed) === 0;
+  }
+  /** A candidate's score now: cooling and freshness. #6506: a story's heat is its base, plus its freshness (falling in
+   *  a line), less its air time over the last SHOWN_WINDOW seconds. */
+  private effective(c: SubjectChoice, now: number) {
+    const cooling = this.isCooling(c.key) ? 3 : 0;
+    if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling;
+    return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
+  }
+  private decide(input: DirectorInput, all: SubjectChoice[], floor: 'only' | 'away' | null = null, mine: { ids: string[]; share: number; on: boolean } | null = null): DirectorChoice | null {
     const now = input.now;
     const cur = this.current, held = now - this.since;
     const curNow = cur?.kind === 'subjects' ? all.find(c => c.key === cur.key) ?? null : null;
-    const effective = (c: SubjectChoice) => c.score - (this.isCooling(c.key) ? 3 : 0) + (this.fresh(c, now) ? 4 : 0);
+    const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;
     if (cur?.kind === 'subjects' && curNow && held >= (cur.phase === 'conversing' ? CONVERSATION_MAX_HOLD : MAX_HOLD)) {
@@ -414,15 +663,33 @@ export class WorldDirector {
       // #5708: no cut on screen for HOLD_LIMIT seconds: another subject (none of these Souls), else a town view; with
       // neither, it stays (the planner's fresh angles are then the only change)
       const others = all.filter(c => !cur.members.includes(c.focus)), worthy = others.filter(c => effective(c) >= LANDMARK_SCORE);
-      const next = this.draw(worthy.length ? worthy : input.landmarks.length ? [] : others, input, effective);
-      if (next || input.landmarks.length) { this.cooling.set(cur.key, now + COOLDOWN); return next ?? this.landmark(input, now, false); }
+      const b = this.bounded(worthy.length ? worthy : input.landmarks.length ? [] : others, input);
+      const next = this.marked(this.draw(b.pool, input, effective), b.waived, now);
+      // (#6506: while only tier-1 shots may be drawn, a town view does not take their place)
+      if (next || (input.landmarks.length && floor !== 'only')) { this.cooling.set(cur.key, now + COOLDOWN); return next ?? this.landmark(input, now, false); }
     }
     // #2202: the next subject is drawn by priority among those worth leaving the town for (all of them when none is), so
     // a walker never takes the place of someone busy and the landmark fallback below is exactly as before.
     const worth = all.filter(c => effective(c) >= LANDMARK_SCORE);
-    const best = this.draw(worth.length ? worth : all, input, effective);
-    // Opening: an establishing view of the town before the first cut, unless something big is on.
-    if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9)) return this.landmark(input, now, true);
+    // #6507: the hard bounds come first; the draw (the lean, the floor's pool) is among what they leave
+    const bounded = this.bounded(worth.length ? worth : all, input);
+    const best = this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
+    // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
+    // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
+    if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9) && !(this.stories && curNow && curNow.score >= 9)) return this.landmark(input, now, true);
+    if (cur?.kind === 'subjects' && cur.key.startsWith('mine:')) {
+      // #6508: a check-in lasts its drawn length; a fresh event takes the camera from it by the ordinary rule; then it
+      // cools and the ordinary rules choose
+      const taken = !!best && held >= MIN_CUT && this.fresh(best, now) && effective(best) - cur.score > 0;
+      if (!taken && held < this.mineHold && input.bodies.some(b => b.id === cur.focus)) return cur;
+      this.cooling.set(cur.key, now + COOLDOWN); this.cooling.set('soul:' + cur.focus, now + COOLDOWN);
+    } else if (mine?.on && mine.share <= MINE_MOST && floor !== 'only' && now - this.lastCut >= MIN_CUT && !(best && happening(best) && this.fresh(best, now))
+      && (!cur || cur.kind === 'landmark' || !curNow || !happening(curNow) || held >= (cur.phase === 'conversing' ? CONVERSATION_MAX_HOLD : MAX_HOLD))) {
+      // #6508: a check-in on a Soul of the viewer's that is due, taken from a view, from something not happening, or from
+      // a choice at its longest hold (#6506: not while only Souls together may be drawn)
+      const id = this.mineDue(mine.ids, now), b = id ? input.bodies.find(x => x.id === id) : null;
+      if (b) { this.mineHold = MINE_HOLD + MINE_HOLD_MORE * this.random(); return this.checkIn(b); }
+    }
     if (this.cast && cur?.kind === 'subjects' && cur.key.startsWith('cast:')) {
       // C21: a walker's turn lasts while it walks, at most CAST_HOLD; something happening takes over by the usual rules
       // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view
@@ -442,12 +709,20 @@ export class WorldDirector {
     // Nothing is happening (walkers and idlers are not a show): the town tour.
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
     if (!best || effective(best) < threshold) {
+      // #5182: the first choice at night, and no view has a Soul near: the best subject there is, whatever its score
+      if (best && this.nightFirst && night(input) && !nearViews(input).length) return best;
       // C21: after a town view has had its time, the walker least recently shown (never shown first) takes a turn
-      if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input); if (turn) return turn; }
+      if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input, floor); if (turn) return turn; }
       return this.landmark(input, now, false);
     }
     this.landmarkRun = 0;
     return best.key === cur?.key ? this.keep(best) : best;
+  }
+  /** #6508: a Soul of the viewer's alone, labelled and scored as `candidates` gives a lone Soul. */
+  private checkIn(b: DirectorBody): SubjectChoice {
+    const { score, label } = activityScore(b.activity);
+    const phase = label === 'walking' ? 'walking' : label === 'presenting' ? 'presenting' : score >= 4 ? 'working' : 'idle';
+    return { kind: 'subjects', key: 'mine:' + b.id, label, score, focus: b.id, members: [b.id], phase, twoShot: false };
   }
   /** C21: whether a body is walking: labelled so, moving at CAST_SPEED or more, out of the water. */
   private walker(input: DirectorInput, id: string): boolean {
@@ -455,21 +730,26 @@ export class WorldDirector {
     return !!b && !!m && activityScore(b.activity).label === 'walking' && m.speed >= CAST_SPEED && b.p[1] >= IN_WATER_Y;
   }
   /** C21: the walker least recently shown; ties (those never shown) are broken by the seeded draw. */
-  private castTurn(input: DirectorInput): SubjectChoice | null {
+  private castTurn(input: DirectorInput, floor: 'only' | 'away' | null = null): SubjectChoice | null {
+    if (floor === 'only') return null;
+    // (#6506: a live story's members are not offered alone)
+    const inStory = new Set((input.stories ?? []).filter(s => live(s, input.now)).flatMap(s => s.members));
     let best: { id: string; at: number; g: number } | null = null;
     for (const b of input.bodies) {
-      if (!this.walker(input, b.id)) continue;
+      if (inStory.has(b.id) || !this.walker(input, b.id)) continue;
       const at = this.shown.subject.get(b.id) ?? -Infinity, g = this.random();
       if (!best || at < best.at || (at === best.at && g > best.g)) best = { id: b.id, at, g };
     }
     if (!best) return null;
     return { kind: 'subjects', key: 'cast:' + best.id, label: 'walking', score: activityScore('walk').score, focus: best.id, members: [best.id], phase: 'walking', twoShot: false };
   }
-  private keep(c: SubjectChoice) { const cur = this.current as SubjectChoice; return { ...c, focus: c.twoShot && cur.focus && c.members.includes(cur.focus) ? cur.focus : c.focus }; }
+  /** A held two-shot, and (#6506) a held story, keep their focus: the planner's beats run on one lead, with its own
+   *  cuts (where its pans and pull-outs begin), not a new lead each time a member speaks. */
+  private keep(c: SubjectChoice) { const cur = this.current as SubjectChoice; return { ...c, focus: (c.twoShot || c.story) && cur.focus && c.members.includes(cur.focus) ? cur.focus : c.focus }; }
   private landmark(input: DirectorInput, now: number, opening: boolean): DirectorChoice | null {
     const cur = this.current;
     if (cur?.kind === 'landmark' && (opening || now - this.since < LANDMARK_HOLD)) return cur;
-    const l = opening ? input.landmarks[0] : drawLandmark(input, this.recentLandmarks, this.random);
+    const l = opening ? input.landmarks[0] : drawLandmark(input, this.recentLandmarks, this.random, new Set(this.memory.list.filter(r => r.view && r.t1 > now - MEMORY).map(r => r.view!)));
     if (!l) return null;
     if (cur && now - this.lastCut < MIN_CUT) return cur;
     this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6);

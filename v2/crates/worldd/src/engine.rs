@@ -227,6 +227,8 @@ type Taking = (
     bool,
     // An unseat (`part:unseat`): its way out of the slot goes at a set-in's pace (#5067).
     bool,
+    // Held straight up where it rested (#6152, `assembly::Taken::held`), else brought to its carriers' middle.
+    bool,
 );
 
 /// A carrying ground's fixed geometry and what it was read at (0.135 C7, [`Engine`]'s `fixed`): the walkers' ground
@@ -397,6 +399,8 @@ pub struct Engine {
     /// Each crew's side carriers and their places while its part is on a seating's track (#5067): its carry, taken up
     /// again when the part comes back, keeps them.
     set_sides: BTreeMap<Id, Vec<(Id, [i64; 2])>>,
+    /// Each such crew's offset its node was held at off its carriers (#6152, `Carry::held`), kept the same way.
+    set_held: BTreeMap<Id, (Vec3, replica::pose::Quat)>,
     /// Carriers to walk back beside their crew's part on a refused seating's way back (#5067), by crew: each begun at
     /// the next tick its body is free to be carried (`Engine::tick`).
     walk_back: Vec<(Id, Id, crate::assembly::Walk)>,
@@ -1217,6 +1221,7 @@ impl Engine {
             held_boxes: BTreeSet::new(),
             grips: BTreeMap::new(),
             set_sides: BTreeMap::new(),
+            set_held: BTreeMap::new(),
             walk_back: Vec::new(),
             fed_holds: BTreeMap::new(),
             riding: Vec::new(),
@@ -1377,6 +1382,15 @@ impl Engine {
         let kinds = self.kinds.clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
+        // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
+        // read is left in the tree. Each is named here.
+        for (id, kind, why) in self.activities.take_unrestored() {
+            eprintln!(
+                "worldd: activity {} of {} not restored: {why}",
+                show(id),
+                plain(kind.as_str())
+            );
+        }
         if let Some(e) = &self.joining {
             self.activities.structure = sim::structure::Structure::from_entries(e);
         }
@@ -2155,6 +2169,10 @@ impl Engine {
                     }
                     if let Some(carry) = self.carries.remove(&activity) {
                         self.set_sides.insert(activity, carry.sides);
+                        match carry.held {
+                            Some(h) => self.set_held.insert(activity, h),
+                            None => self.set_held.remove(&activity),
+                        };
                     }
                     // Each carrier faces its hold as the part is set in.
                     face_holds(c, &carriers, from);
@@ -2277,7 +2295,12 @@ impl Engine {
                         crew.as_ref(),
                     )?;
                     let (at, turn) = taken.to;
-                    face_holds(c, &taken.carriers, taken.to);
+                    // #6152: a take its carriers all reach straight up holds its part there; any other at their middle.
+                    let held = match taken.held {
+                        true => Carry::straight_up(taken.from, taken.to),
+                        false => taken.to,
+                    };
+                    face_holds(c, &taken.carriers, held);
                     // A crew's sides (0.135 C5) carry beside the part from where they stand at the take.
                     let sides = beside
                         .iter()
@@ -2295,6 +2318,7 @@ impl Engine {
                             taken.lay,
                             taken.rested,
                             a.verb == Verb::Unseat,
+                            taken.held,
                         ),
                     );
                 }
@@ -3140,6 +3164,9 @@ impl Engine {
                 }
                 // #5533: where its carriers had it, and where this step would take it.
                 let from = carry.ends().ok().flatten();
+                // #6152: the held outline's ends there, about the node its carriers hold off their middle.
+                let to = ([f.x, f.z], [k.x, k.z]);
+                let to = carry.held_ends(to).unwrap_or(to);
                 let lifting = carry.hoist.filter(|_| carry.lifting());
                 let done = match self.fixed.get(&carry.ground) {
                     Some((_, _, g, _)) => carry.step(tr, now, f, k, g),
@@ -3178,7 +3205,6 @@ impl Engine {
                     Ok(()) => {}
                     Err(r) if r.name == "carry-load-blocked" || r.name == "carry-geometry" => {
                         eprintln!("worldd: the carry {} stopped: {r}", show(activity));
-                        let to = ([f.x, f.z], [k.x, k.z]);
                         let way = from.map(|from| (from, to, f.y));
                         blocked.push((activity, r.detail, way));
                     }
@@ -3202,7 +3228,8 @@ impl Engine {
                         .activities
                         .members(a)
                         .and_then(|m| m.first())
-                        .and_then(|m| goal_ends(&carry, led, m.body, from)),
+                        .and_then(|m| goal_ends(&carry, led, m.body, from))
+                        .and_then(|g| held_goal(&carry, g)),
                     _ => None,
                 };
                 let (thing, aside) = match (way, g) {
@@ -3669,12 +3696,14 @@ impl Engine {
             carry.span = s.span;
             // Its side carriers keep their places, as they kept their grips (#5067).
             carry.sides = self.set_sides.remove(&activity).unwrap_or_default();
+            // #6152: held off its carriers as it was before the set-in.
+            carry.held = self.set_held.remove(&activity);
             if let Some(l) = self.held_load(tree, s.part) {
                 carry.load = l;
             }
             let middle = match self.activities.members(activity) {
                 Some([f, k, ..]) => match (stands(c, f.body), stands(c, k.body)) {
-                    (Ok((_, f)), Ok((_, k))) => Some([(f.x + k.x) / 2, (f.z + k.z) / 2]),
+                    (Ok((_, f)), Ok((_, k))) => carry.node_at(f, k).ok().map(|n| [n.0.x, n.0.z]),
                     _ => None,
                 },
                 _ => None,
@@ -5546,6 +5575,7 @@ impl Engine {
             // under it).
             if r.step == crate::assembly::Step::Seated && written {
                 self.set_sides.remove(&r.activity);
+                self.set_held.remove(&r.activity);
                 let word = (now, Actor::Soul(r.soul), Cause::Intent(r.intent));
                 if let Some((part, t0, t1)) = fit {
                     self.activities.next = tree.next();
@@ -5593,7 +5623,7 @@ impl Engine {
             self.stop_refused(&mut tree, now);
             return;
         }
-        let Some((ground, at, turn, span, sides, from, lay, rested, unseat)) = taking else {
+        let Some((ground, at, turn, span, sides, from, lay, rested, unseat, held)) = taking else {
             return;
         };
         let part = self
@@ -5644,7 +5674,7 @@ impl Engine {
                 // their hands, `souls:carry` once it is there (`souls:lifted`, or at once with no track).
                 let mut phase = grips::CARRY;
                 let took = carry
-                    .take_up(now, from, (at, turn), span, (ground, lay.0, lay.1))
+                    .take_up(now, from, (at, turn), span, (ground, lay.0, lay.1), !held)
                     .map(|times| {
                         // An unseat's way out of its slot at a set-in's pace (#5067): `distance / 0.4 m/s`, 0.6 s at least.
                         match carry.hoist.as_mut().filter(|_| unseat) {
@@ -6491,7 +6521,8 @@ impl Engine {
                         .activities
                         .members(*a)
                         .and_then(|m| m.first())
-                        .and_then(|m| goal_ends(carry, led, m.body, (f, b)));
+                        .and_then(|m| goal_ends(carry, led, m.body, (f, b)))
+                        .and_then(|g| held_goal(carry, g));
                     let but = carry.began_in.clone().unwrap_or_default();
                     clear_aside(g, (&carry.load, &but), (f, b), [dx, dz], (l, &bodies), to)
                 })
@@ -6946,6 +6977,12 @@ fn goal_ends(carry: &Carry, led: &Led, front: Id, now: Ends) -> Option<(Ends, bo
         ([at[0] + v[0], at[1] + v[1]], at)
     };
     Some((ends, leads))
+}
+
+/// [`goal_ends`]'s carriers' ends as the ends of the held outline there (#6152, `Carry::held_ends`): about the node its
+/// carriers hold off their middle, as the way is checked.
+fn held_goal(carry: &Carry, (ends, leads): (Ends, bool)) -> Option<(Ends, bool)> {
+    Some((carry.held_ends(ends).ok()?, leads))
 }
 
 /// Points on the plan as a next names them: `x,z or x,z` (metres).

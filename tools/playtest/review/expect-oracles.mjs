@@ -108,9 +108,12 @@ export function placedNamed(things, word) {
 export function wordFromTargets(things, targets, word) {
   const own = new Set(targets.flatMap((t) => [t.ref, ...(t.names ?? [])]).filter(Boolean));
   const placed = placedNamed(things, word);
+  // A thing named after a target (`cottage-door-1` beside `cottage`) that the word names only through that prefix is the
+  // target again, not a thing near it: "cottage" names the cottage, "door" names its door.
+  const viaTarget = (n) => [...own].some((o) => n.name.startsWith(`${o}-`) && !placedNamed([{ ...n, name: n.name.slice(o.length + 1) }], word).length);
   let best = null;
   for (const n of placed) {
-    if (own.has(n.name)) continue;
+    if (own.has(n.name) || viaTarget(n)) continue;
     for (const t of targets) { const d = dist(n.pos, t.pos), over = d - (t.radiusM ?? 5); if (!best || over < best.over) best = { thing: n.name, target: t, d, over }; }
   }
   if (best) return { word, placed: true, near: best.over <= 0, thing: best.thing, target: best.target, d: best.d };

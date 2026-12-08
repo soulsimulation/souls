@@ -134,7 +134,9 @@
     "loo": "loo",
     "wc": "wc",
     "lavatory": "lavatory",
-    "bath": "bath"
+    "bath": "bath",
+    "flush_handle": "flush handle",
+    "handle": "handle"
   },
   "card": {
     "text": "card",
@@ -143,6 +145,15 @@
       "loo",
       "wc",
       "lavatory"
+    ],
+    "parts": [
+      {
+        "name": "flush_handle",
+        "aka": [
+          "handle"
+        ],
+        "at": "handle"
+      }
     ]
   }
 }

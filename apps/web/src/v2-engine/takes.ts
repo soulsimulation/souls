@@ -464,12 +464,15 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let pressKey: string | undefined, pointKey: string | undefined, seatMoveKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
-    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined;
+    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSeat: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     const climbs = climbsOf(b.samples, ladders);
     let on: string | null | undefined, way = 1;
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
+      // #5585: the body's last chunk says so: the page beams it up from where it was last drawn (WorldFading's
+      // leavingBeams). Only a body that leaves the stream has `until`; one that walks away, sits or sleeps has none.
+      if (k === 0 && b.until !== undefined && b.until <= endUs) changes.push([0, b.entity, 'leaving', true]);
       p = positionAt(b.samples, t)!;
       const m = motionAt(b.samples, t, heading, b.turns, carryHeading(b.entity, t), b.seatMoves);
       const seatHere = seatNow(b, t);
@@ -513,6 +516,16 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); }
       const seat = walking ? null : seatHere, nextSeat = seat && !seat.ride ? seat.height / POS_Q : null, nextProp = heldAt(b.held, t);
       if (k < ticks && nextSeat !== (seatH ?? null)) { changes.push([k, b.entity, 'seatHeight', nextSeat]); seatH = nextSeat; }
+      // #6812: the thing whose slot holds the body (the world's newest sample's), by the page's id: the page draws the body
+      // in that thing's drawn frame (its bob and roll), so a boat does not rock through its rider
+      const nextSeatIn = seatAt(b.samples, t)?.in ?? null;
+      if (k < ticks && nextSeatIn !== (seatIn ?? null) && (nextSeatIn !== null || seatIn !== undefined)) { changes.push([k, b.entity, 'seatIn', nextSeatIn]); seatIn = nextSeatIn; }
+      // #5979: whether the world's newest sample holds the body in a seat (a ride's place is not one), which says which
+      // height its pose carries (recorded-body.ts poseLift). The world moves it into or out of the seat in one tick and
+      // the page blends the track between ticks, so this is a keyframe of 0 or 1 that the page blends the same way
+      // (INTERP_FIELDS): the tick before a change holds the old value, and the drawn ground point never steps.
+      const nowIn = seatedAt(b.samples, t), nextIn = seatedAt(b.samples, t + TICK_US);
+      if (k < ticks && (nowIn !== inSeat || nextIn !== nowIn)) { changes.push([k, b.entity, 'inSeat', nowIn]); inSeat = nowIn; }
       if (k < ticks && nextProp !== prop && (nextProp !== null || prop !== undefined)) { changes.push([k, b.entity, 'prop', nextProp]); prop = nextProp; }
       const nextConsume = consumeAt(b.consumes, t);
       if (k < ticks && nextConsume !== consume) { changes.push([k, b.entity, 'consumeMove', nextConsume]); consume = nextConsume; }
@@ -608,6 +621,12 @@ function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind:
   for (const x of moves ?? []) { if (x.start > t) break; m = x; }
   if (!m) return null;
   return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? m.contact + RISE_GLIDE : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
+}
+
+/** #5979: 1 when the newest sample at or before t holds the body in a seat that is not a ride's, else 0. */
+function seatedAt(s: readonly WorldSample[], t: number): number {
+  const seat = seatAt(s, t);
+  return seat && !seat.ride ? 1 : 0;
 }
 
 /** The seat of the newest sample at or before t (none before the first). */

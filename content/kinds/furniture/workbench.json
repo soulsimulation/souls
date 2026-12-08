@@ -71,11 +71,10 @@
     "card": "A workbench with a vice: work, build or mend here; tidy away the shavings.",
     "work": "work",
     "bench": "bench",
-    "make": "make",
-    "mend": "mend",
     "shavings": "shavings",
-    "howto_make": "Work at the bench, then tidy away the shavings it leaves."
+    "howto_make": "Work at the bench, then tidy away the shavings it leaves.",
+    "work_table": "work table"
   },
-  "card": { "text": "card", "category": "work", "synonyms": ["bench", "make", "mend"] },
+  "card": { "text": "card", "category": "work", "synonyms": ["bench", "work_table"] },
   "howtos": { "make": { "text": "howto_make", "steps": [{ "form": "build" }, { "form": "tidy" }] } }
 }

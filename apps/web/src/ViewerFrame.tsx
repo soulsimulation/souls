@@ -8,6 +8,7 @@ import { requestBroadcast } from './follow-soul-request.ts';
 import { arrivalMark } from './arrival-marks.ts';
 import { earlyArrival } from './early-arrival.ts';
 import { arrivalFraction, heldLabel, initialPending, reasonDelayMs } from './viewer-arrival.ts';
+import { GRAPHICS_LOST } from './explore-control.ts';
 import { ArrivalLag, arrivalCatching } from './arrival-catching.ts';
 import { ArrivalLight } from './ArrivalLight.tsx';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
@@ -316,14 +317,19 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
             {recorded && <button type="button" className="time-panel-live" onClick={() => handle?.live()}>Return to live</button>}
           </div>
         </div>, document.body)}
-        {!arriving&&!!state?.assetDownloads?.pending&&<span className="asset-download-note" role="status" title="Actual asset downloads; the world stays usable while art arrives.">Art loading · {state.assetDownloads.loaded}/{state.assetDownloads.total}</span>}
         {settledReason && !lost && <span role="status" className="warn viewer-reason" title={settledReason}>{settledReason}</span>}
+        {/* 0.156: a context the browser never restores (a GPU runner's) left the view paused for good: one plain way out */}
+        {settledReason && GRAPHICS_LOST.test(settledReason) && <button type="button" className="graphics-reload" data-graphics-reload onClick={() => location.reload()}>Graphics were reset · Reload</button>}
       </div>
+      {/* #6333: the art note hangs under the pill, out of the row, so its coming and going moves nothing in the top bar */}
+      {!arriving&&!!state?.assetDownloads?.pending&&<span className="asset-download-note" role="status" title="Actual asset downloads; the world stays usable while art arrives.">Art loading · {state.assetDownloads.loaded}/{state.assetDownloads.total}</span>}
     </div>;
   // #893: phones get the camera menu as a bottom sheet; Follow appears when a Soul is selected.
   const phoneSheet = coarse || (() => { try { return matchMedia('(max-width: 700px)').matches; } catch { return false; } })();
   const followable = state?.selection.soulId ?? null;
-  const cameraLabel=arriving?'Loading':kind==='follow'?`Following ${followName??(!state?.selection.soulId&&state?.selection.entityId?'a thing':'a Soul')}`:kind==='yours'?'Free':'Broadcast';
+  // #6333: the chip says the camera it will be from the first paint (disabled while arriving): a "Loading" label swapped
+  // for "Broadcast" at live and moved everything after it
+  const cameraLabel=kind==='follow'?`Following ${followName??(!state?.selection.soulId&&state?.selection.entityId?'a thing':'a Soul')}`:kind==='yours'?'Free':'Broadcast';
   const cameraAction=kind==='broadcast'?'Switch to Free camera':'Return to Broadcast';
   const cameraBlock=<div className="viewer-camera-chip camera-split" data-camera={kind} data-follow-soul={kind==='follow'?state?.selection.soulId??'':undefined}>
     <button type="button" className="camera-main" disabled={!handle||arriving} aria-label={`${cameraLabel}: ${cameraAction}`} title={cameraAction} data-tooltip={cameraAction} onClick={()=>kind==='broadcast'?yourCamera():toBroadcast()}>

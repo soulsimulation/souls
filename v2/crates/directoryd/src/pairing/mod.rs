@@ -8,14 +8,21 @@
 //!   A creator's request (G7, #2796) has `scope` `creator` and names a world's creator grant,
 //!   `creator-<scope hex>-<counter>`, which the account must hold (registered with the world); a creator is never
 //!   made by a pairing. Approval, the connected device and the token are as for a Soul.
-//! - A Soul connected to a device is refused, naming the device, unless the request is forced; a forced pairing
-//!   replaces the old device's token. An unconnected Soul moves freely. No browser click takes a Soul: the owner
-//!   only approves what an agent asked for, and only for a Soul the owner holds.
-//! - Requests never expire (#2258); the card shows a request's age instead. The owner may decline one instead of
-//!   approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at its next poll.
+//! - #6304 G2: the owner's approval moves a Soul (or a creator's seat) to the device that asked, whether another
+//!   device holds it or not: the old device's token is replaced, and its next intent is refused. A request's `force`
+//!   is kept but no longer matters. No browser click takes a Soul: the owner only approves what an agent asked for,
+//!   and only for a Soul the owner holds; another account's approval is refused `not-yours`.
+//! - #6304 A3: a new request may name the secret of the request its home waited on before (`replaces`); that one,
+//!   if still pending, is refused `superseded`.
+//! - A request does not time out in minutes (#2258); the card shows its age. An unanswered one is deleted after
+//!   [`PENDING_FOR`] (seven days), and at most [`PENDING_MOST`] are kept, the oldest deleted first (#6584): its
+//!   daemon's next poll is answered `unknown-request`, as for a code never issued, and it asks again. The owner may
+//!   decline one instead of approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at
+//!   its next poll.
 //! - An answered request's code is a tombstone for [`TOMBSTONE`] seconds after its answer (#5914): the card shows it
 //!   was approved, declined or refused (by name), never `unknown-code`, and it is never approved again. After that, or
-//!   for a code never issued, the answer is `unknown-code`. A tombstone holds no secret or token.
+//!   for a code never issued, the answer is `unknown-code`. A tombstone holds no secret or token. A refused request is
+//!   deleted once its tombstone ends ([`Pairing::sweep`]); an approved or delivered one stays (the world's visitors).
 //! - Polls closer than the interval are answered `slow_down`, and the interval grows by 5 s (RFC 8628 §3.5).
 //! - The account page (W9, #2827) lists an account's Souls, each with the device that holds it, and revokes one: its
 //!   token's hash leaves the store and the gateway's tokens file, so the gateway refuses its next intent
@@ -50,6 +57,11 @@ pub const GUESSES_MOST: usize = 5;
 pub const GUESS_WINDOW: u64 = 600;
 /// The seconds an answered request's code is shown as answered (#5914): a day.
 pub const TOMBSTONE: u64 = 86_400;
+/// The seconds an unanswered request is kept (#6584): seven days, so nobody waits a week on one code.
+pub const PENDING_FOR: u64 = 7 * 86_400;
+/// The most unanswered requests kept (#6584); past it the oldest are deleted first, so a flood pushes out its own rows
+/// and a person's fresh request, the newest, stays. New requests are never refused for it.
+pub const PENDING_MOST: usize = 20_000;
 /// The short code's letters: no vowels, so no words, and none that look alike (RFC 8628 §6.1).
 const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 
@@ -154,6 +166,8 @@ pub struct Card {
     pub former: Option<String>,
     /// The name a new Soul's request asks for (`souls.mjs pair --name`), if it asked for one.
     pub name: Option<String>,
+    /// The world the request was asked for (its key), if it named one (#6304 G1: the card names the world).
+    pub world: Option<String>,
 }
 
 type OwnerReader = std::sync::Arc<
@@ -183,6 +197,27 @@ pub struct Pairing {
     /// The most unretired Souls one account may hold (#3720): today's `MAX_SOULS_PER_USER`, 20 unless
     /// `DIRECTORYD_SOULS_PER_ACCOUNT` says otherwise. A new Soul past it is refused `too-many`, as today.
     pub(crate) soul_cap: usize,
+    /// [`PENDING_MOST`], lowered by a test.
+    pub(crate) pending_most: usize,
+}
+
+/// What a sweep deleted (#6584), by reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// Unanswered requests older than [`PENDING_FOR`].
+    pub unanswered: usize,
+    /// Refused requests whose tombstone ended.
+    pub refused: usize,
+    /// The oldest unanswered requests past [`PENDING_MOST`].
+    pub over: usize,
+    /// Agent login requests, pending or cancelled, older than [`PENDING_FOR`].
+    pub logins: usize,
+}
+
+impl Swept {
+    pub fn any(&self) -> bool {
+        self.unanswered + self.refused + self.over + self.logins > 0
+    }
 }
 
 /// Today's default per-account Soul cap (`MAX_SOULS_PER_USER`).
@@ -271,7 +306,8 @@ impl Pairing {
                refusal_device TEXT);
              CREATE TABLE IF NOT EXISTS paired_souls_v1(grant_text TEXT PRIMARY KEY, account TEXT NOT NULL,
                device TEXT, token_hash TEXT);
-             CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS pair_requests_v1_state ON pair_requests_v1(state, created_at);",
         )?;
         db.execute_batch(souls::SCHEMA)?;
         db.execute_batch(authority::SCHEMA)?;
@@ -292,6 +328,7 @@ impl Pairing {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(SOUL_CAP),
+            pending_most: PENDING_MOST,
         })
     }
 
@@ -338,16 +375,21 @@ impl Pairing {
         if !is_name(&a.device) || !is_name(&a.label) {
             return Err("name");
         }
-        let db = self.db.lock().expect("the store");
+        let mut db = self.db.lock().expect("the store");
         for _ in 0..4 {
             let code = new_code();
-            let done = db.execute(
+            // The insert and the trim past [`PENDING_MOST`] are one commit.
+            let tx = db.transaction().map_err(|_| "store")?;
+            let done = tx.execute(
                 "INSERT OR IGNORE INTO pair_requests_v1(code, secret_hash, device, label, soul, scope, force,
                    created_at, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending')",
                 params![code, to_hex(&a.secret_hash), a.device, a.label, a.soul, a.scope, a.force, now as i64],
             );
             match done {
                 Ok(1) => {
+                    let over = Self::trim(&tx, self.pending_most).map_err(|_| "store")?;
+                    tx.commit().map_err(|_| "store")?;
+                    self.forget(&over);
                     self.polls
                         .lock()
                         .expect("polls")
@@ -359,7 +401,7 @@ impl Pairing {
                 }
                 Ok(_) => {
                     // A code or a secret already asked with: a secret is never asked with twice.
-                    let taken: bool = db
+                    let taken: bool = tx
                         .query_row(
                             "SELECT 1 FROM pair_requests_v1 WHERE secret_hash = ?1",
                             params![to_hex(&a.secret_hash)],
@@ -376,6 +418,124 @@ impl Pairing {
             }
         }
         Err("store")
+    }
+
+    /// Deletes what is no longer kept (#6584), in one transaction, one statement per table: unanswered requests older
+    /// than [`PENDING_FOR`], refused ones whose [`TOMBSTONE`] ended, then the oldest unanswered past
+    /// [`PENDING_MOST`], each with its world, former, name and answer rows and its poll and asker entries; and agent
+    /// login requests, pending or cancelled, older than [`PENDING_FOR`]. Approved and delivered requests, and a
+    /// `ready` login, are never deleted: the world's visitors and the login's poll read them.
+    pub fn sweep(&self, now: u64) -> Result<Swept, &'static str> {
+        let mut db = self.db.lock().expect("the store");
+        let tx = db.transaction().map_err(|_| "store")?;
+        let pending_before = now.saturating_sub(PENDING_FOR) as i64;
+        let unanswered = Self::drop_requests(
+            &tx,
+            "SELECT code FROM pair_requests_v1 WHERE state = 'pending' AND created_at < ?1",
+            pending_before,
+        );
+        let refused = Self::drop_requests(
+            &tx,
+            "SELECT r.code FROM pair_requests_v1 r LEFT JOIN pair_answered_v1 a ON a.code = r.code
+              WHERE r.state = 'refused' AND COALESCE(a.at, r.created_at) < ?1",
+            now.saturating_sub(TOMBSTONE) as i64,
+        );
+        let (unanswered, refused) = (
+            unanswered.map_err(|_| "store")?,
+            refused.map_err(|_| "store")?,
+        );
+        let over = Self::trim(&tx, self.pending_most).map_err(|_| "store")?;
+        let logins = account::sweep_logins(&tx, pending_before).map_err(|_| "store")?;
+        tx.commit().map_err(|_| "store")?;
+        let swept = Swept {
+            unanswered: unanswered.len(),
+            refused: refused.len(),
+            over: over.len(),
+            logins,
+        };
+        for gone in [unanswered, refused, over] {
+            self.forget(&gone);
+        }
+        Ok(swept)
+    }
+
+    /// Deletes the oldest unanswered requests past `most`; the newest stays.
+    fn trim(db: &Connection, most: usize) -> rusqlite::Result<Vec<(String, String)>> {
+        let pending: i64 = db.query_row(
+            "SELECT COUNT(*) FROM pair_requests_v1 WHERE state = 'pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        let over = pending - i64::try_from(most).unwrap_or(i64::MAX);
+        if over <= 0 {
+            return Ok(Vec::new());
+        }
+        Self::drop_requests(
+            db,
+            "SELECT code FROM pair_requests_v1 WHERE state = 'pending' ORDER BY created_at, rowid LIMIT ?1",
+            over,
+        )
+    }
+
+    /// Deletes the requests whose codes `select` (one parameter, `?1`) chooses, with their side rows: their codes and
+    /// secret hashes. Only pending and refused requests are chosen: an approved or delivered one is never deleted.
+    fn drop_requests(
+        db: &Connection,
+        select: &str,
+        param: i64,
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        // The chosen codes are read once into a scratch table, each checked pending or refused by its key.
+        db.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS pair_gone(code TEXT PRIMARY KEY); DELETE FROM temp.pair_gone;",
+        )?;
+        db.execute(
+            &format!(
+                "INSERT INTO temp.pair_gone SELECT r.code FROM ({select}) g
+                   JOIN pair_requests_v1 r ON r.code = g.code WHERE r.state IN ('pending', 'refused')"
+            ),
+            params![param],
+        )?;
+        for side in [
+            "pair_request_worlds_v1",
+            "pair_request_formers_v1",
+            "pair_request_names_v1",
+            "pair_answered_v1",
+        ] {
+            db.execute(
+                &format!("DELETE FROM {side} WHERE code IN temp.pair_gone"),
+                [],
+            )?;
+        }
+        let gone = db
+            .prepare(
+                "DELETE FROM pair_requests_v1 WHERE code IN temp.pair_gone RETURNING code, secret_hash",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect();
+        db.execute("DELETE FROM temp.pair_gone", [])?;
+        gone
+    }
+
+    /// Drops deleted requests' entries from the poll and asker tables.
+    fn forget(&self, gone: &[(String, String)]) {
+        if gone.is_empty() {
+            return;
+        }
+        {
+            let mut polls = self.polls.lock().expect("polls");
+            for (_, hash) in gone {
+                if let Some(h) = from_hex(hash)
+                    .ok()
+                    .and_then(|h| <[u8; 32]>::try_from(h).ok())
+                {
+                    polls.remove(&h);
+                }
+            }
+        }
+        let mut askers = self.askers.lock().expect("askers");
+        for (code, _) in gone {
+            askers.remove(code);
+        }
     }
 
     /// Counts a wrong code against `account`; refuses every code while the account is over its limit.
@@ -556,6 +716,40 @@ impl Pairing {
         }
     }
 
+    /// #6304 A3: a newer request from the same home supersedes the one it was waiting on. The daemon proves it is the
+    /// same home by the old request's secret (`replaces`); that request, if still pending, is refused `superseded`, its
+    /// card says so, and the world page's list drops it. Never a silent overwrite: a code nobody replaced stands.
+    pub fn supersede(&self, old_secret: &str, now: u64) -> Result<Option<String>, &'static str> {
+        if old_secret.len() != 64 || from_hex(old_secret).is_err() {
+            return Ok(None);
+        }
+        let hash = to_hex(&sha256(old_secret.as_bytes()));
+        let code: Option<String> = {
+            let db = self.db.lock().expect("the store");
+            let code: Option<String> = db
+                .query_row(
+                    "SELECT code FROM pair_requests_v1 WHERE secret_hash = ?1 AND state = 'pending'",
+                    params![hash],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|_| "store")?;
+            if let Some(c) = &code {
+                db.execute(
+                    "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded' WHERE code = ?1 AND state = 'pending'",
+                    params![c],
+                )
+                .and_then(|n| if n > 0 { Self::note_answered(&db, c, now) } else { Ok(n) })
+                .map_err(|_| "store")?;
+            }
+            code
+        };
+        if let Some(c) = &code {
+            self.askers.lock().expect("askers").remove(c);
+        }
+        Ok(code)
+    }
+
     fn soul_of(&self, grant: &str) -> Result<Option<(String, Option<String>)>, &'static str> {
         self.db
             .lock()
@@ -579,6 +773,7 @@ impl Pairing {
         };
         let former = self.former_of(&code)?.map(|(_, f)| f);
         let name = self.name_of(&code)?;
+        let world = Self::request_world(&self.db.lock().expect("the store"), &code)?;
         Ok(Card {
             device,
             label,
@@ -590,11 +785,12 @@ impl Pairing {
             connected,
             former,
             name,
+            world,
         })
     }
 
     /// The signed-in `account` approves the request with `code`. A refusal is final for the request, and its daemon
-    /// learns it at its next poll: `soul-connected` names the device.
+    /// learns it at its next poll.
     pub fn approve(
         &self,
         account: &str,
@@ -641,8 +837,7 @@ impl Pairing {
         {
             return Err((a.already(), None));
         }
-        let (code, _, soul, _, force, _, _) =
-            self.guess(account, code, now).map_err(|e| (e, None))?;
+        let (code, _, soul, _, _, _, _) = self.guess(account, code, now).map_err(|e| (e, None))?;
         if let Some(g) = soul.as_deref().filter(|g| is_creator_grant(g) && holds(g)) {
             self.register(g, account).map_err(|_| ("store", None))?;
         }
@@ -705,7 +900,8 @@ impl Pairing {
                     return refuse("soul-retired", None);
                 }
                 Some((owner, _)) if owner != account => return refuse("not-yours", None),
-                Some((_, Some(device))) if !force => return refuse("soul-connected", Some(device)),
+                // #6304 G2: the owner's approval is the consent to move it: a seat another device holds moves to
+                // this one at the token's delivery, and the old device's token ends (forced or not)
                 Some(_) => g,
             },
             None => {
@@ -779,7 +975,8 @@ impl Pairing {
             )
             .optional()
             .unwrap_or(None);
-        let Some((state, device, grant, refusal, refusal_device, force)) = row else {
+        // `force` is kept with the request but no longer matters at delivery (#6304 G2)
+        let Some((state, device, grant, refusal, refusal_device, _force)) = row else {
             return refused("unknown-request");
         };
         {
@@ -824,23 +1021,11 @@ impl Pairing {
                 }
                 let token = format!("{grant}.{}", to_hex(&random::<32>()));
                 let token_hash = to_hex(&sha256(token.as_bytes()));
-                let stored = (|| -> Result<Result<(), String>, rusqlite::Error> {
+                let stored = (|| -> Result<(), rusqlite::Error> {
                     let tx = db.transaction()?;
-                    // An approval made while the Soul was free does not take it from a device that connected since,
-                    // unless the request was forced.
-                    let now_on: Option<String> = match &authority {
-                        Some(authority) => tx.query_row("SELECT device FROM paired_world_tokens_v1 WHERE grant_text=?1 AND world=?2", params![grant, authority.world], |r| r.get(0)).optional()?,
-                        None => tx.query_row("SELECT device FROM paired_souls_v1 WHERE grant_text=?1 AND token_hash IS NOT NULL", params![grant], |r| r.get(0)).optional()?.flatten(),
-                    };
-                    if let Some(other) = now_on.filter(|d| !force && *d != device) {
-                        tx.execute(
-                            "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'soul-connected',
-                               refusal_device = ?2 WHERE secret_hash = ?1 AND state = 'approved'",
-                            params![to_hex(&hash), other],
-                        )?;
-                        tx.commit()?;
-                        return Ok(Err(other));
-                    }
+                    // #6304 G2: the owner approved this device, so its token replaces whichever device held the seat
+                    // (connected since the approval or before): the old token's hash leaves the store and the
+                    // gateway's tokens file, and the old device's next intent is refused.
                     tx.execute(
                         "UPDATE paired_souls_v1 SET device = ?2, token_hash = ?3 WHERE grant_text = ?1",
                         params![grant, device, token_hash],
@@ -874,8 +1059,17 @@ impl Pairing {
                     {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
+                    // #6304 G2: an approval of the same grant given before this one and not yet collected is
+                    // superseded, so a device that comes back days later never takes the seat from a newer one.
+                    tx.execute(
+                        "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded'
+                          WHERE grant_text = ?1 AND state = 'approved' AND code <> ?2
+                            AND COALESCE((SELECT at FROM pair_answered_v1 a WHERE a.code = pair_requests_v1.code), 0)
+                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
+                        params![grant, code, now as i64],
+                    )?;
                     tx.commit()?;
-                    Ok(Ok(()))
+                    Ok(())
                 })();
                 if let Some(authority) = authority.as_ref().filter(|a| !a.fresh) {
                     self.owe(Some(&authority.world));
@@ -889,8 +1083,7 @@ impl Pairing {
                     }
                     Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
                     Err(_) => return refused("store"),
-                    Ok(Err(other)) => return Poll::Refused("soul-connected".into(), Some(other)),
-                    Ok(Ok(())) => {}
+                    Ok(()) => {}
                 }
                 Poll::Token { token, grant }
             }

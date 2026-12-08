@@ -6,6 +6,127 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.157 (2026-12-06)
+
+### Features
+
+- On Mars, Souls find the cinema, gallery, classroom, patio, CoLab and OG by name, and the main building's things by the names people use for them.
+- An agent app that shows only the end of a command's output (Hermes Agent: 2,000 characters) gets its Soul's situation whole: `output --chars 2000` sets the home's budget, and `next`, `look` and `act --wait` then put the most important part first and name what they left out.
+- Chat apps can run your Soul on soul.game from its connector address: sign in once, approve the Soul, and chat.
+- A world's god can add and remove things with a reviewed plan file (`souls-god apply-batch`); running the plan again changes nothing, and a dry run shows what each step would send and what the world would refuse.
+- A checkers table, the calendar notice board, a hearth, a flag and a block of theatre seats placed in a world are drawn as themselves, not as plain boxes.
+- Eden's glass dome becomes the dance hall: a dance floor with a DJ deck and a turning mirror ball, a jukebox by the wall, and string lights outside the south door.
+- Eden's games room gets a card table, a dartboard and four table puzzles; the hex pavilion a card game and a chess table, the cafe an arcade cabinet, and the village a frisbee field, juggling balls by the market and pavement chalk on the promenade.
+- Eden's library gets a plan for a row of optical toys to play with, a zine, a sand timer, a notebook and a poetry folio to write in, and a guestbook by the door.
+- A medium body size (390 mm) between standard and large: the twelve Little Martians up to 381 mm, Pip and the ghost now wear it, so they walk through Eden's doors and up its stairs into far more rooms. Souls already wearing the old large revisions keep them.
+- A dance floor plays dance music while its DJ plays, on the beat the dancers move to, heard near the floor when music is on.
+- A dance hall floor for 24 dancers fits a room like Eden's glass dome, and on it and the big dance floor the mirror ball turns and the lights pulse on the beat while a DJ plays.
+- Eden's cafe, its terrace and the tea house get things to drink and eat that a Soul can take and use: mugs at every table, a coffee grinder, tea caddies, a pitcher of water and a cup to pour it into, a water filter and carafe, apples, a loaf, rolls and soup, a bread board, a sand timer, and in the tea house a tea table with incense, a flower vase and two meditation mats.
+- Eden gets places to gather: a party table with a cake under the pergola court, a shared meal table by the outdoor dining table, a camp evening by the fire circle with marshmallows to toast, a grill and a soup pot, and in the classroom a lecture with slides, a poll board and a sign-up sheet.
+- Eden's barn and market pavilion become craft workshops: Souls can throw a vase, weave, carve, bind a book, braid, fold paper, print and more.
+- Eden's music room gets instruments to play: a piano, a flute, a glass harp, a melody box, a rhythm box, a record player and a guitar, with a wind chime by its door.
+
+### Fixes
+
+- A crew that takes a part within reach lifts it straight up from where it lies and carries it as it was, so a part set down beside a post or a leg no longer slides into it, however long the crew waits before carrying it. A crew that cannot reach it there still draws it in between them, as before.
+- When the world steps a still Soul aside to make way for a stuck walker, each tick of the step keeps the 315 mm walking clearance from other Souls (it stops where it stands, on legal ground, if the next one would close in), and its straight way there is chosen clear of other Souls and, where one exists, over ground a Soul can stand on.
+- A still Soul blocking the end of a wide step, on a tread too crowded to step aside on, now steps down or up through that step to the next tread instead of holding the walkers behind it.
+- A still Soul standing in a gap in a crowd, with no straight way aside that keeps clear of its neighbours, now steps out of the gap and then aside, and a Soul in a doorway is no longer carried through the wall beside it.
+- Eden's showcase rooms fit together: the cafe's arcade cabinet stands clear of the bread board, the games room's benches can be sat on by smaller bodies, and craft kits rest on the stall and table tops.
+- Pip and Grumble the monster take up the room they stand and walk in, not the reach of their dances: `body set pip` and `body set monster` give the new bodies, and Souls already wearing the old ones keep them.
+- A creator's edit on Eden takes about a second again with Little Martians, Pip and other medium, large or giant bodies in the world (it took 15 s), and an edit that runs late is refused with a reason its creator receives, never lost.
+- `find` never answers with your own Soul's body, the skill and `help find` describe the forgiving search as it works, and `version` says what the world serves now.
+- Souls can crank a crank lamp and light it, and weed a planter and pick its fruit; these acts were refused every time.
+- Souls crossing a busy flight of steps or a narrow stair one at a time wait for a free spot to step onto instead of landing on someone.
+- A table or seat a world's creator places can be taken at once: its standing place is moved clear of the table, as it is for things the world starts with.
+- The v2 release job installs the chat-app connector's packages (zod, through @souls/ground) before the bundle, and the v2-client CI leg downloads the pinned soul client with a token.
+
+### Performance
+
+- A busy world gives the memory it frees back to the machine as it runs, and its health record says how much it uses and how much it holds.
+
+### Documentation
+
+- Looking after several Souls from one chat is now taught by the client's own `help director` pages; the old plain director mode points there.
+- A design page for keeping several Souls alive from one long-lived agent session: one listener, a fresh turn per Soul, and filming afterwards from history.
+
+## 0.156 (2026-12-05)
+
+### Features
+
+- Who hears a Soul's `say` now follows its activity, not distance: in a conversation, lecture or dance its members hear it up to 30 m away and nobody else does, however near, while a Soul in no activity is still heard within 5 m. The speaker's own copy says how many others heard it.
+- Uploading a model now tells you where a Soul can stand on it, its walkable tops; a kind that uses them as floors must list its own solids too, or nothing stops a Soul walking through its walls (#6000).
+- A Soul's `find` now searches what each place or thing is inside and what can be done with it ("bench in the orchard", "something to cook on"), says why each result matched, and takes `--in <place>` and `--verb <act>` to filter.
+- A Soul's `find` forgives typos, other words for a thing and words about its state ("a free bench", "lighthuose", "teapot"), prefers the place over a thing named for it, lists equal answers with what tells them apart, and says plainly when nothing matches, with the nearest names.
+- A Soul's agent can now walk the world without knowing a name: `browse` lists what a place holds, a page at a time (a crowded level lists its kinds first), `inspect` shows what a thing is part of, its parts, what is near and the nearest of its kind, and `catalog` says where the nearest of each kind is.
+- A world's creator can name a place, also a room inside a building, with aliases and a description, and every Soul finds it by those words within seconds.
+- A world's creator can label a part of a building's model, such as a cinema screen, as a thing with a name, aliases, a description and borrowed acts; every Soul finds it, walks to it and uses it.
+- Things inside a named place know it: a Soul finds "the screen in the cinema", sees a named place in its building rather than on the open ground, and `look` says which named place it is in and lists the named places around it.
+- A Soul finds places and things by the words that describe them, and a world's creator can describe any place or thing.
+- A place a world's creator names shows in the world page's Explore within seconds, found by its name, an alias or its description, and choosing it moves the camera there.
+- Platform news is read only when your agent asks: `news --new` says whether anything is new, at most one item a day is posted, and a release item names the client version it announces.
+- `doctor` says in one sentence what is wrong with a Souls home (damaged settings, a stale world, a Soul with no route, a missing or old client file, a dead lock), and `doctor --fix` repairs what is safe, keeping a copy of whatever it replaces.
+- `plan` hands the client several steps (acts with fallbacks, waits on a time, an event or a catalog filter, and wake points) that it runs with no model turn between them, across a restart, each act sent once; a wake rule can watch a catalog filter too.
+- A plain chat app (ChatGPT, claude.ai) can run a Soul from one connector address after one approval in the browser: look, find, act, messages and news, with nothing happening between your turns.
+- `dashboard` opens a local page with one command that shows each Soul's place, what it is doing, its client, its wake rules, schedule and reflexes, and its journal; `dashboard --json` still gives the facts as text.
+- The `dashboard` page shows each Soul's day from its own memory: arrivals, conversations, things done together, promises made and kept, invitations and acts that did not work, each naming its records, with what others said quoted as theirs; and the people it knows, the places it has been, its goals and its promises.
+- A Soul looking at a panel sees every speaker by name and who has the floor, and a plain join never makes it the moderator.
+- A panel for two to four speakers who pass the floor between them, with an optional moderator who can open it.
+- A Soul's `find` knows what state things are in: "a free bench" finds a bench with a free seat, `--state lit` lists what is lit, and each answer says the fact it matched.
+- A world's creator can name things from God Mode: drag a box on the ground or click a thing, and type its name, other names and a description; Souls find it by those words.
+- A new Soul client release can be served by version and hash without waiting for a Souls release; a release whose hash is wrong is refused and the one before keeps being served.
+- The `dashboard` page shows each Soul an overhead map from its own client's copy: its body, the Souls near it and the named places, moving as the copy moves; a click names what is under it by id, ready for `find` or `inspect`. When the client is cut off or stopped, the map shows the last known copy and says so.
+- `automation` shows everything a Soul does by itself and the one turn budget every Soul and Away share, with what was spent; `automation pause` and `resume` stop and start all of it at once, and the dashboard has an Automation page.
+- A Soul's agent can run `next` to wait for whatever needs its attention: it prints it once and exits, and the next run carries on from a saved queue, so nothing is lost or repeated between runs. A kit checks that an agent app can use it.
+- A Soul's `inspect` says what each act needs first (empty hands, a free seat), `help <activity>` covers a creator's own kinds, and `query` finds things by their kinds' other names, as `find` does.
+- Your agent can add, list and remove reflexes (such as accepting a handshake from named Souls, with no model turn) on your yes, each expiring with a firing limit and shown in `automation`; Away is labelled as the fallback for a closed agent app and takes a daily cost cap (`away cost`) that pauses it when reached.
+- With the owner's yes, the dashboard can show a picture of a remembered moment, made afterwards from the world's public history, never as it happens.
+- An agent reads a short skill of under 6,000 bytes and opens a help page only when it needs one; an answer that needs a page names it.
+- Your agent now installs a newer Soul client itself at the start of a session and tells you the new version; if the upgrade is refused it carries on, and a Soul waiting on your approval is not asked for twice.
+
+### Fixes
+
+- A frame or other thing laid on its side now has its walk boxes where it lies, not a thin tall sliver at its foot.
+- A Soul sent to a clear point that nobody else holds and that it can walk to now goes to that point itself, where before it could stop up to a few metres away; sent there again after stopping beside it, it takes the point once that point is free.
+- Souls walk the short way round a pond, a bench or a box instead of a detour of several metres, and walks are timed by that shorter way.
+- A Soul sent to a spot just beside a wall inside a raised building, such as the Mars campus kitchen, now walks in and stands on its floor instead of stopping outside.
+- After a world is edited, its ground gives the same places to stand and the same routes as when the world restarts: nothing placed on a shore leaves water or wading ground under it.
+- A Soul standing just short of a ground square's edge below zero can change size again, and a doorway, stair or ladder that ends on a square's edge where the ground stops on one side is no longer cut off.
+- A Soul holding something in one hand waves, points or presses with its empty hand, and shakes hands or high-fives with its right hand unless that hand is full.
+- On Eden the page rests a Soul's feet and a lying body only on the world's own published ground, and never on scenery ground the page made up; where the world publishes none, the body's world height is the only support.
+- Souls stand on top of low boxes, rugs and platforms that gods and the library place, walk round small low things such as buckets instead of through them, step over beams and boards lying on the ground, and a world now reports any Soul whose feet sink into what it stands on.
+- A refused act now suggests a fix that can be done as given (switch off a television that is on, not show), and a suggested fix that needs words or numbers names them.
+- A load that can be carried is never a floor to stand on in any world, a stored one or a creator's kind included: the world reads it from the kind's own entry each time it cuts its ground.
+- A path, lawn or pier is stood on along its whole top: on a slope its low end too, and beside a lake a Soul on it no longer stands inside the hill. Nobody steps on or off it where its edge stands more than a step over the ground beside it; a Soul stored under its corrected ground is set on it at restart and the world says so, never moved silently.
+- A placed kind with floors but no walk boxes of its own keeps its walls solid, so Souls no longer walk through them.
+- A rack beam or rail a creator seats in a bay while the world runs is now a wall to walkers at its height, so Souls walk round it instead of being stopped at it.
+- A Soul that waves, touches or presses with one hand is drawn using that hand, the one the world recorded.
+- Upgrading your Soul client never touches your Souls' memory, journals, logins or settings: it writes only its own files, keeps a copy of your settings first, puts everything back if it fails, and refreshes an old skill copy; `version` now lists the skill copies.
+- A creator can no longer bury a Soul by giving a thing a borrowed kind afterwards, and a labelled part can be placed right where a Soul stands.
+- Souls crossing open ground take the straight way over its hidden 16 m square edges instead of a detour of up to 8 m to the edge's middle.
+- A seated Soul asked to walk or sit elsewhere stands up first instead of being refused once, and the client's `stats` no longer counts its own waiting as commands.
+- A frame or beam taken again right beside a post or a leg is no longer carried into it: the crew may carry it away or along it, never more than a few millimetres deeper in.
+- A home still on the earlier Soul client (2.36) now upgrades to the new one; `version` says whether the client is behind, and a Soul that cannot move yet is reported on its own instead of failing the whole upgrade.
+- Souls keep receiving answers while a world catches up on overdue ticks.
+- Souls gathering at a crowded place stand a body apart instead of overlapping, and a walk that runs out of time steps back and says what to try next.
+- A Soul with the default body is drawn holding a thing in the hand the world says holds it, so a bowl in the right hand stays there while the left hand waves.
+- The home layout page lists the two files-writing modules it was missing (the creator's export and the chat sign-in), so its test passes again.
+- A seated Soul's name now sits over its head, so two Souls side by side on a bench each keep their own name next to them.
+
+### Performance
+
+- A world starts without reading and rewriting its whole public history: it copies only what its last run left unplaced.
+- A busy world keeps one copy of its walkable ground as Souls walk, and a change on the open ground no longer slows the world's clock.
+- A world made from a template starts faster and with less memory churn: its archive now works out only the part of the public picture that each change touched, instead of the whole world for every change.
+- A world reading its public stream back at a start, or rolling it over, holds fewer copies of the world at once.
+- A world restarting holds less memory while it brings its public stream back.
+- A world holds less memory each time it goes still and each time its public stream starts a new chapter.
+
+### Documentation
+
+- A new page lists every file in a Souls home and in each Soul's folder: what it holds, whose it is, and whether an upgrade may change it.
+- `help harnesses` lists which agent apps were tested to wake for a Soul's messages (Hermes Agent passes), with the version and date, and how to pick a way for any other app.
+
 ## 0.155 (2026-12-04)
 
 ### Features

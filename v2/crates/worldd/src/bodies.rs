@@ -182,6 +182,14 @@ struct Reached<'a> {
     cache: &'a BTreeMap<ReachKey, [i64; 2]>,
     order: Option<Id>,
     slot: Option<u64>,
+    /// How much further than a standard body the body reaches, µm (#6521): a seat is reached from its edge.
+    more: i64,
+}
+
+/// How much further than a standard body `body` reaches, µm, by its admitted build's class (#6521).
+fn reach_more(c: &sim::controller::Controller, body: Id) -> i64 {
+    c.build(body)
+        .map_or(0, |b| b.size.reach_more_mm().saturating_mul(1000))
 }
 
 impl Reach for Reached<'_> {
@@ -194,9 +202,10 @@ impl Reach for Reached<'_> {
         point: &Name,
     ) -> Option<i64> {
         let [place, stand] = self.cache.get(&(body, target, self.slot?, self.order?))?;
+        let edge = |d: i64| d.saturating_sub(self.more).max(0);
         match point.as_str() {
-            "souls:slot" => Some(*place),
-            "souls:stand" => Some(*stand),
+            "souls:slot" => Some(edge(*place)),
+            "souls:stand" => Some(edge(*stand)),
             _ => None,
         }
     }
@@ -654,7 +663,9 @@ impl Bodies {
         self.town.set_class(basis.moved.id, build.size);
         self.form_map = Arc::new(self.town.versions.clone());
         self.planned.keep_map(&self.form_map);
-        self.reached.clear();
+        // The reach answers already back stay (#6557): each is a straight distance between a body's spot and a
+        // place's stand point, which a wear moves for no one, and the wearer's class is read at contact. Dropping
+        // them cancelled another body's sit `out-of-reach` at its contact whenever a wear landed during it.
         self.form_answers.clear();
         Ok(value)
     }
@@ -1200,27 +1211,47 @@ impl Bodies {
     }
 
     /// `moved`, a body a restart places on `floor` (not yet added), moved to the nearest point of that floor at least
-    /// [`RESTART_APART`] from every body standing there (`sim::slots::clear_spot`, within 5 m), so two bodies placed
-    /// at one nearest point never stand in each other; left where it is when no such point is near.
+    /// its least distance from the widest body standing near enough to matter (`Size::apart_mm`, each body by its own
+    /// class, #6376; `sim::slots::clear_spot`, within [`RESTART_SEARCH`]), so two bodies placed at one nearest point
+    /// never stand in each other; left where it is when it is already that far from each body there by the pair's own
+    /// sum, or no such point is near.
     fn free_near(&self, floor: &sim::mover::Surface, moved: Moved, build: Build) -> Moved {
         let p = moved.pose;
-        let taken: Vec<[i64; 2]> = self
-            .runner
-            .controller
+        let c = &self.runner.controller;
+        let there: Vec<([i64; 2], Size)> = c
             .bodies()
             .filter(|b| b.id != moved.id && b.pose.frame == p.frame)
-            .map(|b| [b.pose.position.x, b.pose.position.z])
+            .map(|b| {
+                let size = c.build(b.id).map_or(Size::Standard, |x| x.size);
+                ([b.pose.position.x, b.pose.position.z], size)
+            })
             .collect();
-        let apart = |q: &[i64; 2]| {
+        let clear = |(q, other): &([i64; 2], Size)| {
             let (dx, dz) = (
                 i128::from(q[0] - p.position.x),
                 i128::from(q[1] - p.position.z),
             );
-            dx * dx + dz * dz >= i128::from(RESTART_APART).pow(2)
+            dx * dx + dz * dz >= i128::from(build.size.apart_mm(*other) * 1000).pow(2)
         };
-        if taken.iter().all(apart) {
+        if there.iter().all(clear) {
             return moved;
         }
+        // The widest only among bodies a point of the search could come within their pair's distance of: one far off
+        // on the same floor never widens the room a crowd here must find.
+        let apart = there
+            .iter()
+            .map(|&(q, other)| (q, build.size.apart_mm(other) * 1000))
+            .filter(|&(q, apart)| {
+                let (dx, dz) = (
+                    i128::from(q[0] - p.position.x),
+                    i128::from(q[1] - p.position.z),
+                );
+                dx * dx + dz * dz <= i128::from(RESTART_SEARCH + apart).pow(2)
+            })
+            .map(|(_, apart)| apart)
+            .max()
+            .unwrap_or(0);
+        let taken: Vec<[i64; 2]> = there.into_iter().map(|(q, _)| q).collect();
         // Never into ground sealed off from the main ground: the nearest clear point that is not.
         let open = |q: [i64; 2]| {
             let at = Vec3::new(q[0], p.position.y, q[1]);
@@ -1230,9 +1261,9 @@ impl Bodies {
             floor,
             [p.position.x, p.position.z],
             &taken,
-            RESTART_APART,
+            apart,
             100_000,
-            5_000_000,
+            RESTART_SEARCH,
             &open,
         )
         .and_then(|q| {
@@ -2254,6 +2285,7 @@ impl Bodies {
                 cache: &self.reached,
                 order: Some(w.id),
                 slot: self.slots.held_place(w.body).map(|p| p.place.slot),
+                more: reach_more(&self.runner.controller, w.body),
             };
             let r = self.slots.rise(
                 &mut self.runner.controller,
@@ -2286,6 +2318,7 @@ impl Bodies {
                 cache: &self.reached,
                 order: Some(id),
                 slot,
+                more: reach_more(&self.runner.controller, body),
             };
             let request = Request {
                 body,
@@ -2367,6 +2400,7 @@ impl Bodies {
                     cache: &self.reached,
                     order: self.live.get(&t.node).map(|(id, _)| *id),
                     slot: self.slots.held_place(t.node).map(|p| p.place.slot),
+                    more: reach_more(&self.runner.controller, t.node),
                 };
                 let fired = self.slots.fire(
                     &mut self.runner.controller,
@@ -2649,8 +2683,8 @@ impl Bodies {
     /// The only way is blocked (0.132 A2-3, Gene's decision: no Soul is left stuck): walker `walker`'s walk stalled,
     /// and each still body on its line within [`sim::unstick::NEAR`] of it (no walk, no move, no seat, no order to stay,
     /// not carried) is stepped aside by the world, by the smallest step that clears the line to the corner it aims at
-    /// (`sim::unstick::aside`), at walking speed in a straight line. Returns each body stepped aside, from where to
-    /// where; none when nothing could be.
+    /// (`sim::unstick::way_aside`: one straight step, else two), at walking speed. Returns each body stepped aside,
+    /// from where to where; none when nothing could be.
     pub fn make_way(&mut self, walker: Id) -> Vec<(Id, Vec3, Vec3)> {
         let Some(me) = self.runner.controller.body(walker).copied() else {
             return Vec::new();
@@ -2687,26 +2721,30 @@ impl Bodies {
             .collect();
         let mut moved: Vec<(Id, Vec3, Vec3)> = Vec::new();
         for (s, from) in still {
-            let taken: Vec<Vec3> = self
-                .runner
-                .controller
+            // Each body's class: a place keeps both bodies' radii from another (`Size::apart_mm`, #6376).
+            let c = &self.runner.controller;
+            let size = |id: Id| c.build(id).map_or(Size::Standard, |b| b.size);
+            let taken: Vec<(Vec3, Size)> = c
                 .bodies()
                 .filter(|b| b.id != s && sim::walk::node_of(b) == node)
-                .map(|b| b.pose.position)
-                .chain(moved.iter().map(|&(_, _, to)| to))
+                .map(|b| (b.pose.position, size(b.id)))
+                .chain(moved.iter().map(|&(m, _, to)| (to, size(m))))
                 .collect();
-            let walks = |to| {
+            let walks = |_, to| {
                 self.runner
                     .controller
                     .body(s)
                     .is_some_and(|b| self.town.may_walk_to(b, to))
             };
-            let Some(to) = sim::unstick::aside(&self.town, node, from, line, &taken, walks) else {
+            let Some(way) =
+                sim::unstick::way_aside(&self.town, node, (from, size(s)), line, &taken, walks)
+            else {
                 continue;
             };
+            let to = *way.last().expect("a way aside has an end");
             let track = sim::controller::Track {
                 link: None,
-                line: vec![to],
+                line: way,
                 speed: WALK,
                 to: node,
                 arrive: None,
@@ -2724,16 +2762,47 @@ impl Bodies {
         self.live.get(&body).map(|(id, _)| *id)
     }
 
-    /// Intent `id` ended (its deadline passed): its walk stops where the body is, now ([`Cut::Stopped`]). A sit, a lie
-    /// or a rise is short and runs to its end, so a seat is never left half taken ([`Cut::Finishing`]): the world
-    /// ends the act when its move ends. `None`: no move is going for it.
+    /// Intent `id` ended (its Soul stopped it, its way was blocked, or its agent took control): its walk stops where
+    /// the body is, now ([`Cut::Stopped`]). A sit, a lie or a rise is short and runs to its end, so a seat is never
+    /// left half taken ([`Cut::Finishing`]): the world ends the act when its move ends. `None`: no move is going for it.
     pub fn cancel(&mut self, id: Id) -> Option<Cut> {
+        self.end_move(id, false)
+    }
+
+    /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped
+    /// back out of any body's room it stopped in, as a walk refused `goal-unreachable` is (#5711, #6040). Only the
+    /// deadline does this: a stop its Soul or its agent asked for leaves the body where it is (#5774).
+    pub fn time_out(&mut self, id: Id) -> Option<Cut> {
+        self.end_move(id, true)
+    }
+
+    fn end_move(&mut self, id: Id, step_back: bool) -> Option<Cut> {
         self.waiting.retain(|w| w.id != id);
         let (&body, &(_, live)) = self.live.iter().find(|(_, (i, _))| *i == id)?;
         if !matches!(live, Live::Walk) {
             return Some(Cut::Finishing);
         }
+        // #6040: read before the ending drops its ask and its place.
+        let thing = self.runner.thing_of(body);
+        let goal = self
+            .runner
+            .granted
+            .get(&body)
+            .copied()
+            .or_else(|| self.walked_to.get(&id).and_then(|(_, p)| *p))
+            .filter(|_| step_back);
         self.runner.end_order(body);
+        if let Some(goal) = goal {
+            let _ = self.unstuck.ladder.step_back(
+                &mut self.runner,
+                &self.town,
+                body,
+                id,
+                WALK,
+                goal,
+                thing,
+            );
+        }
         self.live.remove(&body);
         self.walked_to.remove(&id);
         Some(Cut::Stopped)
@@ -2841,9 +2910,9 @@ struct WindGround<'a> {
 
 /// How near another body a spot may be, µm: room to stand, and room to lie down.
 const ROOM: i64 = 800_000;
-/// How far apart a restart places two bodies, µm: two bodies' width (`sim::slots::clear_spot`'s apart for a rise).
-const RESTART_APART: i64 = 560_000;
 const ROOM_LYING: i64 = 1_500_000;
+/// How far from where the log had it a restart looks for a clear point, µm.
+const RESTART_SEARCH: i64 = 5_000_000;
 
 impl Ground for WindGround<'_> {
     fn at(&self, body: Id) -> Option<[i64; 2]> {

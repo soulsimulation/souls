@@ -218,14 +218,17 @@ fn ring_distance(ring: &[Xz], p: Xz) -> f64 {
 /// and its bounds `[w, h, d]` mm (standing on its origin), two checks more (#6022, the coordinator's ruling):
 ///
 /// - The held outline is treated as the engine treats it under `began_in` (`sim::activity::carry::step_way`): a box
-///   the outline already overlaps at the first sample (a retake beside a post) may be left, slid along or gone deeper
+///   the outline already overlaps at its first sample in its carriers' hands may be left, slid along or gone deeper
 ///   into until it is left; any other box is never overlapped. The held outline is the box of the frame turned in its
-///   carry, larger than the frame: the bay's retake starts with it about 40 mm (in z) over the east post, while the
-///   frame at rest clears that post by 15–25 mm; its overlap is 16.7 mm at the lift's first sample and 18.2 mm at its
-///   second, then it leaves the post. The `began_in` looseness is raised with the engine's owners separately.
-/// - The true frame, the strict proof that nothing passes through: its own box at each sampled pose of its crew's node
-///   never overlaps a box within its heights, nor comes within a body's radius of a carrier within the carrier's
-///   height. On the bay it is clear at all 124 samples (105 on the walk and the lowering, 19 after the retake).
+///   carry, larger than the frame. A retake's first 12 samples are the take's track from where the frame lay into its
+///   carriers' hands (#5067), where the carry begins: on the trestle the outline rises up to about 10 mm into the
+///   south leg's box on it before the walk turns it away, while the frame at rest clears the leg by about 38 mm. So
+///   the outline is checked from the first sample in their hands (#6164). The `began_in` looseness is raised with the
+///   engine's owners separately.
+/// - The true frame, the strict proof that nothing passes through: its own box at each sampled pose of its crew's node,
+///   the take's track included, never overlaps a box within its heights, nor comes within a body's radius of a carrier
+///   within the carrier's height. On the bay it is clear at all 124 samples (104 on the walk and the lowering, 20 from
+///   the retake).
 fn none_through_load(
     load: &Load,
     frame: Option<(&(Vec3, Quat), [i64; 3])>,
@@ -254,7 +257,7 @@ fn none_through_load(
         parts.iter().map(|(_, h)| *h).collect(),
     );
     use replica::effects::{Body, Change};
-    let samples: Vec<_> = logged(&c.w)[mark.0..]
+    let samples: Vec<_> = logged_all(&c.w)[mark.0..]
         .iter()
         .flat_map(|p| p.effects.iter())
         .filter_map(|e| match &e.body {
@@ -280,17 +283,24 @@ fn none_through_load(
         }
         return;
     };
-    // The held outline: what it began in until it has left it (`began_in`); nothing else.
+    // The held outline: what it began in until it has left it (`began_in`); nothing else. It is read from its first
+    // sample at carrying height (on flat ground): before that the load is on a take's track (#5067) into its carriers'
+    // hands, where its carry begins (`Carry::began_in` is read at their ends), and only the true frame is checked
+    // there. A first sample taken wherever the test's mark fell on that track hung on its timing (#6164).
     let meets = |band: [i64; 2], [lo, hi]: [i64; 2]| lo < band[1] && hi > band[0];
-    let (q0, band0) = outline_at(load, samples[0], 0).unwrap();
+    let first = samples
+        .iter()
+        .position(|s| s.0.y >= load.carried)
+        .unwrap_or_else(|| panic!("{what}: the load in its carriers' hands"));
+    let (q0, band0) = outline_at(load, samples[first], 0).unwrap();
     let mut began: Vec<(usize, f64)> = parts
         .iter()
         .enumerate()
         .filter(|(_, (q, h))| meets(band0, *h) && depth(&q0, q) > 0.0)
         .map(|(n, (q, _))| (n, depth(&q0, q)))
         .collect();
-    println!("{what}: the held outline begins in {began:?} (part, µm)");
-    for (k, s) in samples.iter().enumerate() {
+    println!("{what}: the held outline begins in {began:?} (part, µm) at sample {first}");
+    for (k, s) in samples.iter().enumerate().skip(first) {
         let (q, band) = outline_at(load, *s, 0).unwrap();
         for (n, (f, h)) in parts.iter().enumerate() {
             let d = if meets(band, *h) { depth(&q, f) } else { 0.0 };
@@ -316,7 +326,7 @@ fn none_through_load(
     use replica::effects::Body as B;
     let (mut fb, mut bb) = (mark.1, mark.2);
     let mut seen = 0;
-    for p in &logged(&c.w)[mark.0..] {
+    for p in &logged_all(&c.w)[mark.0..] {
         if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
             for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
                 if id == c.fb {
@@ -399,7 +409,7 @@ fn held_through_release(
     // The crew node's heights, sample by sample; frame A's own leave (its pose, and how many crew samples came first).
     let mut heights: Vec<i64> = Vec::new();
     let mut release: Option<(replica::pose::Pose, usize)> = None;
-    for p in &logged(&c.w)[mark.0..] {
+    for p in &logged_all(&c.w)[mark.0..] {
         if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
             for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
                 if id == c.fb {
@@ -690,31 +700,33 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
         );
     }
 
-    // The back's Soul takes it again for the crew; the crew carries it to the first point named.
-    let got = c.hands[1].act("part:take", c.crew, BTreeMap::from([(1, c.fa.to_value())]));
-    println!("{what}: taken again: {got:?}");
-    assert_eq!(got.kind, 1, "{what}: taken again: {got:?}");
-    assert_eq!(
-        where_is(&c.w, c.fa).0,
-        Some(c.crew),
-        "{what}: frame A held again"
-    );
+    // The back's Soul takes it again for the crew; the crew carries it to the first point named. The take's track
+    // lifts frame A straight up from where it lay into its carriers' hands, a sample a tick (#5067, #6152), so the
+    // walk is sent 5 s after the take is answered, as an agent at the edge answers: before #6152 it rose toward the
+    // south leg and the world cut it off `souls:carry-blocked` unless the walk came within about 450 ms.
     let to = next_points(&end.detail, c.crew)[0];
     let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
-    let (held, place) = held_load("rack_upright.json", c);
-    let (end, mark) = led_heading(c, to, [f.x - b.x, f.z - b.z]);
+    let from = logged_all(&c.w).len();
+    let got = c.hands[1].act("part:take", c.crew, BTreeMap::from([(1, c.fa.to_value())]));
+    assert_eq!(got.kind, 1, "{what}: taken again: {got:?}");
+    std::thread::sleep(Duration::from_secs(5));
+    let back = v3(to.x - (f.x - b.x), 0, to.z - (f.z - b.z));
+    c.hands[0].send("eden:walk", c.g, heading_walk(to, back));
+    let end = socket_end(&mut c.hands[0].s);
+    println!("{what}: taken again: {got:?}");
     println!("{what}: the next, carry to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "{what}: the next point is carried to: {end:?}");
     assert_eq!(
         where_is(&c.w, c.fa).0,
         Some(c.crew),
-        "{what}: frame A still held"
+        "{what}: frame A held again, and still held"
     );
+    let (held, place) = held_load("rack_upright.json", c);
     none_through_load(
         &held,
         Some((&place, FRAME_MM)),
         c,
-        mark,
+        (from, f, b),
         parts,
         &format!("{what}, the next"),
     );
@@ -831,7 +843,11 @@ fn a_crew_walk_across_a_trestle_goes_round_its_rail_and_sets_down_before_a_leg()
 /// The crew's walk led by its front to `to`, the load's heading there `h` (from its back to its front, any length), as
 /// the client's `carry to <crew> <bay> <slot>` sends it: its end and its mark ([`StandCrew::rows`]).
 fn led_heading(c: &mut StandCrew, to: Vec3, h: [i64; 2]) -> (Got, (usize, Vec3, Vec3)) {
-    let mark = (logged(&c.w).len(), body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let mark = (
+        logged_all(&c.w).len(),
+        body_at(&c.w, c.fb),
+        body_at(&c.w, c.bb),
+    );
     c.hands[0].send(
         "eden:walk",
         c.g,

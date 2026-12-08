@@ -71,3 +71,19 @@ CPU but not the GPU or memory.
 ```sh
 node --test tools/speed/texture-storage.test.mjs apps/web/src/gen-mesh/lazy-assets.test.ts
 ```
+
+## The yardstick (C15)
+
+```sh
+node tools/speed/intent.mjs run --dir .local/<fresh> [--runs 10] [--step-ms 5000] [--out speed.json]
+```
+
+On old-page.mjs's world (apps/web on a new-engine world, the district template, fake minds, a notice board about 20 m
+off) a scripted seat serves "Walk to the notice board." with today's loop (`pending`, `find`, `act`). It prints a table
+and one `speed/1` JSON. **messageToPixelMs** marks: `t0` the mailbox put answers, `line` `next` prints the `mail` line,
+`send` and `accepted` the client trace's `send` and first `answer`, `part` the first stream part moving the body is read,
+`pixel` the first drawn frame with the body 5 cm from where it stood (`transportFrame()`). Its `split` (wake, commands,
+send, accepted, part, pixel) is the median run's and sums to `p50`. **eventToTurnMs**: `t0` another Soul's `say`
+naming the Soul is answered, `line` `next` prints `called`, then the script's turn starts; `budgetWaitMs` is how much
+longer a later call that hour waited to be printed than the first. `liveLagMs`: world time now less the drawn frame's.
+Model time is not in the numbers: `modelMsPerIntent` is `commandsPerIntent` × `stepMs`. A missing mark exits 1.

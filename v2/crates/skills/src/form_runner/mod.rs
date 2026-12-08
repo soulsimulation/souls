@@ -880,8 +880,13 @@ pub enum Effect {
     /// every one when `all`.
     Unlink { ty: Name, soul: bool, all: bool },
     /// Form `form` (`namespace:form`) of the node, started by the world `after` µs from the effect's instant (C24); it
-    /// replaces that form's timer pending on the node.
-    Timer { form: Name, after: Micros },
+    /// replaces that form's timer pending on the node, or, when `keep` (the entry's `keep_pending`, #6372), keeps a
+    /// pending one and sets none.
+    Timer {
+        form: Name,
+        after: Micros,
+        keep: bool,
+    },
     /// A timed field (F5's three numbers) settled to the effect's instant and given rate `per_s`, from value `to`
     /// when given (C24).
     Timed {
@@ -1305,16 +1310,53 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 if entry.get("forms").and_then(|fs| fs.get(form)).is_none() {
                     return refuse("form-unknown", form);
                 }
+                let keep = match e.get("keep_pending") {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => {
+                        return refuse(
+                            "effect-malformed",
+                            "timer.keep_pending: true, or left out",
+                        );
+                    }
+                };
                 Effect::Timer {
                     form: a_name(&format!("{}:{form}", namespace(entry)))?,
                     after,
+                    keep,
                 }
             }
             ("reparent", _) => reparent_alone(entry, e, args)?,
             (other, _) => return refuse("effect-not-built", other),
         });
+        // A stock's take (#6369): a make into the actor's hand by the form a stock of this entry names as its `take`,
+        // of the kind it yields, lowers the stock's count by one in the same batch. The make comes first: the pile's
+        // row is picked from the count before it falls.
+        if change == "create"
+            && e.get("into").and_then(Value::str) == Some("actor_hand")
+            && let Some(count) = e
+                .get("kind")
+                .and_then(Value::str)
+                .and_then(|kind| stock_count(entry, form, kind))
+        {
+            out.push(Effect::Add {
+                field: field_n(entry, count)?,
+                by: -1,
+            });
+        }
     }
     Ok(out)
+}
+
+/// The count field of the stock of `entry` whose `take` is form `form` and which yields `kind` (#6369), if one does.
+/// Kinds are compared by their plain names: a served world pins the create's kind (`<kind>@<hash>`) before binding.
+fn stock_count<'a>(entry: &'a Value, form: &str, kind: &str) -> Option<&'a str> {
+    let plain = replica::world_model::plain;
+    entry.get("stock")?.obj()?.iter().find_map(|(_, s)| {
+        (s.get("take")?.str()? == form && plain(s.get("kind")?.str()?) == plain(kind))
+            .then(|| s.get("count").and_then(Value::str))
+            .flatten()
+    })
 }
 
 /// What a `transfer` asks (F4): a whole number (zero or more), `"room"`, or a count argument's number (`{"arg": a}`,
@@ -2183,12 +2225,14 @@ impl Runner {
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
                 // the nearest place within reach (C15), else to the point itself, on the ground the body stands on.
+                // Each counted from the body's edge: a larger body reaches further by its class (#6521).
                 let reach = match self.steps.get(self.at + 1) {
                     Some(Step::Sit { .. }) => SIT_REACH,
                     Some(Step::Hand) if approach => HAND_REACH,
                     _ if approach => APPROACH_REACH,
                     _ => REACH,
-                };
+                }
+                .saturating_add(host.reach_more().max(0));
                 let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });

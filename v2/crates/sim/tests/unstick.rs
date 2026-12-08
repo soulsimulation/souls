@@ -10,7 +10,8 @@ mod common;
 use common::{arrived, dist, id, stand, walk};
 use replica::host::Progress;
 use replica::ids::Id;
-use replica::pose::{Quat, Vec3};
+use replica::kinds::sizes::Size;
+use replica::pose::{Frame, Quat, Vec3};
 use sim::ground::exits;
 use sim::ground::{
     HUMAN_RADIUS, Patch, Scene as GroundScene, Solid, Turn as GroundTurn, cut_floor,
@@ -346,7 +347,8 @@ fn step0_the_eight_scenes_without_the_ladder() {
     }
 }
 
-/// A1: the eight scenes with the ladder: each ends within 20 s, every walker arrived or ended by name.
+/// A1: the eight scenes with the ladder: each ends within 20 s (the swap within 22 s and the stair onto the narrow door within 24 s, #6263), every walker arrived or
+/// ended by name.
 #[test]
 fn a1_the_eight_scenes_end_within_20_s() {
     for mut s in scenes() {
@@ -365,9 +367,19 @@ fn a1_the_eight_scenes_end_within_20_s() {
                 }
             );
         }
-        assert!(last <= 20_000_000, "{}: ended at {last} us", s.name);
-        // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives.
-        if ["a still body in a doorway", "a body ringed by still bodies"].contains(&s.name) {
+        // The swap's last crossing now waits for make-way instead of landing on a standing body (#6263): 21.3 s. On the
+        // stair onto the narrow door, the base landed 711 on 710 (0 mm apart, at 3.75 s); its crossings now wait for
+        // a free spot (#6263): 23.45 s.
+        let bound = match s.name {
+            "two groups swap rooms through one door" => 22_000_000,
+            "a stair opening onto a narrow door" => 24_000_000,
+            _ => 20_000_000,
+        };
+        assert!(last <= bound, "{}: ended at {last} us", s.name);
+        // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives. A
+        // still body in a doorway has no way aside on legal ground (its spots are through the door's walls), so it is
+        // not moved, as worldd's make-way leaves it (#6196): the walker's order ends by name (A4 below).
+        if s.name == "a body ringed by still bodies" {
             assert!(
                 ends.iter().all(|(_, e)| matches!(e, End::Arrived(_))),
                 "{}: every walker arrives: {ends:?}",
@@ -504,8 +516,12 @@ fn a3_a_body_in_a_piece_with_no_way_out_is_named() {
 }
 
 /// A4 (as Gene decided for 0.132 A2-3: no Soul is left stuck): a still body with no order to stay is sent
-/// `make-way`, and the world steps it aside by the smallest step that clears the way, a record naming it; the walker
-/// arrives. A body staying by its own order in the same place is sent nothing, never moved, and is passed.
+/// `make-way`; a body staying by its own order in the same place is sent nothing and never moved. In the doorway the
+/// still body has no way aside on legal ground: every spot across the walker's line is through the door's walls, and
+/// the corridor beyond is too narrow for one. It is not moved, as worldd's make-way leaves it (#6196; before, the ladder
+/// alone carried it through the wall). It stands where the narrow door lands the walker, and the door's end has no other
+/// spot APART from it, so the crossing is held, not landed on it (#6263; before, the staying body was landed on), and
+/// either way the walker's order ends by name, naming a next step.
 #[test]
 fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
     for staying in [false, true] {
@@ -538,33 +554,24 @@ fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
                 })
                 .collect();
         assert!(
-            matches!(ends[0].1, End::Arrived(_)),
-            "{name}: the walker arrives: {:?}",
-            ends[0].1
+            stepped.is_empty(),
+            "{name}: never stepped aside: {stepped:?}"
+        );
+        assert_eq!(
+            body_of(&s, id(200)).pose.position,
+            at,
+            "{name}: never moved"
         );
         if staying {
             assert!(asked.is_empty(), "sent nothing: {asked:?}");
-            assert!(stepped.is_empty(), "never stepped aside: {stepped:?}");
-            assert_eq!(body_of(&s, id(200)).pose.position, at, "never moved");
         } else {
             assert_eq!(asked, vec![id(200)], "make-way to the still body");
-            let [(body, from, to)] = stepped.as_slice() else {
-                panic!("one step aside: {stepped:?}")
-            };
-            let step = dist(*from, *to);
-            println!("no order to stay: stepped aside {step} um, from {from:?} to {to:?}");
-            assert_eq!(
-                (*body, *from),
-                (id(200), at),
-                "the still body, from where it stood"
-            );
-            assert_eq!(
-                body_of(&s, id(200)).pose.position,
-                *to,
-                "where the world put it"
-            );
-            assert!(step <= 3 * sim::unstick::CLEAR, "a small step: {step} um");
         }
+        assert!(
+            matches!(&ends[0].1, End::Named(_, n) if n == "goal-unreachable"),
+            "the walker's order ends by name: {:?}",
+            ends[0].1
+        );
     }
     // Thirty to one point: every make-way goes to a still body (one that has arrived), none to a walker.
     let mut s = scenes().remove(5);
@@ -702,8 +709,13 @@ fn s5711_a_step_back_never_crosses_a_wall() {
     let from = b.pose.position;
     let goal = v(1_000_000, 2_000_000);
     // What the end-point check alone would allow: across the wall, so the case is one the wall decides.
-    let taken = [v(1_300_000, 0), v(400_000, 0)];
-    let loose = sim::unstick::back_out(&s.t, f1, from, goal, &taken, |to| s.t.may_walk_to(&b, to));
+    let taken = [
+        (v(1_300_000, 0), Size::Standard),
+        (v(400_000, 0), Size::Standard),
+    ];
+    let loose = sim::unstick::back_out(&s.t, f1, (from, Size::Standard), goal, &taken, |to| {
+        s.t.may_walk_to(&b, to)
+    });
     println!("s5711 wall: the end-point check alone gives {loose:?}");
     assert!(
         loose.is_some_and(|p| p.z.abs() >= 450_000),
@@ -724,6 +736,51 @@ fn s5711_a_step_back_never_crosses_a_wall() {
         }
         None => assert_eq!(at, from, "it stays where it stands"),
     }
+}
+
+/// #6376: the ladder's step back reads each body's class from the controller. A medium walker refused 325 mm short
+/// of a medium body, its goal beyond it, steps straight back to both medium radii from it (780 mm; two standard bodies'
+/// 560 mm left it inside), and stands there.
+#[test]
+fn s6376_a_medium_walker_steps_back_both_medium_radii_from_a_medium_body() {
+    use replica::kinds::sizes::Build;
+    let (mut s, n) = Scene::new("a medium walker steps back");
+    let g = n["ground"];
+    s.t.prepare_classes([Size::Medium])
+        .expect("the medium class");
+    let medium = Build {
+        size: Size::Medium,
+        ..Build::STANDARD
+    };
+    let (w, other) = (id(800), id(801));
+    let (from, at_other) = (v(0, 1_325_000), v(0, 1_000_000));
+    for (who, at) in [(w, from), (other, at_other)] {
+        let b = s.t.surfaces_for(Size::Medium).expect("prepared")[&g]
+            .place_built(
+                who,
+                Frame {
+                    node: g,
+                    slot: None,
+                },
+                at,
+                Quat::IDENTITY,
+                medium,
+            )
+            .expect("a medium body stands");
+        s.c.controller
+            .add_built(common::humanoid(), b, medium)
+            .expect("a body at rest");
+    }
+    let to =
+        s.l.step_back(&mut s.c, &s.t, w, id(10_800), SPEED, v(0, 0), None);
+    let at = landed(&mut s, &[w])[0];
+    println!("s6376: stepped back to {to:?}, stands at {at:?}");
+    assert_eq!(
+        to,
+        Some(v(0, 1_825_000)),
+        "straight back, the least step to 780 mm"
+    );
+    assert!(dist(at, at_other) >= 780_000, "both medium radii: {at:?}");
 }
 
 /// #5711 (the review's second finding): two walkers refused one tick apart in one crowd land at least both radii
@@ -767,9 +824,9 @@ fn s5711_two_refusals_one_tick_apart_land_apart() {
     // review): computed, to show the case is one the first walker's landing decides.
     let bb = *body_of(&s, b);
     let mid = body_of(&s, a).pose.position;
-    let mut taken: Vec<Vec3> = crowd.iter().map(|&(_, p)| p).collect();
-    taken.push(mid);
-    let loose = sim::unstick::back_out(&s.t, g, from_b, goal_b, &taken, |to| {
+    let mut taken: Vec<(Vec3, Size)> = crowd.iter().map(|&(_, p)| (p, Size::Standard)).collect();
+    taken.push((mid, Size::Standard));
+    let loose = sim::unstick::back_out(&s.t, g, (from_b, Size::Standard), goal_b, &taken, |to| {
         s.t.may_walk_to(&bb, to) && s.t.walks_straight(&bb, to)
     });
     let to_b =

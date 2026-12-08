@@ -181,6 +181,8 @@ struct SeatReach<'b, R> {
     /// The floor the body stands on (its seat's while it is in one).
     on: Option<Id>,
     place: Option<(Id, Vec3, Id)>,
+    /// How much further than a standard body this body reaches, µm (#6521): the stand point is reached from its edge.
+    more: i64,
 }
 
 impl<R: Reach> Reach for SeatReach<'_, R> {
@@ -202,7 +204,9 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
             return self.inner.distance(body, effector, limb, target, point);
         }
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-        i64::try_from((d(self.from.x, to.x) + d(self.from.z, to.z)).isqrt()).ok()
+        i64::try_from((d(self.from.x, to.x) + d(self.from.z, to.z)).isqrt())
+            .ok()
+            .map(|d| d.saturating_sub(self.more).max(0))
     }
 
     fn tip(&self, body: Id, limb: &Name) -> Option<Name> {
@@ -254,6 +258,9 @@ fn seat_reach<'b, R: Reach>(
         from,
         on,
         place: place.and_then(|p| Some((p.thing, at(p)?, p.floor))),
+        more: c
+            .build(body)
+            .map_or(0, |b| b.size.reach_more_mm().saturating_mul(1000)),
     }
 }
 
@@ -1145,6 +1152,12 @@ impl Forms {
     pub fn at(&self, body: Id) -> Option<usize> {
         let run = self.by_body.get(&body)?;
         self.runs.get(run)?.runner.at()
+    }
+
+    /// The node `body`'s run in progress acts on, while a step of it is in progress ([`Forms::at`]).
+    pub fn at_node(&self, body: Id) -> Option<Id> {
+        let fr = self.runs.get(self.by_body.get(&body)?)?;
+        fr.runner.at().map(|_| fr.node)
     }
 
     /// Whether `body`'s run is in a hand step (a `move`, `take`, `put` or `hand` step): one a walk of its own Soul does

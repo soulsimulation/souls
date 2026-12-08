@@ -31,7 +31,13 @@ pub fn register(
     town: &mut Town,
     kinds: &[(String, Json)],
 ) -> (Vec<PlaceAt>, usize, usize, usize, usize) {
-    let (found, all) = import_eden::body_slots(&town.tree, kinds);
+    let (mut found, mut all) = import_eden::body_slots(&town.tree, kinds);
+    let own = creator_slots(&town.tree, kinds);
+    if !own.is_empty() {
+        all += own.len();
+        found.extend(own);
+        found.sort_by_key(|s| (s.thing, s.slot));
+    }
     let (buildings, ground) = (town.buildings.clone(), town.ground);
     let view = town.view();
     let (mut out, mut moved) = (Vec::new(), 0);
@@ -43,6 +49,7 @@ pub fn register(
             continue;
         };
         let mut place = PlaceAt {
+            turns: s.turns.clone(),
             thing: s.thing,
             place: replica::moves::Place {
                 slot: s.slot,
@@ -56,25 +63,7 @@ pub fn register(
         };
         // The stand point on the floor, at the floor's height under the seat.
         let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-        let [w, x, y, z] = facing.parts();
-        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
-        let back = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z));
-        // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
-        // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
-        let passage = |p: Vec3| sim::walk::town::in_passage(&buildings, &[], ground, floor, p);
-        let clear = stand.as_ref().ok().and_then(|&stand| {
-            if view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand) {
-                clear_near(&view, floor, stand)
-            } else if passage(stand) {
-                out_of_passage(&view, floor, stand, point, &passage)
-            } else {
-                None
-            }
-        });
-        if let (Some(clear), Ok(back)) = (clear, back)
-            && let Ok(d) = back.rotate(Vec3::new(clear.x - point.x, 0, clear.z - point.z))
-        {
-            place.place.stand = [d.x, d.z];
+        if stand_clear(&view, &buildings, ground, &mut place, point.y - s.at.y) {
             moved += 1;
         } else if let Ok(stand) = stand
             && s.board > 0
@@ -134,6 +123,78 @@ pub fn register(
     let mut things: Vec<Id> = out.iter().map(|p| p.thing).collect();
     things.dedup();
     (out, things.len(), all, left, moved)
+}
+
+/// The body slots of the things of a creator's kind (#6877): those whose entry is none of `kinds` and whose kind is
+/// defined in `tree` (`souls:kind`), each read from its own revision's record, as a god edit's places are
+/// (`edit_places::Projection::prepare`), so a god's chair has its seat again after a restart.
+fn creator_slots(
+    tree: &replica::tree::Tree,
+    kinds: &[(String, Json)],
+) -> Vec<import_eden::BodySlot> {
+    use replica::world_model::plain;
+    let boot: std::collections::BTreeSet<&str> = kinds.iter().map(|(k, _)| plain(k)).collect();
+    let mut records: std::collections::BTreeMap<String, Option<Json>> = Default::default();
+    let mut out = Vec::new();
+    let mut next = vec![tree.root()];
+    while let Some(h) = next.pop() {
+        next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = tree.node(h) else { continue };
+        let kind = n.kind().as_str();
+        if boot.contains(import_eden::entry_name(kind, n.fields())) {
+            continue;
+        }
+        let record = records
+            .entry(kind.to_owned())
+            .or_insert_with(|| replica::kinds::defined::entry_named(tree, kind));
+        if let Some(entry) = record {
+            out.extend(import_eden::body_slots_of(
+                n.id(),
+                kind,
+                n.fields(),
+                &[(kind.to_owned(), entry.clone())],
+            ));
+        }
+    }
+    out
+}
+
+/// Moves `place`'s stand point, on its floor at height `floor_y`, where a body can stand, as [`register`] does at
+/// start-up and a god edit's places do when installed (`edit_places::Projection::install`): one no body can stand on
+/// (under a table, inside the thing's own box) to the nearest clear place within a form's reach of it ([`clear_near`]),
+/// one in a doorway's clearance out of it ([`out_of_passage`]). Whether it moved.
+pub fn stand_clear(
+    view: &sim::walk::town::View<'_>,
+    buildings: &[sim::links::Building],
+    ground: Id,
+    place: &mut PlaceAt,
+    floor_y: i64,
+) -> bool {
+    let (floor, point) = (place.floor, place.point);
+    let Ok(stand) = place.stand().map(|p| Vec3::new(p.x, floor_y, p.z)) else {
+        return false;
+    };
+    let [w, x, y, z] = place.facing.parts();
+    // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+    let Ok(back) = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z)) else {
+        return false;
+    };
+    // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
+    // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
+    let passage = |p: Vec3| sim::walk::town::in_passage(buildings, &[], ground, floor, p);
+    let clear = if view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand) {
+        clear_near(view, floor, stand)
+    } else if passage(stand) {
+        out_of_passage(view, floor, stand, point, &passage)
+    } else {
+        None
+    };
+    let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())
+    else {
+        return false;
+    };
+    place.place.stand = [d.x, d.z];
+    true
 }
 
 /// The runs of the registered seats `places` that move with their cabins (N14, `sim::courses::rides::seat_runs`): each

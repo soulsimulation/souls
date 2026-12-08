@@ -390,7 +390,10 @@
     "mailbox": "mailbox",
     "letter_box": "letter box",
     "howto_post": "Hold a letter and post it through the slot.",
-    "howto_collect": "Unlock the door, collect each letter, then lock it again."
+    "howto_collect": "Unlock the door, collect each letter, then lock it again.",
+    "letter_slot": "letter slot",
+    "slot": "slot",
+    "door": "door"
   },
   "card": {
     "text": "card",
@@ -399,6 +402,19 @@
       "pillar_box",
       "mailbox",
       "letter_box"
+    ],
+    "parts": [
+      {
+        "name": "letter_slot",
+        "aka": [
+          "slot"
+        ],
+        "at": "mouth"
+      },
+      {
+        "name": "door",
+        "at": "door"
+      }
     ]
   },
   "howtos": {

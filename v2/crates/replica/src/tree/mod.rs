@@ -27,7 +27,7 @@ mod check;
 mod seal;
 
 pub use check::Rules;
-pub use seal::{BIG_FIELD, Sealed};
+pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, Sealed};
 
 use crate::effects::{
     Body, Change, Effect, Flight, Header, LinkState, NodeState, Part, Refusal, State, TimerRec,
@@ -325,6 +325,8 @@ pub struct Tree {
     /// The records of a node's big fields (`seal`, #4713), by slot and field: each one's hash, and whether a seal has
     /// given its bytes yet. Kept while the node itself is unchanged, let go when it changes, as `heads` are.
     bigs: HashMap<u32, BTreeMap<u64, Big>>,
+    /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
+    chunked: bool,
 }
 
 /// A big field's record as kept (`Tree`'s `bigs`): its hash, and whether a seal has given it.
@@ -378,6 +380,7 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            chunked: CHUNKED,
         };
         let kind = t.intern(&kind);
         t.nodes.push(NodeRec {
@@ -510,6 +513,7 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            chunked: self.chunked,
         }
     }
 

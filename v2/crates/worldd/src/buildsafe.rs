@@ -46,7 +46,9 @@ use replica::tree::Rules;
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
-use sim::ground::scene::{F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
+use sim::ground::scene::{
+    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND,
+};
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -93,6 +95,11 @@ pub fn open_ground(copy: &Replica) -> Option<Id> {
 /// its bounds box as `sim::ground::scene::solids_for_entry` reads it (#6022): the ground judges it where it rests, walked
 /// over on the floor, a wall seated in a bay at a body's height. Bounds it cannot read refuse the whole edit
 /// `part.geometry`, naming the place.
+///
+/// A path or area thing (one placed along a line or over an outline, carrying it in fields 16 and 11) gets no
+/// box from its bounds (#6732): its shape is that line or outline in the world's frame, as the scene reads it, and its
+/// node stands at the frame's origin. A bounds box there stood at the world's origin and buried whoever stood there,
+/// however far away the path ran.
 pub fn stand_as_kinds(
     edit: &mut replica::edit::Edit,
     entries: &Json,
@@ -144,9 +151,11 @@ pub fn stand_as_kinds(
         if let Some(w) = &ways {
             solids = solids.and_then(|s| off_floors(&s, &w.floors));
         }
+        let shaped = fields.contains_key(&F_LINE) || fields.contains_key(&F_OUTLINE);
         if let Some(s) = solids
             && !holds_parts(entry, structure)
             && !walked
+            && !shaped
         {
             fields.entry(F_SOLIDS).or_insert(s);
         }
@@ -319,23 +328,53 @@ pub fn rest_as_kinds(
 /// building's place, saying so. A plan the mapping cannot read refuses the edit
 /// (`edit.building-plan`), never placing a shell. Gives the batch names of the parts it placed, which
 /// [`stand_as_kinds`] leaves as the plan has them (a structural window is no furniture window's box).
+///
+/// A creator's own kind (#6859) is read as a boot kind is: its record and its rules from its definition in `tree`
+/// (`souls:kind` at the root) or in this batch, so a god's model defined with its measured tops (`geometry.floors`)
+/// gets its floors as a boot kind with ways does.
 pub fn with_buildings(
     edit: &mut replica::edit::Edit,
     entries: &Json,
     kinds: &BTreeMap<String, Kind>,
+    tree: &replica::tree::Tree,
 ) -> Result<BTreeSet<u64>, replica::edit::Refused> {
     use import_eden::placed::{Parts, ops};
     use replica::edit::{Op, Ref};
+    use replica::kinds::defined;
     use sim::ground::scene::{FLOOR, ROOM, WINDOW};
     const DOOR: &str = "eden:door";
     let pinned = |p: &str| kinds.keys().find(|k| plain(k) == p).map(String::as_str);
     let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
         return Ok(BTreeSet::new());
     };
-    let admits = |parent: &str, child: &str, category: Option<&str>| {
-        kinds.get(parent).is_some_and(|k| {
-            k.children.contains(child) || category.is_some_and(|c| k.children.contains(c))
+    // The creator's kinds this batch defines, by full name, before any of its places is read.
+    let batch: BTreeMap<String, Arc<defined::Defined>> = edit
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Place { kind, fields, .. } if defined::is_definition(kind.as_str()) => {
+                let full = defined::named(fields)?;
+                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
+                    return None;
+                };
+                Some((full.to_owned(), defined::stored(full, b)?))
+            }
+            _ => None,
         })
+        .collect();
+    let creators = |k: &str| {
+        batch
+            .get(k)
+            .cloned()
+            .or_else(|| defined::defined_named(tree, k))
+    };
+    let admits = |parent: &str, child: &str, category: Option<&str>| {
+        let takes = |k: &Kind| {
+            k.children.contains(child) || category.is_some_and(|c| k.children.contains(c))
+        };
+        kinds
+            .get(parent)
+            .map_or_else(|| creators(parent).is_some_and(|d| takes(&d.kind)), takes)
     };
     // A helper's edit under a build claim keeps its places as they are: an outside doorway's far end, the open ground,
     // is judged at the world's origin, outside every claim, so its building would be refused whole.
@@ -382,12 +421,15 @@ pub fn with_buildings(
         else {
             continue;
         };
-        let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
+        let boot = entries.get(import_eden::entry_name(kind.as_str(), fields));
+        let own = boot.is_none().then(|| creators(kind.as_str())).flatten();
+        let Some(entry) = boot.or(own.as_ref().map(|d| &d.entry)) else {
             continue;
         };
         // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
-        // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it.
-        if entry.get("building").is_none() {
+        // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it. A creator's
+        // record brings only those: `defined::read` refuses a `building` section, and none is read from one here.
+        if own.is_some() || entry.get("building").is_none() {
             if fields.contains_key(&F_SOLIDS)
                 || floored.contains(name)
                 || !admits(kind.as_str(), FLOOR, None)
@@ -472,6 +514,17 @@ pub fn with_buildings(
 /// width and depth about its origin, its height up from it), its walkable lane included, even where the ground would
 /// let it stand there afterwards. `planned` is the edit as the check planned it, `souls` the bodies G2 judges. The
 /// walk boxes a placed thing gets are as before ([`stand_as_kinds`]); this judges the bounds alone.
+///
+/// A set of a node's borrowed kind (field 27, `import_eden::F_ENTRY`) is judged as a place of that kind where the
+/// node stands (#6136): refused by name where the place would be. A node that borrows its kind's bounds and whose
+/// field 12 is explicitly empty (a labelled part: no walk box, nothing drawn of the lent kind) is not judged by the
+/// lent bounds, so a part labelled where a Soul stands is accepted. Empty means empty on the place's own fields (or,
+/// for a node the batch did not place, before the batch) and still after it: a later set of field 12 never switches
+/// the judgement off for a place whose floors and ways were added from its fields. A place's own kind's bounds are always judged, as
+/// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
+///
+/// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
@@ -479,32 +532,67 @@ pub fn bounds_clear(
     souls: &[Who],
     names: replica::ids::Minter,
 ) -> Result<(), replica::edit::Refused> {
-    use replica::edit::{Op, Unsafe};
+    use replica::edit::{Op, Ref, Unsafe};
+    use replica::encode::Value;
     use sim::ground::scene::{slot_point, xform_to};
-    let bounded: Vec<(usize, u64, [i64; 3])> = planned
-        .checked
-        .edit
-        .ops
+    let bounds = |entry: &str| -> Option<[i64; 3]> {
+        let b = entries
+            .get(entry)?
+            .get("geometry")?
+            .get("bounds_mm")?
+            .arr()?;
+        let mm = |k: usize| match b.get(k) {
+            Some(Json::Int(n)) => i64::try_from(*n).ok(),
+            _ => None,
+        };
+        Some([mm(0)?, mm(1)?, mm(2)?])
+    };
+    let empty = |v: Option<&Value>| matches!(v, Some(Value::Array(rows)) if rows.is_empty());
+    let ops = &planned.checked.edit.ops;
+    // Whether `node`'s field 12 is explicitly empty as the batch found or placed it: on the place's own fields for a
+    // node it places (never a later set: a place's floors and ways are added from its own fields), else on the copy.
+    let placed_empty = |node: Ref| match node {
+        Ref::New(n) => ops.iter().any(|op| match op {
+            Op::Place { name, fields, .. } => *name == n && empty(fields.get(&F_SOLIDS)),
+            _ => false,
+        }),
+        Ref::Node(id) => {
+            let t = copy.tree();
+            t.handle(id)
+                .and_then(|h| t.node(h))
+                .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
+        }
+    };
+    // (operation, node, bounds, whether they are a borrowed kind's over a field 12 the batch found or placed empty).
+    let bounded: Vec<(usize, Ref, [i64; 3], bool)> = ops
         .iter()
         .enumerate()
-        .filter_map(|(i, op)| {
-            let Op::Place {
+        .flat_map(|(i, op)| match op {
+            // A place is judged by its own kind's bounds and, when it borrows one, by the lent kind's too.
+            Op::Place {
                 name, kind, fields, ..
-            } = op
-            else {
-                return None;
-            };
-            let b = entries
-                .get(import_eden::entry_name(kind.as_str(), fields))?
-                .get("geometry")?
-                .get("bounds_mm")?
-                .arr()?;
-            let mm = |k: usize| match b.get(k) {
-                Some(Json::Int(n)) => i64::try_from(*n).ok(),
-                _ => None,
-            };
-            Some((i, *name, [mm(0)?, mm(1)?, mm(2)?]))
+            } => {
+                let lent = match fields.get(&import_eden::F_ENTRY) {
+                    Some(Value::Text(e)) => bounds(plain(e.as_str())),
+                    _ => None,
+                };
+                let skips = empty(fields.get(&F_SOLIDS));
+                [
+                    bounds(plain(kind.as_str())).map(|b| (i, Ref::New(*name), b, false)),
+                    lent.map(|b| (i, Ref::New(*name), b, skips)),
+                ]
+            }
+            Op::Set {
+                node,
+                field: import_eden::F_ENTRY,
+                to: Value::Text(e),
+            } => [
+                bounds(plain(e.as_str())).map(|b| (i, *node, b, placed_empty(*node))),
+                None,
+            ],
+            _ => [None, None],
         })
+        .flatten()
         .collect();
     if bounded.is_empty() || souls.is_empty() {
         return Ok(());
@@ -532,10 +620,51 @@ pub fn bounds_clear(
             Some((w, xform_to(tree, h, gh).ok()?.point(p).ok()?))
         })
         .collect();
-    for (i, name, [w, h, d]) in bounded {
-        let Some(th) = done.names.get(&name).and_then(|id| tree.handle(*id)) else {
+    for (i, node, [w, h, d], skips) in bounded {
+        let id = match node {
+            Ref::New(name) => done.names.get(&name).copied(),
+            Ref::Node(id) => Some(id),
+        };
+        let Some(th) = id.and_then(|id| tree.handle(id)) else {
             continue;
         };
+        // An explicitly empty field 12, as placed or found and still after the batch: no walk box, so the lent kind's
+        // bounds stand over nothing.
+        if skips
+            && tree
+                .node(th)
+                .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
+        {
+            continue;
+        }
+        // A path or area thing on the open ground (#6732) is judged by its line or outline, in the world's frame, as
+        // the scene reads it: its node stands at the frame's origin, so bounds about that origin would refuse it for a
+        // Soul standing there, however far away it runs. A Soul whose feet are over its shape, from the open ground
+        // up to its kind's height, is refused: standing, seated or lying (a hedge drawn through a bench a Soul sits
+        // on), not one on a floor above it.
+        let shape = tree
+            .node(th)
+            .filter(|n| n.parent() == ground)
+            .and_then(|n| Shape::of(n.fields()));
+        if let Some(shape) = shape {
+            for (who, at) in &feet {
+                if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
+                    let u = Unsafe {
+                        name: replica::edit::BURIES,
+                        soul: who.soul,
+                        node: who.pose.frame.node,
+                        at: who.pose.position,
+                        thing: None,
+                    };
+                    return Err(replica::edit::Refused {
+                        op: Some(i),
+                        name: replica::edit::BURIES,
+                        detail: u.text(),
+                    });
+                }
+            }
+            continue;
+        }
         let Ok(x) = xform_to(tree, th, gh) else {
             continue;
         };
@@ -572,6 +701,54 @@ pub fn bounds_clear(
     Ok(())
 }
 
+/// The shape of a path or area thing (#6732): its outline (field 11) or its line (field 16) as wide as field 17 says,
+/// in the world's frame, µm.
+struct Shape {
+    outline: Vec<[i64; 2]>,
+    line: Vec<[i64; 2]>,
+    half_width: i64,
+}
+
+impl Shape {
+    /// The shape `fields` carry, if they carry a line or an outline.
+    fn of(fields: &BTreeMap<u64, replica::encode::Value>) -> Option<Shape> {
+        use replica::encode::Value;
+        let um = |v: &Value| match v {
+            Value::Uint(u) => i64::try_from(*u).ok()?.checked_mul(1000),
+            Value::Nint(n) => (-1 - i64::try_from(*n).ok()?).checked_mul(1000),
+            _ => None,
+        };
+        let ring = |f: u64| -> Option<Vec<[i64; 2]>> {
+            let Some(Value::Array(pts)) = fields.get(&f) else {
+                return Some(Vec::new());
+            };
+            pts.iter()
+                .map(|p| match p {
+                    Value::Array(xz) if xz.len() >= 2 => Some([um(&xz[0])?, um(&xz[1])?]),
+                    _ => None,
+                })
+                .collect()
+        };
+        let s = Shape {
+            outline: ring(F_OUTLINE)?,
+            line: ring(F_LINE)?,
+            half_width: fields.get(&F_LINE_WIDTH).and_then(um).unwrap_or(0) / 2,
+        };
+        (!s.outline.is_empty() || !s.line.is_empty()).then_some(s)
+    }
+
+    /// Whether the point `p` (µm) lies on the shape: inside its outline, or within half its width of its line.
+    fn holds(&self, p: [i64; 2]) -> bool {
+        use sim::ground::scene::within;
+        (self.outline.len() >= 3 && within(&self.outline, p, 0))
+            || self
+                .line
+                .windows(2)
+                .any(|ab| within(ab, p, self.half_width))
+            || (self.line.len() == 1 && within(&self.line, p, self.half_width))
+    }
+}
+
 /// The most new ids each building kind's place can mint with its parts, by entry name
 /// (`import_eden::placed::ids_most`): what the world reserves for each such place when it takes an edit in. A kind
 /// that declares a link (a part that joins: a beam, a joist, a sheet) may be placed into a bay's slot, where the
@@ -605,14 +782,38 @@ pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
 /// How many ids `edit`'s places of building kinds may mint with their parts beyond its own operations' ([`ids_most`]),
 /// as [`with_buildings`] would add them, and its places of parts the joints [`crate::edit_joins`] adds. Under a build
 /// claim no building brings parts, but a part placed into a bay's slot is still joined: the count is the same, at most
-/// a few ids more than are minted.
-pub fn parts_ids(edit: &replica::edit::Edit, most: &BTreeMap<String, u64>) -> u64 {
+/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the floors and ways its definition
+/// declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
+pub fn parts_ids(
+    edit: &replica::edit::Edit,
+    most: &BTreeMap<String, u64>,
+    tree: &replica::tree::Tree,
+) -> u64 {
+    use replica::kinds::defined;
+    let own = |kind: &str| {
+        edit.ops
+            .iter()
+            .find_map(|op| match op {
+                replica::edit::Op::Place {
+                    kind: k, fields, ..
+                } if defined::is_definition(k.as_str()) && defined::named(fields) == Some(kind) => {
+                    match fields.get(&defined::ENTRY) {
+                        Some(replica::encode::Value::Bytes(b)) => defined::stored(kind, b),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .or_else(|| defined::defined_named(tree, kind))
+            .and_then(|d| import_eden::placed::way_ids_most(&d.entry))
+    };
     edit.ops
         .iter()
         .filter_map(|op| match op {
             replica::edit::Op::Place { kind, fields, .. } => most
                 .get(import_eden::entry_name(kind.as_str(), fields))
-                .copied(),
+                .copied()
+                .or_else(|| own(kind.as_str())),
             _ => None,
         })
         .fold(0, u64::saturating_add)
@@ -1066,6 +1267,9 @@ pub struct TownCopy {
     built: Option<(u64, Option<Id>, Option<Town>)>,
     /// The edits handed off and not yet installed, in order ([`TownCopy::add`]).
     pending: Vec<Committed>,
+    /// The body classes the seed had prepared (the catalogue's, S12): a town built whole again prepares them too, so
+    /// an edit judges each on its kept basis (#6285), never a whole build per class per edit.
+    classes: BTreeSet<Size>,
 }
 
 /// The version after a part's last entry.
@@ -1090,13 +1294,31 @@ impl TownCopy {
             kinds,
             built: None,
             pending: Vec::new(),
+            classes: BTreeSet::new(),
         }
+    }
+
+    /// The same copy with no town (after a check that panicked), keeping its kinds and classes: the next
+    /// [`TownCopy::on`] builds the town whole, its classes prepared.
+    pub fn reset(&mut self) {
+        self.built = None;
+        self.pending.clear();
+    }
+
+    /// The body classes a town built whole again prepares ([`TownCopy::classes`]).
+    pub fn classes(&self) -> &BTreeSet<Size> {
+        &self.classes
     }
 
     /// What the clock thread handed off since the last take ([`Moving::take`]): the seed replaces the town, and the
     /// edits wait for the next [`TownCopy::on`]. Every take is added, so no committed edit is missed.
     pub fn add(&mut self, taken: Taken) {
         if let Some((version, town)) = taken.seed {
+            let all = [Size::Small, Size::Medium, Size::Large, Size::Giant];
+            self.classes = all
+                .into_iter()
+                .filter(|&s| town.surfaces_for(s).is_some())
+                .collect();
             self.built = Some((version, Some(town.ground), Some(town)));
         }
         self.pending.extend(taken.parts);
@@ -1152,7 +1374,10 @@ impl TownCopy {
             };
             let town = ground.and_then(|g| {
                 let doors = Doors::new(copy.header().clone(), rules, copy.version());
-                Town::new(copy.tree().frozen(), g, doors).ok()
+                let mut t = Town::new(copy.tree().frozen(), g, doors).ok()?;
+                // The seed's classes, prepared as the boot prepared them: one whole cut each, here, once (#6285).
+                t.prepare_classes(self.classes.iter().copied()).ok()?;
+                Some(t)
             });
             self.built = Some((copy.version(), ground, town));
         }
@@ -1429,6 +1654,48 @@ mod checker_town_tests {
         ])))
         .unwrap();
         Part::read(&bytes).unwrap()
+    }
+
+    /// #6285: the checker's town built whole again (after a check that panicked, or an edit it could not install)
+    /// prepares the classes its seed had, so an edit with a medium body present is still judged on the kept basis,
+    /// never a whole build of the class's ground on each edit until the world restarts.
+    #[test]
+    fn a_checkers_town_built_whole_again_keeps_its_seeds_classes() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let mut town = Town::new(
+            imported.tree,
+            ground,
+            Doors::new(header.clone(), imported.rules.clone(), next),
+        )
+        .unwrap();
+        town.prepare_classes([Size::Medium]).unwrap();
+        let mut checker = TownCopy::new(imported.rules.kinds.clone());
+        let moving = Moving::default();
+        moving.1.lock().unwrap().seed = Some((next, town.duplicate()));
+        checker.add(moving.take());
+        assert_eq!(checker.classes(), &BTreeSet::from([Size::Medium]));
+        let kept = |t: &Town| sim::edit::safety::Known::of(t).keeps(Size::Medium);
+        assert!(
+            kept(checker.on(&copy, Some(ground), false).unwrap()),
+            "the seed"
+        );
+        // A check that panicked: the town is dropped and built whole for the next edit.
+        checker.reset();
+        assert!(checker.built.is_none());
+        let built = checker.on(&copy, Some(ground), false).expect("built whole");
+        assert!(
+            built.surfaces_for(Size::Medium).is_some() && kept(built),
+            "the medium class prepared, judged on its kept basis"
+        );
+        // Built whole again on another ground (none): the next town on the ground prepares it too.
+        assert!(checker.on(&copy, None, false).is_none());
+        let built = checker.on(&copy, Some(ground), false).expect("built whole");
+        assert!(kept(built), "the medium class prepared again");
     }
 
     /// #3743: every edit the clock thread hands off reaches the checker's town, including those taken while the

@@ -29,3 +29,13 @@ test('#2368: a protocol change still reloads at once, once per build', () => {
     assert.equal(page.reloads(), 1); assert.equal(page.store.get('sim.reloaded'), 'we-next');
   } finally { page.restore(); }
 });
+
+test('#6355: with storage blocked a protocol change does not reload, so the page cannot reload forever', () => {
+  const page = hiddenPage();
+  const g = globalThis as Record<string, unknown>, saved = Object.getOwnPropertyDescriptor(g, 'sessionStorage');
+  Object.defineProperty(g, 'sessionStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  try {
+    assert.equal(staleBundle('we-next', true), false);
+    assert.equal(page.reloads(), 0);
+  } finally { if (saved) Object.defineProperty(g, 'sessionStorage', saved); else delete g.sessionStorage; page.restore(); }
+});

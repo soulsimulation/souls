@@ -92,6 +92,11 @@ impl Index {
             .collect()
     }
 
+    /// Each child's part of the open ground's scene, in no set order (#6290: the box what stands on it covers).
+    pub fn scenes(&self) -> impl Iterator<Item = &Scene> {
+        self.parts.values().map(|p| &*p.scene)
+    }
+
     /// Whether `other` is this very index (the same shared handles), for [`crate::walk::town::Basis::same`].
     pub fn same(&self, other: &Index) -> bool {
         self.ground == other.ground

@@ -5,10 +5,43 @@
   "state": {
     "book": { "n": 28, "type": "text", "default": null, "audience": { "rule": "everyone" } }
   },
+  "links": {
+    "speaker": { "n": 1, "from": "soul", "most": 1, "audience": { "rule": "everyone" } }
+  },
   "points": {
-    "front": { "role": "stand", "at_mm": [0, 0, 550], "yaw_mdeg": 180000 }
+    "front": { "role": "stand", "at_mm": [0, 0, 550], "yaw_mdeg": 180000 },
+    "behind": { "role": "stand", "at_mm": [0, 0, -480], "yaw_mdeg": 0 },
+    "aside": { "role": "stand", "at_mm": [900, 0, -480], "yaw_mdeg": 90000 }
+  },
+  "slots": {
+    "lectern": { "admits": "body", "most": 1, "at_mm": [0, 0, -330], "stand": "behind" }
   },
   "geometry": { "bounds_mm": [560, 1250, 460] },
+  "forms": {
+    "take_the_lectern": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "speaker", "from": "actor", "event": "took_the_lectern" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_lectern" }
+      ]
+    },
+    "step_down": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "walk_to", "point": "aside" }],
+      "effects": [
+        { "change": "unlink", "link": "speaker", "from": "actor", "event": "stepped_down" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_lectern" }
+      ]
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
@@ -16,9 +49,11 @@
     "shape": {"round":8,"shapes":[{"kind":"box","at":[0,20,0],"size":[420,40,380],"tint":"wood"},{"kind":"box","at":[0,560,0],"size":[90,1060,90],"tint":"wood"},{"kind":"box","at":[0,1120,20],"size":[540,40,400],"tint":"wood","pitch":17000},{"kind":"box","at":[0,1160,25],"size":[500,30,340],"tint":"cover","pitch":17000},{"kind":"box","at":[-122,1185,25],"size":[236,30,320],"tint":"page","pitch":17000},{"kind":"box","at":[122,1185,25],"size":[236,30,320],"tint":"page","pitch":17000}],"palette":{"wood":"#6b4a2e","page":"#f4eedc","cover":"#2f4a6b"},"tags":["lectern","book","object"]}
   },
   "text": {
-    "card": "A lectern holding a library book open; read it there, a passage at a time.",
+    "card": "A lectern with a book open on it: take the lectern to speak, step down after.",
     "lectern": "lectern",
-    "book_stand": "book stand"
+    "book_stand": "book stand",
+    "speech": "speech",
+    "talk": "talk"
   },
-  "card": { "text": "card", "category": "lectern", "synonyms": ["book_stand"] }
+  "card": { "text": "card", "category": "lectern", "synonyms": ["book_stand", "speech", "talk"] }
 }

@@ -1,5 +1,5 @@
 //! D6 (0.132): a served world stopped by SIGTERM or SIGINT leaves one line naming the signal, and still ends by that
-//! signal, as before (no new shutdown behaviour).
+//! signal, as before. #5731: it writes its history's open window before it ends.
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::ExitStatusExt;
@@ -386,5 +386,346 @@ fn w5631_a_world_whose_stderr_nothing_reads_still_ends_by_the_signal() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// N2's test world with one Soul at (-40, 30) m, seeded into `d/h`: its folder, the Soul's body and the ground.
+fn seeded_with_a_soul(d: &Path) -> (PathBuf, replica::ids::Id, replica::ids::Id) {
+    let facts = d.join("facts.json");
+    let text = testworld::generate(1, 0).expect("the test world").text;
+    std::fs::write(&facts, &text).expect("facts");
+    let ground = import_eden::load(&text).expect("loads").nodes["ground"];
+    let dir = d.join("h");
+    let out = worldd()
+        .args(["seed", "--facts"])
+        .arg(&facts)
+        .arg("--dir")
+        .arg(&dir)
+        .args(["--souls", "1", "--at", "-40,30"])
+        .output()
+        .expect("seed runs");
+    assert!(
+        out.status.success(),
+        "seed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let meta =
+        replica::rules::json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap())
+            .unwrap();
+    let scope: [u8; 16] = replica::encode::from_hex(
+        meta.get("souls_scope")
+            .and_then(replica::rules::json::Value::str)
+            .unwrap(),
+    )
+    .unwrap()
+    .try_into()
+    .unwrap();
+    let body = replica::ids::Id::new(replica::ids::Scope(scope), 1).unwrap();
+    (dir, body, ground)
+}
+
+/// Sends the Soul `body` a walk to (`x`, 30) m over `s`, and reads its answer's kind (1 a receipt), past any progress.
+fn walked(
+    s: &mut std::os::unix::net::UnixStream,
+    body: replica::ids::Id,
+    ground: replica::ids::Id,
+    sequence: u64,
+    x: i64,
+) -> u64 {
+    use replica::encode::{Name, Value, decode, encode};
+    use replica::intents::{Intent, Target};
+    use std::io::Write;
+    let i =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let lineage = body.scope();
+    let intent = Intent {
+        actor: replica::effects::Actor::Soul(body),
+        verb: Name::new("eden:walk").expect("a name"),
+        target: Some(Target::Node(ground)),
+        parameters: std::collections::BTreeMap::from([(
+            1,
+            Value::Array(vec![i(x * 1_000_000), i(0), i(30_000_000)]),
+        )]),
+        sequence,
+        basis: replica::ids::Version {
+            lineage,
+            zone: replica::ids::Id::new(lineage, 0).expect("the zone"),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: worldd::answers::now() + 60_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let bytes = encode(&intent.to_value()).expect("bytes");
+    s.write_all(&(bytes.len() as u32).to_be_bytes())
+        .expect("sent");
+    s.write_all(&bytes).expect("sent");
+    loop {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).expect("an answer");
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut frame).expect("an answer");
+        if worldd::answers::progress_of(&frame).is_some() {
+            continue;
+        }
+        let Value::Map(m) = decode(&frame).expect("a frame").value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        let Some(Value::Uint(k)) = a.get(&3) else {
+            panic!("an answer's kind: {a:?}")
+        };
+        return *k;
+    }
+}
+
+/// The newest bundle a day index under `h/` in `store` names: its window's start and the bundle.
+fn newest_bundle(
+    store: &impl directoryd::directory::store::Store,
+) -> Option<replica::history::Bundle> {
+    let mut rows = Vec::new();
+    for key in store.list("h/").expect("lists") {
+        if !key.ends_with("/index") || !key.contains("/bundles/") {
+            continue;
+        }
+        let ix = store.get(&key).expect("reads").expect("the index");
+        // An index names its bundles from the history's own prefix (`h/<world>/<lineage>/`), the part before `bundles/`.
+        let prefix = &key[..key.find("bundles/").expect("a bundles key")];
+        rows.extend(
+            replica::history::DayIndex::read(&ix.bytes)
+                .expect("a day index")
+                .bundles
+                .into_iter()
+                .map(|(start, k, h)| (start, format!("{prefix}{k}"), h)),
+        );
+    }
+    let (_, key, _) = rows.into_iter().max_by_key(|(start, _, _)| *start)?;
+    let o = store
+        .get(&key)
+        .expect("reads")
+        .unwrap_or_else(|| panic!("the bundle {key}"));
+    Some(
+        replica::history::Bundle::read(&archive::bundle_body(&o.bytes).expect("inflates"))
+            .expect("a bundle"),
+    )
+}
+
+/// What `dir`'s log says the history's open window held when it last changed at or before `when`, for each such
+/// change: the world time of the change's newest effect and the window's bundle as a bundler fed the log's parts in
+/// order gives it.
+fn open_windows(dir: &Path, since: i64) -> Vec<(i64, replica::history::Bundle)> {
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).expect("the header"))
+            .expect("a header");
+    let kind = header
+        .kinds
+        .iter()
+        .find(|k| k.as_str().starts_with("souls:place@"))
+        .expect("the world's place kind")
+        .clone();
+    let mut b = archive::Bundler::new(header.zone, kind);
+    let mut out = Vec::new();
+    for r in sim::log::recover(&std::fs::read(dir.join("log")).expect("the log"))
+        .expect("the log")
+        .records
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = replica::effects::Part::read(&r).expect("a part");
+        let at = p.effects.iter().map(|e| e.envelope.at).max();
+        b.feed(&header, &r).expect("fed");
+        if let Some(at) = at.filter(|at| *at >= since)
+            && let Some(open) = b.open_bundle().expect("the open window")
+        {
+            out.push((at, open));
+        }
+    }
+    out
+}
+
+/// Serves `dir` with its history kept in `store` (`spec`) until it listens: the world, and every line it says.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+fn served_with_a_store(
+    dir: &Path,
+    socket: &Path,
+    spec: &str,
+    env: &[(&str, &str)],
+) -> (World, std::sync::mpsc::Receiver<String>) {
+    let mut serve = worldd();
+    serve
+        .args(["serve", "--dir"])
+        .arg(dir)
+        .arg("--socket")
+        .arg(socket)
+        .args(["--store", spec, "--machine", "test-machine"])
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE");
+    for (k, v) in env {
+        serve.env(k, v);
+    }
+    let mut world = World(
+        serve
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn_world()
+            .expect("worldd serve starts"),
+    );
+    let (tx, lines) = channel();
+    for pipe in [
+        Box::new(world.0.stdout.take().unwrap()) as Box<dyn Read + Send>,
+        Box::new(world.0.stderr.take().unwrap()),
+    ] {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(pipe).lines().map_while(Result::ok) {
+                let _ = tx.send(l);
+            }
+        });
+    }
+    let until = Instant::now() + START_WITHIN;
+    loop {
+        let l = lines
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .expect("the world listens within START_WITHIN");
+        if l.starts_with("listening ") {
+            break;
+        }
+    }
+    (world, lines)
+}
+
+/// #5731 (A2): a world stopped by SIGTERM in the middle of a history window, its Soul walking to and fro until the
+/// signal, publishes that window as it stands before it ends: the newest bundle read back from its store is the open
+/// window as the log has it through the Soul's last walk, the last effect before the signal. Before #5731 the stop
+/// ended the process with the archiver's last publish up to 5 s (and its lag) old, and those seconds were lost for a
+/// world never started again. What was missing is printed, in ms.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn h5731_a_stopped_worlds_history_holds_its_last_window() {
+    let d = scratch("5731");
+    let (dir, body, ground) = seeded_with_a_soul(&d);
+    let spec = d.join("bucket").display().to_string();
+    let socket = d.join("w.sock");
+    let (mut world, lines) = served_with_a_store(&dir, &socket, &spec, &[]);
+    let mut s = std::os::unix::net::UnixStream::connect(&socket).expect("the socket");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    // Walks of 2 m to and fro for 12 s: more than two of the archiver's 5 s publishes, and the last walk's end the
+    // newest effect before the signal.
+    let from = Instant::now();
+    let mut sequence = 0;
+    while from.elapsed() < Duration::from_secs(12) {
+        sequence += 1;
+        let x = if sequence % 2 == 0 { -40 } else { -38 };
+        assert_eq!(
+            walked(&mut s, body, ground, sequence, x),
+            1,
+            "walk {sequence} ends done"
+        );
+    }
+    let signalled = worldd::answers::now();
+    let sent = Instant::now();
+    world.signal(libc::SIGTERM);
+    let (status, took) = world.ended(sent).expect("it ends within STOP_WITHIN");
+    let said: Vec<String> = lines.try_iter().collect();
+    println!("ended {status} after {} ms; {said:?}", took.as_millis());
+    assert_eq!(status.signal(), Some(libc::SIGTERM));
+    let store = supervisor::bucket::Bucket::parse(&spec, |_| String::new()).expect("the store");
+    let newest = newest_bundle(&store).expect("a bundle");
+    let windows = open_windows(&dir, signalled - 30_000_000);
+    let last = windows
+        .iter()
+        .filter(|(at, _)| *at <= signalled)
+        .map(|(at, _)| *at)
+        .max()
+        .expect("an effect before the signal");
+    let held = windows
+        .iter()
+        .filter(|(_, b)| b.hash() == newest.hash())
+        .map(|(at, _)| *at)
+        .max();
+    println!(
+        "#5731 measure: the newest bundle starts at {}; the log's last effect before the signal at {last}; the history \
+         holds the log through {held:?}: {} ms missing",
+        newest.start,
+        held.map_or(i64::MAX, |h| (last - h).max(0) / 1000)
+    );
+    assert!(
+        held.is_some_and(|h| h >= last),
+        "the history holds the last effect before the stop"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l == "worldd: the history's last window is written before the stop"),
+        "{said:?}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #5731 (A3): a store that takes the history's writes and never answers them (each stalled 60 s) does not hold the
+/// stop: the process ends by the signal within the stop's limit, the wait for the archiver's last window cut at its
+/// 2 s, and it says the window is not written.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn h5731_a_store_that_never_answers_does_not_hold_the_stop() {
+    let d = scratch("5731-stall");
+    let (dir, body, ground) = seeded_with_a_soul(&d);
+    let store = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/h5731", store.url("souls"));
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let socket = d.join("w.sock");
+    let (mut world, lines) = served_with_a_store(&dir, &socket, &spec, &env);
+    let mut s = std::os::unix::net::UnixStream::connect(&socket).expect("the socket");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    assert_eq!(
+        walked(&mut s, body, ground, 1, -38),
+        1,
+        "the walk ends done"
+    );
+    // From here every call on the history's objects waits 60 s before it is answered.
+    store.stall_calls(usize::MAX, Duration::from_secs(60), "/h/");
+    assert_eq!(
+        walked(&mut s, body, ground, 2, -40),
+        1,
+        "the walk ends done"
+    );
+    let sent = Instant::now();
+    world.signal(libc::SIGTERM);
+    let (status, took) = world.ended(sent).expect("it ends within STOP_WITHIN");
+    let said: Vec<String> = lines.try_iter().collect();
+    println!("ended {status} after {} ms; {said:?}", took.as_millis());
+    assert_eq!(status.signal(), Some(libc::SIGTERM));
+    // The stream's drain (its store answers) and the 2 s wait for the archiver, and well inside the stop's limit.
+    assert!(
+        took < Duration::from_millis(4_000),
+        "the archiver's wait is cut at its 2 s: {took:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l == "worldd: the public stream's backup is current before the stop"),
+        "the stream's drain runs with the history stalled: {said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l == "worldd: the history's last window is not written before the stop"),
+        "{said:?}"
+    );
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some("worldd: stopped by SIGTERM")
+    );
     let _ = std::fs::remove_dir_all(&d);
 }

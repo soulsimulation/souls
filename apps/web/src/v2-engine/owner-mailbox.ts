@@ -11,6 +11,7 @@ import { session as pageSession, useSession } from '../auth-session.ts';
 import { v2Stream } from './use-v2-souls.ts';
 import { BASE } from '../base-path.ts';
 import { worldKeyFrom } from '../snapshot-prefetch.ts';
+import { local as localStore } from '../browser-storage.ts';
 
 /** One message, as the v2 page's box keeps it (v2/web/src/owner/box.ts `Message`). */
 export type BoxMessage = {
@@ -312,6 +313,25 @@ export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch,
   return { token: body.token, expires: Number(body.expires), owned: body.owned ?? [] };
 }
 
+/** #6358: how long a view socket waits before it comes back after a close or a failed token: 1 s, doubling to a minute,
+ *  and 1 s again once the gateway has said `view.started`. A gateway that is down is not asked once a second by every
+ *  signed-in page. */
+export class Backoff {
+  private n = 0;
+  next(): number { const ms = Math.min(BACKOFF_MOST_MS, 1000 * 2 ** this.n); if (ms < BACKOFF_MOST_MS) this.n++; return ms; }
+  reset(): void { this.n = 0; }
+}
+export const BACKOFF_MOST_MS = 60_000;
+
+/** #6358: runs `f` now, or once the tab is shown again when it is hidden: a hidden tab does not reconnect or ask for
+ *  tokens. */
+export function whenVisible(f: () => void): void {
+  const d = typeof document === 'undefined' ? null : document;
+  if (!d?.hidden) return f();
+  const shown = () => { if (d.hidden) return; d.removeEventListener('visibilitychange', shown); f(); };
+  d.addEventListener('visibilitychange', shown);
+}
+
 /** The gateway's protocol version the page speaks (v2/web/src/source/socket.ts `PROTOCOL`). */
 const PROTOCOL = 2;
 /** A box-only view socket, as v2/web/src/owner/mail-socket.ts `MailSocket` (that file's cborg resolves from v2/web,
@@ -324,6 +344,7 @@ export class BoxSocket implements Sock {
   private open = false;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly backoff = new Backoff();
   private token: string;
   private expires: number;
   private readonly url: string;
@@ -334,7 +355,11 @@ export class BoxSocket implements Sock {
   start(): void {
     if (this.stopped) return;
     if (Date.now() < this.expires * 1000 - 1000) return void this.connect();
-    this.renew().then((g) => ((this.token = g.token), (this.expires = g.expires), this.connect()), () => (this.timer = setTimeout(() => this.start(), 1000)));
+    this.renew().then((g) => ((this.token = g.token), (this.expires = g.expires), this.connect()), () => this.again());
+  }
+  /** Comes back after a close or a failed token, backing off, and not while the tab is hidden (#6358). */
+  private again(): void {
+    if (!this.stopped) this.timer = setTimeout(() => whenVisible(() => this.start()), this.backoff.next());
   }
   private async connect(): Promise<void> {
     const { encode, decode } = await import('cborg');
@@ -348,9 +373,9 @@ export class BoxSocket implements Sock {
       if (typeof ev.data === 'string') return void this.onText?.(ev.data);
       if (step === 0) return void ((step = 1), ws.send(encode(new Map([[1, this.token]]))));
       const m = decode(new Uint8Array(ev.data as ArrayBuffer), { useMaps: true }) as Map<number, unknown>;
-      if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.onOpen?.(true); this.renewLater(encode); }
+      if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.backoff.reset(); this.onOpen?.(true); this.renewLater(encode); }
     };
-    ws.onclose = () => { this.open = false; this.ws = null; this.onOpen?.(false); if (!this.stopped) this.timer = setTimeout(() => this.start(), 1000); };
+    ws.onclose = () => { this.open = false; this.ws = null; this.onOpen?.(false); this.again(); };
     ws.onerror = () => ws.close();
   }
   private renewLater(encode: (v: unknown) => Uint8Array<ArrayBuffer>): void {
@@ -435,6 +460,34 @@ export function accountSoulsOf(body: unknown, world: string, soulIdOf: (grant: s
     ? [{ id: soulIdOf(r.soul), name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().slice(0, 60) : null, ...(r.retire_asked === true ? { retireAsked: true as const } : {}) }] : []);
 }
 
+/** #6303: the navbar's Souls on this world as this browser last had them, so a returning person's Souls are drawn with
+ *  the page instead of after the sign-in and the directory (~4 s on soul.game). Display only, as owned-souls-hold.ts:
+ *  shown while the sign-in loads, or for the same account until the directory answers; a known other account or a
+ *  signed-out page shows none. */
+type KeptSouls = { identity: string; souls: { id: string; name: string | null }[] };
+type Who = { ready: boolean; authed: boolean; scope?: string | null; label: string | null };
+const keptKey = (world: string) => `sim.v2-souls:${world}`;
+const identityOf = (s: Who) => s.scope ?? s.label ?? null;
+function readKept(world: string, store: Pick<Storage, 'getItem'> | undefined): KeptSouls | null {
+  try {
+    const v = JSON.parse(store?.getItem(keptKey(world)) ?? 'null') as KeptSouls | null;
+    if (!v || typeof v.identity !== 'string' || !Array.isArray(v.souls)) return null;
+    return { identity: v.identity, souls: v.souls.filter((x) => x && typeof x.id === 'string' && ID_SHAPE.test(x.id)).slice(0, 100).map((x) => ({ id: x.id, name: typeof x.name === 'string' ? x.name.slice(0, 60) : null })) };
+  } catch { return null; }
+}
+const ID_SHAPE = /^[A-Za-z0-9_-]{1,100}$/;
+export function keptAccountSouls(world: string | null, s: Who, store: Pick<Storage, 'getItem'> | undefined = localStore() ?? undefined): readonly V2AccountSoul[] {
+  const kept = world ? readKept(world, store) : null;
+  if (!kept) return [];
+  if (!s.ready) return kept.souls;
+  return s.authed && identityOf(s) === kept.identity ? kept.souls : [];
+}
+export function keepAccountSouls(world: string, s: Who, souls: readonly V2AccountSoul[], store: Pick<Storage, 'setItem'> | undefined = localStore() ?? undefined) {
+  const identity = identityOf(s);
+  if (!s.authed || !identity) return;
+  try { store?.setItem(keptKey(world), JSON.stringify({ identity, souls: souls.map(({ id, name }) => ({ id, name })) })); } catch { /* memory only */ }
+}
+
 /** A POST to this world's directory signed in as the person (the view-token exchange's sign-in: a provider session as
  *  the bearer, a local `dev:<name>` or `?as=` as the directory's test person); null when no one is signed in. */
 async function accountPost(place: MailboxPlace, path: string, body: Record<string, unknown>): Promise<Response | null> {
@@ -483,7 +536,7 @@ export const v2Retire = () => v2Act('retire');
  *  navbar's "your Souls"); asked again when this page approves one. Empty on an old-engine world or signed out. */
 export function useV2AccountSouls(world: string | null = v2WorldName()): readonly V2AccountSoul[] {
   const s = useSession();
-  const [souls, setSouls] = useState<readonly V2AccountSoul[]>([]);
+  const [souls, setSouls] = useState<readonly V2AccountSoul[]>(() => keptAccountSouls(world, s));
   const [asked, setAsked] = useState(0);
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -493,18 +546,19 @@ export function useV2AccountSouls(world: string | null = v2WorldName()): readonl
   }, []);
   useEffect(() => {
     const place = PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
-    if (!place || !world || (!s.authed && !('testName' in place.session))) { setSouls([]); return; }
+    if (!place || !world || (!s.authed && !('testName' in place.session))) { setSouls(place ? keptAccountSouls(world, s) : []); return; }
     let live = true;
+    setSouls((now) => (now.length ? now : keptAccountSouls(world, s)));
     void (async () => {
       try {
         const [{ soulIdOf }, res] = await Promise.all([import('./bridge.ts'), accountPost(place, '/v1/account/souls', {})]);
         if (!res) return;
         const body = res.ok ? await res.json().catch(() => null) : null;
-        if (live && body) setSouls(accountSoulsOf(body, world, soulIdOf));
+        if (live && body) { const list = accountSoulsOf(body, world, soulIdOf); setSouls(list); keepAccountSouls(world, s, list); }
       } catch { /* the directory is unreachable now: keep the last list */ }
     })();
     return () => { live = false; };
-  }, [s.authed, s.mode, s.label, asked, world]);
+  }, [s.authed, s.ready, s.mode, s.label, s.scope, asked, world]);
   return souls;
 }
 /** Said on the window when this page approved a Soul: the owned list is asked again (useV2OwnedSouls). */

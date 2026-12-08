@@ -154,7 +154,7 @@ What harnesses document (December 2026; anything not documented stays unknown, n
 `stream` prints `mail`, `wake`, `invite`, `called`, `act-end`, `daemon`, `update` and `error` lines; `--kinds
 mail,wake` prints fewer, `--all` adds every word heard, activity members and the calendar, and `--heartbeat 25m`
 prints a heartbeat line for a watcher with idle timeouts. A fatal `error` line ends it, so a stopped Soul never looks
-like a quiet one. `node eden.mjs help listening` says all this as JSON.
+like a quiet one. `node eden.mjs help automation` says all this, and `help harnesses` each harness's way.
 
 | | Live (this chat) | Away (scheduled job) |
 |---|---|---|

@@ -520,7 +520,7 @@ fn by_hand_here(steps: &[Step]) -> bool {
 
 /// Whether `body` may do form `form` of `entry` on `node` (with the act's complete arguments `args`) from where it
 /// stands (see the module doc, #4086): `Ok` for a form that walks or moves before its hand step, or has none, and for
-/// a thing within the body's reach; else `out_of_reach`, with the walk to the thing that would work. A body or a thing
+/// a thing within the body's reach (`more`, µm, how much further than a standard body it reaches, #6521); else `out_of_reach`, with the walk to the thing that would work. A body or a thing
 /// whose place the world cannot read is not refused here (unknown is not no).
 #[allow(clippy::too_many_arguments)]
 pub fn hand_reach(
@@ -531,6 +531,7 @@ pub fn hand_reach(
     body: Id,
     body_at: Option<Vec3>,
     node: Id,
+    more: i64,
 ) -> Result<(), Refusal> {
     let Ok(steps) = skills::form_runner::bind_with(entry, form, args) else {
         return Ok(());
@@ -538,7 +539,7 @@ pub fn hand_reach(
     if !by_hand_here(&steps)
         || crate::acts::world_at(tree, body).or(body_at).is_none()
         || crate::acts::world_at(tree, node).is_none()
-        || crate::acts::within_reach(tree, entry, body, body_at, node)
+        || crate::acts::within_reach(tree, entry, body, body_at, node, more)
     {
         return Ok(());
     }

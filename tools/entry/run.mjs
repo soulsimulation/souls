@@ -16,6 +16,9 @@
 // - verdict no, with a fix that is a step (walk_to, take, put): either the world refuses with that reason, or it carries
 //   the fix out and the receipt completes (`via: "fix"`). Both answer the case; the row says which.
 // - any other no: the act is refused or its receipt fails, with the case's reason, and the thing's fields read as before.
+//   A world checks who may before needs and effects, so where the rules' who may (`whoMay`) refuses the act on the
+//   case's state as its earlier steps leave it, a refusal `not_permitted` answers the case too (`via: "who"`): an
+//   effect case's reason is the rules' effects', which never ask who may (a non-player's `leave` is `not_linked` there).
 // - an effect case: each act as above; a `set` change reads back as its value after the step; the case's `after`
 //   fields read back at the end. Changes of other kinds and events are compared when the transport can read them.
 // A case the world cannot set up or start is skipped, never passed: the row names the cause (the form is not offered;
@@ -53,7 +56,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {filesOf} from './prove.mjs';
 import {load as loadPlan, NEW_ENGINE_ONLY} from './load.mjs';
 import {CASES, loadCases, loadEffectCases, loadKinds, same} from '../../packages/form-rules/src/load.ts';
-import {decide} from '../../packages/form-rules/src/rules.ts';
+import {decide, whoMay} from '../../packages/form-rules/src/rules.ts';
+import {apply, effects} from '../../packages/form-rules/src/effects.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const GOD = join(ROOT, 'tools/god-skill/cli.mjs'), SOUL = join(ROOT, 'tools/world-launcher/soul/eden.mjs');
@@ -139,6 +143,20 @@ export function rulesFix(c) {
   try { return decide({kinds: (allKinds ??= loadKinds()), act: c.act, state: c.state, asker: c.asker}).fix; } catch { return undefined; }
 }
 
+/** Whether the rules' who may refuses step `k` of effect case `c` (`not_permitted`), on the case's state as its earlier
+ *  steps leave it by the rules' own effects, as packages/form-rules plays the case. */
+export function whoRefuses(c, k, kinds = (allKinds ??= loadKinds())) {
+  let state = structuredClone(c.state);
+  for (const [i, s] of c.do.entries()) {
+    const now = {...state, actor: s.actor ?? state.actor, now_us: s.now_us ?? state.now_us};
+    if (i === k) return whoMay({kinds, act: s.act, state: now, asker: {sees: 'all'}}).reason === 'not_permitted';
+    const done = apply(state, effects({kinds, act: s.act, state: now, receipt: s.receipt, draw: s.draw}));
+    if (!done.ok) return false;
+    state = done.state;
+  }
+  return false;
+}
+
 /** Why a case's start cannot be set up from outside, or null. A world that takes the case's own hands, links and
  *  slots as its scene (`t.scene`, the v2 transport: it decides on the case's state) needs no take or link first. */
 function setupGap(c, kinds, t) {
@@ -186,14 +204,16 @@ async function settled(t, id) {
 }
 const sameFields = (got, want) => got && Object.entries(want).every(([k, v]) => same(got[k] ?? null, v));
 
-/** Check one act's answer against what its case expects. A list of what is off, and how it was met. */
-function judge(expect, got, before, after) {
+/** Check one act's answer against what its case expects. A list of what is off, and how it was met. `who`: the world
+ *  refused `not_permitted` and the rules' who may refuses the act too. */
+function judge(expect, got, before, after, who = false) {
   const off = [];
   let via;
   if (expect.verdict === 'yes') { if (got.verdict !== 'yes') off.push(`expected the act to complete; it was ${got.verdict === 'no' ? `refused (${got.code ?? got.reason})` : got.verdict}`); }
   else if (expect.verdict === 'no') {
     if (got.verdict === 'yes' && expect.fix?.step && STEP_FIXES.has(expect.fix.step)) via = 'fix';
     else if (got.verdict !== 'no') off.push(`expected a refusal (${expect.reason}); the act completed`);
+    else if (who && got.reason !== expect.reason) via = 'who';
     else if (got.reason !== expect.reason) off.push(`expected the reason ${expect.reason}; the world gave ${got.reason ?? 'none'} (${got.code ?? ''})`);
     if (got.verdict === 'no' && !same(before, after)) off.push(`refused, yet the fields changed: ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
   }
@@ -258,7 +278,8 @@ async function effectCase(t, row, kinds, placed) {
     if (refused.scene) return {result: 'skip', why: `step ${k}: ${refused.scene}`, steps};
     const sets = setsOf(step.expect, ids, c, kinds);
     const after = got.verdict === 'no' ? await settled(t, id) : await readUntil(t, id, sets[id] ?? {});
-    const {off, via} = judge(step.expect ?? {}, got, before, after);
+    const who = step.expect?.verdict === 'no' && got.verdict === 'no' && got.reason === 'not_permitted' && whoRefuses(c, k);
+    const {off, via} = judge(step.expect ?? {}, got, before, after, who);
     if (refused.run) off.push(refused.run);
     for (const [nid, want] of Object.entries(sets)) { const now = nid === id ? after : await readUntil(t, nid, want); if (!sameFields(now, want)) off.push(`after the step, ${nid} reads ${JSON.stringify(now)}, not ${JSON.stringify(want)}`); }
     if (unread.length && got.verdict === 'yes') {

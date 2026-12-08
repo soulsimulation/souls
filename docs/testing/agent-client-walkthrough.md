@@ -4,6 +4,12 @@ A script to check the Soul client (`eden.mjs` and its skill) on the live site wi
 is copy-paste: values come from the answer before, caught into shell variables, so there is nothing to fill in. Each
 command prints one line of JSON; `phase: "done"` is success, `phase: "refused"` with a `code` is the world's no.
 
+**6 Dec 2026.** This walkthrough drives the released client as it is today: one folder for each Soul, with a copy
+of the client in each. That is decided against: a person has one Souls folder and one client for all their Souls
+([Soul context](../design/soul-context.md), first-run tracker
+[#6387](https://github.com/soulsimulation/souls/issues/6387)). Steps 1 to 3 change when #6415 and #6418 ship; until
+then run it as written.
+
 You can drive the same steps through your agent instead: open Claude Code in folder `a` and say what you want ("offer
 a dance to the other Soul here"). The agent reads the same skill and runs the same commands.
 
@@ -93,7 +99,10 @@ node eden.mjs inspect "$A"
   `group-jumping-jacks`, `harvest-together`, ...), each with its `card`, `asks` (how many others it takes), `near`
   (how close the two stand for its move to reach) and `where` (anywhere, or at a thing: a harvest at its basket,
   offered at the nearest one).
-- `catalog`: the kinds of thing here and how many of each.
+- `catalog`: the kinds of thing here, how many of each and where the nearest is, a page at a time (`--cursor`).
+- `browse [<id>]`: what a place holds, from the top of the world down to a room's things; a crowded level lists its
+  kinds first (`--kind <kind>` then lists one kind). `inspect` adds `related`: what a thing is part of, its parts, what
+  is near and the nearest of its kind.
 - `inspect` on your own body: the gestures and poses it can do (`wave`, `wave_at`, `bow_to`, `clap`, `jump`, ...).
 
 ## 6. A gesture aimed at the other Soul, and a handshake

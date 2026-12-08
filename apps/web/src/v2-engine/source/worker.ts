@@ -47,6 +47,11 @@ type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { 
 // This worker's own scope, taken once: a test harness that loads several workers in one process gives each its own.
 const scope = self as unknown as Worker;
 const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
+/** #6359: the page has been hidden a while (bridge.ts `hidden`): the reader reads nothing until it is shown again, then
+ *  polls at once. Only the poll pauses; a first install goes on to its end. */
+let hidden = false;
+/** The live poll, once the first install holds: run at once when the page is shown again. */
+let wake: (() => void) | null = null;
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -56,6 +61,9 @@ const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(nu
 /** How long a pointer or part read may take before it is given up (25 Nov): a read that never answers would hold the
  *  poll, which waits for it, for good; given up, it is an error like a failed read, and the next poll reads again. */
 const READ_MS = 5000;
+/** #6354: how long a baseline or its words may take: the largest (about 9 MB) at 1 Mbit/s is about 72 s, and this stays
+ *  under the page's 120 s first-load limit (stream-health.ts). A read given up is a failed try like any other. */
+const BASELINE_MS = 90_000;
 
 /** #5068 item 13: whether a read was refused (any answer but a 2xx or a 404) or did not answer since this was last
  *  cleared, and how many polls in a row had one. A 404 is a file not written yet (the next part, a starting world's
@@ -63,9 +71,9 @@ const READ_MS = 5000;
 let refused = false;
 let fails = 0;
 
-/** `timed`: given up after READ_MS. Baselines are not: a slow viewer's 9 MB baseline may well take longer. */
-async function get(url: URL, timed = false, onRefused?: () => void): Promise<Uint8Array | null> {
-  const res = await fetch(url, { cache: 'no-store', ...(timed ? { signal: AbortSignal.timeout(READ_MS) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
+/** `limitMs`: the read, body included, is given up after it (0: never). */
+async function get(url: URL, limitMs = 0, onRefused?: () => void): Promise<Uint8Array | null> {
+  const res = await fetch(url, { cache: 'no-store', ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
   return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
 }
@@ -87,6 +95,7 @@ const nameKey = (b: Uint8Array) => `n:${hex(b)}`;
 const SAID = 'souls:said';
 const SAID_PRIVATELY = 'souls:said-privately'; // #3775: who spoke in a private conversation, and when; no words
 const PLACE_NAME = 4;
+const ALIASES = 101, WHAT = 106, PLACE_IN = 107, PART_BOX = 108; // the catalog's fields (docs/design/soul-catalog.md)
 const MOVED = 'souls:form-move', RUN_ENDED = 'souls:form-ended';
 const NAME = 30;
 const DESCRIPTION = 31;
@@ -149,8 +158,18 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)]));
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = new TextDecoder().decode(f.get(33) as Uint8Array); // V3: a Soul's own look's params (G2)
-  const placeName = f.get(PLACE_NAME);
+  // A place's name: the import's 32-byte hash, or (K18, #6069) a creator's words by reference, as are its aliases
+  // (field 101) and description (106); a named place's building (107) and a labelled part's box (108).
+  const placeName = f.get(PLACE_NAME), nameRef = refOf(placeName);
   if (placeName instanceof Uint8Array && placeName.length === 32) rec.placeName = nameKey(placeName);
+  else if (nameRef) (rec.placeName = nameRef), (rec.creatorNamed = true);
+  const aliases = refOf(f.get(ALIASES)), what = refOf(f.get(WHAT));
+  if (aliases) rec.aliases = aliases;
+  if (what) rec.what = what;
+  const inside = f.get(PLACE_IN);
+  if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
+  const box = f.get(PART_BOX);
+  if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
   // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)
   const tint = f.get(145);
   const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
@@ -179,14 +198,14 @@ type StreamPointer = Pointer & { header: string; baseline?: string; generation?:
 async function run(stream: URL) {
   // #4898: the first pointer is asked for while the WASM loads; only reading it needs the WASM.
   refused = false;
-  let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), true).catch(() => null);
+  let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), READ_MS).catch(() => null);
   await init();
   // A starting/restarting world may not have published its pointer yet. Keep one bounded read in flight;
   // parse only after it answers, outside the retry catch, so invalid pointer bytes remain a visible error.
   let first: Uint8Array | null = null;
   while (!first) {
     if (!asked) refused = false;
-    first = await (asked ?? get(new URL('pointer', stream), true).catch(() => null));
+    first = await (asked ?? get(new URL('pointer', stream), READ_MS).catch(() => null));
     asked = null;
     fails = refused ? fails + 1 : 0;
     if (!first) await new Promise((resolve) => setTimeout(resolve, Math.max(POLL_MS, backoffMs(fails))));
@@ -232,12 +251,12 @@ async function run(stream: URL) {
       const file = path(p, `${k}${suffix}`);
       if (fetching.has(file)) continue;
       let lost = false;
-      const read = get(new URL(file, stream), true, () => { lost = true; }).catch(() => null);
+      const read = get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => null);
       fetching.set(file, read);
       void read.then((b) => { if (b) partRead = true; else if (lost && fetching.get(file) === read) fetching.delete(file); });
     }
     const file = path(p, `${n}${suffix}`);
-    const bytes = fetching.get(file) ?? get(new URL(file, stream), true);
+    const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS);
     fetching.delete(file);
     return bytes.then((b) => (b === undefined ? partFile(p, n, suffix, upTo) : b));
   };
@@ -285,11 +304,13 @@ async function run(stream: URL) {
   };
   const resolveWords = (nodes: NodeRec[]) => {
     for (const r of nodes) {
-      const refs = [r.name, r.description, r.placeName].filter((x): x is string => !!x);
+      const refs = [r.name, r.description, r.placeName, r.aliases, r.what].filter((x): x is string => !!x);
       if (refs.length) named.set(r.id, refs); else named.delete(r.id);
       if (r.name) r.name = words.get(r.name) ?? null;
       if (r.description) r.description = words.get(r.description) ?? null;
       if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
+      if (r.aliases) r.aliases = words.get(r.aliases) ?? null;
+      if (r.what) r.what = words.get(r.what) ?? null;
       if (r.texts) for (const k in r.texts) { const ref = r.texts[k]; r.texts[k] = ref ? words.get(ref) ?? null : null; }
     }
   };
@@ -367,15 +388,17 @@ async function run(stream: URL) {
   };
   const install = async (p: StreamPointer) => {
     // #4898: a baseline's words are asked for beside it. A failed read is thrown where they are used.
-    const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream)) : null;
+    const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
-    const header = await get(new URL(`../../../headers/${p.header}`, stream));
+    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS);
     if (!header) throw new Error('no header');
     if (!p.generation) { player = new StreamPlayer(header); active = undefined; return; }
     if (!/^[0-9a-f]{64}$/.test(p.generation) || p.baseline !== p.generation) throw new Error('stream-generation-record');
-    const baseline = await get(new URL(path(p, 'baseline'), stream));
+    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS);
+    // #6354: refused or not there is not corruption: only bytes that came and do not match are a hash error
+    if (!baseline) throw new Error('stream-baseline-refused');
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
-    if (!baseline || (globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
+    if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(baseline);
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
@@ -462,7 +485,7 @@ async function run(stream: URL) {
       const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
-    const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName, ...Object.values(r.texts ?? {})])].filter((r): r is string => !!r);
+    const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName, r.aliases, r.what, ...Object.values(r.texts ?? {})])].filter((r): r is string => !!r);
     // N8 (28 Nov): its words through the read ahead, as a catch-up's are: read one part at a time, they were 4.8 of the
     // 10 to 12 s a cold Verdelis Eden took to reach now (44 parts, each naming a word none had given). Not needed, the
     // read ahead's is let go.
@@ -491,18 +514,33 @@ async function run(stream: URL) {
     }
     post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}) } });
   };
-  await install(ptr);
+  // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
+  // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the
+  // pointer read again first (a release may have moved the stream to a new generation). A baseline this page cannot
+  // read is not tried again (refuseFormat: the page reloads), nor are pointer bytes that do not parse.
+  for (;;) {
+    refused = false;
+    try { await install(ptr); fails = 0; break; } catch (e) {
+      if (String((e as Error)?.message ?? e).startsWith('stream-format')) throw e;
+      post({ t: 'error', message: String((e as Error)?.stack ?? e) });
+      fails++;
+      // unref: under Node (the reader's tests) a worker still trying never holds the process open; a browser has none
+      await new Promise((resolve) => (setTimeout(resolve, Math.max(POLL_MS, backoffMs(fails))) as unknown as { unref?: () => void }).unref?.());
+      const b = await get(new URL('pointer', stream), READ_MS).catch(() => null);
+      if (b) ptr = readPtr(b) as StreamPointer;
+    }
+  }
   // #5068 item 13: a poll with a refused or unanswered read is followed by a wait that grows (backoffMs), counted in
   // polls passed over; the first poll whose reads are all good goes back to the usual pace.
   let wait = 0;
   const poll = async () => {
-    if (busy) return;
+    if (hidden || busy) return;
     if (wait > 0) return void wait--;
     busy = true;
     refused = false;
     partRead = false;
     try {
-      const b = await get(new URL('pointer', stream), true);
+      const b = await get(new URL('pointer', stream), READ_MS);
       const latest = b ? readPtr(b) as StreamPointer : ptr;
       if (latest.generation !== active) {
         // #3825: the handoff names the generation it closes (none for the legacy stream). A viewer on it drains it and
@@ -550,10 +588,13 @@ async function run(stream: URL) {
       wait = Math.floor(backoffMs(fails) / POLL_MS);
     }
   };
+  // a back-off left from before a pause does not hold the read on return: the pointer is read at once
+  wake = () => { wait = 0; void poll(); };
   await poll();
   setInterval(poll, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean }>) => {
+  if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
   run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
 };

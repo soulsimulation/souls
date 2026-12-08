@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Answers the served client's addresses from a folder build.mjs wrote (Engine v2 R17, #2818), under any world's
-// address: `<world>/eden.mjs`, `/eden.mjs.sha256`, `/skill.md`, `/creator.md`, `/instructions.md`, `/safety.md`, `/replica.js`, `/replica_bg.wasm`, and
-// `<world>/v1/config` as `{soulClient}`. Plain 200s with no redirect and no sign-in (docs/architecture/api.md,
+// address: `<world>/<name>` for each name the set's soul-client.json lists in `files` (#6341; `soul.mjs` and
+// `eden.mjs` are the same bytes, K37 #6088), `<world>/llms.txt` as its instructions.md, and
+// `<world>/v1/config` as `{soulClient, world}` (#6398: the pin's copy beside the set, release.json, lays its minVersion
+// and supported over soulClient and names the world: {release, protocol, kit}; a set without it gives soulClient
+// alone). Plain 200s with no redirect and no sign-in (docs/architecture/api.md,
 // "Soul client upgrade", frozen). Whatever answers a world's address mounts `answer` (R18 #2821); on a machine the
 // release puts the folder at /usr/local/lib/souls/client (v2/tools/ops/release/release.sh `move`).
 //
@@ -13,23 +16,67 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const TYPES = {
-  'eden.mjs': 'text/javascript; charset=utf-8', 'replica.js': 'text/javascript; charset=utf-8',
-  'replica_bg.wasm': 'application/wasm', 'skill.md': 'text/markdown; charset=utf-8',
-  'creator.md': 'text/markdown; charset=utf-8', 'instructions.md': 'text/markdown; charset=utf-8',
-  'safety.md': 'text/markdown; charset=utf-8', 'eden.mjs.sha256': 'text/plain; charset=utf-8',
+// A served file's type, by its ending (#6341: the names themselves are the release's, in its soul-client.json).
+const TYPE_BY_ENDING = { mjs: 'text/javascript; charset=utf-8', js: 'text/javascript; charset=utf-8', md: 'text/markdown; charset=utf-8',
+  wasm: 'application/wasm', sha256: 'text/plain; charset=utf-8' };
+const typeOf = (name) => TYPE_BY_ENDING[/\.([a-z0-9]+)$/.exec(name)?.[1]] ?? 'application/octet-stream';
+// A served name is one plain file name: no slash, no dot segment.
+const PLAIN_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+/** K37 (#6088): the client's name and its first one are the same bytes; a release that has only one answers for both. */
+const OTHER = { 'soul.mjs': 'eden.mjs', 'eden.mjs': 'soul.mjs' };
+
+/** The names `dir`'s soul-client.json lists in `files` (plain file names only); none when it cannot be read. */
+export function servedNames(dir) {
+  try {
+    const c = JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8'));
+    return new Set((Array.isArray(c?.files) ? c.files : []).map((f) => f?.name).filter((n) => typeof n === 'string' && PLAIN_NAME.test(n)));
+  } catch { return new Set(); }
+}
+
+/** Whether `name` is served: listed, or (K37) the other name of a listed client or check line. */
+const served = (names, name) => {
+  if (names.has(name)) return true;
+  const [client, check] = name.split(/(?=\.sha256$)/), other = OTHER[client];
+  return !!other && names.has(`${other}${check ?? ''}`);
 };
+
+/**
+ * `/v1/config`'s body for the set in `dir`: its soul-client.json as `soulClient`, with the world's window over it and
+ * the world beside it when the set carries the pin's copy (release.json, pin.mjs `served`).
+ */
+export function config(dir) {
+  const soulClient = JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8'));
+  let pin;
+  try { pin = JSON.parse(readFileSync(join(dir, 'release.json'), 'utf8')); } catch { return { soulClient }; }
+  const window = {
+    ...(typeof pin?.minVersion === 'string' ? { minVersion: pin.minVersion } : {}),
+    ...(Array.isArray(pin?.supported) ? { supported: pin.supported.map((r) => r?.version).filter((v) => typeof v === 'string') } : {}),
+  };
+  const w = pin?.world;
+  return { soulClient: { ...soulClient, ...window }, ...(w && typeof w === 'object' ? { world: { release: w.release ?? null, protocol: w.protocol ?? null, kit: w.kit ?? null } } : {}) };
+}
 
 /** The answer for `path` (no query), or null when it is not one of the served addresses. */
 export function answer(dir, path) {
   path = path.replace(/\/llms\.txt$/, '/instructions.md'); // The world's short agent guide is the current instructions.
-  const config = /\/v1\/config$/.test(path), name = /\/([a-z0-9_.]+)$/.exec(path)?.[1];
-  if (!config && !TYPES[name]) return null;
+  const isConfig = /\/v1\/config$/.test(path), name = /\/([^/]+)$/.exec(path)?.[1];
+  if (!isConfig && !(name && PLAIN_NAME.test(name) && served(servedNames(dir), name))) return null;
   try {
-    if (config) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient: JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8')) })) };
-    return { status: 200, type: TYPES[name], body: readFileSync(join(dir, name)) };
+    if (isConfig) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify(config(dir))) };
+    return { status: 200, type: typeOf(name), body: fileOf(dir, name) };
   } catch {
     return null;
+  }
+}
+
+/** A served file's bytes; the client, or its check line, under the other name when the release has only that one. */
+function fileOf(dir, name) {
+  try { return readFileSync(join(dir, name)); } catch (e) {
+    const [client, check] = name.split(/(?=\.sha256$)/), other = OTHER[client];
+    if (e.code !== 'ENOENT' || !other) throw e;
+    const bytes = readFileSync(join(dir, `${other}${check ?? ''}`));
+    // A check line names the file it checks: `<hex>  <name>`, so `shasum -c` checks the file fetched under this name.
+    return check ? Buffer.from(bytes.toString('utf8').replace(new RegExp(` ${other.replace('.', '\\.')}$`, 'm'), ` ${client}`)) : bytes;
   }
 }
 

@@ -61,7 +61,8 @@ export const ALLOWED = {
   // libc: `serve`'s SIGTERM and SIGINT handler, which writes one line naming the signal and re-raises it (D6,
   // src/stopped.rs, in the binary; the library keeps `forbid(unsafe_code)`). dhat: the heap profile, an optional
   // dependency behind the `heap-profile` feature, off by default and for a test box only (M12, #5511).
-  worldd: ['replica', 'sim', 'directoryd', 'import-eden', 'rustix', 'skills', 'testworld', 'archive', 'supervisor', 'backup', 'libc', 'dhat'],
+  // tikv-jemallocator, tikv-jemalloc-ctl: M3, #5483: the allocator gives freed memory back; stats for health.json.
+  worldd: ['replica', 'sim', 'directoryd', 'import-eden', 'rustix', 'skills', 'testworld', 'archive', 'supervisor', 'backup', 'libc', 'dhat', 'tikv-jemallocator', 'tikv-jemalloc-ctl'],
   // Agents' sockets (I1, #2683): WebSocket on tokio through axum, a constant-time compare, the OS random source.
   // worldd and sim: the world's view tier in the view subscription tests (#3292), and a real world behind the gateway
   // for a creator's edits end to end (G1b, #3362; dev only). #3697: a creator's upload passes G6's check and hold

@@ -2,6 +2,9 @@
 //! costs nothing until it crosses a level the kind names, and the crossing starts the kind's form with the world as
 //! actor. No code here names a kind, a field or a form.
 //!
+//! **Not served: no world calls this.** `worldd` never builds [`Values`] and no entry declares `levels`; only this
+//! module's tests and `v2/tools/bench` use it. A form the world runs later is armed by a form's `timer` effect (#6375).
+//!
 //! - **Three numbers and one due entry.** Each timed value is kept as [`replica::timed::Timed`] (value, rate per
 //!   second, time set), the same three a viewer draws from. Its kind gives its limits and levels ([`Field`]). Of the
 //!   levels not met, the next crossing is worked out exactly and is the value's one entry on K9's due list

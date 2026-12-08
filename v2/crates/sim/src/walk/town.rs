@@ -53,7 +53,7 @@
 
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
-use crate::controller::{Controller, Track};
+use crate::controller::{Controller, LANDING_ROOM, Track};
 use crate::ground::open::Index;
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::{
@@ -426,6 +426,35 @@ fn is_building(tree: &Tree, thing: Id) -> bool {
         .is_some_and(|kids| kids.iter().any(floor))
 }
 
+/// The open ground's scene after a change, read from the tree at most once for every class ([`Town::recut`], #6290);
+/// none when it cannot be read.
+type EdgeScene = std::cell::OnceCell<Option<crate::ground::Scene>>;
+
+/// A box (x and z, µm) that the squares a whole build cuts from the open ground's scene, its children's `parts`, always
+/// cover, whatever the body's radius (`OpenGround::squares`): every box's footprint, each water's outline, the ground
+/// cover and the places' outlines, ungrown, 1 mm in from their edges for rounding onto the millimetre grid.
+fn inner<'s>(parts: impl Iterator<Item = &'s crate::ground::Scene>) -> Option<[i64; 4]> {
+    let mut points: Vec<[i64; 2]> = Vec::new();
+    for s in parts {
+        points.extend(s.solids.iter().flat_map(|b| b.ring));
+        let waters = s.waters.iter().filter(|w| w.ring.len() >= 3);
+        points.extend(waters.flat_map(|w| w.ring.iter().copied()));
+        points.extend(s.covers.iter().flat_map(|c| c.ring.iter().copied()));
+        points.extend(s.areas.iter().flatten().copied());
+    }
+    let b = points.into_iter().fold(None, |b: Option<[i64; 4]>, p| {
+        Some(b.map_or([p[0], p[1], p[0], p[1]], |b| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        }))
+    })?;
+    Some([b[0] + 1000, b[1] + 1000, b[2] - 1000, b[3] - 1000])
+}
+
 /// Whether boxes `a` and `b` meet.
 fn overlap(a: [i64; 4], b: [i64; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
@@ -568,6 +597,11 @@ impl Rebuilt {
             .filter(|(_, (f, _))| matches!(f, Fresh::Whole(..)))
             .map(|(&size, (_, why))| (size, *why))
             .collect()
+    }
+
+    /// What this rebuild built for the prepared class `size` (S13b), none for a class it did not prepare (#6285).
+    pub(crate) fn class(&self, size: Size) -> Option<&Fresh> {
+        self.classes.get(&size).map(|(f, _)| f)
     }
 
     /// The open ground's squares cut again alone (G3b), none when the whole was built.
@@ -944,6 +978,13 @@ impl Town {
         basis
     }
 
+    /// Each prepared class's route map and buildings, as the edit guard keeps them (#6285, `crate::edit::safety`).
+    pub(crate) fn class_maps(&self) -> impl Iterator<Item = (Size, &Map, &[Building])> {
+        self.classes
+            .iter()
+            .map(|(&size, g)| (size, &g.map, g.buildings.as_slice()))
+    }
+
     /// Off-clock startup preparation, only for classes admitted by the configured catalogue.
     pub fn prepare_classes(&mut self, sizes: impl IntoIterator<Item = Size>) -> Result<(), String> {
         for size in sizes {
@@ -1259,6 +1300,9 @@ impl Town {
         let mut versions = versions.clone();
         versions.bump(&touched);
         let (versions, base): (Versions, &Tree) = (versions, base);
+        // The open ground's scene as the part leaves it, read at most once for every class, and only when a class's cut
+        // reaches the open ground's edge (#6290, [`Town::recut`]).
+        let edge_scene = EdgeScene::new();
         // One class's ground on its own basis: the standard class's, and each prepared class's with the same cut of
         // its own squares and the same read of its buildings (S13b), each built whole only when it must be.
         let class = |basis: &Basis| -> Result<(Fresh, Basis, Option<&'static str>), String> {
@@ -1277,7 +1321,7 @@ impl Town {
                     .map(|&f| parent(base, f).or_else(|| parents.get(&f).copied()))
                     .collect();
                 let r = match things {
-                    Some(things) => Town::recut(&kids, base, &ids, basis, &things),
+                    Some(things) => Town::recut(&kids, base, &ids, basis, &things, &edge_scene),
                     None => Err("a floor of no building"),
                 };
                 match r {
@@ -1374,14 +1418,15 @@ impl Town {
 
     /// The open ground's squares `part` changes, cut again alone from `after` (G3b, #3449, `crate::ground::open`),
     /// with the basis as they leave it, and the buildings `things` (those whose floors the part touches, S13) read
-    /// again on them; refused with why when the whole ground must be built (a change the index cannot cut alone, or
-    /// a building that cannot be read alone).
+    /// again on them; refused with why when the whole ground must be built (a change the index cannot cut alone, one
+    /// that moves the open ground's edge, or a building that cannot be read alone).
     fn recut(
         before: &BTreeSet<Id>,
         after: &Tree,
         ids: &[Id],
         basis: &Basis,
         things: &BTreeSet<Id>,
+        edge_scene: &EdgeScene,
     ) -> Result<Fresh, &'static str> {
         let open = &basis.open;
         let cut = |sq: (i32, i32)| {
@@ -1399,6 +1444,55 @@ impl Town {
         let r = basis
             .index
             .recut(before, after, ids, basis.size.radius_mm(), &cut)?;
+        // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
+        // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
+        // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
+        // cut before). On each edge the cut reaches, the edge holds when what stands on the open ground after the
+        // change still reaches its square without being grown ([`inner`], from the index's parts, which reads no tree);
+        // else the squares a whole build cuts are read from the scene, read once for every class and prepared, not
+        // cut. A change that moves the edge builds the whole ground.
+        let edge = open
+            .squares
+            .keys()
+            .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |e, &(i, j)| {
+                [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)]
+            });
+        let mut reached = [false; 4];
+        for ((i, j), ..) in &r.squares {
+            for (k, v) in [*i, *j, *i, *j].into_iter().enumerate() {
+                reached[k] |= v == edge[k];
+            }
+        }
+        if reached.contains(&true) {
+            let inner = inner(r.index.scenes());
+            let sq = crate::ground::SQUARE * 1000;
+            let holds = |k: usize| {
+                inner.is_some_and(|b| {
+                    let at = b[k].div_euclid(sq);
+                    if k < 2 {
+                        at <= i64::from(edge[k])
+                    } else {
+                        at >= i64::from(edge[k])
+                    }
+                })
+            };
+            if !(0..4).all(|k| !reached[k] || holds(k)) {
+                let scene = edge_scene
+                    .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
+                    .as_ref()
+                    .ok_or("the open ground's edge")?;
+                let now = OpenGround::prepare(scene, basis.size.radius_mm())
+                    .map_err(|_| "the open ground's edge")?
+                    .squares();
+                let span = now
+                    .first()
+                    .zip(now.last())
+                    .map(|(a, b)| [a.0, a.1, b.0, b.1]);
+                if span != Some(edge) {
+                    return Err("a change that moves the open ground's edge");
+                }
+            }
+        }
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared.
@@ -2713,7 +2807,8 @@ pub struct Line {
 struct Past {
     /// The stretch's far end: an index into the line's points.
     at: usize,
-    /// The stretch as the route gave it: the edge's point, then the next portal's middle or the goal, x and z mm.
+    /// The stretch as the route gave it: the edge's point, then where the route aims at the next portal (#6145) or the
+    /// goal, x and z mm.
     stretch: [[i64; 2]; 2],
     /// The line with the stretch replaced by the next piece's own line between its ends, its corners moved out as
     /// [`View::round`] moves them.
@@ -3539,14 +3634,29 @@ impl World for Town {
                         .push((c.from, dist2(c.start, m.at).isqrt() as i64, m.who));
                 }
             }
+            // A body staying by its own order counts only where a crossing could not land beside it (#6263): within
+            // LANDING_ROOM of the end's middle, the link too narrow for another spot: the narrower of its two ends'
+            // half spans, as the spots a landing may take instead are kept (`end_room`). Else none is let in that the
+            // landing then holds.
+            let landing = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
+            let narrow_end = l
+                .ends
+                .iter()
+                .map(|e| e.as_ref().map_or(0, |e| flat2(e.a, e.b).isqrt() as i64 / 2))
+                .min()
+                .is_some_and(|h| h < LANDING_ROOM);
             for (k, e) in l.ends.iter().enumerate() {
                 f.room[k] = e.is_some_and(|e| {
                     !marks.iter().any(|m| {
+                        let d = dist2(m.at, e.middle());
                         m.node == e.floor
                             && m.crossing.is_none()
-                            && !m.staying
                             && m.waiting.map(|w| w.0) != Some(id)
-                            && dist2(m.at, e.middle()) < i128::from(ROOM) * i128::from(ROOM)
+                            && if m.staying {
+                                narrow_end && d < landing
+                            } else {
+                                d < i128::from(ROOM) * i128::from(ROOM)
+                            }
                     })
                 });
             }
@@ -3570,6 +3680,9 @@ impl World for Town {
 pub struct RouteMetrics {
     pub length_mm: u64,
     pub links: usize,
+    /// Its length as a body walks it ([`crate::routes::Map::walked`]: each crossing where the straight way on meets
+    /// it, never more than `length_mm`), mm: what a walk's expected time is measured by (#6621).
+    pub walked_mm: u64,
 }
 
 impl Town {
@@ -3733,7 +3846,9 @@ fn plan_on(
         to: goal,
         link: None,
     });
+    let walked_mm = map.walked(&route, from, to);
     let metrics = RouteMetrics {
+        walked_mm,
         length_mm: route.length,
         links: route
             .hops
@@ -4253,7 +4368,15 @@ impl<'a> View<'a> {
             return Err(refusal("off-ground", show(node)));
         };
         let t0 = self.now();
-        let r = map.route_in(&mut self.scratch.borrow_mut(), self.tree, from, goal, has);
+        // The body's own place (µm) tells which side of a pinch a start rounded or pushed onto it is on (#5595).
+        let r = map.route_from(
+            &mut self.scratch.borrow_mut(),
+            self.tree,
+            from,
+            Some(p),
+            goal,
+            has,
+        );
         let t1 = self.now();
         self.spend(|s| {
             s.searches += 1;
@@ -4277,8 +4400,8 @@ impl<'a> View<'a> {
         let mut points = vec![p];
         points.extend(corners.iter().map(|c| [c[0] * 1000, c[1] * 1000]));
         // On the open ground the first line ends on its square's edge: the line goes on to the next portal the route
-        // crosses (its middle, the ground's frame), or the goal, so the walker is searched for again inside the next
-        // square, not on the edge between the two.
+        // crosses (where the route aims at it, the ground's frame), or the goal, so the walker is searched for again
+        // inside the next square, not on the edge between the two.
         let mut past = None;
         if !whole && node == self.ground {
             let edge = corners[corners.len() - 1];
@@ -4692,6 +4815,18 @@ impl Links for Town {
 
     fn in_turns(&self, link: Id) -> bool {
         self.read_link(link).is_some()
+    }
+
+    fn end_room(&self, body: Id, link: Id) -> Option<i64> {
+        let l = find_link(&self.link_at, &self.buildings, link)?;
+        let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
+        (self.size_of(body) == Size::Standard).then_some(())?;
+        l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
+    }
+
+    fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
+        let q = self.landing(self.size_of(body), node, at);
+        q.is_some_and(|q| (q.x, q.z) == (at.x, at.z))
     }
 
     fn lands_on(&mut self, body: Id) -> Option<crate::gaits::Ground> {
@@ -5367,8 +5502,9 @@ mod shared_ground_tests {
                 show(*n)
             );
         }
-        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself), and the open
-        // ground's pieces whose doorways onto the building the edit wrote. Nothing on any other node.
+        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself). A doorway the
+        // edit wrote onto the open ground changes only that piece's portals, which are the map's own (M21, #5558),
+        // never the shape it shares. Nothing on any other node.
         let apart = town.map.pieces_not_shared_with(&planner.map);
         assert_eq!(apart, town.map.pieces_not_shared_with(&check.map));
         let pieces = town.map.counts().0;

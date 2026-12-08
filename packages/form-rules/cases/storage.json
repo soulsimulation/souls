@@ -2785,6 +2785,246 @@
           "step": "put"
         }
       }
+    },
+    {
+      "name": "crate_restock_when_its_time_comes",
+      "act": {
+        "this": "x1",
+        "form": "restock"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:crate",
+            "fields": {
+              "apples": 0
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "wardrobe_restock_when_its_time_comes",
+      "act": {
+        "this": "x1",
+        "form": "restock"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:wardrobe",
+            "fields": {
+              "garments": 2
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "dresser_restock_when_its_time_comes",
+      "act": {
+        "this": "x1",
+        "form": "restock"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:dresser",
+            "fields": {
+              "garments": 2
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "bookcase_put_back_on_a_full_bookcase",
+      "act": {
+        "this": "x1",
+        "form": "put_back",
+        "args": {
+          "book": "w1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookcase",
+            "fields": {
+              "books": 120
+            }
+          },
+          "w1": {
+            "kind": "eden:book"
+          },
+          "b1": {
+            "hands": {
+              "left": "w1",
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1,
+        "detail": {
+          "field": "books",
+          "found": 120,
+          "wanted": {
+            "at_most": 119
+          }
+        },
+        "fix": null
+      }
+    },
+    {
+      "name": "bookshelf_put_back_on_a_full_bookshelf",
+      "act": {
+        "this": "x1",
+        "form": "put_back",
+        "args": {
+          "book": "w1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookshelf",
+            "fields": {
+              "books": 40
+            }
+          },
+          "w1": {
+            "kind": "eden:book"
+          },
+          "b1": {
+            "hands": {
+              "left": "w1",
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1,
+        "detail": {
+          "field": "books",
+          "found": 40,
+          "wanted": {
+            "at_most": 39
+          }
+        },
+        "fix": null
+      }
+    },
+    {
+      "name": "book_stack_put_back_on_a_full_stack",
+      "act": {
+        "this": "x1",
+        "form": "put_back",
+        "args": {
+          "book": "w1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:book_stack",
+            "fields": {
+              "books": 6
+            }
+          },
+          "w1": {
+            "kind": "eden:book"
+          },
+          "b1": {
+            "hands": {
+              "left": "w1",
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1,
+        "detail": {
+          "field": "books",
+          "found": 6,
+          "wanted": {
+            "at_most": 5
+          }
+        },
+        "fix": null
+      }
     }
   ]
 }

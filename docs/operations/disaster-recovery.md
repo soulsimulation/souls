@@ -19,7 +19,7 @@ nightly backup. Stages and paths are described in [operations](../operations.md)
 |---|---|
 | The restic repository | The off-host copy (`SIM_BACKUP_OFFSITE`), or the old host's disk if it is still readable |
 | The restic password | Kept outside the host (the maintainer's recovery key, [off-site copy](../operations.md#off-site-copy)); without it the backups cannot be opened |
-| A clean checkout of the commit to restore, with the Mars web asset overlay | The repository (`MARS_WEB_SRC`, see [release](../release.md#releasesh)) |
+| A clean checkout of the commit to restore, with the Mars web asset overlay | The repository (`MARS_WEB_SRC`, see [release](../history/release-until-0.157.md#releasesh)) |
 | Root SSH access to the new host | Deployment secrets (`SIM_DEPLOY_HOST`, `SIM_DEPLOY_USER`) |
 | Clerk public settings | The Clerk dashboard ([auth](auth.md)) |
 | DNS for the site name | The DNS provider (Cloudflare, proxied) |

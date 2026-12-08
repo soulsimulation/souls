@@ -1,0 +1,7 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:school_desk (Eden showcase S15, #6232): one Soul sits at the desk in its chair, another writes a page at it.",
+ "cases": [
+  {"name": "school_desk_sit_and_write", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "b2", "d1", "c1"]}, "d1": {"kind": "eden:school_desk"}, "c1": {"kind": "eden:chair"}, "b1": {"hands": {"left": null, "right": null}}, "b2": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "d1", "form": "sit_at","args": {"seat": {"node": "c1", "slot": "seat"}}}, "receipt": "sd1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "b1", "to": {"node": "c1", "slot": "seat"}}], "events": [{"event": "eden:sat_down", "node": "d1", "changes": [0]}]}}, {"actor": "b2", "act": {"this": "d1", "form": "write"}, "receipt": "sd2", "expect": {"verdict": "yes", "changes": [{"change": "set", "node": "d1", "field": "pages", "n": 28, "to": 1}], "events": [{"event": "eden:page_written", "node": "d1", "changes": [0]}]}}]}
+ ]
+}

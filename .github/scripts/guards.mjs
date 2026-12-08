@@ -65,6 +65,8 @@ const SKIP_FILES = new Set(['.github/scripts/guards.mjs', '.github/scripts/guard
 const ALLOWED_EMAIL = /(@(users\.)?noreply\.github\.com|@example\.(com|org|net)|\.(invalid|test|example|localhost)$|^noreply@|^git@github\.com$)/i;
 
 const HOME_PLACEHOLDER = /^(?:\.[^\s/\\]*|<[^>]*>?|\.\.\.|…|\*|\$\{?\w+\}?|(?:example|your|some|my|path|dir|placeholder)(?:[-_.][\w.-]*)?)$/i;
+/** The product's own public folder, `~/souls` (lower case): the same on every machine, so it names no device. */
+const HOME_PRODUCT = /^souls$/;
 /** The first segment after each `~/`, `$HOME/`, `${HOME}/` or `%USERPROFILE%\` in a line (empty for a bare prefix). */
 export const homeSegments = line => [...line.matchAll(/(?:^|[^\w$%~])(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)[/\\]([^\s/\\'"`),;:\]]*)/gi)].map(m => m[1]);
 const SSH_PLACEHOLDER_HOST = /^(?:host|hostname|server|remote|machine|example(?:\.\w+)*|[\w.-]*\.example(?:\.\w+)?|[\w.-]*\.(?:invalid|test))$/i;
@@ -96,7 +98,7 @@ export const SCRUB_RULES = [
   // Personal home directories (macOS, Windows). Linux service users such as /home/<service> are deployment config.
   ['home path', line => [...line.matchAll(/(?:^|[^\w.])(?:\/Users|[A-Z]:\\Users)[\\/]([^\\/\s'"`)]+)/g)].some(m => !PLACEHOLDER_USERS.test(m[1]))],
   // Home-relative paths name a real workspace unless they are a generic dotfile (`~/.cache/…`) or a placeholder.
-  ['private workspace path', line => homeSegments(line).some(seg => seg && !HOME_PLACEHOLDER.test(seg)) || /(?:~|\$HOME|\/)Eden\/team\b/.test(line)],
+  ['private workspace path', line => homeSegments(line).some(seg => seg && !HOME_PLACEHOLDER.test(seg) && !HOME_PRODUCT.test(seg)) || /(?:~|\$HOME|\/)Eden\/team\b/.test(line)],
   ['public IP address', line => [...line.matchAll(/(?<![\w.@-])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])/g)].some(m => publicIPv4(m[1]))],
   ['private host name', line => /\.ts\.net\b|\.(?:sslip|nip)\.io\b|\b[\w-]*macbook[\w-]*\b/i.test(line)],
   // Service users at any host; any user in an ssh/scp/sftp/mosh command; any user at a private IPv4 address.

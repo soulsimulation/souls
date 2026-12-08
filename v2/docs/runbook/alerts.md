@@ -27,13 +27,35 @@ fix.**
   WATCH_TOKEN=... node v2/tools/ops/watch/look.mjs --root /var/lib/souls/worlds --port 8091
   ```
 
-- **The watcher, off the machine:** `v2/tools/ops/watch/watch.mjs`, run each minute by any scheduler on another
-  machine (a timer, cron, a hosted function), or kept running with `--every 60`. A watcher on the machine would die
-  with it. GitHub's scheduled workflows run every 5 minutes at best, late under load: not a home for it.
+- **The watcher, off the machine:** `v2/tools/ops/watch/watch.mjs`, run every five minutes by this repository's
+  scheduled workflow, [`.github/workflows/watch.yml`](../../../.github/workflows/watch.yml), on a GitHub-hosted
+  runner. A watcher on the machine would die with it, and this one needs no machine at all. It asks the one instance,
+  `m1` (`v2/tools/ops/watch/instances.production.json`), and keeps its state between runs in the Actions cache
+  (`watch-state-<run id>`: world ids, check names and counters, nothing secret). With no state (the first run, or an
+  evicted cache) it does what a first run does: it tells what is in trouble now and only learns the counters.
+
+  **How late a message can be:** GitHub starts scheduled runs late when it is busy, often by 5 to 15 minutes, so
+  trouble that lasts is told within about 20 minutes, not two. A late message beats none. A small machine of our own
+  can take the job over later with the same command (`--every 60` keeps it running).
 
   ```text
-  node v2/tools/ops/watch/watch.mjs --instances instances.json --state watch-state.json --sink discord-dm
+  node v2/tools/ops/watch/watch.mjs --instances v2/tools/ops/watch/instances.production.json --state state.json --sink discord-webhook
   ```
+
+  It needs two repository secrets, set once by the owner: `WATCH_TOKEN` (the look's token) and
+  `WATCH_DISCORD_WEBHOOK` (the channel's webhook). With either missing a run prints `watcher: not configured` and
+  ends green. Its log and summary are public: a scheduled run prints counts only (`{"at":…,"looks":3,"down":0,"sent":0}`:
+  looks answered, checks down, messages sent), never a message, the token or the webhook.
+
+  - See its runs: `gh run list --workflow watch.yml`; one run's log: `gh run view <id> --log`.
+  - Send the test message: `gh workflow run watch.yml --ref main -f mode=test` (the channel gets `Souls watcher:
+    test message from the scheduled workflow`; the run is red when it is not delivered).
+  - Read production without a shell there: `-f mode=facts` (the slice's memory and cap, one row per world) or
+    `-f mode=restarts -f since=2026-12-01T00:00:00Z` (each world's unplanned restarts since then, by reason), then
+    `gh run view <id>`; the table is in the job summary. Both send nothing and change nothing. A world is named by its
+    slug only when the public world list has it; any other is `unlisted-<n>`.
+  - If the front door answers the runner 403 or a challenge page, the first message is `instance m1: HTTP 403`: the
+    owner allows automated readers on `/ops/watch`; nothing in the workflow works around it.
 
   `instances.json` is `{"instances": [{"name": "<short name>", "url": "https://<machine>/ops/watch", "token_env":
   "<VAR>"}]}`; the token lives in that environment variable, never in the file.
@@ -55,6 +77,27 @@ so a drill lowers it without touching the machine).
 `killed` is an event, not a state: when the slice's kill counter or a world's rose since the last run, or a world's
 restart record has a newer `exit oom-kill`, one message says so, with the world's name, and nothing follows it. A
 watcher's first run only learns the counters, so an old kill is never told.
+
+### The machine itself (#6378)
+
+The look also reads, without starting, stopping or waking anything: one `systemctl show` of the machine's units
+(`services`), the free space of the file system that holds the worlds root (`disk`), and the slice's task counter and
+cap (`tasks`, `pids.current` and `pids.max`). A unit should be up when it is one of `souls-directory`,
+`souls-agents`, `souls-origin`, `souls-alarms` or `souls-mcp` and its unit file is enabled, or when it is
+`souls-gateway@<world>` for a world that is awake or asleep (a sleeper's gateway holds its intents and asks for the
+wake). A stopped world's gateway, a disabled unit and a unit systemd does not know are not checked. Where there is no
+`systemctl` (a laptop), or with `--no-services`, `services` is null and nothing is told of them. The watcher judges:
+
+| code | when | what the owner does |
+|---|---|---|
+| `service down` | a unit that should be up is not `active` on all three looks (a state: one message, one on its end) | `systemctl status <unit>` and `journalctl -u <unit> -n 50` on the machine: read why it stopped. A gateway down means no agent reaches that world; the directory down means no pairing, sign-in, mailbox or new world; the relay (`souls-agents`) down means no agent reaches any created world |
+| `service restarting` | a unit's restart counter (`NRestarts`) rose by 3 or more since the last run (an event, said once). A release restarts the directory and the origin once each, under the bar; a counter that falls (a unit stopped and started by hand) is learned, not told | the same: its journal says why it keeps ending |
+| `disk` | free bytes under 10 % of the total on all three looks (`--disk-pct` on the watcher; a state) | find what grew (`du -xh -d1 /var/lib/souls`); archive a world or clear old run outputs. A world that cannot write ends `disk-failed (exited 87)` |
+| `full` | no room for one more world by the directory's own rule (#5491): the slice's anon × 5/4 + a new world (1 GiB, `--new-world-gb`) × 5/4 + a reserve (2 GiB, `--reserve-gb`) over its memory cap, or its tasks + 45 over its task cap (a state) | new worlds are being refused with "This machine is full"; archive a world nobody uses, or follow the scaling plan ([world-restarting.md](world-restarting.md)) |
+
+A message is a reason to look, never to restart: the watcher restarts nothing, and a restart by hand hides the cause.
+`-f mode=facts` prints each service's row, the disk's free share, the tasks and `room for N more worlds`; a gateway is
+named by its world's public name.
 
 ## Unplanned restarts
 
@@ -130,7 +173,7 @@ test world's look server for two minutes and see the message arrive, then its re
 
 Run as the release owner, from the operator's machine, once the release carrying #5490 is on the production host
 (`/srv/sim-worlds/production` holds `v2/tools/ops/watch/`). `PROD` and `WATCHER` are the ssh targets of the production
-host and of the watcher's machine (Saturn: always on, not the production host); set them in your shell first. Nothing
+host and of a watcher's machine, when one is used instead of the workflow; set them in your shell first. Nothing
 here restarts a world.
 
 1. The look on production: a token, its files in `/usr/local/lib/souls/watch` (`install.sh watch`: the souls user
@@ -146,17 +189,17 @@ here restarts a world.
    bash $P/install.sh watch /usr/local/lib/souls/watch
    install -m 644 $P/units/souls-watch-look.service /etc/systemd/system/souls-watch-look.service
    systemctl daemon-reload; systemctl enable --now souls-watch-look; sleep 2; . /etc/souls/watch.env
-   curl -s -o /dev/null -w "look %{http_code}" -H "Authorization: Bearer $WATCH_TOKEN" http://127.0.0.1:8091/ops/watch; echo'
+   ss -ltn "sport = :8091" | grep -q LISTEN && echo "look listening on 8091"'
    ```
 
-2. The route, `/ops/watch` to that look, added to the live front door before its last `handle {` (the same lines as
-   `v2/tools/ops/proxy/soul-game-moved.caddy`): once only, the file kept as `/etc/caddy/soul-game.caddy.before-watch`,
+2. The route, `/ops/watch` to that look, added to the live front door before its last `handle {` (the lines are
+   taken from `v2/tools/ops/proxy/soul-game-moved.caddy`): once only, the file kept as `/etc/caddy/soul-game.caddy.before-watch`,
    and put back if Caddy refuses it.
 
    ```bash
    ssh "$PROD" 'F=/etc/caddy/sites/soul-game.caddy; set -e
    grep -q "handle /ops/watch" "$F" || { cp -a "$F" /etc/caddy/soul-game.caddy.before-watch
-     node -e '\''const fs=require("fs"),f=process.argv[1],s=fs.readFileSync(f,"utf8"),a="\n  handle {\n";if(s.split(a).length!==2)throw Error("expected one catch-all handle");fs.writeFileSync(f,s.replace(a,"\n  handle /ops/watch {\n    header X-Robots-Tag \"noindex, nofollow\"\n    reverse_proxy localhost:8091\n  }"+a))'\'' "$F"; }
+     node -e '\''const fs=require("fs"),[f,src]=process.argv.slice(1),s=fs.readFileSync(f,"utf8"),a="\n  handle {\n",b=fs.readFileSync(src,"utf8").match(/\n  handle \/ops\/watch \{\n[^}]*\}/);if(!b||s.split(a).length!==2)throw Error("expected one catch-all handle, and the watch block in "+src);fs.writeFileSync(f,s.replace(a,b[0]+a))'\'' "$F" /srv/sim-worlds/production/v2/tools/ops/proxy/soul-game-moved.caddy; }
    if caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then systemctl reload caddy; else cp -a /etc/caddy/soul-game.caddy.before-watch "$F"; echo "refused: file put back"; exit 1; fi
    . /etc/souls/watch.env; curl -s -o /dev/null -w "soul.game/ops/watch %{http_code}" -H "Authorization: Bearer $WATCH_TOKEN" https://soul.game/ops/watch; echo
    curl -s -o /dev/null -w "without the token %{http_code}" https://soul.game/ops/watch; echo'
@@ -164,7 +207,8 @@ here restarts a world.
 
    Expected: `200`, then `401`.
 
-3. The watcher on `$WATCHER`, each minute: a checkout of this repository, the look's token copied across without
+3. The watcher. Its home is the scheduled workflow (above): add the two repository secrets, then send the test
+   message. Only when a machine of our own takes the job over, on `$WATCHER`, each minute: a checkout of this repository, the look's token copied across without
    being printed, and the Discord channel's webhook in `~/.config/notify/webhooks/souls.url` (one line, mode 600,
    put there by the owner). The watcher asks over IPv4 first: the watcher's machine had no working IPv6 route on 29 Nov,
    and a look tried over it timed out (a false `unreachable`). Node 20 or later.
@@ -180,7 +224,7 @@ here restarts a world.
    ssh "$WATCHER" '(crontab -l 2>/dev/null | grep -v souls-watch; echo "17 * * * * cd \$HOME/.souls-watch && git pull -q --ff-only"; echo "* * * * * cd \$HOME/.souls-watch && set -a; . \$HOME/.config/souls-watch/env; set +a; DISCORD_WEBHOOK_FILE=\$HOME/.config/notify/webhooks/souls.url node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances \$HOME/.config/souls-watch/instances.json --state \$HOME/.config/souls-watch/state.json --sink discord-webhook >> \$HOME/.config/souls-watch/watch.log 2>&1") | crontab -'
    ```
 
-   The dry run prints one line (`{"at":...,"down":[],"sent":0}` on a healthy machine) and no message.
+   The dry run prints one line (`{"at":...,"looks":3,"down":0,"sent":0}` on a healthy machine) and no message.
 
 4. One real message: a run with the memory threshold lowered below what the machine holds now, on its own state
    file, so it says `memory` and then, put back at 85 %, its recovery; both arrive in the channel.
@@ -199,6 +243,76 @@ A watcher that dies is silent. Each look writes `$WORLDS_ROOT/watcher.json` (`at
 health page (O21, `/ops/health`) shows it in each world's Watcher row: a time more than a couple of minutes old means
 the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
 sent).
+
+## The canary
+
+The watcher says a process is alive; the canary (#6532, `v2/tools/ops/watch/canary.mjs`) says a Soul can connect and
+act right now, and how long that takes. It is the second job of the watcher's scheduled workflow
+(`.github/workflows/watch.yml`, the same schedule line, `2-59/5 * * * *`), off the machine, through the public address:
+one marked test Soul of the unlisted world `release-probe`, with no mind, that says nothing. Each run fetches the
+released client as a new person does (`<world>/soul.mjs`, else `eden.mjs`, checked against its `.sha256`) into the
+canary's Souls folder, writes the Soul's two home files (`config.json`, `credentials.json`) there from the secret
+`CANARY_SOUL`, and runs the client in that folder: the client in the canary's Souls folder is given as
+`--client "$HOME/souls/soul.mjs"`. The steps, each with a 60 s limit and the whole run under 4 minutes, so runs never
+stack: `start`; `status` each second until it says connected, synced and in the world (`signin_s`); `act wave --wait`
+(`receipt_s`); `quit`, always, so each run measures a fresh connection.
+
+Each run appends one line to `canary.jsonl` (kept eight days in the Actions cache, `canary-state-*`): `at`, `ok`, the
+step that failed and its refusal's name, `signin_s`, `receipt_s`, the client's version, the version the world serves,
+the world's build, and `woke: true` when the look (`WATCH_TOKEN`) said the world was asleep at the start (it then
+measures the wake too). The run's public log is one line of counts; each run's job summary has the day so far (UTC),
+the same as `node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
+worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
+
+### Making the test Soul (once, the owner)
+
+From any machine with Node 22.18 or later and `gh` signed in to this repository, in a checkout of it. The token goes
+from the client's home straight into the secret: it is never printed, and the folder is removed afterwards.
+
+```bash
+CANARY_DIR=$(mktemp -d) && (cd "$CANARY_DIR" && curl -fsSO https://soul.game/w/release-probe/eden.mjs \
+  && curl -fsSO https://soul.game/w/release-probe/eden.mjs.sha256 && shasum -a 256 -c eden.mjs.sha256 \
+  && node eden.mjs pair https://soul.game/w/release-probe/ --name Canary)
+```
+
+It prints a request code. On the directory machine, approve it as an operator test Soul ([test-souls.md](test-souls.md)):
+
+```bash
+node v2/tools/ops/test-soul approve release-probe <code> --directory "$DIRECTORY_ORIGIN"
+```
+
+Back on the first machine: start it, see it stand in the world and wave once, end it, and make the secret.
+
+```bash
+(cd "$CANARY_DIR" && node eden.mjs start && sleep 5 && node eden.mjs status | grep -o '"in_world":[a-z]*' \
+  && node eden.mjs act wave --wait | grep -o '"phase":"[a-z]*"' && node eden.mjs quit)
+node v2/tools/ops/watch/canary.mjs --pack "$CANARY_DIR/.souls" | gh secret set CANARY_SOUL --repo soulsimulation/souls
+rm -rf "$CANARY_DIR"
+gh workflow run watch.yml --ref main
+```
+
+Expected: `"in_world":true`, then `"phase":"done"`; the dispatched run's `canary` job prints one line with `"ok":true`.
+The job needs `WATCH_DISCORD_WEBHOOK` too (the watcher's step 3 above); without either secret it prints
+`canary: not configured` and ends green. `--pack` refuses to print to a terminal. To retire the Soul:
+`node v2/tools/ops/test-soul retire <soul> --directory "$DIRECTORY_ORIGIN"` and `gh secret delete CANARY_SOUL`.
+
+### What its messages mean
+
+Two failed runs in a row send one message; the first good run after them sends one; nothing in between. A message
+that could not be sent is sent on the next run. A failed run is a reason to look, never to restart anything: a
+restart by hand hides the cause.
+
+| message | what failed | where to look |
+|---|---|---|
+| `... the last failed at fetch: http-404` (or another `http-<n>`) | the client is not served at the world's address | the front door's routes for `/w/release-probe/` (#6338 to #6342 were this) |
+| `... at fetch: checksum` | the served client is not the bytes its `.sha256` names | the served set on the machine (`/usr/local/lib/souls/client`) |
+| `... at start: <refusal>` | the client could not start or sign in; `token.refused` means the Soul was retired or its token revoked | the directory and the gateway; a retired Soul is made again (above) |
+| `... at status: not-connected` | the client never connected in 60 s | the gateway of `release-probe`, the front door's socket route, and whether the world woke (the watcher's messages) |
+| `... at status: not-in-world` or `syncing` | connected, but its body is not in its copy in 60 s | the world's log; a body gone from the world |
+| `... at act: <refusal>` | the world refused the wave by that name | the world's log for that refusal |
+| `... at act: timeout` or `still-running` | the wave's receipt did not end in 60 s | a stalled world (the watcher's `stalled` or `lag`) |
+| `... at quit: <refusal>` | the client's background process did not end | the client's release (it ended with the runner) |
+| `Souls recovered: the canary Soul acts on production again (...)` | a good run after a told failure, with its two times | nothing |
 
 ## The proof run
 

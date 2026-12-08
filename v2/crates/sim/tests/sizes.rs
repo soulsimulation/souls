@@ -160,6 +160,9 @@ fn a3_a_change_to_a_larger_size_that_does_not_fit_or_has_no_exit_is_refused() {
     let who = replica::pose::fixture(1);
     // A radius takes the class at or above it; one over the largest is refused.
     assert_eq!(Size::for_radius(250).unwrap(), Size::Standard);
+    assert_eq!(Size::for_radius(281).unwrap(), Size::Medium);
+    assert_eq!(Size::for_radius(390).unwrap(), Size::Medium);
+    assert_eq!(Size::for_radius(391).unwrap(), Size::Large);
     assert_eq!(Size::for_radius(500).unwrap(), Size::Large);
     assert_eq!(Size::for_radius(501).unwrap(), Size::Giant);
     assert_eq!(Size::for_radius(1301).unwrap_err().name, "body-too-large");

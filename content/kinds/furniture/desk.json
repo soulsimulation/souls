@@ -45,8 +45,7 @@
     "card": "A writing desk with a drawer: sit at it and write a page.",
     "work": "work",
     "writing_desk": "writing desk",
-    "write": "write",
     "pages": "pages"
   },
-  "card": { "text": "card", "category": "work", "synonyms": ["writing_desk", "write"] }
+  "card": { "text": "card", "category": "work", "synonyms": ["writing_desk"] }
 }

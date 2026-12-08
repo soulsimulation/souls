@@ -202,6 +202,26 @@
           "kind": "eden:garment",
           "into": "actor_hand",
           "event": "taken"
+        },
+        {
+          "change": "timer",
+          "form": "restock",
+          "after_us": 600000000,
+          "event": "restock_due"
+        }
+      ]
+    },
+    "restock": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "garments",
+          "to": 9,
+          "event": "restocked"
         }
       ]
     }
@@ -281,14 +301,27 @@
     "storage": "storage",
     "drawers": "drawers",
     "bureau": "bureau",
-    "howto_dress": "Open a drawer (top, middle or bottom), take a garment with a hand free, then close it."
+    "howto_dress": "Open a drawer (top, middle or bottom), take a garment with a hand free, then close it.",
+    "chest_of_drawers": "chest of drawers",
+    "top": "top",
+    "dresser_top": "dresser top"
   },
   "card": {
     "text": "card",
     "category": "storage",
     "synonyms": [
+      "chest_of_drawers",
       "drawers",
       "bureau"
+    ],
+    "parts": [
+      {
+        "name": "top",
+        "aka": [
+          "dresser_top"
+        ],
+        "at": "on_top"
+      }
     ]
   },
   "howtos": {

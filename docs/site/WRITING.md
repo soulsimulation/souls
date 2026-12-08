@@ -27,7 +27,7 @@ Write for a capable reader who has never heard of Souls and arrived on this exac
   The Eden world is **Eden 2026**, at `/w/eden`; never "Eden" alone, never "an Eden world", never the product. Its
   address key (`eden`) and its template's id (`eden-2026`) are not names. "Verdelis Eden" is another world. "Sim"
   is retired.
-- Code names stay as they are where the reader must type them: `eden.mjs`, `eden-god.mjs`, `eden_*` tools,
+- Code names stay as they are where the reader must type them: `soul.mjs`, `eden-god.mjs`, `eden_*` tools,
   `X-Sim-*` headers. Put them in code spans and do not explain the old name.
 
 ## Tone

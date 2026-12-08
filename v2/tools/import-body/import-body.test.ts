@@ -12,7 +12,7 @@ import { deflateSync } from 'node:zlib';
 import { authorGhost } from '../../../tools/body-authoring/ghost/author.mjs';
 import { authorPip } from '../../../tools/body-authoring/robot/author.mjs';
 import { decodeMesh } from '../../web/src/crowd/lod.ts';
-import { importBody, Refused, SIMPLE_TRIANGLES, SIZES } from './import-body.ts';
+import { importBody, LOCOMOTION, measure, Refused, SIMPLE_TRIANGLES, SIZES } from './import-body.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const dir = mkdtempSync(join(tmpdir(), 'import-body-test-'));
@@ -113,6 +113,16 @@ test('A1: Pip from the kit is admitted, measured across its clips', { skip: !exi
   console.log(JSON.stringify({ kind: b.kind, size: b.size, radiusMm: b.radiusMm, heightMm: b.heightMm, clips: b.clips, resources: b.resources.map(([n]) => n), simple: b.simple.triangles }));
   assert.deepEqual(b.clips, ['Idle', 'Walk', 'Dance_Loop', 'Standby_Loop']);
   assert.ok(b.resources.some(([n, c, slot]) => n === 'souls:gripper-left' && c === 2 && slot === 1));
+});
+
+test('#6265: a footprint is measured standing and walking; a gesture plays but does not widen it', { skip: !existsSync(PIP_SOURCE) && 'Pip\'s source mesh is not pulled (pnpm assets:pull)' }, async () => {
+  const bytes = Buffer.from(authorPip({ source: PIP_SOURCE }).bytes);
+  const [walking, every] = [await measure(bytes), await measure(bytes, undefined, 'all-clips')];
+  console.log(JSON.stringify({ walkingMm: Math.ceil(walking.radius * 1000), allClipsMm: Math.ceil(every.radius * 1000) }));
+  assert.ok(walking.radius < every.radius, 'its dance reaches wider than it stands or walks');
+  assert.equal(walking.height, every.height, 'its height is its first pose either way');
+  assert.deepEqual(walking.clips, every.clips, 'every clip is still posed and listed');
+  assert.ok(LOCOMOTION.every((c) => !['Dance_Loop', 'Standby_Loop'].includes(c)));
 });
 
 test('A3: a file over each limit is refused naming the field, the measured value and the limit', async () => {

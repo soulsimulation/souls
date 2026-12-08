@@ -2,12 +2,13 @@
 // (HomeSoulBody.tsx, loaded on open; the picture shows until it is drawn), and on the right its name, age, description
 // and the worlds it lives in. A world opens at the Soul's link with the camera following it. The modal closes on Esc,
 // the backdrop or the close button. Loaded beside the read by HomeSouls.tsx.
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { Nothing, lazyPart } from '../optional-part.tsx';
 import { soulFragment } from '../soul-link.ts';
 import type { HomeSoul } from './HomeSouls.tsx';
 
 const loadBody = () => import('./HomeSoulBody.tsx');
-const SoulBody = lazy(loadBody);
+const SoulBody = lazyPart('Body', () => loadBody().then((m) => m.default), Nothing);   // #6356: a failure keeps the picture
 
 /** The world opened at its Soul link, asking the camera to follow the Soul (Shell.tsx reads `follow`). */
 export function followLink(worldUrl: string, soulId: string) {

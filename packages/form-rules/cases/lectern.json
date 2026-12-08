@@ -1,0 +1,9 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:lectern (Eden showcase S15, #6232): a Soul takes the lectern to speak from behind it, then steps down; one speaker at a time.",
+ "cases": [
+  {"name": "lectern_take_every_need_met", "act": {"this": "l1", "form": "take_the_lectern", "args": {"place": {"node": "l1", "slot": "lectern"}}}, "state": {"actor": "b1", "nodes": {"l1": {"kind": "eden:lectern"}, "b1": {"hands": {}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes", "read": [["l1/slot/lectern", 0]]}},
+  {"name": "lectern_take_someone_stands_there", "act": {"this": "l1", "form": "take_the_lectern", "args": {"place": {"node": "l1", "slot": "lectern"}}}, "state": {"actor": "b1", "nodes": {"l1": {"kind": "eden:lectern", "slots": {"lectern": ["b2"]}}, "b1": {"hands": {}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "slot_taken", "need": 0, "detail": {"node": "l1", "slot": "lectern"}, "fix": null}},
+  {"name": "lectern_step_down_every_need_met", "act": {"this": "l1", "form": "step_down"}, "state": {"actor": "b1", "nodes": {"l1": {"kind": "eden:lectern", "links": {"speaker": ["b1"]}, "slots": {"lectern": ["b1"]}}, "b1": {"hands": {}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes", "read": []}}
+ ]
+}

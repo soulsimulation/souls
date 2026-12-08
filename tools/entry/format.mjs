@@ -20,6 +20,8 @@ export const FORMAT = 'souls-entry/1';
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
   looks: 20, text: 21, card: 22, howtos: 23, building: 24});
 export const BESIDE_FROM = 20;
+/** The key naming the short file an entry is written from (#6478): no section, never hashed. */
+export const FROM = 'from';
 /** Sections a later task defines. Until it lands, an entry that carries one is refused with that task's name. */
 export const RESERVED = Object.freeze({reactions: 'SA-F15'});
 
@@ -44,6 +46,8 @@ export const RECORD_TYPES = Object.freeze(['bool', 'enum', 'int', 'duration']);
 /** The largest bound a list may declare: it is set whole on every change, so it stays in tens (Engine v2 F11, #2774). */
 export const LIST_MOST = 100;
 export const RECORD_FIELDS_MOST = 8;
+/** A card names at most this many of its kind's parts (#6449). */
+export const CARD_PARTS_MOST = 12;
 /** Whole-number units for an `int` field; a rate is `<unit>/s`. Durations are their own type, in microseconds. */
 export const UNITS = Object.freeze(['count', 'mm', 'g', 'mg', 'mC', 'permille']);
 /** The audience rules a field may declare: the one closed list (SA-F8, #2849). A rule names a link type, never a Soul;
@@ -149,6 +153,8 @@ export function validateEntry(entry) {
     if (key === 'hatch') err(key, 'a hatch is declared by the form that uses it, under its "hatch" key; there is no section of this name');
     else if (key in RESERVED) err(key, `section "${key}" is not defined yet; ${RESERVED[key]} adds it`);
     else if (key === 'extends') err(key, 'a published kind is written out in full; it extends nothing');
+    // #6478: an entry written by tools/entry/activity.mjs names its short file first. A comment, in no section and no hash.
+    else if (key === FROM) { if (!(typeof entry.from === 'string' && /^content\/activities\/[a-z0-9_/-]+\.json$/.test(entry.from))) err(key, 'the short file this entry is written from, "content/activities/<name>.json"'); }
     else if (!(key in SECTIONS)) err(key, `unknown section "${key}"`);
   }
   if (entry.format !== FORMAT) err('format', `must be "${FORMAT}"`);
@@ -202,7 +208,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -216,6 +222,7 @@ export function validateEntry(entry) {
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
     // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
     if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
+    if (s.arrange !== undefined) arrange(s, points, `${p}.arrange`, err);
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);
@@ -240,7 +247,7 @@ export function validateEntry(entry) {
   }
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
-  if (entry.card !== undefined) card(entry.card, text, err);
+  if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {
     const p = `howtos.${name}`;
     if (!isObj(h)) { err(p, 'a how-to is an object'); continue; }
@@ -250,6 +257,22 @@ export function validateEntry(entry) {
     else h.steps.forEach((s, i) => { if (!isObj(s) || !(s.form in forms)) err(`${p}.steps.${i}.form`, 'names a form of this kind'); });
   }
   return errors;
+}
+
+// #6479: how a body slot's several places stand (replica::arrange): a shape, its spacing, and which way each faces.
+const ARRANGE_SHAPES = Object.freeze(['grid', 'rows', 'line', 'pairs']);
+const ARRANGE_FACINGS = Object.freeze(['front', 'centre', 'partner']);
+function arrange(s, points, p, err) {
+  const a = s.arrange;
+  if (!isObj(a)) { err(p, 'an object: {shape, apart_mm, row_mm, facing}'); return; }
+  only(a, ['shape', 'apart_mm', 'row_mm', 'facing'], p, err);
+  if (!(s.admits === 'body' && isInt(s.most) && s.most > 1)) err(p, "a body's slot of several places only");
+  if (a.shape !== undefined && !ARRANGE_SHAPES.includes(a.shape)) err(`${p}.shape`, `one of ${ARRANGE_SHAPES.join(', ')}`);
+  for (const k of ['apart_mm', 'row_mm']) if (a[k] !== undefined && !(isInt(a[k]) && a[k] > 0)) err(`${p}.${k}`, 'whole millimetres above zero');
+  const f = a.facing;
+  if (f === undefined) return;
+  if (f === 'partner' && a.shape !== 'pairs') err(`${p}.facing`, 'partner is for pairs: the two of a pair face each other');
+  else if (!(ARRANGE_FACINGS.includes(f) || (typeof f === 'string' && Object.hasOwn(points, f)))) err(`${p}.facing`, `one of ${ARRANGE_FACINGS.join(', ')}, or a point of this entry each place faces`);
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.
@@ -275,11 +298,11 @@ function section(entry, key, err) {
   return v;
 }
 
-// A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word and
-// synonyms. All are words, so all are named by reference to the text table.
-function card(c, text, err) {
+// A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word,
+// synonyms, and its named parts (#6449). All are words, so all are named by reference to the text table.
+function card(c, text, points, slots, err) {
   if (!isObj(c)) { err('card', 'an object'); return; }
-  only(c, ['text', 'category', 'synonyms'], 'card', err);
+  only(c, ['text', 'category', 'synonyms', 'parts'], 'card', err);
   if (!(typeof c.text === 'string' && c.text in text)) err('card.text', 'names an entry of the text table');
   if (c.category !== undefined) {
     if (!(typeof c.category === 'string' && c.category in text)) err('card.category', 'names an entry of the text table (one word)');
@@ -288,6 +311,25 @@ function card(c, text, err) {
   if (c.synonyms !== undefined) {
     if (!Array.isArray(c.synonyms) || c.synonyms.length === 0) err('card.synonyms', 'a list of names of the text table');
     else c.synonyms.forEach((k, i) => { if (!(typeof k === 'string' && k in text)) err(`card.synonyms.${i}`, 'names an entry of the text table (the words themselves are not written here)'); });
+  }
+  // A named part ("the pool table's break end") is words for one point or slot of the kind, never a node.
+  if (c.parts !== undefined) {
+    if (!Array.isArray(c.parts) || c.parts.length === 0 || c.parts.length > CARD_PARTS_MOST) { err('card.parts', `a list of one to ${CARD_PARTS_MOST} named parts`); return; }
+    c.parts.forEach((part, i) => {
+      const p = `card.parts.${i}`;
+      if (!isObj(part)) { err(p, 'a part is an object, {"name", "aka", "at"}'); return; }
+      only(part, ['name', 'aka', 'at'], p, err);
+      const words = (k, at) => {
+        if (!(typeof k === 'string' && k in text)) err(at, 'names an entry of the text table (the words themselves are not written here)');
+        else { const n = text[k].trim().split(/\s+/).length; if (n > 3) err(at, `one to three words: its text entry has ${n}`); }
+      };
+      words(part.name, `${p}.name`);
+      if (part.aka !== undefined) {
+        if (!Array.isArray(part.aka) || part.aka.length === 0) err(`${p}.aka`, 'a list of names of the text table');
+        else part.aka.forEach((k, j) => words(k, `${p}.aka.${j}`));
+      }
+      if (!(typeof part.at === 'string' && (Object.hasOwn(points, part.at) || Object.hasOwn(slots, part.at)))) err(`${p}.at`, 'names a point or a slot of this entry');
+    });
   }
 }
 
@@ -348,27 +390,26 @@ function children(table, err) {
 
 /** Stock: the things a container is known to hold, yielded when taken (SA-F12, #2851). A stock is a count in an int
  *  state field that is capped at both ends, so it runs out; taking makes one thing in the actor's hand and lowers the
- *  count in the same batch; it may refill, one more every so long, up to its cap. Free to take for now: buying, lending
+ *  count in the same batch (#6369: the engine binds the take as the make and the count by -1). It fills again only by a
+ *  form: its take arms a world form by "timer", and that form sets the count (#6369). Free to take for now: buying, lending
  *  and debts are not here. What a stocked thing carries by reference (a book's title and first page) comes from a
  *  library the world's creator supplies; the entry only names the text fields. */
-export const STOCK_KEYS = ['kind', 'count', 'take', 'carries', 'refill'];
+export const STOCK_KEYS = ['kind', 'count', 'take', 'carries'];
 function stock(entry, err) {
   const table = section(entry, 'stock', err), state = section(entry, 'state', err), forms = section(entry, 'forms', err);
   for (const [name, s] of Object.entries(table)) {
     const p = `stock.${name}`;
     if (!IDENT.test(name)) err(p, 'a stock name is lower_snake_case');
-    if (!isObj(s)) { err(p, 'a stock is an object: {"kind", "count", "take", "carries", "refill"}'); continue; }
-    only(s, STOCK_KEYS, p, err);
+    if (!isObj(s)) { err(p, 'a stock is an object: {"kind", "count", "take", "carries"}'); continue; }
+    const {refill, ...keys} = s;
+    if (refill !== undefined) err(`${p}.refill`, 'a stock fills again by a form, not a key: its take arms a world form by "timer", and that form sets the count');
+    only(keys, STOCK_KEYS, p, err);
     if (entry.owner !== 'thing') err(p, 'a thing holds stock');
     if (!(typeof s.kind === 'string' && KIND.test(s.kind))) err(`${p}.kind`, 'the kind it yields, "namespace:name"');
     const f = state[s.count];
     if (!(typeof s.count === 'string' && isObj(f))) err(`${p}.count`, 'names a state field of this kind: how many are left');
     else if (!(f.type === 'int' && f.unit === 'count' && f.min === 0 && isInt(f.max) && f.max > 0 && isInt(f.default) && f.default >= 0 && f.default <= f.max)) err(`${p}.count`, `"${s.count}" is an int field in unit count with a min of 0 and a max above 0, its default within them: stock is a count and it runs out`);
     if (s.carries !== undefined && !(Array.isArray(s.carries) && s.carries.length > 0 && s.carries.length <= 4 && s.carries.every(c => typeof c === 'string' && IDENT.test(c)))) err(`${p}.carries`, 'one to four text fields of the yielded kind that come by reference from the world\'s library (a book\'s title and first page)');
-    if (s.refill !== undefined) {
-      if (!isObj(s.refill)) err(`${p}.refill`, 'an object: {"every_us": whole microseconds}');
-      else { only(s.refill, ['every_us'], `${p}.refill`, err); if (!(isInt(s.refill.every_us) && s.refill.every_us > 0)) err(`${p}.refill.every_us`, 'one more every this long, whole microseconds above zero'); }
-    }
     const t = forms[s.take], tp = `${p}.take`;
     if (!(typeof s.take === 'string' && isObj(t))) { err(tp, 'names the form of this kind that takes one'); continue; }
     const needs = Array.isArray(t.needs) ? t.needs : [], effects = Array.isArray(t.effects) ? t.effects : [];
@@ -409,11 +450,6 @@ export function takeStock(entry, {name, fields = {}, opened = false, receipt, ha
     {change: 'set', field: s.count, n: entry.state[s.count].n, to: left - 1, by: -1}], event: s.take};
 }
 
-/** The count a refill reaches `us` microseconds after the count was `count`: one more every `every_us`, never above its cap. */
-export function refilled(entry, name, count, us) {
-  const s = entry.stock[name], cap = entry.state[s.count].max;
-  return s.refill ? Math.min(cap, count + Math.floor(us / s.refill.every_us)) : count;
-}
 
 /** Areas (SA-D6, #2861): what a kind says about resting on it, or about a part of its surroundings, where its shape cannot.
  *  Engine v2 E3 (#2777) reads a declared area first, then surfaces, then shape, so a kind writes an area only where shape
@@ -748,7 +784,15 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'places', 'move', 'on_beat', 'follows'], p, err);
+    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part'], p, err);
+    // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
+    // `turns: false` when its members are never turned to face the others (hands on a load).
+    if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
+    else if (isInt(r.least) && r.least > (isInt(links[name]?.most) ? links[name].most : 1)) err(`${p}.least`, 'at most the role\'s places (its link\'s most)');
+    if (r.turns !== undefined && r.turns !== false) err(`${p}.turns`, 'false, or left out');
+    // #6592: a plain join may take this role (left out: only when the role is optional).
+    if (r.open !== undefined && typeof r.open !== 'boolean') err(`${p}.open`, 'true or false, or left out');
+    rolePart(entry, r.part, `${p}.part`, err);
     // 0.135 G2: the role whose member follows the other's.
     if (r.follows !== undefined && r.follows !== true) err(`${p}.follows`, 'true, or left out');
     // 0.134 T3: the move begins on the world's beat, and again on the next after it ends, until the member leaves.
@@ -772,16 +816,37 @@ function roles(entry, err) {
   }
 }
 
+/** #6592: a role's part, what a member does while it holds the role: an act of the body's own kind (check.mjs looks it
+ *  up), while a state field of this entry has a value, on the world's beat. */
+function rolePart(entry, part, p, err) {
+  if (part === undefined) return;
+  if (!isObj(part)) { err(p, 'an object: {"act", "while", "on_beat"}'); return; }
+  only(part, ['act', 'while', 'on_beat'], p, err);
+  if (!(typeof part.act === 'string' && /^[a-z][a-z0-9_]*$/.test(part.act))) err(`${p}.act`, 'a form of the body\'s own kind, by name');
+  if (part.on_beat !== undefined && part.on_beat !== true) err(`${p}.on_beat`, 'true, or left out');
+  const w = part.while;
+  if (w === undefined) return;
+  if (!isObj(w)) { err(`${p}.while`, 'an object: {"field", "is"}'); return; }
+  only(w, ['field', 'is'], `${p}.while`, err);
+  const fd = isObj(entry.state) ? entry.state[w.field] : undefined;
+  if (!(typeof w.field === 'string' && isObj(fd))) { err(`${p}.while.field`, 'names a state field of this kind'); return; }
+  const v = w.is;
+  const ok = fd.type === 'bool' ? typeof v === 'boolean' : fd.type === 'enum' ? fd.values?.includes(v) : fd.type === 'int' ? isInt(v) : false;
+  if (!ok) err(`${p}.while.is`, `a value of field "${w.field}" (${fd.type}; a bool, enum or int field)`);
+}
+
 /** An activity's "now" line (SA-G1b, #2873), `roles.now`: a member of the activity's own section (17), so `now` is never a
- *  role's name. The role whose members have the floor, the enum field that is its stage, and the timed field counting down
- *  to its end. Each part is optional; no other key. */
+ *  role's name. The role or link whose ends have the floor (a link that is no role: a panel's floor, one speaker at a time,
+ *  #6092), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
+ *  key. */
 function nowLine(entry, err) {
   const n = isObj(entry.roles) ? entry.roles.now : undefined;
   if (n === undefined) return;
   if (!isObj(n)) { err('roles.now', 'an object: {"floor", "stage", "ends"}'); return; }
   const state = isObj(entry.state) ? entry.state : {};
   only(n, ['floor', 'stage', 'ends'], 'roles.now', err);
-  if (n.floor !== undefined && !(n.floor !== 'now' && n.floor in entry.roles)) err('roles.now.floor', 'names a role of this kind');
+  const links = isObj(entry.links) ? entry.links : {};
+  if (n.floor !== undefined && !(n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor])))) err('roles.now.floor', 'names a role or a link of this kind');
   if (n.stage !== undefined && state[n.stage]?.type !== 'enum') err('roles.now.stage', 'names an enum field of this kind');
   if (n.ends !== undefined && state[n.ends]?.type !== 'timed') err('roles.now.ends', 'names a timed field of this kind, counting down');
 }
@@ -1072,9 +1137,10 @@ function form(f, path, ctx, err) {
       else if (e.amount === 'room') { if (e.into === 'this' && ctx.state[lands]?.type === 'int' && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
       else if (!(isInt(e.amount) && e.amount > 0)) err(`${p}.amount`, 'a whole number above zero, a count argument, or "room"');
     } else if (e.change === 'timer') {
-      only(e, ['change', 'form', 'after_us', 'event'], p, err);
+      only(e, ['change', 'form', 'after_us', 'keep_pending', 'event'], p, err);
       if (ctx.forms[e.form]?.starts !== 'timer') err(`${p}.form`, 'names a form of this kind that a timer starts');
       if (!(isInt(e.after_us) && e.after_us > 0)) err(`${p}.after_us`, 'whole microseconds above zero');
+      if ('keep_pending' in e && e.keep_pending !== true) err(`${p}.keep_pending`, 'true, or left out to replace a pending timer');
     }
   });
 }
@@ -1246,7 +1312,7 @@ export function kindRefs(entry) {
 
 function split(entry, resolve) {
   const meaning = {}, beside = {};
-  for (const [k, v] of Object.entries(entry)) (SECTIONS[k] >= BESIDE_FROM ? beside : meaning)[SECTIONS[k]] = v;
+  for (const [k, v] of Object.entries(entry)) if (k !== FROM) (SECTIONS[k] >= BESIDE_FROM ? beside : meaning)[SECTIONS[k]] = v;
   // A referenced kind is covered by its own hash, so a change of meaning there renames this kind too.
   meaning.refs = kindRefs(entry).map(resolve);
   return {meaning, beside};

@@ -63,6 +63,12 @@ export function bodyPhrase(body:Body|null,place:string|null,now=Date.now()):stri
  if(body.state==='zombie')return `zombie, wandering${by(place)}${sinceText(body.since,now)}`;
  return `asleep${body.doing==='floating'?', floating':''}${by(place)}${sinceText(body.since,now)}`;
 }
+/** #6518: the owner's line under the status while the world walks its Soul away, or has: why, and what ends it. */
+export function whyAway(body:Body|null,name:string):string|null{
+ if(body?.state==='asleep')return `The world walked ${name} out of town to sleep an hour after its agent’s last act. Its next act brings it back.`;
+ if(body?.state==='zombie')return `The world is walking ${name} out of town: its agent has not acted for an hour. Its next act brings it back.`;
+ return null;
+}
 /** Visitors (and Explore rows) say Awake / Zombie / Asleep; an idle body is awake. */
 export function bodyWord(body:Body|null):'Awake'|'Zombie'|'Asleep'|null{
  return !body?null:body.state==='zombie'?'Zombie':body.state==='asleep'?'Asleep':'Awake';

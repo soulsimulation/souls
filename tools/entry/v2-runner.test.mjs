@@ -6,13 +6,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import v2Transport from './v2.mjs';
+import v2Transport, {named} from './v2.mjs';
+import {REASONS} from '../../packages/form-rules/src/rules.ts';
 import {loadCases, loadKinds} from '../../packages/form-rules/src/load.ts';
 
 const BIN = fileURLToPath(new URL('../../v2/target/release/entry-v2', import.meta.url));
 const unbuilt = existsSync(BIN) ? false : 'tools/entry/v2 is not built here (no Rust toolchain on this leg)';
 const all = loadKinds();
 const caseNamed = name => loadCases().find(([, c]) => c.name === name)[1];
+
+test("#6657: the world's kebab-case refusal is the rules' snake-case reason, by one rule; its code stays the world's", () => {
+  for (const r of [...REASONS, 'not_permitted']) {
+    const world = r.replaceAll('_', '-');
+    assert.deepEqual(named({verdict: 'no', reason: world, code: world}), {verdict: 'no', reason: r, code: world});
+  }
+  assert.deepEqual(named({verdict: 'yes'}), {verdict: 'yes'});
+});
 
 async function world(kinds) {
   const t = v2Transport({build: 'no'});

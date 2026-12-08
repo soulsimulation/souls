@@ -65,7 +65,7 @@
         { "need": "within_reach", "point": "soil" }
       ],
       "steps": [
-        { "step": "move", "move": "pick", "at": "soil" }
+        { "step": "move", "move": "tug", "at": "soil" }
       ],
       "effects": [
         { "change": "set", "field": "weeds", "to": false, "event": "weeded" },
@@ -108,10 +108,10 @@
       ],
       "effects": [
         { "change": "set", "field": "water", "to": 4000000, "rate": -15, "event": "watered" },
-        { "change": "timer", "form": "sprout", "after_us": 86400000000, "event": "sprout_due" },
-        { "change": "timer", "form": "leaf", "after_us": 86400000000, "event": "leaf_due" },
-        { "change": "timer", "form": "flower", "after_us": 86400000000, "event": "flower_due" },
-        { "change": "timer", "form": "fruit", "after_us": 86400000000, "event": "fruit_due" }
+        { "change": "timer", "form": "sprout", "after_us": 86400000000, "keep_pending": true, "event": "sprout_due" },
+        { "change": "timer", "form": "leaf", "after_us": 86400000000, "keep_pending": true, "event": "leaf_due" },
+        { "change": "timer", "form": "flower", "after_us": 86400000000, "keep_pending": true, "event": "flower_due" },
+        { "change": "timer", "form": "fruit", "after_us": 86400000000, "keep_pending": true, "event": "fruit_due" }
       ]
     },
     "pick": {
@@ -123,7 +123,7 @@
         { "need": "room" }
       ],
       "steps": [
-        { "step": "move", "move": "pick", "at": "soil" }
+        { "step": "move", "move": "tug", "at": "soil" }
       ],
       "effects": [
         { "change": "transfer", "field": "fruit", "from": "this", "into": { "arg": "basket" }, "amount": 3, "event": "picked" },
@@ -214,9 +214,11 @@
     "plant": "plant",
     "grow": "grow",
     "water": "water",
-    "harvest": "harvest",
     "weed": "weed",
-    "compost": "compost"
+    "compost": "compost",
+    "garden_bed": "garden bed",
+    "raised_bed": "raised bed",
+    "vegetable_patch": "vegetable patch"
   },
-  "card": { "text": "card", "category": "garden", "synonyms": ["plant", "grow", "water", "harvest", "weed", "compost"] }
+  "card": { "text": "card", "category": "garden", "synonyms": ["garden_bed", "raised_bed", "vegetable_patch", "grow"] }
 }

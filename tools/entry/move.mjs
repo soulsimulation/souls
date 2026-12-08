@@ -92,6 +92,67 @@ export function loadMoves(dir) {
   return out;
 }
 
+// A move's drawing (#6486), in content/draws/<move>.json beside the catalog: page data the engine never reads, so it
+// changes without a new move hash. It names a pose the page has (`pose`), or is made of keys (`keys`, a new pose as
+// data), or draws the move as a hand hold with the member it reaches (`hold`). `tools/entry/draws.mjs` writes the page's
+// module from these files.
+const DRAW_FLAGS = ['whole_body', 'loop', 'seated_ok', 'pair'];
+const DRAW_KEYS = ['pose', 'keys', 'hold', ...DRAW_FLAGS];
+const KEY_KEYS = ['at_permille', 'hands', 'lean_mrad', 'look_mrad', 'hop_mm'];
+
+/** Validate one drawing of `move` (its move record, or undefined when content/moves has none); `poses` are the page's
+ *  pose ids. Returns `{path, reason}` items; an empty list means it is accepted. */
+export function validateDraw(d, name, move, poses, reaching = new Set()) {
+  const errors = [];
+  const err = (path, reason) => errors.push({path, reason});
+  if (!isObj(d)) return [{path: '', reason: 'a drawing is a table'}];
+  if (!move) err('', `no move "${name}" in content/moves`);
+  for (const k of Object.keys(d)) if (!DRAW_KEYS.includes(k)) err(k, `unknown key; expected ${DRAW_KEYS.join(', ')}`);
+  for (const k of DRAW_FLAGS) if (d[k] !== undefined && typeof d[k] !== 'boolean') err(k, 'true or false');
+  const ways = ['pose', 'keys', 'hold'].filter(k => d[k] !== undefined);
+  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold: exactly one');
+  if (d.hold !== undefined && d.hold !== true) err('hold', 'true, or left out');
+  if (d.hold !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('hold', 'a hold is drawn with the member it reaches: no pose flags');
+  if (d.pose !== undefined && !poses.has(d.pose)) err('pose', `"${d.pose}" is not a pose the page has (activity-poses.ts)`);
+  if (d.keys !== undefined) {
+    // A drawing never overrides a published contact: a move the world puts a hand on a point with (its `contact`, a
+    // held point, or a form that makes it `at` a point of a thing) is drawn by the pose that goes there.
+    if (move?.contact !== undefined || move?.effector === 'held_point' || reaching.has(name)) err('keys', `"${name}" touches a point the world publishes; it is drawn by a pose that goes there, never by keys`);
+    if (!Array.isArray(d.keys) || d.keys.length === 0) { err('keys', 'a list of keys'); return errors; }
+    let last = -1, shape;
+    d.keys.forEach((key, i) => {
+      const at = `keys.${i}`;
+      if (!isObj(key)) { err(at, 'a key is a table'); return; }
+      for (const k of Object.keys(key)) if (!KEY_KEYS.includes(k)) err(`${at}.${k}`, `unknown key; expected ${KEY_KEYS.join(', ')}`);
+      if (!(Number.isSafeInteger(key.at_permille) && key.at_permille >= 0 && key.at_permille <= 1000)) err(`${at}.at_permille`, 'a whole thousandth of the move, 0 to 1000');
+      else if (key.at_permille <= last) err(`${at}.at_permille`, 'keys in order, each later than the one before');
+      else last = key.at_permille;
+      for (const k of ['lean_mrad', 'look_mrad', 'hop_mm']) if (key[k] !== undefined && !Number.isSafeInteger(key[k])) err(`${at}.${k}`, 'a whole number');
+      const hands = key.hands;
+      const ok = hands === null || (Array.isArray(hands) && hands.length === 2 && hands.every(h => h === null || (Array.isArray(h) && h.length === 3 && h.every(Number.isSafeInteger))));
+      if (!ok) { err(`${at}.hands`, 'null, or [left, right], each null or [forward, outward, up] in whole millimetres from its shoulder'); return; }
+      const s = hands === null ? 'none' : hands.map(h => (h ? 'goal' : 'rest')).join();
+      if (shape !== undefined && s !== shape) err(`${at}.hands`, 'each hand has a goal in every key or in none');
+      shape ??= s;
+    });
+  }
+  return errors;
+}
+
+/** A move's own length, µs: its phases but a held last one (a drawing of keys runs over it). */
+export const ownLength = m => Object.entries(m.phases).filter(([k]) => k !== 'hold_us').reduce((n, [, v]) => n + v, 0);
+
+/** Load and validate every drawing in a folder, against the moves loaded from content/moves and the page's pose ids. */
+export function loadDraws(dir, moves, poses, reaching = new Set()) {
+  const byName = new Map(moves.filter(r => r.move).map(r => [r.move.move, r.move]));
+  const out = [];
+  for (const f of readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
+    const name = f.slice(0, -5), {entry, errors} = parseEntry(readFileSync(join(dir, f), 'utf8'));
+    out.push({file: f, name, draw: entry, move: byName.get(name), errors: [...errors, ...(entry === undefined ? [] : validateDraw(entry, name, byName.get(name), poses, reaching))]});
+  }
+  return out;
+}
+
 if (isMain(import.meta.url)) {
   const dir = process.argv[2] ?? 'content/moves';
   let bad = 0;

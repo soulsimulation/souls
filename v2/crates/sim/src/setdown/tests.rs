@@ -16,6 +16,7 @@ use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope};
 use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
+use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::parse;
 use replica::time::Micros;
@@ -41,6 +42,8 @@ const FACTS: &str = concat!(
 const HOLDER: &str = "{1: \"test:holder\", 2: \"thing\", 6: {1: [\"thing\"], 2: [\"thing\"]}}";
 /// A hopscotch court chalked on the ground: 1 m by 3 m, flat.
 const HOPSCOTCH: &str = "{1: \"test:hopscotch\", 2: \"thing\", 7: {1: [1000, 0, 3000]}}";
+/// A carry weight, its geometry as the catalog's (`content/kinds/exercise/carry_weight.json`, #6320).
+const WEIGHT: &str = "{1: \"test:weight\", 2: \"thing\", 7: {1: [380, 280, 240]}}";
 
 fn content(path: &str) -> String {
     let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
@@ -74,13 +77,17 @@ struct Eden {
     nodes: BTreeMap<String, Id>,
     ground: Id,
     holder: Name,
-    /// The test kinds' full names: the holder, the hopscotch, the tent.
+    /// The test kinds' full names: the holder, the hopscotch, the tent, the weight.
     names: Vec<Name>,
     /// Today's def ref to its kind's full name.
     kinds_by_ref: BTreeMap<String, String>,
     mint: Minter,
     /// Each stand-in body's Soul, and the Souls not yet given a body.
     souls: BTreeMap<Id, Id>,
+    /// The stand-in bodies not of the standard class (#6320), as the clock's snapshot gives them.
+    sizes: BTreeMap<Id, Size>,
+    /// The planner as it was before #6320: every body kept clear by the standard class's radius.
+    cleared_as_standard: bool,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -110,23 +117,33 @@ fn header(root: Id, kinds: &[Name]) -> Header {
 fn eden() -> Eden {
     let text =
         std::fs::read_to_string(FACTS).expect("run v2/tools/import-eden/export/export.ts first");
+    eden_of(&text)
+}
+
+/// N2's small built test world (its open ground and buildings), for checks CI runs without the exported facts.
+fn built() -> Eden {
+    eden_of(&testworld::generate(1, 0).expect("the test world").text)
+}
+
+fn eden_of(text: &str) -> Eden {
     let Import {
         tree,
         mut rules,
         nodes,
         kinds: kinds_by_ref,
         ..
-    } = import_eden::load(&text).expect("Eden loads");
+    } = import_eden::load(text).expect("Eden loads");
     let [w, h, d] = bounds("containers/tent.json");
     let tent = format!("{{1: \"test:tent\", 2: \"thing\", 7: {{1: [{w}, {h}, {d}]}}}}");
-    let texts = [HOLDER, HOPSCOTCH, tent.as_str()];
+    let texts = [HOLDER, HOPSCOTCH, tent.as_str(), WEIGHT];
     let mut kinds = Kinds::default();
     let names = kinds.load(&[
         ("holder", HOLDER),
         ("hopscotch", HOPSCOTCH),
         ("tent", &tent),
+        ("weight", WEIGHT),
     ]);
-    assert_eq!(names.len(), 3, "{:?}", kinds.refused());
+    assert_eq!(names.len(), 4, "{:?}", kinds.refused());
     rules
         .kinds
         .extend(parse_kinds(&texts.join("\n")).expect("the test kinds"));
@@ -166,6 +183,8 @@ fn eden() -> Eden {
         ground,
         mint: Minter::new(Scope([0xe5; 16])),
         souls: BTreeMap::new(),
+        sizes: BTreeMap::new(),
+        cleared_as_standard: false,
         spare,
         start,
         log: Vec::new(),
@@ -275,6 +294,25 @@ impl Eden {
     /// A stand-in body for a new Soul, standing at `position` in `parent`'s frame on `surface`.
     fn body(&mut self, parent: Id, position: Vec3, surface: Id) -> Id {
         let soul = self.spare.remove(0);
+        let body = self.create(self.holder.clone(), parent, position, surface);
+        self.souls.insert(body, soul);
+        body
+    }
+
+    /// A new thing of `kind` at `position` in `parent`'s frame on `surface`.
+    fn create(&mut self, kind: Name, parent: Id, position: Vec3, surface: Id) -> Id {
+        self.create_with(kind, parent, position, surface, BTreeMap::new())
+    }
+
+    /// A new thing as [`Eden::create`] makes it, with `fields` (its solid boxes, as a world gives a placed thing).
+    fn create_with(
+        &mut self,
+        kind: Name,
+        parent: Id,
+        position: Vec3,
+        surface: Id,
+        fields: BTreeMap<u64, Value>,
+    ) -> Id {
         let body = self.mint.mint().unwrap();
         let e = (
             parent,
@@ -282,7 +320,7 @@ impl Eden {
             replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
                 change: replica::effects::Change::Create {
                     node: body,
-                    kind: self.holder.clone(),
+                    kind,
                     pose: Pose {
                         frame: Frame {
                             node: parent,
@@ -293,14 +331,13 @@ impl Eden {
                         support: Support::Surface { surface, height: 0 },
                     },
                     audience: Audience::Everyone,
-                    fields: BTreeMap::new(),
+                    fields,
                 },
                 rest: replica::effects::Rest::new(),
             }]),
         );
         let p = self.world_part(vec![e]);
         self.commit(p);
-        self.souls.insert(body, soul);
         body
     }
 
@@ -323,8 +360,9 @@ impl Eden {
         self.commit(p);
     }
 
-    /// Every stand-in body, as G2 judges it, and where each stands (root µm), which a set-down avoids.
-    fn bodies(&self) -> (Vec<Who>, Vec<Vec3>) {
+    /// Every stand-in body, as G2 judges it, and where each stands (root µm) with its size class, which a set-down
+    /// avoids.
+    fn bodies(&self) -> (Vec<Who>, Vec<(Vec3, Size)>) {
         let t = &self.town.tree;
         let mut whos = Vec::new();
         let mut at = Vec::new();
@@ -348,7 +386,11 @@ impl Eden {
                 has: HANDS,
                 crossing: None,
             });
-            at.push(root_of(t, body).unwrap().pos);
+            let size = match self.sizes.get(&body) {
+                Some(&s) if !self.cleared_as_standard => s,
+                _ => Size::Standard,
+            };
+            at.push((root_of(t, body).unwrap().pos, size));
         }
         (whos, at)
     }
@@ -753,5 +795,311 @@ fn the_seven_set_downs_in_eden() {
     println!("|---|---|---|---|---|---|");
     for r in &rows {
         println!("{r}");
+    }
+}
+
+/// A stand-in body's build in a size class, for the controller (#6320).
+fn build_of(size: Size) -> Build {
+    Build {
+        size,
+        height_mm: 1_750,
+        hover_mm: 0,
+    }
+}
+
+fn walker() -> replica::bodies::Family {
+    use replica::bodies::{Class, Family, Resource};
+    let r = |n: &str| Resource {
+        name: Name::new(n).unwrap(),
+        class: Class::Locomotion,
+        slot: None,
+    };
+    Family {
+        name: Name::new("souls:humanoid").unwrap(),
+        resources: vec![r("souls:leg-left"), r("souls:leg-right")],
+    }
+}
+
+impl Eden {
+    /// A body of class `size` placed at root point `p` on the open ground (its class's ground), as `body`.
+    fn stand_as(&self, body: Id, size: Size, p: Vec3) -> Result<crate::mover::Body, Refusal> {
+        let g = self.ground;
+        let s = &self.town.surfaces_for(size).expect("the class prepared")[&g];
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+        let at = Vec3::new(p.x, 0, p.z);
+        s.place_built(body, frame, at, Quat::IDENTITY, build_of(size))
+    }
+
+    /// The live map step of a set-down's part as the world prepares it (worldd `PreparedMaps::prepare_part`): the
+    /// part's ground rebuilt on the town's basis, and every body of a prepared class placed again on its class's
+    /// ground after it (`Rebuilt::prepare_rebind_surfaces`). Refused as the world refuses the set-down.
+    fn placed_again(&self, p: &Part) -> Result<(), Refusal> {
+        let g = self.ground;
+        let mut c = crate::controller::Controller::new();
+        let mut movers = Vec::new();
+        for (&body, &size) in &self.sizes {
+            let moved = self
+                .stand_as(body, size, self.pos(body))
+                .expect("the body stands on its class's ground before the set-down");
+            c.add_built(walker(), moved, build_of(size)).unwrap();
+            movers.push(c.build_basis(body).unwrap());
+        }
+        let (versions, basis) = (self.town.versions.clone(), self.town.basis());
+        let r = Town::rebuild(
+            self.town.tree.frozen(),
+            &self.header(),
+            g,
+            &versions,
+            &basis,
+            p,
+        )
+        .expect("the rebuild");
+        r.prepare_rebind_surfaces(&movers, g).map(|_| ())
+    }
+
+    /// A carry weight ([`WEIGHT`]) in `body`'s hand, with its solid box as a world gives a placed weight (field 12:
+    /// middle, half sizes, turn, foot and top, mm), so the ground is cut round it where it is set down.
+    fn weight_for(&mut self, body: Id) -> Id {
+        let kind = self.names[3].clone();
+        let g = self.ground;
+        let at = self.pos(body);
+        let row = [0u64, 0, 190, 120, 0, 0, 280].map(Value::Uint).to_vec();
+        let solids = BTreeMap::from([(
+            crate::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(row)]),
+        )]);
+        let w = self.create_with(kind, g, Vec3::new(at.x, 0, at.z), g, solids);
+        self.take(body, w);
+        w
+    }
+}
+
+/// #6320 (S14's stuck carry weight, #6314): a holder of the medium, large or giant class sets a carry weight down
+/// `here` on Eden's commons lawn. Before #6320 the planner kept the thing clear of every body by the standard class's
+/// radius (`cleared_as_standard`): the weight went down inside the holder's own class's clearance, where that class's
+/// ground is cut round it, and on a served Eden the world's map step then refused the set-down `off-surface` at the
+/// holder's own point, so the Soul held the weight for good. Now each body is kept clear by its own class's radius:
+/// the weight is at least that class's clearance from the holder, the set-down commits, and every body is placed
+/// again on its class's ground.
+#[test]
+#[ignore = "needs the exported Eden facts"]
+fn a_wider_holder_sets_a_weight_down_clear_of_its_own_class() {
+    // The commons lawn's open corner S14 left for group exercise (ground frame, m): x -2 to 5, z 16 to 21.
+    let lawn = Vec3::new(1_500_000, 0, 18_500_000);
+    let probe = Minter::new(Scope([0x63; 16])).mint().unwrap();
+    // The weight's narrower half (mm): its footprint reaches at least this far from its middle on every side.
+    let least_half = 120;
+    for size in [Size::Medium, Size::Large, Size::Giant] {
+        let clear = (size.radius_mm() + crate::ground::MARGIN + least_half) * 1000;
+        for old in [true, false] {
+            let mut e = eden();
+            e.town.prepare_classes([size]).unwrap();
+            e.cleared_as_standard = old;
+            let when = if old { "before" } else { "after" };
+            assert!(
+                e.stand_as(probe, size, lawn).is_ok(),
+                "{size:?} stands on the lawn"
+            );
+            let holder = e.on_ground(lawn);
+            e.sizes.insert(holder, size);
+            let w = e.weight_for(holder);
+            let (sd, p) = e
+                .plan(holder, What::Held(w), Word::Here, None, Facing::AsItWas)
+                .unwrap_or_else(|r| panic!("{size:?} {when}: {}: {}", r.name, r.detail));
+            let gap = flat(sd.chosen.pose.position, lawn);
+            println!("{size:?} {when}: here, {} m from the holder", m(gap));
+            if old {
+                assert!(gap < clear, "{size:?} before: within its own clearance");
+                continue;
+            }
+            assert!(gap >= clear, "{size:?}: {} m, inside its clearance", m(gap));
+            assert!(
+                sd.walk,
+                "a weight is gone round: its set-down rebuilds the ground"
+            );
+            e.placed_again(&p)
+                .unwrap_or_else(|r| panic!("{size:?} placed again: {}: {}", r.name, r.detail));
+            let (whos, _) = e.bodies();
+            let known = Known::of(&e.town);
+            judge_on(&e.town.tree, &e.header(), &p, &whos, &known)
+                .unwrap_or_else(|r| panic!("{size:?} judged: {}: {}", r.name, r.detail));
+            drop(known);
+            e.commit(p);
+            assert_eq!(
+                e.pos(w),
+                sd.chosen.pose.position,
+                "{size:?}: the weight is down"
+            );
+        }
+    }
+}
+
+/// #6320 on N2's small built world, which CI runs: a medium, large or giant holder sets a carry weight down `here`
+/// on the open ground. With every body kept clear by the standard class's clearance (`cleared_as_standard`, as the
+/// planner was before #6320) the weight goes down inside the holder's own class's cut, and the live map step
+/// ([`Eden::placed_again`]) refuses the set-down `off-surface` at the holder's own point: the Soul keeps the weight
+/// for good. With each body kept clear by its own class the map step places every body again and the set-down commits.
+#[test]
+fn a_wider_holder_sets_a_weight_down_on_its_own_ground() {
+    // Open ground west of the test world's square (ground frame, µm), by its entry.
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    for size in [Size::Medium, Size::Large, Size::Giant] {
+        for old in [true, false] {
+            let mut e = built();
+            e.town.prepare_classes([size]).unwrap();
+            e.cleared_as_standard = old;
+            let when = if old {
+                "standard clearance"
+            } else {
+                "its own clearance"
+            };
+            let holder = e.on_ground(spot);
+            e.sizes.insert(holder, size);
+            let w = e.weight_for(holder);
+            let (sd, p) = e
+                .plan(holder, What::Held(w), Word::Here, None, Facing::AsItWas)
+                .unwrap_or_else(|r| panic!("{size:?}, {when}: {}: {}", r.name, r.detail));
+            let gap = flat(sd.chosen.pose.position, spot);
+            let placed = e.placed_again(&p);
+            println!(
+                "{size:?}, {when}: {} m from the holder; map step: {:?}",
+                m(gap),
+                placed.as_ref().map_err(|r| r.name)
+            );
+            if old {
+                let r = placed.expect_err("the old place is inside the holder's own cut");
+                assert_eq!(r.name, "off-surface", "{size:?}: {}", r.detail);
+                continue;
+            }
+            placed.unwrap_or_else(|r| panic!("{size:?} placed again: {}: {}", r.name, r.detail));
+            let (whos, _) = e.bodies();
+            let known = Known::of(&e.town);
+            judge_on(&e.town.tree, &e.header(), &p, &whos, &known)
+                .unwrap_or_else(|r| panic!("{size:?} judged: {}: {}", r.name, r.detail));
+            drop(known);
+            e.commit(p);
+            assert_eq!(
+                e.pos(w),
+                sd.chosen.pose.position,
+                "{size:?}: the weight is down"
+            );
+        }
+    }
+}
+
+/// #6320's 1 mm: the planner's clearance and the map step's cut agree. The map step cuts each class's ground round a
+/// box by the class's radius, [`crate::ground::CUT_ROOM`] (61 mm) and the grid's rounding; a clearance of the radius
+/// and [`crate::ground::MARGIN`] (60 mm), strictly compared, kept points between them that the cut leaves off the
+/// ground. Swept in quarter millimetres off a carry weight's face and corner, every point [`super::keeps_clear`] keeps
+/// is on the class's cut ground, and the old clearance kept some that are not.
+#[test]
+fn the_planner_keeps_clear_exactly_what_the_cut_leaves() {
+    use crate::ground::MARGIN;
+    use crate::ground::scene::{Solid, Surface as Floor};
+    let (lo, hi) = ([-190_000, -120_000], [190_000, 120_000]);
+    let ring = [
+        [lo[0], lo[1]],
+        [hi[0], lo[1]],
+        [hi[0], hi[1]],
+        [lo[0], hi[1]],
+    ];
+    let wide = 6_000_000;
+    let s = Scene {
+        surfaces: vec![Floor {
+            y: 0,
+            ring: vec![[-wide, -wide], [wide, -wide], [wide, wide], [-wide, wide]],
+        }],
+        solids: vec![Solid {
+            ring,
+            y0: 0,
+            y1: 2_000_000,
+            loose: false,
+        }],
+        ..Scene::default()
+    };
+    let node = Id::new(Scope([7; 16]), 1).unwrap();
+    let frame = Frame { node, slot: None };
+    for size in [Size::Medium, Size::Large, Size::Giant] {
+        let r = size.radius_mm();
+        let patch = cut_floor(&s, r, Turn::NONE).unwrap();
+        let floor = crate::mover::Surface::new(node, patch.pieces);
+        let old_clear = (r + MARGIN) * 1000;
+        let (mut off, mut old_missed) = (0, 0);
+        for (corner, (dx, dz)) in [(false, (1_000, 0)), (true, (707, 707))] {
+            for k in (r - 20) * 4..=(r + 80) * 4 {
+                let b = Vec3::new(
+                    hi[0] + dx * k / 4,
+                    0,
+                    if corner { hi[1] } else { 0 } + dz * k / 4,
+                );
+                let cut = floor.place(node, frame, b, Quat::IDENTITY).is_err();
+                off += usize::from(cut);
+                assert!(
+                    !(cut && super::keeps_clear(lo, hi, b, size)),
+                    "{size:?}: kept {} µm off the box, off the cut ground",
+                    dx * k / 4
+                );
+                let old_kept = !(b.x > lo[0] - old_clear
+                    && b.x < hi[0] + old_clear
+                    && b.z > lo[1] - old_clear
+                    && b.z < hi[1] + old_clear);
+                old_missed += usize::from(cut && old_kept);
+            }
+        }
+        println!(
+            "{size:?}: {off} points off the cut ground; the old clearance kept {old_missed} of them"
+        );
+        assert!(off > 0, "{size:?}: the sweep reaches the cut");
+        assert!(
+            old_missed > 0,
+            "{size:?}: the old clearance kept points the cut leaves off"
+        );
+    }
+}
+
+/// #6575: two flat things made `here` by one Soul on N2's small built world, which CI runs, the second planned on the
+/// tree that already holds the first. A flat thing has no boxes, so the first's footprint is met through its kind's
+/// outline (`World::outlines`): the second is put beside it, never on it, and neither under the Soul.
+#[test]
+fn two_things_made_here_on_one_tree_take_two_places() {
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let mut e = built();
+    let maker = e.on_ground(spot);
+    let hop = e.names[1].clone();
+    let mut feet = Vec::new();
+    for n in 0..2 {
+        let (sd, p) = e
+            .plan(
+                maker,
+                What::Make(hop.clone()),
+                Word::Here,
+                None,
+                Facing::AsItWas,
+            )
+            .unwrap_or_else(|r| panic!("make {n}: {}: {}", r.name, r.detail));
+        assert!(!sd.walk, "a flat mark is walked over");
+        let (whos, _) = e.bodies();
+        judge_on(&e.town.tree, &e.header(), &p, &whos, &Known::of(&e.town))
+            .unwrap_or_else(|r| panic!("make {n} judged: {}: {}", r.name, r.detail));
+        e.commit(p);
+        let at = e.pos(sd.chosen.thing);
+        // The hopscotch is 1 m by 3 m, made square to the Soul (which faces +z): half 0.5 m in x, 1.5 m in z.
+        feet.push((
+            [at.x - 500_000, at.z - 1_500_000],
+            [at.x + 500_000, at.z + 1_500_000],
+        ));
+        assert_eq!(sd.chosen.parent, e.ground);
+    }
+    let ((lo0, hi0), (lo1, hi1)) = (feet[0], feet[1]);
+    let overlap = lo0[0] < hi1[0] && lo1[0] < hi0[0] && lo0[1] < hi1[1] && lo1[1] < hi0[1];
+    assert!(!overlap, "two pieces on one spot: {feet:?}");
+    for (lo, hi) in feet {
+        assert!(
+            super::keeps_clear(lo, hi, e.pos(maker), Size::Standard),
+            "a piece under its maker"
+        );
     }
 }

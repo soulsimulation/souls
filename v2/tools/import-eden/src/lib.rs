@@ -35,6 +35,7 @@ pub mod json;
 pub mod placed;
 
 use json::Json;
+use replica::arrange;
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
 };
@@ -1133,11 +1134,12 @@ pub fn way_rows(
     for (k, fl) in w.floors.iter().enumerate() {
         let [hx, hz] = [fl.size[0] / 2, fl.size[1] / 2];
         let [x, z] = fl.at;
+        // Saturating: a record's ways are bounded where they are read (`Ways::read`), and a sum here never panics.
         let ring = [
-            [x - hx, z - hz],
-            [x + hx, z - hz],
-            [x + hx, z + hz],
-            [x - hx, z + hz],
+            [x.saturating_sub(hx), z.saturating_sub(hz)],
+            [x.saturating_add(hx), z.saturating_sub(hz)],
+            [x.saturating_add(hx), z.saturating_add(hz)],
+            [x.saturating_sub(hx), z.saturating_add(hz)],
         ];
         let mut row = vec![
             ("level".to_owned(), n(k as i64 + 1)),
@@ -1157,7 +1159,7 @@ pub fn way_rows(
     let mut next = w.floors.len() as i64 + 1;
     let mut level_at = |y: i64, p: [i64; 2]| {
         let far = |f: &replica::kinds::ways::Floor| {
-            let d = |a: i64, c: i64, h: i64| (a - c).abs().saturating_sub(h);
+            let d = |a: i64, c: i64, h: i64| a.saturating_sub(c).saturating_abs().saturating_sub(h);
             d(p[0], f.at[0], f.size[0] / 2).max(d(p[1], f.at[1], f.size[1] / 2))
         };
         match (0..w.floors.len())
@@ -2547,54 +2549,36 @@ pub struct BodySlot {
     /// point (a boat's side afloat), how far from the slot the clear ground it is got onto from may be.
     pub board: i64,
     /// The slot's other places when its `most` is above one (E16: a tent's two sleepers), as offsets from `at` in the
-    /// thing's axes, µm ([`more_places`]). Empty for a slot of one body.
+    /// thing's axes, µm, in its arrangement's fill order ([`replica::arrange`]). Empty for a slot of one body.
     pub more: Vec<Vec3>,
+    /// Each place's facing when it has several (#6479): millidegrees in the thing's axes, a slot's `yaw_mdeg` sense
+    /// (its +z turned by it), `at`'s first, then each of `more`'s. Empty for a slot of one body.
+    pub facings: Vec<i64>,
+    /// Each place's turn from the slot's front (#6774): its facing less the slot's own `yaw_mdeg`, millidegrees in
+    /// `(-180000, 180000]`, as `sim::slots::PlaceAt::turns` turns a body handed into it. Empty for a slot of one body.
+    pub turns: Vec<i64>,
 }
-
-/// How many rings of places around a slot's point [`more_places`] looks in: three for a slot of up to 37 bodies (all
-/// three rings' places and its point), as many as [`MORE_RINGS_MOST`] for more (#5883: a dance floor of 120), so that
-/// places its space cuts off on one side are made up on another.
-const MORE_RINGS: i64 = 3;
-const MORE_RINGS_MOST: i64 = 24;
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
 /// footprint is its slots' space.
 const BODY_REACH: i64 = 2_060_000;
 
-/// The other places of a slot at `at` that holds `most` bodies (E16), offsets from `at` in the thing's axes, µm: the
-/// points of a triangular grid around it a standard body's clearance diameter apart (so no two bodies are at one
-/// point, nor closer than their clearance), ring by ring outward (in a ring by x, then z), each with its body's clearance circle
-/// inside the thing's footprint (`bounds`, its `geometry.bounds_mm` across x and z, centred on its origin), so none is
-/// in a neighbour's geometry. At most `most - 1` of them; fewer when fewer fit, and none when the entry declares no
-/// bounds: such a slot holds one body, as before. `apart`: how far apart the places are, µm, when the slot says
-/// (its `apart_mm`, #5883: dancers an arm's length apart), never nearer than that clearance diameter.
+/// The other places of a slot at `at` that holds `most` bodies (E16), offsets from `at` in the thing's axes, µm: those
+/// [`replica::arrange`] gives a slot with no `arrange` in `bounds` (its space across x and z, centred on the
+/// frame's origin), `apart` µm apart when the slot says (its `apart_mm`, #5883). None when the entry declares no
+/// bounds: such a slot holds one body, as before.
 pub fn more_places(at: Vec3, most: u64, bounds: Option<[i64; 2]>, apart: Option<i64>) -> Vec<Vec3> {
-    let Some([w, d]) = bounds else {
+    let Some(size) = bounds else {
         return Vec::new();
     };
-    let r = replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
-    let pitch = apart.map_or(2 * r, |a| a.max(2 * r));
-    let row = pitch * 866_025 / 1_000_000;
-    let rings = if most <= 37 {
-        MORE_RINGS
-    } else {
-        MORE_RINGS_MOST
+    let a = arrange::Arrange {
+        apart,
+        ..arrange::Arrange::default()
     };
-    let fits = |x: i64, z: i64| (at.x + x).abs() + r <= w / 2 && (at.z + z).abs() + r <= d / 2;
-    // Nearest first by ring (the grid's own distance, exact where rounded lengths are not), then by x and z.
-    let mut grid: Vec<(i64, i64, i64)> = (-rings..=rings)
-        .flat_map(|b| (-rings..=rings).map(move |a| (a, b)))
-        .map(|(a, b)| {
-            let ring = a.abs().max(b.abs()).max((a + b).abs());
-            (ring, a * pitch + b * pitch / 2, b * row)
-        })
-        .filter(|&(ring, x, z)| ring > 0 && ring <= rings && fits(x, z))
-        .collect();
-    grid.sort_unstable();
-    let take = usize::try_from(most.saturating_sub(1)).unwrap_or(usize::MAX);
-    grid.into_iter()
-        .take(take)
-        .map(|(_, x, z)| Vec3::new(x, 0, z))
+    arrange::places(&a, most, arrange::Space { size, at, yaw: 0 })
+        .into_iter()
+        .skip(1)
+        .map(|(o, _)| o)
         .collect()
 }
 
@@ -2651,7 +2635,7 @@ pub fn body_slots_of(
     out
 }
 
-/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, other places); with whether
+/// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, its places); with whether
 /// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`), and its footprint
 /// across x and z, µm, when its geometry gives bounds.
 type ByKind<'a> = BTreeMap<
@@ -2659,18 +2643,27 @@ type ByKind<'a> = BTreeMap<
     (
         bool,
         Option<[i64; 2]>,
-        Vec<(u64, bool, Vec3, Vec3, i64, Vec<Vec3>)>,
+        Vec<(u64, bool, Vec3, Vec3, i64, Laid)>,
     ),
 >;
+
+/// A slot's places past its point as its arrangement lays them: [`BodySlot::more`], [`BodySlot::facings`],
+/// and [`BodySlot::turns`]. Empty for a slot of one body.
+#[derive(Clone, Debug, Default)]
+struct Laid {
+    more: Vec<Vec3>,
+    facings: Vec<i64>,
+    turns: Vec<i64>,
+}
 
 fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKind<'_> {
     use replica::rules::json::Value as J;
     let um = |v: Option<&J>| -> Option<Vec3> {
         match v.and_then(J::arr)? {
             [J::Int(x), J::Int(y), J::Int(z)] => Some(Vec3::new(
-                i64::try_from(*x).ok()? * 1000,
-                i64::try_from(*y).ok()? * 1000,
-                i64::try_from(*z).ok()? * 1000,
+                i64::try_from(*x).ok()?.checked_mul(1000)?,
+                i64::try_from(*y).ok()?.checked_mul(1000)?,
+                i64::try_from(*z).ok()?.checked_mul(1000)?,
             )),
             _ => None,
         }
@@ -2682,10 +2675,10 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
         let box3 = |v: Option<&J>| match v.and_then(J::arr) {
             Some([J::Int(w), J::Int(h), J::Int(d)]) => Some((
                 [
-                    i64::try_from(*w).ok()? * 1000,
-                    i64::try_from(*d).ok()? * 1000,
+                    i64::try_from(*w).ok()?.checked_mul(1000)?,
+                    i64::try_from(*d).ok()?.checked_mul(1000)?,
                 ],
-                i64::try_from(*h).ok()? * 1000,
+                i64::try_from(*h).ok()?.checked_mul(1000)?,
             )),
             _ => None,
         };
@@ -2711,19 +2704,51 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     Some(J::Int(m)) if *m > 1 => u64::try_from(*m).unwrap_or(u64::MAX),
                     _ => 1,
                 };
-                let apart = match d.get("apart_mm") {
-                    Some(J::Int(mm)) => i64::try_from(*mm).ok().map(|mm| mm.saturating_mul(1000)),
+                // The space and the origin of its frame in the thing's axes: a slot's own is centred on its point.
+                let space = match (most > 1, xz(d.get("fits_mm")), bounds) {
+                    (false, ..) => None,
+                    (true, Some(fits), _) => Some((fits, at)),
+                    (true, None, Some((b, h))) if h <= BODY_REACH => Some((b, Vec3::ZERO)),
                     _ => None,
                 };
-                let more = match (most > 1, xz(d.get("fits_mm")), bounds) {
-                    (false, ..) => Vec::new(),
-                    (true, Some(fits), _) => more_places(Vec3::ZERO, most, Some(fits), apart),
-                    (true, None, Some((b, h))) if h <= BODY_REACH => {
-                        more_places(at, most, Some(b), apart)
-                    }
-                    _ => Vec::new(),
+                let Some((size, origin)) = space else {
+                    return Some((n, lie, at, stand, board, Laid::default()));
                 };
-                Some((n, lie, at, stand, board, more))
+                // Its arrangement (#6479); one the entry gets wrong leaves the slot out, as a slot with no stand does.
+                let a =
+                    arrange::Arrange::of(d, e.get("points"), &|p| [p.x - origin.x, p.z - origin.z])
+                        .ok()?;
+                let yaw = match d.get("yaw_mdeg") {
+                    Some(J::Int(m)) => i64::try_from(*m).ok()?,
+                    _ => 0,
+                };
+                let all = arrange::places(
+                    &a,
+                    most,
+                    arrange::Space {
+                        size,
+                        at: Vec3::new(at.x - origin.x, 0, at.z - origin.z),
+                        yaw,
+                    },
+                );
+                // The first place is the slot's own point (a seat's place 0); the others are offsets from it.
+                let more = all.iter().skip(1).map(|(o, _)| *o).collect();
+                let facings: Vec<i64> = if all.len() > 1 {
+                    all.iter().map(|p| p.1).collect()
+                } else {
+                    Vec::new()
+                };
+                // Each place's turn from the slot's front, the shortest way round (#6774).
+                let turns = facings
+                    .iter()
+                    .map(|f| 180_000 - (180_000 - (f - yaw)).rem_euclid(360_000))
+                    .collect();
+                let laid = Laid {
+                    more,
+                    facings,
+                    turns,
+                };
+                Some((n, lie, at, stand, board, laid))
             })
             .collect();
         if !found.is_empty() {
@@ -2789,7 +2814,7 @@ fn slots_on(
     out.extend(
         found
             .iter()
-            .filter_map(|(slot, lie, at, stand, board, more)| {
+            .filter_map(|(slot, lie, at, stand, board, places)| {
                 let (slot, lie, at, stand, board) = (*slot, *lie, *at, *stand, *board);
                 let (at, stand) = if borrowed {
                     let own = slot_point(fields, slot)?;
@@ -2802,6 +2827,16 @@ fn slots_on(
                 } else {
                     (at, stand)
                 };
+                // A borrowed entry's places were fitted to the entry's shape, not this thing's: one body.
+                let Laid {
+                    more,
+                    facings,
+                    turns,
+                } = if borrowed {
+                    Laid::default()
+                } else {
+                    places.clone()
+                };
                 Some(BodySlot {
                     thing: id,
                     slot,
@@ -2809,8 +2844,9 @@ fn slots_on(
                     at,
                     stand,
                     board,
-                    // A borrowed entry's places were fitted to the entry's shape, not this thing's: one body.
-                    more: if borrowed { Vec::new() } else { more.clone() },
+                    more,
+                    facings,
+                    turns,
                 })
             }),
     );

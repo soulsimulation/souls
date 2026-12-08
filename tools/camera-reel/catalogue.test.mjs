@@ -38,7 +38,7 @@ test('30 to 50 scenes, numbered in order, each 20 to 45 s (indoor stairs up to 6
   assert.equal(new Set(scenes.map((s) => s.id)).size, scenes.length);
   scenes.forEach((s, k) => {
     assert.equal(s.n, k + 1, s.id);
-    if (group(s) === 'broadcast') assert.deepEqual([s.length_s, s.camera.mode], [180, 'broadcast'], s.id);
+    if (group(s) === 'broadcast') assert.deepEqual([s.length_s, s.camera.mode], [s.kind === 'broadcast.live' ? 300 : 180, 'broadcast'], s.id);
     else assert.ok(s.length_s >= 20 && s.length_s <= (s.kind === 'building.stairs-indoor' ? 60 : 45) && s.camera.mode === 'follow' && s.souls.includes(s.camera.subject), s.id);
     assert.ok(s.shape in cat.conventions.shape && ['day', 'dusk', 'night'].includes(s.light) && s.why, s.id);
   });

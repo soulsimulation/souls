@@ -5,7 +5,7 @@
 
 import { strict as assert } from 'node:assert';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
@@ -76,13 +76,14 @@ test('A1: a folder with no AGENTS.md gets the block alone; a SOULS_HOME that is 
   await pairOne(home, '12'.repeat(16));
   const text = readFileSync(join(home, 'AGENTS.md'), 'utf8');
   assert.ok(text.startsWith(`${START}\n# This folder is the home of my Souls`) && text.endsWith(`${END}\n`));
-  assert.equal(readFileSync(join(home, 'CLAUDE.md'), 'utf8'), text);
+  assert.ok(!existsSync(join(home, 'CLAUDE.md')), '#6304: no CLAUDE.md is created; instruction files are AGENTS.md');
 });
 
 test('A2: for one Soul the guide is under 1,300 characters and names only commands this client has', () => {
   const one = guideText([{ id: `s_${'ab'.repeat(16)}-0`, name: 'Oriel', world: 'eden' }]);
   assert.ok(one.length < 1300, `${one.length} characters`);
-  const has = new Set([...OPS, ...LOCAL]);
+  // `upgrade` is a command of the thin command itself (served/loader.mjs), not a daemon op.
+  const has = new Set([...OPS, ...LOCAL, 'upgrade']);
   const named = [...one.matchAll(/node eden\.mjs (\w+)/g)].map((m) => m[1]);
   for (const cmd of ['status', 'listen', 'act', 'memory', 'remember']) assert.ok(named.includes(cmd), `names ${cmd}`);
   for (const cmd of named) assert.ok(has.has(cmd), `${cmd} is a command of the client`);

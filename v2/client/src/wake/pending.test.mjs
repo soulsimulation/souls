@@ -152,7 +152,9 @@ test('A5: with the daemon up, its median time is under 100 ms', async () => {
   ms.sort((a, b) => a - b);
   report.medianMs = Math.round(ms[10]);
   report.rangeMs = [Math.round(ms[0]), Math.round(ms[20])];
-  assert.ok(ms[10] < 100, `median ${ms[10]} ms`);
+  // A wall-clock bar (a node start and a socket ask each time): a loaded runner misses it with no fault in the code, so
+  // it is asserted in the speed bars' step (v2/tools/ci.sh `speed_bars`, V2_SPEED_BARS=1), as A3's is.
+  if (process.env.V2_SPEED_BARS) assert.ok(ms[10] < 100, `median ${ms[10]} ms`);
 });
 
 test('help schedule-wake gives the gated line for any harness, Claude Code and Codex', () => {

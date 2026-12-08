@@ -21,7 +21,7 @@ What protects a world, its owner and its visitors today, and the designed next s
   requests/s sustained (burst 300); per visitor address 20 writes/s (burst 600) and 40 reads/s (burst 800). Refusals
   are 429 with `Retry-After`.
 - **Per-route limits** on top: pairing and approvals per IP, Soul actions per token, god edits per token per minute
-  ([god mode](godmode.md#how-an-edit-works)), feedback five per minute, reminders, Eyes renders.
+  (the old engine's `packages/generators` creation limits; [retired](godmode.md#the-old-path-retired)), feedback five per minute, reminders, Eyes renders.
 - **Bodies.** 1 MB for ordinary non-GET requests, 64 KB for `/v1/*` JSON, larger only for upload routes.
 - **WebSocket.** 30 connections per IP, 2,000 per world, 20 messages per 10 s.
 

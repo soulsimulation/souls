@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-07 #6489 the pool table's side place stands square to the cue ball. A new revision of the Engine v2 entry eden:pool_table (content/kinds/play/pool_table.json): the slot side moves from [0, 0, 750] to [-600, 0, 750] and its stand point by_side from [0, 0, 1100] to [-600, 0, 1100], so both places are 750 mm across the floor from the cue_ball point and a shoot (slide, 600 mm reach from the body's edge) reaches it from either place for every body class (small 550 mm, standard 470 mm); before, the side was 960 mm away and only medium and larger bodies reached. No form, link, state, point role or shape changes; the move and the engine's reach rule are unchanged. The kind's reference changes with its bytes; core-pool-table@1 is unchanged. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

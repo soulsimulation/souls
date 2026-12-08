@@ -40,14 +40,16 @@
     "card": "A yellow helter-skelter tower with a red spiral slide round it.",
     "playground": "playground",
     "fair": "fair",
-    "spiral_slide": "spiral slide"
+    "spiral_slide": "spiral slide",
+    "fairground_ride": "fairground ride"
   },
   "card": {
     "text": "card",
     "category": "playground",
     "synonyms": [
-      "fair",
-      "spiral_slide"
+      "spiral_slide",
+      "fairground_ride",
+      "fair"
     ]
   }
 }

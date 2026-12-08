@@ -339,15 +339,21 @@ jobs:
         timeout-minutes: 20
         run: |
           # release.sh's MARS_WEB_SRC: the viewer's static site, built from this commit, plus what the public origin serves
-          # that git does not hold (the static and campus manifests, the Draco decoders, the campus model). /modular is
-          # linked from this commit by release.sh itself.
+          # that git does not hold (the Draco decoders, the campus model), checked against the static and campus
+          # manifests committed in tools/assets/mars-web/ (#6555: never fetched). /modular is linked from this commit by
+          # release.sh itself.
           pnpm build:viewer
-          node tools/playtest/arena/assets-overlay.mjs "$RUNNER_TEMP/mars-static" --only manifests,draco,browser --origin "$SIM_ORIGIN"
+          mkdir -p "$RUNNER_TEMP/mars-static" && cp tools/assets/mars-web/*.json "$RUNNER_TEMP/mars-static/"
+          node tools/playtest/arena/assets-overlay.mjs "$RUNNER_TEMP/mars-static" --only draco,browser --origin "$SIM_ORIGIN"
           web="$RUNNER_TEMP/mars-web"; mkdir -p "$web"
           for e in mars/viewer/dist/client/*; do ln -sfn "$PWD/$e" "$web/${e##*/}"; done
           for e in static-manifest.json campus-manifest.json draco browser; do ln -sfn "$RUNNER_TEMP/mars-static/$e" "$web/$e"; done
           echo "MARS_WEB_SRC=$web" >> "$GITHUB_ENV"
           if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "::error::the build changed tracked files; ship.sh ships exactly HEAD"; git status --short; exit 1; fi
+      - name: Mars web overlay serves no device path
+        # #6555: every JSON file the overlay serves, checked with tools/proof/publication.mjs's rules and for the keys
+        # sourcePath and localPath
+        run: MARS_WEB_OVERLAY="$RUNNER_TEMP/mars-static" node --test tools/assets/mars-web.paths.test.mjs
       - name: Receipts
         if: ${{ !inputs.dry_run && inputs.gate != 'report' }}
         env:
@@ -583,6 +589,10 @@ jobs:
       statuses: write   # release/eyes
       actions: read     # eyes.mjs reads this run (the Actions runs API) before it answers
     env:
+      # The GPU runner's Ubuntu 24.04 also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA
+      # cards: the loader sees only the NVIDIA driver, so the checks draw on the GPU (timed-run.yml does the same).
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
       SHA: ${{ needs.preflight.outputs.sha }}
       RUN: ${{ github.run_id }}.${{ github.run_attempt }}
       LABEL: ${{ needs.preflight.outputs.label }}
@@ -623,7 +633,16 @@ jobs:
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
           pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4
           # ship/poster-count.py classifies the poster frames with Pillow
-          python3 -c 'import PIL' 2>/dev/null || python3 -m pip install --quiet --target "$PER_RUN/py" pillow
+          # a runner image without pip (no python3-pip) runs pip from its pinned wheel instead
+          pip_cmd="python3 -m pip"
+          if ! python3 -m pip --version >/dev/null 2>&1; then
+            # pinned: PyPI lists this sha256 for pip 25.3's wheel
+            whl="$PER_RUN/pip-25.3-py3-none-any.whl"
+            curl -fsSL -o "$whl" https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl
+            echo "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd  $whl" | sha256sum -c --quiet
+            pip_cmd="python3 $whl/pip"
+          fi
+          python3 -c 'import PIL' 2>/dev/null || $pip_cmd install --quiet --target "$PER_RUN/py" pillow
           python3 -c 'import PIL; print("Pillow", PIL.__version__)'
           # eyes.mjs and handover.mjs speak to the GitHub API through gh
           if ! command -v gh >/dev/null; then
@@ -770,6 +789,11 @@ jobs:
     # walk never finished inside its timeout. A hardware GL renderer or nothing (SHIP_GPU, picked as eyes.mjs --gpu does).
     runs-on: [self-hosted, souls-timed]
     timeout-minutes: 45   # 2 worlds at a time, about 4 min each; a world whose page never loads stops after its load step
+    env:
+      # The GPU runner's Ubuntu 24.04 also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA
+      # cards: the loader sees only the NVIDIA driver, so the checks draw on the GPU (timed-run.yml does the same).
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
     permissions:
       contents: read
     steps:

@@ -7,7 +7,9 @@
 // world folder's bytes by top-level entry; the disk's free bytes; the tick over the minute: the exact mean and the
 // over-budget count from health.json's cumulative counters, and p50, p99 and max of the last tick read at each of
 // health.json's writes (every 2 s; its own percentiles are since the process started, so not a minute's); the
-// queues' oldest item. pids.txt is read each minute, so a restarted world is followed. Stops on <run folder>/STOP.
+// queues' oldest item; the world allocator's bytes in use and bytes held (health.json's `memory`, M3 #5483: `inUse`
+// and `held`; null from a build without it). pids.txt is read each minute, so a restarted world is followed. Stops on
+// <run folder>/STOP.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -67,7 +69,8 @@ setInterval(() => {
   }
   const queues = h?.queues ? Object.fromEntries(Object.entries(h.queues).map(([k, v]) => [k, v.oldest_us])) : null;
   fs.appendFileSync(out, JSON.stringify({ t: Math.round(Date.now() / 1000), world: status(wp), gateway: status(gp), cgroup: cgroup(),
-    bytes: bytes(), freeBytes: free(), tick, queues, souls: h?.souls ?? null }) + '\n');
+    bytes: bytes(), freeBytes: free(), tick, queues, souls: h?.souls ?? null,
+    memory: h?.memory ? { inUse: h.memory.in_use_bytes, held: h.memory.held_bytes } : null }) + '\n');
   ticks = [];
   if (fs.existsSync(path.join(dir, 'STOP'))) process.exit(0);
 }, 60_000);
