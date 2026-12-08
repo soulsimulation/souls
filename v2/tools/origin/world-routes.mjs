@@ -15,17 +15,22 @@
 // route names for a world elsewhere, and nothing else. An address is an IPv4 literal, never a name, so no resolver
 // stands between the two files and a dial.
 // With no machines list every reader behaves as before it existed: loopback only, and a route naming a machine refuses.
+// The list must be root's alone (owned by root, writable by no one else). A list that is present and refused, for that or
+// for what it holds, is named: `machines-unconfigured` on stderr at start and on the gauge (`machines`), and it fails
+// safe: worlds on this machine are served as with no list, and every request for a world whose route names a machine
+// answers 503 `machines-unconfigured`, never a file that happens to lie on this machine's disk.
 import { existsSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { posix } from 'node:path';
 
 export const WORLD_ROUTES = '/var/lib/souls/routes/worlds.json';
 const WORLD = /^\/(preview\/)?w\/([a-z0-9][a-z0-9-]{0,62})(\/.*)?$/;
 // The machines list and the one check are one copy for every reader, kept beside today's launcher because nothing
 // outside v2/ may import from v2/ (K14): in a checkout it is the launcher's file, installed it is beside this one
 // (install.sh `origin`), as ops.mjs reads the launcher's overview data.
-const { MACHINES, gatewayOf, local, readMachines } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
+const { MACHINES, dialOf, gatewayOf, local, machinesOrProblem, readMachines } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
   ? './world-machines.mjs' : '../../../tools/world-launcher/world-machines.mjs');
-export { MACHINES, gatewayOf, readMachines };
+export { MACHINES, dialOf, gatewayOf, machinesOrProblem, readMachines };
 /** K3 (0.133): an allowed upload a creator's kind names (gatewayd's `GET /v2/uploads/<hash>`, immutable by hash). */
 const UPLOAD = /^\/v2\/uploads\/1220[0-9a-f]{64}$/;
 /** #6471: the creator's list of the world's uploads (GET), beside its removal of one (DELETE on UPLOAD). */
@@ -35,17 +40,20 @@ const publicPath = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.t
 /**
  * Only operator/placement-owned file bytes may name native listeners. Invalid metadata refuses closed. `machines` is
  * the machines list (readMachines' value; by default read from its file): a route on another listed machine carries
- * `machine` and `elsewhere`, that machine's own viewers' origin, which serves its stream.
+ * `machine` and `elsewhere`, that machine's own viewers' origin, which serves its stream. `refused` is for a program
+ * whose list was refused (worldRoutes): a route that names a machine, or whose gateway only a list could allow, is
+ * then kept as `{ unconfigured: true, … }` with no gateway, so the worlds on this machine go on being served.
  */
-export function readWorldRoutes(file, machines = readMachines()) {
+export function readWorldRoutes(file, machines = readMachines(), { refused = false } = {}) {
   const value = JSON.parse(readFileSync(file, 'utf8'));
   if (!value || value.schema !== 'souls/world-routes/1' || !value.worlds || Array.isArray(value.worlds)) throw Error('world-routing-unconfigured');
   const worlds = Object.create(null);
   for (const [world, entry] of Object.entries(value.worlds)) {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(world) || !entry || !publicPath(entry.stream) || (entry.history !== undefined && !publicPath(entry.history)) || (entry.canonical !== undefined && typeof entry.canonical !== 'boolean') || (entry.archived !== undefined && typeof entry.archived !== 'boolean')) throw Error('world-routing-unconfigured');
-    const gateway = gatewayOf(entry, machines);
+    const gateway = gatewayOf(entry, machines), rest = { stream: entry.stream, ...(entry.history ? { history: entry.history } : {}), canonical: entry.canonical === true, archived: entry.archived === true };
+    if (!gateway && refused) { worlds[world] = { unconfigured: true, ...rest }; continue; }
     if (!gateway) throw Error('world-routing-unconfigured');
-    worlds[world] = { gateway: gateway.origin, stream: entry.stream, ...(entry.history ? { history: entry.history } : {}), canonical: entry.canonical === true, archived: entry.archived === true,
+    worlds[world] = { gateway: gateway.origin, ...rest,
       ...(entry.machine !== undefined ? { machine: gateway.machine } : {}), ...(gateway.here ? {} : { elsewhere: machines.machines[gateway.machine].origin }) };
   }
   return worlds;
@@ -59,10 +67,12 @@ const CREATOR_POSTS = ['/v2/creator-token', '/v2/creator-upload', '/v2/creator-e
 
 /** The public bootstrap and the native gateway endpoints (the socket, the creator's posts, the entries, the kinds text, allowed uploads, the creator's list and removal of uploads), on canonical and preview world paths. */
 export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTES, machinesFile = process.env.SOULS_MACHINES || MACHINES) {
-  // The machines list, read once at start. One that is present and wrong refuses every routed request until a restart.
-  let machines = null, unlisted = false;
-  try { machines = readMachines(machinesFile); } catch { unlisted = true; }
-  const routes = () => { if (unlisted) throw Error('machines-unconfigured'); return readWorldRoutes(file, machines); };
+  // The machines list, read once at start. One that is present and refused is said here and on the gauge (`state`),
+  // and until a restart with a good one, a world whose route names a machine answers 503 `machines-unconfigured`.
+  const { machines, problem } = machinesOrProblem(machinesFile);
+  if (problem) console.error(`world-routes: machines-unconfigured: the machines list is refused (${problem}): worlds on this machine are served; a world that names a machine answers 503 until the list is fixed and this program restarted`);
+  const state = { machines: problem ? 'unconfigured' : machines ? 'listed' : 'none', ...(problem ? { problem } : {}) };
+  const routes = () => readWorldRoutes(file, machines, { refused: Boolean(problem) });
   const selected = (req) => {
     const url = new URL(req.url, 'http://origin'), match = WORLD.exec(url.pathname);
     if (!match) return null;
@@ -71,6 +81,7 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
     let entry;
     try { entry = routes()[world]; } catch { return { status: 503, refused: 'world-routing-unconfigured' }; }
     if (!entry) return { status: 404, refused: 'world-not-routed' };
+    if (entry.unconfigured) return { status: 503, refused: 'machines-unconfigured' };
     if (entry.archived) return { status: 410, refused: 'world-archived' };
     if (!preview && !entry.canonical) return { status: 404, refused: 'world-preview-only' };
     // The queries passed on: a replaced agent's sign-in that asks only if its Soul is free (gatewayd's `FREE`).
@@ -154,26 +165,40 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
   // returns true; any other request is left alone (false). The answer's status, body and headers come back as they are,
   // so every cache keeps it exactly as long as the machine that wrote it says; nothing is kept here. With no machines
   // list this is one comparison a request. The prefixes are read from the routes at most once a second.
+  //
+  // The path is matched as the other origin will read it: decoded once and with its dot segments resolved. One that
+  // lands under such a world's prefix and was not written plainly (a dot segment, `%2e`, a backslash, a control
+  // character, an empty segment) is refused 400 `world-route-path`; what is sent on is that plain path, each segment
+  // encoded again, so the other origin reads the same path and nothing outside the routed prefix can be asked of it.
+  // A path under an archived world's prefix, or under a world's whose machine the refused list cannot name, is
+  // answered here (410, 503) and never read from this machine's disk.
   const PASSED = ['accept-encoding', 'range', 'if-none-match', 'if-range'], HOP = ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-authenticate', 'proxy-connection', 'te', 'trailer'];
   let elsewhere = [], readAt = -Infinity;
   const prefixes = () => {
     if (Date.now() - readAt < 1000) return elsewhere;
     readAt = Date.now();
     try {
-      elsewhere = Object.values(routes()).filter(r => r.elsewhere && !r.archived)
-        .flatMap(r => [r.stream, r.history].filter(Boolean).map(path => ({ prefix: path.slice(2), origin: r.elsewhere })));
+      elsewhere = Object.values(routes()).filter(r => r.elsewhere || r.unconfigured)
+        .flatMap(r => [r.stream, r.history].filter(Boolean).map(path => ({ prefix: path.slice(2), origin: r.elsewhere,
+          refuse: r.unconfigured ? [503, 'machines-unconfigured'] : r.archived ? [410, 'world-archived'] : null })));
     } catch { /* unreadable routes: the last good prefixes stay, as the last good files stay on a disk */ }
     return elsewhere;
   };
   const pass = (req, res, stats = {}) => {
-    if (!machines || unlisted || (req.method !== 'GET' && req.method !== 'HEAD') || req.url.includes('?')) return false;
-    const to = prefixes().find(p => req.url.startsWith(p.prefix));
+    if (state.machines === 'none' || (req.method !== 'GET' && req.method !== 'HEAD') || req.url.includes('?')) return false;
+    let path;
+    try { path = decodeURIComponent(req.url); } catch { return false; }
+    if (!path.startsWith('/')) return false;
+    const flat = posix.normalize(path.replaceAll('\\', '/')), to = prefixes().find(p => flat.startsWith(p.prefix));
     if (!to) return false;
+    const head = req.method === 'HEAD';
+    // eslint-disable-next-line no-control-regex
+    if (flat !== path || /[\u0000-\u001f\u007f]/.test(path)) { stats.passRefused = (stats.passRefused ?? 0) + 1; reply(res, 400, 'world-route-path', head); return true; }
+    if (to.refuse) { stats.passRefused = (stats.passRefused ?? 0) + 1; reply(res, to.refuse[0], to.refuse[1], head); return true; }
     stats.passed = (stats.passed ?? 0) + 1;
-    const failed = () => { stats.passFailed = (stats.passFailed ?? 0) + 1; if (res.destroyed) return; if (!res.headersSent) reply(res, 502, 'machine-unreachable', req.method === 'HEAD'); else res.destroy(); };
+    const failed = () => { stats.passFailed = (stats.passFailed ?? 0) + 1; if (res.destroyed) return; if (!res.headersSent) reply(res, 502, 'machine-unreachable', head); else res.destroy(); };
     const headers = Object.fromEntries(PASSED.filter(name => req.headers[name] !== undefined).map(name => [name, req.headers[name]]));
-    // The path is the request's own bytes after a listed machine's origin: a path can never name another host.
-    const upstream = request(`${to.origin}${req.url}`, { method: req.method, headers, timeout: 5000 }, answer => {
+    const upstream = request(`${to.origin}${flat.split('/').map(encodeURIComponent).join('/')}`, { method: req.method, headers, timeout: 5000 }, answer => {
       const out = { ...answer.headers };
       for (const name of HOP) delete out[name];
       res.writeHead(answer.statusCode, out); answer.pipe(res);
@@ -185,5 +210,5 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
     upstream.end();
     return true;
   };
-  return { handle, upgrade, pass };
+  return { handle, upgrade, pass, state };
 }

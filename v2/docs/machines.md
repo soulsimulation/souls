@@ -136,6 +136,10 @@ Each machine has a neutral name, its private IPv4 address (a literal, never a na
 whether it accepts new worlds, and optionally the port of its own viewers' origin (default 7320). A machine knows its
 own name from `SOULS_MACHINE`, which must be a listed one wherever the list is present.
 
+The file must be root's alone: owned by root (`chown root`) and writable by neither its group nor others (`chmod 644`
+or tighter). Whoever can write it names the addresses every reader dials, so a list that fails this is refused like a
+malformed one. (`SOULS_MACHINES_OWNER=<uid>` names another owner for a test or a stand-in that does not run as root.)
+
 A world's route (`souls/world-routes/1`) may name its machine: `"machine": "m2"`. A route that names none is on this
 machine, so a routes file from before the list is valid unchanged. One check, `gatewayOf` (in
 `tools/world-launcher/world-machines.mjs`, exported by `v2/tools/origin/world-routes.mjs` too), decides which gateway each reader of the routes may dial (the viewers' origin and
@@ -146,9 +150,19 @@ the agents' relay, the launcher's fence, the chat-app connector's worlds):
 - anything else is refused as before (`world-routing-unconfigured`): an unlisted address, an unlisted machine, a
   route that names one machine and points at another, any scheme but `http`.
 
+The launcher and the connector dial a world here at `127.0.0.1` only (a route's `127.0.0.1` or `localhost`, with a
+port), exactly as before the list existed; the list adds the listed addresses and nothing else (`dialOf`).
+
 A request never names an upstream: the host comes only from the two root-owned files. The list is read once at a
-program's start. One that is present and wrong (or that does not list this machine) refuses every routed request
-until it is fixed and the program restarted; with no list every reader behaves as it did before the list existed.
+program's start. With no list every reader behaves as it did before the list existed.
+
+**A list that is present and refused** (not root's alone, not JSON, a wrong entry, this machine not in it) fails safe
+and says so. Each program writes one line to its log at start, `machines-unconfigured: the machines list is refused
+(<why>)`, and the origin's and the relay's figures carry `"machines": "unconfigured"` (`listed` or `none` otherwise).
+Worlds on this machine are served and dialled as with no list. A world whose route names a machine answers
+`503 machines-unconfigured` (`no-store`) on every path, its stream and history included: never a file that happens to
+lie at its path on this machine's disk. The connector still starts, with the worlds on this machine. Fix the file
+and restart the programs (`souls-origin`, `souls-agents`, the launcher, `souls-mcp`).
 The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world-on-another-machine).
 
 Not yet covered, each a later task of the plan: placing a world on machine 2 (#6538), the directory from another

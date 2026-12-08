@@ -107,7 +107,14 @@ machine that wrote it says, and the table above holds for every world wherever i
 `Accept-Encoding`, `Range`, `If-None-Match` and `If-Range` go on; the upstream is the listed machine's address and
 nothing a request carries can change it. A machine that does not answer within 5 s is a `502`
 (`machine-unreachable`, `no-store`); worlds on this machine are still read from disk. The front origin counts what it
-passed and what failed (`passed`, `passFailed` in its figures). With no machines list nothing is passed.
+passed, what failed and what it refused (`passed`, `passFailed`, `passRefused` in its figures). With no machines list
+nothing is passed.
+
+The path is matched as the other origin will read it: decoded once, dot segments resolved. A path under such a world's
+prefix that was not written plainly (a dot segment, `%2e`, a backslash, an empty segment, a control character) is a
+`400` (`world-route-path`); what goes on is the plain path with each segment encoded again, so nothing outside the
+routed prefix can be asked of the other machine. An archived world's path there is a `410`; and while the machines list
+is refused, the path of a world that names a machine is a `503` (`machines-unconfigured`), never this disk's file.
 `v2/tools/origin/machines.test.mjs` asserts this; `v2/tools/ops/tests/two-machines.sh` runs it with two served worlds.
 
 ## Checkpoint continuity

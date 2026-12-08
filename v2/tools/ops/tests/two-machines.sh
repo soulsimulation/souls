@@ -89,7 +89,9 @@ cat > "$R/routes.json" << JSON
   "one": {"gateway": "http://$A1:$(cat "$R/m1/gateway.port")", "stream": "/s/w/one/$(cat "$R/m1/stream")/", "history": "/s/w/one/history/", "canonical": true},
   "two": {"machine": "m2", "gateway": "http://$A2:$(cat "$R/m2/gateway.port")", "stream": "/s/w/two/$(cat "$R/m2/stream")/", "history": "/s/w/two/history/", "canonical": true}}}
 JSON
-export SOULS_WORLD_ROUTES=$R/routes.json SOULS_MACHINES=$R/machines.json SOULS_MACHINE=m1
+# The list must be root's alone; this stand-in is not root, so it names itself as the owner the readers expect.
+chmod 644 "$R/machines.json"
+export SOULS_WORLD_ROUTES=$R/routes.json SOULS_MACHINES=$R/machines.json SOULS_MACHINE=m1 SOULS_MACHINES_OWNER=$(id -u)
 ORIGIN_STATS=$R/origin-stats.json ORIGIN_STATS_MS=500 ORIGIN_PROCESSES=1 node "$V2/tools/origin/origin.mjs" "$R/m1/public" "$O1" "$A1" > "$R/origin.log" 2>&1 &
 PIDS+=($!)
 until_ready "the front origin" "$R/origin.log" grep -q '^origin' "$R/origin.log"

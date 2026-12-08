@@ -18,7 +18,7 @@ import { worldRoutes } from './world-routes.mjs';
 /** The relay over the placement file `worldRoutes` (default: SOULS_WORLD_ROUTES, else world-routes.mjs's path) and the
  *  machines list `machines` (default: SOULS_MACHINES, else world-routes.mjs's path; absent: one machine). */
 export function createAgents(routes, machines) {
-  const worlds = worldRoutes(routes, machines), stats = { open: 0, sockets: 0, requests: 0 };
+  const worlds = worldRoutes(routes, machines), stats = { open: 0, sockets: 0, requests: 0, machines: worlds.state.machines };
   const server = createServer((req, res) => {
     stats.requests++;
     if (worlds.handle(req, res)) return;
