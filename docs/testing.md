@@ -241,6 +241,8 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
+- **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/contracts/check.mjs`): one line
+  per contract whose files it touches, with the owner lane; red, but not required, when the description lacks `Contract: C<n>`.
 - **The full battery runs daily at 06:23 UTC and before each release, not per change** (Gene, 18 Nov: startup mode,
   merge no slower than lanes implement). No `pull_request` or push run runs the `qualify` legs that `ci-scope.mjs`
   marks `heavy: true` (`packages`, which includes the walk, the `launcher-*` legs, the server shards and the
