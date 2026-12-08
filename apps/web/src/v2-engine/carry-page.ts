@@ -27,7 +27,7 @@ export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string
  *  same holds carried on unchanged into the phase that follows (`souls:held`, `souls:released`) keep the rule; holds
  *  the world says again are its own. */
 export const RAISE_PHASES=new Set(['souls:raise','souls:lower']);
-const LIFT_HAND=1.9,FOOT_HOLD=.4,HAND_HALF=.1;
+const LIFT_HAND=1.65,FOOT_HOLD=.4,HAND_HALF=.1;
 export function raiseRule(records:CarriedParts['recorded'],g:CarryGrips,at:number):boolean{
  if(RAISE_PHASES.has(g.phase))return true;if(!g.holds.some(h=>h.grip==='point:foot'))return false;
  const h=records.phaseHistory(g.crew,at),i=h.lastIndexOf(g),prev=i>0?h[i-1]:null;
