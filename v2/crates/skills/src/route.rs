@@ -25,8 +25,8 @@
 //!   behind a body waiting for the same link within [`BEHIND`] and nearer. Those waiting push only each other. A
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
-//!   a mouth or walls a walker in. The walker let in keeps one radius and slack, not two, from a body at rest
-//!   that waits for the same link (#6185). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
+//!   a mouth or walls a walker in. The walker let in, once the guard has held it [`HOLD`] ticks in a row, keeps
+//!   one radius and slack, not two, from a body at rest that waits for the same link (#6185). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
@@ -205,6 +205,8 @@ pub struct Route {
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
     crowd: u32,
+    /// Ticks in a row the guard held it (cut its step to under half) while it was let into a link taken in turns.
+    let_in_held: u32,
     /// How near its last leg's end the walk is done, µm: [`AT_GOAL`], or [`AT_SPOT`] for a form's walk right before a
     /// move, which ends on the stand point its move is reached from, not up to [`AT_GOAL`] short of it on the side
     /// it came from (0.135 E20). Held by the guard within [`AT_GOAL`] of its goal for [`HOLD`] ticks (a body standing
@@ -242,6 +244,7 @@ impl Route {
             short: false,
             landed: None,
             crowd: 0,
+            let_in_held: 0,
             arrive: AT_GOAL,
         }
     }
@@ -858,10 +861,15 @@ impl Skill for Route {
             })
             .map(|n| n.id)
             .collect();
-        // Let into a link taken in turns, the bodies at rest that wait for that link give way to it too: held at an
-        // edge whose line to the link's end passes one of them, it no longer slides on into that body's whole space
-        // (#6185), and no other way leads to the end it was let into.
-        let given: Vec<Id> = if granted {
+        // Let into a link taken in turns and held HOLD ticks in a row, the bodies at rest that wait for that link
+        // give way to it too: held at an edge whose line to the link's end passes one of them, it no longer slides
+        // on into that body's whole space (#6185), and no other way leads to the end it was let into.
+        self.let_in_held = if granted && self.short {
+            self.let_in_held + 1
+        } else {
+            0
+        };
+        let given: Vec<Id> = if self.let_in_held >= HOLD {
             near.iter()
                 .filter(|n| {
                     n.velocity.x == 0
