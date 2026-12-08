@@ -1607,13 +1607,7 @@ impl Ladder {
                         && !runner.in_place.contains(&b.id)
                         && !outs.contains(&b.id)
                         && !c.carried(b.id)
-                        && {
-                            let free = c.claims(b.id).is_some_and(|k| k.running().is_empty());
-                            if !free {
-                                eprintln!("P6940 still-excluded {:?} at {:?} for walker {:?}", b.id, b.pose.position, who);
-                            }
-                            free
-                        }
+                        && c.claims(b.id).is_some_and(|k| k.running().is_empty())
                 })
                 .map(|b| (b.id, node_of(b), b.pose.position))
                 .collect()

@@ -1718,13 +1718,9 @@ impl Spots {
                         // A crew's member holding a claim is never stepped aside (#6940): no place inside the walk's
                         // room of where it stands is granted to a walker in no crew, the target's own spot neither.
                         || holders.iter().any(|&(who, w)| {
-                            let k = who != a.who
+                            who != a.who
                                 && (w.y - p.world.y).abs() < LEVEL
-                                && flat(w, p.world) < HOLDER_ROOM;
-                            if k {
-                                eprintln!("P6940 spot-kept asker {:?} holder {:?} d {} place {:?}", a.who, who, flat(w, p.world), (p.ring, p.k));
-                            }
-                            k
+                                && flat(w, p.world) < HOLDER_ROOM
                         })
                         // A place bodies at rest have walled in is not granted (#6040): it goes to one who can walk in.
                         // The target's own spot is the asker's to reach, by the ladder's make-way if need be (A2-4);
