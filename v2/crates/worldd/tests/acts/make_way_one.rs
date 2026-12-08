@@ -353,9 +353,11 @@ fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
 }
 
 /// #6188 review: a form's make-way is asked after the tick's guard ran, so each step it starts is guarded before its
-/// first tick, as every later one is. The second body stays by its own order at each of several points ahead of the
-/// still body along the way it steps when nobody is there; after the make-way and one tick, no two bodies are within
-/// two bodies' room ([`APART`]), and a step whose first tick would close on the second body is cut before it.
+/// first tick, as every later one is. The second body is crossing the step's path as the make-way is asked: it stands
+/// on the path, 340 or 360 mm ahead of the still body, carried by the world sideways across it. The step aside is
+/// planned round where it lands, so only the guard sees where it is: the step is cut before its first tick, and after
+/// one tick no two bodies are within two bodies' room ([`APART`]). Without the guard on the make-way's own steps the
+/// still body's first tick closes on it, inside that room.
 #[test]
 fn c1_6188_a_step_asides_first_tick_is_guarded() {
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
@@ -366,17 +368,32 @@ fn c1_6188_a_step_asides_first_tick_is_guarded() {
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let d = gap_of(from, to).max(1);
     let mut cut_at_once = 0;
-    for ahead in [340_000, 380_000, 420_000, 480_000, 560_000] {
-        let third = Vec3::new(from.x + dx * ahead / d, 0, from.z + dz * ahead / d);
-        let (mut b, mut ended, mut entries) = stalled(third, None);
-        // It stays by its own order: the make-way plans round it and never moves it.
-        b.runner.staying.insert(w2());
+    for ahead in [340_000, 360_000] {
+        let on = Vec3::new(from.x + dx * ahead / d, 0, from.z + dz * ahead / d);
+        let (mut b, mut ended, mut entries) = stalled(on, None);
+        // Carried slowly across the path, to 1 m off it.
+        let side = Vec3::new(on.x - dz * 1_000_000 / d, 0, on.z + dx * 1_000_000 / d);
+        b.runner
+            .controller
+            .carry(
+                w2(),
+                sim::controller::Track {
+                    link: None,
+                    line: vec![side],
+                    speed: 100_000,
+                    to: ground(),
+                    arrive: None,
+                    hold: false,
+                },
+            )
+            .expect("the second body carried across");
         let aside = b.make_way(w1());
+        let stands = place(&b, still());
         if aside.iter().any(|(s, _, _)| *s == still())
             && b.runner
                 .controller
                 .track_line(still())
-                .is_some_and(|l| l.len() == 1 && gap_of(l[0], place(&b, still())) == 0)
+                .is_some_and(|l| l.iter().all(|&q| gap_of(q, stands) == 0))
         {
             cut_at_once += 1;
         }
@@ -391,4 +408,8 @@ fn c1_6188_a_step_asides_first_tick_is_guarded() {
         );
     }
     println!("C1 #6188: {cut_at_once} step(s) cut before their first tick");
+    assert!(
+        cut_at_once >= 1,
+        "a step aside is cut before its first tick"
+    );
 }
