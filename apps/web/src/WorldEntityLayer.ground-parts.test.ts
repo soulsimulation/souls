@@ -119,3 +119,17 @@ test('a wide lawn (a builder with steps) is built in parts between tasks, and is
   assert.deepEqual(vertices(c.inner.drawn.get(again.lawn.id)!.obj), whole, 'drawn at once after a dropped part-build');
   a.layer.dispose(); b.layer.dispose(); c.layer.dispose();
 });
+
+test('a builder that is not a world builder keeps its steps through the look wrapper, and they give what build gives', async () => {
+  await layerClass();
+  const { registerMesh, meshFor, runSteps } = await import('./gen-mesh/registry.ts');
+  registerMesh({ gen: 'test-steps/1', *buildSteps() { const g = new THREE.Group(); for (let i = 0; i < 3; i++) { g.add(new THREE.Mesh(new THREE.BoxGeometry(1 + i, 1, 1))); yield; } return g; } });
+  const { model } = world();
+  const def = { ref: 'test-steps@1', hash: 'h', tags: [], make: { kind: 'gen', gen: 'test-steps/1' } } as never;
+  const b = meshFor(def)!; assert.ok(b.buildSteps, 'steps kept');
+  const ctx = { def, entity: { id: 'x', def: 'test-steps@1', in: { parent: 'world' } }, params: {}, args: {}, model } as never;
+  let n = 0; const steps = b.buildSteps!(ctx); let s; while (!(s = steps.next()).done) n++;
+  assert.equal(n, 3);
+  assert.deepEqual(vertices(s.value!), vertices(b.build(ctx)!));
+  assert.deepEqual(vertices(runSteps(b.buildSteps!(ctx))!), vertices(b.build(ctx)!));
+});

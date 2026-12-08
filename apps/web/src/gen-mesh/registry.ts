@@ -5,7 +5,7 @@ import type * as THREE from 'three';
 import type { Baked, Value } from '@souls/generators';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 import type { MaterialLib } from './materials.ts';
-import { applyLook, buildOnOutline, lookKey } from './vocab-look.ts';
+import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab-look.ts';
 
 export type MeshCtx = {
   /** Immutable architectural capture: no implicit camera-dependent roof/storey cuts. */
@@ -60,7 +60,10 @@ function looked(b: MeshBuilder): MeshBuilder {
   if (b.world) return b;
   let w = wrapped.get(b);
   if (!w) {
-    w = { ...b, build: (ctx) => buildOnOutline((c) => applyLook(b.build(c), c), ctx), instanceKey: b.instanceKey ? (ctx) => (lookKey(ctx) ? null : b.instanceKey!(ctx)) : undefined };
+    const steps = b.buildSteps;
+    w = { ...b, build: (ctx) => buildOnOutline((c) => applyLook(b.build(c), c), ctx), instanceKey: b.instanceKey ? (ctx) => (lookKey(ctx) ? null : b.instanceKey!(ctx)) : undefined,
+      // #7047: a builder with steps keeps them, with the same look laid on as `build`
+      buildSteps: steps ? (ctx) => buildOnOutlineSteps(function* (c) { return applyLook(yield* steps.call(b, c), c); }, ctx) : undefined };
     wrapped.set(b, w);
   }
   return w;
