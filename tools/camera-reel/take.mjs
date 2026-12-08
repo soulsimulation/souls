@@ -119,8 +119,9 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     if (seek !== null) {
       // #5365 (run.mjs --past): back to tick `seek` as a viewer goes, on the time panel's bar, Follow kept; the live
       // frames before are dropped from the log, so the take starts in the past
-      // Follow on first: a seek during the flight to the Soul ends the flight in the past, the camera left free
-      await page.waitForFunction(() => !!document.querySelector('.viewer-camera-chip[data-camera="follow"]'), null, { timeout: 60_000, polling: 250 });
+      // Follow on first, the flight to the Soul ended (the chip says Following during the flight too; a seek during it ends
+      // the flight in the past and leaves the camera free): the camera log's last row in Follow mode (1)
+      await page.waitForFunction(() => { const d = window.__soulsCameraLog?.peek(), r = d?.rows.at(-1); return !!r && r[d.frame.indexOf('mode')] === 1; }, null, { timeout: 60_000, polling: 250 });
       await page.locator('button.time-pill').click();
       const bar = page.locator('input[aria-label="Every moment since the world began"]');
       await bar.waitFor({ timeout: 60_000 });
