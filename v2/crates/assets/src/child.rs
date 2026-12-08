@@ -4,7 +4,9 @@
 //!
 //! - **Memory:** the child counts every allocation and refuses any past its bound, which ends it (portable and exact).
 //!   On Linux the parent also sets the child's address-space limit, a second wall.
-//! - **Time:** the parent waits at most its bound, then kills the child. On Linux the child's CPU limit is set too.
+//! - **Time:** the bound is the child's whole life, from its start until its output closes: the parent waits at most
+//!   that long, then kills the child, and an answer that closed later is refused however soon the parent looked
+//!   (#7078). On Linux the child's CPU limit is set too.
 //!
 //! Either way the file is refused, `upload.check-limit`; nothing a file does reaches the parent.
 //!
@@ -19,7 +21,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The child's memory bound by default: the largest allowed file needs a small part of it.
 pub const MEMORY: u64 = 128 << 20;
@@ -144,6 +146,7 @@ impl Checker {
 
     /// Runs the child with `args`, `input` on its standard input, under the memory and time bounds: its whole
     /// output, or why it gave none.
+    #[allow(clippy::disallowed_methods)] // The time bound is wall time on a child process; no world reads it (K7).
     fn run(&self, args: &[String], input: &[u8]) -> Result<Vec<u8>, String> {
         let mut cmd = Command::new(&self.program);
         cmd.args(args)
@@ -171,6 +174,7 @@ impl Checker {
                 });
             }
         }
+        let started = Instant::now();
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("the check did not start: {e}"))?;
@@ -185,12 +189,13 @@ impl Checker {
         std::thread::spawn(move || {
             let mut out = Vec::new();
             let _ = stdout.read_to_end(&mut out);
-            let _ = tx.send(out);
+            // When the output closed, so a parent that looks late cannot take an answer that came past the bound.
+            let _ = tx.send((out, started.elapsed()));
         });
         // The child closes its output when it ends, or when it is killed below.
-        let out = match rx.recv_timeout(self.time) {
-            Ok(out) => out,
-            Err(_) => {
+        let out = match rx.recv_timeout(self.time.saturating_sub(started.elapsed())) {
+            Ok((out, took)) if took <= self.time => out,
+            _ => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("the check ran past {} ms", self.time.as_millis()));
