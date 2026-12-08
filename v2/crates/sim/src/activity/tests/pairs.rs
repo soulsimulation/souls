@@ -68,7 +68,12 @@ impl World {
             .propose(&mut self.tree, &mut self.mint, ask, &n(PAIR), self.root)
             .expect("proposed");
         for who in 0..k {
-            self.join_any(who, act, if who == 0 { "test:first" } else { "souls:any" }, at);
+            self.join_any(
+                who,
+                act,
+                if who == 0 { "test:first" } else { "souls:any" },
+                at,
+            );
         }
         let ask = self.ask(0, at);
         self.acts
@@ -173,9 +178,18 @@ fn i6491_eight_stand_as_four_facing_pairs_holding_hands_and_one_left_waits_for_a
         .map(|x| (*x, w.c.body(*x).expect("a body").pose.position))
         .collect();
     let act = w.group_of(8, 1_000);
-    let pairs: Vec<_> = (0..4).map(|k| [Some(b[2 * k]), Some(b[2 * k + 1])]).collect();
-    assert_eq!(w.acts.live[&act].node.pairs, pairs, "paired in joining order");
-    assert_eq!(w.node_of(act).pairs, pairs, "the pairs are a fact on the node");
+    let pairs: Vec<_> = (0..4)
+        .map(|k| [Some(b[2 * k]), Some(b[2 * k + 1])])
+        .collect();
+    assert_eq!(
+        w.acts.live[&act].node.pairs, pairs,
+        "paired in joining order"
+    );
+    assert_eq!(
+        w.node_of(act).pairs,
+        pairs,
+        "the pairs are a fact on the node"
+    );
     assert!(w.tree.to_state().nodes[&act].fields.contains_key(&F_PAIRS));
 
     // Four facing pairs.
@@ -184,8 +198,14 @@ fn i6491_eight_stand_as_four_facing_pairs_holding_hands_and_one_left_waits_for_a
     for k in 0..4 {
         let (p, q) = (b[2 * k], b[2 * k + 1]);
         assert!((apart(at[&p], at[&q]) - APART).abs() <= 2_000, "pair {k}");
-        assert!(faces(at[&p], facing[&p], at[&q]), "pair {k}: the first faces its partner");
-        assert!(faces(at[&q], facing[&q], at[&p]), "pair {k}: the second faces its partner");
+        assert!(
+            faces(at[&p], facing[&p], at[&q]),
+            "pair {k}: the first faces its partner"
+        );
+        assert!(
+            faces(at[&q], facing[&q], at[&p]),
+            "pair {k}: the second faces its partner"
+        );
     }
     for (i, x) in b[..8].iter().enumerate() {
         for y in &b[i + 1..8] {
@@ -211,12 +231,18 @@ fn i6491_eight_stand_as_four_facing_pairs_holding_hands_and_one_left_waits_for_a
     let left = 4_000_000;
     assert_eq!(w.leave(3, act, left), left, "let go at once");
     let aimed = w.aimed(act);
-    assert!(!aimed.contains_key(&b[2]) && !aimed.contains_key(&b[3]), "{aimed:?}");
+    assert!(
+        !aimed.contains_key(&b[2]) && !aimed.contains_key(&b[3]),
+        "{aimed:?}"
+    );
     assert_eq!(aimed.len(), 6, "the other three pairs hold on");
     assert_eq!(w.acts.members(act).expect("live").len(), 7, "body 2 stays");
     assert_eq!(w.node_of(act).partner(b[2]), None);
     assert_eq!(w.node_of(act).pairs[1], [Some(b[2]), None]);
-    assert!(w.take_pairs(&mut at).is_empty(), "nobody is walked by a leave");
+    assert!(
+        w.take_pairs(&mut at).is_empty(),
+        "nobody is walked by a leave"
+    );
     w.on_beat(&hold, 5_000_000);
     assert!(!w.aimed(act).contains_key(&b[2]), "body 2 waits");
 
@@ -224,7 +250,11 @@ fn i6491_eight_stand_as_four_facing_pairs_holding_hands_and_one_left_waits_for_a
     w.join_any(8, act, "souls:any", 6_000_000);
     assert_eq!(w.node_of(act).pairs[1], [Some(b[2]), Some(b[8])]);
     let moved = w.take_pairs(&mut at);
-    assert_eq!(moved.keys().copied().collect::<Vec<_>>(), vec![b[8]], "only the joiner walks");
+    assert_eq!(
+        moved.keys().copied().collect::<Vec<_>>(),
+        vec![b[8]],
+        "only the joiner walks"
+    );
     assert_eq!(at[&b[8]], place_of_3, "to the free place");
     assert!(faces(at[&b[8]], moved[&b[8]], at[&b[2]]));
     w.on_beat(&hold, 7_000_000);
@@ -233,7 +263,9 @@ fn i6491_eight_stand_as_four_facing_pairs_holding_hands_and_one_left_waits_for_a
     assert_eq!(aimed[&b[2]].0, b[8]);
     assert_eq!(aimed[&b[8]].0, b[2]);
     assert_eq!(aimed[&b[2]].1, aimed[&b[8]].1, "the new pair on one beat");
-    println!("i6491: four pairs held hands on one beat; one left, its partner waited, and a ninth paired with it");
+    println!(
+        "i6491: four pairs held hands on one beat; one left, its partner waited, and a ninth paired with it"
+    );
 }
 
 /// Not only a dance: a move that ends by itself (a bow) in pairs is aimed at each member's partner, and begins again
@@ -267,5 +299,7 @@ fn i6491_a_bow_in_pairs_is_aimed_at_each_partner_and_an_odd_member_waits() {
     assert_eq!(again.len(), 2, "{again:?}");
     assert!(again[&b[0]].1 > first);
     assert!(!again.contains_key(&b[2]), "the odd one waits");
-    println!("i6491: a bow in pairs, aimed at each partner, again on a later beat; the odd one waited");
+    println!(
+        "i6491: a bow in pairs, aimed at each partner, again on a later beat; the odd one waited"
+    );
 }

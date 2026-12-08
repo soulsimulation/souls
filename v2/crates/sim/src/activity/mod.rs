@@ -919,15 +919,13 @@ impl Activities {
         };
         // #5372: one who joins a started activity takes its role's claims now, as a group offer's later accept does.
         let driver = self.claim_joiner(c, activity, body, &me.role)?;
-        let changes = vec![
-            Change::Link {
-                link,
-                ty: name(MEMBER),
-                ends: [body, activity],
-                owner: End::Second,
-                audience,
-            },
-        ]
+        let changes = vec![Change::Link {
+            link,
+            ty: name(MEMBER),
+            ends: [body, activity],
+            owner: End::Second,
+            audience,
+        }]
         .into_iter()
         .chain(set)
         .collect::<Vec<_>>();

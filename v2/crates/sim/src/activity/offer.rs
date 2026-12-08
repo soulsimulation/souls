@@ -45,8 +45,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use replica::activity::{
-    ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
-    State,
+    ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED, State,
 };
 use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
@@ -570,15 +569,13 @@ impl Activities {
         let mut node = l.node.clone();
         let driver = self.claim_joiner(c, offer, body, &me.role)?;
         node.members.push(me);
-        let mut changes = vec![
-            Change::Link {
-                link,
-                ty: name(MEMBER),
-                ends: [body, offer],
-                owner: End::Second,
-                audience: o.audience,
-            },
-        ];
+        let mut changes = vec![Change::Link {
+            link,
+            ty: name(MEMBER),
+            ends: [body, offer],
+            owner: End::Second,
+            audience: o.audience,
+        }];
         changes.extend(self.members_set(&o.kind, offer, &mut node));
         let mut fields = BTreeMap::from([(1, offer.to_value())]);
         // The crew is still forming: its node, not started yet, holds the offer's renewed lapse as its expiry.

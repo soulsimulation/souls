@@ -522,8 +522,15 @@ impl Node {
             if paired.contains(&body) {
                 continue;
             }
-            let half = self.pairs.iter().position(|p| p.iter().flatten().count() == 1);
-            let empty = || self.pairs.iter().position(|p| p.iter().all(Option::is_none));
+            let half = self
+                .pairs
+                .iter()
+                .position(|p| p.iter().flatten().count() == 1);
+            let empty = || {
+                self.pairs
+                    .iter()
+                    .position(|p| p.iter().all(Option::is_none))
+            };
             match half.or_else(empty) {
                 Some(k) => {
                     let p = &mut self.pairs[k];
@@ -533,7 +540,11 @@ impl Node {
                 None => self.pairs.push([Some(body), None]),
             }
         }
-        while self.pairs.last().is_some_and(|p| p.iter().all(Option::is_none)) {
+        while self
+            .pairs
+            .last()
+            .is_some_and(|p| p.iter().all(Option::is_none))
+        {
             self.pairs.pop();
         }
     }
@@ -655,7 +666,9 @@ impl Node {
                         v => read_id(v).map(Some),
                     };
                     match p {
-                        Value::Array(p) if p.len() == 2 => pairs.push([place(&p[0])?, place(&p[1])?]),
+                        Value::Array(p) if p.len() == 2 => {
+                            pairs.push([place(&p[0])?, place(&p[1])?])
+                        }
                         _ => return refuse("not-an-activity", "a pair is [body or 0, body or 0]"),
                     }
                 }
