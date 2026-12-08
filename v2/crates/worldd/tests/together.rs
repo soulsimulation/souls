@@ -2941,3 +2941,60 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
     walked(&run, from);
     run.stop();
 }
+
+/// #6481: a ring whose members stand clustered where they accepted. Four Souls stand on the corners of a 0.7 m square,
+/// then make a ring of four (0.6 m round their middle): every ring place lies within a body's clearance (560 mm) of a
+/// co-member still at rest on its corner, and each still walks to its place, the ring formed.
+#[test]
+fn i6481_a_ring_forms_from_members_clustered_where_they_accepted() {
+    let run = serve("ring-cluster");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    let corners = [
+        (-41_350_000, 29_650_000),
+        (-40_650_000, 29_650_000),
+        (-40_650_000, 30_350_000),
+        (-41_350_000, 30_350_000),
+    ];
+    for (cl, (x, z)) in c.iter_mut().zip(corners) {
+        cl.act("eden:walk", Some(ground()), &[(1, walk_to(x, z))])
+            .expect("walked to its corner");
+    }
+    std::thread::sleep(Duration::from_millis(6_000));
+    let stood: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    println!("i6481 cluster: stood {stood:?}");
+    let asked = Value::Array((2..=4).map(|n| soul(n).to_value()).collect());
+    let offered = c[0]
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(RING)))),
+                (2, Value::Text(name(GIVER))),
+                (3, asked),
+            ],
+        )
+        .expect("offered to three");
+    let ring = run.created(&offered);
+    for cl in c.iter_mut().skip(1) {
+        cl.act("activity:accept", Some(ring), &[])
+            .expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(6_000));
+    let ps: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let m = Vec3::new(
+        ps.iter().map(|p| p.x).sum::<i64>() / 4,
+        0,
+        ps.iter().map(|p| p.z).sum::<i64>() / 4,
+    );
+    let moved: Vec<i64> = ps.iter().zip(&stood).map(|(p, s)| apart(*p, *s)).collect();
+    let radii: Vec<i64> = ps.iter().map(|p| apart(*p, m)).collect();
+    println!("i6481 cluster: moved {moved:?} µm; from the middle {radii:?} µm");
+    for (n, r) in radii.iter().enumerate() {
+        assert!(
+            (r - 600_000).abs() <= 60_000,
+            "Soul {} on the ring of 600 mm: {r} µm (moved {moved:?})",
+            n + 1
+        );
+    }
+    run.stop();
+}
