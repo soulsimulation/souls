@@ -109,7 +109,11 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             crate::uploads::PATH,
             post(crate::uploads::upload).layer(crate::uploads::limit()),
         )
-        .route(crate::uploads::SERVE, get(crate::uploads::serve))
+        .route(
+            crate::uploads::SERVE,
+            get(crate::uploads::serve).delete(crate::uploads::remove),
+        )
+        .route(crate::uploads::LIST, get(crate::uploads::list))
         .with_state(gw)
 }
 
