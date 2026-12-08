@@ -275,6 +275,7 @@ jobs:
         env:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           FRONT_DOOR: ${{ inputs.front_door || 'compare' }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -o pipefail
           f="$RUNNER_TEMP/front-door.txt"
@@ -283,6 +284,7 @@ jobs:
           if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "::warning title=The front door is not this release's::$cmd (once the move is done)"; fi
           {
             if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "\`$cmd\` on the machine, once the move is done: the front door is not this release's (front_door=compare)"
+            elif [ -n "$cmd" ] && [ "$DRY_RUN" = true ]; then echo "The front door is not this release's: a dry run moves nothing, so nothing installs it; a real run's move would (front_door=install)"
             elif [ -n "$cmd" ]; then echo "The front door is not this release's: the move installs it (front_door=install)"; fi
             echo "The front door (plan)"; echo '```'; cat "$f"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

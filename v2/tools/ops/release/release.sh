@@ -85,8 +85,9 @@
 #                                  lines differ, then the one root command that installs it; it never prints a line of
 #                                  either file (the live one holds the machine's port and proxy ranges, and a run's log
 #                                  is public). move unpacks proxy.tar
-#                                  to $LIB/proxy, then by RELEASE_FRONT_DOOR: `compare` (the default) compares as plan
-#                                  does and, when they differ, prints the one root command that installs it;
+#                                  to $LIB/proxy unless it already holds that tar (its .artifact), then by
+#                                  RELEASE_FRONT_DOOR: `compare` (the default, and what any other value does, with a
+#                                  warning) compares as plan does and, when they differ, prints the one root command;
 #                                  `install` runs that command, frontdoor-install.sh (it checks first, changes nothing
 #                                  on a failed check and puts the file before back on a failed check after the write).
 #                                  Its failure is `warn: release.front-door: <its last line>`, never the release's stop
@@ -902,9 +903,21 @@ frontdoor() {
   shift
   SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE bash "$d/frontdoor-install.sh" "$@"
 }
-# A front-door script's line with its addresses hidden: a run's log is public, the machine's addresses, ports and proxy
-# ranges are not.
-hidden() { sed -E -e 's#[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?(:[0-9]+)?#<address>#g' -e 's#localhost:[0-9]+#localhost:<port>#g'; }
+# A front-door script's line with its addresses hidden: a run's log is public, the machine's names, addresses, ports and
+# proxy ranges are not. IPv4 and IPv6 addresses (with a port or a range); this machine's own names; a URL's host; a
+# name with a port; a dotted name of three parts or more, or one under a private suffix (.local, .lan, .internal, .home).
+hidden() {
+  local n e=(-e 's#[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?(:[0-9]+)?#<address>#g'
+    -e 's#\[?[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}\]?(%[A-Za-z0-9]+)?(:[0-9]+)?(/[0-9]{1,3})?#<address>#g')
+  for n in $(hostname -f 2> /dev/null || true) $(hostname 2> /dev/null || true) $(hostname -s 2> /dev/null || true); do
+    if [ ${#n} -ge 3 ] && [ "$n" != localhost ] && [[ $n =~ ^[A-Za-z0-9.-]+$ ]]; then
+      e+=(-e "s#(^|[^A-Za-z0-9.-])${n//./\\.}([^A-Za-z0-9-]|\$)#\\1<host>\\2#g")
+    fi
+  done
+  sed -E "${e[@]}" -e 's#([a-z][a-z0-9+.-]*://)[A-Za-z0-9._-]+(:[0-9]+)?#\1<host>#g' -e 's#localhost:[0-9]+#localhost:<port>#g' \
+    -e 's#[A-Za-z][A-Za-z0-9.-]*:[0-9]+#<host>:<port>#g' -e 's#[A-Za-z0-9-]+(\.[A-Za-z0-9-]+){2,}#<host>#g' \
+    -e 's#[A-Za-z0-9-]+\.(local|lan|internal|home|localdomain)([^A-Za-z0-9-]|$)#<host>\2#g'
+}
 # FRONT_DOOR_CMP <front-paths.json> <the release's file> <the live file>: one line, `front-door: differs: …`, naming
 # each family of front-paths.json with the paths the release's file routes and the live one does not, and how many
 # world lines (`import moved-world|moved-gateway …`) one has and the other not. Only names and counts: never a line.
@@ -980,14 +993,19 @@ front_door() {
     return 0
   fi
   tmp=$(mktemp -d)
-  tar --no-same-owner -xf "$WORLDS_ROOT/builds/$h/proxy.tar" -C "$tmp"
+  if ! tar --no-same-owner -xf "$WORLDS_ROOT/builds/$h/proxy.tar" -C "$tmp"; then
+    rm -rf "$tmp"
+    echo "front-door: unknown: the release's proxy.tar did not unpack (above)"
+    return 1
+  fi
   front_door_compare "$tmp" || rc=$?
   rm -rf "$tmp"
   [ "$rc" != 1 ] || front_door_command
   [ "$rc" != 2 ]
 }
-# front_door_move <release>: after the connector, the release's proxy.tar unpacked to $LIB/proxy (once per release,
-# moved/proxy), then by RELEASE_FRONT_DOOR: `compare` (the default) compares and, when the files differ, prints the one
+# front_door_move <release>: after the connector, the release's proxy.tar unpacked to $LIB/proxy (unless that folder
+# already holds it: its .artifact is the tar's hash, so a rerun of an older release's move puts its own files back),
+# then by RELEASE_FRONT_DOOR: `compare` (the default) compares and, when the files differ, prints the one
 # root command that installs it; `install` runs it (moved/front-door once it ended OK or unchanged). In a subshell, as
 # mcp_move: any failure is `warn: release.front-door: …`, never the release's stop. The worlds have moved by then, and
 # today's launcher relays a world's agent paths through a stale front door (#6553).
@@ -1010,16 +1028,16 @@ front_door_step() {
     echo "move: release ${rel##*/} carries no proxy.tar (staged by an older release.sh): the front door is not compared"
     return 0
   fi
-  if [ -f "$rel/moved/proxy" ]; then
-    echo "move: the front door's files already moved by this release"
+  if [ "$(cat "$LIB/proxy/.artifact" 2> /dev/null)" = "$h" ]; then
+    echo "move: the front door's files are already this release's"
   else
     rm -rf "$LIB/.proxy.new" "$LIB/.proxy.old"
     mkdir -p "$LIB/.proxy.new"
     tar --no-same-owner -xf "$WORLDS_ROOT/builds/$h/proxy.tar" -C "$LIB/.proxy.new"
+    echo "$h" > "$LIB/.proxy.new/.artifact"
     if [ -d "$LIB/proxy" ]; then mv "$LIB/proxy" "$LIB/.proxy.old"; fi
     mv "$LIB/.proxy.new" "$LIB/proxy"
     rm -rf "$LIB/.proxy.old"
-    touch "$rel/moved/proxy"
     echo "move: the front door's files are ${h:0:16}… ($LIB/proxy)"
   fi
   if [ -f "$rel/moved/front-door" ]; then
@@ -1034,7 +1052,9 @@ front_door_step() {
       ;;
     install) ;;
     *)
-      echo "warn: release.front-door: RELEASE_FRONT_DOOR is '$mode', not install or compare: nothing installed"
+      echo "warn: release.front-door: RELEASE_FRONT_DOOR is '$mode', not install or compare: compared, nothing installed"
+      front_door_compare "$LIB/proxy" || rc=$?
+      [ "$rc" != 1 ] || front_door_command
       return 0
       ;;
   esac
@@ -1470,7 +1490,14 @@ remote() {
     # this file, fed to bash on the machine; the front door's choice (#6558) goes with it
     local with=
     if [ -n "${RELEASE_FRONT_DOOR:-}" ]; then
-      case $RELEASE_FRONT_DOOR in install | compare) with="RELEASE_FRONT_DOOR=$RELEASE_FRONT_DOOR " ;; *) die "RELEASE_FRONT_DOOR is install or compare" ;; esac
+      case $RELEASE_FRONT_DOOR in
+        install | compare) with="RELEASE_FRONT_DOOR=$RELEASE_FRONT_DOOR " ;;
+        # a mistyped choice never stops the move before anything moves: it compares, and says so
+        *)
+          echo "warn: release.front-door: RELEASE_FRONT_DOOR is '$RELEASE_FRONT_DOOR', not install or compare: compare" >&2
+          with="RELEASE_FRONT_DOOR=compare "
+          ;;
+      esac
     fi
     # shellcheck disable=SC2086
     $ssh "$target" "${with}bash -s -- $(printf '%q ' "$@")" < "$0"
