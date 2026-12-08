@@ -93,13 +93,19 @@ fn c6185_a_walker_held_at_a_face_takes_the_gap_between_two_standing_bodies() {
     let room = 2 * ROOM + SLACK;
     let mut nearest = i64::MAX;
     let mut ticks = 0;
+    let mut through = false;
     for _ in 0..1_200 {
         if r.runs.is_empty() {
             break;
         }
+        let before = r.controller.body(a).unwrap().pose.position;
         r.tick(&mut t).unwrap();
         ticks += 1;
         let p = r.controller.body(a).unwrap().pose.position;
+        // It crosses the line between the two standing bodies, between them.
+        if before.z < -2_150_000 && p.z >= -2_150_000 && p.x > 62_756_000 && p.x < 63_506_000 {
+            through = true;
+        }
         for o in [b, c] {
             nearest = nearest.min(common::dist(p, r.controller.body(o).unwrap().pose.position));
         }
@@ -112,5 +118,6 @@ fn c6185_a_walker_held_at_a_face_takes_the_gap_between_two_standing_bodies() {
         nearest / 1000
     );
     assert!(common::arrived(&r, a).is_some(), "it arrives");
+    assert!(through, "through the gap between the two standing bodies");
     assert!(nearest >= room, "nearest {nearest} µm");
 }

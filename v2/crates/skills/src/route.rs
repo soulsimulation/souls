@@ -15,9 +15,9 @@
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
 //!   it walks first to a point beside that body, or sideways past the end of a row of them, that a straight walk
 //!   reaches clear of every body; hemmed in, it steps back and looks again from there; with no step back either, at a
-//!   ground edge it slid along, it walks to the middle of a gap ahead, between that body and another standing ahead
-//!   by it, that two bodies' rooms fit, sliding round that body at the guard's bound (#6185), once for each body
-//!   while it stays near. A standing body never pushes it
+//!   ground edge it slid along and not waiting its turn, it walks to the middle of a gap ahead, between that body
+//!   and another standing ahead by it, that two bodies' rooms and [`PASS`] fit, sliding round that body at the
+//!   guard's bound (#6185), once for each body while it stays near. A standing body never pushes it
 //!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
 //!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
@@ -391,7 +391,8 @@ fn turned(v: [i64; 2], (c, s): (i64, i64)) -> [i64; 2] {
 /// tick) by at most half the gap beyond `room` (two radii and slack), and not at all when inside it (#4215). The
 /// other body keeps its own half from the same snapshot, so no pair ends a tick nearer than `room` that was not; one
 /// already inside never gets nearer. Each cut takes only the excess toward that body (a slide, its side step kept);
-/// a velocity still over a bound after three passes is a wait.
+/// a velocity still over a bound after three passes is a wait. With `slide` (an edge's line and the way into it), a
+/// step pressing into that edge keeps the part the mover slides along it within the same bounds.
 fn guard(
     p: [i64; 2],
     v: [i64; 2],
@@ -454,7 +455,8 @@ fn guard_by(
     }
     // Along an edge the mover slides the part of a step past it along the edge (its line `slide`): that part keeps
     // within each bound too, so any mix of the two does (#4215, A2-2). The step keeps `keep` millionths of itself.
-    // A step that does not press into the edge (`into`) is not slid: it is the guarded step as it is (#6185).
+    // A step that does not press into the edge (the way into it, kept with its line) is not slid: it is the guarded
+    // step as it is (#6185).
     let pressed = slide.filter(|(_, n)| v[0] * i128::from(n[0]) + v[1] * i128::from(n[1]) > 0);
     if let Some(t) = pressed.map(|(t, _)| [i128::from(t[0]), i128::from(t[1])]) {
         let tl = (t[0] * t[0] + t[1] * t[1]).isqrt().max(1);
@@ -1082,8 +1084,9 @@ impl Skill for Route {
                             && !self.rounded.contains(&b.id)
                             && let Some(m) = self.gap_ahead(host, (p, aim), b.position, &near)
                         {
-                            // Held at an edge it slid along, with no way round and no step back: a gap ahead
-                            // beside that body, once. In the open a held walker waits as before.
+                            // Held with the line of an edge it slid along still kept, no way round and no step
+                            // back: a gap ahead beside that body, once. Without that line a held walker waits as
+                            // before.
                             self.detour = Some((m, self.leg, DETOUR_TICKS));
                             self.yielding = None;
                             self.rounded.push(b.id);
@@ -1186,8 +1189,9 @@ impl Route {
     }
 
     /// For a walker held at a ground edge by `b`, with no way round it and no step back: the middle
-    /// of a gap ahead, between that body and another standing ahead by it, that two bodies' rooms fit, the nearest
-    /// first. The guard keeps that body's room, so the walk slides round it where the straight way would cut through;
+    /// of a gap ahead, between that body and another standing ahead by it, that two bodies' rooms and [`PASS`] fit
+    /// (the guard halves what is left beyond a room each tick, so a gap of two rooms alone is never passed), the
+    /// nearest first. The guard keeps that body's room, so the walk slides round it where the straight way would cut through;
     /// every other body is passed clear as on any way round (#6185). A body beside or behind the walker makes no gap
     /// ahead: one ringed in stays held, for the world's make-way.
     fn gap_ahead(
@@ -1212,7 +1216,7 @@ impl Route {
                         .resting
                         .iter()
                         .any(|(i, k)| *i == n.id && *k >= STANDING)
-                    && len([n.position.x - b.x, n.position.z - b.z]) >= 2 * room
+                    && len([n.position.x - b.x, n.position.z - b.z]) >= 2 * room + PASS
             })
             .map(|n| {
                 let m = Vec3::new((n.position.x + b.x) / 2, p.y, (n.position.z + b.z) / 2);
