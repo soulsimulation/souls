@@ -461,7 +461,7 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
     for b in r.c.controller.bodies() {
         if arrived(&r.c, b.id).is_none() {
             let p = b.pose.position;
-            println!("DBG {} at ({}, {}, {}) node {} carrying {} mark {:?} f51 {:?} v ({}, {})", b.id.counter(), p.x / 1000, p.y / 1000, p.z / 1000, show(sim::walk::node_of(b)), r.c.controller.carrying(b.id).is_some(), waiting(r.c.fields.get(&b.id)), r.c.fields.get(&b.id).and_then(|f| f.get(&51)), b.velocity.x / 1000, b.velocity.z / 1000);
+            println!("DBG {} at ({}, {}, {}) node {} carrying {} mark {:?} f51 {:?}", b.id.counter(), p.x / 1000, p.y / 1000, p.z / 1000, show(sim::walk::node_of(b)), r.c.controller.carrying(b.id).is_some(), waiting(r.c.fields.get(&b.id)), r.c.fields.get(&b.id).and_then(|f| f.get(&51)));
         }
     }
     println!("DBG state {:?}", { let mut st2 = r.state(); st2.timeline.clear(); st2 });
