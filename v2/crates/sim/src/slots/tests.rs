@@ -1678,11 +1678,6 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
     assert_eq!(w.slots.spot_of(b), Some((w.chair, 1, 1)), "its own place");
     assert_eq!(w.c.body(b).expect("b").pose.position, other, "not moved");
     assert_eq!(
-        w.c.near().body(b),
-        None,
-        "no mark where it was added standing"
-    );
-    assert_eq!(
         w.slots.holders_in(w.chair, 1),
         vec![b],
         "place 0 still free"
@@ -2042,6 +2037,40 @@ fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
     step_until_landed(&mut w, b, contact + 1);
     let p = w.c.body(b).unwrap().pose.position;
     assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
+}
+
+/// #6821: a body held in a slot stands nowhere on the floor, though "who is near" keeps the mark of where it last
+/// stood. A restart adds each body standing, then hands it into its slot, so the mark is where it was added: a body
+/// restored into another seat from the chair's stand point leaves its mark there, and the chair's rise lands at its
+/// stand point as if nobody stood there (no climb out), as it would with the body seen where it is.
+#[test]
+fn a_rise_is_not_kept_off_its_stand_point_by_a_body_restored_into_another_seat() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let (other, bench) = (w.mint.mint().expect("id"), w.mint.mint().expect("id"));
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, stand, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let mut seat = w.slots.place(w.chair).unwrap().clone();
+    seat.thing = bench;
+    seat.point = Vec3::new(3_000_000, seat.point.y, 0);
+    w.slots.add(seat).expect("a second seat");
+    w.slots
+        .restore(&mut w.c, other, (bench, None), None, Stance::Sit, 1_000_000)
+        .expect("restored into the other seat");
+    assert_eq!(w.c.body(other).unwrap().pose.frame.node, bench);
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    assert!(w.slots.climbs().is_empty(), "rose at its stand point");
 }
 
 /// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on

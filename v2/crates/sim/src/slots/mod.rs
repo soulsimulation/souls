@@ -1513,9 +1513,6 @@ impl Slots {
         let turn = place.turn(spot)?;
         let d = c.claim(body, &seated_shape())?;
         c.slot_in_turned(body, d, frame, position, turn, at)?;
-        // Added standing only to be handed in, it leaves no mark among the near where it was added: bodies restored
-        // into one thing's slots were added round its stand points, where each one's rise would find them (#6821).
-        c.unmark(body);
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,
@@ -1990,8 +1987,12 @@ impl Slots {
         }
         // A rise never lands on a standing body (P4e R2): a point another stands within LANDING_ROOM of is taken, for the
         // rise as for the climb out. So is one another stands on while held standing in this seat (#5883 review: a
-        // dancer on its place, in the slot's frame, which the floor's index does not hold).
+        // dancer on its place, in the slot's frame, which the floor's index does not hold). Only a body standing on the
+        // floor's frame stands there: one held in a slot keeps the index's mark of where it last stood, which a
+        // restart puts by the seat's stand point (it adds each body standing, then hands it in), so 40 Souls restored
+        // onto a stage took every place their own rises could land on (#6821).
         let near = c.near();
+        let standing = |o: Id| o != body && c.body(o).is_some_and(|b| b.pose.frame == frame);
         let others: Vec<Vec3> = self
             .held
             .range((at.thing, at.place.slot, 0)..=(at.thing, at.place.slot, u32::MAX))
@@ -2005,7 +2006,7 @@ impl Slots {
         let taken = |p: Vec3| {
             near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
                 .iter()
-                .any(|(o, _)| *o != body)
+                .any(|(o, _)| standing(*o))
                 || others.iter().any(|q| {
                     let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
                     dx * dx + dz * dz < room * room
@@ -2093,7 +2094,7 @@ impl Slots {
                     near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
                         .into_iter()
                         .map(|(o, _)| o)
-                        .find(|&o| o != body)
+                        .find(|&o| standing(o))
                 })
                 .map_or(String::new(), |o| {
                     format!("{} stands where it would rise, and ", show(o))
