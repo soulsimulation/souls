@@ -3509,17 +3509,11 @@ impl World for Town {
         }
         // The bodies at rest that ask for no place (#5617): no place near one is granted. A body on its way somewhere
         // (a walk to a thing, walked out by the world) is not at rest, nor is a crew's member, which the world moves with
-        // its load or keeps at its grip (#5605), unless it holds a claim there: the world never steps it aside
-        // (#6188), so it keeps its room from the places of walkers in no crew. Their ground is read only when an ask is
-        // answered.
+        // its load or keeps at its grip (#5605). Their ground is read only when an ask is answered.
         let others = marks
             .iter()
             .filter(|m| {
-                m.rests
-                    && (!m.crew || m.holds)
-                    && m.spot.is_none()
-                    && !m.carried
-                    && m.crossing.is_none()
+                m.rests && !m.crew && m.spot.is_none() && !m.carried && m.crossing.is_none()
             })
             .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
             .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
@@ -3565,11 +3559,6 @@ impl World for Town {
             );
         }
         spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
-        spots.holding = marks
-            .iter()
-            .filter(|m| m.crew && m.holds)
-            .map(|m| m.who)
-            .collect();
         spots.places_of = marks
             .iter()
             .filter_map(|m| Some((m.who, m.place_of?)))
