@@ -6,27 +6,30 @@ const choice = (key: string, focus: string, members: string[] = [focus]): Progra
 const group = (id: string, age: number, members: string[], cast = members): ProgrammeGroup => ({ id, age, members, cast });
 const isBeat = (b: ReturnType<Programme['next']>): b is Beat => 'kind' in b;
 
-/** Run a programme on one choice and group for `seconds` at 4 frames a second; the planner cuts at every new beat. */
+/** Run a programme on one choice and group for `seconds` at 4 frames a second; the planner cuts at every new beat. It
+ *  stops when the choice is spent (#6883: nothing new is left in it). */
 function film(p: Programme, c: ProgrammeChoice, g: ProgrammeGroup | null, from: number, seconds: number, lastCut = -Infinity) {
-  const beats: (Beat & { t: number })[] = [];
+  const beats: (Beat & { t: number })[] & { spent?: number } = [];
   let cutAt = lastCut;
   for (let t = from; t < from + seconds; t += 0.25) {
     const b = p.next(t, c, g ? { ...g, age: g.age + (t - from) } : null, cutAt, 0);
-    assert.ok(isBeat(b));
+    if (!isBeat(b)) { assert.equal(b.why, 'spent'); beats.spent = t; break; }
     const last = beats.at(-1);
     if (!last || last.lead !== b.lead || last.kind !== b.kind || last.wide !== b.wide) { beats.push({ ...b, t }); cutAt = t; }
   }
   return beats;
 }
 
-test('a scene is covered in beats: the wide, a member closer, the scene again', () => {
+test('a scene is covered in beats: the wide, then each member closer in turn, then the choice is spent (#6883)', () => {
   const p = new Programme(1), c = choice('group:a', 'a', ['a', 'b', 'c']), g = group('group:1', 5, ['a', 'b', 'c'], ['b', 'a', 'c']);
-  const beats = film(p, c, g, 0, 40);
-  assert.deepEqual(beats.slice(0, 3).map((b) => [b.kind, b.wide]), [['scene', true], ['member', false], ['scene', false]]);
+  const beats = film(p, c, g, 0, 80);
+  assert.deepEqual(beats.map((b) => [b.kind, b.wide]), [['scene', true], ['member', false], ['member', false], ['member', false]]);
+  assert.ok(beats.spent !== undefined && beats.spent < 80, 'the scene again would be a return of Souls just left: spent');
   assert.equal(beats[0].lead, 'group:1');
   assert.equal(beats[1].lead, 'a', 'the choice\'s focus, being in the group, is the first member');
   assert.equal(beats[1].scene, 'group:1', 'the member keeps its scene');
   const [lo, hi] = PROGRAMME.scene, [mlo, mhi] = PROGRAMME.member;
+  assert.equal(new Set(beats.slice(1).map((b) => b.lead)).size, 3, 'every member once');
   assert.ok(beats[1].t >= lo && beats[1].t <= hi + 0.25, `scene beat ${beats[1].t}`);
   assert.ok(beats[2].t - beats[1].t >= mlo && beats[2].t - beats[1].t <= mhi + 0.25, `member beat ${beats[2].t - beats[1].t}`);
   // further member beats go through the cast
@@ -103,10 +106,10 @@ test('a beat of the programme\'s own waits until the shot on screen has run 10 s
   assert.ok(isBeat(b) && b.kind === 'scene');
   b = q.next(22, c, g, 12, 0);
   assert.ok(isBeat(b) && b.kind === 'member', 'at 10 s after the cut');
-  // its member gone: the scene again at once
+  // its member gone: the other member at once (#6883: not the scene, just left)
   const member = b.lead;
   b = q.next(23, c, g, 22, 0, (id) => id !== member);
-  assert.ok(isBeat(b) && b.kind === 'scene');
+  assert.ok(isBeat(b) && b.kind === 'member' && b.lead !== member);
   // a new choice (the director's) is still made 6 s after a cut
   b = q.next(29, choice('soul:z', 'z'), null, 23, 0);
   assert.ok(isBeat(b) && b.lead === 'z');
@@ -137,7 +140,7 @@ function hold(p: Programme, c: ProgrammeChoice, g: ProgrammeGroup | null, second
   const cuts = [0], beats: (Beat & { t: number; b: Beat })[] = [];
   for (let t = 0; t < seconds; t += 0.25) {
     const b = p.next(t, c, g ? { ...g, age: g.age + t } : null, cuts.at(-1)!, 0, () => true, big.map((x) => ({ ...x, age: x.age + t })));
-    assert.ok(isBeat(b));
+    if (!isBeat(b)) { assert.equal(b.why, 'spent'); break; }
     if (b !== beats.at(-1)?.b) { beats.push({ ...b, t, b }); if (b.fresh || b.why === 'whole') cuts.push(t); }
   }
   return { cuts, beats };
@@ -149,33 +152,61 @@ test('no framing is held past 30 s: a pair gets a fresh member beat, a lone Soul
   for (const [c, g] of [[choice('pair:dance:e:f', 'e', ['e', 'f']), group('group:1', 5, ['e', 'f'])], [choice('soul:j', 'j'), null]] as const) {
     const { cuts, beats } = hold(new Programme(7), c, g, 150);
     const gaps = cuts.slice(1).map((t, i) => t - cuts[i]);
-    assert.ok(gaps.length >= 4 && gaps.every((x) => x <= 30), `${c.key}: gaps ${gaps.join()}`);
+    assert.ok(gaps.length >= 1 && gaps.every((x) => x <= 30), `${c.key}: gaps ${gaps.join()}`);
     const fresh = beats.filter((b) => b.fresh);
-    assert.ok(fresh.length >= 4, c.key);
-    if (g) assert.equal(fresh[0].kind, 'member', 'the pair: one dancer closer, then the scene again');
-    else assert.ok(fresh.every((b) => b.kind === 'soul' && b.lead === 'j'), 'the lone Soul: the same Soul, another angle');
+    // (#6883: the pair, one dancer closer, then the other; then it is spent, as the scene again is a return)
+    if (g) assert.deepEqual(beats.map((b) => b.kind), ['scene', 'member', 'member'], 'the pair: each dancer closer in turn');
+    else assert.ok(gaps.length >= 4 && fresh.length >= 4 && fresh.every((b) => b.kind === 'soul' && b.lead === 'j'), 'the lone Soul: the same Soul, another angle');
   }
   // a shot cut away from in time is never made fresh
   const { beats } = hold(new Programme(7), choice('group:a', 'a', ['a', 'b', 'c']), group('group:2', 5, ['a', 'b', 'c']), 20);
   assert.ok(beats.every((b) => !b.fresh));
 });
 
-test('a group of three or more is filmed whole at least once a minute, whatever the choice (#5708)', () => {
+test('a group of three or more is filmed whole, whatever the choice, and never again within `again` of leaving it (#5708, #6883)', () => {
   // busy Eden and the hamlet never showed more than two Souls in one shot
   const crowd = group('group:9', 3, ['p', 'q', 'r']), pair = group('group:8', 5, ['x', 'y']);
-  const { beats } = hold(new Programme(8), choice('soul:z', 'z'), null, 200, [crowd, pair]);
-  // (each showing: from its start to the next beat's)
-  const whole = beats.flatMap((b, i) => (b.kind === 'scene' && b.lead === 'group:9' ? [[b.t, beats[i + 1]?.t ?? 200]] : []));
-  assert.ok(whole.length >= 3, whole.join());
+  const p = new Programme(8), at = (x: ProgrammeGroup, t: number) => ({ ...x, age: x.age + t });
+  const beats: (Beat & { t: number })[] = [];
+  let c = choice('soul:z', 'z'), cutAt = 0, spentAt = -1;
+  for (let t = 0; t < 300; t += 0.25) {
+    const b = p.next(t, c, null, cutAt, 0, () => true, [at(crowd, t), at(pair, t)]);
+    if (!isBeat(b)) { assert.equal(b.why, 'spent'); if (spentAt < 0) spentAt = t; c = choice('soul:w', 'w'); continue; }
+    if (b.lead !== beats.at(-1)?.lead) { beats.push({ ...b, t }); cutAt = t; }
+  }
+  const whole = beats.flatMap((b, i) => (b.kind === 'scene' && b.lead === 'group:9' ? [[b.t, beats[i + 1]?.t ?? 300]] : []));
   assert.ok(whole[0][0] >= PROGRAMME.shot, `the first waits for the shot on screen to have ${PROGRAMME.shot} s: ${whole[0][0]}`);
-  for (let i = 1; i < whole.length; i++) assert.ok(whole[i][0] - whole[i - 1][1] <= 50, `${whole[i][0] - whole[i - 1][1]} s without the group: every minute holds some of it`);
+  // it runs its scene beat's length; the choice it cut into would bring z back: it is spent, the director's next is filmed
+  const [lo, hi] = PROGRAMME.scene;
+  assert.ok(whole[0][1] - whole[0][0] >= lo && whole[0][1] - whole[0][0] <= hi + 0.25, `${whole[0][1] - whole[0][0]} s`);
+  assert.ok(spentAt >= 0 && whole[0][1] - spentAt <= 0.25, 'z is not filmed again straight after the group');
+  assert.equal(beats.find((b) => b.t === whole[0][1])?.lead, 'w');
+  assert.ok(whole.length >= 2, whole.join());
+  for (let i = 1; i < whole.length; i++) assert.ok(whole[i][0] - whole[i - 1][1] >= PROGRAMME.again - 0.5, `back after ${whole[i][0] - whole[i - 1][1]} s`);
   assert.ok(!beats.some((b) => b.lead === 'group:8'), 'a pair is not pulled in');
-  // it runs its scene beat's length, then the choice again
-  const i = beats.findIndex((b) => b.lead === 'group:9'), [lo, hi] = PROGRAMME.scene;
-  assert.ok(beats[i + 1].lead === 'z' && beats[i + 1].t - beats[i].t >= lo && beats[i + 1].t - beats[i].t <= hi + 0.25, `${beats[i + 1].lead} after ${beats[i + 1].t - beats[i].t} s`);
   // a group of three that is the choice's own scene is shown whole by its own beats: nothing extra
   const own = hold(new Programme(8), choice('group:p', 'p', ['p', 'q', 'r']), crowd, 120, [crowd]);
   assert.ok(!own.beats.some((b) => b.why === 'whole'), own.beats.map((b) => b.why).join());
+});
+
+test('within a choice no Souls come back within `again` seconds of leaving the screen (#6883)', () => {
+  for (const seed of [1, 2, 3]) {
+    const p = new Programme(seed), c = choice('group:a', 'a', ['a', 'b', 'c', 'd']), g = group('group:1', 5, ['a', 'b', 'c', 'd']);
+    const shown = hold(p, c, g, 200).beats.map((b) => [b.kind === 'scene' ? 'scene' : b.lead, b.t] as const);
+    shown.forEach(([set, t], i) => {
+      let j = -1;
+      for (let k = 0; k < i - 1; k++) if (shown[k][0] === set) j = k;
+      assert.ok(j < 0 || t - shown[j + 1][1] >= PROGRAMME.again, `seed ${seed}: ${set} back at ${t}: ${shown.map(([s, x]) => `${s}@${x}`).join()}`);
+    });
+  }
+});
+
+test('Souls together (tier 1) are never spent: once each is shown, the shot on screen goes on from a fresh angle (#6883)', () => {
+  const c = { ...choice('conversation:a', 'a', ['a', 'b', 'c']), tier: 1 }, g = group('group:1', 5, ['a', 'b', 'c']);
+  const { beats } = hold(new Programme(1), c, g, 120);
+  assert.ok(beats.at(-1)!.t > 80, `still filmed at ${beats.at(-1)!.t} s`);
+  const after = beats.slice(4);
+  assert.ok(after.length >= 1 && after.every((b) => b.fresh && b.lead === beats[3].lead), after.map((b) => `${b.kind}:${b.lead}`).join());
 });
 
 test('stuck for 5 s rejects the choice', () => {

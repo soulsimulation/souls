@@ -78,7 +78,8 @@
   "text": {
     "card": "A tree stump with roots and rings, rooted where it stands; one can sit on it.",
     "seat": "seat",
-    "stump": "stump"
+    "stump": "stump",
+    "tree_stump": "tree stump"
   },
-  "card": { "text": "card", "category": "seat", "synonyms": ["stump"] }
+  "card": { "text": "card", "category": "seat", "synonyms": ["tree_stump"] }
 }

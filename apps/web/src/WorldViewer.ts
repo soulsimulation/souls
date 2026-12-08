@@ -17,8 +17,9 @@ export interface WorldViewerHandle {
   frameAll(): void;
   /** Select and frame the speakers together; presentation only. */
   frameSouls?(ids:readonly string[]):boolean;
-  /** B3: select this Soul and fly the camera to its Follow shot, then follow it; false when it is not in the live picture. */
-  flyToSoul?(id:string,opts?:{chip?:boolean}):boolean;
+  /** B3: select this Soul and fly the camera to its Follow shot, then follow it; false when it is not in the live picture.
+   *  `cut`: put the camera on the Follow shot at once, no glide (#6666: the owner's Soul as it arrives). */
+  flyToSoul?(id:string,opts?:{chip?:boolean;cut?:boolean}):boolean;
   /** Local current-world scenery tour; no simulation command or selection. */
   framePlace?(place:WorldPlaceId): boolean;
   placePreview?(place:WorldPlaceId):Promise<string|null>;
@@ -85,8 +86,9 @@ export interface WorldViewerPort {
   frameAll(): void;
   /** Select and frame the speakers together; presentation only. */
   frameSouls?(ids:readonly string[]):boolean;
-  /** B3: select this Soul and fly the camera to its Follow shot, then follow it; false when it is not in the live picture. */
-  flyToSoul?(id:string,opts?:{chip?:boolean}):boolean;
+  /** B3: select this Soul and fly the camera to its Follow shot, then follow it; false when it is not in the live picture.
+   *  `cut`: put the camera on the Follow shot at once, no glide (#6666: the owner's Soul as it arrives). */
+  flyToSoul?(id:string,opts?:{chip?:boolean;cut?:boolean}):boolean;
   /** Local current-world scenery tour; no simulation command or selection. */
   framePlace?(place:WorldPlaceId): boolean;
   placePreview?(place:WorldPlaceId):Promise<string|null>;

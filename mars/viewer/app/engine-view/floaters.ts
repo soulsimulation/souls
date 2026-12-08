@@ -41,7 +41,9 @@ export type FloaterViewOpts = {
 
 type Floater = { id: string; body: FloaterBody; holder: THREE.Group; tilt: THREE.Group; orient: THREE.Group; stand: THREE.Mesh | null; model: THREE.Object3D | null;
   /** A creature body (duck, snail, dog): built and animated procedurally (creatures.ts) instead of a loaded head. */
-  creature?: { rig: CreatureRig; tick: number | null } };
+  creature?: { rig: CreatureRig; tick: number | null };
+  /** #5979: what the view keeps of the body's seat between frames (seatedHover). */
+  seat: SeatMemory };
 
 const TURN = Math.PI / 2;
 
@@ -125,14 +127,14 @@ export class FloaterView {
       rig.root.traverse((o) => (o.userData.entity = id));
       tilt.add(rig.root);
       holder.userData.bodyModel = `creature:${species.id}`;
-      const f: Floater = { id, body: fb, holder, tilt, orient, stand: null, model: rig.root, creature: { rig, tick: null } };
+      const f: Floater = { id, body: fb, holder, tilt, orient, stand: null, model: rig.root, creature: { rig, tick: null }, seat: {} };
       this.floaters.set(id, f);
       this.root.add(holder);
       return;
     }
     const stand = new THREE.Mesh(new THREE.SphereGeometry(fb.radius, 24, 16), this.standIn);
     tilt.add(stand);
-    const f: Floater = { id, body: fb, holder, tilt, orient, stand, model: null };
+    const f: Floater = { id, body: fb, holder, tilt, orient, stand, model: null, seat: {} };
     this.floaters.set(id, f);
     this.root.add(holder);
     const m = floaterModel(fb.model);
@@ -205,7 +207,7 @@ export class FloaterView {
       c.rig.animate({ mode, speed: e.speed ?? 0, t: tick * dt, dt: step });
       return;
     }
-    const body = settled(f.body, e);
+    const body = settled(f.body, e, tick * dt * 1e6, f.seat);
     const q = floaterPose(f.id, e, body, tick, dt, e.speed ?? 0);
     f.holder.visible = true;
     f.holder.position.set(q.p[0], q.p[1], q.p[2]);
@@ -267,15 +269,58 @@ function disposeModel(scene: THREE.Object3D): void {
   for (const texture of textures) texture.dispose();
 }
 
+/** #5979: a seated floater's lowest point rests this far (m) above the seat point. */
+const SEAT_CLEARANCE = 0.08;
+/** A sit or a rise as the take records it (takes.ts `seatMoveRec`), world µs. */
+type SeatMoveRec = { kind: string; start: number; contact: number; land: number; cut?: number };
+/** What a floater's view keeps of its seat between frames: the newest seat height it drew (a rise's take no longer
+ *  carries it), and the last time a sit was drawn before its seat reached the page. */
+export type SeatMemory = { height?: number; late?: { start: number; at: number } };
+
+function seatMoveOf(v: unknown): SeatMoveRec | null {
+  const r = v as Partial<SeatMoveRec> | null;
+  return r && typeof r === 'object' && typeof r.kind === 'string' && [r.start, r.contact, r.land].every(Number.isFinite) ? (r as SeatMoveRec) : null;
+}
+const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
+const smooth = (x: number) => { const u = clamp01(x); return u * u * (3 - 2 * u); };
+
 /**
  * Lower the hover while the engine says the floater is resting (sleep_on_mat: human.sleepPose
- * standingFraction 0 = settled; 'sit' / seated slots hover a little lower). Pure in its inputs.
+ * standingFraction 0 = settled), and (#5979) bring a sitting floater down to rest on its seat.
+ *
+ * A seat: `f` runs from 0 (standing) to 1 (in the seat) on the take's record and the clock (`t`, world µs): a sit's
+ * from its start to its contact, a rise's back from its contact to its landing; a body drawn sitting with no record
+ * has f = 1. The drawn centre is `lerp(hover, seat height + radius + SEAT_CLEARANCE, smooth(f))` over the ground point
+ * the page draws from (recorded-body.ts groundPoses: the floor, under the seat too; the seat's height is the take's
+ * `seatHeight`). A ride's seat carries no seat height and is drawn as before. `mem` is the view's memory: a rise's
+ * seat height, and a sit whose seat reached the page late, which eases over the time left to its contact. A take
+ * without `inSeat` is drawn seated, with no easing, while its activity sits.
  */
-function settled(body: FloaterBody, e: Pick<SampledEntity, 'activity' | 'state'>): FloaterBody {
+export function settled(body: FloaterBody, e: Pick<SampledEntity, 'activity' | 'state'>, t = 0, mem: SeatMemory = {}): FloaterBody {
   const sleep = (e.state?.sleepPose as { standingFraction?: number } | undefined)?.standingFraction;
   if (typeof sleep === 'number') return { ...body, hoverHeight: body.radius + 0.15 + (body.hoverHeight - body.radius - 0.15) * Math.min(Math.max(sleep, 0), 1) };
-  if (e.activity === 'sit') return { ...body, hoverHeight: Math.max(body.radius + 0.6, body.hoverHeight - 0.35) };
-  return body;
+  const seen = e.state?.seatHeight, seatH = typeof seen === 'number' && Number.isFinite(seen) && seen >= 0 ? seen : null;
+  // the record is read only beside the take's `inSeat` (which height the pose carries); a take without it is drawn
+  // seated or not by its activity, as the old engine's are
+  const move = e.state?.inSeat !== undefined ? seatMoveOf(e.state.seatMove) : null;
+  if (seatH !== null) mem.height = seatH;
+  let f = 0, height = seatH;
+  if (move?.kind === 'sit' && t >= move.start) {
+    const cut = move.cut !== undefined && move.cut < move.contact ? move.cut : undefined;
+    if (seatH === null && t < move.contact) mem.late = { start: move.start, at: t };
+    else if (mem.late && (mem.late.start !== move.start || mem.late.at > t)) delete mem.late;
+    const from = mem.late?.start === move.start ? mem.late.at : move.start;
+    const rise = (x: number) => clamp01((x - from) / Math.max(move.contact - from, 1));
+    if (seatH === null) f = 0;
+    else if (cut !== undefined) f = rise(Math.min(t, cut)) * (1 - clamp01((t - cut) / Math.max(cut - move.start, 1)));
+    else f = rise(t);
+  } else if (move?.kind === 'rise' && t >= move.start) {
+    height = seatH ?? mem.height ?? null;
+    f = height === null ? 0 : t < move.contact ? 1 : 1 - clamp01((t - move.contact) / Math.max(move.land - move.contact, 1));
+  } else if (e.activity === 'sit' || e.state?.baseActivity === 'sit') f = 1, height ??= 0;
+  if (f <= 0 || height === null) return body;
+  const seated = height + body.radius + SEAT_CLEARANCE;
+  return { ...body, hoverHeight: body.hoverHeight + (seated - body.hoverHeight) * smooth(f) };
 }
 
 /** A placement of a background kin head (scenery: not an entity, never in the engine). */

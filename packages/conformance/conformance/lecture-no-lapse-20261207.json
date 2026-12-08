@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-07 #6375 a lecture thing does not end by a clock: new revisions of eden:hall_lecture, eden:hall_panel and eden:screen_lecture (content/kinds/hall). Each loses its `lapse` form (who world, starts timer, effect remove this), which no form armed and no world could run, its `left_us` field (n 29, a timed countdown never written, so it counted down from world time zero) and `roles.now.ends`; roles.now keeps floor and stage. eden:hall_lecture's step_down also sets phase to ended (event lecture_ended), as the screen lecture's already does, and phase gains the value ended. No link, slot, point, shape or other form changes. Each kind's reference changes with its bytes, and the activity pins of the three change with their roles (now.ends is gone). worlds/templates/conference-rehearsal.json, generated from the screen lecture entry, drops left_us from its local def. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

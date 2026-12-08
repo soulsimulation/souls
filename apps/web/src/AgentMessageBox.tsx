@@ -1,11 +1,11 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useDraft, writeDraft} from './input-draft.ts';
 import type {Api} from './useSouls.ts';
-import {windowCode} from './god-ui/join-api.ts';
 import {clockAt,reportAgentPresence,withLink} from './agent-presence.ts';
 import {readLink} from './soul-state.ts';
 import {pollInbox} from './inbox-poll.ts';
 import {v2OwnerMailbox,watchV2OwnerMailbox} from './v2-engine/owner-mailbox.ts';
+import {ASK_SENDS,asksClosed,asksSent,closeAsks,countAskSend} from './soul-asks.ts';
 import './AgentMessageBox.css';
 
 export type AgentInbox = {
@@ -129,10 +129,12 @@ export function AgentMessageBox({request, prompt, kind}: {request: Transport; pr
     }}/>;
 }
 
-export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sending = false, error = '', copied = false, now = Date.now(), onText, onSend, onCopy}: {
+export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sending = false, error = '', copied = false, now = Date.now(), onText, onSend, onCopy, asks, onAsk, onAsksClose}: {
   /** LINK: a Soul's box is only the form and the receipt; the card's status line says whether its agent is listening. */
   kind: 'god' | 'soul'; name?: string; inbox: AgentInbox | null; prompt?: string; text: string; sending?: boolean; error?: string; copied?: boolean; now?: number;
   onText(text: string): void; onSend(event: React.FormEvent): void; onCopy?(): void;
+  /** #6518: things to ask, shown under the form as buttons; a tap sends that text as if typed. Empty or absent: none. */
+  asks?: readonly string[]; onAsk?(text: string): void; onAsksClose?(): void;
 }) {
   const latest = inbox?.latest;
   const soul = kind === 'soul';
@@ -164,6 +166,10 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
       <input aria-label="Message your agent" placeholder="Message your agent…" value={text} onChange={e => onText(e.target.value)} maxLength={1000} disabled={sending} autoComplete="off"/>
       <button type="submit" disabled={sending || down || !text.trim()}>{sending ? 'Sending…' : 'Send'}</button>
     </form>
+    {asks && asks.length > 0 && onAsk && <div className="agent-message-asks" role="group" aria-label="Things to ask" data-soul-asks="1">
+      {asks.map(a => <button type="button" key={a} className="agent-message-ask" data-ask="1" onClick={() => onAsk(a)}>{a}</button>)}
+      {onAsksClose && <button type="button" className="agent-message-asks-close" aria-label="Hide these suggestions" title="Hide these suggestions" onClick={onAsksClose}>×</button>}
+    </div>}
     {down && <p className="agent-message-unavailable" role="status" data-world-unavailable="1">{UNAVAILABLE_LINE}</p>}
     {latest && <p className="agent-message-receipt" role="status" title={receipt} data-message-state={latest.state} data-thinking={thinking ? '1' : undefined}>
       <span className="agent-message-state">{state}</span><span aria-hidden="true"> · </span><span className="agent-message-text">{latest.text}</span>
@@ -177,25 +183,12 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
   </div>;
 }
 
-/** Lane PAIR-INWINDOW (Gene's review 2026-10-22 #1): the card's start prompt names the exact pair-soul command with this
- * window's code, like the New Soul prompt, so a fresh folder's request comes up in this window instead of only a link. */
-export function soulStartPrompt(base: string, soulId: string, name: string | undefined, code: string | null) {
-  const pair = `node eden.mjs pair ${JSON.stringify(soulId)}${code ? ` --for ${code}` : ''}`;
-  // PROMPT-SHORT (Gene 2026-10-23 #16): two lines; the listen mechanics live in the skill (lane LISTEN-LEAK)
-  return `Read ${base}/skill.md and resume my existing Soul ${name ? `${JSON.stringify(name)} (ID ${JSON.stringify(soulId)})` : JSON.stringify(soulId)} in this folder. Do not create another Soul.\n`
-    + `If this folder is not paired with it yet, run ${pair}${code ? ' (the request comes up in my open Sim window)' : ' (I approve it in my open Sim window or at the approval link)'}; then start listening as the skill says.`;
-}
-let codeOnce: Promise<string | null> | null = null;
-/** One window-code request per page (the server reuses a code while it has over an hour left); a failure is retried next mount. */
-export function useWindowCode() {
-  const [code, setCode] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    codeOnce ??= windowCode().then(c => { if (!c) codeOnce = null; return c; }, () => (codeOnce = null));
-    void codeOnce.then(c => { if (live && c) setCode(c); });
-    return () => { live = false; };
-  }, []);
-  return code;
+/** #6414: the card's line for a new chat names an address and a wish, never a command: the world's start page maps
+ * "carry on with my Soul" to its one read. The Soul is named as its owner knows it; one with no name is "my Soul" with
+ * its id in brackets, the one case where the id is the only handle. No code, no folder. */
+export function soulStartPrompt(base: string, name: string, worldName: string, id = '') {
+  const which = name.trim() ? ` ${JSON.stringify(name.trim())}` : id ? ` (${id})` : '';
+  return `Read ${base}/instructions.md and carry on with my Soul${which} in ${worldName}. It already exists: do not make another.`;
 }
 /** The owner card's inbox: read every 2 s while the page is shown (this also feeds the page's presence and link record), and send one message. */
 export function useSoulInbox(api: Api, soulId: string) {
@@ -237,20 +230,23 @@ export function useSoulInbox(api: Api, soulId: string) {
   }, [request]);
   return {inbox, send};
 }
-/** The Connected card's box: the form and the latest receipt. */
-export function SoulMessageBox({name, inbox, send, draftKey}: {name?: string; inbox: AgentInbox | null; send(text: string): Promise<unknown>; draftKey: string}) {
+/** The Connected card's box: the form and the latest receipt; under an empty form, `asks` (#6518) until three sends or "×". */
+export function SoulMessageBox({name, inbox, send, draftKey, asks = []}: {name?: string; inbox: AgentInbox | null; send(text: string): Promise<unknown>; draftKey: string; asks?: readonly string[]}) {
   const [text, setText] = useDraft(draftKey), [sending, setSending] = useState(false), [error, setError] = useState('');
+  const [sends, setSends] = useState(() => asksSent(draftKey)), [closed, setClosed] = useState(() => asksClosed(draftKey));
   const mounted = useRef(true);
   useEffect(() => {mounted.current = true; return () => {mounted.current = false;};}, []);
   // #1330: the outage's line says why it can't send; an earlier error is from before it
   useEffect(() => {if (inbox?.unavailable) setError('');}, [inbox?.unavailable]);
-  const onSend = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (sending || inbox?.unavailable || !text.trim()) return;
+  const deliver = async (message: string) => {
+    if (sending || inbox?.unavailable || !message.trim()) return;
     setSending(true); setError('');
-    try {await send(text.trim()); writeDraft(draftKey, ''); if (mounted.current) setText('');}
+    try {await send(message.trim()); writeDraft(draftKey, ''); const n = countAskSend(draftKey); if (mounted.current) {setText(''); setSends(n);}}
     catch (e) {if (mounted.current) setError(e instanceof Error ? e.message : 'Message could not be sent. Try again.');}
     finally {if (mounted.current) setSending(false);}
   };
-  return <AgentMessageBoxView kind="soul" name={name} inbox={inbox} text={text} sending={sending} error={error} onText={setText} onSend={onSend}/>;
+  const onSend = (event: React.FormEvent) => {event.preventDefault(); return deliver(text);};
+  const shown = !closed && sends < ASK_SENDS && !sending && !inbox?.unavailable && !text.trim() ? asks : [];
+  return <AgentMessageBoxView kind="soul" name={name} inbox={inbox} text={text} sending={sending} error={error} onText={setText} onSend={onSend}
+    asks={shown} onAsk={message => void deliver(message)} onAsksClose={() => {closeAsks(draftKey); setClosed(true);}}/>;
 }

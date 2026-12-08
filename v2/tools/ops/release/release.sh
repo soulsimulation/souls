@@ -8,11 +8,14 @@
 #                                                      merge queue's green `ci` run at <sha> counts for its CI checks
 #   bash release.sh bundle <out> <sha> <version> <cargo release dir> <page dist dir> <client dir> [<wasm pkg dir>]
 #                                                      the artifacts, the tools and manifest.json (name, hash);
-#                                                      client.tar is the served client (v2/client/served/build.mjs,
+#                                                      client.tar is the served client: the `soul` release the pin
+#                                                      names (<client dir>/release.json, `pin.mjs served`, K36b #6094;
 #                                                      R17 #2818), each served file a `served` line of the manifest;
+#                                                      <wasm pkg dir> is no longer read (the release carries its library);
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
 #                                                      unit files) are the directory and the viewers' origin;
 #                                                      watch.tar (install.sh watch) the watcher's look (M10);
+#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
 #                                                      the placement scripts (install.sh ops), for `placement`;
@@ -32,7 +35,9 @@
 #                                  and the viewers' origin (souls-origin), then the watcher's look (souls-watch-look,
 #                                  $LIB/watch) where $ETC/watch.env says the operator installed it, each restarted once
 #                                  on the release's program and unit and checked healthy, else put back on its previous
-#                                  ones; each step done
+#                                  ones; last, after the mailbox check, the chat-app connector (souls-mcp, $LIB/mcp) the
+#                                  same way, enabled once healthy, whose failure is `warn: release.mcp-unhealthy` (put
+#                                  back, or stopped if it was never healthy here), never the release's stop; each step done
 #                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
@@ -57,6 +62,12 @@
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
 #                                  owner's message for a grant no Soul holds through each world's gateway and wants it
 #                                  accepted. move applies before the gateways restart and checks after the directory
+#   inbox plan|apply               words kept for an away Soul (#6535): plan prints each gateway-<world>.env without
+#                                  `--inbox-dir` (the folder of its --tokens, plus inbox), apply adds it at the end;
+#                                  move applies it after the mailbox, before the gateways restart
+#   eden-alias plan|apply          the Eden alias in the world-authority map (#6199): created, unchanged, or a stale one
+#                                  of Eden's replaced; one held by another world is refused. plan changes nothing;
+#                                  move applies it after the mailbox and goes on when it is refused
 #   rollback <to> <from> <world>...   `deploy rollback`: refuses unless each world is pinned to <from>, and a world on
 #                                  a store generation (#4954) unless <to> reads it
 #   reseed <sha> check|run [<label>]   Eden fresh on this release's build (reseed/reseed-eden.sh with this release's
@@ -89,10 +100,11 @@ export WORLDS_ROOT
 # origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service) are the directory,
 # the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
 # production checkout, so each release refreshes this copy).
-ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar)
+ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar)
 # The services the move restarts after the worlds and the gateway; the scratch machine runs none (scratch.sh). The
-# look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md).
-SERVICES=${RELEASE_SERVICES-directory origin watch}
+# look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md). mcp is the chat-app
+# connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), moved last by mcp_move: its failure only warns.
+SERVICES=${RELEASE_SERVICES-directory origin watch mcp}
 # What moves them, carried with the release; world-aside sets a world's store objects aside for a reseed (0.133 R13);
 # assets-check, the gateway's uploads checker (#1960), goes in beside the gateway when the gateway moves; store-copy is
 # store-switch.sh's copy tool (v2/docs/runbook/store-switch.md), carried so the host need not build it; templates is
@@ -156,7 +168,7 @@ bundle() {
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "bundle: the sha is the full 40 hex"
   # X2: the page folder is the body files (bodies.ts) or a page build
   [ -f "$page/index.html" ] || [ -f "$page/assets/bodies/bodies.json" ] || die "bundle: no page folder at $page"
-  [ -d "$client/src" ] && [ -d "$client/skill" ] || die "bundle: no client (src, skill) at $client"
+  [ -f "$client/release.json" ] && [ -f "$client/pin.mjs" ] || die "bundle: no client pin (release.json, pin.mjs) at $client"
   rm -rf "$out"
   mkdir -p "$out/artifacts" "$out/bin"
   install -m 755 "$bins/worldd" "$out/artifacts/worldd"
@@ -167,20 +179,23 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/origin" -cf "$out/artifacts/origin.tar" .
   mkdir -p "$out/units"
   cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" \
-    "$(dirname "$0")/../units/souls-watch-look.service" "$out/units/"
+    "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" "$out/units/"
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
-  rm -rf "$out/origin" "$out/units" "$out/watch"
+  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version"
+  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
+  rm -rf "$out/origin" "$out/units" "$out/watch" "$out/mcp"
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
-  # The served client (R17): its files by name, version, length and hash, as soul-client.json gives them. Its version
-  # is x.y.z (build.mjs), so a minor release's (0.132) is stamped 0.132.0; a patch's (0.131.1) is its own.
-  local stamp=$version
-  if [[ $version =~ ^[0-9]+\.[0-9]+$ ]]; then stamp=$version.0; fi
-  node "$client/served/build.mjs" --out "$out/served" --version "$stamp" --pkg "$pkg" --commit "$sha" > /dev/null
+  # The served client (R17): the `soul` release the pin names (K36b #6094, $client/release.json), fetched and checked
+  # by its hash, not built from this tree; its files by name, version, length and hash, as soul-client.json gives them.
+  # Beside them, the pin's copy (release.json) naming this release: /v1/config's window and `world` (#6398).
+  node "$client/pin.mjs" served --out "$out/served" --release "$version" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
+  local stamp
+  stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
   for t in "$out"/served/*; do
-    [ "${t##*/}" = soul-client.json ] && continue
+    case ${t##*/} in soul-client.json | release.json) continue ;; esac
     served+=("$(printf '{"served":"%s","version":"%s","hash":"%s","bytes":%s}' "${t##*/}" "$stamp" "$(hash "$t")" "$(wc -c < "$t" | tr -d ' ')")")
   done
   rm -rf "$out/served"
@@ -502,12 +517,106 @@ mailbox() {
   esac
 }
 
+# Words kept for an away Soul (#6535): a world's gateway keeps the words said to a Soul whose owner's agent is closed
+# (gatewayd --inbox-dir <dir>; 0600 files in a 0700 folder it makes) until that agent reads them. INBOX_CFG <etc>
+# plan|apply: `--inbox-dir <the folder of its --tokens>/inbox` added at the end of each gateway-<world>.env that has no
+# --inbox-dir (place-world.sh writes it last, so a placed world's file then reads as one it places); a file that has
+# one is left as it is. One line per change (`would …` in a plan), then `changed:` and the worlds whose file changed.
+INBOX_CFG='const fs = require("fs"), path = require("path");
+const [etc, mode] = process.argv.slice(1), apply = mode === "apply", changed = [];
+const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/).filter(Boolean), i = w.indexOf(f); return i < 0 ? null : (w[i + 1] ?? ""); };
+const add = (v, more) => { const q = /^(["\x27]).*\1$/.test(v) ? v[0] : ""; const inner = q ? v.slice(1, -1) : v; return q + (inner.trimEnd() + " " + more).trim() + q; };
+const files = fs.existsSync(etc) ? fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort() : [];
+for (const f of files) {
+  const file = path.join(etc, f), world = f.slice(8, -4), text = fs.readFileSync(file, "utf8");
+  const re = /^(\s*(?:export\s+)?GATEWAYD_ARGS=)(.*)$/m, m = text.match(re);
+  if (!m) { console.log(`inbox: ${file} has no GATEWAYD_ARGS line; left as it is`); continue; }
+  if (flag(m[2], "--inbox-dir") !== null) continue;
+  const tokens = flag(m[2], "--tokens");
+  if (!tokens) { console.log(`inbox: ${file} has no --tokens; left as it is`); continue; }
+  const more = `--inbox-dir ${path.join(path.dirname(tokens), "inbox")}`;
+  console.log(`inbox: ${apply ? "" : "would "}add ${more} to ${file}`);
+  if (apply) {
+    const st = fs.statSync(file), tmp = `${file}.inbox.new`;
+    fs.writeFileSync(tmp, text.replace(re, (_, k) => k + add(m[2], more)), { mode: st.mode & 0o777 });
+    if (process.getuid() === 0) fs.chownSync(tmp, st.uid, st.gid);
+    fs.renameSync(tmp, file);
+  }
+  changed.push(world);
+}
+if (!files.length) console.log("inbox: no gateway here");
+else if (!changed.length) console.log("inbox: every gateway already has --inbox-dir");
+console.log(`changed: ${changed.join(" ")}`);'
+
+# inbox plan|apply: INBOX_CFG's plan or change (apply prints `changed:` last).
+inbox() {
+  case ${1:-} in
+    plan | apply) node -e "$INBOX_CFG" "$ETC" "$1" ;;
+    *) die "inbox plan|apply" ;;
+  esac
+}
+
 bodies() {
   case ${1:-} in
     worlds) shift && [ $# -ge 1 ] || die "bodies worlds <page.tar> [<world>...]"; bodies_worlds "$@" ;;
     binding) bodies_binding ;;
     *) die "bodies worlds <page.tar> [<world>...] | bodies binding" ;;
   esac
+}
+
+# The Eden alias (#6199): the world-authority map's `aliases.<alias>` naming Eden, which register-world --alias writes
+# once and then refuses to change (`authority-conflict`). EDEN_ALIAS <map> <eden> <alias> plan|apply prints one line,
+# `eden-alias: <case>: …`, and a plan changes nothing: `created` (none was there), `unchanged` (it names Eden),
+# `replaced` (stale: it named Eden by its placed instance or another alias of Eden, or nothing the map holds, which the
+# directory reads as world-authority-invalid). It refuses (exit 3, the map unchanged) `held` (it names another world, or
+# is a world's own name or instance), `no-eden` (Eden is not in the map: register-world puts it there), `invalid` and
+# `io` (the write failed; its temporary file is removed).
+# The directory reads the map on each request, so nothing restarts; the file is replaced whole, keeping its mode and owner.
+EDEN_ALIAS='const fs = require("fs");
+const [file, eden, alias, act] = process.argv.slice(1), apply = act === "apply";
+const say = (what) => console.log(`eden-alias: ${what}`);
+const no = (name, why) => { say(`${name}: ${why}; the map is unchanged`); process.exit(3); };
+let map;
+try { map = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { no("invalid", `${file}: ${e.message}`); }
+const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+if (!isMap(map) || map.format !== "souls/world-authority/1" || !isMap(map.worlds)) no("invalid", `${file} is not souls/world-authority/1`);
+if (map.aliases !== undefined && !isMap(map.aliases)) no("invalid", "its aliases are not a map");
+if (!isMap(map.worlds[eden]) || !map.worlds[eden].instance) no("no-eden", `${eden} is not in the map (register-world puts it there)`);
+if (!/^[a-z0-9-]{1,80}$/.test(alias) || alias === eden) no("invalid", `${alias} cannot be an alias of ${eden}`);
+// The world a key names: by its own name or placed instance, or through another alias.
+const named = (key) => Object.keys(map.worlds).find((n) => n === key || map.worlds[n]?.instance === key);
+const world = (key) => named(key) ?? (typeof map.aliases?.[key] === "string" ? named(map.aliases[key]) : undefined);
+const own = named(alias);
+if (own !== undefined) no("held", own === alias ? `${alias} is the world ${own}` : `${alias} is the instance of the world ${own}`);
+const was = map.aliases?.[alias], held = typeof was === "string" ? world(was) : undefined;
+if (was === eden) { say(`unchanged: ${alias} -> ${eden}`); process.exit(0); }
+if (held !== undefined && held !== eden) no("held", `${alias} -> ${was}, the world ${held}`);
+const how = was === undefined ? "created" : "replaced";
+const why = was === undefined ? "" : ` (was ${JSON.stringify(was)}: ${held === eden ? `${eden} by another key` : "nothing the map holds"})`;
+if (!apply) { say(`would be ${how}: ${alias} -> ${eden}${why}`); process.exit(0); }
+map.aliases = { ...(map.aliases ?? {}), [alias]: eden };
+const st = fs.statSync(file), tmp = `${file}.eden-alias.new`;
+try {
+  fs.writeFileSync(tmp, JSON.stringify(map) + "\n", { mode: st.mode & 0o7777 });
+  fs.chmodSync(tmp, st.mode & 0o7777);
+  const t = fs.statSync(tmp);
+  if (t.uid !== st.uid || t.gid !== st.gid) fs.chownSync(tmp, st.uid, st.gid);
+  fs.renameSync(tmp, file);
+} catch (e) { fs.rmSync(tmp, { force: true }); no("io", `${file}: ${e.message}`); }
+say(`${how}: ${alias} -> ${eden}${why}`);'
+
+# eden-alias plan|apply: EDEN_ALIAS on the map the directory reads (DIRECTORYD_AUTHORITY_MAP in directory.env, else
+# $ETC/placement-data/authority.json), Eden the world SLUG names in $ETC/cutover.env (else eden), the alias
+# RELEASE_EDEN_ALIAS (else eden-2026, the cut-over's). No map here: nothing to set.
+eden_alias() {
+  local act=${1:-} map eden
+  case $act in plan | apply) ;; *) die "eden-alias plan|apply" ;; esac
+  # `|| true`: under pipefail a missing directory.env or cutover.env would end the caller here, silently
+  map=${DIRECTORYD_AUTHORITY_MAP:-$(sed -n 's/^\(export \)\{0,1\}DIRECTORYD_AUTHORITY_MAP="\{0,1\}\([^"]*\)"\{0,1\}$/\2/p' "$ETC/directory.env" 2> /dev/null | tail -1 || true)}
+  map=${map:-$ETC/placement-data/authority.json}
+  [ -f "$map" ] || { echo "eden-alias: no world-authority map here ($map): nothing to set"; return 0; }
+  eden=$(sed -n 's/^SLUG="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ETC/cutover.env" 2> /dev/null | tail -1 || true)
+  node -e "$EDEN_ALIAS" "$map" "${eden:-eden}" "${RELEASE_EDEN_ALIAS:-eden-2026}" "$act"
 }
 
 move() {
@@ -564,10 +673,21 @@ move() {
   mb=$(mailbox apply) || refuse "release.mailbox-config: $(tail -1 <<< "$mb")"
   grep -v '^changed:' <<< "$mb" || true
   changed=$(sed -n 's/^changed: *//p' <<< "$mb")
+  # Words kept for an away Soul (#6535): --inbox-dir, when missing, read by the same restarts.
+  local ib inboxed
+  ib=$(inbox apply) || refuse "release.inbox-config: $(tail -1 <<< "$ib")"
+  grep -v '^changed:' <<< "$ib" || true
+  inboxed=$(sed -n 's/^changed: *//p' <<< "$ib")
+  # The Eden alias (#6199): set or repaired on every move; one held by another world stays and the move goes on.
+  eden_alias apply || echo "move: the Eden alias stays as it is (above)"
   if [ -f "$rel/moved/gateway" ]; then
     echo "move: the gateway already moved by this release"
     for w in $changed; do
       case $w in key | directory) ;; *) stopped "$w" || { echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true; } ;; esac
+    done
+    for w in $inboxed; do
+      case " $changed " in *" $w "*) continue ;; esac
+      stopped "$w" || { echo "move: souls-gateway@$w restarts for its kept inbox"; systemctl restart "souls-gateway@$w" || true; }
     done
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"
@@ -632,6 +752,8 @@ move() {
     seen=$(mailbox check) || { echo "$seen"; refuse "release.mailbox-unreachable: an owner's send was not accepted"; }
     echo "$seen"
   fi
+  # Last of all, the chat-app connector: its failure is a warning, never the release's stop (mcp_move).
+  if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
   echo "moved: ${sha:0:12} is live on ${#order[@]} worlds, their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
@@ -677,8 +799,46 @@ answers() {
 # $LIB/origin from origin.tar) and its unit file (from units.tar, then a daemon-reload) go in beside the old ones and
 # are renamed over them, the unit is restarted once, and the request must get <want>. If it does not, the previous
 # program and unit go back, the unit is restarted on them, and the release stops: `release.<name>-unhealthy`.
+# mcp_move <release>: the chat-app connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), after everything
+# else has moved. Moved by `service` in a subshell whose failure ends `warn: release.mcp-unhealthy: …` (the connector
+# put back on a previous copy that answers, else stopped), so an unhealthy connector never stops the release: the
+# worlds, the page, the services and the steps after the move go on. Enabled at boot once it answered its card. A
+# rerun of the move retries it (`service` skips what moved).
+mcp_move() {
+  local rel=$1 status
+  set +e
+  (
+    set -e
+    warned() {
+      echo "warn: $*"
+      exit 4
+    }
+    SERVICE_REFUSE=warned service "$rel" mcp souls-mcp.service mcp.tar 200 "${RELEASE_MCP_URL:-http://127.0.0.1:7360}/.well-known/mcp/server.json"
+  )
+  status=$?
+  set -e
+  case $status in
+    0) ;;
+    4)
+      echo "move: the chat-app connector did not move (warning above); the rest of the release stands. Retry: rerun this move once it is fixed (v2/docs/runbook/mcp.md)"
+      return 0
+      ;;
+    *)
+      echo "warn: release.mcp-failed: its move ended with status $status (above); the rest of the release stands"
+      return 0
+      ;;
+  esac
+  if [ -f "$rel/moved/mcp" ] && ! systemctl is-enabled souls-mcp.service > /dev/null 2>&1; then
+    systemctl enable --quiet souls-mcp.service || echo "warn: release.mcp-not-enabled: souls-mcp.service answers but systemctl enable failed: it will not start at boot"
+  fi
+}
+
+# A service the release installs itself (SELF_INSTALLED) and finds not enabled has never been healthy here: on a
+# failure its previous program and unit go back and it is stopped, never restarted on a copy that never passed.
+# $SERVICE_REFUSE (default refuse) is how a failure ends: the connector's move ends it as a warning (mcp_move).
+SELF_INSTALLED=(mcp)
 service() {
-  local rel=$1 name=$2 unit=$3 a=$4 want=$5 h prog new prev changed=0 got again
+  local rel=$1 name=$2 unit=$3 a=$4 want=$5 h prog new prev changed=0 got again healthy_before=1 fail=${SERVICE_REFUSE:-refuse}
   shift 5
   if [ -f "$rel/moved/$name" ]; then
     echo "move: $unit already moved by this release"
@@ -711,6 +871,7 @@ service() {
   elif [ -e "$prog" ]; then
     cp -p "$prog" "$prev"
   fi
+  if [[ " ${SELF_INSTALLED[*]} " == *" $name "* ]] && ! systemctl is-enabled "$unit" > /dev/null 2>&1; then healthy_before=0; fi
   mv "$new" "$prog"
   echo "move: $unit restarts on ${h:0:16}…$([ "$changed" = 0 ] || echo ' with its new unit file')"
   systemctl restart "$unit" || true
@@ -721,19 +882,25 @@ service() {
     return 0
   fi
   echo "move: $unit answered $got, not $want: back to its previous program and unit"
-  [ -e "$prev" ] || refuse "release.$name-unhealthy: $unit answered $got, not $want, and has no previous program to go back to"
-  if [ -d "$prev" ]; then rm -rf "$prog"; fi
-  mv "$prev" "$prog"
+  if [ -e "$prev" ]; then
+    if [ -d "$prev" ]; then rm -rf "$prog"; fi
+    mv "$prev" "$prog"
+  fi
   if [ -f "$rel/prev/$unit" ]; then
     install -m 644 "$rel/prev/$unit" "$UNITS/.$unit.new"
     mv "$UNITS/.$unit.new" "$UNITS/$unit"
     systemctl daemon-reload
   fi
+  # never healthy here (or nothing to go back to): stopped, not left failing or restarted on a copy that never passed
+  if [ "$healthy_before" = 0 ] || [ ! -e "$prog" ] || [ ! -e "$UNITS/$unit" ]; then
+    systemctl stop "$unit" || true
+    "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…, and was never healthy here: stopped"
+  fi
   systemctl restart "$unit" || true
   if again=$(answers "$want" "$@"); then
-    refuse "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $want"
+    "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $want"
   fi
-  refuse "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
+  "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
 }
 
 rollback() {
@@ -1083,10 +1250,11 @@ main() {
   local cmd=${1:-}
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | mailbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | move | bodies | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
+    eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|inbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

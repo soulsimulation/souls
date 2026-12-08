@@ -103,8 +103,10 @@
     "canal_boat": "canal boat",
     "barge": "barge",
     "houseboat": "houseboat",
-    "howto_rest": "Lie down in the berth."
+    "howto_rest": "Lie down in the berth.",
+    "hatch": "hatch",
+    "tiller": "tiller"
   },
-  "card": {"text":"card","category":"getting_around","synonyms":["boat","canal_boat","barge","houseboat"]},
+  "card": { "text": "card", "category": "getting_around", "synonyms": ["boat", "canal_boat", "barge", "houseboat"], "parts": [{ "name": "hatch", "at": "hatch" }, { "name": "tiller", "at": "tiller" }] },
   "howtos": {"rest":{"text":"howto_rest","steps":[{"form":"lie_down"}]}}
 }

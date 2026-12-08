@@ -45,6 +45,9 @@ use std::time::{Duration, Instant};
 /// The least time between two seals of the sync copy (#1960). Parts that arrive sooner wait; a hashes request answers
 /// from the last seal. The client's `FOLLOW_AGAIN_MS` (`v2/client/src/daemon/daemon.mjs`) is the same.
 pub const SEAL_EVERY: Duration = Duration::from_millis(250);
+/// The clock the sync thread paces its seals by ([`SEAL_EVERY`]); none is the machine's. A test drives it to put a
+/// request within or past `SEAL_EVERY` of a seal with no race against the machine's load.
+pub type SealClock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// How many seal times are kept: enough to age the small window ([`sync::SMALL_SEALS`]).
 const SEAL_TIMES: usize = sync::SMALL_SEALS as usize + 1;
 
@@ -76,6 +79,7 @@ pub(crate) fn public_words(
 
 /// Starts the sync thread on `copy`, sealed, and the records its seal gave; answers carry the version `(lineage,
 /// zone, epoch)` at the copy's sequence. It ends once every sender is dropped.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn start(
     mut copy: Replica,
     mut kept: Records,
@@ -84,6 +88,7 @@ pub(crate) fn start(
     library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     text: Arc<sim::text::Store>,
     closed: Closed,
+    clock: Option<SealClock>,
 ) -> std::io::Result<Sender<ToSync>> {
     let (tx, rx) = channel();
     thread::Builder::new().name("sync".into()).spawn(move || {
@@ -98,7 +103,7 @@ pub(crate) fn start(
             // The seals' pace is this thread's, off the clock: no world state reads it (the wall-clock rule, K7, binds
             // the engine; v2/clippy.toml).
             #[allow(clippy::disallowed_methods)]
-            let now = Instant::now();
+            let now = clock.as_ref().map_or_else(Instant::now, |c| c());
             if let ToSync::Parts(parts) = &r {
                 for b in parts {
                     match Part::read(b) {
@@ -266,7 +271,12 @@ mod tests {
 
     /// A test world whose building is a closed kind (creator only), sealed, and the records its seal gave.
     fn world() -> (Tree, Records, Withhold, Id) {
-        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        world_of(0, false)
+    }
+
+    /// [`world`] with `things` small things besides, its child lists chunked or not (`Tree::chunk_children`).
+    fn world_of(things: usize, chunked: bool) -> (Tree, Records, Withhold, Id) {
+        let generated = testworld::generate(1, things).expect("the synthetic world");
         let mut im = import_eden::load(&generated.text).expect("the imported world");
         let building = im.nodes["building"];
         let kind = plain(
@@ -277,6 +287,7 @@ mod tests {
                 .as_str(),
         )
         .to_owned();
+        im.tree.chunk_children(chunked);
         let sealed = im.tree.seal().expect("sealed");
         let mut kept = Records::default();
         kept.keep(&sealed);
@@ -366,6 +377,93 @@ mod tests {
                 "the creator's copy holds the building's children"
             );
         }
+    }
+
+    /// #6675: past `tree::CHUNK` children a node lists its chunks' records, so a closed container among many things
+    /// on the ground is named by a chunk, not by the ground's record: the chunk is rewritten for the Soul too, and its
+    /// copy holds none of the container's children, nor the real chunk that names the container's real record.
+    #[test]
+    fn a_closed_container_among_many_siblings_is_redacted_through_its_chunk() {
+        use replica::encode::decode;
+        use replica::tree::CHUNK;
+        let (tree, kept, mut w, building) = world_of(4 * CHUNK, true);
+        let b = tree.handle(building).unwrap();
+        let ground = tree
+            .handle(tree.node(b).unwrap().parent().unwrap())
+            .unwrap();
+        assert!(
+            tree.children(ground).unwrap().len() > CHUNK,
+            "a ground past one chunk"
+        );
+        let sealed = |h| tree.node(h).unwrap().sealed().unwrap().to_bytes();
+        let real_ground = sealed(ground);
+        let Value::Map(m) = decode(&kept_record(&kept, &tree, &real_ground))
+            .unwrap()
+            .value
+        else {
+            unreachable!("a record is a map")
+        };
+        let Some(Value::Array(chunks)) = m.get(&10) else {
+            unreachable!("the ground lists its chunks")
+        };
+        assert!(
+            chunks.len() <= CHUNK,
+            "the ground lists its chunks, not its children"
+        );
+        let kids: Vec<Vec<u8>> = tree
+            .children(b)
+            .unwrap()
+            .iter()
+            .filter_map(|&h| tree.node(h)?.sealed())
+            .map(|h| h.to_bytes())
+            .collect();
+        assert!(!kids.is_empty(), "the building holds floors");
+        let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
+        let copy = sync_as(&tree, &kept, &mut w, soul);
+        for k in &kids {
+            assert!(
+                copy.record(k).is_none(),
+                "a withheld child is not in the Soul's copy"
+            );
+        }
+        assert!(
+            copy.record(&sealed(b)).is_none(),
+            "nor the building's real record"
+        );
+        assert!(
+            copy.record(&real_ground).is_none(),
+            "nor the ground's real record"
+        );
+        for c in chunks {
+            let Value::Bytes(c) = c else {
+                unreachable!("a chunk's hash")
+            };
+            let held = kept_record(&kept, &tree, c);
+            if held.windows(32).any(|x| x == &sealed(b)[2..]) {
+                assert!(
+                    copy.record(c).is_none(),
+                    "nor the real chunk naming the building"
+                );
+            }
+        }
+        let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
+        let full = sync_as(&tree, &kept, &mut w, creator);
+        for k in &kids {
+            assert!(
+                full.record(k).is_some(),
+                "the creator's copy holds the building's children"
+            );
+        }
+    }
+
+    fn kept_record(kept: &Records, tree: &Tree, h: &[u8]) -> Vec<u8> {
+        Served {
+            tree,
+            records: kept,
+        }
+        .records(&[h.to_vec()])
+        .unwrap()
+        .remove(0)
     }
 
     /// #4837: a records answer carries a library row's words beside the record that references them, and the text

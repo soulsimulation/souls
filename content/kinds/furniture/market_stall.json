@@ -44,7 +44,17 @@
       "starts": "act",
       "needs": [{ "need": "state", "field": "apples", "at_least": 1 }, { "need": "hand", "free": true }],
       "steps": [{ "step": "walk_to", "point": "apple_side" }, { "step": "move", "move": "slide", "at": "fruit" }],
-      "effects": [{ "change": "create", "kind": "eden:apple", "into": "actor_hand", "event": "apple_taken" }]
+      "effects": [
+        { "change": "create", "kind": "eden:apple", "into": "actor_hand", "event": "apple_taken" },
+        { "change": "timer", "form": "restock", "after_us": 600000000, "event": "restock_due" }
+      ]
+    },
+    "restock": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "apples", "to": 24, "event": "restocked" }]
     },
     "queue": {
       "who": "anyone",
@@ -76,7 +86,7 @@
     }
   },
   "stock": {
-    "apples": { "kind": "eden:apple", "count": "apples", "take": "take_apple", "refill": { "every_us": 600000000 } }
+    "apples": { "kind": "eden:apple", "count": "apples", "take": "take_apple" }
   },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
@@ -94,9 +104,11 @@
     "open_times": "open times",
     "queue": "queue",
     "minder": "minder",
-    "howto_apple": "Join the queue, take an apple, then leave the queue."
+    "howto_apple": "Join the queue, take an apple, then leave the queue.",
+    "fruit_stall": "fruit stall",
+    "fruit": "fruit"
   },
-  "card": { "text": "card", "category": "market", "synonyms": ["stall", "produce"] },
+  "card": { "text": "card", "category": "market", "synonyms": ["stall", "fruit_stall", "produce"], "parts": [{ "name": "apples", "aka": ["fruit"], "at": "fruit" }] },
   "howtos": {
     "apple": {
       "text": "howto_apple",

@@ -1,0 +1,41 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "note": "Eden showcase S08 (#6225, plan #6217): games in the games room, games under the hex pavilion and on the lawn. The room (5 x 4 m) cannot take the card table with room to stand at its seats, so the card table stands on the lawn east of the hex pavilion; in the room one bench moves to the long table's north side, the table moves 0.32 m south and both benches stand back from it, so between each bench and the table there is 0.94 m of floor, room for a medium body to stand at the seat and to rise from it (S17, #6234; #5848); the arcade cabinet goes to the cafe (the issue's escape hatch), on its east wall between the windows, clear of the cafe plan's bread board by the counters (S17, #6234). The card game's players sit on the four benches beside it; the chess table stands on the lawn east of the pavilion too, north of the card table: under the pavilion, between the card benches and its east edge, a medium body had no room to stand at the black seat and rise from it (#6636). A checkers table waits for its shape (#6222).",
+  "ops": [
+    {"op": "move", "node": "street-bicycle-bike-6", "from": [99.6, 0, 12.6], "from_r": 1.62, "at": [99.6, 0, 15.2], "r": 1.62},
+    {"op": "move", "node": "int-games-room/hall-bench-5", "room": "hall", "from": [0.933, 0, 0.634], "from_r": 3.142, "at": [0.933, 0, 1.33], "r": 3.142},
+    {"op": "move", "node": "int-games-room/hall-table", "room": "hall", "from": [0, 0, -0.522], "from_r": 0, "at": [0, 0, -0.2], "r": 0},
+    {"op": "move", "node": "int-games-room/hall-bench-3", "room": "hall", "from": [-0.933, 0, 0.634], "from_r": 3.142, "at": [-0.933, 0, -1.75], "r": 0},
+    {"op": "place", "name": "showcase-games-card-table", "kind": "eden:card_table", "in": "ground", "at": [107.0, 0, 7.0], "title": "Card table"},
+    {"op": "place", "name": "showcase-games-dartboard", "kind": "eden:dartboard", "in": "int-games-room/Hall", "at": [2.0, 0, -1.7], "title": "Dartboard"},
+    {"op": "place", "name": "showcase-games-jigsaw", "kind": "eden:picture_jigsaw", "in": "int-games-room/hall-table", "at": [0.0, 0.76, 0.0], "title": "Picture jigsaw"},
+    {"op": "place", "name": "showcase-games-hanoi", "kind": "eden:hanoi_board", "in": "int-games-room/hall-table", "at": [-0.85, 0.76, 0.0], "title": "Tower of Hanoi"},
+    {"op": "place", "name": "showcase-games-labyrinth", "kind": "eden:labyrinth_board", "in": "int-games-room/hall-table", "at": [0.65, 0.76, 0.0], "title": "Labyrinth board"},
+    {"op": "place", "name": "showcase-games-abacus", "kind": "eden:abacus", "in": "int-games-room/hall-table", "at": [1.15, 0.76, 0.0], "title": "Abacus"},
+    {"op": "place", "name": "showcase-games-arcade", "kind": "eden:arcade_cabinet", "in": "int-cafe/Cafe", "at": [3.55, 0, 0.25], "yaw": -1.5708, "title": "Arcade cabinet"},
+    {"op": "place", "name": "showcase-games-card-game", "kind": "eden:card_game", "in": "eden-hex-pavilion/Pavilion", "at": [-1.0, 0, 0.2], "title": "Card game"},
+    {"op": "place", "name": "showcase-games-cards-bench-1", "kind": "eden:bench", "in": "eden-hex-pavilion/Pavilion", "at": [-2.35, 0, -0.3], "yaw": 1.5708},
+    {"op": "place", "name": "showcase-games-cards-bench-2", "kind": "eden:bench", "in": "eden-hex-pavilion/Pavilion", "at": [-2.35, 0, 1.3], "yaw": 1.5708},
+    {"op": "place", "name": "showcase-games-cards-bench-3", "kind": "eden:bench", "in": "eden-hex-pavilion/Pavilion", "at": [0.35, 0, -0.3], "yaw": -1.5708},
+    {"op": "place", "name": "showcase-games-cards-bench-4", "kind": "eden:bench", "in": "eden-hex-pavilion/Pavilion", "at": [0.35, 0, 1.3], "yaw": -1.5708},
+    {"op": "place", "name": "showcase-games-chess", "kind": "eden:chess_table", "in": "ground", "at": [107.5, 0, 11.5], "title": "Chess table"},
+    {"op": "place", "name": "showcase-games-frisbee", "kind": "eden:frisbee", "in": "ground", "at": [-12, 0, -14], "yaw": 1.5708, "title": "Frisbee field"},
+    {"op": "place", "name": "showcase-games-market-bench", "kind": "eden:bench", "in": "ground", "at": [70, 0, 24.4]},
+    {"op": "place", "name": "showcase-games-juggling-balls", "kind": "eden:juggling_balls", "in": "showcase-games-market-bench", "at": [0, 0.47, 0.05], "title": "Juggling balls"},
+    {"op": "place", "name": "showcase-games-chalk", "kind": "eden:pavement_chalk", "in": "ground", "at": [105.8, 0.06, 15], "yaw": -1.5708, "title": "Pavement chalk"}
+  ],
+  "views": [
+    {"name": "games-room-from-east", "from": [88.7, 2.5, -17.9], "at": [85.3, 0.5, -20.6], "fov": 75},
+    {"name": "games-room-from-west", "from": [84.3, 2.5, -21.2], "at": [87.6, 0.5, -18.3], "fov": 75},
+    {"name": "cafe-arcade", "from": [100.0, 2.2, 25.4], "at": [101.5, 1.0, 28.3], "fov": 70},
+    {"name": "hex-pavilion", "from": [106.5, 3.4, 13.5], "at": [100.8, 0.6, 9.0], "fov": 65},
+    {"name": "chess-table", "from": [110.6, 2.4, 13.9], "at": [107.5, 0.5, 11.5], "fov": 60},
+    {"name": "card-table", "from": [110.0, 2.4, 9.8], "at": [107.0, 0.5, 7.0], "fov": 60},
+    {"name": "pavement-chalk", "from": [107.8, 2.2, 17.2], "at": [105.6, 0.2, 15.0], "fov": 60},
+    {"name": "market-bench", "from": [74.5, 2.4, 22.3], "at": [70.0, 0.6, 24.4], "fov": 60},
+    {"name": "frisbee-field", "from": [-1.0, 7.0, -14.0], "at": [-12.0, 0.0, -14.0], "fov": 85},
+    {"name": "frisbee-end-a", "from": [-7.5, 2.6, 1.0], "at": [-12.0, 0.8, -2.0], "fov": 55},
+    {"name": "frisbee-end-b", "from": [-7.5, 2.6, -29.0], "at": [-12.0, 0.8, -26.0], "fov": 55}
+  ]
+}

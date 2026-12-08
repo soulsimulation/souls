@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, followSoul, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, followSoul, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -11,9 +11,21 @@ test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.equal(badResponse({ method: 'GET', path: '/x', status: 500 }, [{ method: 'GET', path: /^\/x$/, status: 404, why: 'test' }]), true);
 });
 
-test('site probes: view-token 401, manifest 200, each world /v1/me 401', () => {
+test('site probes: view-token 401, both asset manifests 200 with a body check, each world /v1/me 401', () => {
   const p = siteProbes(['eden', 'rna-studio']);
-  assert.deepEqual(p.map((x) => `${x.method} ${x.path} ${x.want}`), ['POST /v1/account/view-token 401', 'GET /mars-assets/static-manifest.json 200', 'GET /w/eden/v1/me 401', 'GET /w/rna-studio/v1/me 401']);
+  assert.deepEqual(p.map((x) => `${x.method} ${x.path} ${x.want}`), ['POST /v1/account/view-token 401', 'GET /mars-assets/static-manifest.json 200', 'GET /mars-assets/campus-manifest.json 200', 'GET /w/eden/v1/me 401', 'GET /w/rna-studio/v1/me 401']);
+  assert.deepEqual(p.filter((x) => x.body).map((x) => x.path), ['/mars-assets/static-manifest.json', '/mars-assets/campus-manifest.json']);
+});
+
+test('#6555: a served manifest fails on a sourcePath or localPath key or a string that starts with / or ~', () => {
+  const committed = (n) => JSON.parse(readFileSync(new URL(`../../assets/mars-web/${n}`, import.meta.url), 'utf8'));
+  assert.deepEqual(manifestPathFindings(committed('static-manifest.json')), []);
+  assert.deepEqual(manifestPathFindings(committed('campus-manifest.json')), []);
+  assert.deepEqual(manifestPathFindings({ sha256: 'ab', sourcePath: 'x' }), ['key sourcePath']);
+  assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', localPath: 'a' }] }), ['key localPath']);
+  assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', from: '/srv/a' }] }), ['a string value that is a folder path']);
+  assert.deepEqual(manifestPathFindings({ note: '~/example' }), ['a string value that is a folder path']);
+  assert.deepEqual(manifestPathFindings({ source: 'existing published campus derivative', renderAt: [40, 0.16, -30] }), []);
 });
 
 test('a world fails on any failed step and names it', () => {
@@ -30,6 +42,17 @@ test('steps skipped after a failed load fail the world, named in one line after 
   assert.deepEqual(v.failures, ['load: no moment drawn in 60 s', '2 step(s) skipped-after-load-failure: Live, Pause']);
   // a skipped step is never a pass, even alone
   assert.equal(verdict('eden', [{ name: 'load', ok: true, errors: [] }, { ...skip('Live'), ok: true }]).ok, false);
+});
+
+test('a lost WebGL context fails the world with one line naming the runner fault and the world, not the timeouts', () => {
+  const skip = (name) => ({ name, ok: false, skipped: SKIPPED_AFTER_GL_LOST, detail: SKIPPED_AFTER_GL_LOST, errors: [] });
+  const steps = [{ name: 'load', ok: true, errors: [] }, { name: 'Search (Explore)', ok: false, detail: 'locator.waitFor: Timeout 5000ms exceeded', errors: [] }, skip('Follow a Soul')];
+  const v = verdict('little-martians-arium', steps, { glLost: 'Search (Explore)' });
+  assert.equal(v.ok, false);
+  assert.deepEqual(v.failures, [`${GL_LOST} (little-martians-arium, during "Search (Explore)")`]);
+  assert.equal(GL_LOST, 'the GPU runner lost the WebGL context');
+  // no loss: the steps decide, as before
+  assert.deepEqual(verdict('eden', steps.slice(0, 2)).failures, ['Search (Explore): locator.waitFor: Timeout 5000ms exceeded']);
 });
 
 test('release.yml: the controls job runs on the GPU runner with a hardware SHIP_GPU', () => {

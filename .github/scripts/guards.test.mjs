@@ -33,6 +33,17 @@ test('scrub guard passes neutral and documentation values', () => {
   ]) assert.deepEqual(scrubLine(line), [], line);
 });
 
+test('scrub guard allows the product folder ~/souls and nothing near it', () => {
+  for (const line of [
+    'node ~/souls/soul.mjs pair <world> --name X',
+    'curl -fsS --create-dirs -o ~/souls/soul.mjs <world>/soul.mjs',
+    'the one home, ~/souls/.souls/',
+    'cd $HOME/souls && ls ${HOME}/souls/ %USERPROFILE%\\souls\\soul.mjs',
+  ]) assert.deepEqual(scrubLine(line), [], line);
+  for (const line of ['~/souls-work/x', '~/soulsX/y', '$HOME/work/souls/z', '~/Souls/x', '~/souls.bak/x'])
+    assert.deepEqual(scrubLine(line), ['private workspace path'], line);
+});
+
 test('added lines carry file and line numbers; guard files are skipped', () => {
   const diff = [
     'diff --git a/x.md b/x.md', '--- a/x.md', '+++ b/x.md', '@@ -1,0 +5,2 @@', '+ok line', '+ip 93.184.215.14',

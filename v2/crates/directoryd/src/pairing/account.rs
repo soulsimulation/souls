@@ -72,6 +72,15 @@ struct Login {
     name: String,
     label: String,
 }
+/// Deletes the agent login requests, pending or cancelled, made before `before` (#6584); a `ready` one stays, its poll
+/// derives the token again. The count deleted.
+pub(super) fn sweep_logins(db: &rusqlite::Connection, before: i64) -> rusqlite::Result<usize> {
+    db.execute(
+        "DELETE FROM agent_login_requests_v1 WHERE state IN ('pending', 'cancelled') AND created < ?1",
+        params![before],
+    )
+}
+
 impl Pairing {
     fn login_request(&self, id: &str) -> Result<Request> {
         sql(self.db.lock().expect("the store").query_row(
@@ -461,6 +470,13 @@ impl Pairing {
         ))
         .map_err(err)?;
         sql(tx.execute("INSERT INTO paired_world_tokens_v1(grant_text,world,device,token_hash) VALUES(?1,?2,?3,?4)",params![grant,authority.world,login.name,hash(&token)])).map_err(err)?;
+        // #6304 G2: the seat moved here, so an approval of this grant not yet collected is superseded; a device that
+        // comes back later never takes the seat back from this one.
+        sql(tx.execute(
+            "UPDATE pair_requests_v1 SET state='refused', refusal='superseded' WHERE grant_text=?1 AND state='approved'",
+            params![grant],
+        ))
+        .map_err(err)?;
         sql(tx.execute("INSERT INTO agent_pair_deliveries_v1(login,idem_hash,input_hash,grant_text) VALUES(?1,?2,?3,?4)",params![login.id,hash(key),input,grant])).map_err(err)?;
         self.publish_world(&tx, &authority)
             .map_err(|_| err("tokens-file"))?;
@@ -885,6 +901,40 @@ mod tests {
                 &json!({"world":"other","soul":grant,"move":true})
             )
             .is_err()
+        );
+        // #6304 G2: a device approved by code but not yet collected, then the account adopts the Soul elsewhere:
+        // the late device is refused `superseded` and never takes the seat back.
+        let late = to_hex(&random::<32>());
+        let asked = p
+            .ask(
+                &super::super::Ask {
+                    secret_hash: sha256(late.as_bytes()),
+                    device: "garage mini".into(),
+                    label: "test agent".into(),
+                    soul: Some(grant.clone()),
+                    scope: "soul".into(),
+                    force: false,
+                },
+                now(),
+            )
+            .unwrap();
+        p.ask_world(&asked.code, "garden").unwrap();
+        p.approve("owner", &asked.code, now()).unwrap();
+        let (_, adopted) = pairing(
+            &p,
+            &owner,
+            &json!({"world":"garden","soul":grant,"move":true}),
+        )
+        .unwrap();
+        assert_eq!(
+            p.poll(&late, now() + super::super::INTERVAL + 1),
+            super::super::Poll::Refused("superseded".into(), None)
+        );
+        assert!(
+            std::fs::read_to_string(world.join("tokens"))
+                .unwrap()
+                .contains(&hash(&adopted)),
+            "the adopted device holds the grant"
         );
         stopping.store(true, Ordering::SeqCst);
         drop(UnixStream::connect(short).unwrap());

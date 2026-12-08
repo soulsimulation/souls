@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { BEHIND_US, CHUNK, PLAY_DELAY, V2Bridge, doingOf } from './bridge.ts';
+import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, doingOf } from './bridge.ts';
 import { DT, TICK_US } from './takes.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { setCarryHeading } from './carry-heading.ts';
@@ -281,6 +281,23 @@ test('no chunk until the world is past it by the v2 page\'s lag; a body the copy
   assert.equal((chunks.at(-1)!.toTick - chunks[0].fromTick) % CHUNK, 0);
 });
 
+test('#5585 A2: a body removed on a still world is drawn for one more chunk, and that chunk marks it leaving', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+  b.receive(part(0, [['b.7', 'w.2', null, T0, 1_000_000, 0, 0]]));
+  for (let n = 1; n < 8; n++) b.receive(part(n, []));
+  const made = b.view.takes.serverTick;
+  b.receive(part(8, [], { removed: ['b.7'] })); // retired: its node leaves the public stream
+  for (let n = 9; n < 16; n++) b.receive(part(n, []));
+  const chunks = b.view.takes.chunks, has = (c: (typeof chunks)[number]) => E in (c.take as { tracks: object }).tracks;
+  const leaving = (c: (typeof chunks)[number]) => ((c.take as unknown as { changes?: [number, string, string, unknown][] }).changes ?? []).some((x) => x[1] === E && x[2] === 'leaving' && x[3] === true);
+  const later = chunks.filter((c) => c.fromTick >= made);
+  assert.ok(later.length > 1, 'chunks went on after the removal');
+  assert.ok(has(later[0]) && leaving(later[0]), 'one more chunk draws it, marked leaving');
+  assert.ok(later.slice(1).every((c) => !has(c)), 'none after that');
+  assert.equal(chunks.filter(leaving).length, 1, 'marked once');
+});
+
 test('B3-3: a Soul\'s card fields from the stream: its description, and what it is doing now as the v2 page says it', () => {
   const b = new V2Bridge({ rulesVersion: 'test/1' });
   b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, { ...body, description: 'Keeps the bees.' }], removed: [] } });
@@ -363,6 +380,73 @@ function heldFrames(arrivals: { at: number; m: Parameters<V2Bridge['receive']>[0
   } finally { performance.now = now; }
   return held;
 }
+
+test('#5566: a part more than 0.6 s after the one before it, and a sample inside a chunk already made, are counted', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), now = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  try {
+    b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+    const walk = (n: number, from = T0 + n * 500_000) => {
+      const samples: [string, string, number | null, number, number, number, number][] = [];
+      for (let at = from; at < T0 + (n + 1) * 500_000; at += 200_000) samples.push(['b.7', 'w.2', null, at, 1_000_000 + Math.round((at - T0) * 1.4), 0, 0]);
+      return samples;
+    };
+    // on time: a part every half second, give or take 50 ms; every sample is after the chunks made
+    for (let n = 0; n < 10; n++) { clock = n * 500 + (n % 2 ? 50 : -50); b.receive(part(n, walk(n))); }
+    assert.equal(b.view.parts, 10);
+    assert.ok(b.view.takes.chunks.length > 5);
+    assert.deepEqual([b.view.lateParts, b.view.lateSamples], [0, 0], 'nothing late on the stream\'s own cadence');
+    // a part that comes after a held stream: late once
+    clock += LATE_PART_MS + 300;
+    b.receive(part(10, walk(10)));
+    assert.equal(b.view.lateParts, 1);
+    // a part that carries one sample from a chunk already made (1 s back): that sample is late, the others are not
+    const made = b.view.takes.chunks.at(-1)!.fromTick * TICK_US;
+    clock += 500;
+    b.receive(part(11, [['b.7', 'w.2', null, made + 100_000, 1_000_000 + Math.round((made - T0) * 1.4), 0, 0], ...walk(11)]));
+    assert.deepEqual([b.view.lateParts, b.view.lateSamples], [1, 1]);
+  } finally { performance.now = now; }
+});
+
+test('#5566: a chunk made before its samples came is made again before it plays, and the walker never jumps', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), now = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  try {
+    b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+    const speed = 1.4, walk = (from: number, to: number) => {
+      const samples: [string, string, number | null, number, number, number, number][] = [];
+      for (let at = from; at < to; at += 100_000) samples.push(['b.7', 'w.2', null, at, 1_000_000 + Math.round((at - T0) * speed), 0, 0]);
+      return samples;
+    };
+    const span = (n: number) => [T0 + n * 500_000, T0 + (n + 1) * 500_000] as const;
+    for (let n = 0; n < 40; n++) {
+      clock = n * 500;
+      if (n !== 20) { b.receive(part(n, walk(...span(n)))); continue; }
+      // As a loaded local world wrote it: a part with the half second's first samples, the pointer's quiet time past
+      // it (so its chunk is made), then a second part for the same half second with the rest.
+      const [from, to] = span(20), mid = from + 200_000;
+      b.receive(part(20, walk(from, mid)));
+      b.receive({ t: 'pointer', p: { newest: 20, newestTo: to, period: 500_000, anchorWorld: to, anchorWallMs: 0, quietUntil: to + 350_000 } });
+      clock += 20;
+      b.receive({ t: 'part', p: { ...part(20, walk(mid, to)).p, number: 21 } });
+    }
+    assert.ok(b.view.lateSamples > 0, 'the second part\'s samples came after their chunk was made');
+    const pos: number[][] = [];
+    for (const c of b.view.takes.chunks) {
+      const take = c.take as unknown as Take;
+      for (let k = c === b.view.takes.chunks[0] ? 0 : 1; k <= CHUNK; k++) pos.push(sampleTake(take, k * DT).entities[E].p);
+    }
+    const steps = pos.slice(1).map((p, i) => Math.hypot(p[0] - pos[i][0], p[2] - pos[i][2]));
+    // Remade, the late chunk walks through its second part's samples (main held the walker from the first part's last
+    // sample and jumped 0.63 m, nine walking steps). The quiet time made it 0.3 s early, before the walker's next sample
+    // (the next part's first): its last 0.1 s is held, as any chunk made before that sample is, and the next chunk takes
+    // up 0.21 m. That one step is left: the chunk is playing by the time the next part comes.
+    const big = steps.filter((x) => x > speed * DT * 1.5);
+    assert.ok(steps.length > 100 && big.length <= 1 && Math.max(...steps) <= speed * DT * 3.5, `steps over a walking step ${speed * DT} m: ${big.map((x) => x.toFixed(2))}`);
+  } finally { performance.now = now; }
+});
 
 test('PL: on the stream\'s own cadence the page never plays up to the newest chunk; two ticks less play delay would', () => {
   // a part every half second, give or take 30 ms (PL, a local Eden with 16 and 20 Souls
@@ -557,4 +641,58 @@ test('a history bundle standing turn precedes its later bundled motion samples',
     assert.ok(Math.abs(yaw - (moved ? 0 : Math.PI / 2)) < .002,
       moved ? 'the later walking heading wins after the as-at-read turn' : 'the as-at-read standing orientation is not postponed');
   }
+});
+
+test('a default body takes its hands from the world node\'s default family; with none published it draws as before', async () => {
+  const { nativeHandsOf } = await import('../../../../mars/viewer/app/engine-view/held-projection.ts');
+  const family = { kind: 'souls:body@1', resources: [{ name: 'souls:leg-left', class: 1 }, { name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
+  const recordOf = (published: object | null, extra: object = {}) => {
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    const ground = node('w.0', null, [0, 0, 0], { kind: 'souls:place@1', ...(published ? { family: published } : {}) });
+    const ada = node('b.7', 'w.0', [0, 0, 0], { kind: 'souls:body@1', soul: 'soul-abc-7', name: 'Ada', at: T0, ...extra });
+    b.receive({ t: 'snapshot', s: { nodes: [ground, ada], removed: [] } });
+    for (let n = 0; n < 4; n++) b.receive(part(n, [['b.7', 'w.0', null, T0 + n * 500_000, 0, 0, 0]]));
+    const c = b.view.takes.chunks[0], take = c.take as unknown as Take;
+    return Object.values(take.finalState!.entities).find((e) => e.kind === 'human')?.body;
+  };
+  const hands = nativeHandsOf(recordOf(family));
+  assert.deepEqual(hands, { body: 'b.7', kind: 'souls:body@1', resources: [['souls:leg-left', 1], ['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] });
+  assert.equal(recordOf(null), undefined, 'no family published: no body record, the default person as before');
+  assert.equal(recordOf({ ...family, kind: 'souls:other@1' }), undefined, 'a family for another kind does not speak for this body');
+  assert.equal(recordOf({ ...family, resources: family.resources.slice(0, 1) }), undefined, 'a family that names no hand adds nothing');
+  assert.equal(nativeHandsOf(recordOf(family, { body: 'ab'.repeat(32) })), undefined, 'a body wearing a catalogue body is its kind file\'s to describe');
+});
+
+// #6361: the ticker's and heard turns' "already shown" keys are kept for a minute of world time, as spoken lines' are.
+const secondPart = (n: number, extra: object = {}) =>
+  ({ t: 'part' as const, p: { number: n, from: T0 + n * 1_000_000, to: T0 + (n + 1) * 1_000_000, nodes: [], removed: [], samples: [], ...extra } });
+const seenOf = (b: V2Bridge) => b as unknown as { tickerSeen: Map<string, number>; heardSeen: Map<string, number> };
+
+test('a page open for days keeps a minute of ticker and heard keys, not every one it ever showed', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...body, parent: 'w.0' }], removed: [] } });
+  const PER = 5, N = 50_000;
+  for (let n = 0; n < N / PER; n++) {
+    const at = (i: number) => T0 + n * 1_000_000 + i * 100_000;
+    // heard turns arrive on the member's stream between parts, and out of time order
+    for (let i = PER - 1; i >= 0; i--) b.heard({ conversation: 'c.1', speaker: 'b.7', at: at(i), words: 'hi' });
+    b.receive(secondPart(n, { happened: Array.from({ length: PER }, (_, i) => ({ at: at(PER - 1 - i), node: 'b.7', name: 'souls:wave' })) }));
+  }
+  const { tickerSeen, heardSeen } = seenOf(b);
+  assert.ok(tickerSeen.size < 1000, `ticker keys ${tickerSeen.size}`);
+  assert.ok(heardSeen.size < 1000, `heard keys ${heardSeen.size}`);
+  assert.equal(b.view.ticker.length, 40, 'every line was shown (the list keeps its last 40)');
+});
+
+test('inside the window a ticker event or a heard turn given again is shown once', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...body, parent: 'w.0' }], removed: [] } });
+  const wave = { moves: [{ body: 'b.7', name: 'souls:wave', start: T0 + 100_000, ends: [T0 + 900_000] }] };
+  const heard = { conversation: 'c.1', speaker: 'b.7', at: T0 + 200_000, words: 'meet me by the pond' };
+  b.heard(heard);
+  b.receive(secondPart(0, wave));
+  b.receive(secondPart(10, wave)); // ten seconds on, the same move again
+  b.heard(heard);
+  assert.deepEqual(b.view.ticker.map((l) => l.text), ['Ada waved']);
+  assert.equal(b.view.conversations.filter((m) => m.kind === 'conversation.turn').length, 1);
 });

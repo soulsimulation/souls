@@ -6,7 +6,7 @@
  "world": { "kind": "dev", "genesis": "worlds/templates/hello-hamlet.json", "slug": "sr-hamlet-direct", "port": 4332, "natives": false },
  "durationSec": 420,
  "brief": "Three neighbours meet in the pond hall and each gives one short talk, one at a time.",
- "room": { "label": "the pond hall", "match": ["waterside", "pond-hall", "pond hall"] },
+ "room": { "label": "the pond hall", "match": ["pond-hall"] },
  "order": ["ada", "bo", "cy"],
  "seats": [
   { "id": "ada", "soulName": "Ada", "adapter": "scripted-owner", "economy": "lean", "character": "Ada is cheerful and keeps bees.", "topic": "the apple trees", "script": { "rules": [

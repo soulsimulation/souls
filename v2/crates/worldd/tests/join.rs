@@ -342,6 +342,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -1373,8 +1374,20 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// canonical envelopes use publication time: 876 records, 1,729 motion samples. The isolated control restores the
 /// previous pin: 48 inputs and 828 tick parts' body rows match; 74 receipts differ only in shifted sequence references. The
 /// delayed checked-part commit correction leaves this fixture's native record bytes unchanged.
+/// Re-pinned by #6040: a place bodies at rest have walled in (the target's own spot aside) is not granted. The second
+/// walks of Souls 9, 12, 15, 21 and 24 (sent at ticks 499 to 664 into the crowd east of the entry) were granted places
+/// inside it and ended `done.as-near-as-the-crowd-allows` 0.70 to 0.73 m short; they are now granted the nearest place
+/// they can walk into and end the same way 2.81 to 2.83 m short, 30 to 46 ticks sooner, on the crowd's edge. Souls 0,
+/// 6, 18 and 27 end their second walks 0.69 to 0.72 m short (0.70 to 0.74 m before), at places shifted up to 1.4 m by
+/// theirs, and Soul 1's walk after its replaced one ends 20 ticks sooner at the same point. No answer changes: the same
+/// 74 receipts and refusals by name. 860 records, 1,667 motion samples. With only that grant rule switched off the run
+/// writes the previous pin (45c64d84...), so the rule is the whole difference. Re-pinned by #6776: that grant rule now
+/// holds for a Soul asking from farther than [`sim::spots::LANE`] too, where the bodies at rest round the point shut a
+/// place, so the places granted to Souls sent from far off change, and their walks with them (833 records, 1,602
+/// motion samples; 860 and 1,667 before). Main at 8d02f363a2 writes the previous pin (8447b9bd...) and this branch
+/// with main merged in writes this one, so the rule is the whole difference. Which Souls end where was not compared.
 const PINNED_MOTION_HISTORY: &str =
-    "45c64d848160186c3d79a4d94ceec164747fb3b3b1f0dee8c8016ab68a321ac9";
+    "1fb606d762ea415d384549ab88917642f2dc592e3c19fff56ac438359e18cc8a";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

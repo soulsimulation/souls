@@ -14,7 +14,7 @@ Read `AGENTS.md` and `docs/process/PROOF-POLICY.yml`, then check, in order:
 0. **Scope** (for a task issue): files outside the issue's expected ones are fine when the fix needs them and the
    pull request lists them; there is no per-file permission. Compare the change with the Acceptance: work
    that goes beyond it (extra cases, options, refactors, tests nobody asked for) is sent back, however good it
-   is; a small defect fix listed under "Also fixed" is not. Check that the pull request states the time taken against the estimate.
+   is; a small defect fix listed under "Also fixed" is not. Check that the pull request states the time taken against the ceiling.
 1. **Correctness**: real bugs and regressions in the changed code: wrong conditions, unhandled states, races,
    broken contracts with callers (grep for them), resource leaks. Run focused tests (`node --test <file>`) when
    it settles a question.

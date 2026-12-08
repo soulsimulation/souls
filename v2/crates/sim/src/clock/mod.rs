@@ -177,28 +177,50 @@ impl Ticker {
     ) -> Result<u64, TimeRefusal> {
         self.read(clock)?;
         let mut ran = 0;
-        loop {
-            let start = self.line.tick_start(self.next)?;
-            if start > self.world {
-                return Ok(ran);
-            }
-            let t0 = self.real;
-            let lag = self.world - start;
-            tick(self.next, start);
-            let t1 = self.read(clock)?;
-            let length =
-                self.real_of(self.line.tick_start(self.next + 1)?)? - self.real_of(start)?;
-            let s = &mut self.stats;
-            s.ticks += 1;
-            s.last_tick_us = t1 - t0;
-            s.max_tick_us = s.max_tick_us.max(t1 - t0);
-            s.overruns += u64::from(t1 - t0 > length);
-            s.lag_us = lag;
-            s.max_lag_us = s.max_lag_us.max(lag);
-            beat.beat(self.next, t1);
-            self.next += 1;
+        while self.run_one_due_at_reading(clock, beat, tick)? {
             ran += 1;
         }
+        Ok(ran)
+    }
+
+    /// Reads the clock once, then runs zero or one complete due tick, including its post-tick clock reading,
+    /// accounting and heartbeat. A caller can service other work between owed ticks without skipping any.
+    pub fn run_one_due(
+        &mut self,
+        clock: &mut dyn Clock,
+        beat: &Heartbeat,
+        tick: &mut dyn FnMut(i64, Micros),
+    ) -> Result<bool, TimeRefusal> {
+        self.read(clock)?;
+        self.run_one_due_at_reading(clock, beat, tick)
+    }
+
+    /// Runs a tick against the latest reading, shared with the draining loop so its reading pattern is unchanged.
+    fn run_one_due_at_reading(
+        &mut self,
+        clock: &mut dyn Clock,
+        beat: &Heartbeat,
+        tick: &mut dyn FnMut(i64, Micros),
+    ) -> Result<bool, TimeRefusal> {
+        let start = self.line.tick_start(self.next)?;
+        if start > self.world {
+            return Ok(false);
+        }
+        let t0 = self.real;
+        let lag = self.world - start;
+        tick(self.next, start);
+        let t1 = self.read(clock)?;
+        let length = self.real_of(self.line.tick_start(self.next + 1)?)? - self.real_of(start)?;
+        let s = &mut self.stats;
+        s.ticks += 1;
+        s.last_tick_us = t1 - t0;
+        s.max_tick_us = s.max_tick_us.max(t1 - t0);
+        s.overruns += u64::from(t1 - t0 > length);
+        s.lag_us = lag;
+        s.max_lag_us = s.max_lag_us.max(lag);
+        beat.beat(self.next, t1);
+        self.next += 1;
+        Ok(true)
     }
 
     /// Sleeps until the next tick is due: its start's real time, an absolute deadline.

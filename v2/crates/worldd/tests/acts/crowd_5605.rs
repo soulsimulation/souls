@@ -8,7 +8,15 @@
 //! [`TOL`].
 use super::*;
 
-const N: usize = 40;
+thread_local! {
+    /// The crowd's size: 40 unless a test sets it.
+    static SIZE: std::cell::Cell<usize> = const { std::cell::Cell::new(40) };
+    /// Ticks between the crowd's sends, walker 0 first (below 0: the last walker first); 0 sends all in one tick.
+    static STAGGER: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+fn n() -> usize {
+    SIZE.with(|s| s.get())
+}
 const TICK_US: i64 = 50_000;
 /// The crowd's walks: sent at tick 1, read at 5 simulated minutes.
 const CROWD_TICKS: i64 = 6_000;
@@ -22,6 +30,10 @@ const TOL: i64 = 20_000;
 fn edge_point() -> Vec3 {
     Vec3::new(16_000_000, 0, -8_000_000) // on the line x = 16 m between two ground squares
 }
+/// 0.5 m west of the face of the test world's ring, a solid block 22 m across round (75, 0) m: half the ways in are shut.
+fn ring_face() -> Vec3 {
+    Vec3::new(63_500_000, 0, 0)
+}
 fn inland_point() -> Vec3 {
     Vec3::new(8_000_000, 0, -8_000_000) // the middle of the square [0, 16] x [-16, 0] m
 }
@@ -30,16 +42,16 @@ fn walker(k: usize) -> Id {
     id(500 + k as u64)
 }
 
-struct Mix(u64);
+pub(super) struct Mix(pub(super) u64);
 impl Mix {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 }
@@ -67,7 +79,7 @@ fn starts(seed: u64, target: Vec3) -> Vec<Vec3> {
         .wrapping_add(5605)
         .wrapping_add(target.x as u64));
     let mut out: Vec<Vec3> = Vec::new();
-    while out.len() < N {
+    while out.len() < n() {
         let r = 3_000_000 + rng.below(7_000_001) as i64;
         let (c, s) = dir(rng.below(360_000));
         let p = Vec3::new(
@@ -136,7 +148,7 @@ fn crowd_run(at: Vec<Vec3>) -> Run {
     Run { world, store, path }
 }
 
-fn run_to(run: &Run, tick: i64) -> answers::Ran {
+pub(super) fn run_to(run: &Run, tick: i64) -> answers::Ran {
     let (done, ran) = std::sync::mpsc::channel();
     run.world
         .events
@@ -173,7 +185,7 @@ fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
     let log = run.store.0.lock().unwrap().bytes.clone();
     let mut pos: Vec<Vec3> = start.to_vec();
     let mut best: BTreeMap<(usize, usize), (i64, i64)> = BTreeMap::new();
-    let index = |b: Id| (0..N).find(|k| walker(*k) == b);
+    let index = |b: Id| (0..n()).find(|k| walker(*k) == b);
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -193,7 +205,7 @@ fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
             }
         }
         for &k in &moved {
-            for j in 0..N {
+            for j in 0..n() {
                 if j == k {
                     continue;
                 }
@@ -214,15 +226,15 @@ fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
 }
 
 #[derive(Default, Debug, Clone)]
-struct Ladder {
-    reroute: u32,
-    make_way: u32,
-    shoulder: u32,
-    moved_aside: u32,
-    asked_aside: u32,
-    order_ended: Vec<String>,
-    walk_out: u32,
-    ended: Vec<(i64, String, Option<i64>, String)>,
+pub(super) struct Ladder {
+    pub(super) reroute: u32,
+    pub(super) make_way: u32,
+    pub(super) shoulder: u32,
+    pub(super) moved_aside: u32,
+    pub(super) asked_aside: u32,
+    pub(super) order_ended: Vec<String>,
+    pub(super) walk_out: u32,
+    pub(super) ended: Vec<(i64, String, Option<i64>, String)>,
 }
 
 fn text_of(v: Option<&Value>) -> String {
@@ -237,7 +249,7 @@ fn text_of(v: Option<&Value>) -> String {
 
 /// The world's ladder entries and move-ends for each walker, from tick `from` on. A step-aside counts on field 3 (the
 /// body moved), never field 1.
-fn ladders(run: &Run, from_us: i64) -> BTreeMap<Id, Ladder> {
+pub(super) fn ladders(run: &Run, from_us: i64) -> BTreeMap<Id, Ladder> {
     let log = run.store.0.lock().unwrap().bytes.clone();
     let mut out: BTreeMap<Id, Ladder> = BTreeMap::new();
     for rec in recover(&log).unwrap().records {
@@ -317,6 +329,11 @@ fn ladders(run: &Run, from_us: i64) -> BTreeMap<Id, Ladder> {
 /// [`intent_bytes`]' walk with its expiry a day ahead (that one's 60 s would end a crowd's slow walks
 /// `act.timed-out` and refuse the walk away sent at 5 simulated minutes, a harness limit, not the world's).
 fn long_intent(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>) -> Vec<u8> {
+    intent_until(soul, sequence, parameters, answers::now() + 86_400_000_000)
+}
+
+/// [`long_intent`]'s walk expiring at `expiry`, µs of world time (a lockstep world's time starts at 0).
+fn intent_until(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>, expiry: i64) -> Vec<u8> {
     let i = Intent {
         actor: Actor::Soul(soul),
         verb: name("test:walk"),
@@ -330,7 +347,7 @@ fn long_intent(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>) -> Vec
             sequence: 0,
         }
         .to_value(),
-        expiry: answers::now() + 86_400_000_000,
+        expiry,
         resources: Vec::new(),
         fallbacks: Vec::new(),
         replaces: None,
@@ -352,23 +369,33 @@ fn walks(
     to: &[Option<Vec3>],
     until: i64,
 ) -> (Answers, answers::Ran) {
-    let mut rx = Vec::new();
-    for (k, p) in to.iter().enumerate() {
-        let Some(p) = p else {
-            rx.push(None);
+    let mut rx: Vec<Option<_>> = (0..to.len()).map(|_| None).collect();
+    // The crowd's own walks (sequence 1) may be staggered; every later walk is sent in one tick.
+    let stagger = if seq == 1 {
+        STAGGER.with(|s| s.get())
+    } else {
+        0
+    };
+    let order: Vec<usize> = if stagger < 0 {
+        (0..to.len()).rev().collect()
+    } else {
+        (0..to.len()).collect()
+    };
+    for (i, k) in order.into_iter().enumerate() {
+        let Some(p) = to[k] else {
             continue;
         };
         let (tx, r) = std::sync::mpsc::channel();
-        let bytes = long_intent(walker(k), seq, point(*p));
+        let bytes = long_intent(walker(k), seq, point(p));
         run.world
             .events
             .send(answers::Event::ArrivalAt {
-                tick,
+                tick: tick + i as i64 * stagger.abs(),
                 bytes,
                 reply: tx,
             })
             .unwrap();
-        rx.push(Some(r));
+        rx[k] = Some(r);
     }
     let ran = run_to(run, until);
     let out = rx
@@ -397,9 +424,10 @@ fn word(a: &Answer) -> String {
 }
 
 fn crowd(label: &str, seed: u64, target: Vec3) {
+    let nn = n();
     let at = starts(seed, target);
     let run = crowd_run(at.clone());
-    let to: Vec<_> = (0..N).map(|_| Some(target)).collect();
+    let to: Vec<_> = (0..n()).map(|_| Some(target)).collect();
     let (first, ran1) = walks(&run, 1, 1, &to, CROWD_TICKS);
     let rows1 = last_rows(&run);
     let ran1b = run_to(&run, CROWD_TICKS + 40);
@@ -409,7 +437,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let mut plain = 0;
     let mut short = 0;
     let mut other = Vec::new();
-    for k in 0..N {
+    for k in 0..n() {
         let w = walker(k);
         let (p, _) = rows1.get(&w).copied().unwrap_or((at[k], -1));
         let (pb, _) = rows1b.get(&w).copied().unwrap_or((at[k], -1));
@@ -450,8 +478,8 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     }
     // Bodies nearer than two radii: at rest after the crowd, and the closest ever per pair.
     let mut rest_overlaps = Vec::new();
-    for a in 0..N {
-        for b in a + 1..N {
+    for a in 0..n() {
+        for b in a + 1..n() {
             let pa = rows1b.get(&walker(a)).map_or(at[a], |r| r.0);
             let pb = rows1b.get(&walker(b)).map_or(at[b], |r| r.0);
             let d = dist(pa, pb);
@@ -461,10 +489,10 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         }
     }
     // A refused walker's neighbourhood at rest: the point and every body within 2.5 m, mm from it (#5711).
-    for k in (0..N).filter(|&k| matches!(first[k], Some((_, Err(_), _)))) {
+    for k in (0..n()).filter(|&k| matches!(first[k], Some((_, Err(_), _)))) {
         let p = rows1b.get(&walker(k)).map_or(at[k], |r| r.0);
         let rel = |q: Vec3| ((q.x - p.x) / 1000, (q.z - p.z) / 1000);
-        let near: Vec<_> = (0..N)
+        let near: Vec<_> = (0..n())
             .filter(|&j| j != k)
             .map(|j| rows1b.get(&walker(j)).map_or(at[j], |r| r.0))
             .filter(|&q| dist(p, q) < 2_500_000)
@@ -487,7 +515,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         .filter(|a| matches!(a, Some((_, Err(_), _))))
         .count();
     let sum = |f: fn(&Ladder) -> usize| {
-        (0..N)
+        (0..n())
             .map(|k| lad1.get(&walker(k)).map_or(0, f))
             .sum::<usize>()
     };
@@ -546,7 +574,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let mut out_n = 0;
     let mut not_out = Vec::new();
     let (mut away_n, mut not_away, mut aside_n) = (0, Vec::new(), 0);
-    for k in 0..N {
+    for k in 0..n() {
         let w = walker(k);
         let p = rows2.get(&w).map_or(from[k], |r| r.0);
         let pb = rows2b.get(&w).map_or(from[k], |r| r.0);
@@ -573,7 +601,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         }
         if !walked || other.contains(&k) {
             // The nearest other body at rest, how far, and how far it stands from this walker's away point.
-            let (j, dj) = (0..N)
+            let (j, dj) = (0..n())
                 .filter(|j| *j != k)
                 .map(|j| (j, dist(pb, rows2b.get(&walker(j)).map_or(from[j], |r| r.0))))
                 .min_by_key(|e| e.1)
@@ -601,13 +629,13 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         }
     }
     println!(
-        "C5605 {label} seed {seed} SUMMARY2 walked_away {away_n}/{N} not_away {:?} stepped_aside_by_world {aside_n} strict_out {out_n}/{N} not_out {:?} faults {} panicked {} faults_b {}",
+        "C5605 {label} seed {seed} SUMMARY2 walked_away {away_n}/{nn} not_away {:?} stepped_aside_by_world {aside_n} strict_out {out_n}/{nn} not_out {:?} faults {} panicked {} faults_b {}",
         not_away, not_out, ran2.faults, ran2.panicked, ran2b.faults
     );
     // Overlaps at rest after the walk away, each with whether either body is one not walked away.
     let mut rest2 = Vec::new();
-    for a in 0..N {
-        for b in a + 1..N {
+    for a in 0..n() {
+        for b in a + 1..n() {
             let pa = rows2b.get(&walker(a)).map_or(from[a], |r| r.0);
             let pb = rows2b.get(&walker(b)).map_or(from[b], |r| r.0);
             let d = dist(pa, pb);
@@ -651,7 +679,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let mut third_walked = 0;
     // Phase 3: each walker not walked away is sent 5 m further on along its bearing; can it walk then?
     let t3 = t2 + AWAY_TICKS + 41;
-    let mut on: Vec<Option<Vec3>> = vec![None; N];
+    let mut on: Vec<Option<Vec3>> = vec![None; n()];
     for &k in &not_away {
         let p = rows2b.get(&walker(k)).map_or(from[k], |r| r.0);
         let (dx, dz) = (p.x - target.x, p.z - target.z);
@@ -663,7 +691,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         ));
     }
     if !not_away.is_empty() {
-        let before: Vec<Vec3> = (0..N)
+        let before: Vec<Vec3> = (0..n())
             .map(|k| rows2b.get(&walker(k)).map_or(from[k], |r| r.0))
             .collect();
         let (third, _) = walks(&run, 3, t3, &on, t3 + AWAY_TICKS);
@@ -721,8 +749,8 @@ fn closest_at_rest(
 ) -> i64 {
     let at = |k: usize| rows.get(&walker(k)).map_or(was[k], |r| r.0);
     let counted = |k: usize| answers.is_none_or(|a| !matches!(a[k], Some((_, Err(_), _))));
-    (0..N)
-        .flat_map(|a| (a + 1..N).map(move |b| (a, b)))
+    (0..n())
+        .flat_map(|a| (a + 1..n()).map(move |b| (a, b)))
         .filter(|&(a, b)| counted(a) && counted(b))
         .map(|(a, b)| dist(at(a), at(b)))
         .min()
@@ -748,7 +776,7 @@ fn c5605_known_case_one_walker() {
     let start = Vec3::new(target.x - 5_000_000, 0, target.z);
     let mut at = vec![start];
     // The rest of the forty stand far off, 30 m south, out of the way.
-    for k in 1..N {
+    for k in 1..n() {
         at.push(Vec3::new(
             target.x - 20_000_000 + k as i64 * 1_000_000,
             0,
@@ -756,7 +784,7 @@ fn c5605_known_case_one_walker() {
         ));
     }
     let run = crowd_run(at.clone());
-    let mut to: Vec<Option<Vec3>> = vec![None; N];
+    let mut to: Vec<Option<Vec3>> = vec![None; n()];
     to[0] = Some(target);
     let (a, _) = walks(&run, 1, 1, &to, 400);
     let r1 = last_rows(&run)[&walker(0)].0;
@@ -837,4 +865,245 @@ crowds! {
     c5605_inland_7: "inland", 7, inland_point;
     c5605_inland_8: "inland", 8, inland_point;
     c5605_inland_9: "inland", 9, inland_point;
+}
+
+/// A crowd of `size` whose walks are sent `stagger` ticks apart (see [`STAGGER`]).
+fn crowd_with(size: usize, stagger: i64, label: &str, seed: u64, target: Vec3) {
+    SIZE.with(|s| s.set(size));
+    STAGGER.with(|s| s.set(stagger));
+    crowd(label, seed, target);
+}
+
+/// Crowds that left two bodies at rest nearer than two radii in a served world (#5605): 60 or 80 walkers sent to a
+/// point 0.5 m from the ring's solid face, or a crowd whose walks are sent one at a time, the last walker first; and
+/// the same staggered crowds sent first walker first. Fixed by #6040: a place is granted only where the walker's way
+/// in is open, a walker held on its way with its way in shut is granted again, a body stepped aside never lands on a
+/// place granted to another, and a walk its act's deadline stops steps back out of any body's room.
+macro_rules! overlap_repros {
+    ($($name:ident: $size:literal, $stagger:literal, $label:literal, $seed:literal, $pt:ident;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                crowd_with($size, $stagger, $label, $seed, $pt());
+            }
+        )*
+    };
+}
+
+overlap_repros! {
+    // Two `done` walks 391 mm apart; the earlier one was stepped aside by the world after it ended.
+    c5605r_ring_face_n60_2: 60, 0, "ring_face-n60", 2, ring_face;
+    // A walk refused `goal-unreachable` against the face, 171 mm from a `done` walk.
+    c5605r_ring_face_n80_1: 80, 0, "ring_face-n80", 1, ring_face;
+    // Sent last walker first, 0.5 s apart: 30 pairs nearer than 540 mm, the nearest 209 mm.
+    c5605r_ring_face_n80_down_0: 80, -10, "ring_face-n80-down", 0, ring_face;
+    // Open ground, sent last walker first: a `goal-unreachable` 323 mm from the walker that took the point.
+    c5605r_edge_down_0: 40, -10, "edge-down", 0, edge_point;
+    // The two staggered crowds again, sent first walker first (#6040): the order the walks are sent in decides nothing.
+    c5605r_ring_face_n80_up_0: 80, 10, "ring_face-n80-up", 0, ring_face;
+    c5605r_edge_up_0: 40, 10, "edge-up", 0, edge_point;
+}
+
+/// #5605's crowd probe, as a sweep (#6040): each crowd's `TOTALS` line is printed and a failed check is printed as
+/// `FAILED`, so a build is compared with main crowd by crowd. Ignored: run by hand, `--ignored --nocapture c5605s_`.
+/// Every crowd the #5605 report ran but its ring corner (its point is not in the tree) and the one-tick crowds sent
+/// last walker first (the world orders a tick's walks itself: they were byte-identical to first walker first).
+fn sweep(crowds: &[(usize, i64, &str, u64, Vec3)]) {
+    for (size, stagger, label, seed, at) in crowds {
+        let label = format!(
+            "{label}-n{size}{}",
+            match stagger.signum() {
+                1 => "-up",
+                -1 => "-down",
+                _ => "",
+            }
+        );
+        let r = std::panic::catch_unwind(|| crowd_with(*size, *stagger, &label, *seed, *at));
+        if r.is_err() {
+            println!("C5605 {label} seed {seed} FAILED");
+        }
+    }
+}
+
+macro_rules! sweeps {
+    ($($name:ident: $sizes:expr, $stagger:literal, $label:literal, $seeds:expr, $pt:ident;)*) => {
+        $(
+            #[test]
+            #[ignore = "a sweep, run by hand (#6040)"]
+            fn $name() {
+                let mut crowds = Vec::new();
+                for size in $sizes {
+                    for seed in $seeds {
+                        crowds.push((size, $stagger, $label, seed, $pt()));
+                    }
+                }
+                sweep(&crowds);
+            }
+        )*
+    };
+}
+
+sweeps! {
+    c5605s_edge_40: [40], 0, "edge", 0..30, edge_point;
+    c5605s_inland_40: [40], 0, "inland", 0..30, inland_point;
+    c5605s_edge_sizes: [10, 20, 60, 80], 0, "edge", 0..3, edge_point;
+    c5605s_face_40: [40], 0, "ring_face", 0..10, ring_face;
+    c5605s_face_small: [10, 20], 0, "ring_face", 0..3, ring_face;
+    c5605s_face_60: [60], 0, "ring_face", 0..10, ring_face;
+    c5605s_face_80: [80], 0, "ring_face", 0..10, ring_face;
+    c5605s_face_up: [60, 80], 10, "ring_face", 0..2, ring_face;
+    c5605s_edge_up: [40], 10, "edge", 0..2, edge_point;
+    c5605s_face_down: [60, 80], -10, "ring_face", 0..2, ring_face;
+    c5605s_edge_down: [40], -10, "edge", 0..2, edge_point;
+}
+
+/// A refusal's detail (its answer's field 8), when it has one.
+fn detail_in(frame: &[u8]) -> Option<String> {
+    let Value::Map(m) = decode(frame).ok()?.value else {
+        return None;
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        return None;
+    };
+    match a.get(&8) {
+        Some(Value::Text(t)) => Some(t.as_str().to_owned()),
+        Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+        _ => None,
+    }
+}
+
+/// #6040 A3: forty walkers sent to the ring's face with 8 s to get there. The walks still going at the deadline end
+/// `act.timed-out`, naming what to do next, and each such walker steps back out of any body's room it stopped in: once
+/// every walker has landed, no two bodies at rest stand nearer than two radii less [`TOL`].
+#[test]
+fn c6040_walks_timed_out_in_a_crowd_name_a_next_step_and_keep_a_body_s_room() {
+    SIZE.with(|s| s.set(40));
+    STAGGER.with(|s| s.set(0));
+    let target = ring_face();
+    let at = starts(0, target);
+    let run = crowd_run(at.clone());
+    let mut rx = Vec::new();
+    for k in 0..n() {
+        let (tx, r) = std::sync::mpsc::channel();
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 1,
+                bytes: intent_until(walker(k), 1, point(target), TICK_US + 8_000_000),
+                reply: tx,
+            })
+            .unwrap();
+        rx.push(r);
+    }
+    // A minute of world time: every walk answered and every step back landed.
+    run_to(&run, 1_200);
+    let mut timed_out = 0;
+    for r in &rx {
+        for f in r.try_iter().filter(|f| answers::progress_of(f).is_none()) {
+            if answer_in(&f).1 == Err(answers::TIMED_OUT.to_owned()) {
+                timed_out += 1;
+                assert_eq!(
+                    detail_in(&f).as_deref(),
+                    Some(answers::TIMED_OUT_NEXT),
+                    "names a next step"
+                );
+            }
+        }
+    }
+    let closest = closest_at_rest(&last_rows(&run), &at, None);
+    println!(
+        "C6040 timed out {timed_out} of {}; closest at rest {closest} µm",
+        n()
+    );
+    assert!(timed_out > 0, "some walks ran out of time in the crowd");
+    assert!(
+        closest >= 2 * R - TOL,
+        "two bodies at rest {closest} µm apart"
+    );
+    run.world.stop();
+}
+
+/// #6040 review: only the deadline steps a stopped walk back. A walker passing a body at rest is stopped inside its
+/// room: stopped by `cancel` (a Soul's `souls:cancel`, a blocked way, the wind-down's stop and an agent taking control
+/// all stop a walk so) it stays where it stopped (#5774: the world does not walk it back); timed out
+/// (`Bodies::time_out`) it steps back out of the other's room.
+#[test]
+fn c6040_only_a_timed_out_walk_steps_back_a_cancelled_one_stays() {
+    use worldd::bodies::{Ask, Asked};
+    for timed_out in [false, true] {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let still = inland_point();
+        let from = Vec3::new(still.x - 2_500_000, 0, still.z);
+        let to = Vec3::new(still.x + 2_500_000, 0, still.z);
+        let placed = [
+            town.surfaces[&ground]
+                .place(walker(0), frame, still, Quat::IDENTITY)
+                .unwrap(),
+            town.surfaces[&ground]
+                .place(walker(1), frame, from, Quat::IDENTITY)
+                .unwrap(),
+        ];
+        let mut b = Bodies::new(town, TICK_US).unwrap();
+        for p in placed {
+            b.add_body(humanoid(), p).unwrap();
+        }
+        let intent = Id::new(Scope([0x60; 16]), 6040).unwrap();
+        let asked = Asked {
+            body: walker(1),
+            actor: Actor::Soul(walker(1)),
+            ask: Ask::Walk {
+                node: ground,
+                point: Some(to),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let mut now = 0;
+        let mut started = b.start(vec![(intent, asked)]);
+        while started.is_empty() {
+            now += TICK_US;
+            b.step(now);
+            started = b.start(Vec::new());
+        }
+        assert!(started[0].1.is_ok(), "{started:?}");
+        let at = |b: &Bodies| b.pose(walker(1)).expect("the walker").1;
+        // Walk on until it is inside the still body's room.
+        while dist(at(&b), still) >= 2 * R - TOL {
+            now += TICK_US;
+            b.step(now);
+            assert!(now < 20_000_000, "never passed inside the room");
+        }
+        let stopped = at(&b);
+        let cut = match timed_out {
+            true => b.time_out(intent),
+            false => b.cancel(intent),
+        };
+        assert_eq!(cut, Some(worldd::bodies::Cut::Stopped));
+        for _ in 0..100 {
+            now += TICK_US;
+            b.step(now);
+        }
+        let end = at(&b);
+        println!(
+            "C6040 timed out {timed_out}: stopped {} µm from the still body, ended {} µm",
+            dist(stopped, still),
+            dist(end, still)
+        );
+        match timed_out {
+            true => assert!(
+                dist(end, still) >= 2 * R - TOL,
+                "stepped back out of its room: {} µm",
+                dist(end, still)
+            ),
+            false => assert!(
+                dist(end, stopped) <= 1_000,
+                "stays where it stopped: moved {} µm",
+                dist(end, stopped)
+            ),
+        }
+    }
 }

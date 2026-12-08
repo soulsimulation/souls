@@ -51,13 +51,22 @@ fn rows(v: &Value) -> String {
 
 /// The open ground over `[x0, z0, x1, z1]` mm with each of `things` standing on it, as its entry gives its boxes.
 fn yard(things: &[Placed], area: [i64; 4]) -> (Town, Id, Vec<Id>) {
-    yard_on(things, area, 0)
+    yard_on(things, area, 0, Entries::AtImport)
 }
 
-/// A load's entry (#5916): a kind with a grip point, so it can be carried (`carried_kind`). The import marks each
-/// thing of it `F_CARRIED_KIND`, as worldd's resting geometry marks a load set down.
+/// A load's entry (#5916): a kind with a grip point, so it can be carried (`carried_kind`). Whether a thing of it is
+/// carried is read from this entry at each cut (#5983, `replica::kinds::defined::carried_of`), never stored on it.
 const LOAD: &str = r#"{"format": "souls-entry/1", "kind": "eden:load", "owner": "thing",
-    "points": {"grip": {"role": "grip", "at": [0, 0, 0]}}}"#;
+    "points": {"grip": {"role": "grip", "at_mm": [0, 0, 0]}}}"#;
+
+/// When the yard's world reads its entries (#5983): at its import, as a seeded world does; after it, as worldd's start
+/// gives a stored world's tree the entries of its folder; or never.
+#[derive(Clone, Copy, PartialEq)]
+enum Entries {
+    AtImport,
+    AfterImport,
+    Never,
+}
 
 /// Standard base64, as the facts file writes a tile's heights.
 fn base64(b: &[u8]) -> String {
@@ -81,7 +90,7 @@ fn base64(b: &[u8]) -> String {
 
 /// [`yard`] on terrain rising `slope` mm a metre eastward (0 at x = 0), each thing standing at the terrain under its
 /// middle. A thing whose entry can be carried is a thing of [`LOAD`]'s kind.
-fn yard_on(things: &[Placed], area: [i64; 4], slope: i64) -> (Town, Id, Vec<Id>) {
+fn yard_on(things: &[Placed], area: [i64; 4], slope: i64, given: Entries) -> (Town, Id, Vec<Id>) {
     let mut ts = Vec::new();
     let mut solids = 0;
     for (k, p) in things.iter().enumerate() {
@@ -145,8 +154,16 @@ fn yard_on(things: &[Placed], area: [i64; 4], slope: i64) -> (Town, Id, Vec<Id>)
         things.len(),
         things.len() - loads
     );
-    let im =
-        import_eden::load_with(&text, &[("load".into(), LOAD.into())]).expect("the yard loads");
+    let entries: Vec<(String, String)> = match given {
+        Entries::AtImport => vec![("load".into(), LOAD.into())],
+        Entries::AfterImport | Entries::Never => Vec::new(),
+    };
+    let mut im = import_eden::load_with(&text, &entries).expect("the yard loads");
+    if given == Entries::AfterImport {
+        let load = parse(LOAD).unwrap();
+        im.tree
+            .set_carried_kinds(replica::kinds::defined::carried_kinds([&load]));
+    }
     let ids = (0..things.len())
         .map(|k| im.nodes[&format!("e_{k}")])
         .collect();
@@ -604,7 +621,12 @@ fn on_a_slope_a_box_is_stood_on_only_where_it_is_low_all_over() {
             at: [4_000, 0],
         },
     ];
-    let (mut t, ground, _) = yard_on(&things, [-20_000, -20_000, 20_000, 20_000], 100);
+    let (mut t, ground, _) = yard_on(
+        &things,
+        [-20_000, -20_000, 20_000, 20_000],
+        100,
+        Entries::AtImport,
+    );
     println!("slope: {:?}", sweep(&t, ground, &things));
     for (dx, dz) in [(0, 0), (-900, 0), (-900, 900), (900, 0)] {
         assert!(
@@ -632,7 +654,7 @@ fn load_box(name: &str, [w, h, d]: [i64; 3]) -> Json {
             "geometry": {{"bounds_mm": [{w}, {h}, {d}],
                           "solids_mm": [[0, 0, {}, {}, 0, 0, {h}]],
                           "parts": [{{"kind": "box", "at": [0, {}, 0], "size": [{w}, {h}, {d}]}}]}},
-            "points": {{"grip": {{"role": "grip", "at": [0, {h}, 0]}}}}, "text": {{"name": "{name}"}}}}"#,
+            "points": {{"grip": {{"role": "grip", "at_mm": [0, {h}, 0]}}}}, "text": {{"name": "{name}"}}}}"#,
         w / 2,
         d / 2,
         h / 2
@@ -640,8 +662,8 @@ fn load_box(name: &str, [w, h, d]: [i64; 3]) -> Json {
     .unwrap()
 }
 
-/// #5916, loads, the sim's half of a carry (worldd's resting geometry gives a load set down its box and marks it
-/// `F_CARRIED_KIND`): a thing whose kind can be carried is never a top. A wide load 100 mm high set down under a
+/// #5916, loads, the sim's half of a carry (worldd's resting geometry gives a load set down its box): a thing whose
+/// kind can be carried is never a top. A wide load 100 mm high set down under a
 /// standing body, or beside it, leaves it at the ground and not sunk, where a fixed box the same size is stood on and
 /// sinks the old pose; a higher load set down under it is walked round, and still sinks nobody. Lifted (no box), it
 /// leaves the body at the ground.
@@ -714,4 +736,44 @@ fn a_load_set_down_or_lifted_about_a_standing_soul_never_leaves_it_sunk() {
     // Lifted: the load is carried, and a carried thing gives no box.
     assert_eq!(empty.relocate(&me).ok().map(|b| b.pose.position.y), Some(0));
     assert_eq!(empty.sunk(&me), None);
+}
+
+/// #5983, a stored world: the load's box is in the tree with nothing on the thing to say it can be carried, as in a
+/// world stored before #5916. Given its entries after the import, as worldd's start gives a stored world's tree the
+/// entries of its folder, the load is never a top, as at an import with them. Without them it is read as a fixed box
+/// (stood on, the old pose sunk): the decision is the entry's, not the thing's.
+#[test]
+fn a_stored_worlds_load_is_read_from_its_entries_at_each_cut() {
+    let area = [-20_000, -20_000, 20_000, 20_000];
+    let (empty, _, _) = yard(&[], area);
+    let me = stood(&empty, empty.ground, id(1), 0, 0).expect("a body stands on the empty yard");
+    let load = Placed {
+        name: "a wide load under it".into(),
+        entry: load_box("sheets", [1_200, 100, 2_400]),
+        at: [0, 0],
+    };
+    for (given, y) in [
+        (Entries::AtImport, Some(0)),
+        (Entries::AfterImport, Some(0)),
+        (Entries::Never, Some(100_000)),
+    ] {
+        let (t, g, _) = yard_on(std::slice::from_ref(&load), area, 0, given);
+        let again = t.relocate(&me).ok().map(|b| b.pose.position.y);
+        assert_eq!(
+            again,
+            y,
+            "found again at, entries given {}",
+            match given {
+                Entries::AtImport => "at the import",
+                Entries::AfterImport => "after it",
+                Entries::Never => "never",
+            }
+        );
+        assert_eq!(t.sunk(&me).is_some(), y != Some(0), "the old pose sunk");
+        println!(
+            "stored, {}: {:?}",
+            y == Some(0),
+            sweep(&t, g, std::slice::from_ref(&load))
+        );
+    }
 }

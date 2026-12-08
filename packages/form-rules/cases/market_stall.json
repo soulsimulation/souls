@@ -311,6 +311,38 @@
       "expect": {
         "verdict": "yes"
       }
+    },
+    {
+      "name": "restock_when_its_time_comes",
+      "act": {
+        "this": "t1",
+        "form": "restock"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:market_stall",
+            "fields": {
+              "apples": 3
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
     }
   ]
 }

@@ -181,6 +181,8 @@ struct SeatReach<'b, R> {
     /// The floor the body stands on (its seat's while it is in one).
     on: Option<Id>,
     place: Option<(Id, Vec3, Id)>,
+    /// How much further than a standard body this body reaches, µm (#6521): the stand point is reached from its edge.
+    more: i64,
 }
 
 impl<R: Reach> Reach for SeatReach<'_, R> {
@@ -202,7 +204,9 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
             return self.inner.distance(body, effector, limb, target, point);
         }
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-        i64::try_from((d(self.from.x, to.x) + d(self.from.z, to.z)).isqrt()).ok()
+        i64::try_from((d(self.from.x, to.x) + d(self.from.z, to.z)).isqrt())
+            .ok()
+            .map(|d| d.saturating_sub(self.more).max(0))
     }
 
     fn tip(&self, body: Id, limb: &Name) -> Option<Name> {
@@ -254,6 +258,9 @@ fn seat_reach<'b, R: Reach>(
         from,
         on,
         place: place.and_then(|p| Some((p.thing, at(p)?, p.floor))),
+        more: c
+            .build(body)
+            .map_or(0, |b| b.size.reach_more_mm().saturating_mul(1000)),
     }
 }
 
@@ -371,6 +378,8 @@ struct FormRun {
     due: Micros,
     /// A long form's stages, and the one in progress (F11).
     long: Option<Long>,
+    /// Its form needs a thing in the actor's hand (#5608): its moves use what that hand holds and are given no other.
+    uses_held: bool,
 }
 
 /// One stage of a long form, bound (F11): its steps, and the effects written with its end.
@@ -484,6 +493,7 @@ struct Waiting {
     effects: Vec<form_runner::Effect>,
     long: Option<Long>,
     limits: Limits,
+    uses_held: bool,
 }
 
 /// 0.135: the facing a run's body takes when its walk step is done, by [`crate::controller::facing_toward`] (the one
@@ -585,7 +595,7 @@ fn slots_taken(
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { .. } | E::Unlink { all: false, .. } | E::Set { .. }
+                E::Link { .. } | E::Unlink { all: false, .. } | E::Set { .. } | E::End { .. }
             )
         });
     let mut taken: Vec<(Id, u64)> = steps
@@ -599,6 +609,56 @@ fn slots_taken(
     taken.sort_unstable();
     taken.dedup();
     taken
+}
+
+/// The event an activity over tells each member (#6929), the one an activity ended without a member's leave tells
+/// (`crate::activity::ENDED`): `{1: the thing, 2: why (the entry's words, by key), 3: the command each sends next,
+/// 4: the role link types it ended}`. A body that links to one of those roles while a member told still holds one is
+/// told too, as its link is written.
+pub const OVER: &str = crate::activity::ENDED;
+/// What each member of an activity that is over sends next: its own `leave` of the thing in field 1.
+pub const LEAVE: &str = "souls:leave";
+
+/// The entries that tell `members` of `thing`'s activity that it is over, `why` (#6929): one at each member's own
+/// node, seen as that node is, in the order given; one at the thing when nobody holds a role, so the effect is still
+/// written once. A member no longer in the tree is not told.
+fn over(
+    tree: &Tree,
+    members: &[Id],
+    thing: Id,
+    why: &Name,
+    roles: &[Name],
+) -> Vec<(Id, replica::world_model::Audience, Option<Event>)> {
+    let event = || Event {
+        name: name(OVER),
+        fields: BTreeMap::from([
+            (1, thing.to_value()),
+            (2, Value::Text(why.clone())),
+            (3, Value::Text(name(LEAVE))),
+            (
+                4,
+                Value::Array(roles.iter().cloned().map(Value::Text).collect()),
+            ),
+        ]),
+        changes: Vec::new(),
+        rest: Rest::new(),
+    };
+    let told: Vec<_> = members
+        .iter()
+        .filter_map(|m| {
+            tree.handle(*m)
+                .and_then(|h| tree.node(h))
+                .map(|n| (*m, n.audience(), Some(event())))
+        })
+        .collect();
+    if told.is_empty() {
+        let audience = tree
+            .handle(thing)
+            .and_then(|h| tree.node(h))
+            .map_or(replica::world_model::Audience::Everyone, |n| n.audience());
+        return vec![(thing, audience, None)];
+    }
+    told
 }
 
 /// Whether a form with `steps` and `effects` only goes to its thing and stays there a while (a warm by a campfire, a
@@ -682,6 +742,11 @@ pub struct Forms {
     /// The number of each kind's `posture` field, by the kind's full name: a seat a thing's form takes or leaves
     /// writes it on the body ([`Forms::seat_posture`]).
     postures: BTreeMap<String, u64>,
+    /// The kinds as B4 reads what a held thing occupies, one hand or two (#5608): a move a form starts is given an
+    /// empty hand ([`crate::slots::hands::free_hands`], [`Moves::start_with_empty`]).
+    hand_rules: replica::tree::Rules,
+    /// Acts whose form needs a thing in the actor's hand ([`Forms::needs_held`], #5608), until their run opens.
+    held_use: BTreeSet<Id>,
     /// Runs whose rise ended while the world still carries their body out of the seat (E11d, a climb out): each is
     /// woken by how its move ended once the body stands on the floor ([`Forms::tick`]).
     landing: BTreeMap<RunId, Name>,
@@ -699,6 +764,17 @@ pub struct Forms {
     /// While a run is woken by the world's refusal of its step ([`Forms::refused`]): the run, the refusal's name and
     /// its words, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
     refusal: Option<(RunId, Name, String)>,
+    /// Things whose activity a form said is over (#6929, [`OVER`]), as the log has it: why, the role link types it
+    /// named, and the bodies told. A state change at the thing begins it anew ([`Forms::logged`]).
+    over: BTreeMap<Id, Over>,
+}
+
+/// An activity a form said is over (#6929), until a state change at its thing begins it anew.
+#[derive(Clone, Debug, Default)]
+struct Over {
+    why: Option<Name>,
+    roles: Vec<Name>,
+    told: BTreeSet<Id>,
 }
 
 /// Each slot argument on another thing (E14: a lecture's seat on a bench, a collage's patch on a board) is checked as
@@ -964,7 +1040,8 @@ impl Forms {
         }
     }
 
-    /// Current form identity for off-clock questions: intent, stage and step.
+    /// Current form identity for off-clock questions: intent, stage and step (the step past the last while a run
+    /// waits for the places of what it makes, #6520).
     pub fn planning_context(&self) -> BTreeMap<Id, (Id, usize, usize)> {
         self.runs
             .values()
@@ -974,7 +1051,7 @@ impl Forms {
                     (
                         fr.intent.id,
                         fr.long.as_ref().map_or(0, |l| l.at),
-                        fr.runner.at()?,
+                        fr.runner.at().or(fr.runner.placing())?,
                     ),
                 ))
             })
@@ -1139,6 +1216,12 @@ impl Forms {
         self.runs.get(run)?.runner.at()
     }
 
+    /// The node `body`'s run in progress acts on, while a step of it is in progress ([`Forms::at`]).
+    pub fn at_node(&self, body: Id) -> Option<Id> {
+        let fr = self.runs.get(self.by_body.get(&body)?)?;
+        fr.runner.at().map(|_| fr.node)
+    }
+
     /// Whether `body`'s run is in a hand step (a `move`, `take`, `put` or `hand` step): one a walk of its own Soul does
     /// not end by its claim on the legs, so the world leaves it (intents rule 10, 0.134 I4).
     pub fn in_hand_move(&self, body: Id) -> bool {
@@ -1298,6 +1381,7 @@ impl Forms {
     /// The log holds entry `e` (numbered): a form's effect is applied from now on, and its sequence is its receipt.
     /// Any other entry changes nothing here.
     pub fn logged(&mut self, e: &Effect) {
+        self.over_logged(e);
         let Some(((id, n), digest, expiry)) = key_of(e) else {
             return;
         };
@@ -1309,6 +1393,72 @@ impl Forms {
         });
         kept.entries.entry(n).or_insert(e.envelope.sequence);
         self.expiring.insert((expiry, id));
+    }
+
+    /// #6929: what the log says of activities over, entry by entry, so a restart reads the same: a state change at a
+    /// thing begins its activity anew (the stop's own `set` comes before its telling), and each [`OVER`] marks its
+    /// thing over, with the roles it names and the body it was told at.
+    fn over_logged(&mut self, e: &Effect) {
+        for c in e.changes() {
+            if let Change::Set { node, .. } = c.change {
+                self.over.remove(&node);
+            }
+        }
+        for ev in e
+            .events
+            .iter()
+            .flatten()
+            .filter(|ev| ev.name.as_str() == OVER)
+        {
+            let (Some(Ok(thing)), Some(Value::Text(why))) =
+                (ev.fields.get(&1).map(read_id), ev.fields.get(&2))
+            else {
+                continue;
+            };
+            let roles: Vec<Name> = match ev.fields.get(&4) {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::Text(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let o = self.over.entry(thing).or_default();
+            o.why = Some(why.clone());
+            o.roles = roles;
+            if e.envelope.node != thing {
+                o.told.insert(e.envelope.node);
+            }
+        }
+    }
+
+    /// #6929: why `body`'s new role link of type `ty` at `thing` joins an activity already over, if it does: the thing's
+    /// activity is over, `ty` is one of its roles, `body` was not told, and a member told it was over still holds a
+    /// role there (once every told member has left, a new link begins a new activity and is told nothing).
+    fn joins_over(&self, tree: &Tree, thing: Id, body: Id, ty: &Name) -> Option<Name> {
+        let o = self.over.get(&thing)?;
+        let told_now = |b: Id| {
+            self.out.iter().any(|x| {
+                x.envelope.node == b
+                    && x.events.iter().flatten().any(|ev| {
+                        ev.name.as_str() == OVER && ev.fields.get(&1) == Some(&thing.to_value())
+                    })
+            })
+        };
+        if !o.roles.contains(ty) || o.told.contains(&body) || told_now(body) {
+            return None;
+        }
+        let view = amounts::View {
+            tree,
+            out: &self.out,
+        };
+        links::holders(&view, thing, &o.roles)
+            .iter()
+            .any(|h| o.told.contains(h) || told_now(*h))
+            .then(|| o.why.clone())
+            .flatten()
     }
 
     /// Forgets the keys of intents whose expiry passed before `now`; a resend of one is refused `intent-expired`.
@@ -1341,6 +1491,7 @@ impl Forms {
         limits: Limits,
         now: Micros,
     ) -> Result<Asked, replica::effects::Refusal> {
+        let uses_held = self.held_use.remove(&intent.id);
         let refuse = |name| {
             Err(replica::effects::Refusal {
                 name,
@@ -1371,7 +1522,7 @@ impl Forms {
             };
         }
         self.open(
-            w, body, node, intent, steps, effects, None, limits, now, None,
+            w, body, node, intent, steps, effects, None, limits, now, None, uses_held,
         )
     }
 
@@ -1390,6 +1541,7 @@ impl Forms {
         limits: Limits,
         now: Micros,
     ) -> Result<Asked, Refusal> {
+        let uses_held = self.held_use.remove(&intent.id);
         let refuse = |name| {
             Err(Refusal {
                 name,
@@ -1443,6 +1595,7 @@ impl Forms {
             limits,
             now,
             None,
+            uses_held,
         )
     }
 
@@ -1469,6 +1622,7 @@ impl Forms {
         limits: Limits,
         now: Micros,
         given: Option<RunId>,
+        uses_held: bool,
     ) -> Result<Asked, Refusal> {
         if let Some(p) = self.waiting.get(&body)
             && p.intent.id == intent.id
@@ -1740,6 +1894,7 @@ impl Forms {
                     effects,
                     long,
                     limits,
+                    uses_held,
                 };
                 if let Some(p) = self.waiting.insert(body, waiting) {
                     self.ended.push(Ended {
@@ -1798,7 +1953,30 @@ impl Forms {
         if link.is_some() && !taken.is_empty() {
             self.sharing.entry(node).or_default().insert(run);
         }
-        let due = now.saturating_add(span(&steps, &limits));
+        // The kinds a short form makes where the body stands (#6520), pinned as their creates are: the runner asks
+        // the world for their places when its steps are done, and waits for them under a move's deadline.
+        let here: Vec<Name> = if long.is_some() {
+            Vec::new()
+        } else {
+            effects
+                .iter()
+                .filter_map(|e| {
+                    let made = pin_made(self.header.as_ref(), e);
+                    match made.as_ref().unwrap_or(e) {
+                        form_runner::Effect::Make {
+                            kind,
+                            into: form_runner::Place::Here,
+                            ..
+                        } => Some(kind.clone()),
+                        _ => None,
+                    }
+                })
+                .collect()
+        };
+        let placing = if here.is_empty() { 0 } else { limits.step_move };
+        let due = now.saturating_add(span(&steps, &limits).saturating_add(placing));
+        let mut runner = Runner::new(steps, node, limits);
+        runner.makes(here);
         self.runs.insert(
             run,
             FormRun {
@@ -1806,7 +1984,7 @@ impl Forms {
                 node,
                 intent,
                 effects,
-                runner: Runner::new(steps, node, limits),
+                runner,
                 walk: None,
                 mv: None,
                 afar: None,
@@ -1814,6 +1992,7 @@ impl Forms {
                 slots_held: taken,
                 long,
                 due,
+                uses_held,
             },
         );
         self.by_body.insert(body, run);
@@ -1878,9 +2057,33 @@ impl Forms {
             self.may_or_linking(w.tree, audiences, names, body, node, entry, form)?;
             other_slots(w, &self.slots_of, body, entry, form, args)?;
         }
+        self.needs_held(intent.id, entry, form);
         match bound {
             Ok((steps, effects)) => self.start(w, body, node, intent, steps, effects, limits, now),
             Err(stages) => self.start_stages(w, body, node, intent, stages, limits, now),
+        }
+    }
+
+    /// #5608: marks act `intent` as one whose form `form` of `entry` needs a thing in the actor's hand (a `hand` need
+    /// that `holds` a kind, or `held_by_actor`), before [`Forms::start`]: its run's moves use what that hand holds and
+    /// are given no empty hand. The run takes the mark as it opens; a start that does not open drops it.
+    pub fn needs_held(&mut self, intent: Id, entry: &replica::rules::json::Value, form: &str) {
+        let needs = entry
+            .get("forms")
+            .and_then(|f| f.get(form))
+            .and_then(|f| f.get("needs"))
+            .and_then(replica::rules::json::Value::arr)
+            .unwrap_or(&[]);
+        let held =
+            needs.iter().any(
+                |n| match n.get("need").and_then(replica::rules::json::Value::str) {
+                    Some("hand") => n.get("holds").is_some(),
+                    Some("held_by_actor") => true,
+                    _ => false,
+                },
+            );
+        if held {
+            self.held_use.insert(intent);
         }
     }
 
@@ -1903,6 +2106,10 @@ impl Forms {
     pub fn kinds(&mut self, kinds: &replica::kinds::Kinds) {
         self.limits = amounts::limits(kinds);
         self.defs = amounts::defs(kinds);
+        self.hand_rules = replica::tree::Rules {
+            kinds: kinds.admits(),
+            ..Default::default()
+        };
         self.postures = kinds
             .admits()
             .keys()
@@ -2029,7 +2236,25 @@ impl Forms {
             )
             .collect();
         let (len, mut keys) = (self.out.len(), Vec::new());
+        // The places the world planned for the things made where the body stands (#6520), in the effects' order.
+        let mut places = self
+            .runs
+            .get_mut(&run)
+            .map(|fr| fr.runner.take_places())
+            .unwrap_or_default()
+            .into_iter();
+        let Some(fr) = self.runs.get(&run) else {
+            return Ok(());
+        };
         for (n, e) in (0u64..).zip(&fr.effects) {
+            // Each make here takes its own place, in the effects' order, whether or not it is written now.
+            let place = match e {
+                form_runner::Effect::Make {
+                    into: form_runner::Place::Here,
+                    ..
+                } => places.next(),
+                _ => None,
+            };
             let done = self
                 .applied
                 .get(&id)
@@ -2057,8 +2282,77 @@ impl Forms {
                 now: at,
                 stocks: &self.stocks,
             };
+            // #6929: an activity over is told to each member at its own node, the effect's key on the first.
+            if let form_runner::Effect::End { why, roles } = e {
+                let view = amounts::View {
+                    tree,
+                    out: &self.out,
+                };
+                // Every holder of a role, then every body whose run at the thing will link it to one (a dancer still
+                // walking to its place or dancing its turn), by run.
+                let mut members = links::holders(&view, fr.node, roles);
+                for r in self.runs.values().filter(|r| {
+                    r.node == fr.node
+                        && r.effects.iter().any(|x| {
+                            matches!(x, form_runner::Effect::Link { ty, .. } if roles.contains(ty))
+                        })
+                }) {
+                    if !members.contains(&r.body) {
+                        members.push(r.body);
+                    }
+                }
+                let told = over(tree, &members, fr.node, why, roles);
+                keys.push((id, n));
+                for (i, (node, audience, ev)) in told.into_iter().enumerate() {
+                    let key = (i == 0).then(|| Event {
+                        name: name(KEY),
+                        fields: BTreeMap::from([
+                            (1, Value::Uint(n)),
+                            (2, int(fr.intent.expiry)),
+                            (3, Value::Bytes(fr.intent.digest.to_vec())),
+                        ]),
+                        changes: Vec::new(),
+                        rest: Rest::new(),
+                    });
+                    self.out.push(Effect {
+                        envelope: Envelope {
+                            sequence: 0,
+                            at,
+                            cause: Cause::Intent(id),
+                            actor: fr.intent.actor,
+                            audience,
+                            node,
+                        },
+                        body: Body::Changes(Vec::new()),
+                        events: Some(key.into_iter().chain(ev).collect()),
+                        rest: Rest::new(),
+                    });
+                }
+                continue;
+            }
+            // #6929: a role link written at a thing whose activity is over, while a member told so still holds a
+            // role there: its body is told too, at once, after the link.
+            let late = match e {
+                form_runner::Effect::Link { ty, .. } => self.joins_over(tree, fr.node, fr.body, ty),
+                _ => None,
+            };
             let made = pin_made(self.header.as_ref(), e);
-            let entries = match cx.entries(mint, made.as_ref().unwrap_or(e)) {
+            let e = made.as_ref().unwrap_or(e);
+            let worked = match e {
+                form_runner::Effect::Make {
+                    kind,
+                    into: form_runner::Place::Here,
+                    set,
+                } => match place {
+                    Some(place) => cx.made_here(kind, set, place),
+                    None => Err(Refusal {
+                        name: "effect-not-built",
+                        detail: format!("no place planned for {}", kind.as_str()),
+                    }),
+                },
+                _ => cx.entries(mint, e),
+            };
+            let entries = match worked {
                 Ok(x) => x,
                 Err(r) => {
                     self.out.truncate(len);
@@ -2093,6 +2387,28 @@ impl Forms {
                     events: key.map(|k| vec![k]),
                     rest: Rest::new(),
                 });
+            }
+            if let (Some(why), form_runner::Effect::Link { .. }) = (late, e) {
+                let roles = self
+                    .over
+                    .get(&fr.node)
+                    .map(|o| o.roles.clone())
+                    .unwrap_or_default();
+                for (node, audience, ev) in over(tree, &[fr.body], fr.node, &why, &roles) {
+                    self.out.push(Effect {
+                        envelope: Envelope {
+                            sequence: 0,
+                            at,
+                            cause: Cause::Intent(id),
+                            actor: fr.intent.actor,
+                            audience,
+                            node,
+                        },
+                        body: Body::Changes(Vec::new()),
+                        events: ev.map(|ev| vec![ev]),
+                        rest: Rest::new(),
+                    });
+                }
             }
         }
         self.pending.extend(keys);
@@ -2401,7 +2717,34 @@ impl Forms {
                     });
                     found.blocks.retain(|c| *c != Class::Locomotion);
                 }
-                match w.moves.start(
+                // #5608: the body's hands that hold nothing, as the tree stands at the tick's start, so a one-hand move
+                // is given one of them. A move whose form needs a thing in the hand (a planter's `pour` from the can
+                // held, a book slid back onto its shelf) or at a thing the body holds (a `consume`) uses what its hand
+                // holds: it is given none.
+                let empty: Vec<Name> = w
+                    .controller
+                    .claims(body)
+                    .map(|b| {
+                        let all = hands::hands(b.family());
+                        let in_hand = |t: Id| {
+                            let n = w.tree.handle(t).and_then(|h| w.tree.node(h));
+                            n.is_some_and(|n| {
+                                n.parent() == Some(body)
+                                    && all.iter().any(|h| n.slot() == Some(h.slot))
+                            })
+                        };
+                        let at = w.reach.aimed(body, &found.contact).unwrap_or(node);
+                        if fr.uses_held || in_hand(node) || in_hand(at) {
+                            Vec::new()
+                        } else {
+                            hands::free_hands(w.tree, &self.hand_rules, body, &all)
+                        }
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| h.resource)
+                    .collect();
+                match w.moves.start_with_empty(
                     w.controller,
                     w.due,
                     w.mint,
@@ -2410,6 +2753,7 @@ impl Forms {
                     &found,
                     node,
                     now,
+                    &empty,
                 ) {
                     Ok(n) => {
                         fr.mv = Some(n);
@@ -2629,6 +2973,7 @@ impl Forms {
                 p.limits,
                 now,
                 Some(run),
+                p.uses_held,
             );
             match opened {
                 Ok(_) => self.late.push(run),

@@ -12,7 +12,7 @@
           "l1": { "kind": "eden:crank_lamp" },
           "b1": { "hands": { "left": null, "right": null }, "effector_mm": [0, 250, 200] }
         },
-        "moves": { "crank": { "reach_mm": 600 }, "press": { "reach_mm": 600 } }
+        "moves": { "turn": { "reach_mm": 600 }, "press": { "reach_mm": 600 } }
       },
       "do": [
         {

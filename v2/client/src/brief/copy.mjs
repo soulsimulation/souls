@@ -227,6 +227,13 @@ export const F_BODY_NAME = 30;
 export const F_OUTLINE = 11;
 /** A place's aliases (#3699): a creator's words (`{21: id}`), one alias a line; `find` scores them. */
 export const F_ALIASES = 101;
+/** K17 (#6068): a description of any node, one paragraph, a creator's words (`{21: id}`); a row carries at most
+ *  [`WHAT_MOST`] bytes of it. */
+export const F_WHAT = 106;
+/** A Soul's body's own public line (worldd `words::DESCRIPTION`, field 31): its owner's words, set by a describe. */
+export const F_BODY_LINE = 31;
+/** The most of a description a row carries, in bytes (the catalog design, section 2). */
+export const WHAT_MOST = 2000;
 /** #5940: an imported thing's old id (import-eden `F_ORIGIN`), bytes. */
 export const F_ORIGIN = 1;
 export const plainKind = (k) => String(k).replace(/@.*$/, '');
@@ -328,14 +335,14 @@ export function rowsOf(copy) {
   const own = definedNames(copy, (h) => read(h)?.m ?? null), ownKey = [...own].sort().join(' ');
   const prev = was && was.gen === gen && was.ownKey === ownKey ? was.nodes : null;
   const rows = new Map(), nodes = new Map(), decoded = new Map();
-  const todo = Object.values(JSON.parse(roots)).map((h) => [h, []]);
+  const todo = Object.values(JSON.parse(roots)).map((h) => [h, TOP]);
   while (todo.length) {
-    const [hash, path] = todo.pop();
+    const [hash, at] = todo.pop();
     let n = prev?.get(hash);
-    if (!n || !samePath(n.row.path, path)) {
+    if (!n || !sameAt(n.at, at)) {
       const d = read(hash);
       if (!d) continue;
-      n = nodeOf(copy, d, path, own);
+      n = nodeOf(copy, d, at, own, (h) => read(h)?.m.get(2), (h) => { const c = read(h)?.m; return c ? isBodyRecord(c) : false; });
     }
     taken?.delete(hash);
     nodes.set(hash, n);
@@ -348,10 +355,42 @@ export function rowsOf(copy) {
   return rows;
 }
 const ROWS = new WeakMap();
+/** A description as a row carries it: at most [`WHAT_MOST`] bytes, cut on a whole character, or null. */
+function whatOf(words) {
+  if (!words) return null;
+  const b = Buffer.from(words);
+  return b.length <= WHAT_MOST ? words : new TextDecoder().decode(b.subarray(0, WHAT_MOST)).replace(/\uFFFD$/, '').trimEnd();
+}
 const samePath = (a, b) => a === b || (a.length === b.length && a.every((x, k) => x === b[k]));
+/** What is above a node, as its children are walked: the names (`path`), the named rows (`up`) and the storey. */
+const TOP = Object.freeze({ path: [], up: [], level: undefined });
+const sameUp = (a, b) => a === b || (a.length === b.length && a.every((u, k) => u.id === b[k].id && u.name === b[k].name && u.scale === b[k].scale && samePath(u.aliases ?? [], b[k].aliases ?? [])));
+const sameAt = (a, b) => a === b || (Object.is(a.level, b.level) && samePath(a.path, b.path) && sameUp(a.up, b.up));
 
-/** One node's row from its decoded record (`d`) and the names above it, with its children's hashes and their path. */
-function nodeOf(copy, d, path, own) {
+/** Kinds that hold no Soul's place or thing: never offered as either (`docs/design/soul-catalog.md` §2, scale). */
+const NO_SCALE = new Set(['eden:floor', 'eden:window', 'eden:doorway', 'souls:kind']);
+/** K09a: a row's scale (catalog §2), the first rule that fits, from its kind, its fields and its children's kinds;
+ *  undefined for a floor, a window, a doorway, a kind's record or an activity. */
+function scaleOf(kind, fields, { body, root, floorUnder }) {
+  if (body) return 'soul';
+  if (kind === 'eden:part') return 'part';
+  if (kind === 'eden:room' || (kind === 'eden:place' && (fields.has(F_PLACE_BUILDING) || fields.has(BigInt(F_PLACE_BUILDING))))) return 'place';
+  if (NO_SCALE.has(kind) || /_activity$|^souls:(conversation|give)$/.test(kind)) return undefined;
+  if (floorUnder) return 'building';
+  if (root || /^(eden|souls):(place|area|path|ground|world)$/.test(kind)) return 'region';
+  return 'thing';
+}
+/** Field 107 of an `eden:place`: the building a named place is inside (catalog §3). */
+export const F_PLACE_BUILDING = 107;
+
+/** A Soul's body's record: a `souls:body`, or a node that owns its `souls:body-of` link (C30). */
+const isBodyRecord = (m) => plainKind(m.get(2)) === 'souls:body' || (m.get(9) ?? []).some(([, l]) => l instanceof Map && plainKind(l.get(1)) === 'souls:body-of');
+
+/** One node's row from its decoded record (`d`) and what is above it (`at`: names, named rows, storey), with its
+ *  children's hashes and what is above them. `kindOf(hash)` is a child's kind, for a building's floor; `bodyAt(hash)`
+ *  whether a child is a Soul's body, for the bodies sitting or lying in it (K09b). */
+function nodeOf(copy, d, at, own, kindOf, bodyAt = () => false) {
+  const path = at.path;
   const { m } = d, id = idText(m.get(1)), kind = plainKind(m.get(2));
   const fields = m.get(6) instanceof Map ? m.get(6) : new Map();
   const text = [];
@@ -367,6 +406,8 @@ function nodeOf(copy, d, path, own) {
   const given = namesOf(copy).get(ref) ?? wordsAt(copy, fields, F_TITLE) ?? (body ? at30 : asName(at30));
   const name = given ?? `${kind.replace(/^.*:/, '')} ${m.get(1)[1]}`;
   const aliases = wordsAt(copy, fields, F_ALIASES)?.split('\n').map((a) => a.trim()).filter(Boolean) ?? [];
+  // K17 (#6068): its description, a creator's words on any node (field 106), else a body's own line (field 31)
+  const what = whatOf(wordsAt(copy, fields, F_WHAT) ?? (body ? wordsAt(copy, fields, F_BODY_LINE) : null));
   const children = (m.get(10) ?? []).map(hex);
   // #3603: a thing on a course (replica's F_COURSE, field 80) moves by itself; a rider in it may steer it.
   const moving = fields.has(F_COURSE) || fields.has(BigInt(F_COURSE));
@@ -377,8 +418,14 @@ function nodeOf(copy, d, path, own) {
   // Its fields set one by one, in the order they print (spreading each optional one cost a third of reading a row)
   const row = { id, name, kind };
   if (entry !== kind) row.entry = entry;
+  // K09a: its scale and what it is in, nearest first, by the tree (a nameless parent, a floor or the ground, is left
+  // out; its storey is kept as `level`). The outline half of `up` is K16's.
+  const scale = scaleOf(kind, fields, { body, root: !m.has(3), floorUnder: children.some((h) => plainKind(kindOf(h) ?? '') === 'eden:floor') });
+  if (scale) row.scale = scale;
   row.parent = m.has(3) ? idText(m.get(3)) : null;
   row.path = path;
+  if (at.up.length) row.up = at.up;
+  if (at.level !== undefined && kind !== 'eden:floor') row.level = at.level;
   row.children = children.length;
   if (pose && Array.isArray(pose.get(2))) { row.pos = pose.get(2).map(Number); if (Array.isArray(pose.get(3))) row.rot = pose.get(3).map(Number); }
   if (text.length) row.text = text;
@@ -386,6 +433,7 @@ function nodeOf(copy, d, path, own) {
   if (moving) row.moving = true;
   if (hours) row.hours = hours;
   if (aliases.length) row.aliases = aliases;
+  if (what) row.what = what;
   if (members.members) { row.members = members.members; row.started = members.started; }
   row.own = d.own;
   // First-day round 4: its course as the record holds it, for `check/aboard.mjs` (not enumerable: never printed)
@@ -395,9 +443,15 @@ function nodeOf(copy, d, path, own) {
   const origin = fields.get(F_ORIGIN) ?? fields.get(BigInt(F_ORIGIN));
   if (origin instanceof Uint8Array && origin.length <= 200) Object.defineProperty(row, 'origin', { value: Buffer.from(origin).toString('utf8') });
   // A room's outline ([[x, z] mm, ...], its own frame), for `brief.mjs` `whereOf`: a standing body's node is its
-  // floor's, so the room it stands in is found by it (not enumerable: never printed)
-  const outline = /:room$/.test(kind) ? fields.get(F_OUTLINE) ?? fields.get(BigInt(F_OUTLINE)) : null;
+  // floor's, so the room it stands in is found by it; a place's, for the dashboard's map (#6110) (not enumerable: never printed)
+  // K16 (#6066): a place's also for `inside.mjs`: what a named place holds by its outline, under the building and on the
+  // storey its field 107 names (`within`: `{in, level?}`, K14's `[[scope, counter], level?]`)
+  const outline = /:(room|place)$/.test(kind) ? fields.get(F_OUTLINE) ?? fields.get(BigInt(F_OUTLINE)) : null;
   if (Array.isArray(outline)) Object.defineProperty(row, 'outline', { value: outline.map((p) => p.map(Number)) });
+  const within = /:place$/.test(kind) ? fields.get(F_PLACE_BUILDING) ?? fields.get(BigInt(F_PLACE_BUILDING)) : null;
+  if (Array.isArray(within) && Array.isArray(within[0]) && within[0][0] instanceof Uint8Array) {
+    Object.defineProperty(row, 'within', { value: { in: idText(within[0]), ...(within.length > 1 ? { level: Number(within[1]) } : {}) } });
+  }
   // #4837: the public words its text fields hold, by field number (a book's title and first page), for `wordsOf`
   // (not enumerable: printed only where an answer names them)
   const said = saidAt(copy, fields);
@@ -412,6 +466,11 @@ function nodeOf(copy, d, path, own) {
     if (Array.isArray(num(14))) Object.defineProperty(row, 'surfaces', { value: nums(num(14)) });
   }
   if (m.has(4)) Object.defineProperty(row, 'slot', { value: Number(m.get(4)) });
+  // K09b (#6093): its fields as its record holds them, for its state (`find/state.mjs`), and how many Souls' bodies sit
+  // or lie in it now (its children that are bodies) (not enumerable: never printed)
+  Object.defineProperty(row, 'fields', { value: fields });
+  const seated = children.reduce((n, h) => n + (bodyAt(h) ? 1 : 0), 0);
+  if (seated) Object.defineProperty(row, 'seated', { value: seated });
   if (Array.isArray(num(12))) Object.defineProperty(row, 'solids', { value: nums(num(12)) });
   if (Array.isArray(num(13))) Object.defineProperty(row, 'slots', { value: nums(num(13)) });
   // #5374: a bay's waits (sim `structure::F_WAITS`: each empty slot's number to the empty slots it waits on), a
@@ -431,7 +490,10 @@ function nodeOf(copy, d, path, own) {
   const linked = {};
   for (const l of ends) (linked[plainKind(l.get(1))] ??= []).push(...l.get(2).map(idText).filter((e) => e !== id));
   if (ends.length) Object.defineProperty(row, 'linked', { value: linked });
-  return { d, ref, row, children, under: [...path, name] };
+  // What its children are under: its name, and itself in their `up` when it has a name of its own; a floor's storey.
+  const mine = given != null ? [{ id, name, ...(scale ? { scale } : {}), by: 'tree', ...(aliases.length ? { aliases } : {}) }] : [];
+  const under = { path: [...path, name], up: mine.length ? [...mine, ...at.up] : at.up, level: kind === 'eden:floor' && num(5) != null ? Number(num(5)) : at.level };
+  return { d, ref, row, children, at, under };
 }
 
 /**

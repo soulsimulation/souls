@@ -84,13 +84,11 @@ pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Va
 /// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
 /// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
-/// A thing whose kind can be carried (#5916): its boxes are never tops ([`box_tops`]).
-pub use replica::kinds::defined::F_CARRIED_KIND;
 /// A thing given no box under its slots ([`under_slots`]): its kind's entry says `geometry.under: "open"`.
 pub use replica::kinds::defined::F_UNDER_OPEN;
 
 pub const GROUND: &str = "eden:ground";
-pub const FLOOR: &str = "eden:floor";
+pub use replica::kinds::ways::FLOOR;
 pub const ROOM: &str = "eden:room";
 pub const WINDOW: &str = "eden:window";
 pub const PLACE: &str = "eden:place";
@@ -113,7 +111,8 @@ pub struct Solid {
     pub ring: [Xz; 4],
     pub y0: i64,
     pub y1: i64,
-    /// A box of a thing whose kind can be carried ([`F_CARRIED_KIND`], #5916): never a top a body stands on.
+    /// A box of a thing whose kind can be carried (#5916), as its kind's record says at each read
+    /// ([`replica::kinds::defined::carried_of`], #5983): never a top a body stands on.
     pub loose: bool,
 }
 
@@ -827,27 +826,10 @@ impl Terrain {
         self.tops == other.tops
     }
 
-    /// The highest top of ground cover holding (x, z), µm, if any, of those no more than a [`STEP`] over the terrain
-    /// there (`h`): a flat cover on a slope is judged at its middle, so its low end can lie higher, and there a body
-    /// walks the terrain, not the top, and never rises more than a step at once.
-    fn top_at(&self, x: i64, z: i64, h: i64) -> Option<i64> {
-        let ks = self
-            .tops
-            .cells
-            .get(&(x.div_euclid(TOP_CELL), z.div_euclid(TOP_CELL)))?;
-        ks.iter()
-            .filter_map(|&k| self.tops.list.get(k as usize))
-            .filter(|(r, _, b)| {
-                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
-            })
-            .map(|(_, y, _)| *y)
-            .filter(|y| y - h <= STEP * 1000)
-            .max()
-    }
-
-    /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916): what a body's feet
-    /// are checked against ([`crate::walk::town::Town::sunk`]), where [`Terrain::height_at`] walks the terrain under a
-    /// top more than a step over it.
+    /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916, #5984): what a body
+    /// stands on there ([`Terrain::height_at`]) and its feet are checked against ([`crate::walk::town::Town::sunk`]).
+    /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
+    /// top, and the ground is cut along its edge where that is more than a step over what lies beyond ([`high_edges`]).
     pub fn top_over(&self, x: i64, z: i64) -> Option<i64> {
         let ks = self
             .tops
@@ -900,13 +882,13 @@ impl Terrain {
 
     /// The ground's height at (x, z), µm: bilinear between the four samples of the cell holding it, as today's
     /// `Terrain.sample` reads a tile, rounded to the nearest micrometre; inside ground cover whose top lies above
-    /// that, by no more than a [`STEP`], the top ([`Terrain::with_tops`]).
+    /// that, the top ([`Terrain::with_tops`], [`Terrain::top_over`]).
     pub fn height_at(&self, x: i64, z: i64) -> Option<i64> {
         let h = self.terrain_at(x, z)?;
         if self.tops.list.is_empty() {
             return Some(h);
         }
-        Some(self.top_at(x, z, h).map_or(h, |t| t.max(h)))
+        Some(self.top_over(x, z).map_or(h, |t| t.max(h)))
     }
 
     /// The terrain's own height at (x, z), µm, its tops aside.
@@ -939,8 +921,9 @@ impl Terrain {
     }
 
     /// The open ground's height at (x, z) under something at height `y`, µm: of the terrain's height (`t`) and 0, the
-    /// nearer `y` (#3227). The open ground is the terrain, but ground cover over water (a pier, a shore) is at 0 over a
-    /// bed far below, as N11a's mover reads it; 0 off the terrain or with none.
+    /// nearer `y` (#3227). The open ground is the terrain; over water, where `t` carries the covers' tops
+    /// ([`Terrain::with_tops`]), ground cover (a pier, a shore) is at its top, as the mover reads it (#5984), and on the
+    /// terrain alone the bed lies far below and 0 is the nearer; 0 off the terrain or with none.
     pub fn ground(t: Option<&Terrain>, x: i64, z: i64, y: i64) -> i64 {
         match t.and_then(|t| t.height_at(x, z)) {
             Some(h) if (y - h).abs() < y.abs() => h,
@@ -1129,7 +1112,7 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
     };
     let loose = tree
         .node(h)
-        .is_some_and(|n| n.fields().contains_key(&F_CARRIED_KIND));
+        .is_some_and(|n| replica::kinds::defined::carried_of(tree, n.kind().as_str(), n.fields()));
     // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
     let mut legs: Vec<([Xz; 4], i64, i64)> = Vec::new();
     for r in row(&v) {
@@ -1147,13 +1130,25 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
             rot: yaw(yaw_um / 1000)?,
         };
         let w = x.then(b)?;
-        let c = |u: i64, v: i64| on_plane(&w, [u, v], 0).map(|p| [p.x, p.z]);
-        out.push(Solid {
-            ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
-            y0: y0 + w.pos.y,
-            y1: y1 + w.pos.y,
-            loose,
-        });
+        let [_, qx, _, qz] = w.rot.parts();
+        if qx != 0 || qz != 0 {
+            // Turned off upright (a frame laid down, #5463): the box is the span of its eight corners.
+            let (ring, y0, y1) = turned_box(&w, hx, hz, y0, y1)?;
+            out.push(Solid {
+                ring,
+                y0,
+                y1,
+                loose,
+            });
+        } else {
+            let c = |u: i64, v: i64| on_plane(&w, [u, v], 0).map(|p| [p.x, p.z]);
+            out.push(Solid {
+                ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
+                y0: y0 + w.pos.y,
+                y1: y1 + w.pos.y,
+                loose,
+            });
+        }
         let l = |u: i64, v: i64| on_plane(&b, [u, v], 0).map(|p| [p.x, p.z]);
         legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0, y1));
     }
@@ -1168,6 +1163,67 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
         });
     }
     Ok(())
+}
+
+/// The walk box, µm, of a box `[-hx, hx] × [y0, y1] × [-hz, hz]` that `w` turns off upright (#5463): the plan box
+/// along its own x (along its z when its x points up) that holds its eight corners, and their height span. An upright
+/// box keeps its exact plan ([`solids_of`]).
+fn turned_box(
+    w: &Xform,
+    hx: i64,
+    hz: i64,
+    y0: i64,
+    y1: i64,
+) -> Result<([Xz; 4], i64, i64), String> {
+    let axis = |p: Vec3| {
+        w.rot
+            .rotate(p)
+            .map(|a| [i128::from(a.x), i128::from(a.z)])
+            .map_err(|e| format!("{e:?}"))
+    };
+    let (ax, az) = (
+        axis(Vec3::new(1_000_000, 0, 0))?,
+        axis(Vec3::new(0, 0, 1_000_000))?,
+    );
+    let long = |a: [i128; 2]| a[0] * a[0] + a[1] * a[1];
+    // Two of a turn's axes at right angles never both point up, so the longer one's plan is never nothing.
+    let d = if long(ax) >= long(az) { ax } else { az };
+    let (n, side) = (long(d), [-d[1], d[0]]);
+    let o = [i128::from(w.pos.x), i128::from(w.pos.z)];
+    let (mut lo, mut hi) = ([i128::MAX; 2], [i128::MIN; 2]);
+    let (mut bottom, mut top) = (i64::MAX, i64::MIN);
+    for u in [-hx, hx] {
+        for y in [y0, y1] {
+            for v in [-hz, hz] {
+                let p = w.point(Vec3::new(u, y, v))?;
+                let r = [i128::from(p.x) - o[0], i128::from(p.z) - o[1]];
+                for (k, e) in [d, side].iter().enumerate() {
+                    let along = r[0] * e[0] + r[1] * e[1];
+                    lo[k] = lo[k].min(along);
+                    hi[k] = hi[k].max(along);
+                }
+                (bottom, top) = (bottom.min(p.y), top.max(p.y));
+            }
+        }
+    }
+    // Back to the plan, rounded to the nearest µm (`n` is positive).
+    let at = |a: i128, b: i128| -> Result<Xz, String> {
+        let one = |k: usize| {
+            let q = (2 * (a * d[k] + b * side[k]) + n).div_euclid(2 * n);
+            i64::try_from(o[k] + q).map_err(|_| "a box beyond the world".to_owned())
+        };
+        Ok([one(0)?, one(1)?])
+    };
+    Ok((
+        [
+            at(lo[0], lo[1])?,
+            at(hi[0], lo[1])?,
+            at(hi[0], hi[1])?,
+            at(lo[0], hi[1])?,
+        ],
+        bottom,
+        top,
+    ))
 }
 
 /// The box under the seats or the top of node `h`, in its own frame: `[x0, z0, x1, z1]` and its height span, µm. A
@@ -1489,6 +1545,88 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
         .iter()
         .fold((0, 0), |(x, z), p| (x + p[0] / n, z + p[1] / n));
     s.y - Terrain::ground(t, x, z, s.y)
+}
+
+/// The stretches of ground cover `c`'s edge (the open ground's frame, µm; #5984) where its top stands more than a
+/// [`STEP`] over what lies just beyond it: the terrain (`raw`, its tops aside; 0 off it) or another cover's top
+/// (`lifted`, the terrain with the covers' tops). On a slope a flat cover's low end stands higher over the terrain than
+/// its middle: nobody steps on or off there, and the cut takes the ground along it as along a footprint's edge. Where
+/// a water lies beyond (`waters`: a pier's edge over the sea) the edge is left as it is. Each stretch runs from the last
+/// sample before it to the first after, every 250 mm.
+pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface) -> Vec<(Xz, Xz)> {
+    const EVERY: i64 = 250_000;
+    const BEYOND: i64 = 50_000;
+    let mut out = Vec::new();
+    let n = c.ring.len();
+    for k in 0..n {
+        let (a, b) = (c.ring[k], c.ring[(k + 1) % n]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt())
+            .unwrap_or(i64::MAX);
+        if len == 0 {
+            continue;
+        }
+        let steps = (len / EVERY).max(1);
+        let at = |i: i64| [a[0] + dx * i / steps, a[1] + dz * i / steps];
+        let normal = [dz * BEYOND / len, -dx * BEYOND / len];
+        let high = |p: Xz| {
+            let mut q = [p[0] + normal[0], p[1] + normal[1]];
+            if inside(&c.ring, q) {
+                q = [p[0] - normal[0], p[1] - normal[1]];
+            }
+            if wet(waters, q) {
+                return false;
+            }
+            let ground = raw.height_at(q[0], q[1]).unwrap_or(0);
+            let beyond = lifted
+                .top_over(q[0], q[1])
+                .map_or(ground, |t| t.max(ground));
+            c.y - beyond > STEP * 1000
+        };
+        let mut run: Option<Xz> = None;
+        let mut before = a;
+        for i in 0..=steps {
+            let p = at(i);
+            match (run, high(p)) {
+                (None, true) => run = Some(before),
+                (Some(s0), false) => {
+                    out.push((s0, p));
+                    run = None;
+                }
+                _ => {}
+            }
+            before = p;
+        }
+        if let Some(s0) = run {
+            out.push((s0, b));
+        }
+    }
+    out
+}
+
+/// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
+fn wet(waters: &[Water], q: Xz) -> bool {
+    waters.iter().any(|w| {
+        (w.ring.len() >= 3 && inside(&w.ring, q))
+            || w.line.windows(2).any(|s| {
+                let (a, b) = (s[0], s[1]);
+                let (dx, dz) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+                let (px, pz) = (i128::from(q[0] - a[0]), i128::from(q[1] - a[1]));
+                let l2 = dx * dx + dz * dz;
+                let t = if l2 == 0 {
+                    0
+                } else {
+                    (px * dx + pz * dz).clamp(0, l2)
+                };
+                let (ex, ez) = if l2 == 0 {
+                    (px, pz)
+                } else {
+                    (px - dx * t / l2, pz - dz * t / l2)
+                };
+                let r = i128::from(w.width / 2);
+                ex * ex + ez * ez <= r * r
+            })
+    })
 }
 
 /// How far a body's feet may lie below the top of what it stands on or in, µm, before it is sunk (#5916,
@@ -2714,5 +2852,138 @@ impl Scene {
             k => return Err(format!("{k} has no ground of its own")),
         }
         Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod turned {
+    //! E211 (#5463): a turned thing's walk boxes follow its turn, as [`solids_of`] reads them.
+    use super::*;
+
+    /// A frame 2.4 m tall: two posts 0.1 m square, 2 m apart along x, standing on a square floor.
+    const FRAME: &str = r#"{
+      "format": "souls/import-eden/1",
+      "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"},
+                {"ref": "core-frame@1", "hash": "ab", "name": "core:frame", "form": "point"}],
+      "things": [
+        {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+         "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
+         "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+         "rooms": [{"id": "hall", "name": "Hall", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}]},
+        {"id": "e_frame", "def": "core-frame@1", "ref": "core-frame@1", "parent": "e_hall",
+         "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000,
+         "slot": {"room": "hall"}, "name": "frame",
+         "solids": [[-1000, 0, 50, 50, 0, 0, 2400, 0, 0], [1000, 0, 50, 50, 0, 0, 2400, 0, 0]]}
+      ],
+      "doors": [],
+      "places": [],
+      "bake": {"things": 2},
+      "byRef": {"core-hall@1": 1}
+    }"#;
+
+    /// Each box's plan bounds `[x0, z0, x1, z1]` and its height span, mm (rounded).
+    fn spans(out: &[Solid]) -> Vec<([i64; 4], i64, i64)> {
+        let mm = |v: i64| (v + v.signum() * 500) / 1000;
+        out.iter()
+            .map(|s| {
+                let xs = s.ring.map(|p| p[0]);
+                let zs = s.ring.map(|p| p[1]);
+                let (x0, x1) = (*xs.iter().min().unwrap(), *xs.iter().max().unwrap());
+                let (z0, z1) = (*zs.iter().min().unwrap(), *zs.iter().max().unwrap());
+                ([mm(x0), mm(z0), mm(x1), mm(z1)], mm(s.y0), mm(s.y1))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_lying_frames_walk_boxes_lie_with_it() {
+        let im = import_eden::load(FRAME).expect("the frame loads");
+        let h = im.tree.handle(im.nodes["e_frame"]).unwrap();
+        // Laid on its back: a quarter turn about +x (its up to +z), its lowest face lifted to the floor (0.05 m).
+        let [w, _, s, _] = yaw(90_000).unwrap().parts();
+        let lying = Xform {
+            pos: Vec3::new(0, 50_000, 0),
+            rot: Quat::new(w, s, 0, 0).unwrap(),
+        };
+        let mut out = Vec::new();
+        solids_of(&im.tree, h, &lying, &mut out).unwrap();
+        // Each post lies along +z, 2.4 m long and 0.1 m wide, its top 0.1 m off the floor: never a box 2.4 m tall
+        // and of no width at its foot.
+        assert_eq!(
+            spans(&out),
+            vec![
+                ([-1050, 0, -950, 2400], 0, 100),
+                ([950, 0, 1050, 2400], 0, 100)
+            ]
+        );
+        // Standing (no turn), its walk boxes are as before.
+        out.clear();
+        solids_of(&im.tree, h, &Xform::IDENTITY, &mut out).unwrap();
+        assert_eq!(
+            spans(&out),
+            vec![
+                ([-1050, -50, -950, 50], 0, 2400),
+                ([950, -50, 1050, 50], 0, 2400)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lying_frame_also_turned_about_the_vertical_keeps_its_walk_boxes_turned_with_it() {
+        let im = import_eden::load(FRAME).expect("the frame loads");
+        let h = im.tree.handle(im.nodes["e_frame"]).unwrap();
+        let [w, _, s, _] = yaw(90_000).unwrap().parts();
+        let roll = Quat::new(w, s, 0, 0).unwrap();
+        let lift = Vec3::new(0, 50_000, 0);
+        let flat = Xform {
+            pos: lift,
+            rot: roll,
+        };
+        let mut lying = Vec::new();
+        solids_of(&im.tree, h, &flat, &mut lying).unwrap();
+        // The same lying frame, then turned 30 degrees about the vertical (an oblique turn: a yaw and a tilt).
+        let turn = yaw(30_000).unwrap();
+        let oblique = Xform {
+            pos: lift,
+            rot: turn.then(roll).unwrap(),
+        };
+        let mut out = Vec::new();
+        solids_of(&im.tree, h, &oblique, &mut out).unwrap();
+        assert_eq!(out.len(), 2);
+        for (a, b) in out.iter().zip(&lying) {
+            // Its walk boxes are the lying frame's, turned the same 30 degrees, within a few µm of rounding.
+            for (p, q) in a.ring.iter().zip(&b.ring) {
+                let q = turn.rotate(Vec3::new(q[0], 0, q[1])).unwrap();
+                assert!(
+                    (p[0] - q.x).abs() <= 3 && (p[1] - q.z).abs() <= 3,
+                    "{p:?} against {q:?}"
+                );
+            }
+            assert_eq!((a.y0, a.y1), (b.y0, b.y1));
+        }
+    }
+
+    #[test]
+    fn a_frame_on_its_side_reads_its_walk_boxes_along_its_z() {
+        let im = import_eden::load(FRAME).expect("the frame loads");
+        let h = im.tree.handle(im.nodes["e_frame"]).unwrap();
+        // On its side: a quarter turn about +z, so its own x points up (its up to -x); the low post's face on the
+        // floor (lifted 1.05 m). Its x's plan is nothing, so the plan box runs along its z.
+        let [w, _, s, _] = yaw(90_000).unwrap().parts();
+        let side = Xform {
+            pos: Vec3::new(0, 1_050_000, 0),
+            rot: Quat::new(w, 0, 0, s).unwrap(),
+        };
+        let mut out = Vec::new();
+        solids_of(&im.tree, h, &side, &mut out).unwrap();
+        // Each post lies along -x, 2.4 m long and 0.1 m wide: one on the floor, the other 2 m above it.
+        assert_eq!(
+            spans(&out),
+            vec![
+                ([-2400, -50, 0, 50], 0, 100),
+                ([-2400, -50, 0, 50], 2000, 2100)
+            ]
+        );
     }
 }

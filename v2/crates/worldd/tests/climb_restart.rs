@@ -176,6 +176,7 @@ fn restart(own: bool) {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .expect("its seat");
         let (x0, x1, z0, z1) = (off.x - 300_000, near.x, off.z - 300_000, off.z + 300_000);
@@ -346,6 +347,7 @@ fn a_restart_with_no_clean_way_on_seats_the_body_again_and_it_rises_by_name() {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })
     .expect("its seat");
     let (x0, x1, z0, z1) = (
@@ -481,6 +483,7 @@ fn a_restart_reseats_a_body_in_the_place_it_was_climbing_out_of() {
             facing: Quat::IDENTITY,
             floor: ground,
             more: vec![second],
+            turns: Vec::new(),
         })
         .expect("the bench");
         let (x0, x1, z0, z1) = (
@@ -583,6 +586,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     };
     b.add_place(seat.clone()).expect("its seat");
     // Its cabin runs there and back between its own stop and one 3 m on, 10 s at each, at 1 m/s: 11 s in, it is
@@ -605,6 +609,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
         within: 30 * S,
     };
     let there = PlaceAt {
+        turns: Vec::new(),
         point: far,
         ..seat.clone()
     };
@@ -824,6 +829,78 @@ fn step_down_restart(above: i64) -> Vec<Vec3> {
     trace
 }
 
+/// #5993: a body logged over its floor but below it (the log written before its ground was corrected, as #5984 raised
+/// dry ground beside water to the covers' tops) restarts standing on the floor, never left inside the ground, and an
+/// entry on it names the lift (`resume-lifted`) with the height the log had and the one it stands at; its next walk is
+/// done. Within a walk's climb in a tick (35 mm) it is set on the floor as a step would set it, with no entry.
+#[test]
+fn a_restart_names_a_body_lifted_onto_its_corrected_ground() {
+    for below in [19_000_000, 2_000_000, 100_000, 20_000] {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let foot = (0..400)
+            .flat_map(|i| {
+                (0..400).map(move |j| Vec3::new(-40_000_000 + i * 200_000, 0, j * 200_000))
+            })
+            .find(|&p| {
+                on(&town, ground, p) && on(&town, ground, Vec3::new(p.x + 1_000_000, 0, p.z))
+            })
+            .expect("a point on the ground with ground 1 m east");
+        let body = id(1);
+        let first = town.surfaces[&ground]
+            .place(body, frame, foot, Quat::IDENTITY)
+            .unwrap();
+        let floor = first.pose.position;
+        let low = Vec3::new(floor.x, floor.y - below, floor.z);
+        let placed = Placed::from([(
+            body,
+            (
+                Pose {
+                    frame,
+                    position: low,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                None,
+            ),
+        )]);
+        let mut b = Bodies::new(town, TICK).expect("the bodies");
+        b.add_body_at(humanoid(), first, &placed)
+            .expect("a body below its floor starts");
+        b.begin(0);
+        let p = b.runner.controller.body(body).unwrap().pose.position;
+        assert_eq!(p, floor, "{below} µm: standing on its floor");
+        assert!(
+            !b.runner.controller.carried(body),
+            "{below} µm: not carried"
+        );
+        let mut now = TICK;
+        b.step(now);
+        let said = restarted(&mut b);
+        if below <= sim::slots::RESUME_ABOVE {
+            assert!(
+                said.is_empty(),
+                "{below} µm: within a step, no entry: {said:?}"
+            );
+        } else {
+            assert_eq!(
+                said,
+                vec![(body, "resume-lifted".to_owned(), low, floor)],
+                "{below} µm: the lift named, from the log's height to the floor's"
+            );
+        }
+        let (r, moved) = walk_east(&mut b, ground, body, id(100), &mut now);
+        r.expect("its next walk is done");
+        assert!(moved, "{below} µm: it walked");
+    }
+}
+
 /// Two bodies the log had at one point where neither may stand: each is placed at a legal point, never on the
 /// other (at least a body's width apart), each named and told, and both walks are done.
 #[test]
@@ -872,6 +949,75 @@ fn a_restart_places_two_bodies_logged_at_one_spot_apart_and_both_walk() {
     );
     let d = ((pa.x - pc.x).pow(2) + (pa.z - pc.z).pow(2)).isqrt();
     assert!(d >= 560_000, "a body's width apart: {d} µm");
+    b.step(TICK);
+    assert_eq!(restarted(&mut b).len(), 2, "each told");
+    let mut now = TICK;
+    for (n, body) in [(1, a), (2, c)] {
+        let (r, moved) = walk_east(&mut b, ground, body, id(100 + n), &mut now);
+        r.expect("the walk is done");
+        assert!(moved, "body {n} moved");
+    }
+}
+
+/// #6376 A4: two medium bodies the log had at one point where neither may stand are placed both their radii apart
+/// (780 mm; two standard bodies' 560 mm put one inside the other), each named, and both walks are done.
+#[test]
+fn a_restart_places_two_medium_bodies_logged_at_one_spot_both_radii_apart_and_both_walk() {
+    let (mut town, ground) = town();
+    town.prepare_classes([Size::Medium]).unwrap();
+    let medium = Build {
+        size: Size::Medium,
+        ..Build::STANDARD
+    };
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let on_medium = |town: &Town, p: Vec3| {
+        town.surfaces_for(Size::Medium).unwrap()[&ground]
+            .place_built(id(99), frame, p, Quat::IDENTITY, medium)
+            .is_ok()
+    };
+    let off = (0..400)
+        .flat_map(|i| (0..400).map(move |j| Vec3::new(-40_000_000 + i * 200_000, 0, j * 200_000)))
+        .find(|&p| !on_medium(&town, p) && on_medium(&town, Vec3::new(p.x + 1_000_000, 0, p.z)))
+        .expect("a point off the ground beside it");
+    let near = Vec3::new(off.x + 1_000_000, 0, off.z);
+    let logged = Pose {
+        frame,
+        position: off,
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: ground,
+            height: 0,
+        },
+    };
+    let (a, c) = (id(1), id(2));
+    let placed = Placed::from([(a, (logged, None)), (c, (logged, None))]);
+    let first = |n| {
+        town.surfaces_for(Size::Medium).unwrap()[&ground]
+            .place_built(n, frame, near, Quat::IDENTITY, medium)
+            .unwrap()
+    };
+    let (a0, c0) = (first(a), first(c));
+    let mut b = Bodies::new(town, TICK).expect("the bodies");
+    b.add_body_at_built(humanoid(), a0, &placed, medium)
+        .expect("the first starts");
+    b.add_body_at_built(humanoid(), c0, &placed, medium)
+        .expect("the second starts");
+    b.begin(0);
+    assert_eq!(b.resumed, vec![(a, "resume-placed"), (c, "resume-placed")]);
+    let (pa, pc) = (
+        b.runner.controller.body(a).unwrap().pose.position,
+        b.runner.controller.body(c).unwrap().pose.position,
+    );
+    assert!(
+        on_medium(&b.town, pa) && on_medium(&b.town, pc),
+        "{pa:?} {pc:?}"
+    );
+    let d = ((pa.x - pc.x).pow(2) + (pa.z - pc.z).pow(2)).isqrt();
+    println!("#6376 A4: two medium bodies placed {d} µm apart");
+    assert!(d >= 780_000, "both medium radii apart: {d} µm");
     b.step(TICK);
     assert_eq!(restarted(&mut b).len(), 2, "each told");
     let mut now = TICK;
@@ -1343,6 +1489,7 @@ fn restart_under(town: Town, ground: Id, bench: Id) {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .expect("its seat");
     }

@@ -424,6 +424,70 @@ fn a2_what_a_body_uses_is_refused_by_name() {
             .1,
         vec![]
     );
+    // A naming pass (#6905): each of a thing's words set on all three things in use is safe; their shape is not.
+    let set = |node, field, to: &Value| Change::Set {
+        node,
+        field,
+        to: to.clone(),
+        by: None,
+    };
+    let words = Value::Bytes(b"the bench by the well".to_vec());
+    for field in replica::fields::WORDS {
+        let (_, v) = w.check(
+            creator(),
+            vec![
+                set(chair, field, &words),
+                set(counter, field, &words),
+                set(held, field, &words),
+            ],
+            &all,
+        );
+        assert_eq!(v, vec![], "field {field}");
+    }
+    let shape = Value::Array(vec![Value::Array(
+        solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect(),
+    )]);
+    let (_, v) = w.check(
+        creator(),
+        vec![
+            set(chair, F_SOLIDS, &shape),
+            set(counter, F_SOLIDS, &shape),
+            set(held, F_SOLIDS, &shape),
+        ],
+        &all,
+    );
+    print("A2 the shapes of what they use set", &v);
+    let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (IN_USE, sitter.soul, Some((chair, Use::In))),
+            (IN_USE, percher.soul, Some((counter, Use::On))),
+            (IN_USE, holder.soul, Some((held, Use::Holds))),
+        ]
+    );
+    // An activity's node is no thing: its field 4 is its members, so a set of it there is judged as any other set.
+    use replica::activity::{F_EXPIRES, F_MEMBERS, F_REVISION, F_STATE};
+    let (ride, c6) = w.new_box(
+        on(g, Vec3::new(10 * M, 0, -14 * M), surface(g)),
+        &[solid(0, 0, 250, 250, 450)],
+    );
+    w.setup(vec![c6]);
+    let marks = [
+        (F_REVISION, Value::Uint(1)),
+        (F_STATE, Value::Uint(2)),
+        (F_EXPIRES, Value::Uint(0)),
+        (F_MEMBERS, Value::Array(Vec::new())),
+    ];
+    w.setup(marks.iter().map(|(f, v)| set(ride, *f, v)).collect());
+    let rider = Who {
+        pose: in_slot(ride, 1),
+        ..standing(4, g, Vec3::ZERO)
+    };
+    let (_, v) = w.check(creator(), vec![set(ride, F_MEMBERS, &words)], &[rider]);
+    print("A2 an activity's members set", &v);
+    let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
+    assert_eq!(got, vec![(IN_USE, rider.soul, Some((ride, Use::In)))]);
 }
 
 #[test]
@@ -834,4 +898,78 @@ fn a_box_moved_far_off_the_open_ground_is_off_it() {
     let why = off(&w, 100_000 * M).expect("100 km east is off the ground");
     println!("{why}");
     assert_eq!(off(&w, 30 * M), None, "10 m east stays on it");
+}
+
+/// #6708: the after side's exact lookup and the mover agree on the open ground, on and beside every square's line,
+/// the world's outer lines included (a square left out is skipped, not the point lost).
+#[test]
+fn the_exact_lookup_holds_where_the_mover_holds() {
+    let w = world();
+    let t = w.town();
+    let s = &t.surfaces[&w.ground];
+    let side = crate::ground::SQUARE * MM;
+    let exact = |x: i64, z: i64| {
+        let mover = s.holds([x, z]);
+        let found = t.map.spot_exact(w.ground, Vec3::new(x, 0, z)).is_some();
+        assert_eq!(found, mover, "({x}, {z}) µm");
+        mover
+    };
+    let (mut held, mut lines, mut outer) = (0, 0, 0);
+    for i in -8..=8 {
+        for j in -8..=8 {
+            let (x, z) = (i * side, j * side + side / 3);
+            for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, -1), (-1, -1), (side / 2, 0)] {
+                held += usize::from(exact(x + dx, z + dz));
+            }
+            // On a square's line across x: held, and an outer line where only one side is ground.
+            if exact(x, z) {
+                lines += 1;
+                outer += usize::from(exact(x - 1, z) != exact(x + 1, z));
+            }
+            held += usize::from(exact(i * side, j * side));
+        }
+    }
+    assert!(
+        held > 0 && lines > 0,
+        "the sample reaches the ground and its lines"
+    );
+    assert!(
+        outer > 0,
+        "the sample reaches the open ground's outer lines"
+    );
+}
+
+/// #6708: a Soul only within `AT_EDGE` of the ground before an edit (1.5 mm inside a wall's cut) is judged within
+/// `AT_EDGE` after it too: an edit far away buries nobody. One the edit's own cut takes is buried.
+#[test]
+fn a_soul_near_the_ground_but_off_it_is_judged_near_after_an_edit_far_away() {
+    let mut w = world();
+    // A wall whose cut ends on a whole millimetre line, x = -5 m + 250 mm + the body's radius and margin.
+    let (_, wall) = w.new_box(
+        on(w.ground, Vec3::new(-5 * M, 0, -10 * M), surface(w.ground)),
+        &[solid(0, 0, 250, 2_000, 1_500)],
+    );
+    w.setup(vec![wall]);
+    let edge = -5 * M + (250 + HUMAN_RADIUS + crate::ground::CUT_ROOM) * MM;
+    let near = standing(1, w.ground, Vec3::new(edge - 1_500, 0, -10 * M));
+    let t = w.town();
+    assert!(t.map.spot_near(w.ground, near.pose.position, 20).is_some());
+    assert!(t.map.spot_exact(w.ground, near.pose.position).is_none());
+    let (_, far) = w.new_box(
+        on(w.ground, Vec3::new(5 * M, 0, -14 * M), surface(w.ground)),
+        &[solid(0, 0, 500, 500, 1_500)],
+    );
+    assert_eq!(w.check(creator(), vec![far], &[near]).1, vec![]);
+    // A Soul exactly on the ground 1.5 mm outside the cut, and a crate set down on it: buried.
+    let on_ground = standing(2, w.ground, Vec3::new(edge + 1_500, 0, -10 * M));
+    let (_, close) = w.new_box(
+        on(
+            w.ground,
+            Vec3::new(edge + 1_500, 0, -10 * M),
+            surface(w.ground),
+        ),
+        &[solid(0, 0, 500, 500, 1_500)],
+    );
+    let (_, v) = w.check(creator(), vec![close], &[on_ground]);
+    assert_eq!(v.iter().map(|u| u.name).collect::<Vec<_>>(), vec![BURIES]);
 }

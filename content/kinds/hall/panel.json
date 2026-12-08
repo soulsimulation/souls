@@ -1,0 +1,204 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:hall_panel",
+  "owner": "thing",
+  "state": {
+    "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking"], "default": "announced", "audience": { "rule": "everyone" } }
+  },
+  "links": {
+    "speaker": { "n": 1, "from": "body", "most": 4, "audience": { "rule": "everyone" } },
+    "listener": { "n": 2, "from": "body", "most": 120, "audience": { "rule": "everyone" } },
+    "moderator": { "n": 3, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "floor": { "n": 4, "from": "body", "most": 1, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "behind_place_1": { "role": "stand", "at_mm": [-4200, 0, -1600], "yaw_mdeg": 0 },
+    "behind_place_2": { "role": "stand", "at_mm": [-1400, 0, -1600], "yaw_mdeg": 0 },
+    "behind_place_3": { "role": "stand", "at_mm": [1400, 0, -1600], "yaw_mdeg": 0 },
+    "behind_place_4": { "role": "stand", "at_mm": [4200, 0, -1600], "yaw_mdeg": 0 },
+    "off_the_panel": { "role": "stand", "at_mm": [6000, 0, -520], "yaw_mdeg": 90000 }
+  },
+  "slots": {
+    "place_1": { "admits": "body", "most": 1, "at_mm": [-4200, 0, -520], "stand": "behind_place_1" },
+    "place_2": { "admits": "body", "most": 1, "at_mm": [-1400, 0, -520], "stand": "behind_place_2" },
+    "place_3": { "admits": "body", "most": 1, "at_mm": [1400, 0, -520], "stand": "behind_place_3" },
+    "place_4": { "admits": "body", "most": 1, "at_mm": [4200, 0, -520], "stand": "behind_place_4" }
+  },
+  "geometry": {
+    "bounds_mm": [10000, 1200, 3600],
+    "solids_mm": [
+      [-4200, 157, 350, 267, 0, 0, 1170],
+      [-1400, 157, 350, 267, 0, 0, 1170],
+      [1400, 157, 350, 267, 0, 0, 1170],
+      [4200, 157, 350, 267, 0, 0, 1170]
+    ]
+  },
+  "roles": {
+    "speaker": { "need": "required", "places": { "in": "this", "slots": ["place_1", "place_2", "place_3", "place_4"] } },
+    "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
+    "moderator": { "need": "replaceable", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
+    "now": { "floor": "floor", "stage": "phase" }
+  },
+  "forms": {
+    "take_a_place": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [
+        { "need": "slot_free", "slot": { "arg": "place" } },
+        { "need": "unlinked", "link": "listener", "end": "actor" },
+        { "need": "unlinked", "link": "moderator", "end": "actor" }
+      ],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "speaker", "from": "actor", "event": "took_a_place" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_panel" },
+        { "change": "set", "field": "phase", "to": "speaking", "event": "panel_began" }
+      ]
+    },
+    "take_the_floor": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [{ "need": "unlinked", "link": "floor", "end": "actor" }],
+      "steps": [{ "step": "move", "move": "point" }],
+      "effects": [
+        { "change": "unlink", "link": "floor", "from": "all", "event": "floor_taken_over" },
+        { "change": "link", "link": "floor", "from": "actor", "event": "took_the_floor" }
+      ]
+    },
+    "yield_the_floor": {
+      "who": { "link": "floor" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "move", "move": "nod" }],
+      "effects": [{ "change": "unlink", "link": "floor", "from": "actor", "event": "yielded_the_floor" }]
+    },
+    "step_down": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "walk_to", "point": "off_the_panel" }],
+      "effects": [
+        { "change": "unlink", "link": "floor", "from": "actor", "event": "left_the_floor" },
+        { "change": "unlink", "link": "speaker", "from": "actor", "event": "stepped_down" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_panel" }
+      ]
+    },
+    "attend": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [
+        { "need": "slot_free", "slot": { "arg": "seat" } },
+        { "need": "unlinked", "link": "speaker", "end": "actor" },
+        { "need": "unlinked", "link": "moderator", "end": "actor" }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": { "arg": "seat" } },
+        { "step": "sit", "slot": { "arg": "seat" } }
+      ],
+      "effects": [
+        { "change": "link", "link": "listener", "from": "actor", "event": "joined_the_audience" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
+      ]
+    },
+    "leave": {
+      "who": { "link": "listener" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "rise" }],
+      "effects": [
+        { "change": "unlink", "link": "listener", "from": "actor", "event": "left_the_audience" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
+      ]
+    },
+    "moderate": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [
+        { "need": "slot_free", "slot": { "arg": "seat" } },
+        { "need": "unlinked", "link": "moderator" },
+        { "need": "unlinked", "link": "speaker", "end": "actor" },
+        { "need": "unlinked", "link": "listener", "end": "actor" }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": { "arg": "seat" } },
+        { "step": "sit", "slot": { "arg": "seat" } }
+      ],
+      "effects": [
+        { "change": "link", "link": "moderator", "from": "actor", "event": "began_moderating" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
+      ]
+    },
+    "open_the_floor": {
+      "who": { "link": "moderator" },
+      "starts": "act",
+      "needs": [{ "need": "linked", "link": "floor" }],
+      "steps": [{ "step": "move", "move": "nod" }],
+      "effects": [{ "change": "unlink", "link": "floor", "from": "all", "event": "opened_the_floor" }]
+    },
+    "stop_moderating": {
+      "who": { "link": "moderator" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "rise" }],
+      "effects": [
+        { "change": "unlink", "link": "moderator", "from": "actor", "event": "stopped_moderating" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 6,
+      "shapes": [
+        { "kind": "box", "at": [-4200, 30, 100], "size": [560, 60, 420], "round": 10, "tint": "wood" },
+        { "kind": "box", "at": [-4200, 540, 100], "size": [380, 980, 300], "round": 12, "tint": "wood" },
+        { "kind": "box", "at": [-4200, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" },
+        { "kind": "box", "at": [-1400, 30, 100], "size": [560, 60, 420], "round": 10, "tint": "wood" },
+        { "kind": "box", "at": [-1400, 540, 100], "size": [380, 980, 300], "round": 12, "tint": "wood" },
+        { "kind": "box", "at": [-1400, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" },
+        { "kind": "box", "at": [1400, 30, 100], "size": [560, 60, 420], "round": 10, "tint": "wood" },
+        { "kind": "box", "at": [1400, 540, 100], "size": [380, 980, 300], "round": 12, "tint": "wood" },
+        { "kind": "box", "at": [1400, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" },
+        { "kind": "box", "at": [4200, 30, 100], "size": [560, 60, 420], "round": 10, "tint": "wood" },
+        { "kind": "box", "at": [4200, 540, 100], "size": [380, 980, 300], "round": 12, "tint": "wood" },
+        { "kind": "box", "at": [4200, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" }
+      ],
+      "palette": { "wood": "#9a6b3f", "top": "#b98a57" },
+      "tags": ["hall", "lectern", "panel"]
+    }
+  },
+  "text": {
+    "card": "A panel: up to four Souls at lecterns take the floor in turn; others sit near.",
+    "gathering": "gathering",
+    "panel": "panel",
+    "debate": "debate",
+    "roundtable": "roundtable",
+    "howto_speak": "Take a place, take the floor when you want to speak (whoever held it loses it), yield it when you are done, and step down to leave.",
+    "howto_moderate": "Sit as the moderator; open the floor when someone has held it too long; stop moderating to leave."
+  },
+  "card": { "text": "card", "category": "gathering", "synonyms": ["panel", "debate", "roundtable"] },
+  "howtos": {
+    "speak": { "text": "howto_speak", "steps": [{ "form": "take_a_place" }, { "form": "take_the_floor" }, { "form": "yield_the_floor" }, { "form": "step_down" }] },
+    "moderate": { "text": "howto_moderate", "steps": [{ "form": "moderate" }, { "form": "open_the_floor" }, { "form": "stop_moderating" }] }
+  }
+}

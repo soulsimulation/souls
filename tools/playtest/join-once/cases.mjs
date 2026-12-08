@@ -19,6 +19,13 @@
 //               aid); clearedMs: how long the next waits after it (default 4 s)
 //   bystander   (optional, per person) it never joins, and stands at its walk's point throughout; with `hears` (the
 //               words a speaker says): every member's first read at rest names them and a bystander's does not (#5880)
+//   look        (optional, per person) the humanoid look it sets first on the default body (`look set`), for a role
+//               whose place no preset body reaches (#5848: every preset is large; a lectern's place is not)
+//   turns       (optional) after the hold, in order: a person's own command (`words`) and who has the floor after it
+//               (`floor`: a name, or 'open'), read from the `observer`'s own look; `silent` stops that Soul's client
+//               (its agent stops answering) and `back` starts it again (#6091: a panel's floor passing)
+//   leaveInTurn (optional) each walks away right after its own leave, before the next leaves (a panel's speakers each
+//               step down to one point beside it)
 //
 // To add an activity: its entry, then one case here with the same fields.
 
@@ -116,6 +123,17 @@ export const dance = {
   holdMs: 6_000,
   camera: { eye: [7, 4.5, 15.5], at: [0, 0.8, 4] },
   restToleranceM: 0.6,
+};
+
+/** souls#6929: the dance ends. The DJ stops the music (the entry's `ends`); the world tells each member it is over,
+ *  why and its leave, which each reads (`wait`) before it leaves. */
+export const danceOver = {
+  ...dance, name: 'dance-over', title: 'Dance floor, the music stops',
+  people: [
+    { ...dance.people[0], beforeLeave: ['act', 'stop_the_music:{thing}'] },
+    ...dance.people.slice(1, 4).map((p) => ({ ...p, beforeLeave: ['wait', '5'] })),
+  ],
+  clearedMs: 1500,
 };
 
 /** #5873 review: the dance, where the first dancer leaves as soon as its turn ends while the later ones still dance. */
@@ -224,6 +242,54 @@ export const lectureHearing = {
   camera: { eye: [9.5, 5.5, 17], at: [0, 0.8, 8] },
 };
 
+/** #6091 (#5882 task 3): a panel Souls run themselves. Two speakers take places at the panel's east lecterns, a
+ *  moderator and three listeners sit on two benches facing them, one `join` each. The speakers pass the floor with
+ *  their own `take_the_floor` (whoever held it loses it), and one stops answering while it holds the floor: its
+ *  client is stopped, and the other speaker still takes it. The moderator opens the floor, the silent one comes back,
+ *  and all leave free. The speakers keep the default body, each with its own look (#5848: no preset body
+ *  reaches a lectern's place); the others each wear their own preset. */
+const PANEL = [2.8, 3 - 0.52]; // between place_3 and place_4 (0.52 m behind the thing), world x, z
+const facingPanel = (x, z) => Math.atan2(PANEL[0] - x, PANEL[1] - z);
+const take = ['act', 'take_the_floor:{thing}', '--wait'];
+export const panel = {
+  name: 'panel',
+  title: 'Panel',
+  description: 'Four lecterns in a row, and two benches facing them.',
+  entry: 'content/kinds/hall/panel.json',
+  thing: { name: 'panel', p: [0, 0, 3] },
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [1.7, 0, 6.6], r: facingPanel(1.7, 6.6) },
+    { def: 'core/bench@1', name: 'bench-east', p: [3.9, 0, 6.6], r: facingPanel(3.9, 6.6) },
+  ],
+  // the panel's east half, short walks to keep the take under the clip cap: the speakers come from behind its east end,
+  // each to the place nearest it (Ada place_4, then Bo place_3), and step down to its one point beside that end
+  people: [
+    { name: 'Ada', role: 'speaker', away: [7.5, 1], look: 'punk' },
+    { name: 'Bo', role: 'speaker', away: [4.5, -0.5], look: 'woman' },
+    { name: 'Cy', role: 'moderator', away: [8, 6], body: 'kweku' },
+    { name: 'Ash', away: [-1, 8], body: 'pip' },
+    { name: 'Bay', away: [7, 9.5], body: 'ghost' },
+    { name: 'Elm', away: [-1, 5], body: 'nyx' },
+  ],
+  inTurn: 1_500,
+  holdMs: 0,
+  settleMs: 2_000,
+  leaveInTurn: true,
+  observer: 'Cy',
+  turns: [
+    { person: 'Ada', words: take, floor: 'Ada' },
+    { person: 'Bo', words: take, floor: 'Bo' },
+    { person: 'Ada', words: take, floor: 'Ada' },
+    { person: 'Bo', words: take, floor: 'Bo' },
+    { person: 'Bo', silent: true },
+    { person: 'Ada', words: take, floor: 'Ada' },
+    { person: 'Cy', words: ['act', 'open_the_floor:{thing}', '--wait'], floor: 'open' },
+    { person: 'Bo', back: true },
+  ],
+  camera: { eye: [8.3, 3.6, 12.5], at: [2.8, 1.0, 4.4] },
+  restToleranceM: 0.6,
+};
+
 export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-twelve': danceTwelve, conference,
   lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector,
-  'lecture-hearing': lectureHearing };
+  'lecture-hearing': lectureHearing, panel };

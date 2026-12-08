@@ -600,3 +600,273 @@ fn an_aimed_move_takes_the_free_hand_on_its_targets_side() {
     );
     assert_eq!(hands_of("touch", Some(Side::Right), None), [left]);
 }
+
+/// #5608's geometry: a target on `side`, every hand within reach but `far` (out of reach from it), and the tip of a
+/// tool held in `tool`.
+struct Filled {
+    side: Option<Side>,
+    tool: Option<&'static str>,
+    far: Option<&'static str>,
+}
+
+impl Reach for Filled {
+    fn distance(&self, _: Id, _: &Effector, limb: Option<&Name>, _: Id, _: &Name) -> Option<i64> {
+        let far = limb.is_some_and(|l| Some(l.as_str()) == self.far);
+        Some(if far { super::SIGHT + 1 } else { 0 })
+    }
+    fn tip(&self, _: Id, limb: &Name) -> Option<Name> {
+        (Some(limb.as_str()) == self.tool).then(|| Name::new("test:tip").unwrap())
+    }
+    fn side(&self, _: Id, _: Id, _: &Name) -> Option<Side> {
+        self.side
+    }
+}
+
+/// The hand content move `name` takes today ([`Moves::start`]) and with the hands `empty` holding nothing
+/// ([`Moves::start_with_empty`]), with `carry` held by an activity's skill that a hand's claim does not take.
+fn today_and_empty(
+    name: &str,
+    geo: &Filled,
+    carry: Option<&str>,
+    empty: &[&str],
+) -> (String, String) {
+    let mv = match name.strip_prefix("fixture:") {
+        Some(n) => moves()
+            .into_iter()
+            .find(|m| m.name.as_str() == format!("souls:{n}"))
+            .expect("a fixture move"),
+        None => {
+            // Its contact as worldd reads it (`worldd::moves`): a handshake's `hand_right` is `souls:hand-right`.
+            let mut mv = content_move(name);
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/moves");
+            let text =
+                std::fs::read_to_string(dir.join(format!("{name}.json"))).expect("the entry");
+            let entry = replica::rules::json::parse(&text).expect("json");
+            if let Some(p) = entry
+                .get("contact")
+                .and_then(replica::rules::json::Value::str)
+            {
+                mv.contact = Name::new(&format!("souls:{}", p.replace('_', "-"))).unwrap();
+            }
+            mv
+        }
+    };
+    let empty: Vec<Name> = empty.iter().map(|h| Name::new(h).unwrap()).collect();
+    let mut taken = Vec::new();
+    for e in [&[][..], &empty[..]] {
+        let mut w = world();
+        if let Some(h) = carry {
+            let carry = SkillShape {
+                name: Name::new("test:carry").unwrap(),
+                claims: vec![Want::Named(Name::new(h).unwrap())],
+                blocks: vec![],
+                cancelled_by: vec![],
+            };
+            w.c.claim(w.body, &carry).expect("the carry holds it");
+        }
+        let n = match w.moves.start_with_empty(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            geo,
+            w.body,
+            &mv,
+            w.target,
+            0,
+            e,
+        ) {
+            Ok(n) => n,
+            Err(r) => {
+                taken.push(r.name.to_owned());
+                continue;
+            }
+        };
+        let hands: Vec<String> = w
+            .moves
+            .record(n)
+            .expect("in progress")
+            .limbs
+            .iter()
+            .map(|l| l.as_str().to_owned())
+            .filter(|l| l.starts_with("souls:hand"))
+            .collect();
+        assert_eq!(hands.len(), 1, "{name}: one hand");
+        taken.push(hands[0].replace("souls:hand-", ""));
+    }
+    (taken[0].clone(), taken[1].clone())
+}
+
+/// #5608: a one-hand move that reaches with its hand or aims it takes an empty hand when the hand it gets today holds
+/// something; with none empty and free, or when it uses what its hand holds (a held point, a tool's tip), or when the
+/// empty hand cannot reach, the hand it gets today. Each row: the move, the target's side, the hand a tool is in, the
+/// hand out of reach, the hand a carry holds, the hands holding nothing (as B4's `free_hands` gives them: a two-handed
+/// thing in one hand leaves none), today's hand and the hand now.
+#[test]
+fn a_one_hand_move_takes_an_empty_hand_when_there_is_one() {
+    const L: &str = "souls:hand-left";
+    const R: &str = "souls:hand-right";
+    type Row = (
+        &'static str,
+        Option<Side>,
+        Option<&'static str>,
+        Option<&'static str>,
+        Option<&'static str>,
+        &'static [&'static str],
+        &'static str,
+        &'static str,
+    );
+    let rows: &[Row] = &[
+        // Both hands empty: unchanged.
+        ("wave", None, None, None, None, &[L, R], "left", "left"),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[L, R],
+            "right",
+            "right",
+        ),
+        ("press", None, None, None, None, &[L, R], "left", "left"),
+        // A thing in the left hand: the right.
+        ("wave", None, None, None, None, &[R], "left", "right"),
+        ("point", None, None, None, None, &[R], "left", "right"),
+        (
+            "point",
+            Some(Side::Left),
+            None,
+            None,
+            None,
+            &[R],
+            "left",
+            "right",
+        ),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[R],
+            "right",
+            "right",
+        ),
+        ("press", None, None, None, None, &[R], "left", "right"),
+        ("touch", None, None, None, None, &[R], "left", "right"),
+        ("dance", None, None, None, None, &[R], "left", "right"),
+        ("tell_story", None, None, None, None, &[R], "left", "right"),
+        // A thing in the right hand: the left, as today, and an aim to the right takes the left.
+        ("wave", None, None, None, None, &[L], "left", "left"),
+        ("press", None, None, None, None, &[L], "left", "left"),
+        (
+            "wave",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[L],
+            "right",
+            "left",
+        ),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[L],
+            "right",
+            "left",
+        ),
+        // Both hands full, or a two-handed thing: unchanged.
+        ("wave", None, None, None, None, &[], "left", "left"),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[],
+            "right",
+            "right",
+        ),
+        ("press", None, None, None, None, &[], "left", "left"),
+        // A held point or a held tool's tip uses what the hand holds: unchanged. (A content move at a held point,
+        // `consume`, is `hand` here; the form that starts it at a thing the body holds gives no empty hands.)
+        ("fixture:pour", None, None, None, None, &[R], "left", "left"),
+        ("press", None, Some(L), None, None, &[R], "left", "left"),
+        // The empty hand cannot reach: today's hand, accepted as today.
+        ("press", None, None, Some(R), None, &[R], "left", "left"),
+        // A carry holds the empty hand (its load is not in the hand): it keeps it, and the move is refused as today.
+        (
+            "wave",
+            None,
+            None,
+            None,
+            Some(R),
+            &[R],
+            "resource-blocked",
+            "resource-blocked",
+        ),
+        (
+            "press",
+            None,
+            None,
+            None,
+            Some(L),
+            &[L],
+            "resource-blocked",
+            "resource-blocked",
+        ),
+    ];
+    for &(name, side, tool, far, carry, empty, today, now) in rows {
+        let geo = Filled { side, tool, far };
+        let got = today_and_empty(name, &geo, carry, empty);
+        assert_eq!(
+            got,
+            (today.to_owned(), now.to_owned()),
+            "{name} side {side:?} tool {tool:?} far {far:?} carry {carry:?} empty {empty:?}"
+        );
+    }
+}
+
+/// #5608 follow-up: a one-hand move that is not aimed takes the hand its content names as its contact (a handshake
+/// and a high five reach the other's `hand_right`) when it is empty, else the other empty hand; a move whose content
+/// names no hand (a hug's `chest`, a press's surface) takes the first free, as before. Each row: the move, the hands
+/// holding nothing, the hand with none known empty ([`Moves::start`], the first free as before #5608) and the hand
+/// given them.
+#[test]
+fn an_unaimed_move_takes_the_hand_its_content_declares() {
+    const L: &str = "souls:hand-left";
+    const R: &str = "souls:hand-right";
+    let rows: &[(&str, &[&str], &str, &str)] = &[
+        // Both hands free: the declared right.
+        ("handshake", &[L, R], "left", "right"),
+        ("high_five", &[L, R], "left", "right"),
+        // A thing in the right hand: the empty left.
+        ("handshake", &[L], "left", "left"),
+        ("high_five", &[L], "left", "left"),
+        // A thing in the left hand: the declared right.
+        ("handshake", &[R], "left", "right"),
+        // Both hands full: the first free, as before.
+        ("handshake", &[], "left", "left"),
+        // No hand declared: unchanged.
+        ("hug", &[L, R], "left", "left"),
+        ("hug", &[R], "left", "right"),
+        ("press", &[L, R], "left", "left"),
+    ];
+    for &(name, empty, today, now) in rows {
+        let geo = Filled {
+            side: None,
+            tool: None,
+            far: None,
+        };
+        let got = today_and_empty(name, &geo, None, empty);
+        assert_eq!(
+            got,
+            (today.to_owned(), now.to_owned()),
+            "{name} empty {empty:?}"
+        );
+    }
+}

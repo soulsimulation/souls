@@ -155,10 +155,7 @@
         "milk": {
           "kind": "test:milk",
           "count": "milk",
-          "take": "take_milk",
-          "refill": {
-            "every_us": 3600000000
-          }
+          "take": "take_milk"
         }
       },
       "forms": {
@@ -220,10 +217,7 @@
         "apples": {
           "kind": "test:apple",
           "count": "apples",
-          "take": "take_apple",
-          "refill": {
-            "every_us": 60000000
-          }
+          "take": "take_apple"
         }
       },
       "forms": {
@@ -397,42 +391,6 @@
         "ok": false,
         "code": "closed",
         "reason": "test:wardrobe is closed; open it to take from it"
-      }
-    },
-    {
-      "name": "a_stall_refills_one_a_minute_up_to_its_cap",
-      "kind": "test:market_stall",
-      "refill": {
-        "stock": "apples",
-        "from": 3,
-        "us": 300000000
-      },
-      "expect": {
-        "count": 8
-      }
-    },
-    {
-      "name": "a_stall_never_refills_above_its_cap",
-      "kind": "test:market_stall",
-      "refill": {
-        "stock": "apples",
-        "from": 10,
-        "us": 3600000000
-      },
-      "expect": {
-        "count": 12
-      }
-    },
-    {
-      "name": "a_wardrobe_does_not_refill",
-      "kind": "test:wardrobe",
-      "refill": {
-        "stock": "coats",
-        "from": 2,
-        "us": 3600000000
-      },
-      "expect": {
-        "count": 2
       }
     }
   ]

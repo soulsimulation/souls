@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -230,14 +230,24 @@ fn sequence_of(m: &BTreeMap<u64, Value>) -> u64 {
 
 /// #1960: the sync copy seals at most once every `SEAL_EVERY`. A hashes request sooner after a seal answers from that
 /// seal, at its version, behind a receipt it follows; asked again `SEAL_EVERY` after the seal (the daemon's follow
-/// again), it sees the receipt's change, and a descent from either answer completes.
+/// again), it sees the receipt's change, and a descent from either answer completes. The sync thread's clock is the
+/// test's, moved on only where the test says, so "within" holds however slow the machine is (before, a loaded runner
+/// took 298 ms over the receipt and the requests, and the test found itself past `SEAL_EVERY`).
 #[test]
-#[allow(clippy::disallowed_methods)] // the sync thread's pace is real time, off the world's clock
+#[allow(clippy::disallowed_methods)] // the test's seal clock starts at the machine's now, off the world's clock
 fn a_hashes_request_within_seal_every_answers_the_last_seal_and_the_next_sees_the_receipt() {
     let built = toggles::World::build(1, 4, 0);
     let pairs = built.pairs.clone();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.tick = Duration::from_millis(10);
+    let (start, passed) = (std::time::Instant::now(), Arc::new(AtomicU64::new(0)));
+    cfg.seal_clock = Some(Arc::new({
+        let passed = Arc::clone(&passed);
+        move || start + Duration::from_millis(passed.load(Ordering::SeqCst))
+    }));
+    let pass = |d: Duration| {
+        passed.fetch_add(u64::try_from(d.as_millis()).unwrap(), Ordering::SeqCst);
+    };
     let w = answers::start(built.replica, toggles::rules(), Mem::default(), cfg)
         .expect("the world starts");
     let door = w.door();
@@ -263,8 +273,7 @@ fn a_hashes_request_within_seal_every_answers_the_last_seal_and_the_next_sees_th
     sync_by(&mut ask, &mut copy);
     // A change, then a hashes request past SEAL_EVERY: it seals, and sees the change.
     let first = receipt(0);
-    std::thread::sleep(worldd::SEAL_EVERY + Duration::from_millis(50));
-    let sealed_by = std::time::Instant::now();
+    pass(worldd::SEAL_EVERY + Duration::from_millis(50));
     let a = ask(hashes.clone());
     assert!(
         sequence_of(&a) >= first,
@@ -275,15 +284,11 @@ fn a_hashes_request_within_seal_every_answers_the_last_seal_and_the_next_sees_th
         1,
         "the first change, synced"
     );
-    // A second change and a hashes request within SEAL_EVERY of that seal: answered from it, behind the receipt.
+    // A second change and a hashes request within SEAL_EVERY of that seal (the seal clock not moved on): answered from
+    // it, behind the receipt.
     let second = receipt(1);
     let b = ask(hashes.clone());
     let behind = sync_by(&mut ask, &mut copy);
-    assert!(
-        sealed_by.elapsed() < worldd::SEAL_EVERY,
-        "the receipt and the requests came within SEAL_EVERY of the seal ({:?})",
-        sealed_by.elapsed()
-    );
     assert_eq!(sequence_of(&b), sequence_of(&a), "the last seal's version");
     assert!(
         sequence_of(&b) < second,
@@ -296,9 +301,7 @@ fn a_hashes_request_within_seal_every_answers_the_last_seal_and_the_next_sees_th
     );
     assert_eq!(behind.changed, 0, "a descent from the last seal completes");
     // Asked again SEAL_EVERY after the seal, as the daemon follows again: it sees the receipt's change.
-    std::thread::sleep(
-        worldd::SEAL_EVERY.saturating_sub(sealed_by.elapsed()) + Duration::from_millis(20),
-    );
+    pass(worldd::SEAL_EVERY);
     let c = ask(hashes);
     assert!(
         sequence_of(&c) >= second,

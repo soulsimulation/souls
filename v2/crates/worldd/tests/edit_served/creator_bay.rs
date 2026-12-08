@@ -619,6 +619,198 @@ async fn a_flight_placed_where_a_soul_stands_in_its_tread_lane_is_refused() {
     );
 }
 
+/// #6136: a thing that borrows a kind (field 27) is judged by that kind's bounds however it comes to borrow it, and
+/// a borrowed kind over an explicitly empty field 12 (a labelled part: no walk box) buries no one. With a Soul
+/// standing where a stair flight's tread lane would be, and two boxes of a kind with no bounds (one there, one 5 m
+/// away): a set of the near box's field 27 to the flight is refused `edit.would-bury`, naming the Soul, and leaves no
+/// field 27; the same set on the far box is accepted; a box placed there borrowing the flight is refused, and with an
+/// empty field 12 accepted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_borrowed_kind_is_judged_as_placed_and_an_empty_field_12_buries_no_one() {
+    let mut site = Site::serve_souls("creator-bay-borrow", 1).await;
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let g = site.w.ground;
+    let mut hand = Hand::new(&site.socket, &site.w, site.w.souls[0]);
+    let at = v3((x - 4_000) * 1000, 0, (z - 717) * 1000);
+    hand.walk_to(g, at);
+    let e = socket_end(&mut hand.s);
+    assert_eq!(e.kind, 1, "the Soul to the place: {e:?}");
+    let body = body_of(&site.w, site.w.souls[0]);
+    let (_, feet) = body_on(&site.w, body);
+    let (_, rules) = served_copy(&site.w);
+    let boxed = Name::new(
+        rules
+            .kinds
+            .keys()
+            .find(|k| replica::world_model::plain(k) == "testworld:box")
+            .expect("the box kind"),
+    )
+    .unwrap();
+    let flight = || Value::Text(Name::new("mars:stair_flight").unwrap());
+    let a_box = |name: u64, position: Vec3, fields: BTreeMap<u64, Value>| Op::Place {
+        name,
+        kind: boxed.clone(),
+        parent: Ref::Node(g),
+        at: Spot {
+            slot: None,
+            position,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: g,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields,
+    };
+    let (here, away) = (
+        v3(feet.x + 300_000, 0, feet.z),
+        v3(feet.x - 5_000_000, 0, feet.z),
+    );
+    let mut sequence = 0;
+    let got = site
+        .edit_next(
+            &mut sequence,
+            vec![
+                a_box(1, here, BTreeMap::new()),
+                a_box(2, away, BTreeMap::new()),
+            ],
+        )
+        .await;
+    assert_eq!(got.kind, 1, "two boxes of no bounds: {got:?}");
+    let (near, far) = (got.names[&1], got.names[&2]);
+    let set = |node: Id| Op::Set {
+        node: Ref::Node(node),
+        field: 27,
+        to: flight(),
+    };
+    let got = site.edit_next(&mut sequence, vec![set(near)]).await;
+    refused_as(
+        &got,
+        "edit.would-bury",
+        "the near box set to borrow the flight",
+    );
+    assert!(
+        got.detail.contains(&replica::world_model::show(body)),
+        "names the Soul: {got:?}"
+    );
+    let field_27 = |w: &Seeded, node: Id| {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        t.node(t.handle(node).unwrap())
+            .unwrap()
+            .fields()
+            .get(&27)
+            .cloned()
+    };
+    assert_eq!(
+        field_27(&site.w, near),
+        None,
+        "the refused set wrote nothing"
+    );
+    let got = site.edit_next(&mut sequence, vec![set(far)]).await;
+    assert_eq!(got.kind, 1, "the far box set to borrow the flight: {got:?}");
+    assert_eq!(
+        field_27(&site.w, far),
+        Some(flight()),
+        "the far box borrows the flight"
+    );
+    let got = site
+        .edit_next(
+            &mut sequence,
+            vec![a_box(1, here, BTreeMap::from([(27, flight())]))],
+        )
+        .await;
+    refused_as(
+        &got,
+        "edit.would-bury",
+        "a box placed on the Soul borrowing the flight",
+    );
+    let got = site
+        .edit_next(
+            &mut sequence,
+            vec![a_box(
+                1,
+                here,
+                BTreeMap::from([(27, flight()), (12, Value::Array(Vec::new()))]),
+            )],
+        )
+        .await;
+    assert_eq!(
+        got.kind, 1,
+        "a part on the Soul borrowing the flight, its field 12 empty: {got:?}"
+    );
+    // A thing's own kind's bounds are judged whatever it borrows: a drawn flight, its field 12 empty, borrowing
+    // itself or a kind with no entry, is refused on the Soul.
+    for lent in [flight(), Value::Text(Name::new("testworld:box").unwrap())] {
+        let flown = Op::Place {
+            name: 1,
+            kind: site.kinds["mars:stair_flight"].clone(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: here,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(27, lent), (12, Value::Array(Vec::new()))]),
+        };
+        let got = site.edit_next(&mut sequence, vec![flown]).await;
+        refused_as(
+            &got,
+            "edit.would-bury",
+            "a flight on the Soul, its field 12 empty, borrowing a kind",
+        );
+    }
+    // A field 12 emptied later in the batch does not count: the place borrowing the flight with no field 12 of its
+    // own brings the flight's floors and stair, so it is judged by the flight's bounds and refused.
+    let hall = Name::new(
+        rules
+            .kinds
+            .keys()
+            .find(|k| replica::world_model::plain(k) == "testworld:hall")
+            .expect("the hall kind"),
+    )
+    .unwrap();
+    let got = site
+        .edit_next(
+            &mut sequence,
+            vec![
+                Op::Place {
+                    name: 1,
+                    kind: hall,
+                    parent: Ref::Node(g),
+                    at: Spot {
+                        slot: None,
+                        position: here,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: g,
+                            height: 0,
+                        },
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(27, flight())]),
+                },
+                Op::Set {
+                    node: Ref::New(1),
+                    field: 12,
+                    to: Value::Array(Vec::new()),
+                },
+            ],
+        )
+        .await;
+    refused_as(
+        &got,
+        "edit.would-bury",
+        "a hall on the Soul borrowing the flight, its field 12 emptied later in the batch",
+    );
+}
+
 /// The two-bay row's plan (`content/kinds/construction/deck_row_2.json`, E301): each place's number, the kind it
 /// admits and the places its `joins` name, by place name, in place number order (frames, beams, joists, sheets, the
 /// stair: the order a crew builds it).

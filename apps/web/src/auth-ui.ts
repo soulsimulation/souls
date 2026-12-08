@@ -10,14 +10,23 @@ export function configuredSignIn(cfg:{authProvider?:'clerk'|'privy'|'none';privy
  return cfg.authProvider==='clerk'?!!cfg.clerkPublishableKey&&!!cfg.clerkIssuer:!!cfg.privyAppId||devSignIn&&!!cfg.devAuth;
 }
 
-/** Raw-world bootstrap prompt; full runtime instructions live in the installed skill. */
-export function agentOnboarding(worldUrl:string,worldName?:string,windowCode?:string|null){
+/** A Soul's name as the directory keeps it (`is_name`, v2/crates/directoryd/src/pairing/mod.rs), trimmed: at least one
+ * character and none a control character; the New Soul dialog allows at most 32 (#6565). */
+export const SOUL_NAME_MAX=32;
+export function soulNameOk(name:string):boolean{
+ const n=[...name.trim()];
+ return n.length>=1&&n.length<=SOUL_NAME_MAX&&!n.some(c=>/\p{Cc}/u.test(c));
+}
+/** #6565: the one line that sends a person's agent to make a Soul, the same on the New Soul dialog, the home page, the
+ * docs and the README. With a name the directory's rule accepts, it names the Soul; otherwise the agent chooses one. */
+export function agentOnboarding(worldUrl:string,worldName?:string,windowCode?:string|null,name?:string|null){
  // The world slug is the path's first `/w/<slug>` (a launcher base such as `/worlds` may precede it).
  const base=worldUrl.replace(/\/+$/,''),key=new URL(base).pathname.match(/\/w\/([a-z][a-z0-9-]{0,31})(?:\/|$)/)?.[1];
  const world=worldTitle(worldName,key);
  // lane PUX: the signed-in window's code, so the agent's request comes up in this window (instructions.md?for=CODE)
  const instructionsUrl=base+'/instructions.md'+(windowCode&&/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(windowCode)?'?for='+windowCode:'');
- return {world,instructionsUrl,text:`Read the instructions at ${instructionsUrl} to create a new soul in the world ${world}.`};
+ const soul=name&&soulNameOk(name)?name.trim():null;
+ return {world,instructionsUrl,name:soul,text:`Read ${instructionsUrl} and make me a Soul${soul?` named ${soul}`:''} in ${world}.`};
 }
 export function agentQuickstart(worldUrl:string,worldName?:string):string{return agentOnboarding(worldUrl,worldName).text;}
 

@@ -7,8 +7,12 @@
 //! - **Time:** the parent waits at most its bound, then kills the child. On Linux the child's CPU limit is set too.
 //!
 //! Either way the file is refused, `upload.check-limit`; nothing a file does reaches the parent.
+//!
+//! **Walkable tops (#5916)** are measured by the same program in its tops mode ([`Checker::tops`]: `assets-check tops
+//! <memory> <most bytes> [<fit x, y, z as f64 bits>]`), under the same bounds: past them, `tops.limit`.
 
 use crate::check::{Checked, Format, Limits, Refused};
+use crate::tops::{Row, Tops};
 use replica::ids::{Hash, Purpose};
 use replica::rules::json::{self, Value as Json};
 use std::io::{Read, Write};
@@ -38,6 +42,19 @@ pub const CODES: [&str; 14] = [
     "upload.texture-pixels",
     "upload.too-complex",
     "upload.compressed-mesh",
+];
+
+/// The first argument that puts `assets-check` in its tops mode.
+pub const TOPS_MODE: &str = "tops";
+/// A tops measurement the child did not finish within its bounds (or whose answer did not read).
+pub const TOPS_LIMIT: &str = "tops.limit";
+/// Every code the tops mode gives, so the child's text maps back to one.
+pub const TOPS_CODES: [&str; 5] = [
+    "tops.invalid",
+    "tops.unsupported",
+    "tops.too-large",
+    "tops.too-many-cells",
+    TOPS_LIMIT,
 ];
 
 /// How to run the check: the `assets-check` program, the file's limits and the process's bounds.
@@ -87,9 +104,49 @@ impl Checker {
                 peak: None,
             };
         }
+        let mut args = self.limits.to_args();
+        args.push(self.memory.to_string());
+        match self.run(&args, file) {
+            Ok(out) => read_answer(&out)
+                .unwrap_or_else(|| limit_hit("the check's answer did not read".into())),
+            Err(detail) => limit_hit(detail),
+        }
+    }
+
+    /// The walkable tops of `glb` fitted to `fit` (`crate::tops::measure`), measured in a child process under the same
+    /// bounds as the check, so a model that would run long or grow large ends only the child: refused
+    /// [`TOPS_LIMIT`]. A file over the check's byte limit is refused `tops.too-large` without a child.
+    pub fn tops(&self, glb: &[u8], fit: Option<[f64; 3]>) -> Result<Tops, Refused> {
+        if glb.len() as u64 > self.limits.bytes {
+            return Err(Refused {
+                code: "tops.too-large",
+                measured: Some(glb.len() as u64),
+                limit: Some(self.limits.bytes),
+                detail: "bytes".into(),
+            });
+        }
+        let mut args = vec![
+            TOPS_MODE.to_owned(),
+            self.memory.to_string(),
+            self.limits.bytes.to_string(),
+        ];
+        // Each side as its bits, so the child fits to the very same box.
+        args.extend(fit.iter().flatten().map(|v| v.to_bits().to_string()));
+        let limit = |detail: String| Refused {
+            code: TOPS_LIMIT,
+            measured: None,
+            limit: None,
+            detail,
+        };
+        let out = self.run(&args, glb).map_err(limit)?;
+        read_tops(&out).unwrap_or_else(|| Err(limit("the tops answer did not read".into())))
+    }
+
+    /// Runs the child with `args`, `input` on its standard input, under the memory and time bounds: its whole
+    /// output, or why it gave none.
+    fn run(&self, args: &[String], input: &[u8]) -> Result<Vec<u8>, String> {
         let mut cmd = Command::new(&self.program);
-        cmd.args(self.limits.to_args())
-            .arg(self.memory.to_string())
+        cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -114,13 +171,12 @@ impl Checker {
                 });
             }
         }
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => return limit_hit(format!("the check did not start: {e}")),
-        };
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("the check did not start: {e}"))?;
         let mut stdin = child.stdin.take().expect("piped");
         let mut stdout = child.stdout.take().expect("piped");
-        let input = file.to_vec();
+        let input = input.to_vec();
         std::thread::spawn(move || {
             // A child that ends early closes its end; that is its answer, not an error here.
             let _ = stdin.write_all(&input);
@@ -137,17 +193,17 @@ impl Checker {
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return limit_hit(format!("the check ran past {} ms", self.time.as_millis()));
+                return Err(format!("the check ran past {} ms", self.time.as_millis()));
             }
         };
         let status = child.wait();
         if !status.as_ref().is_ok_and(|s| s.success()) {
-            return limit_hit(format!(
+            return Err(format!(
                 "the check ended without an answer ({status:?}): over {} bytes of memory or broken",
                 self.memory
             ));
         }
-        read_answer(&out).unwrap_or_else(|| limit_hit("the check's answer did not read".into()))
+        Ok(out)
     }
 }
 
@@ -227,4 +283,89 @@ fn read_answer(out: &[u8]) -> Option<Ran> {
         })
     };
     Some(Ran { result, peak })
+}
+
+/// The tops mode's answer: one line of JSON, `{"ok": true, "floors": [[top, x0, z0, x1, z1], ..], "higher": [..]}`
+/// or the refusal as the check writes one.
+pub fn write_tops(out: &mut impl Write, result: &Result<Tops, Refused>) -> std::io::Result<()> {
+    let n = |x: i64| Json::Int(i128::from(x));
+    let rows = |rs: &[Row]| {
+        Json::Arr(
+            rs.iter()
+                .map(|r| {
+                    Json::Arr(vec![
+                        n(r.top_mm),
+                        n(r.lo_mm[0]),
+                        n(r.lo_mm[1]),
+                        n(r.hi_mm[0]),
+                        n(r.hi_mm[1]),
+                    ])
+                })
+                .collect(),
+        )
+    };
+    let opt = |x: Option<u64>| x.map_or(Json::Null, |x| Json::Int(i128::from(x)));
+    let line = match result {
+        Ok(t) => Json::Obj(vec![
+            ("ok".into(), Json::Bool(true)),
+            ("floors".into(), rows(&t.floors)),
+            ("higher".into(), rows(&t.higher)),
+        ]),
+        Err(r) => Json::Obj(vec![
+            ("ok".into(), Json::Bool(false)),
+            ("code".into(), Json::s(r.code)),
+            ("measured".into(), opt(r.measured)),
+            ("limit".into(), opt(r.limit)),
+            ("detail".into(), Json::s(&r.detail)),
+        ]),
+    };
+    out.write_all(line.to_json().as_bytes())?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
+fn read_tops(out: &[u8]) -> Option<Result<Tops, Refused>> {
+    let nl = out.iter().position(|&b| b == b'\n')?;
+    let line = json::parse(std::str::from_utf8(&out[..nl]).ok()?).ok()?;
+    if !line.get("ok")?.truthy() {
+        let code = line.get("code")?.str()?;
+        let num = |k: &str| match line.get(k) {
+            Some(Json::Int(x)) => u64::try_from(*x).ok(),
+            _ => None,
+        };
+        return Some(Err(Refused {
+            code: TOPS_CODES.iter().find(|c| **c == code)?,
+            measured: num("measured"),
+            limit: num("limit"),
+            detail: line.get("detail")?.str()?.to_owned(),
+        }));
+    }
+    let rows = |k: &str| -> Option<Vec<Row>> {
+        line.get(k)?
+            .arr()?
+            .iter()
+            .map(|r| {
+                let v: Vec<i64> = r
+                    .arr()?
+                    .iter()
+                    .map(|x| match x {
+                        Json::Int(i) => i64::try_from(*i).ok(),
+                        _ => None,
+                    })
+                    .collect::<Option<_>>()?;
+                let [top_mm, x0, z0, x1, z1] = v[..] else {
+                    return None;
+                };
+                Some(Row {
+                    top_mm,
+                    lo_mm: [x0, z0],
+                    hi_mm: [x1, z1],
+                })
+            })
+            .collect()
+    };
+    Some(crate::tops::capped(Tops {
+        floors: rows("floors")?,
+        higher: rows("higher")?,
+    }))
 }

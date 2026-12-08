@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { CASES } from './cases.mjs';
-import { commandFrom, lineFor, metresTo, sceneOf } from './join-once.mjs';
+import { commandFrom, floorOf, lineFor, metresTo, sceneOf } from './join-once.mjs';
 
 const entryOf = (c) => JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8'));
 
@@ -177,6 +177,56 @@ test('#5881: one lecture with any aid beside it: each aid shows and clears from 
       assert.deepEqual(speaker.beforeLeave, ['act', 'clear:{aid}', '--wait']);
     }
   }
+});
+
+test('#6091: the panel: two speakers, a moderator and three listeners pass the floor, one of them silent while it holds it', () => {
+  const c = CASES.panel, e = entryOf(c);
+  assert.equal(e.kind, 'eden:hall_panel');
+  assert.equal(e.roles.speaker.need, 'required');
+  assert.equal(e.roles.moderator.need, 'replaceable');
+  assert.equal(e.roles.listener.need, 'optional');
+  assert.equal(e.roles.now.floor, 'floor');
+  assert.equal(e.links.floor.most, 1);
+  // the floor is whoever took it last: taking it takes it down from all, then links the actor (#6092)
+  assert.deepEqual(e.forms.take_the_floor.effects.map((x) => [x.change, x.from]), [['unlink', 'all'], ['link', 'actor']]);
+  assert.deepEqual(e.forms.take_the_floor.who, { link: 'speaker' });
+  assert.deepEqual(e.forms.open_the_floor.who, { link: 'moderator' });
+  // one command each: the speakers and the moderator by role, the listeners by the plain join
+  assert.deepEqual(c.people.map((p) => p.role ?? null), ['speaker', 'speaker', 'moderator', null, null, null]);
+  // each Soul looks different: the speakers keep the default body (#5848), each with its own look; the others a preset
+  const looks = c.people.map((p) => p.body ?? `default:${p.look}`);
+  assert.equal(new Set(looks).size, c.people.length, 'each Soul in a different body');
+  for (const p of c.people.filter((x) => x.role === 'speaker')) assert.ok(p.look && !p.body, `${p.name} keeps the default body with a look`);
+  // the turns, replayed on the floor's own rule: each expected holder follows from the one before
+  let floor = 'open', passes = 0, silent = null, takenFromSilent = false;
+  for (const t of c.turns) {
+    const by = c.people.find((p) => p.name === t.person);
+    if (t.silent) { assert.equal(floor, t.person, 'a Soul goes silent while it holds the floor'); silent = t.person; continue; }
+    if (t.back) { assert.equal(silent, t.person); silent = null; continue; }
+    assert.notEqual(t.person, silent, 'a silent Soul sends nothing');
+    const form = t.words[1].split(':')[0], was = floor;
+    assert.ok(e.forms[form], `${form} is a form of the panel`);
+    floor = form === 'take_the_floor' ? t.person : 'open';
+    if (form === 'take_the_floor') assert.equal(by.role, 'speaker');
+    if (form === 'open_the_floor') assert.equal(by.role, 'moderator');
+    if (form === 'take_the_floor' && was !== 'open' && was !== t.person) passes++;
+    if (form === 'take_the_floor' && was === silent) takenFromSilent = true;
+    assert.equal(t.floor, floor, `after ${t.person} ${form}`);
+  }
+  assert.ok(passes >= 2, `the floor passes between the speakers at least twice (${passes})`);
+  assert.ok(takenFromSilent, 'the other speaker takes the floor from the silent one');
+  assert.equal(silent, null, 'the silent one answers again before anyone leaves');
+  assert.equal(c.people.find((p) => p.name === c.observer).role, 'moderator', 'the observer reads the floor and never holds it');
+  const { template } = sceneOf(c);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/hall_panel@1', 'core/bench@1', 'core/bench@1']);
+});
+
+test('#6091: who has the floor, read from a look line', () => {
+  assert.equal(floorOf('the panel (p1, 3.2 m, speakers Ada and Bo, moderator Cy, Bo has the floor) has free places: listener (2). Joining walks you to your place: `join p1 speaker` or `join p1`'), 'Bo');
+  assert.equal(floorOf('you are the moderator at the panel (p1), Ada has the floor: stay as long as you like; to go: `leave p1`'), 'Ada');
+  assert.equal(floorOf('you are the speaker at the panel (p1), you have the floor: stay as long as you like; to go: `leave p1`'), 'you');
+  assert.equal(floorOf('you are the listener at the panel (p1), the floor is open: stay as long as you like; to go: `leave p1`'), 'open');
+  assert.equal(floorOf('the hall lecture (l1, 3.2 m, speaker Sol) has free places: listener (4). `join l1`'), null, 'a lecture says nothing of a floor');
 });
 
 test('#5381: how far a thing is, read from look\'s here list', () => {

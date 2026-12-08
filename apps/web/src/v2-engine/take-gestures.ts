@@ -3,28 +3,25 @@
 // body's take activity, from the move's start to its end, or to the run's ending when that comes first. Pure.
 
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
 import type { MoveRec } from './source/source.ts';
+import { DRAWS } from './draws.generated.ts';
 
-/** Old activity ids by content move name (`content/moves`); the rest of the moves are not gestures and draw nothing. */
-const GESTURES: Readonly<Record<string, string>> = {
-  wave: 'wave', bow: 'bow', clap: 'clap', nod: 'nod', shake_head: 'shake-head', cheer: 'cheer', point: 'point',
-  dance: 'dance', jump: 'jump', stretch: 'stretch',
-  // 0.134 B2: each its own pose, never another move's (shrug, look-around, slump, look and touch were drawn for this).
-  shrug: 'shrug', look_around: 'look-around', slump: 'slump', look: 'look', touch: 'touch', press: 'operate',
-  jumping_jacks: 'jumping-jacks', yoga: 'yoga', push_ups: 'pushups', sit_ups: 'situps', sing: 'sing', listen: 'listen',
-  tell_story: 'tell-story', stargaze: 'stargaze',
-  // 0.134 B4: lane T's touches, aimed at the other member (the take faces it and names it the partner).
-  handshake: 'handshake', hug: 'hug', high_five: 'high-five',
-};
-/** Only named upper-body moves may overlay an authoritative seat; this adapter stays independent of scene modules. */
-const WHOLE_BODY:ReadonlySet<string>=new Set(['dance','jump','stretch','jumping-jacks','yoga','pushups','situps','stargaze']);
-export const SEATED_GESTURES:ReadonlySet<string>=new Set([...Object.values(GESTURES).filter(a=>!WHOLE_BODY.has(a)),'read']);
-/** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose. */
-const HOLDS: ReadonlySet<string> = new Set(['hold_hand']);
-/** 0.134 T3: looped activities a dance on the beat repeats, one record a cycle, the next on the next whole beat after
- *  each ends. A cycle is drawn on until the next begins (at most a beat later), so the loop never drops to idle between
- *  cycles; the last one, when the member leaves, plays on that much past its end. */
-export const LOOPS: ReadonlySet<string> = new Set(['dance']);
+/** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
+ *  (`content/draws/<move>.json`, `draws.generated.ts`): the old renderer's pose its `pose` names, or, for a drawing made of
+ *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none. */
+const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && d.activity);
+export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries(DRAWN.map(([move, d]) => [move, d.activity!]));
+/** Only moves whose drawing is not whole-body (`seated_ok`) may overlay an authoritative seat; and a reading. */
+export const SEATED_GESTURES: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read']);
+/** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose (`hold`). */
+const HOLDS: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.hold).map(([m]) => m));
+/** 0.134 T3: looped activities (a drawing's `loop`) a dance on the beat repeats, one record a cycle, the next on the next
+ *  whole beat after each ends. A cycle is drawn on until the next begins (at most a beat later), so the loop never drops
+ *  to idle between cycles; the last one, when the member leaves, plays on that much past its end. */
+export const LOOPS: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.loop).map(([m]) => GESTURES[m]));
+/** Activities of moves that touch another body (a drawing's `pair`): the director frames both. */
+export const PAIRED: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.pair).map(([m]) => GESTURES[m]));
 /** How long a looped cycle is drawn past its end: a beat and a little (beats are about half a second), µs. */
 export const LOOP_HOLD = 700_000;
 
@@ -33,7 +30,7 @@ export const LOOP_HOLD = 700_000;
  *  when it began, world x and z in mm; whether it holds that body's hand. */
 /** The existing humanoid resource names, with the move’s authoritative phase times in world µs. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; end: number; cut?: number; current?: boolean };
-export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string };
+export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string };
 
 export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
 
@@ -111,7 +108,8 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], end: last } : undefined;
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
-  return { ...(press ? { press } : {}), ...(point ? { point } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
+  const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
+  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
 
 /** Cosmetic named-target bearing only, metres/world µs. Retain the existing half-second point return. */
@@ -157,6 +155,18 @@ export function gestureNow(gestures: readonly Gesture[] | undefined, t: number):
 export function towardAt(gestures: readonly Gesture[] | undefined, t: number): [number, number] | null {
   const toward = gestureNow(gestures, t)?.toward;
   return toward ? [toward[0], toward[1]] : null;
+}
+
+/** How long a one-hand gesture's recorded hand still names the arm after its end, µs: past a wave's own return
+ *  (wave-blend.ts, 2 s) and a gesture's crossfade back to rest, so the arm that lowers is the arm that rose. */
+export const HAND_RETURN = 2_500_000;
+/** #6028: the hand the world recorded for the newest begun one-hand gesture (ONE_HAND_GESTURES), while it plays and
+ *  returns. Other moves (a look or a nod over a wave, a point on its own arm) leave it as it is. Null when that gesture
+ *  names two hands or none, or there is none (drawn as it always was). */
+export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  let g: Gesture | undefined;
+  for (const candidate of gestures ?? []) if (candidate.start <= t && candidate.activity && ONE_HAND_GESTURES.has(candidate.activity)) g = candidate;
+  return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 
 /** The activity of the gesture playing at world time t, or null (none, or a hand hold). */

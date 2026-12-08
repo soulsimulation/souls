@@ -77,7 +77,7 @@ fn a3_the_card_shows_the_request_and_nothing_is_approved_without_the_owner() {
 }
 
 #[test]
-fn a4_a_connected_soul_is_refused_naming_its_device_unless_forced() {
+fn a4_the_owners_approval_moves_a_connected_soul_and_no_other_account_can_take_it() {
     let (p, tokens) = store();
     let Poll::Token {
         token: first,
@@ -86,39 +86,51 @@ fn a4_a_connected_soul_is_refused_naming_its_device_unless_forced() {
     else {
         panic!("paired")
     };
-    // Unforced: refused at approval, naming the device, and the daemon hears the same at its poll.
-    let (secret, code) = ask(&p, "garage mini", Some(&grant), false, T0 + 100);
+    let hash = |t: &str| to_hex(&sha256(t.as_bytes()));
+    // Another account cannot take it, forced or not.
+    for force in [false, true] {
+        let (secret, code) = ask(&p, "stranger", Some(&grant), force, T0 + 120);
+        assert_eq!(
+            p.approve("acct_other", &code, T0 + 120),
+            Err(("not-yours", None))
+        );
+        assert_eq!(
+            p.poll(&secret, T0 + 130),
+            Poll::Refused("not-yours".into(), None)
+        );
+    }
+    assert_eq!(p.stored_hashes(), vec![(grant.clone(), hash(&first))]);
+    // #6304 G2: unforced, the card shows where it is now, and the owner's approval moves it: the new device holds it,
+    // and the old token's hash is gone (its next intent is refused).
+    let (_, code) = ask(&p, "garage mini", Some(&grant), false, T0 + 100);
     let card = p.show("acct_owner", &code, T0 + 100).expect("a card");
     assert_eq!(card.connected.as_deref(), Some("studio laptop"));
-    assert_eq!(
-        p.approve("acct_owner", &code, T0 + 100),
-        Err(("soul-connected", Some("studio laptop".into())))
-    );
-    assert_eq!(
-        p.poll(&secret, T0 + 110),
-        Poll::Refused("soul-connected".into(), Some("studio laptop".into()))
-    );
-    // Another account cannot take it, forced or not.
-    let (_, code) = ask(&p, "stranger", Some(&grant), true, T0 + 120);
-    assert_eq!(
-        p.approve("acct_other", &code, T0 + 120),
-        Err(("not-yours", None))
-    );
-    // Forced: the new device holds it, and the old token's hash is gone.
+    let _ = p.decline("acct_owner", &code, T0 + 100);
     let Poll::Token { token: second, .. } = pair(
         &p,
         "acct_owner",
         "garage mini",
         Some(&grant),
-        true,
+        false,
         T0 + 200,
+    ) else {
+        panic!("moved by the approval")
+    };
+    let file = std::fs::read_to_string(&tokens).expect("the tokens file");
+    assert!(file.contains(&hash(&second)) && !file.contains(&hash(&first)));
+    assert_eq!(p.stored_hashes(), vec![(grant.clone(), hash(&second))]);
+    // Forced, as before: the same move back.
+    let Poll::Token { token: third, .. } = pair(
+        &p,
+        "acct_owner",
+        "studio laptop",
+        Some(&grant),
+        true,
+        T0 + 300,
     ) else {
         panic!("forced")
     };
-    let file = std::fs::read_to_string(&tokens).expect("the tokens file");
-    let hash = |t: &str| to_hex(&sha256(t.as_bytes()));
-    assert!(file.contains(&hash(&second)) && !file.contains(&hash(&first)));
-    assert_eq!(p.stored_hashes(), vec![(grant.clone(), hash(&second))]);
+    assert_eq!(p.stored_hashes(), vec![(grant.clone(), hash(&third))]);
     // An unconnected Soul (held, no device) moves freely.
     let free = "soul-0123456789abcdef0123456789abcdef-4";
     p.register(free, "acct_owner").expect("registered");
@@ -207,23 +219,38 @@ fn a_code_that_is_not_ascii_is_a_wrong_guess_and_breaks_nothing() {
 }
 
 #[test]
-fn an_old_approval_does_not_take_a_soul_connected_since() {
+fn an_old_approval_never_takes_the_seat_from_a_newer_one_and_one_token_stands() {
     let (p, _) = store();
     let free = "soul-0123456789abcdef0123456789abcdef-5";
     p.register(free, "acct_owner").expect("registered");
     // Approved while the Soul was free, not yet collected...
     let (late, late_code) = ask(&p, "garage mini", Some(free), false, T0);
     assert!(p.approve("acct_owner", &late_code, T0).is_ok());
-    // ...then another device pairs it and collects first.
-    assert!(matches!(
-        pair(&p, "acct_owner", "studio laptop", Some(free), false, T0 + 1),
-        Poll::Token { .. }
-    ));
+    // ...then the owner approves another device, which collects first.
+    let Poll::Token { token, .. } =
+        pair(&p, "acct_owner", "studio laptop", Some(free), false, T0 + 1)
+    else {
+        panic!("the newer approval collects")
+    };
+    // #6304 G2: the older approval is superseded; the device that comes back later does not take the seat.
     assert_eq!(
         p.poll(&late, T0 + 10),
-        Poll::Refused("soul-connected".into(), Some("studio laptop".into()))
+        Poll::Refused("superseded".into(), None)
     );
-    assert_eq!(p.stored_hashes().len(), 1);
+    assert_eq!(
+        p.stored_hashes(),
+        vec![(free.to_string(), to_hex(&sha256(token.as_bytes())))]
+    );
+    // An approval given after the seat moved still moves it: the owner's latest answer holds it.
+    let (next, next_code) = ask(&p, "garage mini", Some(free), false, T0 + 20);
+    assert!(p.approve("acct_owner", &next_code, T0 + 20).is_ok());
+    let Poll::Token { token, .. } = p.poll(&next, T0 + 30) else {
+        panic!("the owner's newest approval moves it")
+    };
+    assert_eq!(
+        p.stored_hashes(),
+        vec![(free.to_string(), to_hex(&sha256(token.as_bytes())))]
+    );
 }
 
 #[test]
@@ -2424,9 +2451,8 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
     // Someone else's account is refused.
     let (_, code) = request(Some("my-mars-lab-2"), 2);
     assert_eq!(approve("Bea", &code).1["refused"], "not-the-creator");
-    // The creator approves, by each of the world's keys (each before any of them connected: a second approval once
-    // the agent holds the world's token is `soul-connected` unless forced), and its agent is handed a creator token
-    // for that world.
+    // The creator approves, by each of the world's keys (#6304 G2: a later approval moves the seat to its device),
+    // and its agent is handed a creator token for that world.
     let mut approved = Vec::new();
     for (n, key) in [
         (3, "my-mars-lab-2"),
@@ -2477,6 +2503,71 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
         &json!({"test_person": "Bea"}),
     );
     assert_eq!(mine["souls"][0]["world"], "my-mars-lab-2", "{mine}");
+
+    // #6304 G2: the creator's agent is connected for this world now; a new device's request, unforced, is approvable
+    // like any other, and approving it moves the creator's seat there.
+    use serde_json::Value;
+    let ask_raw = |n: u8, force: bool, replaces: Option<&str>| {
+        let secret = to_hex(&[n; 32]);
+        let mut ask = json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "garage mini",
+                             "label": "souls-god.mjs", "scope": "creator", "creator": grant,
+                             "world": "my-mars-lab-2", "force": force});
+        if let Some(r) = replaces {
+            ask["replaces"] = json!(r);
+        }
+        let (status, asked) = served(&addr, "/v1/pair/request", None, &ask);
+        (status, asked, secret)
+    };
+    let before = tokens();
+    let (status, asked, secret) = ask_raw(20, false, None);
+    assert_eq!(status, 200, "{asked}");
+    assert_eq!(
+        approve("Ada", asked["code"].as_str().unwrap()),
+        (200, json!({"approved": true, "soul": grant}))
+    );
+    let Poll::Token { token, .. } = p.poll(&secret, now() + INTERVAL + 1) else {
+        panic!("the new device holds the creator grant")
+    };
+    let moved = format!("{grant} {}", to_hex(&sha256(token.as_bytes())));
+    assert!(
+        tokens().contains(&moved) && !before.contains(&moved),
+        "{}",
+        tokens()
+    );
+    // Someone else still cannot take it.
+    let (_, asked, _) = ask_raw(24, false, None);
+    assert_eq!(
+        approve("Bea", asked["code"].as_str().unwrap()).1["refused"],
+        "not-the-creator"
+    );
+    // Forced, the same (a request's force no longer matters).
+    let (status, first, old) = ask_raw(21, true, None);
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["replaced"], Value::Null);
+    // #6304 A3: the same home asks again (proved by the old request's secret): the old one is superseded, never
+    // silently overwritten; its daemon and its card hear `superseded`, and approving it is refused.
+    let (status, second, _) = ask_raw(22, true, Some(&old));
+    assert_eq!(status, 200, "{second}");
+    assert_eq!(second["replaced"], first["code"]);
+    assert_eq!(
+        p.poll(&old, now() + 2 * INTERVAL + 2),
+        Poll::Refused("superseded".into(), None)
+    );
+    assert_eq!(
+        approve("Ada", first["code"].as_str().unwrap()).1["refused"],
+        "already-refused"
+    );
+    let Ok(Shown::Answered(tomb)) = p.shown("acct_x", first["code"].as_str().unwrap(), now())
+    else {
+        panic!("the old card says it was answered")
+    };
+    assert_eq!(
+        (tomb.state, tomb.refusal.as_deref()),
+        ("refused", Some("superseded"))
+    );
+    // A secret that names no pending request supersedes nothing.
+    let (status, third, _) = ask_raw(23, true, Some(&to_hex(&[99; 32])));
+    assert_eq!((status, third["replaced"].clone()), (200, Value::Null));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -3032,4 +3123,221 @@ fn a5958_the_owner_lists_and_deletes_by_sign_in() {
         ),
         (200, json!({"deleted": true, "id": id}))
     );
+}
+
+/// #6584: the rows a request's code has in its table and each side table (request, world, former, name, answer), and
+/// whether its secret has a poll entry and its code an asker entry.
+fn kept(p: &Pairing, code: &str, secret: &str) -> ([usize; 5], bool, bool) {
+    let db = p.db.lock().expect("the store");
+    let count = |table: &str| -> usize {
+        db.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE code = ?1"),
+            params![code],
+            |r| r.get::<_, i64>(0),
+        )
+        .expect("a count") as usize
+    };
+    let rows = [
+        count("pair_requests_v1"),
+        count("pair_request_worlds_v1"),
+        count("pair_request_formers_v1"),
+        count("pair_request_names_v1"),
+        count("pair_answered_v1"),
+    ];
+    let polled = p
+        .polls
+        .lock()
+        .expect("polls")
+        .contains_key(&sha256(secret.as_bytes()));
+    let asked = p.askers.lock().expect("askers").contains_key(code);
+    (rows, polled, asked)
+}
+
+const DAY: u64 = 86_400;
+
+#[test]
+fn a1_6584_an_unanswered_request_and_everything_it_has_are_deleted_after_seven_days() {
+    let (p, _) = store();
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    p.ask_world(&code, "mars").expect("a world");
+    p.ask_former(&code, "s_former").expect("a former id");
+    p.ask_name(&code, "Rowan").expect("a name");
+    p.ask_from(&code, std::net::IpAddr::from([192, 0, 2, 7]), T0);
+    assert_eq!(kept(&p, &code, &secret), ([1, 1, 1, 1, 0], true, true));
+    assert_eq!(p.sweep(T0 + 6 * DAY).expect("swept"), Swept::default());
+    assert_eq!(kept(&p, &code, &secret), ([1, 1, 1, 1, 0], true, true));
+    assert_eq!(p.sweep(T0 + PENDING_FOR).expect("swept"), Swept::default());
+    let swept = p.sweep(T0 + PENDING_FOR + 1).expect("swept");
+    assert_eq!(
+        swept,
+        Swept {
+            unanswered: 1,
+            ..Swept::default()
+        }
+    );
+    assert_eq!(kept(&p, &code, &secret), ([0; 5], false, false));
+    // Its daemon's next poll is answered as for a code never issued; it asks again.
+    assert_eq!(
+        p.poll(&secret, T0 + PENDING_FOR + 2),
+        Poll::Refused("unknown-request".into(), None)
+    );
+    assert!(p.polls.lock().expect("polls").is_empty());
+}
+
+#[test]
+fn a2_6584_a_refused_request_goes_a_day_after_its_answer_and_approved_ones_stay() {
+    let (p, _) = store();
+    let (declined_secret, declined) = ask(&p, "phone", None, false, T0);
+    p.ask_world(&declined, "mars").expect("a world");
+    let answered = T0 + 100;
+    assert_eq!(
+        p.decline("acct_owner", &declined, answered),
+        Ok(Declined::Done)
+    );
+    // A request its home replaced is refused `superseded`, and goes the same way.
+    let (old_secret, old) = ask(&p, "phone", None, false, T0);
+    assert_eq!(
+        p.supersede(&old_secret, answered).expect("superseded"),
+        Some(old.clone())
+    );
+    // An approved Soul's token handed over (delivered), and one approved and not yet collected.
+    let (_, delivered) = pair_in(&p, "acct_a", "mars");
+    let (approved_secret, approved_code) = ask(&p, "tablet", None, false, T0);
+    p.ask_world(&approved_code, "mars").expect("a world");
+    let approved = p.approve("acct_b", &approved_code, T0).expect("approved");
+    assert_eq!(kept(&p, &declined, &declined_secret).0, [1, 1, 0, 0, 1]);
+    assert_eq!(
+        p.sweep(answered + 23 * 3600).expect("swept"),
+        Swept::default()
+    );
+    assert_eq!(kept(&p, &declined, &declined_secret).0, [1, 1, 0, 0, 1]);
+    assert!(matches!(
+        p.shown("acct_owner", &declined, answered + 23 * 3600),
+        Ok(Shown::Answered(_))
+    ));
+    let swept = p.sweep(answered + 25 * 3600).expect("swept");
+    assert_eq!(
+        swept,
+        Swept {
+            refused: 2,
+            ..Swept::default()
+        }
+    );
+    assert_eq!(
+        kept(&p, &declined, &declined_secret),
+        ([0; 5], false, false)
+    );
+    assert_eq!(kept(&p, &old, &old_secret), ([0; 5], false, false));
+    // Thirty days on, the approved and the delivered request are still there, and the world still lists both Souls.
+    assert_eq!(p.sweep(T0 + 30 * DAY).expect("swept"), Swept::default());
+    assert_eq!(
+        kept(&p, &approved_code, &approved_secret).0,
+        [1, 1, 0, 0, 1]
+    );
+    let mut visitors: Vec<String> = p
+        .visitors("mars", 20)
+        .expect("visitors")
+        .into_iter()
+        .map(|v| v.soul)
+        .collect();
+    visitors.sort();
+    let mut both = vec![delivered, approved.clone()];
+    both.sort();
+    assert_eq!(visitors, both);
+    // The approved one is still collected by its daemon.
+    assert!(matches!(
+        p.poll(&approved_secret, T0 + 30 * DAY),
+        Poll::Token { grant, .. } if grant == approved
+    ));
+}
+
+#[test]
+fn a3_6584_past_the_most_kept_the_oldest_unanswered_requests_go_first() {
+    let (mut p, _) = store();
+    p.pending_most = 5;
+    // An approved request is not counted and never trimmed.
+    let (_, approved) = pair_in(&p, "acct_a", "mars");
+    let asked: Vec<(String, String)> = (0..p.pending_most as u64 + 10)
+        .map(|n| ask(&p, "flood", None, false, T0 + n))
+        .collect();
+    for (n, (secret, code)) in asked.iter().enumerate() {
+        let there = kept(&p, code, secret);
+        if n < 10 {
+            assert_eq!(
+                there,
+                ([0; 5], false, false),
+                "request {n} is among the ten oldest"
+            );
+        } else {
+            assert_eq!(there.0[0], 1, "request {n} is kept");
+            assert!(there.1);
+        }
+    }
+    let requests: i64 =
+        p.db.lock()
+            .expect("the store")
+            .query_row("SELECT COUNT(*) FROM pair_requests_v1", [], |r| r.get(0))
+            .expect("a count");
+    assert_eq!(requests, 6, "five pending and the approved one");
+    assert!(p.polls.lock().expect("polls").len() as i64 <= requests);
+    assert!(
+        p.visitors("mars", 20)
+            .expect("visitors")
+            .iter()
+            .any(|v| v.soul == approved)
+    );
+    // Asked in the same second, the newest is still the one kept; and the sweep trims to a lowered limit as well.
+    let (newest_secret, newest) = (0..8)
+        .map(|_| ask(&p, "flood", None, false, T0 + 100))
+        .last()
+        .expect("asked");
+    p.pending_most = 1;
+    assert_eq!(
+        p.sweep(T0 + 101).expect("swept"),
+        Swept {
+            over: 4,
+            ..Swept::default()
+        }
+    );
+    assert_eq!(kept(&p, &newest, &newest_secret).0[0], 1);
+    assert_eq!(p.poll(&newest_secret, T0 + 102), Poll::Pending);
+}
+
+#[test]
+fn a1_6584_agent_login_requests_pending_or_cancelled_go_after_seven_days_and_ready_ones_stay() {
+    let (p, _) = store();
+    {
+        let db = p.db.lock().expect("the store");
+        for (id, state, created) in [
+            ("aq_pending", "pending", T0),
+            ("aq_cancelled", "cancelled", T0),
+            ("aq_ready", "ready", T0),
+            ("aq_young", "pending", T0 + 6 * DAY),
+        ] {
+            db.execute(
+                "INSERT INTO agent_login_requests_v1(id,device_id,device_name,label,secret_hash,idem_hash,input_hash,
+                   nonce,created,state) VALUES(?1,'dv','laptop','agent','h',?1,'i','n',?2,?3)",
+                params![id, created as i64, state],
+            )
+            .expect("a login request");
+        }
+    }
+    let swept = p.sweep(T0 + PENDING_FOR + 1).expect("swept");
+    assert_eq!(
+        swept,
+        Swept {
+            logins: 2,
+            ..Swept::default()
+        }
+    );
+    let db = p.db.lock().expect("the store");
+    let mut q = db
+        .prepare("SELECT id FROM agent_login_requests_v1 ORDER BY id")
+        .expect("a query");
+    let left: Vec<String> = q
+        .query_map([], |r| r.get(0))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("ids");
+    assert_eq!(left, ["aq_ready", "aq_young"]);
 }

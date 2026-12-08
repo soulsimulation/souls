@@ -1,0 +1,7 @@
+{
+  "pose": "stargaze",
+  "whole_body": true,
+  "loop": false,
+  "seated_ok": false,
+  "pair": false
+}

@@ -7,16 +7,21 @@ mod common;
 
 use common::{arrived, id, send, stand, walk};
 use import_eden::Import;
-use replica::effects::{Actor, Cause};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+use replica::encode::{Value, encode};
 use replica::host::Progress;
-use replica::ids::Id;
-use replica::pose::Vec3;
-use replica::world_model::show;
+use replica::ids::{Id, Scope, Version};
+use replica::pose::{Frame, Pose, Quat, Vec3};
+use replica::tree::Tree;
+use replica::world_model::{Audience, show};
+use sim::checkpoint::{Blobs, Checkpoints, restore};
 use sim::host::Runner;
-use sim::links::Kind;
-use sim::spots::{CLEAR, Entry, Target, to_segment};
+use sim::links::{Doors, Kind};
+use sim::spots::{Ask, CLEAR, Entry, Ground, Spots, Target, to_segment};
+use sim::unstick::{APART, Ladder, Rung};
+use sim::walk::World;
 use sim::walk::town::{Town, level_part};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SPEED: i64 = 1_400_000; // µm a second: today's walking pace
 const TICK: i64 = 50_000; // µs: 20 ticks a second
@@ -552,7 +557,10 @@ fn a2_a3_eight_nearest_clear_point_cases() {
 }
 
 /// A3: a body whose own order is to stay at a doorway stays: spots are granted round it, none in the doorway, and
-/// nothing moves or refuses it.
+/// nothing moves or refuses it. The doorway's both ends are on the floor and the body stays on one's middle: a
+/// crossing toward that end has nowhere to land (the end is too narrow for a spot beside it), so it is never let in
+/// (#6263; before, three crossings landed 0 mm from the staying body and all six stood). The three whose spots lie
+/// through the doorway are ended by name by the ladder, never left waiting; the other three stand round it.
 #[test]
 fn a3_a_body_staying_in_a_doorway_is_left_there() {
     let (mut t, nodes) = town();
@@ -581,8 +589,30 @@ fn a3_a_body_staying_in_a_doorway_is_left_there() {
         )
         .unwrap();
     }
-    for _ in 0..200 {
-        c.tick(&mut t).unwrap();
+    // The ladder over each walk once its spot is granted, as a served world keeps each walk the planner placed
+    // (`worldd::unstick::Unstuck::planned`).
+    let mut ladder = Ladder::new();
+    let mut nearest = i128::MAX;
+    for _ in 0..400 {
+        for k in 10..16 {
+            if ladder.order(id(k)).is_none()
+                && !c.ended.contains_key(&id(k))
+                && let Some(&at) = c.granted.get(&id(k))
+            {
+                let p = c.controller.body(id(k)).unwrap().pose.position;
+                let legs = t.plan(&stand(&t, id(k), f0, p), f0, at).unwrap();
+                ladder.add(id(k), id(7000 + k), SPEED, f0, at, legs);
+            }
+        }
+        ladder.step(&mut c, &mut t).unwrap();
+        for k in 10..16 {
+            let p = c.controller.body(id(k)).unwrap().pose.position;
+            if c.controller.carrying(id(k)).is_none() {
+                nearest = nearest.min(
+                    (i128::from(p.x - mouth.x).pow(2) + i128::from(p.z - mouth.z).pow(2)).isqrt(),
+                );
+            }
+        }
     }
     let still = c.controller.body(id(1)).unwrap();
     assert_eq!(
@@ -595,10 +625,23 @@ fn a3_a_body_staying_in_a_doorway_is_left_there() {
     );
     let n = no_place_in_a_passage(&t);
     let standing = (10..16).filter(|k| arrived(&c, id(*k)).is_some()).count();
+    let named: Vec<&str> = (10..16)
+        .filter_map(|k| {
+            ladder.log.iter().find_map(|r| match r.rung {
+                Rung::Ended { name, .. } if r.who == id(k) => Some(name),
+                _ => None,
+            })
+        })
+        .collect();
     println!(
-        "A3: a body stays at the doorway's mouth; {standing} of 6 sent there stand round it; {n} places, none in a passage"
+        "A3: a body stays at the doorway's mouth; {standing} of 6 sent there stand round it, {} ended by name {named:?}; \
+         the nearest any came to it {} mm; {n} places, none in a passage",
+        named.len(),
+        nearest / 1000
     );
-    assert_eq!(standing, 6);
+    assert!(nearest >= i128::from(APART), "none within APART of it");
+    assert_eq!(standing + named.len(), 6, "each stands or is ended by name");
+    assert!(standing >= 3);
 }
 
 /// A5: a spot is released when its holder's order ends mid-walk, or when it leaves; then another is granted it.
@@ -1157,6 +1200,720 @@ fn a_point_past_a_squares_edge_is_granted_itself_not_a_place_short_of_it() {
     );
 }
 
+// #5592: a walk to a clear point that is free ends at it, whichever side it comes from.
+
+/// The test world's open square with a pond 4 m by 1 m across it (x 3 m to 7 m, z -6 m to -5 m) and `things` boxes.
+fn town_with_a_long_pond(things: usize) -> (Town, BTreeMap<String, Id>) {
+    let w = testworld::generate(1, things).expect("the test world");
+    let pond = "{\"id\":\"pond\",\"kind\":\"pond\",\"level\":0,\"name\":\"a pond\",\"of\":\"water\",\
+                \"polygon\":[[3000,-6000],[7000,-6000],[7000,-5000],[3000,-5000]]},";
+    let text = w
+        .text
+        .replacen("\"places\":[", &format!("\"places\":[{pond}"), 1);
+    town_of(import_eden::load(&text).expect("the pond world loads"))
+}
+
+/// A point on the open ground, from mm.
+fn at_mm(x: i64, z: i64) -> Vec3 {
+    Vec3::new(x * 1_000, 0, z * 1_000)
+}
+
+/// Rows 1, 2, 3 and 8 of #5592's design.
+#[test]
+fn a_lone_body_sent_to_a_clear_point_ends_at_it_from_every_side() {
+    let (north, south) = (at_mm(5_000, -4_000), at_mm(5_000, -7_000));
+    let rows = [
+        (1, at_mm(7_000, -7_000), north),
+        (2, at_mm(9_000, -10_000), north),
+        (3, at_mm(8_000, -3_000), south),
+        (8, at_mm(3_000, -8_000), north),
+    ];
+    let mut wrong = 0;
+    for (row, from, to) in rows {
+        let (mut t, _) = town_with_a_long_pond(0);
+        let target = Target::new(t.ground, to);
+        let got = bind(&mut t, 1, target.node, from, target).expect("a place");
+        println!("#5592 row {row}: from {from:?} {}", shown(to, Ok(got)));
+        wrong += usize::from(got != to);
+        // In the same tables again, the same place.
+        let again = bind(&mut t, 2, target.node, from, target).expect("a place");
+        assert_eq!(again, got, "the same place each time");
+    }
+    assert_eq!(wrong, 0, "rows ended somewhere else");
+}
+
+/// Sends `who` to `to` in `c`, from `from`, on the open ground.
+fn send_from(c: &mut Runner, t: &Town, who: u64, from: Vec3, to: Vec3) {
+    let g = t.ground;
+    let b = stand(t, id(who), g, from);
+    send(c, b, SPEED, Target::new(g, to), id(5_000 + who)).expect("sent");
+}
+
+#[test]
+fn of_two_bodies_sent_to_a_clear_point_in_one_tick_the_first_by_id_gets_it_and_the_other_stands_beside_it()
+ {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let to = at_mm(5_000, -4_000);
+    let mut c = Runner::new(TICK);
+    // Sent in the other order: the grants are in id order.
+    send_from(&mut c, &t, 2, at_mm(9_000, -10_000), to);
+    send_from(&mut c, &t, 1, at_mm(7_000, -7_000), to);
+    c.tick(&mut t).unwrap();
+    let (a, b) = (c.granted[&id(1)], c.granted[&id(2)]);
+    println!(
+        "#5592 one tick: 1 {}; 2 {}",
+        shown(to, Ok(a)),
+        shown(to, Ok(b))
+    );
+    assert_eq!(a, to, "the first by id gets the point");
+    assert!(
+        (600_000..=701_000).contains(&flat(b, to)),
+        "the other within one ring of it: {b:?}"
+    );
+}
+
+#[test]
+fn a_clear_point_that_is_held_is_not_given_again_and_the_next_body_stands_beside_it() {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let to = at_mm(5_000, -4_000);
+    let mut c = Runner::new(TICK);
+    send_from(&mut c, &t, 2, at_mm(7_000, -7_000), to);
+    c.tick(&mut t).unwrap();
+    assert_eq!(c.granted[&id(2)], to, "the first sent holds the point");
+    // A lower id sent later does not take it.
+    send_from(&mut c, &t, 1, at_mm(9_000, -10_000), to);
+    c.tick(&mut t).unwrap();
+    let b = c.granted[&id(1)];
+    println!("#5592 held: {}", shown(to, Ok(b)));
+    assert_eq!(c.granted[&id(2)], to, "its holder keeps it");
+    assert!((600_000..=701_000).contains(&flat(b, to)), "{b:?}");
+}
+
+/// The body that holds a clear point keeps it while others ask, one tick after another, whatever their ids.
+#[test]
+fn the_body_holding_a_clear_point_keeps_it_while_others_ask() {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let to = at_mm(5_000, -4_000);
+    let mut c = Runner::new(TICK);
+    send_from(&mut c, &t, 5, at_mm(7_000, -7_000), to);
+    c.tick(&mut t).unwrap();
+    for (who, from) in [(1, (9_000, -10_000)), (9, (5_000, 0)), (2, (3_000, -8_000))] {
+        send_from(&mut c, &t, who, at_mm(from.0, from.1), to);
+        c.tick(&mut t).unwrap();
+        assert_ne!(c.granted[&id(who)], to, "{who} is not given it");
+    }
+    for _ in 0..600 {
+        c.tick(&mut t).unwrap();
+        assert_eq!(c.granted[&id(5)], to, "its holder keeps it");
+    }
+    let places: BTreeSet<Vec3> = c.granted.values().copied().collect();
+    assert_eq!(places.len(), 4, "each its own place: {:?}", c.granted);
+}
+
+#[test]
+fn a_clear_point_kept_for_anothers_room_is_not_given() {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let mut c = Runner::new(TICK);
+    // Sent into the pond, 50 mm from its north bank: a fine place beside it, which keeps a body's room.
+    send_from(&mut c, &t, 1, at_mm(5_000, -3_000), at_mm(5_000, -5_050));
+    c.tick(&mut t).unwrap();
+    let held = c.granted[&id(1)];
+    assert_eq!(held, at_mm(5_000, -4_950));
+    // A clear point 0.45 m from that body.
+    let near = at_mm(5_000, -4_500);
+    send_from(&mut c, &t, 2, at_mm(5_000, -2_000), near);
+    c.tick(&mut t).unwrap();
+    let got = c.granted[&id(2)];
+    println!("#5592 kept for room: {}", shown(near, Ok(got)));
+    assert_eq!(got, at_mm(5_000, -3_800), "as before #5592");
+    assert!(flat(got, held) >= 640_000, "out of its room: {got:?}");
+}
+
+/// The town's ground, counting the walks measured on it.
+struct Walks<'a>(&'a mut dyn Ground, usize);
+
+impl Ground for Walks<'_> {
+    fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(node, p)
+    }
+    fn passage(&self, node: Id, p: Vec3) -> bool {
+        self.0.passage(node, p)
+    }
+    fn in_passage_itself(&self, node: Id, p: Vec3) -> bool {
+        self.0.in_passage_itself(node, p)
+    }
+    fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
+        self.1 += 1;
+        self.0.walk(an, a, bn, b)
+    }
+    fn may_reach(&self, an: Id, a: Vec3, bn: Id, b: Vec3) -> bool {
+        self.0.may_reach(an, a, bn, b)
+    }
+    fn overflow_at(&self, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
+        self.0.overflow_at(node, p)
+    }
+    fn start(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.start(node, p)
+    }
+}
+
+#[test]
+fn a_lone_asker_to_a_clear_point_measures_one_walk() {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let ground = t.ground;
+    // On open ground, and round the pond.
+    for (from, to) in [
+        (at_mm(-8_000, 6_000), at_mm(-2_000, 3_000)),
+        (at_mm(7_000, -7_000), at_mm(5_000, -4_000)),
+    ] {
+        let target = Target::new(ground, to);
+        let ask = Ask {
+            who: id(1),
+            order: id(2),
+            node: ground,
+            from,
+            target,
+            carried: false,
+        };
+        let (place, walks) = t.with_ground(|_, g| {
+            let mut g = Walks(g, 0);
+            let mut spots = Spots::new();
+            spots.write(&mut g, &[ask], 0).expect("written");
+            (spots.of(id(1), &target), g.1)
+        });
+        println!("#5592 walks measured from {from:?} to {to:?}: {walks}, granted {place:?}");
+        assert_eq!((place, walks), (Some(Ok(to)), 1));
+    }
+}
+
+/// Ticks `c` until every body in `who` has arrived, at most 30 s of world time.
+fn until_arrived(c: &mut Runner, t: &mut Town, who: &[u64]) {
+    for _ in 0..600 {
+        if who.iter().all(|w| arrived(c, id(*w)).is_some()) {
+            return;
+        }
+        c.tick(t).unwrap();
+    }
+    panic!("not all arrived: {:?}", c.ended);
+}
+
+/// Sends `who`, standing where it is, to `to` for the order `order`.
+fn send_again(c: &mut Runner, who: u64, to: Vec3, order: u64, ground: Id) {
+    let b = *c.controller.body(id(who)).expect("a body");
+    send(c, b, SPEED, Target::new(ground, to), id(order)).expect("sent");
+}
+
+/// The #5592 trace's freed point: body 2 stands on a place beside a clear point that body 1 holds. Its holder walks
+/// off. A new order sends body 2 to the point: it is granted the point and walks there. Before the point is freed, a
+/// new order keeps body 2's place; and the same order sent again (the engine's resend) keeps its place even once the
+/// point is free. Returns the town's record, for the replay check.
+fn freed_point(engine_resend_first: bool) -> Vec<Entry> {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let ground = t.ground;
+    let to = at_mm(5_000, -4_000);
+    let mut c = Runner::new(TICK);
+    send_from(&mut c, &t, 1, at_mm(7_000, -7_000), to);
+    send_from(&mut c, &t, 2, at_mm(9_000, -10_000), to);
+    c.tick(&mut t).unwrap();
+    assert_eq!(c.granted[&id(1)], to, "body 1 holds the point");
+    let beside = c.granted[&id(2)];
+    assert!(
+        (600_000..=701_000).contains(&flat(beside, to)),
+        "{beside:?}"
+    );
+    until_arrived(&mut c, &mut t, &[1, 2]);
+    // A new order while the point is held: body 2 keeps its place, and body 1 keeps the point.
+    send_again(&mut c, 2, to, 9_001, ground);
+    c.tick(&mut t).unwrap();
+    assert_eq!(c.granted[&id(2)], beside, "a held point is not taken");
+    assert_eq!(c.granted[&id(1)], to, "its holder keeps it");
+    until_arrived(&mut c, &mut t, &[2]);
+    // Body 1 walks off to a point 6 m away: the point is free.
+    send_again(&mut c, 1, at_mm(-1_000, -2_000), 9_002, ground);
+    c.tick(&mut t).unwrap();
+    if engine_resend_first {
+        // The same order sent again keeps its place, the point free or not.
+        send_again(&mut c, 2, to, 9_001, ground);
+        c.tick(&mut t).unwrap();
+        assert_eq!(c.granted[&id(2)], beside, "the same order keeps its place");
+        until_arrived(&mut c, &mut t, &[2]);
+    }
+    // A new order: the point.
+    send_again(&mut c, 2, to, 9_003, ground);
+    c.tick(&mut t).unwrap();
+    assert_eq!(c.granted[&id(2)], to, "a new order takes the freed point");
+    until_arrived(&mut c, &mut t, &[1, 2]);
+    let b = c.controller.body(id(2)).expect("body 2").pose.position;
+    let gap = flat(b, to);
+    println!("#5592 freed point: body 2 from {beside:?} to the point, ends {gap} µm from it");
+    assert!(gap <= 50_000, "it walks there: {gap} µm off");
+    // Its move is recorded: the old place released, the point granted, for the new order.
+    let tail: Vec<&Entry> = t
+        .spots
+        .record
+        .iter()
+        .filter(
+            |e| matches!(e, Entry::Grant { who, .. } | Entry::Release { who, .. } if *who == id(2)),
+        )
+        .collect();
+    assert!(
+        matches!(
+            tail[tail.len() - 2..],
+            [
+                Entry::Release { why: "spot-moved", .. },
+                Entry::Grant { place: (0, 0), cause: Cause::Intent(o), .. }
+            ] if *o == id(9_003)
+        ),
+        "{tail:?}"
+    );
+    t.spots.record.clone()
+}
+
+#[test]
+fn a_new_order_to_a_freed_clear_point_takes_it_and_a_resend_keeps_its_place() {
+    let a = freed_point(false);
+    assert_eq!(a, freed_point(false), "the same record each run");
+    freed_point(true);
+}
+
+/// A body that holds the clear point itself, sent there again by a new order, keeps it; so does a body that holds a
+/// place beside a point that is not clear (here, in a pond): a new order never loses a place.
+#[test]
+fn a_new_order_never_loses_a_place() {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let ground = t.ground;
+    let mut c = Runner::new(TICK);
+    let to = at_mm(5_000, -4_000);
+    let wet = at_mm(5_000, -5_500);
+    send_from(&mut c, &t, 1, at_mm(7_000, -7_000), to);
+    send_from(&mut c, &t, 2, at_mm(5_000, -8_000), wet);
+    c.tick(&mut t).unwrap();
+    let (a, b) = (c.granted[&id(1)], c.granted[&id(2)]);
+    assert_eq!(a, to);
+    until_arrived(&mut c, &mut t, &[1, 2]);
+    send_again(&mut c, 1, to, 9_101, ground);
+    send_again(&mut c, 2, wet, 9_102, ground);
+    for _ in 0..5 {
+        c.tick(&mut t).unwrap();
+    }
+    assert_eq!(
+        (c.granted[&id(1)], c.granted[&id(2)]),
+        (a, b),
+        "each keeps its place"
+    );
+    assert!(
+        !t.spots.record.iter().any(|e| matches!(
+            e,
+            Entry::Release {
+                why: "spot-moved",
+                ..
+            }
+        )),
+        "nothing moved"
+    );
+}
+
+/// One effect making `change` to `node`, by the creator, numbered from the zone's next sequence.
+fn part(t: &Town, node: Id, change: Change) -> Part {
+    let e = Effect {
+        envelope: Envelope {
+            sequence: t.doors.next,
+            at: 0,
+            cause: Cause::Intent(id(9_000)),
+            actor: Actor::Creator(id(9_001)),
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change,
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let bytes = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(t.doors.header.hash().to_bytes())),
+        (2, Value::Array(vec![e.to_value()])),
+    ])))
+    .unwrap();
+    Part::read(&bytes).unwrap()
+}
+
+/// `node`'s solids set to `rows` (mm: middle x and z, half x and z; 1.5 m tall), as a part.
+fn set_boxes(t: &Town, node: Id, rows: &[[u64; 4]]) -> Part {
+    let rows = rows.iter().map(|&[x, z, hx, hz]| {
+        let row = [x, z, hx, hz, 0, 0, 1_500, 5, 0];
+        Value::Array(row.iter().map(|&v| Value::Uint(v)).collect())
+    });
+    let change = Change::Set {
+        node,
+        field: import_eden::F_SOLIDS,
+        to: Value::Array(rows.collect()),
+        by: None,
+    };
+    part(t, node, change)
+}
+
+/// Builds `p` off the clock and installs it, keeping it in `log`; only some of the open ground's squares are cut again.
+fn install(t: &mut Town, log: &mut Vec<Part>, p: Part) {
+    let (header, versions, basis) = (t.doors.header.clone(), t.versions.clone(), t.basis());
+    let r = Town::rebuild(t.tree.frozen(), &header, t.ground, &versions, &basis, &p)
+        .expect("the rebuild");
+    assert!(
+        r.squares() > 0,
+        "its squares alone are cut again: {:?}",
+        r.why
+    );
+    t.install(r, &p)
+        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    log.push(p);
+}
+
+/// The places given round the clear point north of the pond: to a lone body from each side of it, then to four sent
+/// together.
+fn round_the_point(t: &mut Town) -> Vec<Vec3> {
+    let (g, to) = (t.ground, at_mm(5_000, -4_000));
+    let from = [
+        (7_000, -7_000),
+        (9_000, -10_000),
+        (5_000, 0),
+        (3_000, -8_000),
+    ];
+    let from = from.map(|(x, z)| at_mm(x, z));
+    let mut places = Vec::new();
+    for (k, f) in from.into_iter().enumerate() {
+        places.push(bind(t, 1 + k as u64, g, f, Target::new(g, to)).expect("a place"));
+    }
+    let mut c = Runner::new(TICK);
+    for (k, f) in from.into_iter().enumerate() {
+        send_from(&mut c, t, 11 + k as u64, f, to);
+    }
+    c.tick(t).unwrap();
+    places.extend(c.granted.values());
+    assert_eq!(places.len(), 8, "each has a place");
+    places
+}
+
+/// The grant after a change of the ground uses the ground as it is: walls put up round a clear point make it a pocket
+/// no walk reaches (#4072), then are taken away. A world rebuilt from its log, and one restored from a checkpoint,
+/// gives lone bodies and a crowd the same places as the one that ran, after each change.
+#[test]
+fn the_grant_after_a_change_uses_the_ground_as_it_is_and_a_restart_gives_the_same() {
+    let (mut t, nodes) = town_with_a_long_pond(3);
+    let ground = t.ground;
+    let base = t.tree.frozen();
+    let thing = nodes
+        .iter()
+        .filter(|(k, _)| k.starts_with("box-"))
+        .map(|(_, &n)| n)
+        .find(|&n| t.tree.node(t.tree.handle(n).unwrap()).unwrap().parent() == Some(ground))
+        .expect("a box on the square");
+    let place = t
+        .tree
+        .node(t.tree.handle(thing).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
+    let mut log = Vec::new();
+    let from = Frame {
+        node: ground,
+        slot: None,
+    };
+    let pose = Pose {
+        frame: from,
+        position: at_mm(3_500, -6_000),
+        orientation: Quat::IDENTITY,
+        support: place.support,
+    };
+    let p = part(
+        &t,
+        thing,
+        Change::Reparent {
+            node: thing,
+            from,
+            pose,
+        },
+    );
+    install(&mut t, &mut log, p);
+    // Its box over the pond; then walls west, east and north of the point, into the pond; then its box again.
+    let away: &[[u64; 4]] = &[[1_500, 500, 100, 100]];
+    let walls: &[[u64; 4]] = &[
+        [500, 1_850, 100, 1_150],
+        [2_500, 1_850, 100, 1_150],
+        [1_500, 2_900, 1_100, 100],
+    ];
+    let to = at_mm(5_000, -4_000);
+    let mut seen = Vec::new();
+    for boxes in [away, walls, away] {
+        let p = set_boxes(&t, thing, boxes);
+        install(&mut t, &mut log, p);
+        let ran = round_the_point(&mut t);
+        let header = t.doors.header.clone();
+        let started = |tree: Tree| {
+            let next = tree.next();
+            let doors = Doors::new(header.clone(), t.doors.rules.clone(), next);
+            Town::new(tree, ground, doors).expect("the town")
+        };
+        let mut tree = base.frozen();
+        for p in &log {
+            tree.apply(&header, p).expect("applied");
+        }
+        let mut rebuilt = started(tree);
+        assert_eq!(round_the_point(&mut rebuilt), ran, "rebuilt from its log");
+        // Through a checkpoint on the disk.
+        let dir =
+            std::env::temp_dir().join(format!("souls-5592-{}-{}", std::process::id(), log.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let version = Version {
+            lineage: Scope(header.lineage.0),
+            zone: header.zone,
+            epoch: 1,
+            sequence: rebuilt.tree.next(),
+        };
+        let mut c = Checkpoints::open(&dir, 1, Blobs::default()).expect("opened");
+        c.take(&mut rebuilt.tree, version, log.len() as u64, b"")
+            .expect("taken");
+        c.wait().expect("written");
+        let mut restored = started(restore(&dir).expect("read").expect("a checkpoint").tree);
+        assert_eq!(round_the_point(&mut restored), ran, "from a checkpoint");
+        std::fs::remove_dir_all(&dir).expect("removed");
+        seen.push(ran);
+    }
+    println!("#5592 round the point: {seen:?}");
+    let [open, walled, again] = &seen[..] else {
+        unreachable!("three states")
+    };
+    assert_eq!(open, again, "the walls taken away, as before them");
+    // Each lone body, and the first of the crowd by id.
+    assert!(open[..5].iter().all(|p| *p == to), "at the point: {open:?}");
+    assert!(open[5..].iter().all(|p| *p != to), "one holder: {open:?}");
+    let pocket = [4_100_000, 5_900_000, -5_000_000, -3_200_000];
+    assert!(
+        walled.iter().all(|p| !inside(*p, pocket)),
+        "never in the pocket: {walled:?}"
+    );
+}
+
+/// A set of crowd starts that #5592 changed: the map, the node (its number in the world), the clear point, four
+/// starts in id order (all µm), and the place each is given. Each body has the same place however many are sent
+/// after it.
+struct Changed {
+    map: &'static str,
+    node: u64,
+    to: [i64; 2],
+    from: [[i64; 2]; 4],
+    places: [[i64; 2]; 4],
+}
+
+/// The six sets of 2,326 measured (Eden 2026 and the Mars camp, 30 Nov). Before #5592, body 1 was given a place 0.7 m
+/// off and body 2 the point.
+const CHANGED: [Changed; 6] = [
+    Changed {
+        map: "eden",
+        node: 1,
+        to: [84665000, -67041000],
+        from: [
+            [90365479, -71032518],
+            [87259299, -76088395],
+            [83303317, -65977137],
+            [78420281, -64643877],
+        ],
+        places: [
+            [84665000, -67041000],
+            [84665000, -67741000],
+            [84059000, -67391000],
+            [85271000, -66691000],
+        ],
+    },
+    Changed {
+        map: "eden",
+        node: 1,
+        to: [-23740000, 103439000],
+        from: [
+            [-19342500, 95822307],
+            [-25722319, 104239909],
+            [-27864314, 100099197],
+            [-25734628, 102240506],
+        ],
+        places: [
+            [-23740000, 103439000],
+            [-24346000, 103789000],
+            [-23740000, 104139000],
+            [-24952000, 102739000],
+        ],
+    },
+    Changed {
+        map: "eden",
+        node: 1,
+        to: [-15262000, -111854000],
+        from: [
+            [-12660070, -114847178],
+            [-16504908, -110319137],
+            [-12614560, -110325500],
+            [-23225155, -110449881],
+        ],
+        places: [
+            [-15262000, -111854000],
+            [-15868000, -111504000],
+            [-14656000, -111504000],
+            [-15868000, -112204000],
+        ],
+    },
+    Changed {
+        map: "mars-camp",
+        node: 1,
+        to: [22172000, -13113000],
+        from: [
+            [24595337, -18555904],
+            [24204628, -21265425],
+            [24338670, -13150819],
+            [24520222, -16466608],
+        ],
+        places: [
+            [22172000, -13113000],
+            [22172000, -13813000],
+            [22778000, -12763000],
+            [22778000, -13463000],
+        ],
+    },
+    Changed {
+        map: "mars-camp",
+        node: 1,
+        to: [-23007000, -1184000],
+        from: [
+            [-18226670, 2971478],
+            [-18513383, -4954592],
+            [-25676125, -8517361],
+            [-25521471, -2880032],
+        ],
+        places: [
+            [-23007000, -1184000],
+            [-22401000, -1534000],
+            [-23007000, -1884000],
+            [-23613000, -1534000],
+        ],
+    },
+    Changed {
+        map: "mars-camp",
+        node: 13,
+        to: [-329000, -3999000],
+        from: [
+            [-1656019, 3526901],
+            [2909524, 2946037],
+            [-2984158, -3386008],
+            [-4139863, -4809024],
+        ],
+        places: [
+            [-329000, -3999000],
+            [277000, -3649000],
+            [-935000, -3649000],
+            [-935000, -4349000],
+        ],
+    },
+];
+
+fn changed_town(map: &str) -> Town {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let (var, file) = match map {
+        "eden" => ("EDEN_FACTS", "eden-2026"),
+        _ => ("MARS_CAMP_FACTS", "mars-camp"),
+    };
+    let path = std::env::var(var)
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/{file}.facts.json"));
+    let text = std::fs::read_to_string(path).expect("the facts file");
+    let (mut t, _) = town_of(import_eden::load(&text).expect("the world loads"));
+    if map == "eden" {
+        t.set_entry(at_mm(74_000, -1_000));
+    }
+    t
+}
+
+impl Changed {
+    /// The bodies at the starts `order` names, sent in that order, with a tick after each when `apart`; `who[k]` is
+    /// the id of the body at start `k`. The place each start is given, in the starts' order.
+    fn given(&self, base: &Town, who: [u64; 4], order: &[usize], apart: bool) -> Vec<Vec3> {
+        let mut t = base.duplicate();
+        let node = Id::new(t.ground.scope(), self.node).unwrap();
+        let on = |t: &Town, [x, z]: [i64; 2]| {
+            let y = t.map.spot(node, Vec3::new(x, 0, z)).expect("stands").at[1];
+            Vec3::new(x, y * 1_000, z)
+        };
+        let target = Target::new(node, on(&t, self.to));
+        let mut c = Runner::new(TICK);
+        for &k in order {
+            let b = stand(&t, id(who[k]), node, on(&t, self.from[k]));
+            send(&mut c, b, SPEED, target, id(5_000 + who[k])).expect("sent");
+            if apart {
+                c.tick(&mut t).unwrap();
+            }
+        }
+        c.tick(&mut t).unwrap();
+        let mut sent = order.to_vec();
+        sent.sort_unstable();
+        sent.iter().map(|&k| c.granted[&id(who[k])]).collect()
+    }
+
+    fn gap(&self, p: Vec3) -> i64 {
+        flat(p, Vec3::new(self.to[0], p.y, self.to[1]))
+    }
+}
+
+/// Every order of four.
+fn orders() -> Vec<[usize; 4]> {
+    let mut all = Vec::new();
+    for n in 0..256usize {
+        let o = [n / 64, n / 16 % 4, n / 4 % 4, n % 4];
+        if BTreeSet::from(o).len() == 4 {
+            all.push(o);
+        }
+    }
+    all
+}
+
+/// Records a known cost of #5592 (accepted on the issue), not a wanted result: in these crowds the body with the lowest
+/// id takes the point, where body 2 did, and the crowd walks farther in all.
+#[test]
+#[ignore = "needs the generated Eden and Mars camp facts files (EDEN_FACTS, MARS_CAMP_FACTS)"]
+fn known_cost_the_six_changed_crowds_at_every_size() {
+    let towns = ["eden", "mars-camp"].map(|m| (m, changed_town(m)));
+    for s in &CHANGED {
+        let t = &towns.iter().find(|(m, _)| *m == s.map).expect("its map").1;
+        for n in 1..=4 {
+            let order: Vec<usize> = (0..n).collect();
+            let got = s.given(t, [1, 2, 3, 4], &order, false);
+            let gaps: Vec<i64> = got.iter().map(|p| s.gap(*p) / 1_000).collect();
+            println!("#5592 {} {:?}, {n} sent: gaps {gaps:?} mm", s.map, s.to);
+            let want = &s.places[..n];
+            let got: Vec<[i64; 2]> = got.iter().map(|p| [p.x, p.z]).collect();
+            assert_eq!(got, want, "{} {:?}, {n} sent", s.map, s.to);
+            assert_eq!((got[0], gaps[0]), (s.to, 0), "the first by id has it");
+        }
+    }
+}
+
+/// Records a known cost of #5592 (accepted on the issue), not a wanted result: with four sent to the second set's
+/// point, one ends 1.4 m off. A place 0.7 m off is free, and by today's cost dearer by 21.7 mm. Before, none of these
+/// orders did. Which body it is depends on the ids, or on who asks first; never on the order within one tick.
+#[test]
+#[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
+fn known_cost_one_of_four_ends_farther_off_in_some_orders() {
+    let t = changed_town("eden");
+    let s = &CHANGED[1];
+    let far = |got: &[Vec3]| got.iter().any(|p| s.gap(*p) > 1_000_000);
+    let (mut sent, mut ids, mut apart) = (0, 0, 0);
+    let first = s.given(&t, [1, 2, 3, 4], &[0, 1, 2, 3], false);
+    for o in orders() {
+        let one_tick = s.given(&t, [1, 2, 3, 4], &o, false);
+        assert_eq!(one_tick, first, "the order within a tick changes nothing");
+        sent += usize::from(far(&one_tick));
+        let who = o.map(|k| k as u64 + 1);
+        ids += usize::from(far(&s.given(&t, who, &[0, 1, 2, 3], false)));
+        apart += usize::from(far(&s.given(&t, [1, 2, 3, 4], &o, true)));
+    }
+    println!("#5592 1.4 m off in: {sent} orders in a tick, {ids} id orders, {apart} a tick apart");
+    assert_eq!((sent, ids, apart), (24, 4, 4), "of 24 each; before, none");
+}
+
 /// N4 item 6 (#5279 follow-up): what a target in a doorway's clearance costs. Its table keeps the fine places round it
 /// (`NEAR_PITCH` rings out to twice `CLEAR`, the nearest points clear of the passage) beside the ordinary rings. Sent to
 /// the hall's front doorway from 5 m off, one walker's first tick (its table built, its place granted) against the same
@@ -1210,4 +1967,223 @@ fn a3_a_doorway_targets_fine_places_cost_measured() {
         "the doorway target keeps its fine places: {dfine}"
     );
     assert!(bytes(dn) < 1 << 20, "under 1 MB: {} bytes", bytes(dn));
+}
+
+// #5609: a point no body can stand on is given the nearest clear ground beside it by the plain rule (the least walk
+// plus `WEIGHT` times the gap to the point); there is no second step. A Soul goes round an obstacle to end nearer only
+// while the way round costs under 3 m of walk for each metre nearer.
+
+/// The place of `target`'s table nearest the point, of those `keep` takes: the nearest clear ground beside it there.
+fn nearest_ground(t: &Town, target: Target, keep: impl Fn(&Vec3) -> bool) -> Vec3 {
+    let to = target.point();
+    t.spots
+        .table(&target)
+        .expect("its table")
+        .places
+        .iter()
+        .map(|q| q.at)
+        .filter(keep)
+        .min_by_key(|q| (flat(*q, to), q.x, q.z))
+        .expect("a place")
+}
+
+/// The walk the engine measures from `from` to `to` on the open ground, µm.
+fn measured(t: &mut Town, from: Vec3, to: Vec3) -> i64 {
+    let g = t.ground;
+    t.with_ground(|_, gr| gr.walk(g, from, g, to))
+        .expect("a walk")
+}
+
+/// #5609: a point just inside a box's clearance, asked by a lone body from each of eight sides 4 m off, is given a
+/// place within 0.1 m of the nearest clear ground beside it.
+#[test]
+fn a_point_in_a_boxs_clearance_is_given_the_nearest_ground_from_every_side() {
+    let w = testworld::generate(1, 60).expect("the test world with boxes");
+    let (base, nb) = town_of(import_eden::load(&w.text).unwrap());
+    let ground = base.ground;
+    let b = nb
+        .iter()
+        .filter(|(k, _)| k.starts_with("box-"))
+        .filter_map(|(_, &n)| {
+            let node = base.tree.node(base.tree.handle(n)?)?;
+            if node.parent() != Some(ground) {
+                return None;
+            }
+            node.place().map(|p| p.position)
+        })
+        .min_by_key(|p| flat(*p, Vec3::ZERO))
+        .expect("a box on the square");
+    // 0.25 m east of the box's middle: past its 0.15 m half, inside a body's clearance of it.
+    let to = Vec3::new(b.x + 250_000, b.y, b.z);
+    let sides = [
+        (4_000, 0),
+        (2_828, 2_828),
+        (0, 4_000),
+        (-2_828, 2_828),
+        (-4_000, 0),
+        (-2_828, -2_828),
+        (0, -4_000),
+        (2_828, -2_828),
+    ];
+    let mut worst = 0;
+    for (k, (dx, dz)) in sides.into_iter().enumerate() {
+        let from = Vec3::new(to.x + dx * 1_000, to.y, to.z + dz * 1_000);
+        let mut t = base.duplicate();
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!("#5609 box, side {k}: {}", shown(to, got.clone()));
+        let p = got.expect("a place");
+        assert!(
+            !t.spots.table(&target).expect("its table").clear,
+            "the point is not clear ground"
+        );
+        let near = flat(nearest_ground(&t, target, |_| true), to);
+        worst = worst.max(flat(p, to) - near);
+        assert!(
+            flat(p, to) <= near + 100_000,
+            "side {k}: {} mm off, the nearest ground {} mm",
+            flat(p, to) / 1_000,
+            near / 1_000
+        );
+    }
+    println!(
+        "#5609 box: worst {} mm past the nearest ground",
+        worst / 1_000
+    );
+}
+
+/// #5609 (#5592's table, #5582): a lone Soul sent to Eden's (78, 3), a point beside a bench that no body can stand
+/// on, from each of the six starts, is given the nearest clear ground beside it, 0.1 m off. Before #5595's truer walks
+/// five of the six ended 0.4 m to 1.4 m off, by the same rule on walks measured too long.
+#[test]
+#[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
+fn a_lone_soul_sent_to_edens_78_3_is_given_the_nearest_ground_from_every_start() {
+    let base = changed_town("eden");
+    let ground = base.ground;
+    let to = at_mm(78_000, 3_000);
+    let starts = [
+        (75_000, -1_000),
+        (74_000, 0),
+        (70_000, 1_000),
+        (77_700, 1_500),
+        (78_000, 5_000),
+        (78_000, 0),
+    ];
+    for (x, z) in starts {
+        let mut t = base.duplicate();
+        let y = t.map.spot(ground, at_mm(x, z)).expect("stands").at[1];
+        let from = Vec3::new(x * 1_000, y * 1_000, z * 1_000);
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!("#5609 Eden from ({x}, {z}) mm: {}", shown(to, got.clone()));
+        let p = got.expect("a place");
+        assert!(
+            !t.spots.table(&target).expect("its table").clear,
+            "not clear ground"
+        );
+        let near = flat(nearest_ground(&t, target, |_| true), to);
+        assert_eq!(near, 100_000, "the nearest clear ground is 0.1 m off");
+        assert_eq!(
+            flat(p, to),
+            near,
+            "from ({x}, {z}) mm: given the nearest ground"
+        );
+    }
+}
+
+/// #5609: Eden's point by water at (-227, 184), asked from 4 m off on each side that stands. Where the nearest ground
+/// is past the water, the body stays on its own side: the way round costs over 3 m of walk for each metre nearer
+/// (from the east, 1.4 m nearer for about 527 m more walk; it is given a place 4.2 m off, on its own side).
+#[test]
+#[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
+fn on_eden_a_body_stops_on_its_own_side_of_water_when_the_way_round_is_long() {
+    let base = changed_town("eden");
+    let ground = base.ground;
+    let to = at_mm(-227_000, 184_000);
+    let mut stayed = 0;
+    for (dx, dz) in [(4_000, 0), (-4_000, 0), (0, 4_000), (0, -4_000)] {
+        let (x, z) = (-227_000 + dx, 184_000 + dz);
+        let mut t = base.duplicate();
+        let Some(s) = t.map.spot(ground, at_mm(x, z)) else {
+            continue;
+        };
+        let from = Vec3::new(x * 1_000, s.at[1] * 1_000, z * 1_000);
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!(
+            "#5609 Eden water from ({x}, {z}) mm: {}",
+            shown(to, got.clone())
+        );
+        let p = got.expect("a place");
+        let near = nearest_ground(&t, target, |_| true);
+        let gain = flat(p, to) - flat(near, to);
+        let more = measured(&mut t, from, near) - measured(&mut t, from, p);
+        println!(
+            "#5609 Eden water: the nearest ground {} mm nearer, for {} mm more walk",
+            gain / 1_000,
+            more / 1_000
+        );
+        if gain > 100_000 {
+            assert!(more > 3 * gain, "stays only while round is over 3 to 1");
+            stayed += 1;
+        }
+    }
+    assert_eq!(stayed, 1, "the body from the east stays on its own side");
+}
+
+/// #5609: the 3-to-1 rate at two ponds. At the 8 m pond (x 10 m to 18 m, z -18 m to -10 m), a point in the water
+/// 0.2 m inside its north bank and 3 m inside its west bank, asked from the west: the north bank's ground is 3.3 m
+/// nearer for 4.4 m more walk, under 3 m for each metre nearer, so the body goes round the pond's corner to the nearest
+/// ground there. At the long pond (x 3 m to 7 m, z -6 m to -5 m), a point 0.2 m inside its north bank, asked from 2 m
+/// south of it: the north bank's ground is 1.2 m nearer for 4.1 m more walk, over 3 m for each metre nearer, so the
+/// body stops on its own bank.
+#[test]
+fn a_body_goes_round_a_pond_only_while_it_costs_under_three_metres_a_metre_nearer() {
+    type Bank = fn(&Vec3) -> bool;
+    // The town, the point and the start (mm), the bank past the pond and its own bank, and whether it goes round.
+    let ponds: [(Town, _, _, Bank, Bank, bool); 2] = [
+        (
+            town_with_pond().0,
+            (13_000, -10_200),
+            (8_000, -13_000),
+            |q| q.z >= -10_000_000,
+            |q| q.x <= 10_000_000,
+            true,
+        ),
+        (
+            town_with_a_long_pond(0).0,
+            (5_000, -5_200),
+            (5_000, -8_000),
+            |q| q.z >= -5_000_000,
+            |q| q.z <= -6_000_000,
+            false,
+        ),
+    ];
+    for (mut t, (tx, tz), (fx, fz), past, own_side, round) in ponds {
+        let (to, from, ground) = (at_mm(tx, tz), at_mm(fx, fz), t.ground);
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!("#5609 pond: {}", shown(to, got.clone()));
+        let p = got.expect("a place");
+        let far = nearest_ground(&t, target, past);
+        let own = nearest_ground(&t, target, own_side);
+        let gain = flat(own, to) - flat(far, to);
+        let more = measured(&mut t, from, far) - measured(&mut t, from, own);
+        println!(
+            "#5609 pond: past the pond {} mm nearer than its own side, for {} mm more walk; given {} mm off",
+            gain / 1_000,
+            more / 1_000,
+            flat(p, to) / 1_000
+        );
+        let (bank, ends) = if round { (far, "far") } else { (own, "own") };
+        assert!(more != 3 * gain, "not on the line");
+        assert_eq!(more < 3 * gain, round, "goes round only under 3 to 1");
+        assert!(
+            flat(p, to) <= flat(bank, to) + 100_000,
+            "given the nearest ground on its {ends} side: {} mm off, that ground {} mm",
+            flat(p, to) / 1_000,
+            flat(bank, to) / 1_000
+        );
+        assert_eq!(past(&p), round, "ends on its {ends} side");
+    }
 }

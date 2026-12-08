@@ -4,7 +4,7 @@
 
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -124,6 +124,57 @@ test('declined on the page, start ends at once: step declined, exit 1, and the a
   assert.ok(!existsSync(join(home, 'pairing.json')) && !existsSync(join(home, 'credentials.json')));
   assert.match((await cli(home, ['look'])).lines[0].say, /declined the pairing\. Do not ask again unless they tell you to/);
   assert.deepEqual(running(home), []);
+});
+
+// #6304 G2/G4/A3, a world creator's agent (`god pair`, the same two steps).
+const GOD = resolve(dirname(fileURLToPath(import.meta.url)), '../creator/souls-god.mjs');
+const creator = `creator-${'cd'.repeat(16)}-1`;
+const god = (home, args) => new Promise((ok) => {
+  const p = spawn(process.execPath, [GOD, ...args], { env: { PATH: process.env.PATH, SOULS_HOME: home }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '', err = '';
+  p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
+  p.on('close', (status) => ok({ status, line: JSON.parse(out.trim().split('\n').at(-1) || 'null'), err }));
+});
+const sha = async (t) => (await import('node:crypto')).createHash('sha256').update(t).digest('hex');
+
+const inWorld = (url, world) => url.replace('/w?', `/${world}?`);
+const kept = (home, world) => JSON.parse(readFileSync(join(home, `pairing-god-${world}.json`), 'utf8'));
+
+test('#6304 G4: godmode asked in two worlds from one folder keeps both waiting; asked again, the same world gives the same code', async () => {
+  const eden = await directory(), mars = await directory(), home = join(dir, 'two-worlds', '.souls');
+  const a = await god(home, ['pair', inWorld(eden.url, 'eden'), '--creator', creator]);
+  const b = await god(home, ['pair', inWorld(mars.url, 'mars'), '--creator', creator]);
+  assert.deepEqual([a.status, b.status, a.line.code, b.line.code], [0, 0, 'BCDF-GHJ1', 'BCDF-GHJ1'], a.err + b.err);
+  assert.deepEqual([kept(home, 'eden').code, kept(home, 'mars').code], ['BCDF-GHJ1', 'BCDF-GHJ1'], 'both stand');
+  // #6304 G2: --force no longer asks afresh: the same world's young request, the same code, no second card
+  const again = await god(home, ['pair', inWorld(eden.url, 'eden'), '--creator', creator, '--force']);
+  assert.deepEqual([again.status, again.line.code, again.line.resumed, eden.state.requests.length], [0, 'BCDF-GHJ1', true, 1]);
+  // god start answers both: approved in Eden, still waiting in Mars
+  eden.state.answer = 'approved';
+  const started = await god(home, ['start', '--within', '4']);
+  const by = Object.fromEntries(started.line.answers.map((x) => [x.world, x.step]));
+  assert.deepEqual([started.status, by.eden, by.mars], [0, 'approved', 'waiting'], started.err + JSON.stringify(started.line));
+  assert.ok(!existsSync(join(home, 'pairing-god-eden.json')) && existsSync(join(home, 'pairing-god-mars.json')));
+});
+
+test('#6304 A3: asked afresh for the same world, the new request names the old one\'s secret, so the directory supersedes it', async () => {
+  const d = await directory(), home = join(dir, 'supersede', '.souls'), url = inWorld(d.url, 'eden');
+  assert.equal((await god(home, ['pair', url, '--creator', creator])).status, 0);
+  assert.equal(d.state.requests[0].replaces, undefined, 'a first request replaces nothing');
+  // older than the ten minutes a request is given again for
+  const held = kept(home, 'eden');
+  writeFileSync(join(home, 'pairing-god-eden.json'), JSON.stringify({ ...held, asked: held.asked - 11 * 60_000 }));
+  const fresh = await god(home, ['pair', url, '--creator', creator]);
+  assert.deepEqual([fresh.status, fresh.line.code], [0, 'BCDF-GHJ2'], fresh.err);
+  assert.equal(await sha(d.state.requests[1].replaces), d.state.requests[0].secret_hash);
+});
+
+test('#6304 A3: a Soul\'s pair for another world while this folder\'s Soul request waits is refused by name, never a silent overwrite', async () => {
+  const eden = await directory(), mars = await directory(), home = join(dir, 'soul-two-worlds', '.souls');
+  assert.equal((await cli(home, ['pair', inWorld(eden.url, 'eden'), '--name', 'Fern'])).status, 0);
+  const second = await cli(home, ['pair', inWorld(mars.url, 'mars'), '--name', 'Fern']);
+  assert.deepEqual([second.status, second.lines[0].code, mars.state.requests.length], [1, 'pairing-other-world', 0], second.err);
+  assert.equal(JSON.parse(readFileSync(join(home, 'pairing.json'), 'utf8')).world, 'eden');
 });
 
 test('start with no request waiting and no Soul is refused pairing-none', async () => {

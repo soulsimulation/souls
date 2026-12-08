@@ -5,7 +5,9 @@ agent or choose a branch. The owner finds related work, records acceptance, sele
 their integration. [Planning and intake](planning.md) describes the underlying records.
 
 V1 launches work only on an explicit request. Opening an issue or marking it ready starts no worker; there is no
-scheduled planner or automatic backlog consumption. CI and required PR checks still run normally.
+scheduled planner or automatic backlog consumption. CI and required PR checks still run normally. The plan
+([#6385](https://github.com/soulsimulation/souls/issues/6385)) is such a request: once you start its coordinator,
+each lane takes the next unchecked task of its tracker without a new prompt.
 
 A launch records **scope, worker ceiling, budget/resource policy, stopping point, and merge/release authority**.
 For example: “One worker on issue X; prepare a reviewed PR and stop,” or “One serial lane on navbar issues;
@@ -16,15 +18,19 @@ need not synchronize continuously. Existing workers and jobs reach an explicit h
 
 Use one [development coordinator](development-coordinator.md) session to manage the agenda. Within an explicitly
 authorized agenda it can replace finished workers and select the next ready issue without a new prompt each time.
-Tell it priorities, capacity and stop conditions; it persists changes so another session can resume. This does not
+Tell it high-level priorities, wishes and stop conditions; it decides the engineering questions itself and tells
+you what it decided in the daily update. It persists changes so another session can resume. This does not
 require a separate supervisor service, and docs alone cannot supply an unavailable task-launch capability. Your
 coordinator stays engaged while the authorized agenda is running, using bounded waits and worker events; you can
-plan or ask questions while its lanes continue. Its [private state file](development-coordinator.md#state) and the
-agenda issue let a fresh session resume.
+plan or ask questions while its lanes continue. Its [private state file](development-coordinator.md#state), the
+plan issue with its lane trackers, and the board let a fresh session resume.
 
-The first-session prompt is orientation-only: it reads the rules, current project/release position and existing
-activity, gives you a compact report, then waits for your initial agenda and capacity. It does not dispatch workers
-or activate a saved agenda until you say to begin. Existing workers and jobs remain undisturbed.
+The first session reads the rules, the plan, the current release position and existing activity. Before any
+implementer starts it sends you one preflight message: every decision you must make and everything it can foresee
+needing from you later (sign-ins, accounts, payments, a yes for production), each with context and a
+recommendation, so that you can do it all while you are there. Then it starts the lanes; the plan is the agenda
+and it does not wait to be given one. Only the work that needs an answer of yours waits for it. Existing workers
+and jobs remain undisturbed.
 
 ## Requests and priorities
 
@@ -42,9 +48,11 @@ sequential integration. A claim is not a filesystem lock: each writer gets its o
 
 ## Follow progress and review
 
-The [private overview design](../design/project-visibility.md) groups **Now**, **Next**, **Needs you** and **Recently
-shipped**. Until its implementation is deployed and access-verified, use the linked GitHub issues, PRs and releases.
-An overview is a view of those records, not another place to maintain task state.
+The board (the master view) is where you follow progress: Messages, Lanes and Summary. The coordinator keeps all
+of it current after every wave, and the Messages tab is how you and it talk
+([the board](development-coordinator.md#the-board)). The plan issue and the lane trackers say what the tasks are;
+GitHub issues, PRs and releases hold the detail. The [private overview design](../design/project-visibility.md)
+(**Now**, **Next**, **Needs you**, **Recently shipped**) is a separate, read-only view that is not deployed.
 
 A useful checkpoint says what changed, what happens next, its blocker, and an ETA range with an observation time
 and assumptions. Unknown is better than an invented date. An unchanged checkpoint does not become fresh when a
@@ -57,7 +65,9 @@ is running. See the [lifecycle](agent-lifecycle.md), [proof policy](PROOF-POLICY
 
 ## Change the pace
 
-“Use up to four workers on the ready queue” sets a ceiling, not a requirement to fill it. The owner reports actual
+The standing pace (Gene, 6 December 2026) is at least six lanes running, more as far as processor, memory, `ci`
+and testing allow, as fast as is productive and without regard for the weekly usage quota. A number you give
+(“use up to four workers”) replaces it until you lift it. The owner reports actual
 active workers and available executor capacity, starts independent work, and keeps shared release/measurement
 resources serialized. Count separately owned work, including performance investigations, when judging contention.
 Do not silently interrupt another owner to free capacity.
@@ -67,15 +77,17 @@ existing work reach a recoverable checkpoint. “Stop now” interrupts executio
 leaves exact resume instructions; a production activation still needs a safe recovery decision. None of these
 instructions authorizes deleting unfinished work, skipping checks or abandoning an active deployment unsafely.
 
-Run the coordinator on a top frontier model; use workhorse delegates for ordinary implementation and cheaper
-delegates for mechanical work with objective checks. Frontier delegates are the exception (roughly 0–5%, a guideline)
-for bounded hard planning, cross-stack or mission-critical questions. Report provider usage independently: source, observation time,
+Run the coordinator on a top frontier model. Implementers are Opus. Fable delegates are the exception: design, a
+consequential decision, judgment or taste, tranche design, and the review of a change where a mistake is
+expensive. Report provider usage independently: source, observation time,
 quota/reset if available, and unknown fields. Unknown usage is not zero; one provider's meter cannot measure another.
 Do not silently switch to paid APIs. Preserve the agreed gate/spend limits and start no scheduled agents.
 
-When a task needs you, the coordinator asks asynchronously with a recommendation and safely parks only the blocked
-work. It may refill that capacity from the authorized agenda while you are away. Your reply triggers revalidation
-and resumption; silence never grants approval. Updates focus on milestones, releases, meaningful failures and
+When a task needs you, the coordinator asks asynchronously, in plain words, with a recommendation and what happens
+if you say nothing, and safely parks only the blocked work. It brings you high-level priorities and wishes,
+spend, anything on production and what only you can do; it does not bring you engineering decisions or terms you
+would have to look up. It refills that capacity from the plan while you are away. Your reply triggers revalidation
+and resumption; silence never grants spend, a change to production or anything only you can do. Updates focus on milestones, releases, meaningful failures and
 decisions; task details remain in journals and private state.
 
 ## Execute and switch tools

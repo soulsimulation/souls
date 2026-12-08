@@ -580,6 +580,55 @@ fn a4_a_soul_world_json_names_a_body_for_is_born_wearing_it() {
     run.stop();
 }
 
+/// #5603: a Soul born 0.3 mm before the open ground's line x = −32 m (below zero, on the ground of the square before
+/// it) wears another body. The fit check looked for it in the square after the line (−32,000.3 mm truncated to
+/// −32,000) and refused `size-would-not-fit`; it is found where it stands.
+#[test]
+fn a_soul_just_before_a_squares_line_below_zero_changes_its_body() {
+    let entry = Vec3::new(-33_000_300, 0, 30_000_000);
+    let (run, mut a, _) = serve_selected(
+        "5603",
+        Wearing {
+            catalogue: catalogue(),
+            born: BTreeMap::new(),
+            looks: BTreeMap::new(),
+        },
+        ada(),
+        entry,
+        Mem::with(Vec::new()),
+    );
+    assert_eq!(
+        a.act("life:join", Some("Ada")).map(|e| e.len()),
+        Ok(1),
+        "the birth"
+    );
+    // Born 1 m east of the entry, where the ring's first spot is.
+    let mut r = world();
+    for p in run.log() {
+        if !p.effects.is_empty() {
+            r.apply(&p).expect("the log replays");
+        }
+    }
+    let t = r.tree();
+    let body = t
+        .links_at(ada())
+        .iter()
+        .filter(|e| t.ty(e).as_str() == "souls:body-of")
+        .find_map(|e| Some(t.link(e.link)?.1[0]))
+        .expect("Ada's body");
+    let at = t
+        .node(t.handle(body).unwrap())
+        .and_then(|n| n.place())
+        .expect("its place")
+        .position;
+    assert_eq!((at.x, at.z), (-32_000_300, 30_000_000), "{at:?}");
+    let small = a.act(VERB, Some("tiny-sprite"));
+    println!("born at {at:?}; tiny-sprite: {small:?}");
+    assert_eq!(small.map(|e| e.len()), Ok(1), "one entry");
+    assert_eq!(run.worn(ada()), Some(Value::Bytes(hash(SMALL).to_vec())));
+    run.stop();
+}
+
 #[test]
 fn b15_imported_choice_ordinary_c3() {
     let prepared = std::env::var_os("B15_BODY_ASSETS").map(std::path::PathBuf::from);
@@ -591,7 +640,9 @@ fn b15_imported_choice_ordinary_c3() {
     let (catalogue, soul, chosen, next, large) = if let Some(prepared) = prepared {
         let bytes = std::fs::read(prepared.join("bodies.json")).unwrap();
         let json = replica::rules::json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        assert_eq!(json.get("bodies").and_then(Json::arr).unwrap().len(), 20);
+        // 20 presets, revision 1 of the two re-measured by #6265 (`pip@1`, `monster@1`), and the revision before each of
+        // the 14 the medium class newly fits (#6268: twelve Little Martians, `pip@2`, `ghost@1`).
+        assert_eq!(json.get("bodies").and_then(Json::arr).unwrap().len(), 36);
         let catalogue = Catalogue::read(std::str::from_utf8(&bytes).unwrap()).unwrap();
         let output = std::path::PathBuf::from(
             std::env::var_os("B15_IMPORT_OUTPUT").expect("actual prior importer output"),

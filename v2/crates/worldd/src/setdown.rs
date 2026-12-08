@@ -13,14 +13,23 @@
 //!   and its new parent still stands; the bodies as they stand now are judged by the kept guard (lookups only).
 //!   Then the entries are written as one part under the intent: one receipt.
 //!
-//! Not here: walking to the spot (a move's), making a thing at a spot (F4's make), a thing's lifetime (F10).
+//! - **Things made at a body's feet** ([`check_makes`], #6575): the same check for a form's `create` into `here`. Each
+//!   kind is planned as E4's make (`What::Make`, `here`, as it was), in the order asked, on a copy of the tree that
+//!   already holds the pieces before it, so no two take one spot; one G2 guard is kept for them all. All or none.
+//!   Flat things only for now: a kind walkers go round needs the walkers' maps a set-down prepares.
+//!
+//! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest};
+use std::collections::BTreeMap;
+
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
 use replica::intents::{Intent, Target};
-use replica::kinds::place::{Facing, Word};
+use replica::kinds::Kinds;
+use replica::kinds::place::{Facing, Outlines, Word};
+use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Vec3};
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
@@ -255,8 +264,24 @@ fn standing(copy: &Replica, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree>
     Ok(tree)
 }
 
+/// Every Soul's body where it stands, in the root's frame, with its size class: no place is chosen within its own
+/// class's clearance of one, as that class's ground is cut round the thing (#6320).
+fn stood(tree: &Tree, bodies: &[Who], classes: &BTreeMap<Id, Size>) -> Vec<(Vec3, Size)> {
+    let root = tree.root();
+    bodies
+        .iter()
+        .filter_map(|w| {
+            let h = tree.handle(w.pose.frame.node)?;
+            let at = xform_to(tree, h, root).ok()?.point(w.pose.position).ok()?;
+            Some((at, classes.get(&w.body).copied().unwrap_or(Size::Standard)))
+        })
+        .collect()
+}
+
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
-/// bodies as G2 judges them (the controller's where it holds them) and `souls` the copy's.
+/// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
+/// the standard (the clock's snapshot), and `souls` the copy's.
+#[allow(clippy::too_many_arguments)]
 pub fn check(
     a: &Ask,
     copy: &Replica,
@@ -264,6 +289,7 @@ pub fn check(
     rules: &Rules,
     mint: &mut Minter,
     bodies: &[Who],
+    classes: &BTreeMap<Id, Size>,
     souls: Vec<Who>,
 ) -> R<Checked> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
@@ -284,15 +310,7 @@ pub fn check(
                 format!("{} holds no {}", show(a.body), show(a.thing)),
             )
         })?;
-    // Every Soul's body where it stands, in the root's frame: no place is chosen under one.
-    let root = tree.root();
-    let standing: Vec<Vec3> = bodies
-        .iter()
-        .filter_map(|w| {
-            let h = tree.handle(w.pose.frame.node)?;
-            xform_to(&tree, h, root).ok()?.point(w.pose.position).ok()
-        })
-        .collect();
+    let standing = stood(&tree, bodies, classes);
     let ask = e4::Ask {
         soul: a.soul,
         body: a.body,
@@ -336,6 +354,201 @@ pub fn check(
         parent: planned.chosen.parent,
         entries: planned.entries,
         walk: planned.walk,
+        guard,
+        souls,
+    })
+}
+
+/// Things made at a body's feet (#6575), as the clock thread takes them for the checker: the intent, its Soul and
+/// body, where the controller has the body (`None`: its entry in the bodies judged, else where the copy has it; given,
+/// it is the one pose the maker stands, is kept clear of and is judged at), the kinds to make in order, and when.
+#[derive(Clone, Debug)]
+pub struct MakeAsk {
+    pub id: Id,
+    pub soul: Id,
+    pub body: Id,
+    pub pose: Option<Pose>,
+    pub kinds: Vec<Name>,
+    /// The replica's version at its arrival: it is planned on a copy at least this new.
+    pub planned: u64,
+    pub at: Micros,
+}
+
+/// One thing a make writes: its id (minted off the clock: the one committed), its kind, its parent, its pose there
+/// (its support in it) and the planner's fields.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made {
+    pub node: Id,
+    pub kind: Name,
+    pub parent: Id,
+    pub pose: Pose,
+    pub fields: BTreeMap<u64, Value>,
+}
+
+/// Things made at a body's feet, checked off the clock: each made thing in the order asked, the entries that write
+/// them (one `Create` each, the same order), G2's guard for the commit tick, and the copy's Souls.
+pub struct CheckedMakes {
+    pub body: Id,
+    pub made: Vec<Made>,
+    pub entries: Vec<Entry>,
+    pub guard: Guard,
+    pub souls: Vec<Who>,
+}
+
+/// The made thing's outlines from the world's `kinds` (section 7), refused before anything is planned:
+/// `setdown.unknown-kind` for a kind that gives none, `effect-not-built` for one walkers go round.
+fn flat_outlines(kinds: &Kinds, kind: &Name) -> R<Outlines> {
+    let o = kinds
+        .get(kind.as_str())
+        .and_then(|k| k.geometry)
+        .map(|g| g.outlines())
+        .ok_or_else(|| {
+            refusal(
+                "setdown.unknown-kind",
+                format!("{} gives no outline", kind.as_str()),
+            )
+        })?;
+    if o.walk.is_some() {
+        return Err(refusal(
+            "effect-not-built",
+            format!(
+                "create here of a thing walkers go round ({})",
+                kind.as_str()
+            ),
+        ));
+    }
+    Ok(o)
+}
+
+/// Checks `a` off the clock thread (#6575), as [`check`] does a set-down: on `copy` with the body stood where the
+/// controller has it, on the checker's `town`, each standing body kept clear by its own class (`classes`). Each kind
+/// is E4's make `here`, as it was, planned on this function's own tree with the pieces before it already made, so
+/// their footprints are among what the next must not meet; then G2's rule judges them all as one part, its guard
+/// kept. All or none: the first piece with no place refuses the whole ask by the planner's name (`setdown.no-room`).
+#[allow(clippy::too_many_arguments)]
+pub fn check_makes(
+    a: &MakeAsk,
+    copy: &Replica,
+    town: Option<&mut Town>,
+    rules: &Rules,
+    kinds: &Kinds,
+    mint: &mut Minter,
+    bodies: &[Who],
+    classes: &BTreeMap<Id, Size>,
+    souls: Vec<Who>,
+) -> R<CheckedMakes> {
+    let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
+    if a.kinds.is_empty() {
+        return Err(refusal("setdown.no-thing", "nothing to make"));
+    }
+    let mut outlines = BTreeMap::new();
+    for k in &a.kinds {
+        outlines.insert(k.clone(), flat_outlines(kinds, k)?);
+    }
+    // One pose for the maker everywhere: where it stands on the tree, the clearance the planner keeps from it, and
+    // where G2 judges it. `a.pose`, when given, is the controller's and replaces the maker's entry in `bodies`.
+    let moved: Vec<Who>;
+    let bodies = match a.pose {
+        Some(pose) => {
+            moved = bodies
+                .iter()
+                .map(|w| {
+                    if w.body == a.body {
+                        Who { pose, ..*w }
+                    } else {
+                        *w
+                    }
+                })
+                .collect();
+            &moved[..]
+        }
+        None => bodies,
+    };
+    let pose = bodies
+        .iter()
+        .find(|w| w.body == a.body)
+        .map(|w| w.pose)
+        .or(a.pose);
+    let before = standing(copy, a.body, pose, a.at)?;
+    let standing = stood(&before, bodies, classes);
+    let header = copy.header();
+    // Only the kinds asked give outlines here, so a thing already made of one (with no boxes) is met by its footprint.
+    let outline = |k: &Name| outlines.get(k).copied();
+    let mut tree = before.frozen();
+    let (made, entries) = town.with_ground(|_, ground| -> R<(Vec<Made>, Vec<Entry>)> {
+        let (mut made, mut entries) = (Vec::new(), Vec::new());
+        for kind in &a.kinds {
+            let ask = e4::Ask {
+                soul: a.soul,
+                body: a.body,
+                what: What::Make(kind.clone()),
+                word: Word::Here,
+                anchor: None,
+                facing: Facing::AsItWas,
+                bodies: &standing,
+            };
+            let planned = {
+                let mut w = e4::World {
+                    tree: &tree,
+                    rules,
+                    ground: &mut *ground,
+                    outlines: &outline,
+                    header,
+                    mint: &mut *mint,
+                };
+                e4::plan(&mut w, &ask, a.at)?
+            };
+            // The piece made on this tree, so the next is planned round it.
+            let p = e4::part(
+                header,
+                tree.next(),
+                a.at,
+                a.body,
+                Cause::Intent(a.id),
+                planned.entries.clone(),
+            )?;
+            tree.apply(header, &p)?;
+            let c = planned.chosen;
+            let fields = planned
+                .entries
+                .iter()
+                .find_map(|(_, _, b)| match b {
+                    Body::Changes(cs) => cs.iter().find_map(|r| match &r.change {
+                        Change::Create { node, fields, .. } if *node == c.thing => {
+                            Some(fields.clone())
+                        }
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            made.push(Made {
+                node: c.thing,
+                kind: kind.clone(),
+                parent: c.parent,
+                pose: c.pose,
+                fields,
+            });
+            entries.extend(planned.entries);
+        }
+        Ok((made, entries))
+    })?;
+    // G2's rule on the copy as it stands, the pieces as one part, its guard kept for the commit's lookups.
+    let part = e4::part(
+        header,
+        before.next(),
+        a.at,
+        a.body,
+        Cause::Intent(a.id),
+        entries.clone(),
+    )?;
+    let (guard, v) = safety::check_on(&before, header, &part, bodies, &Known::of(town))
+        .map_err(|e| refusal("setdown.unsafe-check", e))?;
+    verdict(&v)?;
+    Ok(CheckedMakes {
+        body: a.body,
+        made,
+        entries,
         guard,
         souls,
     })

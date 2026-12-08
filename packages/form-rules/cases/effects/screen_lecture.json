@@ -1,6 +1,6 @@
 {
   "format": "souls-effect-cases/1",
-  "about": "eden:screen_lecture (SA-V5, #2877), each form done once: a speaker takes the lectern, a listener sits on a bench and leaves, the speaker steps down; and a lecture nobody entered is removed at its time by its own world form.",
+  "about": "eden:screen_lecture (SA-V5, #2877), each form done once: a speaker takes the lectern, a listener sits on a bench and leaves, the speaker steps down.",
   "cases": [
     {
       "name": "screen_lecture_take_the_lectern_attend_leave_step_down",
@@ -125,22 +125,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "screen_lecture_nobody_entered_lapses_at_its_time",
-      "state": {
-        "actor": "b1",
-        "now_us": 3600000000,
-        "nodes": {
-          "room": { "loose": ["b1", "h1"] },
-          "h1": { "kind": "eden:screen_lecture" },
-          "b1": { "hands": { "left": null, "right": null } }
-        }
-      },
-      "do": [
-        { "act": { "this": "h1", "form": "lapse" }, "receipt": "hl5", "expect": { "verdict": "yes", "events": [{ "event": "eden:lapsed", "node": "h1", "changes": [0] }] } }
-      ],
-      "after": { "h1": null, "room": { "loose": ["b1"] } }
     }
   ]
 }

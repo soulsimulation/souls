@@ -49,6 +49,8 @@ test('the rehearsal lecture is compiled from the screen lecture entry without re
   const { defOf } = await import('../../entry/look.mjs');
   const original = eden.batches.flatMap(b => b.ops).find(o => o.op === 'define' && o.def.name === 'core-hall_lecture');
   const originalBytes = JSON.stringify(original);
+  // #6657: Eden's hall lecture def is made from its entry (defOf), never typed: an entry change regenerates it
+  assert.deepEqual(original.def, defOf(read('../../../content/kinds/hall/lecture.json')), 'Eden\'s hall lecture matches its entry');
   const scene = rehearsalTemplate(eden);
   const ops = scene.batches.flatMap(b => b.ops);
   // #5766: the screen lecture is its own entry (Eden's classroom keeps eden:hall_lecture's bytes), so its own def

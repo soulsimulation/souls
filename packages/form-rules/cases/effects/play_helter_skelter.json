@@ -1,0 +1,22 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:helter_skelter, slide_down done twice: it changes nothing, so the second slide is the same as the first.",
+  "cases": [
+    {
+      "name": "helter_skelter_slide_down_changes_nothing",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": { "loose": ["b1", "t1"] },
+          "t1": { "kind": "eden:helter_skelter" },
+          "b1": { "hands": { "left": null, "right": null } }
+        }
+      },
+      "do": [
+        { "act": { "this": "t1", "form": "slide_down" }, "receipt": "hs1", "expect": { "verdict": "yes", "changes": [], "events": [], "timers": [] } },
+        { "act": { "this": "t1", "form": "slide_down" }, "receipt": "hs2", "expect": { "verdict": "yes", "changes": [], "events": [], "timers": [] } }
+      ],
+      "after": { "t1": { "kind": "eden:helter_skelter" } }
+    }
+  ]
+}

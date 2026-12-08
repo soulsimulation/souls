@@ -16,3 +16,8 @@
 
 .bring-agent-prompt{overflow-wrap:anywhere}.bring-agent-prompt a{text-decoration:underline;text-underline-offset:2px}
 .bring-agent-later{padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);font:600 14px system-ui,sans-serif;cursor:pointer}
+/* #6565: the Soul's name, optional, above the prompt it goes into; 16px so a phone does not zoom on focus */
+.bring-agent-name{display:flex;flex-direction:column;gap:4px;margin:0 0 12px;color:var(--dim);font-size:13px}
+.bring-agent-name input{box-sizing:border-box;width:min(280px,100%);padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:16px/1.3 system-ui,sans-serif}
+.bring-agent-name input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.bring-agent .bring-agent-name-note{margin:-6px 0 12px;color:var(--dim);font-size:13px}

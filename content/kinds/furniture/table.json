@@ -28,7 +28,8 @@
     "card": "A wooden table, pushed by one Soul; wipe it clean.",
     "table": "table",
     "dining_table": "dining table",
-    "wipe": "wipe"
+    "wipe": "wipe",
+    "kitchen_table": "kitchen table"
   },
-  "card": { "text": "card", "category": "table", "synonyms": ["dining_table"] }
+  "card": { "text": "card", "category": "table", "synonyms": ["dining_table", "kitchen_table"] }
 }

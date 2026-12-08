@@ -64,7 +64,8 @@
   "text": {
     "card": "A plain indoor bench without a back that seats two; carried in two hands.",
     "furniture": "furniture",
-    "seat": "seat"
+    "seat": "seat",
+    "bench": "bench"
   },
-  "card": { "text": "card", "category": "furniture", "synonyms": ["seat"] }
+  "card": { "text": "card", "category": "furniture", "synonyms": ["bench", "seat"] }
 }

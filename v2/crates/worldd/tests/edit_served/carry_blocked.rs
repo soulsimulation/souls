@@ -85,9 +85,13 @@ fn carry_blocked_names_what_blocks_and_its_next_runs() {
     let (end, _) = c.led(to, span);
     println!("carried to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "carried to the point named: {end:?}");
+    // CI twice found frame A on the ground here after a carry answered done (not reproduced on a laptop): the crew's
+    // set-downs and where frame A is say which way it got there.
+    let at = where_is(&c.w, c.fa);
     assert_eq!(
-        where_is(&c.w, c.fa).0,
+        at.0,
         Some(c.crew),
-        "the crew holds frame A"
+        "the crew holds frame A; it is at {at:?}; the crew's set-downs: {:?}",
+        c.set_downs()
     );
 }

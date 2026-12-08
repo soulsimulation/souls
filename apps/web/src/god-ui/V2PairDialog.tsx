@@ -4,8 +4,8 @@
 // request: `node eden.mjs pair <world>` asks the directory (/v1/pair/request). So on such a world the page asks the
 // directory instead, every 2 s while it is visible and someone is signed in: `/v1/pair/waiting` lists this world's
 // requests asked from the same network as this page in the last ten minutes (a new Soul, or one of the person's own).
-// The card shows the request's code to match against the code the person's own terminal shows (RFC 8628 §5.4, as the
-// linked /pair card does), and approves only after that box is ticked. Decline answers it (`/v1/pair/decline`): the
+// The card shows the request's code to compare with the code the person's own terminal shows (RFC 8628 §5.4, as the
+// linked /pair card does); Approve is one click (#6304: no box to tick). Decline answers it (`/v1/pair/decline`): the
 // agent's `start` ends at once, saying so; × and Escape only hide it in this tab, and its link still answers it.
 // #5006: the request of this world's creator's agent (`souls-god.mjs pair <world> --creator <grant>`) comes up the same
 // way, for the world's owner alone: the directory lists it only to the account holding the grant, and this page only
@@ -19,7 +19,11 @@ import { countPairing } from '../visitor-counts.ts';
 import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
 import { nameRefusedLine } from './pair-name.ts';
-import { alreadyLine } from '../pairing/words.ts';
+import { alreadyLine, answeredLine, GOD_APPROVED, godHeading, refusedLine, type Answered } from '../pairing/words.ts';
+import { worldTitle } from '../world-title.ts';
+
+/** This page's world name, as its title says it (the launcher's config), for a creator's card (#6304 G1). */
+const pageWorldName = () => worldTitle((typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: { worldName?: unknown } }).__simConfig)?.worldName, worldKey);
 import './approval-card.css';
 
 /** `name`: the name a new Soul's agent asked for (`souls.mjs pair --name`), when it asked for one. */
@@ -66,6 +70,13 @@ export function approvedElsewhere(before: ReadonlySet<string> | null, now: reado
   return fresh.length === 1 ? fresh[0].id : null;
 }
 
+/** #6304 A3: the card shown (`active`) was replaced: it left the directory's list (`listed`, its last answer) and a
+ *  newer request for the same seat (the same grant) is waiting (`next`). That one is shown in its place; the old card
+ *  goes. A new Soul's request has no grant to match, and keeps its own card. */
+export function replacedBy(active: WaitingPair | null, next: WaitingPair | null, listed: ReadonlySet<string> | null): WaitingPair | null {
+  return active && next && listed && next.code !== active.code && !listed.has(active.code) && !!active.soul && next.soul === active.soul ? next : null;
+}
+
 /** The newest waiting request this tab has not closed, polled while `enabled` and the page is visible. */
 export function useV2WaitingPair(place: Directory | null, enabled: boolean, creator: string | null = null): WaitingPair | null {
   const [shown, setShown] = useState<WaitingPair | null>(null);
@@ -100,6 +111,8 @@ const clip = (s: string, fallback: string) => s.trim().slice(0, 60) || fallback;
  *  "agent") reads as "An agent". The device's name is never shown: it is the computer's host name (first day, 25 Nov). */
 export const agentWords = (label: string) => (/^(agent|[\w.-]+\.m?js)$/i.test(label.trim()) ? 'An agent' : clip(label, 'An agent'));
 const ago = (s: number) => (s < 90 ? `${Math.max(0, Math.round(s))} s ago` : `${Math.round(s / 60)} min ago`);
+/** #6304 G1: "5 minutes ago", as Gene's card says it (and the /pair page). */
+const askedWords = (s: number) => { const n = s < 90 ? Math.max(0, Math.round(s)) : Math.round(s / 60); return `${n} ${s < 90 ? 'second' : 'minute'}${n === 1 ? '' : 's'} ago`; };
 
 /** A Soul's page id from its grant (v2-engine/bridge.ts `soulIdOf`, not imported: that module is the viewer's). */
 const soulIdOf = (grant: string) => `s_${grant.replace(/^soul-/, '').replace(/[^0-9a-z_-]/gi, '_')}`;
@@ -111,7 +124,7 @@ export const ARRIVING_MS = 90_000;
  *  card was a dead end, and the 20-30 s before the Soul came showed nothing). A new Soul may be named here. */
 export function V2PairDialog({ place, request, onDone }: { place: Directory; request: WaitingPair; onDone: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [match, setMatch] = useState(false), [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null);
   // trial of 0.137: the Name field starts with the name the agent asked for
   const asked = request.soul || request.former ? '' : (request.name ?? '').trim().slice(0, 40);
   const [name, setName] = useState(asked), [soul, setSoul] = useState<string | null>(null), [late, setLate] = useState(false);
@@ -161,8 +174,27 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     }, WINDOW_POLL_MS);
     return () => { live = false; clearInterval(t); };
   }, [soul, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  // #6304: a creator's card whose request left the directory's list (answered on its link, replaced by a newer one, or
+  // refused) says how it was answered, as the /pair page does, instead of staying up offering Approve
+  useEffect(() => {
+    if (!creator || built || over) return;
+    let live = true;
+    const opened = Date.now();
+    const t = setInterval(() => {
+      const seen = lastWaiting;
+      if (answering.current || !seen || seen.at <= opened || seen.codes.has(request.code)) return;
+      clearInterval(t);
+      void directoryPost(place, '/v1/pair/show', { code: request.code }).then(async (r) => {
+        const body = await r?.json().catch(() => null) as { answered?: Answered } | null | undefined;
+        if (!live) return;
+        if (r?.status === 410 && body?.answered) setOver(answeredLine(body.answered, { device: false }));
+        else close();
+      }, () => { if (live) close(); });
+    }, WINDOW_POLL_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [built, over]); // eslint-disable-line react-hooks/exhaustive-deps
   const approve = async () => {
-    if (!match || busy) return;
+    if (busy) return;
     answering.current = true;
     setBusy(true); setSaid(null);
     try {
@@ -181,7 +213,8 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
             .catch(() => setSaid(nameRefusedLine(null)));
         }
       } else if (alreadyLine(body?.refused)) setOver(alreadyLine(body?.refused));
-      else setSaid(!r ? 'Sign in first.' : `Not approved:${body?.refused ?? r.status}${body?.device ? ` (connected to ${clip(body.device, 'a device')})` : ''}`);
+      // #6304 A2: in plain words, with what fixes it; the device's name is never shown here (first day, 25 Nov)
+      else setSaid(!r ? 'Sign in first.' : refusedLine(body?.refused ?? r.status));
     } catch { setSaid('The directory could not be reached. Try again.'); } finally { setBusy(false); answering.current = false; }
   };
   // first day (28 Nov): Decline tells the directory, so the agent's `start` ends now instead of waiting out its 90 s
@@ -200,21 +233,33 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     if (declined) close(); else if (already) setOver(already); else setSaid('Could not decline. Try again.');
   };
   const fresh = !request.soul && !request.former;
-  const what = creator ? 'build this world as its creator: place, change and remove things in it' : request.soul ? 'reconnect your Soul and control it' : request.former ? 'bring over your Soul from the old client and control it' : 'make a new Soul and control it';
+  const what = request.soul ?'reconnect your Soul and control it' : request.former ? 'bring over your Soul from the old client and control it' : 'make a new Soul and control it';
   return <dialog ref={ref} className="ap-dialog" data-pair-dialog={request.code} aria-label="Approve your agent" tabIndex={-1}
     onCancel={(e) => { e.preventDefault(); close(); }}>
     <div className="ap-card" data-pair-request={request.code} data-pair-scope={creator ? 'creator' : 'soul'} data-pair-state={over ? 'answered' : built ? 'approved' : soul ? 'arriving' : 'pending'}>
       <button type="button" className="ap-close" aria-label="Close" onClick={close}>×</button>
-      <div className="ap-head"><div className="ap-who">
-        <span className="ap-kicker">{creator ? 'Connect your agent' : request.soul ? 'Connect your Soul' : 'New Soul'}</span>
+      {creator ? <div className="ap-head"><div className="ap-who"><b className="ap-name ap-name-whole" data-pair-heading="1">{godHeading(pageWorldName())}</b></div></div>
+        : <div className="ap-head"><div className="ap-who">
+        <span className="ap-kicker">{request.soul ? 'Connect your Soul' : 'New Soul'}</span>
         <b className="ap-name">{(soul || asked) && name.trim() ? clip(name, 'Your Soul') : agentWords(request.label)}</b>
-      </div></div>
+      </div></div>}
       {over ? <>
         <p className="ap-line" role="status" data-pair-answered={request.code}>{over}</p>
         <div className="ap-actions"><button type="button" className="ap-btn ap-primary" onClick={close}>Close</button></div>
       </> : built ? <>
-        <p className="ap-line" role="status" data-pair-approved="creator">Approved. Your agent can build this world once it connects; the command box in God Mode then opens.</p>
+        <p className="ap-line" role="status" data-pair-approved="creator">{GOD_APPROVED}</p>
         <div className="ap-actions"><button type="button" className="ap-btn ap-primary" onClick={close}>Close</button></div>
+      </> : creator ? <>
+        {/* #6304 G1 (Gene, 6 Dec): Code, Device, Asked, then Approve this device and Decline, and nothing more */}
+        <dl className="ap-rows">
+          <dt>Code</dt><dd className="ap-code" data-pair-code={request.code}><b>{request.code}</b></dd>
+          <dt>Device</dt><dd>{clip(request.device, 'a computer')}</dd>
+          <dt>Asked</dt><dd>{askedWords(request.age)}</dd>
+        </dl>
+        <div className="ap-actions">
+          <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={busy} onClick={() => void approve()}>Approve this device</button>
+          <button type="button" className="ap-btn" data-pair-decline={request.code} disabled={busy} onClick={() => void decline()}>Decline</button>
+        </div>
       </> : soul ? <>
         <p className="ap-line ap-wait" role="status" data-pair-arriving={soul}><span className="ap-spinner" aria-hidden="true" />Approved. Your Soul is arriving…</p>
         {late && <p className="ap-ask">It appears once its agent joins it to the world; that can take a little longer.</p>}
@@ -228,9 +273,8 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
         <p className="ap-ask"><b>{agentWords(request.label)}</b> asks to {what}.</p>
         <p className="ap-warn">Approve only if you started it yourself, just now.</p>
         {fresh && <label className="ap-ask">Name (optional) <input type="text" data-pair-name="1" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder="its agent can name it later" /></label>}
-        <label className="ap-ask ap-check"><input type="checkbox" data-pair-match="1" checked={match} onChange={(e) => setMatch(e.target.checked)} /> The code matches the one on my screen</label>
         <div className="ap-actions">
-          <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={!match || busy} onClick={() => void approve()}>Approve</button>
+          <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={busy} onClick={() => void approve()}>Approve</button>
           <button type="button" className="ap-btn" data-pair-decline={request.code} disabled={busy} onClick={() => void decline()}>Decline</button>
         </div>
       </>}
@@ -251,6 +295,11 @@ export function V2PairApprovals({ place }: { place: Directory }) {
     return () => { live = false; };
   }, []);
   const waiting = useV2WaitingPair(place, true, creator);
-  useEffect(() => { if (!active && waiting && !closedApprovals().has(waiting.code)) setActive(waiting); }, [waiting, active]);
+  useEffect(() => {
+    if (!active && waiting && !closedApprovals().has(waiting.code)) { setActive(waiting); return; }
+    // #6304 A3: a newer request for the same seat replaced the card shown: the old card goes, the newer one shows
+    const next = replacedBy(active, waiting, lastWaiting?.codes ?? null);
+    if (next && active) { closeApproval(active.code); setActive(next); }
+  }, [waiting, active]);
   return active ? <V2PairDialog key={active.code} place={place} request={active} onDone={() => setActive(null)} /> : null;
 }

@@ -133,9 +133,17 @@ impl Projection {
                 .and_then(|h| preview.tree().node(h))
             {
                 // The entry the thing names in field 27 (a Mars seat borrows `eden:chair`), else its kind's: a moved
-                // seat keeps its places as start-up gave them, at its own slots.
+                // seat keeps its places as start-up gave them, at its own slots. A creator's kind (#6877), defined in
+                // the world or in this edit, gives its record's, as start-up reads it ([`crate::places::register`]).
                 let entry_kind = import_eden::entry_name(n.kind().as_str(), n.fields());
-                if let Some(entry) = entries.get(entry_kind) {
+                let record = entries
+                    .get(entry_kind)
+                    .is_none()
+                    .then(|| {
+                        replica::kinds::defined::entry_named(preview.tree(), n.kind().as_str())
+                    })
+                    .flatten();
+                if let Some(entry) = entries.get(entry_kind).or(record.as_ref()) {
                     let slots = import_eden::body_slots_of(
                         thing,
                         n.kind().as_str(),
@@ -153,6 +161,7 @@ impl Projection {
                         }
                         places.push((
                             PlaceAt {
+                                turns: slot.turns,
                                 thing,
                                 place: replica::moves::Place {
                                     slot: slot.slot,
@@ -227,10 +236,14 @@ impl Projection {
         Ok(())
     }
 
+    /// `town`: the walkers' town with this edit installed. Each place's stand point is moved where a body can stand
+    /// on it, as start-up's are (`places::stand_clear`): a god-placed table's seat whose stand point lies in its own
+    /// box is walked to and risen from, as the same table's is in a world seeded with it.
     pub fn install(
         self,
         slots: &mut Slots,
         names: &BTreeMap<u64, Id>,
+        mut town: Option<&mut sim::walk::town::Town>,
     ) -> Result<(), replica::effects::Refusal> {
         // Canonical slots have unique numbers, names come from this exact commit, and check() just confirmed
         // occupancy on this tick. No body step interleaves commit and install, so legal prepared input cannot
@@ -238,6 +251,10 @@ impl Projection {
         let id = |r| match r {
             Ref::Node(id) => id,
             Ref::New(n) => names[&n],
+        };
+        let buildings = match &town {
+            Some(t) if self.0.iter().any(|d| !d.1.is_empty()) => t.buildings.clone(),
+            _ => Vec::new(),
         };
         for (thing, own) in self.1 {
             if slots.place(thing).is_some() {
@@ -248,7 +265,7 @@ impl Projection {
             let thing = id(thing);
             slots.footprint(thing, own);
             let floor = places.first().map(|(_, f)| id(*f));
-            let places = places
+            let mut places: Vec<PlaceAt> = places
                 .into_iter()
                 .map(|(mut p, floor)| {
                     p.thing = thing;
@@ -256,6 +273,16 @@ impl Projection {
                     p
                 })
                 .collect();
+            if let Some(t) = town.as_deref_mut()
+                && !places.is_empty()
+            {
+                let ground = t.ground;
+                let view = t.view();
+                for p in &mut places {
+                    let floor_y = p.point.y - p.place.height;
+                    crate::places::stand_clear(&view, &buildings, ground, p, floor_y);
+                }
+            }
             slots.replace(thing, places)?;
             if !trips.is_empty() {
                 slots.trip_ends(thing, trips);
@@ -310,6 +337,89 @@ mod tests {
         assert_eq!(on, floor);
     }
 
+    /// #6266 (S10): a god-placed seat whose stand point no body can stand on (a party table's host place inside its
+    /// own table) is moved to clear ground within a form's reach when its places are installed on the walkers' town,
+    /// as start-up's `places::register` moves it; before, it stayed blocked and every walk to it ended `souls:no-way`.
+    #[test]
+    fn s10_a_placed_seats_blocked_stand_point_is_moved_clear_as_at_start_up() {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (ground, root) = (im.nodes["ground"], im.nodes["world"]);
+        // The test world's building, on the open ground: by its walls the ground is blocked, clear a step out.
+        let house = im.tree.node(im.tree.handle(im.nodes["building"]).unwrap());
+        let house = house.and_then(|n| n.place()).unwrap().position;
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
+        let reach = skills::form_runner::REACH;
+        // A point of the open ground no body stands on, with clear ground within a form's reach (by a wall).
+        let blocked = {
+            let view = town.view();
+            (-300..300)
+                .flat_map(|i| {
+                    (-300..300)
+                        .map(move |j| Vec3::new(house.x + i * 50_000, 0, house.z + j * 50_000))
+                })
+                .find(|&p| {
+                    view.stand_near(ground, p, 1, None).is_none()
+                        && view
+                            .stand_near(ground, p, reach, None)
+                            .is_some_and(|q| !view.sealed(ground, q))
+                })
+                .expect("a blocked point beside clear ground")
+        };
+        let thing = Id::new(replica::ids::Scope([0x66; 16]), 1).unwrap();
+        let place = PlaceAt {
+            thing,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 0,
+                stand: [0, 0],
+            },
+            point: blocked,
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        let projected = || {
+            Projection(
+                vec![(
+                    Ref::Node(thing),
+                    vec![(place.clone(), Ref::Node(ground))],
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )],
+                Vec::new(),
+            )
+        };
+        // With no town (a world without walkers) the stand point is kept as the entry gives it.
+        let mut slots = Slots::new();
+        projected()
+            .install(&mut slots, &BTreeMap::new(), None)
+            .unwrap();
+        assert_eq!(slots.places_of(thing).next().unwrap().place.stand, [0, 0]);
+        // On the walkers' town it is moved where a body stands and a walk from the main ground reaches.
+        let mut slots = Slots::new();
+        projected()
+            .install(&mut slots, &BTreeMap::new(), Some(&mut town))
+            .unwrap();
+        let at = slots.places_of(thing).next().unwrap().stand().unwrap();
+        let at = Vec3::new(at.x, blocked.y, at.z);
+        assert_ne!(at, blocked, "the stand point moved");
+        let view = town.view();
+        assert!(
+            view.stand_near(ground, at, 1, None).is_some(),
+            "a body stands at {at:?}"
+        );
+        assert!(!view.sealed(ground, at), "reached from the main ground");
+        assert!(
+            sim::spots::flat(at, blocked) <= reach,
+            "within a form's reach"
+        );
+    }
+
     /// N14 review: a god edit that moves a ride registers its places again (`replace` retires its runs) and with them
     /// its runs and its trips' ends, from where it now stands; the world is told to write its courses again.
     #[test]
@@ -336,6 +446,7 @@ mod tests {
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
             };
             let registered = BTreeMap::from([(1, place.clone())]);
             let runs = sim::courses::rides::seat_runs(
@@ -360,13 +471,13 @@ mod tests {
         };
         let mut slots = Slots::new();
         projected(Vec3::ZERO)
-            .install(&mut slots, &BTreeMap::new())
+            .install(&mut slots, &BTreeMap::new(), None)
             .unwrap();
         assert_eq!(slots.runs_changed(), BTreeSet::from([lift]));
         assert!(slots.runs(lift, 1));
         // Moved 10 m east: the run is registered again from there, its trip's end with it; the world is told.
         projected(Vec3::new(10_000_000, 0, 0))
-            .install(&mut slots, &BTreeMap::new())
+            .install(&mut slots, &BTreeMap::new(), None)
             .unwrap();
         assert_eq!(slots.runs_changed(), BTreeSet::from([lift]));
         assert!(slots.runs(lift, 1), "it still moves after the move");

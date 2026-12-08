@@ -1,0 +1,10 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:school_desk (Eden showcase S15, #6232): a Soul sits at a desk in the nearest free seat of its room (the desk's own chair; a chair stands in for any seat), or writes a page at it; the pages are kept on the desk, up to 50.",
+ "cases": [
+  {"name": "school_desk_sit_every_need_met", "act": {"this": "d1", "form": "sit_at", "args": {"seat": {"node": "c1", "slot": "seat"}}}, "state": {"actor": "b1", "nodes": {"d1": {"kind": "eden:school_desk"}, "c1": {"kind": "eden:chair"}, "b1": {"hands": {}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes", "read": [["c1/slot/seat", 0]]}},
+  {"name": "school_desk_sit_its_chair_taken", "act": {"this": "d1", "form": "sit_at", "args": {"seat": {"node": "c1", "slot": "seat"}}}, "state": {"actor": "b1", "nodes": {"d1": {"kind": "eden:school_desk"}, "c1": {"kind": "eden:chair", "slots": {"seat": ["b2"]}}, "b1": {"hands": {}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "slot_taken", "need": 0, "detail": {"node": "c1", "slot": "seat"}}},
+  {"name": "school_desk_write_a_page", "act": {"this": "d1", "form": "write"}, "state": {"actor": "b1", "nodes": {"d1": {"kind": "eden:school_desk"}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+  {"name": "school_desk_write_with_pages_already", "act": {"this": "d1", "form": "write"}, "state": {"actor": "b1", "nodes": {"d1": {"kind": "eden:school_desk", "fields": {"pages": 49}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}}
+ ]
+}

@@ -27,6 +27,7 @@ import {createApiRequest} from './api-request.ts';
 import {VisitorWelcome} from './VisitorWelcome.tsx';
 import { LiveWorld } from './LiveWorld.tsx';
 import { SoulFocus } from './SoulFocus.tsx';
+import {StrangerLine,awakeCount} from './StrangerLine.tsx';
 import {approvedMe,authIdentity} from './auth-projection.ts';
 import { useViewerInsets, ViewerFrame } from './ViewerFrame.tsx';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
@@ -51,11 +52,13 @@ import {publishSession,type SessionMode} from './auth-session.ts';
 import {getStatus as godStatus} from './god-ui/god-api.ts';
 import {worldTitle} from './world-title.ts';
 import { GodButton } from './god-ui/GodButton.tsx';
+import { lazyPart } from './optional-part.tsx';
 import {SoulChip} from './SoulChip.tsx';
 import {doingText} from './place-names.ts';
 // P1 phones: the advanced surface's panels are lazy chunks, fetched the first time the advanced surface shows them
 // (never on a world's arrival)
-const lazyNamed=<M,K extends keyof M>(load:()=>Promise<M>,name:K)=>lazy(()=>load().then(m=>({default:m[name] as ComponentType<any>})));
+// #6356: each in its own boundary (optional-part.tsx), its import retried once
+const lazyNamed=<M,K extends keyof M>(load:()=>Promise<M>,name:K)=>lazyPart(String(name).replace(/Panel$/,'').replace(/(?<=[a-z])(?=[A-Z])/g,' '),()=>load().then(m=>m[name] as ComponentType<any>));
 const grammar=()=>import('./Grammar.tsx'),brainPanels=()=>import('./BrainPanels.tsx');
 const BrainPanel=lazyNamed(brainPanels,'BrainPanel'),BroadcastPanel=lazyNamed(brainPanels,'BroadcastPanel'),NarrativePanel=lazyNamed(brainPanels,'NarrativePanel');
 const AdminPanel=lazyNamed(()=>import('./AdminPanel.tsx'),'AdminPanel'),SoulHome=lazyNamed(()=>import('./SoulHome.tsx'),'SoulHome');
@@ -168,7 +171,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   const releaseFollowHold=useCallback(()=>setFollowHold(null),[]);
   useEffect(()=>onBroadcastChosen(releaseFollowHold),[releaseFollowHold]);
   useFollowHold(followHold,viewerHandle,viewerState,releaseFollowHold);
-  useEffect(()=>onFollowSoulRequest((soulId,approved)=>{if(approved&&!meRef.current?.souls.includes(soulId))refreshMe(sim);if(approved)setFollowHold(soulId);setCardFollow(null);if(!handleRef.current?.flyToSoul?.(soulId))setCardFollow({soulId,scope:'card'});}),[]);
+  useEffect(()=>onFollowSoulRequest((soulId,approved)=>{if(approved&&!meRef.current?.souls.includes(soulId))refreshMe(sim);if(approved)setFollowHold(soulId);setCardFollow(null);if(!handleRef.current?.flyToSoul?.(soulId,{cut:approved}))setCardFollow({soulId,scope:'card'});}),[]);
   // #2466: the homepage's My Souls opens <world>?follow=1#soul/<id>: the camera follows that Soul, not only selects it
   // First day (25 Nov): any page opened on #soul/<id> puts the camera on that Soul (it opened the card, the camera stayed elsewhere)
   useEffect(()=>{const soul=hashTab().soul;if(soul)requestFollowSoul(soul);},[]);
@@ -205,6 +208,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   // First day (25 Nov): on a world the new engine runs, Me has no Souls; the navbar lists the directory's owned ones,
   // arriving ones too (MySouls draws a Soul with no body yet as arriving)
   const v2Souls=useV2AccountSouls(),navbarIds=v2Souls.length?[...new Set([...shown.ids,...v2Souls.map(x=>x.id)])]:shown.ids;
+  const mySoulKey=v2Souls.map(x=>x.id).join('\n'),mySoulIds=useMemo(()=>mySoulKey?mySoulKey.split('\n'):[],[mySoulKey]);  // #6508: Broadcast leans toward them
   if(JSON.stringify(shown.held)!==JSON.stringify(heldSouls.current)){heldSouls.current=shown.held;writeHeldSouls(heldKey,shown.held);}
   const signinEnabled=AUTH_UI&&configuredSignIn(cfg,launcherWorld);  // new worlds: local dev sign-in too
   const newSoulAvailable=(!signinEnabled||auth.ready)&&(signinEnabled||cfg.accountAuthRequired!==true);
@@ -219,7 +223,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   // P1 phones (F12): the page that will show the old Eden town asks for its chunk before the welcome (it came ~1.3 s late)
   const edenExpected=edenExperienceEnabled(location.hostname,worldPath,cfg.worldId,cfg.worldId,qualifiedEdenWorlds);
   const tourHandle=viewerHandle;
-  const exploreSeen=useRef(false),exploreOn=exploreAvailable(exploreSeen.current,viewerState);exploreSeen.current=exploreOn;  // V1: a viewer blip no longer unmounts Explore
+  const exploreSeen=useRef(false),exploreOn=exploreAvailable(exploreSeen.current,viewerState);exploreSeen.current=!!viewerState&&(exploreSeen.current||exploreOn);  // V1: a viewer blip no longer unmounts Explore; once seen, it returns with live after history
   const explorePage=viewerHandle?.locationPage?.()??null;
   const exploreLocations=arrivalOver()?viewerHandle?.locations?.()??[]:[];  // P7b: the first scan of the world's views (~0.12 s on a 4x phone) waits for the card
   const exploreName=worldName;
@@ -230,10 +234,11 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   return (
     <div ref={frame} className={`human-world ${advanced ? 'has-advanced' : ''}`}>
       {(!launcherWorld||v2World())&&<OldWorldApprovals linkId={approvalId} auth={auth} accountAuthRequired={cfg.accountAuthRequired===true} onLinkDone={()=>{setApprovalId(null);history.replaceState(null,'',location.pathname+location.search+'#watch');}}/>}
-      <div className="world-scene"><LiveWorld sim={sim} selected={selected} onSelect={inspect} onChipNote={text=>setChipNote({text,at:Date.now()})} embedded bootWorldId={launcherWorld?cfg.worldId:undefined} {...{edenExpansion,edenExpected,localClassroomPresentation,publishSpeechAnchors:!advanced,humanPresets:humanPresetsEnabled&&edenExpansion}} hideControls={!advanced} hideSoulInfo={!advanced} viewportInsets={viewportInsets} onViewerHandle={receiveHandle} onViewerState={receiveState} onInitialProgress={advanced ? undefined : setInitialProgress} ownedIds={ownedIds} /></div>
+      <div className="world-scene"><LiveWorld sim={sim} selected={selected} onSelect={inspect} onChipNote={text=>setChipNote({text,at:Date.now()})} embedded bootWorldId={launcherWorld?cfg.worldId:undefined} {...{edenExpansion,edenExpected,localClassroomPresentation,publishSpeechAnchors:!advanced,humanPresets:humanPresetsEnabled&&edenExpansion}} hideControls={!advanced} hideSoulInfo={!advanced} viewportInsets={viewportInsets} onViewerHandle={receiveHandle} onViewerState={receiveState} onInitialProgress={advanced ? undefined : setInitialProgress} ownedIds={ownedIds} mySoulIds={mySoulIds} /></div>
       <VisitorWelcome key={privatePanelKey} api={api} siteApi={siteApi} worldPath={worldPath} ownerId={currentMe?.userId??null} worldId={cfg.worldId} worldName={worldName} build={cfg.build} handle={viewerHandle} state={viewerState}/>
       <WorldSpeechOverlay root={frame} sim={sim} state={viewerState} active={!advanced} handle={viewerHandle}/>
       {!advanced && <ViewerFrame handle={viewerHandle} state={viewerState} dt={sim.conn.welcome?.dt ?? 0.05} navigationOpen={navigationOpen} onNavigationChange={setNavigationOpen} onNavigationOpen={openNavigation} worldTime={worldTimeText(worldClock)} worldMinutes={worldMinutes(worldClock)} connected={!connectionLost(sim.conn)} connecting={!sim.conn.welcome} worldName={worldName} followName={viewerState?.cameraMode === 'follow' || viewerState?.flyingTo ? r.souls.get(viewerState.flyingTo ?? viewerState.selection.soulId ?? '')?.name ?? null : null} selectedName={r.souls.get(viewerState?.selection.soulId ?? '')?.name ?? null} slots={{ status: statusSlot, camera: cameraSlot }} initial={initialProgress} />}
+      {!advanced && <StrangerLine worldName={worldName} awake={awakeCount(r.souls.keys(),soulBodies)} signedOut={auth.ready&&!auth.authed} following={viewerState?.cameraMode==='follow'} drawn={viewerState?.shownTick!=null&&!viewerState.unavailableReason}/>}
       <header className={`world-hud${advanced ? '' : ' slim'}`}>
         {advanced && <>
         <a href="/" className="world-home">SIM</a>
@@ -241,7 +246,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
         <span className={st.state === 'open' ? 'ok' : 'dim'}>{st.state === 'open' ? '● Connected' : 'Connecting…'}</span>
         </>}
         {!advanced&&<div className="hud-left"><EdenMark/><div className="hud-status" ref={setStatusSlot}/><div className="hud-camera-row"><div className="hud-camera-slot" ref={setCameraSlot}/></div>
-        {/* #1392: live, camera, sound, then search, god mode, Souls */}<AudioMenu/><div className="hud-explore-group">{exploreOn&&tourHandle?.frameLocation&&<EdenTour bodies={soulBodies} worldName={exploreName} locations={exploreLocations} locationPage={explorePage??undefined} onSearch={explorePage?(query=>viewerHandle?.searchLocations?.(query)):undefined} onMore={explorePage?(()=>viewerHandle?.moreLocations?.()):undefined} onClose={()=>viewerHandle?.cancelLocationPictures?.()} presence={explorePresence(sim.edge??[],r.souls.keys())} room={viewerState?.room} souls={r.souls} present={new Set([...r.souls.values()].filter(s=>r.entities[s.entityId]).map(s=>s.id))} onOpen={()=>{if(!explorePage)viewerHandle?.refreshLocations?.();viewerHandle?.releaseInput?.();setNavigationOpen(false);}} onSoul={id=>requestFollowSoul(id)} preview={placePreview} onView={place=>{const viewed=tourHandle.frameLocation?.(place)??false;if(viewed){setPanelOpen(false);setNavigationOpen(false);}return viewed;}}/>}{launcherWorld&&<GodButton/>}{newSoulAvailable?<BringAgent key={JSON.stringify([cfg.worldId??location.pathname,authIdentity(auth)])} renderEntry={accountSouls} auth={auth} requireAuth={cfg.accountAuthRequired===true} worldName={worldName}/>:accountSouls(null)}</div><HudMore/></div>}
+        {/* #1392: live, camera, sound, then search, god mode, Souls */}<AudioMenu/><div className="hud-explore-group">{exploreOn&&tourHandle?.frameLocation&&<EdenTour bodies={soulBodies} worldName={exploreName} locations={exploreLocations} locationPage={explorePage??undefined} onSearch={explorePage?(query=>viewerHandle?.searchLocations?.(query)):undefined} onMore={explorePage?(()=>viewerHandle?.moreLocations?.()):undefined} onClose={()=>viewerHandle?.cancelLocationPictures?.()} presence={explorePresence(sim.edge??[],r.souls.keys())} room={viewerState?.room} souls={r.souls} present={new Set([...r.souls.values()].filter(s=>r.entities[s.entityId]).map(s=>s.id))} onOpen={()=>{if(!explorePage)viewerHandle?.refreshLocations?.();viewerHandle?.releaseInput?.();setNavigationOpen(false);}} onSoul={id=>requestFollowSoul(id)} preview={placePreview} onView={place=>{const viewed=tourHandle.frameLocation?.(place)??false;if(viewed){setPanelOpen(false);setNavigationOpen(false);}return viewed;}}/>}{!(exploreOn&&tourHandle?.frameLocation)&&viewerState?.presentation!=='history'&&<ExplorePending worldName={exploreName}/>}{launcherWorld&&<GodButton/>}{newSoulAvailable?<BringAgent key={JSON.stringify([cfg.worldId??location.pathname,authIdentity(auth)])} renderEntry={accountSouls} auth={auth} requireAuth={cfg.accountAuthRequired===true} worldName={worldName}/>:accountSouls(null)}</div><HudMore/></div>}
         {!launcherWorld&&<LocalIntegrationNotice source={cfg.localIntegrationMetadataPath}/>}{AUTH_UI&&!launcherWorld&&<LocalConnectionHelp devAuth={cfg.devAuth}/>}
         <div className="hud-actions">
           {advanced&&<a className="world-back" href="#watch" onClick={e => { e.preventDefault(); setAdvanced(false); setPairCode(null); setTab('watch'); history.replaceState(null, '', '#watch'); }}>← Back to the world</a>}
@@ -296,6 +301,12 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
 }
 
 // ------------------------------------------------------------------ arrival
+/** #6333: Explore's place in the top bar from the first paint: the same button, disabled until the world is drawn, so the
+ *  real control takes its place at live and nothing after it moves. */
+function ExplorePending({worldName}:{worldName:string}){
+  return <span className="eden-tour explore-control" data-explore-pending="true"><button type="button" className="explore-open" disabled aria-label={`Explore ${worldName}: opens when the world is drawn`} title="Explore opens when the world is drawn"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="m12.5 12.5 4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg></button></span>;
+}
+
 function Intro({ authed, login, go, souls }: { authed: boolean; login(): void; go(): void; souls: number }) {
   return (
     <section className="wide">

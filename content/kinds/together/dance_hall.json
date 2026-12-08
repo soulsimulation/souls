@@ -1,0 +1,198 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:dance_hall",
+  "owner": "thing",
+  "state": {
+    "playing": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+  },
+  "links": {
+    "dj": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "dancer": { "n": 2, "from": "body", "most": 24, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "by_the_deck": { "role": "stand", "at_mm": [0, 0, -2600], "yaw_mdeg": 0 },
+    "on_the_floor_stand": { "role": "stand", "at_mm": [0, 0, 500], "yaw_mdeg": 180000 }
+  },
+  "slots": {
+    "at_the_deck": { "admits": "body", "most": 1, "at_mm": [0, 0, -2600], "stand": "by_the_deck" },
+    "on_the_floor": {
+      "admits": "body",
+      "most": 24,
+      "at_mm": [0, 0, 500],
+      "yaw_mdeg": 180000,
+      "fits_mm": [5400, 200, 4400],
+      "apart_mm": 800,
+      "stand": "on_the_floor_stand"
+    }
+  },
+  "geometry": { "bounds_mm": [6000, 200, 6000] },
+  "roles": {
+    "dj": { "need": "required", "places": { "in": "this", "slots": ["at_the_deck"] } },
+    "dancer": { "need": "optional", "part": {"act": "dance", "while": {"field": "playing", "is": true}, "on_beat": true}, "places": { "in": "this", "slots": ["on_the_floor"] } }
+  },
+  "forms": {
+    "play_the_deck": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "slot_free", "slot": "at_the_deck" }],
+      "steps": [{ "step": "walk_to", "point": "at_the_deck" }],
+      "effects": [
+        { "change": "link", "link": "dj", "from": "actor", "event": "began_playing" },
+        { "change": "reparent", "what": "actor", "into": "at_the_deck", "event": "stood_at_the_deck" },
+        { "change": "set", "field": "playing", "to": true, "event": "music_on" }
+      ]
+    },
+    "join_the_dance": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "spot": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "unlinked", "link": "dancer", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "spot" } }],
+      "steps": [
+        { "step": "walk_to", "point": { "arg": "spot" } },
+        { "step": "move", "move": "dance", "for_s": 10 },
+        { "step": "move", "move": "jump" },
+        { "step": "move", "move": "dance", "for_s": 3 },
+        { "step": "move", "move": "cheer" }
+      ],
+      "effects": [
+        { "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "spot" }, "event": "stood_on_the_floor" }
+      ]
+    },
+    "stop_the_music": {
+      "who": { "link": "dj" },
+      "starts": "act",
+      "ends": "the_music_stopped",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "reparent", "what": "actor", "into": "at_the_deck", "event": "stood_at_the_deck" },
+        { "change": "set", "field": "playing", "to": false, "event": "music_off" }
+      ]
+    },
+    "stop_playing": {
+      "who": { "link": "dj" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "playing", "is": false, "says": "stop_the_music_first" }],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "dj", "from": "actor", "event": "stopped_playing" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_deck" }
+      ]
+    },
+    "leave_the_dance": {
+      "who": { "link": "dancer" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "dancer", "from": "actor", "event": "left_the_dance" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_off_the_floor" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [-2250, 15, -2250], "size": [1500, 30, 1500], "tint": "tile_a" },
+        { "kind": "box", "at": [-750, 15, -2250], "size": [1500, 30, 1500], "tint": "tile_b" },
+        { "kind": "box", "at": [750, 15, -2250], "size": [1500, 30, 1500], "tint": "tile_c" },
+        { "kind": "box", "at": [2250, 15, -2250], "size": [1500, 30, 1500], "tint": "tile_a" },
+        { "kind": "box", "at": [-2250, 15, -750], "size": [1500, 30, 1500], "tint": "tile_b" },
+        { "kind": "box", "at": [-750, 15, -750], "size": [1500, 30, 1500], "tint": "tile_c" },
+        { "kind": "box", "at": [750, 15, -750], "size": [1500, 30, 1500], "tint": "tile_a" },
+        { "kind": "box", "at": [2250, 15, -750], "size": [1500, 30, 1500], "tint": "tile_b" },
+        { "kind": "box", "at": [-2250, 15, 750], "size": [1500, 30, 1500], "tint": "tile_c" },
+        { "kind": "box", "at": [-750, 15, 750], "size": [1500, 30, 1500], "tint": "tile_a" },
+        { "kind": "box", "at": [750, 15, 750], "size": [1500, 30, 1500], "tint": "tile_b" },
+        { "kind": "box", "at": [2250, 15, 750], "size": [1500, 30, 1500], "tint": "tile_c" },
+        { "kind": "box", "at": [-2250, 15, 2250], "size": [1500, 30, 1500], "tint": "tile_a" },
+        { "kind": "box", "at": [-750, 15, 2250], "size": [1500, 30, 1500], "tint": "tile_b" },
+        { "kind": "box", "at": [750, 15, 2250], "size": [1500, 30, 1500], "tint": "tile_c" },
+        { "kind": "box", "at": [2250, 15, 2250], "size": [1500, 30, 1500], "tint": "tile_a" },
+        { "kind": "box", "at": [0, 480, -2000], "size": [1500, 900, 600], "round": 6, "tint": "deck" },
+        { "kind": "box", "at": [0, 940, -2000], "size": [1560, 20, 660], "tint": "deck_top" },
+        { "kind": "cyl", "at": [-420, 965, -2000], "r": 180, "h": 30, "segments": 16, "tint": "platter" },
+        { "kind": "cyl", "at": [420, 965, -2000], "r": 180, "h": 30, "segments": 16, "tint": "platter" },
+        { "kind": "cyl", "at": [-420, 985, -2000], "r": 60, "h": 10, "segments": 12, "tint": "label" },
+        { "kind": "cyl", "at": [420, 985, -2000], "r": 60, "h": 10, "segments": 12, "tint": "label" },
+        { "kind": "box", "at": [0, 970, -2000], "size": [260, 40, 380], "tint": "mixer" },
+        { "kind": "box", "at": [-1300, 730, -2150], "size": [500, 1400, 500], "round": 4, "tint": "speaker" },
+        { "kind": "box", "at": [1300, 730, -2150], "size": [500, 1400, 500], "round": 4, "tint": "speaker" },
+        { "kind": "sphere", "at": [-1300, 480, -1890], "r": 160, "tint": "cone" },
+        { "kind": "sphere", "at": [1300, 480, -1890], "r": 160, "tint": "cone" },
+        { "kind": "sphere", "at": [-1300, 1080, -1890], "r": 90, "tint": "cone" },
+        { "kind": "sphere", "at": [1300, 1080, -1890], "r": 90, "tint": "cone" },
+        { "kind": "sphere", "at": [-1300, 1550, -2150], "r": 110, "tint": "light_a", "glow": 800, "role": "light" },
+        { "kind": "sphere", "at": [1300, 1550, -2150], "r": 110, "tint": "light_b", "glow": 800, "role": "light" },
+        { "kind": "cyl", "at": [-2700, 1100, 2700], "r": 35, "h": 2200, "segments": 8, "tint": "chain" },
+        { "kind": "cyl", "at": [2700, 1100, 2700], "r": 35, "h": 2200, "segments": 8, "tint": "chain" },
+        { "kind": "sphere", "at": [-2700, 2300, 2700], "r": 140, "tint": "light_c", "glow": 800, "role": "light" },
+        { "kind": "sphere", "at": [2700, 2300, 2700], "r": 140, "tint": "light_d", "glow": 800, "role": "light" },
+        { "kind": "cyl", "at": [0, 3250, 500], "r": 10, "h": 700, "segments": 6, "tint": "chain" },
+        {
+          "kind": "sphere",
+          "at": [0, 2650, 500],
+          "r": 250,
+          "segments": 10,
+          "tint": "mirror",
+          "material": "metal",
+          "glow": 250,
+          "role": "wheel",
+          "pivot": [0, 2900, 500]
+        },
+        { "kind": "box", "at": [245, 2650, 500], "size": [30, 130, 130], "tint": "light_a", "glow": 600, "role": "wheel" },
+        { "kind": "box", "at": [-245, 2650, 500], "size": [30, 130, 130], "tint": "light_c", "glow": 600, "role": "wheel" },
+        { "kind": "box", "at": [0, 2650, 745], "size": [130, 130, 30], "tint": "chain", "role": "wheel" },
+        { "kind": "box", "at": [0, 2650, 255], "size": [130, 130, 30], "tint": "chain", "role": "wheel" }
+      ],
+      "palette": {
+        "tile_a": "#c45fb0",
+        "tile_b": "#3e8ed0",
+        "tile_c": "#f5b400",
+        "deck": "#2a2826",
+        "deck_top": "#4a4746",
+        "platter": "#151515",
+        "label": "#e5484d",
+        "mixer": "#7a7a7a",
+        "speaker": "#1d1d1f",
+        "cone": "#5a5a5e",
+        "light_a": "#e5484d",
+        "light_b": "#5fb36a",
+        "light_c": "#3e8ed0",
+        "light_d": "#f5b400",
+        "mirror": "#d9dde2",
+        "chain": "#3a3a3c"
+      },
+      "tags": ["music", "floor", "dance", "beat"]
+    },
+    "table": [
+      { "part": "light", "field": "playing", "do": "glow", "at": { "false": 150, "true": 1000 } },
+      { "part": "wheel", "field": "playing", "do": "glow", "at": { "false": 400, "true": 1000 } }
+    ]
+  },
+  "text": {
+    "card": "A dance hall floor: one Soul plays the deck, up to 24 dancers take a place.",
+    "dance": "dance",
+    "dance_hall": "dance hall",
+    "dance_floor": "dance floor",
+    "disco": "disco",
+    "howto_dj": "Play the deck at the back of the floor and stay as long as you play; stopping the music ends the dance for everyone, and the world tells each of you; then leave it.",
+    "stop_the_music_first": "Stop the music before you leave the deck.",
+    "the_music_stopped": "The music stopped: the dance is over, and each dancer and the DJ leaves it.",
+    "howto_dance": "Join the dance once: you walk to a free place on the floor and dance your turn there (dance, jump, dance, cheer), facing the deck, then stay on your place; the dance is over when the DJ stops the music, and the world tells you so; then leave it."
+  },
+  "card": { "text": "card", "category": "dance", "synonyms": ["dance_hall", "dance_floor", "disco"] },
+  "howtos": {
+    "dj": { "text": "howto_dj", "steps": [{ "form": "play_the_deck" }, { "form": "stop_the_music" }, { "form": "stop_playing" }] },
+    "dance": { "text": "howto_dance", "steps": [{ "form": "join_the_dance" }, { "form": "leave_the_dance" }] }
+  }
+}

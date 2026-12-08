@@ -7,6 +7,8 @@ const WORLD = /^\/(preview\/)?w\/([a-z0-9][a-z0-9-]{0,62})(\/.*)?$/;
 const local = (host) => host === 'localhost' || host === '[::1]' || /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host);
 /** K3 (0.133): an allowed upload a creator's kind names (gatewayd's `GET /v2/uploads/<hash>`, immutable by hash). */
 const UPLOAD = /^\/v2\/uploads\/1220[0-9a-f]{64}$/;
+/** #6471: the creator's list of the world's uploads (GET), beside its removal of one (DELETE on UPLOAD). */
+const UPLOADS = '/v2/uploads';
 const publicPath = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
 
 /** Only operator/placement-owned file bytes may name native listeners. Invalid metadata refuses closed. */
@@ -29,28 +31,31 @@ const socketReply = (socket, status, refused) => socket.end(`HTTP/1.1 ${status} 
 /** A creator's own gateway endpoints (#1960), each a POST: an upload (#3697), a bulk edit (#3695), a helper's token (#3727). */
 const CREATOR_POSTS = ['/v2/creator-token', '/v2/creator-upload', '/v2/creator-edit', '/v2/creator-helper'];
 
-/** The public bootstrap and the native gateway endpoints (the socket, the creator's posts, the entries, the kinds text, allowed uploads), on canonical and preview world paths. */
+/** The public bootstrap and the native gateway endpoints (the socket, the creator's posts, the entries, the kinds text, allowed uploads, the creator's list and removal of uploads), on canonical and preview world paths. */
 export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTES) {
   const selected = (req) => {
     const url = new URL(req.url, 'http://origin'), match = WORLD.exec(url.pathname);
     if (!match) return null;
     const [, preview = '', world, path = '/'] = match, base = `/${preview}w/${world}`;
-    if (!['/v1/bootstrap', '/views/world.json', '/v2/ws', '/v2/entries', '/v2/kinds', ...CREATOR_POSTS].includes(path) && !UPLOAD.test(path)) return null;
+    if (!['/v1/bootstrap', '/views/world.json', '/v2/ws', '/v2/entries', '/v2/kinds', UPLOADS, ...CREATOR_POSTS].includes(path) && !UPLOAD.test(path)) return null;
     let entry;
     try { entry = readWorldRoutes(file)[world]; } catch { return { status: 503, refused: 'world-routing-unconfigured' }; }
     if (!entry) return { status: 404, refused: 'world-not-routed' };
     if (entry.archived) return { status: 410, refused: 'world-archived' };
     if (!preview && !entry.canonical) return { status: 404, refused: 'world-preview-only' };
-    // The one query passed on: a replaced agent's sign-in that asks only if its Soul is free (gatewayd's `FREE`).
+    // The queries passed on: a replaced agent's sign-in that asks only if its Soul is free (gatewayd's `FREE`).
     const free = path === '/v2/ws' && url.search === '?free=1';
-    if (url.search && !free) return { status: 400, refused: 'world-route-query' };
+    // #6342: and a god's helper asked for a number of minutes (`build claim --helper --minutes <n>`); the gateway checks
+    // the number's range (`helper-minutes`)
+    const helper = path === '/v2/creator-helper' && /^\?minutes=\d{1,4}$/.test(url.search);
+    if (url.search && !free && !helper) return { status: 400, refused: 'world-route-query' };
     const protocol = req.headers['x-forwarded-proto'] === 'https' ? 'https:' : 'http:';
     const origin = `${protocol}//${req.headers.host}`;
     if (req.headers.origin && req.headers.origin !== origin) return { status: 403, refused: 'origin-refused' };
     let host;
     try { host = new URL(origin).hostname; } catch { return { status: 400, refused: 'world-route-host' }; }
     if (/^Bearer test:/i.test(req.headers.authorization ?? '') && (protocol !== 'http:' || !local(host))) return { status: 403, refused: 'test-sign-in-public-address' };
-    return { entry, world, path, base, free };
+    return { entry, world, path, base, free, ...(helper ? { search: url.search } : {}) };
   };
   const headers = (req) => {
     const out = { ...req.headers };
@@ -74,10 +79,12 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
     const entries = (path === '/v2/entries' || path === '/v2/kinds') && req.method === 'GET';
     // K3: an allowed upload's bytes, which the page draws a creator's kind with; cached as the gateway says (immutable)
     const upload = UPLOAD.test(path) && (req.method === 'GET' || req.method === 'HEAD');
-    if (!entries && !upload && (!CREATOR_POSTS.includes(path) || req.method !== 'POST')) { reply(res, 405, path === '/v2/ws' ? 'websocket-required' : 'method'); return true; }
+    // #6471: the creator's own list and removal, by its bearer, never cached
+    const own = (path === UPLOADS && req.method === 'GET') || (UPLOAD.test(path) && req.method === 'DELETE');
+    if (!entries && !upload && !own && (!CREATOR_POSTS.includes(path) || req.method !== 'POST')) { reply(res, 405, path === '/v2/ws' ? 'websocket-required' : 'method'); return true; }
     // An upload's check and a bulk edit's answer take longer than a token's (the client waits 30 s and 10 s).
     const within = path === '/v2/creator-upload' ? 35_000 : path === '/v2/creator-edit' ? 15_000 : 5000;
-    const upstream = request(new URL(path, entry.gateway), { method: req.method, headers: headers(req), timeout: within }, answer => {
+    const upstream = request(new URL(path + (route.search ?? ''), entry.gateway), { method: req.method, headers: headers(req), timeout: within }, answer => {
       res.writeHead(answer.statusCode, { ...answer.headers, ...(upload ? {} : { 'cache-control': entries ? 'private, no-cache' : 'no-store' }), 'x-robots-tag': 'noindex, nofollow' }); answer.pipe(res);
     });
     upstream.on('timeout', () => upstream.destroy());

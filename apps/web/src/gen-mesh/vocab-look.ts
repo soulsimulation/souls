@@ -105,6 +105,38 @@ function placeParts(root: THREE.Object3D, placed: Record<string, Placement>) {
   });
 }
 
+/** S03 (#6220): a thing tagged `beat` (a dance floor) keeps time while its state `playing` is true: its `wheel` part (a
+ *  mirror ball) turns about its pivot's vertical once every BEAT_TURN_S, and its `light` parts pulse once a beat, brightest
+ *  on each whole beat of world time (BEAT_S: the half-second beat the dancers' loop keeps, v2-engine/take-gestures.ts).
+ *  A pure function of world time, so every viewer sees the same; when it stops (a new state, so a new picture) the parts
+ *  rest as built and as the looks table placed them. */
+export const BEAT_S = 0.5, BEAT_TURN_S = 8, BEAT_LEVELS = 8;
+/** At world time `t` (s): the ball's turn (radians) and the lights' level (a multiple of their glow, in BEAT_LEVELS steps). */
+export function beatAt(t: number): { turn: number; level: number } {
+  const turn = (((t % BEAT_TURN_S) + BEAT_TURN_S) % BEAT_TURN_S) / BEAT_TURN_S * Math.PI * 2;
+  const phase = (((t % BEAT_S) + BEAT_S) % BEAT_S) / BEAT_S, q = Math.round((1 - phase) ** 2 * (BEAT_LEVELS - 1));
+  return { turn, level: 0.25 + (0.75 * q) / (BEAT_LEVELS - 1) };
+}
+/** World time on this viewer, s: the looks clock when the page set it, else the shared wall clock (motion.ts worldSeconds). */
+const beatSeconds = () => { const us = looksClock(); return us !== null ? Number(us) / 1e6 : (performance.timeOrigin + performance.now()) / 1000; };
+function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
+  if (!ctx.def.tags?.includes('beat') || (ctx.entity.state as Record<string, unknown> | undefined)?.playing !== true || root.userData.beatHooked) return;
+  root.userData.beatHooked = true;
+  const roleOf = (o: THREE.Object3D | null): THREE.Object3D | null => { for (let x = o; x; x = x === root ? null : x.parent) if (x.userData.role === 'wheel' || x.userData.role === 'light') return x; return null; };
+  // each moving mesh keeps its own part in time as it is drawn (a mesh out of view needs nothing)
+  const hook = (mesh: THREE.Mesh, step: () => void) => { const before = mesh.onBeforeRender; mesh.onBeforeRender = function (...a) { before.apply(this, a); step(); }; step(); };
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh, part = mesh.isMesh ? roleOf(mesh) : null; if (!part) return;
+    // animates: a turning part's thing never freezes its matrices (WorldEntityLayer.freeze), or the turn would never show
+    if (part.userData.role === 'wheel') { const rest = part.rotation.y; part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
+    else if (!Array.isArray(mesh.material)) {
+      // a level is a shared variant of the light's own material (material-variants.ts), BEAT_LEVELS of them at most
+      const base = mesh.material as THREE.MeshStandardMaterial;
+      hook(mesh, () => { const { level } = beatAt(beatSeconds()); mesh.material = level >= 1 ? base : lookMaterial(base, `beat:${level.toFixed(3)}`, (m) => { if (m.emissive) m.emissiveIntensity *= level; }); });
+    }
+  });
+}
+
 /** State only changes the picture when it differs from what the plain build shows (doors closed, flames on, glow on, full). */
 function stateMatters(s: Record<string, unknown>, ctx: MeshCtx) {
   return s.open === true || s.locked === true || s.lit === false || (s.on === false && !ctx.def.components.light) || (typeof s.level === 'number' && s.level < 1) || (typeof s.moisture === 'number' && s.moisture < 1) || typeof s.station === 'string';
@@ -250,7 +282,7 @@ export function applyLook(obj: THREE.Object3D | null, ctx: MeshCtx): THREE.Objec
   const look = lookOf(ctx); if (!look) return obj;
   const box = ctx.baked.box as [number, number, number];
   const h = box[1] / (look.sy || 1);   // the picture is built at the unstretched size
-  const apply = (root: THREE.Object3D) => { warpSubtree(root, look, h); paintSubtree(root, look, ctx); stateRoles(root, look, ctx); tableRoles(root, look, ctx); };
+  const apply = (root: THREE.Object3D) => { warpSubtree(root, look, h); paintSubtree(root, look, ctx); stateRoles(root, look, ctx); tableRoles(root, look, ctx); beatRoles(root, ctx); };
   apply(obj);
   // imported meshes arrive after build (mesh.mesh.ts adds the GLB later): give them the same look when they land
   // the event object is reused (its child is null again by the microtask): keep the child itself (entry 34 found it)
@@ -265,4 +297,55 @@ export function applyLook(obj: THREE.Object3D | null, ctx: MeshCtx): THREE.Objec
   return wrap;
 }
 /** Builders' instance keys must not merge a looked-at instance with plain ones. */
-export const lookKey = (ctx: MeshCtx) => { const l = lookOf(ctx); return l ? JSON.stringify(l) : ''; };
+export const lookKey = (ctx: MeshCtx) => { const l = lookOf(ctx), o = onOutlineOf(ctx); return l || o ? JSON.stringify([l, o]) : ''; };
+
+/** #6895: a thing placed on an outline (its node's field 11, the entity's `outline` param: `[x, z]` metres in its own
+ *  frame) is drawn as the world lays it (import-eden `OnOutline`): the def's footprint fitted to the outline's box, each
+ *  axis stretched from the footprint to the box about the box's middle, a quarter turn when their long sides differ
+ *  (never on a square, which has no long side; the entry's x to the box's z, as a turn of +90° about y). Each of a kit's
+ *  parts stands at its point laid so; a flat part lying on the ground (a floor's tiles) is stretched with it, so the
+ *  parts fill the box; every other part keeps its size. Only a kit's parts are laid: another picture is drawn as before. */
+export type OnOutline = { middle: [number, number]; stretch: [number, number]; turned: boolean };
+const GROUND = 0.05, FLAT = 10;
+export function onOutlineOf(ctx: Pick<MeshCtx, 'entity' | 'def' | 'args'>): OnOutline | null {
+  const o = ctx.entity.params?.outline;
+  if (!Array.isArray(o) || !Array.isArray(ctx.args?.shapes)) return null;
+  const pts = o.filter((p): p is [number, number] => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  if (pts.length < 3 || pts.length !== o.length) return null;
+  const lo = [0, 1].map((k) => Math.min(...pts.map((p) => p[k]))), hi = [0, 1].map((k) => Math.max(...pts.map((p) => p[k])));
+  // the footprint is the def's bounds (an entry's `bounds_mm`), as the world's is
+  const size = [hi[0] - lo[0], hi[1] - lo[1]], box = ctx.def.size.box, bounds = [box[0], box[2]];
+  if ([...size, ...bounds].some((v) => !(v > 0))) return null;
+  // the world compares whole micrometres; the outline came from whole millimetres
+  const um = (v: number) => Math.round(v * 1e6);
+  const turned = um(size[0]) !== um(size[1]) && (um(bounds[0]) >= um(bounds[1])) !== (um(size[0]) > um(size[1]));
+  return { middle: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2], turned,
+    stretch: turned ? [size[1] / bounds[0], size[0] / bounds[1]] : [size[0] / bounds[0], size[1] / bounds[1]] };
+}
+type Part = { kind?: unknown; at?: unknown; size?: unknown; pivot?: unknown };
+const xyz = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number');
+/** The kit's parts laid on the outline, in the entry's frame (the box's middle and the turn are the wrapper's). */
+export function laidParts(args: Record<string, unknown>, o: OnOutline): Record<string, unknown> {
+  const [kx, kz] = o.stretch, lay = (p: [number, number, number]) => [p[0] * kx, p[1], p[2] * kz];
+  const shapes = (args.shapes as Part[]).map((s) => {
+    if (!s || !xyz(s.at)) return s;
+    const flat = s.kind === 'box' && xyz(s.size) && s.size[1] * FLAT <= Math.min(s.size[0], s.size[2]) && s.at[1] - s.size[1] / 2 <= GROUND;
+    return { ...s, at: lay(s.at), ...(xyz(s.pivot) ? { pivot: lay(s.pivot) } : {}), ...(flat ? { size: [(s.size as number[])[0] * kx, (s.size as number[])[1], (s.size as number[])[2] * kz] } : {}) };
+  });
+  return { ...args, shapes };
+}
+/** Build a looked picture on its outline, when it has one: its parts laid, then placed at the box's middle and turned. */
+export function buildOnOutline(build: (ctx: MeshCtx) => THREE.Object3D | null, ctx: MeshCtx): THREE.Object3D | null {
+  const o = onOutlineOf(ctx);
+  if (!o) return build(ctx);
+  // a laid picture is a prototype of its own (kit.mesh.ts keys its cache by the def's hash)
+  const laid: MeshCtx = { ...ctx, args: laidParts(ctx.args, o), def: { ...ctx.def, hash: `${ctx.def.hash}|${JSON.stringify(o)}` } };
+  const obj = build(laid);
+  if (!obj) return obj;
+  const wrap = new THREE.Group(); wrap.name = obj.name; wrap.userData = { ...obj.userData, onOutline: o };
+  delete wrap.userData.instanceKey;
+  wrap.position.set(o.middle[0], 0, o.middle[1]);
+  if (o.turned) wrap.rotation.y = Math.PI / 2;
+  wrap.add(obj);
+  return wrap;
+}

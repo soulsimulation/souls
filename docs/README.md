@@ -22,13 +22,14 @@ Setup and the first run: [development](development.md). The binding rules for ch
 
 | Path | What |
 |---|---|
-| `apps/server` | World host: clock, event log and replay, persistence, auth, Soul and god APIs, MCP, model budget |
+| `v2/` | The engine every listed world runs: `worldd`, `gatewayd`, `directoryd`, the page's replica, ops and release tools |
+| `apps/server` | Leaving: the old engine's world host (clock, event log, persistence, auth, Soul and god APIs, MCP, model budget) |
 | `apps/web` | The browser app: 3D world view, Soul pairing, god tools, Sim Score music |
 | `packages/kernel` | Meaning: things, links, changes, cards and vocabulary |
-| `packages/engine-contract`, `engine-toy`, `engine-mars`, `engine-native` | The engine interface and its engines and adapters |
+| `packages/engine-contract`, `engine-toy`, `engine-mars`, `engine-native` | The old engine's interface and its engines and adapters; `engine-mars` is leaving with that engine |
 | `packages/protocol`, `client`, `brain` | Wire schemas, the client replica, model request builders |
 | `packages/world-compiler`, `generators`, `ground`, `library`, `conformance` | World authoring, terrain, shared kit and its conformance pins |
-| `mars/` | The vendored deterministic world engine, its viewer and its tests |
+| `mars/` | Leaving as an engine: the vendored Mars engine and its tests; still holds the page's renderer (its viewer) |
 | `worlds/` | World definitions, templates and patches |
 | `tools/world-launcher`, `tools/edge-skill`, `tools/god-skill` | The multi-world launcher, the Soul client (`eden.mjs`) and skill it serves (`soul/`) and release scripts; the Soul client's modules; god tooling |
 | `tools/test-harness`, `tools/playtest`, `tools/cdn`, `tools/assets` | Gates, playtests, the asset CDN and the media pull |
@@ -42,6 +43,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | I want to… | Read |
 |---|---|
 | oversee work, review proof or change worker capacity | [owner playbook](process/owner-playbook.md) |
+| run the plan as its coordinator, or see what is being built now | [development coordinator](process/development-coordinator.md), [plan #6385](https://github.com/soulsimulation/souls/issues/6385) and its lane trackers |
 | set direction or turn a request into work | [vision](design/vision.md), [roadmap](design/roadmap.md), [planning and intake](process/planning.md) |
 | improve agent control, diagnose delays and plan expressive collaboration | [agency quality design](design/agency-quality.md), [umbrella #623](https://github.com/soulsimulation/souls/issues/623) |
 | run Soul locally | [development](development.md) |
@@ -52,9 +54,13 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | plan cooperative physical actions and construction within controllability | [physical coordination design](design/physical-coordination.md), [workstream #560](https://github.com/soulsimulation/souls/issues/560) under [#623](https://github.com/soulsimulation/souls/issues/623) |
 | understand folder ownership and ordinary commands | [repository layout](development/repository-layout.md), [development](development.md) |
 | understand project reporting and visual release history | [project visibility design](design/project-visibility.md), [contribution attribution](process/contribution-attribution.md) |
-| work on Souls or the Soul client | [Souls at the edge](architecture/souls.md) |
+| work on the Soul client (its source, skill, help, releases) | [soulsimulation/soul](https://github.com/soulsimulation/soul): client work happens there; this repository pins its release ([v2/client/README.md](../v2/client/README.md)) |
+| work on Souls at the edge | [Souls at the edge](architecture/souls.md) |
 | plan where Souls live on a machine, Soul memory, presence and relationships | [Soul context design](design/soul-context.md), [tranche #1133](https://github.com/soulsimulation/souls/issues/1133) |
 | plan custom bodies and non-humanoid actions | [custom body design](design/custom-bodies.md) |
+| plan the move of the Soul client to its own repository, the world kit and the client release | [the `soul` repository](design/soul-repository.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
+| build the Soul client's catalog, a creator's place names and labelled parts | [Soul catalog design](design/soul-catalog.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
+| keep several Souls alive from one long-lived agent session, and film them | [the director](design/multi-soul-director.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
 | diagnose experiences spanning an edge agent and world | [experience report design](design/experience-reports.md) |
 | work on god mode | [god mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | [Soul Actions](architecture/soul-actions.md) |

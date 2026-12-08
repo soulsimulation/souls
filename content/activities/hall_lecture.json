@@ -1,0 +1,62 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:hall_lecture",
+  "card": "A lecture: one Soul speaks at the lectern, others sit in the seats near it.",
+  "category": "gathering",
+  "synonyms": ["lectern", "talk"],
+  "state": {
+    "phase": {
+      "n": 28,
+      "type": "enum",
+      "values": ["announced", "speaking", "ended"],
+      "default": "announced",
+      "audience": { "rule": "everyone" }
+    }
+  },
+  "points": { "off_the_lectern": { "role": "stand", "at_mm": [1200, 0, -520], "yaw_mdeg": 90000 } },
+  "geometry": { "bounds_mm": [1600, 1200, 1600], "solids_mm": [[0, 157, 350, 267, 0, 0, 1170]] },
+  "roles": {
+    "speaker": {
+      "need": "required",
+      "most": 1,
+      "places": {
+        "in": "this",
+        "slots": { "lectern": { "at_mm": [0, 0, -520], "stand": "behind_the_lectern", "yaw_mdeg": 0 } }
+      },
+      "join": {
+        "events": { "link": "took_the_lectern", "place": "stood_at_the_lectern" },
+        "needs": [{ "need": "unlinked", "link": "listener", "end": "actor" }],
+        "effects": [{ "change": "set", "field": "phase", "to": "speaking", "event": "lecture_began" }]
+      },
+      "leave": {
+        "events": { "link": "stepped_down", "place": "left_the_lectern" },
+        "steps": [{ "step": "walk_to", "point": "off_the_lectern" }],
+        "effects": [{ "change": "set", "field": "phase", "to": "ended", "event": "lecture_ended" }]
+      },
+      "howto": { "give": "Take the lectern, speak, then step down: that ends it." }
+    },
+    "listener": {
+      "need": "optional",
+      "most": 120,
+      "places": { "in": "here", "posture": "sit", "within_mm": 12000 },
+      "join": {
+        "events": { "link": "joined_the_audience" },
+        "needs": [{ "need": "unlinked", "link": "speaker", "end": "actor" }]
+      },
+      "leave": { "events": { "link": "left_the_audience" } }
+    },
+    "now": { "floor": "speaker", "stage": "phase" }
+  },
+  "looks": {
+    "shape": {
+      "round": 6,
+      "shapes": [
+        { "kind": "box", "at": [0, 30, 100], "size": [560, 60, 420], "round": 10, "tint": "wood" },
+        { "kind": "box", "at": [0, 540, 100], "size": [380, 980, 300], "round": 12, "tint": "wood" },
+        { "kind": "box", "at": [0, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" }
+      ],
+      "palette": { "wood": "#9a6b3f", "top": "#b98a57" },
+      "tags": ["hall", "lectern", "lecture"]
+    }
+  }
+}

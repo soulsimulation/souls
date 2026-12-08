@@ -24,9 +24,10 @@
 //!   (Eden's footpaths, lawns, garden beds, shores, piers) is not a node of its own to walk: it is open ground, added
 //!   back over any water it lies on, so a pier reaches out over the sea. A body on it stays on the open ground (its
 //!   support, T4 rule 6) and stands on the cover's top, never inside it on the terrain under it (#5906: the heights
-//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`, where a top lies no more than a [`STEP`]
-//!   over the terrain; the cut, the index and the buildings read the terrain alone), crossing its edge is no hop and no
-//!   transfer, and a named place
+//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`, all over it: on a slope a flat cover's low
+//!   end stands higher over the terrain than its middle, and a body there stands on its top, #5984; the cut, the index
+//!   and the buildings read the terrain alone), crossing its edge is no hop and no transfer, except where the edge
+//!   stands more than a [`STEP`] over what lies beyond (`scene::high_edges`), where the ground is cut along it; and a named place
 //!   holds nobody (T2). Its thing's boxes (a pier's rails, a court's posts) are cut like any other. Its floor node
 //!   has no ground of its own (`ground-cover`).
 //! - **Low boxes** (#5916). A box whose top lies more than 10 mm ([`scene::SUNK`]) and no more than a [`STEP`] above
@@ -37,7 +38,8 @@
 //!   beam or a board lying on the ground, a rack's parts laid out), which is stepped over. A body's feet are never
 //!   below what it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A box is low only
 //!   where it is low all over (`scene::box_over_lowest`: on a slope, its downhill side). A thing that can be carried
-//!   (`replica::kinds::defined::F_CARRIED_KIND`) is never stood on: its low boxes are walked round or stepped over.
+//!   (`replica::kinds::defined::carried_of`, from its kind's record at each cut) is never stood on: its low boxes are
+//!   walked round or stepped over.
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
 //!   ground (a shop's porch, 100 mm up), steps down there: each such edge is a doorway of no depth (`Doorway::step`),
 //!   taken from neither side, whose passage is cut like any doorway's. N4 makes it a link from the floor to the
@@ -66,8 +68,9 @@
 //!   floor). A floor's vertices carry its surface's height. The open ground's are at 0, its plan: the routes, the
 //!   doorways' meets and the spots read it as one level. Its heights are the terrain's (N11a, #2735, from N1b's
 //!   `scene::Terrain`, read by [`OpenGround::of`]): the mover reads them at the point inside every triangle that
-//!   lies on the terrain ([`OpenGround::on_terrain`], `crate::mover::Surface::on_terrain`), and a triangle with a
-//!   corner or its middle over water (ground cover: a pier, a shore) keeps 0, the cover's height as before. Cutting
+//!   lies on the terrain ([`OpenGround::on_terrain`], `crate::mover::Surface::on_terrain`), dry ground over water too
+//!   (ground cover: a pier, a shore), whose height there is the cover's top (#5984; it kept the plan's 0 before, up
+//!   the hill beside a water too, under the terrain). Cutting
 //!   through every 1 m sample instead made Eden's open ground 24 times the triangles and slowed N15's thousand
 //!   walkers past real time; heights on the vertices made the routes' one level many.
 //! - **Things on the terrain.** What stands on the open ground is measured from the ground under it, not from the
@@ -744,6 +747,24 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         let bb = bounds(&r);
         covers.push((r, bb));
     }
+    // #5984: a cover is a top to stand on all over, so on a slope its low end can stand more than a step over what lies
+    // beyond its edge. Nobody steps on or off there: the ground is cut along that stretch, as along a footprint's edge.
+    if s.open
+        && !s.covers.is_empty()
+        && let Some(raw) = s.terrain.as_ref()
+    {
+        let lifted = raw.with_tops(&s.covers);
+        for c in &s.covers {
+            for (p0, p1) in scene::high_edges(raw, &lifted, &s.waters, c) {
+                let mut parts = Vec::new();
+                edges_grown(&vec![vec![vec![g(p0)?, g(p1)?]]], d, &mut parts);
+                for p in parts {
+                    let bb = bounds(&p);
+                    never.push((p, i64::MIN, bb));
+                }
+            }
+        }
+    }
     let mut areas = Vec::new();
     for a in s.areas.iter().filter(|a| !a.is_empty()) {
         areas.push(bounds(
@@ -796,49 +817,6 @@ fn piece(shape: &IntShape<i32>, y: i64, ground: Ground) -> Piece {
         triangles: t.indices.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(),
         ground,
     }
-}
-
-/// Whether `p` lies inside `shape` (its outer ring less its holes) and on none of its edges.
-fn strictly_inside(shape: &IntShape<i32>, p: P) -> bool {
-    let mut odd = false;
-    for c in shape {
-        for k in 0..c.len() {
-            let (a, b) = (c[k], c[(k + 1) % c.len()]);
-            let cross = i64::from(b.x - a.x) * i64::from(p.y - a.y)
-                - i64::from(b.y - a.y) * i64::from(p.x - a.x);
-            let within = |u: i32, v: i32, w: i32| u.min(v) <= w && w <= u.max(v);
-            if cross == 0 && within(a.x, b.x, p.x) && within(a.y, b.y, p.y) {
-                return false;
-            }
-            if (a.y > p.y) != (b.y > p.y) {
-                // Where the edge crosses the point's row, compared without dividing.
-                let lhs = i64::from(p.x - a.x) * i64::from(b.y - a.y);
-                let rhs = i64::from(b.x - a.x) * i64::from(p.y - a.y);
-                if (b.y > a.y && lhs < rhs) || (b.y < a.y && lhs > rhs) {
-                    odd = !odd;
-                }
-            }
-        }
-    }
-    odd
-}
-
-/// Whether `p` lies inside or on any of `rings` (each one closed ring, any winding).
-fn in_any(rings: &[Vec<P>], p: P) -> bool {
-    rings.iter().any(|r| {
-        let shape: IntShape<i32> = vec![r.clone()];
-        strictly_inside(&shape, p)
-            || (0..r.len()).any(|k| {
-                let (a, b) = (r[k], r[(k + 1) % r.len()]);
-                let cross = i64::from(b.x - a.x) * i64::from(p.y - a.y)
-                    - i64::from(b.y - a.y) * i64::from(p.x - a.x);
-                cross == 0
-                    && a.x.min(b.x) <= p.x
-                    && p.x <= a.x.max(b.x)
-                    && a.y.min(b.y) <= p.y
-                    && p.y <= a.y.max(b.y)
-            })
-    })
 }
 
 /// Where the ring `cs` (a doorway's own axes: along, across) lies nearest to `face` on the line across the doorway at
@@ -1033,42 +1011,16 @@ impl OpenGround {
     }
 
     /// Per piece of `pieces` (cut from this open ground, dry or wet), per triangle: whether it lies on the terrain, so
-    /// that its heights are the terrain's. Not when there is no terrain; on dry ground, not when a corner or the middle
-    /// of the triangle lies in or on a water's outline (ground cover over water keeps 0). Wading ground lies on it (its
-    /// bed), water never (its level).
+    /// that its heights are the terrain's, its covers' tops included (`Terrain::with_tops`). Not when there is no
+    /// terrain. Dry ground over a water is ground cover (a pier, a shore), which the tops carry, so it lies on it too
+    /// (#5984: a triangle that kept the plan's 0 for a corner in a water also kept it up a hill beside it, under the
+    /// terrain). Wading ground lies on it (its bed), water never (its level).
     pub fn on_terrain(&self, pieces: &[Piece]) -> Vec<Vec<bool>> {
-        let wet = |p: P| {
-            self.0.waters.iter().any(|(r, bb)| {
-                bb[0] <= p.x
-                    && p.x <= bb[2]
-                    && bb[1] <= p.y
-                    && p.y <= bb[3]
-                    && in_any(std::slice::from_ref(r), p)
-            })
-        };
         pieces
             .iter()
             .map(|pc| {
-                if pc.ground != Ground::Dry {
-                    let on = self.1.is_some() && pc.ground == Ground::Wading;
-                    return vec![on; pc.triangles.len()];
-                }
-                pc.triangles
-                    .iter()
-                    .map(|t| {
-                        let c = t.map(|k| {
-                            let v = pc.vertices[k as usize];
-                            P::new(v[0], v[2])
-                        });
-                        let mid = P::new(
-                            ((i64::from(c[0].x) + i64::from(c[1].x) + i64::from(c[2].x)) / 3)
-                                as i32,
-                            ((i64::from(c[0].y) + i64::from(c[1].y) + i64::from(c[2].y)) / 3)
-                                as i32,
-                        );
-                        self.1.is_some() && !c.iter().chain([&mid]).any(|&p| wet(p))
-                    })
-                    .collect()
+                let on = self.1.is_some() && pc.ground != Ground::Water;
+                vec![on; pc.triangles.len()]
             })
             .collect()
     }

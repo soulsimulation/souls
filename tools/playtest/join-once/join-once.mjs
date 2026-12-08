@@ -72,6 +72,14 @@ export function commandFrom(line, role = null) {
   return (role ? cmds.find((c) => c.split(' ')[2] === role) : cmds.at(-1)) ?? null;
 }
 
+/** Who has the floor in a `to_join` line (#6090): a name ('you' for oneself), 'open', or null when the line says
+ *  nothing of a floor (an entry whose floor is a role). */
+export function floorOf(line) {
+  const s = String(line ?? '');
+  if (/(^|, )the floor is open\b/.test(s)) return 'open';
+  return s.match(/, ([^,()]+?) (?:has|have) the floor\b/)?.[1] ?? null;
+}
+
 /** How far `look` says thing `id` is, metres, from its `here` list (`<name> (<id>, <n> m)`), or null. */
 export function metresTo(look, id) {
   for (const h of look?.here ?? []) {
@@ -123,21 +131,23 @@ async function film({ url, dir, camera, log }) {
   return { stop: async () => { end(); return take; } };
 }
 
-/** A seat's Soul walks to `[x, z]` and puts on body preset `preset`, both through its own client; the wear's receipt is
- *  read (as the conference's live cast dresses, stage5/real-agents.mjs). A wear the world refuses leaves the default
- *  body (#5848; each Soul in a different body, Gene 2 Dec), recorded. → what it wears */
-async function dress(seat, preset, [x, z], record) {
+/** A seat's Soul walks to `[x, z]` and puts on body preset `body`, or sets `look` on its default body (#6091: `look
+ *  set`), both through its own client; the receipt is read (as the conference's live cast dresses,
+ *  stage5/real-agents.mjs). One the world refuses leaves the default body (#5848; each Soul in a different body, Gene 2
+ *  Dec), recorded. → what it wears */
+async function dress(seat, { body = null, look = null }, [x, z], record) {
   const walked = await seat.cli('walk', `${x},${z}`, '--wait');
   assert.equal(walked.phase, 'done', `${seat.name} walk ${x},${z}: ${walked.phase ?? walked.code}`);
-  const sent = await seat.cli('wear', preset);
-  assert(sent.ok === true && Number.isInteger(sent.sequence), `${seat.name}: wear ${preset}: ${sent.code ?? 'not sent'}`);
+  const words = body ? ['wear', body] : ['look', 'set', look], wears = body ?? `default, look ${look}`;
+  const sent = await seat.cli(...words);
+  assert(sent.ok === true && Number.isInteger(sent.sequence), `${seat.name}: ${words.join(' ')}: ${sent.code ?? 'not sent'}`);
   for (const until = Date.now() + 20_000; Date.now() < until; await sleep(250)) {
     const r = await seat.cli('receipt', String(sent.sequence));
     const end = r.receipt?.answers?.find((a) => a.answer === 'receipt' || a.answer === 'refused');
-    if (end?.answer === 'receipt') return preset;
-    if (end) { record({ person: seat.name, words: ['wear', preset], wears: 'default', refused: end.reason ?? end.detail ?? '' }); return 'default'; }
+    if (end?.answer === 'receipt') return wears;
+    if (end) { record({ person: seat.name, words, wears: 'default', refused: end.reason ?? end.detail ?? '' }); return 'default'; }
   }
-  throw new Error(`${seat.name}: wear ${preset}: no receipt in 20 s`);
+  throw new Error(`${seat.name}: ${words.join(' ')}: no receipt in 20 s`);
 }
 
 /**
@@ -180,7 +190,10 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     const words = (ws) => ws.map((w) => w.replaceAll('{thing}', id).replaceAll('{aid}', aid ?? '{aid}'));
     report.aid = aid; save();
     // each who wears a preset puts it on first, at its own walk's point, clear of the thing and the seats
-    for (const [i, seat] of seats.entries()) if (c.people[i].body) { report.seats[seat.name] = { body: c.people[i].body, wears: await dress(seat, c.people[i].body, c.people[i].away, record) }; save(); }
+    for (const [i, seat] of seats.entries()) {
+      const p = c.people[i];
+      if (p.body || p.look) { report.seats[seat.name] = { body: p.body ?? 'default', ...(p.look ? { look: p.look } : {}), wears: await dress(seat, p, p.away, record) }; save(); }
+    }
     if (filmIt) {
       camera = await film({ url: running.page, dir, camera: c.camera, log });
       await sleep(c.settleMs ?? 15_000);
@@ -230,29 +243,80 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     }
     await Promise.all(joining);
     await sleep(c.holdMs);
+    // #6091: turns, in order (a panel's floor): one person's own command, then who has the floor, read from the
+    // observer's own look; `silent` stops a Soul's client while it holds the floor, `back` starts it again. Every
+    // member reads the same place before and after the turns (what holds it: a speaker's is the thing itself, a
+    // listener's its bench; and how far the thing is when it is not the one holding it): nobody is moved.
+    if (c.turns) {
+      const at = (name) => { const s = seats.find((x) => x.name === name); assert(s, `a turn names a person: ${name}`); return s; };
+      const observer = at(c.observer);
+      const places = async () => Object.fromEntries(await Promise.all(seats.map(async (s) => { const l = await s.cli('look'); return [s.name, [l.seat?.id ?? null, metresTo(l, id)]]; })));
+      const before = await places();
+      report.turns = []; save();
+      for (const t of c.turns) {
+        const seat = at(t.person), row = { person: t.person, ms: Date.now() - report.start };
+        if (t.silent) {
+          const quit = await seat.cli('quit');
+          row.silent = quit.ok !== false;
+          assert(row.silent, `${seat.name} quit: ${JSON.stringify(quit)}`);
+        } else if (t.back) {
+          await seat.cli('start');
+          for (const until = Date.now() + 60_000; !row.back; await sleep(250)) {
+            const s = await seat.cli('status');
+            if (s.connected && !s.syncing) row.back = true;
+            else assert(Date.now() < until, `${seat.name}: its client did not come back`);
+          }
+        } else {
+          const done = await seat.cli(...words(t.words));
+          assert(done.ok === true && done.phase === 'done', `${seat.name} ${t.words.join(' ')}: ${JSON.stringify(done)}`);
+          Object.assign(row, { words: t.words, phase: done.phase });
+        }
+        if (t.floor) {
+          // the observer's copy follows the world's stream: read until it shows the change, 5 s at most
+          for (const until = Date.now() + 5000; ; await sleep(250)) {
+            row.floor = floorOf(lineFor(await observer.cli('look'), id));
+            if (row.floor === t.floor || Date.now() > until) break;
+          }
+          assert.equal(row.floor, t.floor, `after ${t.person}'s turn, ${observer.name} reads who has the floor`);
+        }
+        report.turns.push(row); save();
+        log(`${t.person}: ${t.silent ? 'stops answering' : t.back ? 'answers again' : t.words.join(' ')}${t.floor ? ` -> floor: ${row.floor}` : ''}`);
+      }
+      const after = await places();
+      report.places = { before, after }; save();
+      for (const s of seats) {
+        assert(before[s.name].some((v) => v !== null), `${s.name} holds a place before the turns`);
+        assert.deepEqual(after[s.name], before[s.name], `${s.name} kept its place through the turns`);
+      }
+    }
     // #5881: a command one sends after the hold, before anyone leaves (a speaker clearing its aid)
     for (const [i, seat] of seats.entries()) {
       const ws = c.people[i].beforeLeave;
       if (!ws) continue;
       const done = await seat.cli(...words(ws));
       assert.equal(done.ok, true, `${seat.name} ${ws.join(' ')}: ${JSON.stringify(done)}`);
-      report.seats[seat.name].beforeLeave = { words: ws, phase: done.phase ?? null }; save();
+      report.seats[seat.name].beforeLeave = { words: ws, phase: done.phase ?? null, events: done.events ?? null }; save();
       log(`${seat.name}: ${ws.join(' ')} -> ${done.phase ?? 'ok'}`);
       await sleep(c.clearedMs ?? 4000);
     }
-    // each one's own leave, then its own walk away, then two reads at rest that must agree
+    // each one's own leave, then its own walk away (`leaveInTurn`: right after its leave), then two reads at rest that
+    // must agree
+    const away = async (i, seat) => {
+      const to = c.people[i].away, walked = await seat.cli('walk', to.join(','), '--wait');
+      assert.equal(walked.phase, 'done', `${seat.name} walk ${to}: ${walked.phase ?? walked.code}`);
+      report.seats[seat.name].walk = { to, phase: walked.phase }; save();
+    };
     for (const [i, seat] of seats.entries()) {
       if (report.seats[seat.name]?.left || c.people[i].bystander) continue;
       const left = await seat.cli('leave', id);
       assert.equal(left.ok, true, `${seat.name} leave: ${left.code ?? left.note ?? 'refused'}`);
       report.seats[seat.name].left = true; save();
+      if (c.leaveInTurn) await away(i, seat);
     }
-    for (const [i, seat] of seats.entries()) {
-      const to = c.people[i].away, walked = await seat.cli('walk', to.join(','), '--wait');
-      assert.equal(walked.phase, 'done', `${seat.name} walk ${to}: ${walked.phase ?? walked.code}`);
-      report.seats[seat.name].walk = { to, phase: walked.phase }; save();
-    }
+    for (const [i, seat] of seats.entries()) if (!report.seats[seat.name]?.walk) await away(i, seat);
     await sleep(2000);
+    // the film ends once all are at rest: the reads at rest below show nothing on the page
+    if (camera) { report.take = await camera.stop().catch((e) => String(e)); camera = null; save(); }
     for (const [i, seat] of seats.entries()) {
       const a = await seat.cli('look'); await sleep(1500); const b = await seat.cli('look');
       const [ma, mb] = [metresTo(a, id), metresTo(b, id)], want = Math.hypot(c.people[i].away[0] - c.thing.p[0], c.people[i].away[1] - c.thing.p[2]);
@@ -270,7 +334,6 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       assert(free, `${seat.name}: holds no place and no seat`);
     }
     report.end = Date.now(); report.complete = true; save();
-    if (camera) await sleep(3000);
     return report;
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {

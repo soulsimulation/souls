@@ -193,7 +193,11 @@
     "basin": "basin",
     "hand_basin": "hand basin",
     "wash_basin": "wash basin",
-    "water": "water"
+    "water": "water",
+    "tap": "tap",
+    "faucet": "faucet",
+    "plughole": "plughole",
+    "drain": "drain"
   },
   "card": {
     "text": "card",
@@ -202,6 +206,22 @@
       "basin",
       "hand_basin",
       "wash_basin"
+    ],
+    "parts": [
+      {
+        "name": "tap",
+        "aka": [
+          "faucet"
+        ],
+        "at": "tap"
+      },
+      {
+        "name": "plughole",
+        "aka": [
+          "drain"
+        ],
+        "at": "outlet"
+      }
     ]
   }
 }

@@ -16,6 +16,23 @@ test('declared resources bind exact occupants without inferring default hand slo
   assert.deepEqual(heldProjections({observedAt:2,entries:[]},body),[]);
   assert.deepEqual(heldProjections(set,{...body,resources:[['souls:gripper',2,7]]}),[]);
 });
+test('a default body is held in the hand the world names for its slot; a record that names none draws as before',async()=>{
+  const {nativeHandsOf}=await import('./held-projection.ts');
+  const world=[['souls:leg-left',1],['souls:hand-left',2,1],['souls:hand-right',2,2]] as const;
+  const look={family:'humanoid',nativeBody:'body',nativeKind:'souls:humanoid@1',nativeResources:world};
+  const hands=nativeHandsOf(look)!;
+  assert.deepEqual(hands,{body:'body',kind:'souls:humanoid@1',resources:world});
+  const held=(slot:number)=>heldProjections({observedAt:1,entries:[{...entry,slot}]},hands).map(x=>x.hand);
+  assert.deepEqual(held(2),['right'],'slot 2 is the right hand because the world says so');
+  assert.deepEqual(held(1),['left']);
+  assert.deepEqual(held(3),[],'a slot the world names no hand for is not guessed');
+  assert.equal(nativeHandsOf({...look,nativeKind:undefined}),undefined,'no kind speaks for the hands: none');
+  assert.equal(nativeHandsOf({...look,nativeKind:'humanoid'}),undefined,'not a pinned kind');
+  assert.equal(nativeHandsOf({...look,nativeKindHash:'not-a-hash'}),undefined,'a bad hash is not rescued by a kind');
+  assert.equal(nativeHandsOf({family:'humanoid'}),undefined,'a record that names no hand stays the old drawing');
+  assert.deepEqual(heldProjections({observedAt:1,entries:[entry]},{body:'body',resources:body.resources}),[],'hands nobody vouches for are not used');
+  assert.deepEqual(nativeHandsOf({...look,nativeKind:undefined,nativeKindHash:body.kindHash}),{body:'body',kindHash:body.kindHash,resources:world},'a catalogue body (preset) is unchanged');
+});
 test('canonical grip meets palm with native local translation/quaternion applied once and arbitrary scene parent',()=>{
   const parent=new THREE.Group();parent.position.set(3,2,1);parent.rotation.y=.4;
   const object=new THREE.Group();parent.add(object);

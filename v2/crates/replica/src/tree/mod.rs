@@ -27,7 +27,7 @@ mod check;
 mod seal;
 
 pub use check::Rules;
-pub use seal::{BIG_FIELD, Sealed};
+pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, Sealed};
 
 use crate::effects::{
     Body, Change, Effect, Flight, Header, LinkState, NodeState, Part, Refusal, State, TimerRec,
@@ -308,6 +308,9 @@ pub struct Tree {
     /// The subtrees a view carried in for the part being applied ([`Tree::apply_view`]), and how many landed.
     carried: Vec<(u64, Flight)>,
     carried_met: usize,
+    /// Whether each of the world's boot entries can be carried, by entry name (field 27, else a kind's plain name), from
+    /// its entries (#5983, `crate::kinds::defined::carried_of`): beside the tree, never replicated, hashed or logged.
+    carried_kinds: std::sync::Arc<BTreeMap<String, bool>>,
     node_reads: Reads,
     link_reads: Reads,
     /// Parts applied or refused, and keep_seen calls: what a tick's state hash is kept against (K20, `seal`).
@@ -322,6 +325,8 @@ pub struct Tree {
     /// The records of a node's big fields (`seal`, #4713), by slot and field: each one's hash, and whether a seal has
     /// given its bytes yet. Kept while the node itself is unchanged, let go when it changes, as `heads` are.
     bigs: HashMap<u32, BTreeMap<u64, Big>>,
+    /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
+    chunked: bool,
 }
 
 /// A big field's record as kept (`Tree`'s `bigs`): its hash, and whether a seal has given it.
@@ -367,6 +372,7 @@ impl Tree {
             gaps_met: 0,
             carried: Vec::new(),
             carried_met: 0,
+            carried_kinds: Default::default(),
             node_reads: Reads(Some(AtomicU64::new(0))),
             link_reads: Reads(Some(AtomicU64::new(0))),
             changes: 0,
@@ -374,6 +380,7 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            chunked: CHUNKED,
         };
         let kind = t.intern(&kind);
         t.nodes.push(NodeRec {
@@ -498,6 +505,7 @@ impl Tree {
             gaps_met: 0,
             carried: Vec::new(),
             carried_met: 0,
+            carried_kinds: self.carried_kinds.clone(),
             node_reads: Reads(None),
             link_reads: Reads(None),
             changes: self.changes,
@@ -505,7 +513,20 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            chunked: self.chunked,
         }
+    }
+
+    /// Whether each of the world's boot entries can be carried, by entry name (#5983), as [`Tree::set_carried_kinds`]
+    /// set it.
+    pub fn carried_kinds(&self) -> &BTreeMap<String, bool> {
+        &self.carried_kinds
+    }
+
+    /// Sets whether each of the world's boot entries can be carried, read from its entries where they are loaded (the
+    /// import, worldd's boot). Kept by [`Tree::frozen`]; not part of the zone's state.
+    pub fn set_carried_kinds(&mut self, names: BTreeMap<String, bool>) {
+        self.carried_kinds = std::sync::Arc::new(names);
     }
 
     /// The sequence the zone's next effect takes: how many effects the tree holds.

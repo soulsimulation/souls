@@ -204,8 +204,9 @@
     "play": "play",
     "ferris_wheel": "ferris wheel",
     "observation_wheel": "observation wheel",
-    "howto_ride": "Step into the gondola at the bottom while it stands still; it carries you round and lets you off."
+    "howto_ride": "Step into the gondola at the bottom while it stands still; it carries you round and lets you off.",
+    "fairground_ride": "fairground ride"
   },
-  "card": {"text":"card","category":"play","synonyms":["ferris_wheel","observation_wheel"]},
+  "card": { "text": "card", "category": "play", "synonyms": ["ferris_wheel", "observation_wheel", "fairground_ride"] },
   "howtos": {"ride":{"text":"howto_ride","steps":[{"form":"ride"}]}}
 }

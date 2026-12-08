@@ -58,8 +58,9 @@
     "work": "work",
     "vehicle_lift": "vehicle lift",
     "garage_lift": "garage lift",
-    "howto_raise": "Stand at the control and raise the arms; lower them when the work is done."
+    "howto_raise": "Stand at the control and raise the arms; lower them when the work is done.",
+    "controls": "controls"
   },
-  "card": {"text":"card","category":"work","synonyms":["vehicle_lift","garage_lift"]},
+  "card": { "text": "card", "category": "work", "synonyms": ["vehicle_lift", "garage_lift"], "parts": [{ "name": "controls", "at": "control" }] },
   "howtos": {"raise":{"text":"howto_raise","steps":[{"form":"raise"},{"form":"lower"}]}}
 }

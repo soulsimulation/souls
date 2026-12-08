@@ -1,7 +1,7 @@
 //! S13 (0.133): a creator's building edit, which touches the open ground and a new floor, cuts again only the open
 //! ground's squares it touches and reads only its own building, and the town it leaves equals a town built whole from
 //! the same tree: every square's pieces, every floor's surface, every building, `link_at`, the basis's `known`,
-//! `reach` and `joined`, and routes between standing spots. With the large and giant classes prepared, each class is
+//! `reach` and `joined`, and routes between standing spots. With the medium, large and giant classes prepared, each class is
 //! cut again on its own basis and equals its own whole build the same way (S13b).
 //!
 //! `cargo test -p sim --release --lib walk::town::local_tests -- --ignored --nocapture` times the rebuild of a building
@@ -70,7 +70,7 @@ fn whole_of(t: &Town) -> Town {
 }
 
 /// The body classes the released catalogue prepares besides the standard one (as `worldd serve` prepares them).
-const CLASSES: [Size; 2] = [Size::Large, Size::Giant];
+const CLASSES: [Size; 3] = [Size::Medium, Size::Large, Size::Giant];
 
 /// `changes` as one effect on the open ground by a creator, numbered from the zone's next sequence.
 fn part(t: &Town, changes: Vec<Change>) -> Part {
@@ -971,8 +971,13 @@ fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
     let mut order: Vec<_> = c.basis.open.squares.iter().collect();
     order.sort_by_key(|((i, j), _)| std::cmp::Reverse((*j, *i)));
     for (sq, pieces) in order {
+        // Its wet pieces too, as the map holds them (#5602).
+        let wet = (0..built.counts().0 as u32)
+            .filter(|&q| built.patch_of(q).square == Some(*sq))
+            .filter_map(|q| Some((built.water_of(q)?, built.piece(q).clone())))
+            .collect();
         again
-            .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone())], &link_of)
+            .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone(), wet)], &link_of)
             .expect("the same pieces put back");
     }
     let mut spots = Vec::new();

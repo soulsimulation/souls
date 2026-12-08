@@ -5,11 +5,19 @@
 import { lookBody } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
 
 /** A body's seat while it is in a slot: the slot's height above its thing's base (mm), and whether it lies there. */
 /** `heading` (radians, atan2(dz, dx)): the way a sitter faces, out of the seat (the slot's yaw turning the thing's +z),
  *  absent for a bed or a ride. */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number };
+/** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
+ *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
+ *  thing's drawn frame (a boat's bob and roll). */
+export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; in?: string };
+/** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
+ *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
+ *  with the body's feet off the floor, so its seat is still where the world has the slot. */
+export const SEAT_REACH = 1200;
 
 /** Things a body lies on rather than sits on, by kind name (`<pack>:<name>@<rev>`). */
 const LIE_ON = /(^|[:_-])(bed|bunk|cot|hammock|mattress|sleeping[_-]?(?:bag|mat)|futon)([_-]|@|$)/i;
@@ -125,9 +133,19 @@ export function legacyBodyOf(hash: string | undefined, catalogue: ReadonlyMap<st
   const b = hash ? catalogue?.get(hash)?.legacy?.[0] : null;
   if (!b || typeof b !== 'object' || Array.isArray(b) || !['humanoid','floater'].includes(String((b as {family?:unknown}).family))) return null;
   const look = {...b} as Record<string,unknown>;
-  delete look.nativeResources; delete look.nativeKindHash; delete look.nativeBody;
+  delete look.nativeResources; delete look.nativeKindHash; delete look.nativeKind; delete look.nativeBody;
   const resources = catalogue?.get(hash!)?.resources;
   return {...look, ...(resources ? {nativeResources:resources,nativeKindHash:hash} : {})};
+}
+
+/** #5068: which slot of a body that wears no catalogue body is which hand, as the world's default family says it (the
+ *  world node's field 146, `family-record.ts`): its resources in the catalogue's row form and the pinned kind that speaks
+ *  for them. Null when the family does not speak for this body (`resourcesOf`) or names no hand with a slot: then
+ *  nothing is guessed. */
+export function defaultHandsOf(node: { kind: string; body?: string }, family: DefaultFamily | undefined): { nativeResources: readonly BodyResource[]; nativeKind: string } | null {
+  const rows = resourcesOf(node, family);
+  const resources = rows && bodyResources(rows.map((r) => (r.slot === undefined ? [r.name, r.class] : [r.name, r.class, r.slot])));
+  return family && resources?.some((r) => r[1] === MANIPULATOR && r[2] !== undefined) ? { nativeResources: resources, nativeKind: family.kind } : null;
 }
 
 /** V3: the old body record (BODY-v1, the old renderer's humanoid look) for a body's own look, field 33's params as

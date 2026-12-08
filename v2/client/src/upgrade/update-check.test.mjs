@@ -125,8 +125,43 @@ test('#5922: status says the client in use, the one served, the skill copy\'s an
   serving = '1.1.0';
 });
 
-test('the skill and the home\'s guide say: at a session\'s start, ask the owner before `upgrade`', () => {
+test('4 Dec: `version` answers with no daemon, and a failing status or look still carries `update`', async () => {
+  const home = homeWith('nodaemon', { client: '1.0.0', clientSite: site, worlds: { local: { url: site } } });
+  writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [SOUL]: { local: { token: 'stand-in' } } } }), { mode: 0o600 });
+  serving = '1.1.0';
+  assert.deepEqual(await souls(home, 'version'), { ok: true, local: '1.0.0', served: '1.1.0', skill: null, copies: [], latest: '1.1.0', behind: true });
+  // A daemon that takes the connection and ends it unanswered: the command fails, and says the update all the same.
+  const daemon = netServer((c) => c.destroy());
+  servers.push(daemon);
+  await new Promise((ok) => atSocket(runtimeOf(home, SOUL).socket, (p) => daemon.listen(p, ok)));
+  for (const cmd of ['status', 'look']) {
+    const r = await souls(home, cmd);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.deepEqual(r.update, { from: '1.0.0', to: '1.1.0' }, cmd);
+  }
+  serving = '1.0.0';
+  rmSync(join(home, '.client-check.json'));
+  assert.equal((await souls(home, 'version')).behind, false);
+  serving = '1.1.0';
+});
+
+test('#6190: `version` says what the site serves now, not the kept check of a few minutes ago', async () => {
+  const home = homeWith('versionnow', { client: '1.0.0', clientSite: site });
+  serving = '1.0.0';
+  asked = 0;
+  assert.equal((await souls(home, 'version')).served, '1.0.0');
+  serving = '1.2.0'; // the world serves a newer client a minute later; the kept check still says 1.0.0
+  assert.deepEqual(await clientUpdate({ home, now: Date.now() }), null, 'the kept check, for `status` and `look`');
+  const now = await souls(home, 'version');
+  assert.deepEqual([now.served, now.latest, now.behind], ['1.2.0', '1.2.0', true]);
+  assert.equal(asked, 2, 'each `version` asks the site once');
+  assert.deepEqual(await clientUpdate({ home, now: Date.now() }), { from: '1.0.0', to: '1.2.0' }, 'and keeps what it heard');
+  serving = '1.1.0';
+});
+
+test('the skill and the home\'s guide say: at a session\'s start, run `upgrade` and tell the owner what changed', () => {
   const skill = readFileSync(join(dirname(CLI), '../../skill/SKILL.md'), 'utf8');
-  assert.match(skill, /\*\*First rule:\*\* at session start, an answer with `update`: tell your owner the new version \(`to`\) and ask; only on their yes, `upgrade`/);
-  assert.match(guideText([{ id: SOUL, name: 'Oriel', world: 'eden' }]), /status`[^*]*An answer with `update`: tell me its version and ask before you `upgrade`/);
+  // K32 (#6083): the core's first step of a session, the same rule.
+  assert.match(skill, /## Start of a session\n\n1\. `upgrade`, without asking first: [^\n]*your data is kept[^\n]*A new version: reread this skill, tell your owner\. Refused \(`ok: false`\): carry on, no retry\./);
+  assert.match(guideText([{ id: SOUL, name: 'Oriel', world: 'eden' }]), /Start of every chat here:\*\* `node eden\.mjs upgrade` \(new version: tell me; refused: carry on\), `node eden\.mjs status`/);
 });

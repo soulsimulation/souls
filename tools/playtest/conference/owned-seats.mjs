@@ -199,10 +199,14 @@ export async function pairConferenceSeat({ recipe, paths, bundle, label, name, s
 }
 
 
+// Node 25 added a network permission: without it the daemon socket connect is refused before
+// the auto-start path this probes. Older Node has no such flag and allows the connect.
+const allowNet = process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : [];
+
 /** Only this registered resident may start. Finite creator CLIs cannot auto-start another daemon. */
 export function conferenceCreatorArgs({ clientRoot, home, soul }, words) {
   assert(typeof soul === 'string' && /^c_[A-Za-z0-9_-]+$/.test(soul), 'conference creator grant required');
-  return ['--permission', `--allow-fs-read=${clientRoot}`, `--allow-fs-read=${resolve(home, '..')}`, `--allow-fs-write=${home}`,
+  return ['--permission', ...allowNet, `--allow-fs-read=${clientRoot}`, `--allow-fs-read=${resolve(home, '..')}`, `--allow-fs-write=${home}`,
     join(clientRoot, 'v2/client/src/creator/souls-god.mjs'), ...words, '--creator', soul];
 }
 
@@ -213,7 +217,7 @@ export async function verifyConferenceCreatorPermission({ recipe, paths, clientR
   const script = `import { call } from ${JSON.stringify(module)};
     try { await call(${JSON.stringify(home)}, 'c_public', {op:'describe'}, {within:500}); process.exitCode=2; }
     catch(error) { console.log(JSON.stringify({node:process.version,code:error.code,permission:error.permission,canSpawn:process.permission.has('child')})); }`;
-  const result = await ownedConferenceCommand(recipe, ['--permission', `--allow-fs-read=${clientRoot}`,
+  const result = await ownedConferenceCommand(recipe, ['--permission', ...allowNet, `--allow-fs-read=${clientRoot}`,
     `--allow-fs-read=${home}`, `--allow-fs-write=${home}`, '--input-type=module', '-e', script], {
     cwd: home, env: { PATH: process.env.PATH, BRAIN_MODE: 'fake' }, signal,
     log: join(paths.dir, 'command-conference-creator-node.json'),
