@@ -21,6 +21,7 @@ import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/worl
 import { TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
 import { placedOf } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
+import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
 import { offerScene } from './scene-offer.ts';
 
@@ -94,10 +95,11 @@ export function shapeOf(def: StoredDef, n: { line?: number[][]; lineWidth?: numb
 
 /** The content kinds' entries as CarriedParts draws a part from its own shape (take-parts.ts): `souls-entry/1` with the
  *  kind's bounds (drawn as one box: the hatch), by plain kind name, for each kind no library def draws. `bounds`: each
- *  thing kind's `geometry.bounds_mm` (kind-bounds.ts, which the build fills). */
-export function entryLooks(bounds: Record<string, number[]>): Map<string, Uint8Array> {
+ *  thing kind's `geometry.bounds_mm` (kind-bounds.ts, which the build fills); `plans`: the places that say a kind is a
+ *  building plan (its KIND_PLANS). */
+export function entryLooks(bounds: Record<string, number[]>, plans: Record<string, PlanPlaces> = {}): Map<string, Uint8Array> {
   const out = new UnlessLibrary(), enc = new TextEncoder();
-  for (const [kind, b] of Object.entries(bounds)) out.set(kind, enc.encode(JSON.stringify({ format: 'souls-entry/1', kind, geometry: { bounds_mm: b } })));
+  for (const [kind, b] of Object.entries(bounds)) out.set(kind, enc.encode(JSON.stringify({ format: 'souls-entry/1', kind, geometry: { bounds_mm: b }, ...(plans[kind] ? { slots: plans[kind] } : {}) })));
   return out;
 }
 /** A map of entries that answers only for kinds the library does not draw (a library def looks like the thing). */

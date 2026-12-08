@@ -14,10 +14,10 @@ import { StreamLife, streamNotice } from './stream-health.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
 import { loadCanonicalAppearance } from './canonical-appearance.ts';
-import { setBuildNodes, watchHeader } from './creator-build.ts';
+import { buildTakesClicks, setBuildNodes, watchHeader } from './creator-build.ts';
 import { entryLooks, SceneFromStream } from './source/stream-scene.ts';
 import { oldViews } from './source/scene-offer.ts';
-import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_STATE_URL } from './source/kind-bounds.ts';
+import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
 import {setCarryPage,setNativeBodyEntities} from './carry-page.ts';
 import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { TICK_US } from './takes.ts';
@@ -66,7 +66,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     setBuildNodes(() => kinds.seen); // 0.133 item 6: the creator panel's Build places, moves and removes from what the stream shows
     // K1 (0.135): a carried load moves with its carry's samples; construction parts draw from their own entries
     // W2: every content kind's bounds, for a placed thing no library def draws (stream-scene.ts entryLooks)
-    const looks = entryLooks(KIND_BOUNDS);
+    const looks = entryLooks(KIND_BOUNDS, KIND_PLANS);
     for (const [k, v] of bundledEntries(import.meta.glob('../../../../content/kinds/construction/*.json', { eager: true }))) looks.set(k, v);
     const parts = new CarriedParts(kinds, looks); setCarryPage(parts);
     // a content kind with its own shape draws as it, in its state, once the build's looks file is here (kind-bounds.ts)
@@ -170,6 +170,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         // diffs, in one log: a diff is never dropped when the speech changes
         st.edge = edges.step(said, diff) as typeof st.edge;
         kinds.apply(moving, []);
+        kinds.showPlans = buildTakesClicks(); // #5508: a plan is drawn only while its creator's Build is open
         const made = kinds.next((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, Date.now(), diff?.seq);
         if (made) st.edge = edges.step(said, made) as typeof st.edge;
       }
