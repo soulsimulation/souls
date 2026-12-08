@@ -174,7 +174,7 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
 
 /** One browser on the product page; per scenario a page with a fixed camera, loaded while the seats find and join. */
 async function browserFor(page, log) {
-  const chromium = createRequire(resolve(REPO_ROOT, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
   const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
   const open = (camera) => {

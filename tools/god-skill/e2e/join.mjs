@@ -145,7 +145,7 @@ async function soulDoes(dir, capability, params, { maxS = 240, stop } = {}) {
 }
 
 let chromium = null;
-if (MODE === 'dev' && !args['no-shots']) try { chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium; } catch { console.log('  (no @playwright/test; screenshots skipped)'); }
+if (MODE === 'dev' && !args['no-shots']) try { chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium; } catch { console.log('  (no @playwright/test; screenshots skipped)'); }
 
 const ids = {};
 let gaiaDir = '', ana = null;

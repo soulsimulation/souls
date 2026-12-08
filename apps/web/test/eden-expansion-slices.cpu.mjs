@@ -2,7 +2,7 @@
 // same town as the one-task build, and a build abandoned between parts resolves null and disposes what it had built.
 // Bundles the actual modules like the regional test. Offline: node apps/web/test/eden-expansion-slices.cpu.mjs
 import {createRequire} from 'node:module';import {mkdtemp,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,dirname} from 'node:path';import {fileURLToPath,pathToFileURL} from 'node:url';
-const here=dirname(fileURLToPath(import.meta.url)),require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),temp=await mkdtemp(join(tmpdir(),'eden-expansion-slices-'));
+const here=dirname(fileURLToPath(import.meta.url)),require=createRequire(new URL('../package.json',import.meta.url)),{build}=require('esbuild'),temp=await mkdtemp(join(tmpdir(),'eden-expansion-slices-'));
 try{
  const result=await build({stdin:{contents:`import assert from 'node:assert/strict';import * as THREE from 'three';import {createWorldEdenExpansion,createWorldEdenExpansionInSlices} from '../src/WorldEdenExpansion.ts';import {createEdenRegions,buildEdenRegions} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/index.ts';
 // the expansion's packs fetch site-relative assets, which node cannot; their "unavailable" notes are not this test's

@@ -42,7 +42,7 @@ async function find(seat, words, kind) {
 
 /** The page on the band view, recording; stills on request. */
 async function pageOn(page, dir, log) {
-  const chromium = createRequire(resolve(REPO_ROOT, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
   browsersPath();
   const args = [...launchArgs().args, '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));

@@ -17,7 +17,7 @@ const arg=(k,d)=>{const i=process.argv.indexOf('--'+k);return i<0?d:process.argv
 const web=arg('web');assert.ok(web,'--web <vite build --base /worlds/> is required');
 const port=Number(arg('port','6840')),range=arg('range','6841-6843'),origin=`http://127.0.0.1:${port}`,BASE='/worlds';
 const out=resolve(arg('out',`${root}.lane/camera-chip-flight/${new Date().toISOString().replace(/[:.]/g,'-')}`));mkdirSync(out,{recursive:true});
-const {chromium}=createRequire(root+'mars/viewer/package.json')('@playwright/test');
+const {chromium}=createRequire(root+'apps/web/package.json')('@playwright/test');
 const {chromeLease}=await import(root+'tools/god-skill/lib/chrome-lease.mjs');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const report={status:'running',checks:[],timings:{}};

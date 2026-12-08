@@ -123,7 +123,7 @@ async function loadChromium() {
   process.env.PLAYWRIGHT_BROWSERS_PATH = browsersDir();
   const { resolvePlaywright, launchArgs } = await import(pathToFileURL(join(ROOT, 'tools/playtest/lib/platform.mjs')).href);
   const pw = resolvePlaywright({ serverRoot: ROOT });
-  if (!pw) throw new UsageError('Playwright not found: pnpm install --frozen-lockfile (mars/viewer depends on @playwright/test)');
+  if (!pw) throw new UsageError('Playwright not found: pnpm install --frozen-lockfile (apps/web depends on @playwright/test)');
   const args = launchArgs({ gpu: 'swiftshader' }).args;
   // Headless runs use the headless shell when it is the only build installed (`playwright install --only-shell`).
   const launch = () => pw.chromium.launch({ headless: true, args }).catch((e) => {

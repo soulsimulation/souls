@@ -33,7 +33,7 @@ const timedExpected = loadTimedCases().flatMap(([, c]) => [...c.values.map(([, v
 const timedNumbers = (F, list) => list.map((t) => [F.valueAt(t.def, t.stored, t.at_us), t.level ? F.crossing(t.def, t.stored, t.level, t.at_us) : null]);
 
 // Tooling borrowed from the workspace package that already depends on it; the library itself has none.
-const require = createRequire(join(ROOT, 'mars/viewer/package.json'));
+const require = createRequire(join(ROOT, 'apps/web/package.json'));
 const esbuild = require('esbuild');
 const { chromium } = require('@playwright/test');
 

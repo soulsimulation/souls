@@ -8,7 +8,7 @@ import {execFileSync} from 'node:child_process';
 const root=new URL('../../../',import.meta.url).pathname,base='http://127.0.0.1:4960';
 assert.equal((await(await fetch(base+'/w/eden/v1/config')).json()).devAuth,true);
 process.env.PLAYWRIGHT_BROWSERS_PATH??=root+'.e2e/browsers';
-const {chromium}=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url))('@playwright/test');
+const {chromium}=createRequire(new URL('../../../apps/web/package.json',import.meta.url))('@playwright/test');
 const run=root+'.e2e/runs/app-camera-controls-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
 writeFileSync(run+'/source.txt',execFileSync('git',['rev-parse','HEAD'],{cwd:root})+'\n'+execFileSync('git',['status','--short'],{cwd:root}));
 const checks=[],errors=[];const check=(name,value)=>{assert.ok(value,name);checks.push({name,pass:true});};

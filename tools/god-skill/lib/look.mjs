@@ -36,7 +36,7 @@ const IDLE_MS = 20 * 60_000, MEM_EVERY_MS = 60_000, MAX_MB = () => Number(proces
 
 export function findPlaywright({ timeoutMs = 60_000 } = {}) { // first fetch of playwright-core (~10 MB) on a fresh or busy machine
   const here = (() => { try { return dirname(fileURLToPath(import.meta.url)); } catch { return process.cwd(); } })();
-  const bases = [process.env.EDEN_GOD_PLAYWRIGHT_FROM, readWarm()?.pwFrom /* G1: the folder the warm keeper found */, process.cwd(), here, resolve(here, '../..'), resolve(here, '../../..'), resolve(here, '../../../mars/viewer'), resolve(here, '../../mars/viewer'), resolve(here, '../mars/viewer')].filter(Boolean);
+  const bases = [process.env.EDEN_GOD_PLAYWRIGHT_FROM, readWarm()?.pwFrom /* G1: the folder the warm keeper found */, process.cwd(), here, resolve(here, '../..'), resolve(here, '../../..'), resolve(here, '../../../apps/web'), resolve(here, '../../apps/web'), resolve(here, '../apps/web')].filter(Boolean);
   for (const b of bases) {
     const pkg = existsSync(resolve(b, 'package.json')) ? resolve(b, 'package.json') : resolve(b, 'noop.js');
     for (const name of ['playwright-core', 'playwright', '@playwright/test']) {

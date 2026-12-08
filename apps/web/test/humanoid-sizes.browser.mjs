@@ -13,7 +13,7 @@ const base = process.env.HUMANOID_LAB ?? 'http://127.0.0.1:4985';
 assert.ok([4985, 4988, 4989].includes(Number(new URL(base).port)), 'lane L10 ports only');
 const outArg = process.argv.indexOf('--out'), out = outArg > 0 ? process.argv[outArg + 1] : scratchDir('humanoid-shots');
 mkdirSync(out, {recursive: true});
-const {chromium} = createRequire(ROOT + 'mars/viewer/package.json')('@playwright/test');
+const {chromium} = createRequire(ROOT + 'apps/web/package.json')('@playwright/test');
 const {chromeLease} = await import(ROOT + 'tools/god-skill/lib/chrome-lease.mjs');
 const release = await chromeLease('L10-humanoid-sizes');
 const browser = await chromium.launch({channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist']});

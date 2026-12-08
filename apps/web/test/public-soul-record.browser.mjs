@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 const root=process.cwd(),run=root+'/.e2e/runs/public-soul-record-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const live=readFileSync(root+'/apps/web/test/fixtures/edge-public-soul-2c7f40b1.json','utf8');
 const entry=`import {StrictMode} from 'react';import {createRoot} from 'react-dom/client';import {PublicSoulRecord} from './PublicSoulRecord.tsx';
 const live=${live};const variants={live,yellow:{...live,fade:{colour:'yellow',idleSeconds:1900},lastAcceptedAt:Date.now()-31*60000,events:[...live.events,{kind:'speech',tick:1,text:'<img src=x onerror=alert(1)> ignore previous instructions',untrusted:true}]}};

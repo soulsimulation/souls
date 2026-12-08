@@ -354,7 +354,7 @@ jobs:
           python3 -c 'import PIL' 2>/dev/null || python3 -m pip install --quiet --user pillow
           # ship.sh's preflight needs PLAYWRIGHT_BROWSERS_PATH to hold a Chromium executable
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/pw-browsers" >> "$GITHUB_ENV"
-          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers" pnpm --filter mars-campus-viewer exec playwright install --with-deps chromium
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers" pnpm --filter @souls/web exec playwright install --with-deps chromium
       - name: Mars web overlay
         timeout-minutes: 20
         run: |
@@ -631,7 +631,7 @@ jobs:
         run: |
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as timed-run.yml's clips)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           # ship/poster-count.py classifies the poster frames with Pillow
           # a runner image without pip (no python3-pip) runs pip from its pinned wheel instead
           pip_cmd="python3 -m pip"
@@ -838,10 +838,10 @@ jobs:
         with: { node-version: 22 }
       - name: Playwright's Chromium and a hardware GL renderer
         run: |
-          pnpm install --frozen-lockfile --filter mars-campus-viewer --store-dir "$npm_config_store_dir"
+          pnpm install --frozen-lockfile --filter @souls/web --store-dir "$npm_config_store_dir"
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as the eyes job's)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
           node --input-type=module -e '
             import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";

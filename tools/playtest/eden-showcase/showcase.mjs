@@ -126,7 +126,7 @@ export function presetsFor(n, catalogue, named = null) {
 /** One picture per view from the product page: Eden loaded once, each view held in turn. → [{view, file, bytes}] */
 async function takeShots({ page: url, views, out, log }) {
   const { shot, at } = viewsTrack(views);
-  const chromium = createRequire(resolve(REPO_ROOT, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
   const { chromeLease } = await import('../../god-skill/lib/chrome-lease.mjs');
   const release = await chromeLease('eden-showcase');
   const taken = [];

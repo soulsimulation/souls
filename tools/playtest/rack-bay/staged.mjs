@@ -78,7 +78,7 @@ export function creatorGrantOf(owned) {
 /** The owner on a real site: the person signed in in a browser profile of its own. Each request is made in the page
  *  with a fresh session token, as the page's own requests are. → {post(path, body), owned(), close()} */
 export async function browserOwner(site, profile, log) {
-  const { chromium } = createRequire(join(REPO_ROOT, 'mars/viewer/package.json'))('@playwright/test');
+  const { chromium } = createRequire(join(REPO_ROOT, 'apps/web/package.json'))('@playwright/test');
   mkdirSync(profile, { recursive: true });
   const open = (o) => chromium.launchPersistentContext(profile, { headless: false, viewport: { width: 1100, height: 800 }, ...o });
   // Playwright's Chromium only, as tools/first-day opens its profiles: installed Chrome keeps cookies under another

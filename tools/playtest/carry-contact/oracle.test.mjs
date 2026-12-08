@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createRequire} from 'node:module';
 import {drawnLoad,drawnGrips,observeRender,gradeContact,gradeInactive,retainResult,bodyGeometry} from './oracle.mjs';
-const {Scene,Group,Mesh,BoxGeometry,MeshBasicMaterial,InstancedMesh,Matrix4,Vector3,Euler,Quaternion}=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url))('three');
+const {Scene,Group,Mesh,BoxGeometry,MeshBasicMaterial,InstancedMesh,Matrix4,Vector3,Euler,Quaternion}=createRequire(new URL('../../../apps/web/package.json',import.meta.url))('three');
 const matrix=(p=[0,0,0],r=[0,0,0],s=1)=>new Matrix4().compose(new Vector3(...p),new Quaternion().setFromEuler(new Euler(...r)),new Vector3(s,s,s));
 const entry={format:'souls-entry/1',points:{a:{role:'grip',at_mm:[0,100,500]},b:{role:'grip',at_mm:[0,100,-500]}}};
 function instanced(){

@@ -10,7 +10,7 @@ const base = process.env.SIM_GAME_TEST_BASE ?? 'http://127.0.0.1:4960';
 assert.match(new URL(base).hostname, /^(127\.0\.0\.1|localhost)$/);
 assert.ok(Number(new URL(base).port) >= 4960 && Number(new URL(base).port) <= 4969);
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= root + '.e2e/browsers';
-const require = createRequire(new URL('../../../mars/viewer/package.json', import.meta.url));
+const require = createRequire(new URL('../../../apps/web/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
 const config = await (await fetch(base + '/w/eden/v1/config')).json();
 assert.equal(config.devAuth, true, 'This proof requires isolated local DEV_AUTH');
