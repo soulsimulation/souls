@@ -19,6 +19,9 @@ import type { Events, EventBody } from './broadcast-events.ts';
 
 /** `souls` (#6883): the Souls the shot films. `scale` (#6509, `?shots=sequences` only): the scale its beat asked. */
 export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | null; souls: string[]; scale?: Scale };
+/** #6577: a beat that is a move round the story (`move: 'round'`): reported, not planned; the caller films it with the
+ *  group tracker (broadcast-tracking.ts), or refuses it (`refuse`). `souls`: the scene's Souls drawn, its focus first. */
+export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** #6510: what a walking body is drawn doing. */
@@ -45,6 +48,10 @@ export class BroadcastStage {
   private readonly moves: Moves;
   private planned: Pose | null = null; private moved: Pose | null = null;
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
+  /** #6577: the last beat was a move round the story: the next planned beat starts from the planner's own last view. */
+  private rounded = false;
+  /** The frame (the caller's `now`) last played. */
+  private frameAt = NaN;
 
   /** `sequences` (#6509, `?shots=sequences`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
@@ -87,8 +94,13 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null;
+    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.rounded = false;
   }
+
+  /** #6577: the move round the story showed its first frame (its beat runs from now); or there is none clear (the
+   *  establish is the planner's wide, from the next frame). */
+  begun(now: number): void { if ('begun' in this.programme) this.programme.begun(now); }
+  refuse(): void { if ('refuse' in this.programme) this.programme.refuse(); }
 
   /** Whether the planner filmed the last frame (false after `leave`). */
   get filming(): boolean { return !this.away; }
@@ -100,16 +112,21 @@ export class BroadcastStage {
    *  newest line). `prior`: the last two shots on screen. `mine` (#6508): the viewer's own Souls. `story`: the key of
    *  the story the choice films (#6506), when it has one: a story no longer told is over. */
   shot(choice: ProgrammeChoice, f: PlanFrame, eye: Vec3, look: Vec3, now: number, lastCutAt: number, route: StageRoute, speaking: ReadonlyMap<string, number> = new Map(),
-    prior: readonly { move: string; scale: string | null }[] = [], mine?: ReadonlySet<string>, story?: string): StageShot | 'reject' | null {
-    // #5765: the planner is handed its own last view, not the one a pan or zoom made of it
-    if (this.planned && this.moved && same(eye, this.moved.eye) && same(look, this.moved.look)) { eye = this.planned.eye; look = this.planned.look; }
+    prior: readonly { move: string; scale: string | null }[] = [], mine?: ReadonlySet<string>, story?: string): StageShot | StageRound | 'reject' | null {
+    // #5765: the planner is handed its own last view, not the one a pan or zoom made of it (#6577: nor the one a move
+    // round a story made)
+    if (this.planned && this.moved && ((same(eye, this.moved.eye) && same(look, this.moved.look)) || this.rounded)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
     // every cut on screen counts in the planner's own limiter too (a start after a change of lead is not counted there)
     if (lastCutAt > this.noted) { this.noted = lastCutAt; this.follow.noteCut(now - lastCutAt); }
-    this.follow.advance(f);
-    this.t += f.step;
+    // (#6577: asked again in the same frame, after a move round a story was refused: the frame is not played twice)
+    const again = now === this.frameAt; this.frameAt = now;
     const focus = f.entities[choice.focus];
-    this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past));
+    if (!again) {
+      this.follow.advance(f);
+      this.t += f.step;
+      this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past));
+    }
     const g = [choice.focus, ...choice.members].map((id) => this.finder.of(id)).find((x) => !!x) ?? null;
     const group = g ? { id: g.id, age: this.t - g.since, cast: g.cast, members: g.members.map((m) => m.id) } : null;
     const pose = this.follow.pose;
@@ -125,6 +142,13 @@ export class BroadcastStage {
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;
+    if ('move' in b && b.move === 'round' && scene) {
+      // #6577: the tracker films it; the planner is not asked
+      this.beat = b; this.shownKey = choice.key; this.rounded = true;
+      const ids = scene.members.map((m) => m.id).filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus));
+      return { round: b as Step, lead: choice.focus, souls: ids };
+    }
+    this.rounded = false;
     let input: SubjectIn | null;
     if (b.kind === 'scene') {
       if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, ...(b.wide ? { wide: true } : {}) } }; }
@@ -158,7 +182,7 @@ export class BroadcastStage {
     const act = f.entities[b.lead]?.activity, acting = typeof act === 'string' && !PLAIN.test(act), talking = speaking.has(b.lead);
     const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
-    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(asked ? { ask: { scale: asked.scale, move: asked.move } } : {}) });
+    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(asked ? { ask: { scale: asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)
