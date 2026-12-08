@@ -72,6 +72,10 @@ fn scratch(tag: &str) -> PathBuf {
 /// - [`pass`] (and [`pass_async`] in an async test) runs the world on by that much world time instead of sleeping:
 ///   a poll loop that waits for bodies to settle passes the same ticks between its reads every run.
 ///
+/// An intent the gateway answers itself or holds back (its own refusal, more than its turn allows) never reaches the
+/// world: the world waits five seconds for it, says so on its output and runs on, so such a test still passes but
+/// that step is not on a named tick; a test that sends one waits on its answer (`end`) before it sends the next.
+///
 /// Bounds measured on [`Instant`] stay failure bounds only: on the test clock the world runs as fast as the machine
 /// allows, and nothing it does depends on them. A world served on the wall clock ([`serve_with`]) makes [`pass`] a
 /// sleep and `GwSoul` wait on the socket, as before.
@@ -106,7 +110,10 @@ impl TestClock {
     fn run(&mut self, ticks: i64) {
         if self.s.is_none() {
             // Connected, it first asks where the world stands (a run to a tick already run runs none).
-            self.s = Some(UnixStream::connect(&self.path).expect("the test clock's socket"));
+            let s = UnixStream::connect(&self.path).expect("the test clock's socket");
+            // A run that never comes back fails the test by name rather than hanging it.
+            s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
+            self.s = Some(s);
             self.ask(i64::MIN);
         }
         self.ask(self.tick + ticks);
@@ -128,6 +135,10 @@ impl TestClock {
             let hex: String = state[..6].iter().map(|b| format!("{b:02x}")).collect();
             eprintln!("clock tick {} sent {} state {hex}", self.tick, self.sent);
         }
+        s.read_exact(&mut b8)
+            .expect("the test clock's count of intents");
+        // Fewer reached the world than were sent: the gateway answered or held the rest (the world said so).
+        self.sent = self.sent.min(u64::from_be_bytes(b8));
         let mut b4 = [0u8; 4];
         s.read_exact(&mut b4).expect("the test clock's answers");
         for _ in 0..u32::from_be_bytes(b4) {
@@ -5151,7 +5162,7 @@ fn grips_said(w: &Seeded, crew: Id, ok: impl Fn(&str, &[Id]) -> bool) -> (String
             "no grips word for {}",
             crew.counter()
         );
-        std::thread::sleep(Duration::from_millis(100));
+        pass(w, Duration::from_millis(100));
     }
 }
 
