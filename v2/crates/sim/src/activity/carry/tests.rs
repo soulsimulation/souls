@@ -260,6 +260,21 @@ fn straight(d: &Door) -> Vec<Xz> {
     ]
 }
 
+/// Where the carriers set down inside `d`, in the floor's frame: the leader at the way's end, the follower `SPAN`
+/// short of it.
+fn set_downs(d: &Door) -> [Vec3; 2] {
+    let path = straight(d);
+    let to = |p: Xz| {
+        crate::links::back(&d.frame, Vec3::new(p[0], d.inside.y, p[1]))
+            .expect("in the floor's frame")
+    };
+    let u = [path[4][0] - path[3][0], path[4][1] - path[3][1]];
+    [
+        to(path[4]),
+        to(xz(along(Vec3::new(path[4][0], 0, path[4][1]), u, -SPAN))),
+    ]
+}
+
 /// Whether every metre of the way outside is open ground a body stands on.
 fn walkable(t: &Town, path: &[Xz]) -> bool {
     let (a, b) = (path[0], path[2]);
@@ -311,7 +326,8 @@ fn setup() -> Setup {
     )
     .expect("the town");
     let fixed = Fixed::of(&town.tree, ground).expect("the fixed geometry");
-    // Step 0: the first door, in the town's order, whose straight way passes the sweep and is open ground throughout.
+    // Step 0: the narrowest door whose straight way passes the sweep and is open ground throughout, and whose floor
+    // has room to stand where each carrier sets down (#6814: a room's furniture may stand on the way's end).
     let all = doors(&town);
     let mut passed = 0;
     let mut door = None;
@@ -319,7 +335,10 @@ fn setup() -> Setup {
     let doors_n = all.len();
     for d in all {
         let p = straight(&d);
-        if sweep(&p, &fixed).is_ok() && walkable(&town, &p) {
+        let room = set_downs(&d)
+            .iter()
+            .all(|&g| town.map.spot(d.floor, g).is_some());
+        if sweep(&p, &fixed).is_ok() && walkable(&town, &p) && room {
             passed += 1;
             widths.push(d.width / 1000);
             if door.as_ref().is_none_or(|b: &Door| d.width < b.width) {
@@ -544,14 +563,7 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
     );
 
     // The walk: each carrier its own ordinary route, the follower to SPAN short of the leader's goal.
-    let goal = s.door.frame;
-    let to = |p: Xz| {
-        crate::links::back(&goal, Vec3::new(p[0], s.door.inside.y, p[1]))
-            .expect("in the floor's frame")
-    };
-    let u = [path[4][0] - path[3][0], path[4][1] - path[3][1]];
-    let lead_goal = to(path[4]);
-    let follow_goal = to(xz(along(Vec3::new(path[4][0], 0, path[4][1]), u, -SPAN)));
+    let [lead_goal, follow_goal] = set_downs(&s.door);
     let mut r = Runner::new(TICK);
     for (b, g) in [(lb, lead_goal), (fb, follow_goal)] {
         let legs = s.town.plan(&b, s.door.floor, g).expect("planned");

@@ -731,6 +731,10 @@ pub struct Runner {
     pub runs: Vec<Run>,
     /// The bodies staying where they are by their own order (E3's order; a scripted marker here): no run moves them.
     pub staying: BTreeSet<Id>,
+    /// The bodies the host keeps where they are for a move of their own (a walk, a sit, a lie, a rise, a sitter on
+    /// the floor before contact) or a place they hold (a seat taken or being taken): a make-way never steps one aside
+    /// (#6188). The host sets it before the ladder runs and before it asks a make-way.
+    pub in_place: BTreeSet<Id>,
     pub tick: Micros,
     /// World time, µs: the end of the last tick.
     pub now: Micros,
@@ -1193,6 +1197,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
+            in_place: BTreeSet::new(),
             tick,
             now: 0,
             ended: BTreeMap::new(),

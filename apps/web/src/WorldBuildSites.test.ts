@@ -260,8 +260,8 @@ test('a label that changes size gets a fresh texture (the old one disposed once)
   sites.dispose(); assert.equal(disposed, 1);
 });
 
-const walkFeed = () => JSON.parse(readFileSync(new URL('../../server/src/god/fixtures/build-messages.json', import.meta.url), 'utf8')).walk as { type: string; kind: string; event?: string; now: number; rev?: number; seq?: number }[];
-// R2F: the server's own feed for the walk (apps/server/src/god/builds.test.ts "R2F", fixtures/build-messages.json `walk`):
+const walkFeed = () => JSON.parse(readFileSync(new URL('./fixtures/build-messages.json', import.meta.url), 'utf8')).walk as { type: string; kind: string; event?: string; now: number; rev?: number; seq?: number }[];
+// R2F: the server's own feed for the walk (recorded by the old server's builds.test.ts "R2F"; copied unchanged to fixtures/build-messages.json `walk`, #6404):
 // started, paused after a 12-minute look, the lead's step --say (resumed + step), reads (alive) and more steps, a committed
 // batch with a note, a step. Production defaults: 10 min pause, 30 min closure. Delivered in order at server time, no reload.
 test('visitors apply the real step feed live: narration and pulse appear, "paused" never shows while narrating, and the batch moves reopensAt', () => {

@@ -3019,6 +3019,8 @@ struct Handing {
     /// The record after the last one handed or left, and the archive's number after it.
     end: u64,
     next: u64,
+    /// #6893: the world time every record before which has been handed (or left), when the hander knows it.
+    to: Option<replica::time::Micros>,
 }
 
 impl Handover {
@@ -3069,6 +3071,19 @@ impl Handover {
         }
         (h.end, h.next) = (record + 1, number + 1);
         self.gauge(&h);
+    }
+
+    /// #6893: every record before world time `to` has been handed (or left in the log).
+    fn handed_to(&self, to: replica::time::Micros) {
+        let mut h = self.lock();
+        h.to = Some(h.to.map_or(to, |t| t.max(to)));
+    }
+
+    /// #6893: how far the world got, once the reader has taken every record handed: none while one is in the channel
+    /// or left in the log, or when the hander never said.
+    fn taken_to(&self) -> Option<replica::time::Micros> {
+        let h = self.lock();
+        h.to.filter(|_| h.queued == 0 && h.left.is_none())
     }
 
     /// The reader took a record of `len` bytes from the channel.
@@ -4617,6 +4632,8 @@ fn serve(args: &[String]) -> R<()> {
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
+    // #6893: how far the world got, records or none, passed on with the records (Handover::handed_to).
+    let synced_to = Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN));
     let mut looks = BTreeMap::new();
     imported_births(&dir, initial.header(), &catalogue, &mut born, &mut looks)?;
     let mut cfg = Config::new(built.header.lineage, EPOCH);
@@ -4683,6 +4700,7 @@ fn serve(args: &[String]) -> R<()> {
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
     println!("{backup}");
     cfg.synced = Some(tx);
+    cfg.synced_to = Some(Arc::clone(&synced_to));
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on Eden's calendar, written at the first tick of a world whose node holds none (C5).
@@ -4911,11 +4929,27 @@ fn serve(args: &[String]) -> R<()> {
     std::thread::Builder::new()
         .name("synced".into())
         .spawn(move || {
-            for s in synced {
+            let mut hand = |s: answers::Synced| {
                 if let Some(o) = &mut off {
                     o.take(s.record, &s.bytes, s.input);
                 }
                 stream_handed.hand(&stream_tx, s.record, s.record, s.bytes);
+            };
+            loop {
+                // #6893: read before the channel is emptied, so every record sent before the answers thread said so
+                // is handed first; then the stream is told the world got there.
+                let to = synced_to.load(std::sync::atomic::Ordering::Acquire);
+                match synced.recv_timeout(std::time::Duration::from_millis(10)) {
+                    Ok(s) => hand(s),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                while let Ok(s) = synced.try_recv() {
+                    hand(s);
+                }
+                if to != i64::MIN {
+                    stream_handed.handed_to(to);
+                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -5012,6 +5046,9 @@ fn serve(args: &[String]) -> R<()> {
                 while let Ok((_, answer)) = sleep_rx.try_recv() {
                     let _ = answer.send(Err("stream-recovering: asked before it served".to_owned()));
                 }
+                // #6893: until the world says how far it handed (`taken_to`, once the catch-up queued meanwhile is
+                // taken), an idle stays within what the recovered stream holds.
+                writer.reached_restored();
                 measures::STREAM.serving();
                 if tries > 0 {
                     eprintln!("worldd: the public stream recovered after {tries} refused tries");
@@ -5149,6 +5186,10 @@ fn serve(args: &[String]) -> R<()> {
                         if done && heard {
                             return Ok(());
                         }
+                    }
+                    // #6893: how far the world got, once every record it handed is taken; idle stays within it.
+                    if let Some(to) = stream_hand.taken_to() {
+                        writer.reached(to);
                     }
                     writer.idle(world_clock.now_us())?;
                     published(&writer);
@@ -6559,6 +6600,36 @@ mod tests {
         let h = handover.lock();
         assert_eq!((h.queued, h.queued_bytes, h.left), (0, 0, None));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6893: the stream is told how far the world got only once it has taken every record handed: never while one is
+    /// in the channel or left in the log, and never before the hander says.
+    #[test]
+    fn taken_to_waits_for_every_record_handed() {
+        let handover = Handover::gauged(4, &measures::STREAM_QUEUE);
+        let (tx, rx) = channel();
+        assert_eq!(handover.taken_to(), None, "the hander has said nothing");
+        handover.hand(&tx, 7, 7, b"one".to_vec());
+        handover.handed_to(1_000);
+        assert_eq!(handover.taken_to(), None, "a record is in the channel");
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), Some(1_000));
+        handover.hand(&tx, 8, 8, b"two".to_vec());
+        handover.hand(&tx, 9, 9, b"three".to_vec());
+        handover.handed_to(2_000);
+        assert_eq!(
+            handover.lock().left,
+            Some((9, 9)),
+            "the second is left in the log"
+        );
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), None, "one is still left in the log");
+        handover.read_to(10, 10).unwrap();
+        assert_eq!(handover.taken_to(), Some(2_000), "all taken");
+        handover.handed_to(1_500);
+        assert_eq!(handover.taken_to(), Some(2_000), "never back");
     }
 
     /// A record sent and not yet taken comes before the records left in the log: nothing is read from the log until
