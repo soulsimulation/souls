@@ -9,7 +9,7 @@
 
 import { heldAt, heldEntriesAt, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { GESTURES, LOOPS, RISE_GLIDE, SEATED_GESTURES, consumeAt, glideOf, gestureHandAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { markOf, type Talk } from './take-speech.ts';
 
 /** Seconds a tick, as the old engine's takes. */
@@ -618,12 +618,12 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's
- *  landing (C + RISE_GLIDE) or the sit's end. */
+ *  landing (the world's, else C + RISE_GLIDE) or the sit's end. */
 function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number } | null {
   let m: SeatMove | undefined;
   for (const x of moves ?? []) { if (x.start > t) break; m = x; }
   if (!m) return null;
-  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? m.contact + RISE_GLIDE : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
+  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
 }
 
 /** #5624: how long a one-off gesture's record stays in the take after its end, µs: its return to rest

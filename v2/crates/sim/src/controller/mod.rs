@@ -790,6 +790,11 @@ impl Controller {
         self.get(body).map(|s| &s.moved)
     }
 
+    /// The glide carrying `body` now, if any (#6951): a move whose contact began it records where and when it lands.
+    pub fn glide_of(&self, body: Id) -> Option<Glide> {
+        self.get(body).and_then(|s| s.glide.map(|(g, _)| g))
+    }
+
     /// The admitted build, retained separately from the mover's position.
     pub fn build(&self, body: Id) -> Option<Build> {
         self.get(body).map(|s| s.build)
