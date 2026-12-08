@@ -2286,6 +2286,120 @@ mod turning {
     }
 }
 
+/// A different held frame must not enlarge physically identical yaw-held material.
+mod held_outline {
+    use replica::pose::{Quat, Vec3};
+
+    use super::super::{Fixed, Load, node_bears, node_way, outline, outline_at};
+
+    fn load() -> Load {
+        Load {
+            half: Vec3::new(1_220_000, 5_500, 610_000),
+            above: 17_000,
+            ..Load::board()
+        }
+    }
+
+    fn inverse(q: Quat) -> Quat {
+        super::super::inverse(q).unwrap()
+    }
+
+    #[test]
+    fn yaw_outline_encloses_native_material_corners_in_any_world_frame() {
+        let load = load();
+        for angle in [0, 37_000, 90_000, -131_000] {
+            let q = Quat::from_yaw_mdeg(angle).unwrap();
+            let p = Vec3::new(8_000_000, 2_000_000, -13_000_000);
+            let (quad, band) = outline_at(&load, (p, q), 300_000).unwrap();
+            for x in [-load.half.x, load.half.x] {
+                for y in [-load.half.y, load.half.y] {
+                    for z in [-load.half.z, load.half.z] {
+                        let v = q.rotate(Vec3::new(x, y, z)).unwrap();
+                        assert!(quad.contains(&[p.x + v.x, p.z + v.z]));
+                        assert!((band[0]..=band[1]).contains(&(p.y + load.above + v.y - 300_000)));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equivalent_yaw_frames_preserve_outline_collision_touch_and_bearing() {
+        let plain = load();
+        let held = Quat::new(1_073_741_821, 0, -84_331, 0).unwrap();
+        let skew = Load {
+            turn: held,
+            ..plain
+        };
+        for angle in [0, 180_000] {
+            let world = Quat::from_yaw_mdeg(angle).unwrap();
+            let crew = world.then(inverse(held)).unwrap();
+            assert_eq!(crew.then(held).unwrap(), world);
+            let p = Vec3::new(8_000_000, 2_000_000, -13_000_000);
+            let expected = outline_at(&plain, (p, world), 0).unwrap();
+            assert_eq!(outline_at(&skew, (p, crew), 0).unwrap(), expected);
+            let (quad, band) = expected;
+            let local_shift = world.rotate(Vec3::new(2 * plain.half.x, 0, 0)).unwrap();
+            let touching = quad.map(|v| [v[0] + local_shift.x, v[1] + local_shift.z]);
+            let fixed = Fixed::with_heights(vec![touching], vec![band]);
+            assert!(node_way(&fixed, &skew, 0, (p, crew), (p, crew)).is_ok());
+            let inward = world.rotate(Vec3::new(1, 0, 0)).unwrap();
+            let overlapping = touching.map(|v| [v[0] - inward.x, v[1] - inward.z]);
+            let fixed = Fixed::with_heights(vec![overlapping], vec![band]);
+            assert_eq!(
+                node_way(&fixed, &skew, 0, (p, crew), (p, crew))
+                    .unwrap_err()
+                    .name,
+                "part.way-blocked"
+            );
+            for (top, clear, bears) in [
+                (band[0] - 10_000, true, false),
+                (band[0], true, true),
+                (band[0] + 1, false, true),
+            ] {
+                let fixed = Fixed::with_heights(vec![quad], vec![[band[0] - 100_000, top]]);
+                for (load, q) in [(&plain, world), (&skew, crew)] {
+                    assert_eq!(node_way(&fixed, load, 0, (p, q), (p, q)).is_ok(), clear);
+                    assert_eq!(node_bears(&fixed, load, 0, (p, q)).unwrap(), bears);
+                }
+            }
+            let fixed = Fixed::with_heights(vec![quad], vec![[band[1], band[1] + 100_000]]);
+            assert!(node_way(&fixed, &skew, 0, (p, crew), (p, crew)).is_ok());
+            assert!(!node_bears(&fixed, &skew, 0, (p, crew)).unwrap());
+        }
+    }
+
+    #[test]
+    fn tilted_crew_or_material_keeps_the_conservative_outline() {
+        let tilt = Quat::new(0, 1 << 30, 0, 0).unwrap();
+        let p = Vec3::new(8_000_000, 2_000_000, -13_000_000);
+        for (turn, crew) in [
+            (tilt, Quat::IDENTITY),
+            (Quat::IDENTITY, tilt),
+            (inverse(tilt), tilt),
+        ] {
+            let load = Load { turn, ..load() };
+            let e = load.held_half().unwrap();
+            let u = crew.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+            let plan = Load {
+                half_length: e.x,
+                half_width: e.z,
+                ..load
+            };
+            assert_eq!(
+                outline_at(&load, (p, crew), 300_000).unwrap(),
+                (
+                    outline([p.x + u.x, p.z + u.z], [p.x - u.x, p.z - u.z], &plan),
+                    [
+                        p.y + load.above - 300_000 - e.y,
+                        p.y + load.above - 300_000 + e.y
+                    ]
+                )
+            );
+        }
+    }
+}
+
 /// #5733 (comment 7432214242): a frame set down within 5 mm of a trestle's leg and taken again. Its held outline (its
 /// bounds as it is held, turned a little from its carriers' line, so wider than the frame) begins inside the leg's box,
 /// and the carry passed that box until the outline had left it (`Carry::began_in`): the take's track then carried the

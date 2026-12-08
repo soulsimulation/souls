@@ -10,8 +10,8 @@
 #            deleted): restic init (first use, same chunker) + copy of the production snapshots, then restic check of the
 #            off-site repository. Prints counts and sizes only.
 # drill      restores the latest off-site snapshot into an empty temporary directory (after a free-disk check, never a
-#            production path), quick_checks every database, boots the smallest world from it with fake minds on a free
-#            loopback port (never 4660-4800) and prints its boot tick and state hash, then deletes the directory.
+#            production path), quick_checks every database and prints the counts, then deletes the directory. It starts
+#            no world (#6380): the new engine's restore drill is #6533.
 # recovery_key adds the repo secret BACKUP_RECOVERY_PASSWORD (the maintainer's own copy, kept in his password manager) as
 #            a second key of the off-site repository, so it opens without the host's restic.pass. Idempotent.
 # Secrets: DEPLOY_SSH_KEY, SIM_DEPLOY_KNOWN_HOSTS (production environment), SIM_DEPLOY_HOST, SIM_DEPLOY_USER (as release.yml).
@@ -29,7 +29,7 @@ on:
         type: boolean
         default: true
       drill:
-        description: Restore the latest off-site snapshot into a temporary directory, check it, boot one world, delete it
+        description: Restore the latest off-site snapshot into a temporary directory, check its databases, delete it
         type: boolean
         default: true
       recovery_key:
@@ -233,50 +233,7 @@ jobs:
           ok=$(grep -c '^ok  ' "$D/restore.log" || true); bad=$(grep -c '^BAD ' "$D/restore.log" || true)
           echo "restore: exit $rc; databases quick_check ok $ok, failed $bad"
           [ "$rc" = 0 ] && [ "$bad" = 0 ] && [ "$ok" -gt 0 ] || { echo "restore FAILED:"; why "$D/restore.log"; exit 1; }
-          # boot the smallest world of the snapshot with fake minds on a free loopback port, read its state hash, stop it
-          cat > "$D/boot.mjs" <<'JS'
-          import { spawn } from 'node:child_process';
-          import { existsSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-          import { createServer } from 'node:net';
-          import { join } from 'node:path';
-          const [data, rel, log] = process.argv.slice(2);
-          const reg = JSON.parse(readFileSync(join(data, 'worlds.json'), 'utf8'));
-          const all = (reg.worlds ?? []).filter((w) => /^[a-z][a-z0-9-]{0,31}$/.test(w?.slug ?? '') && !w.fork);
-          const have = all.map((w) => ({ w, db: join(data, 'worlds', w.dataSlug ?? w.slug, 'sim.db') })).filter((c) => existsSync(c.db))
-            .sort((a, b) => statSync(a.db).size - statSync(b.db).size);
-          console.log(`registry: ${all.length} worlds, ${have.length} with a database in the snapshot`);
-          if (!have.length) process.exit(4);
-          const { w } = have[0];
-          const LOOP = 'localhost';   // loopback only, never a public interface
-          const free = () => new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, LOOP, () => { const p = s.address().port; s.close(() => ok(p)); }); });
-          let port = await free(); while (port >= 4660 && port <= 4800) port = await free();
-          const env = { PATH: process.env.PATH, HOME: data, LANG: process.env.LANG ?? 'C.UTF-8',
-            ANTHROPIC_API_KEY: '', TYPESAFE_API_KEY: '', OPENAI_API_KEY: '', BRAIN_MODE: 'fake',
-            WORLD_KEY: w.worldKey ?? w.slug, WORLD_ID: w.worldId ?? `${w.slug}-1`, WORLD_SLUG: w.slug, WORLD_NAME: '', ENGINE: 'mars',
-            PORT: String(port), HOST: LOOP, DEV_AUTH: '1', SEED_NATIVES: '0', DATA_DIR: join(data, 'worlds', w.dataSlug ?? w.slug),
-            PUBLIC_URL: `http://${LOOP}:${port}`, ENABLE_WORLD_ENGINE: '1', WORLD_PATH: `/w/${w.slug}`, INVITE_REQUIRED: '0',
-            SOUL_LIFECYCLE: '1', EDGE_FADING: '1', SIM_BOOT_HASH: '1',
-            ...(w.bornOwner ? { WORLD_OWNER_ID: w.bornOwner } : {}), ...(w.timeZone ? { WORLD_TIME_ZONE: w.timeZone } : {}),
-            ...(w.templateFile && existsSync(w.templateFile) ? { GENESIS_FILE: w.templateFile } : {}) };
-          const out = openSync(log, 'a');
-          const t0 = Date.now();
-          const child = spawn(process.execPath, ['apps/server/src/main.ts'], { cwd: rel, env, stdio: ['ignore', out, out] });
-          writeFileSync(join(data, '..', 'child.pid'), `${child.pid}\n`);   // the host script stops it on any exit
-          const stop = () => { try { child.kill('SIGTERM'); } catch {} };
-          let healthy = null;
-          while (Date.now() - t0 < 300000 && child.exitCode === null) {
-            try { const r = await fetch(`http://${LOOP}:${port}/w/${w.slug}/healthz`, { signal: AbortSignal.timeout(2000) }); if (r.ok) { healthy = await r.json(); break; } } catch {}
-            await new Promise((r) => setTimeout(r, 500));
-          }
-          const secs = Math.round((Date.now() - t0) / 1000);
-          const m = readFileSync(log, 'utf8').match(/\[boot\] state at tick (\d+): ([0-9a-f]+)/);
-          stop(); await new Promise((r) => setTimeout(r, 3000)); try { child.kill('SIGKILL'); } catch {}
-          if (!healthy || !m) { console.log(`boot FAILED after ${secs} s (${healthy ? 'no state hash logged' : 'healthz never answered'})`); process.exit(1); }
-          console.log(`boot: healthy in ${secs} s on a free loopback port, fake minds; boot tick ${m[1]}, state hash ${m[2].slice(0, 16)}; healthz tick ${healthy.tick}, halted ${healthy.halted}`);
-          process.exit(healthy.halted ? 1 : 0);
-          JS
-          chown simworlds:simworlds "$D/boot.mjs"
-          (cd "$REL" && asw nice -n 10 node --no-warnings "$D/boot.mjs" "$D/data" "$REL" "$D/boot.log")
+          echo "no world is started: the new engine's restore drill is #6533"
           echo "drill directory deleted; took $(( $(date +%s) - t0 )) s"
           HOST
           } > "$s"

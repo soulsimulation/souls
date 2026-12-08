@@ -83,7 +83,11 @@ export class ChildPool {
    *           healthPath?: (slug: string) => string, onChange?: (slug: string) => void, pidFile?: string, idleMs?: number,
    *           maxRunning?: number, minFreeMb?: number, busy?: (slug: string) => boolean,
    *           decorate?: (c: { cmd: string, args: string[], env?: object }, world: object) => { cmd: string, args: string[], env?: object },
-   *           soulControllerCliFile?: string | null, soulSkillFile?: string | null, soulInstructionsFile?: string | null }} o
+   *           soulControllerCliFile?: string | null, soulSkillFile?: string | null, soulInstructionsFile?: string | null,
+   *           oldEngine?: boolean }} o
+   * command: the world's program. Absent: the old engine's (defaultCommand, or forkCommand for a fork), which runs only
+   * with oldEngine true (#6380: the local smoke's --old-engine, tests that start a real old server); otherwise a world
+   * that is not a fork is refused (code 'old-engine') and no process starts. Forks are #6403's.
    * maxRunning / minFreeMb: before a world boots, idle worlds are put to sleep until it fits; when none can sleep the
    * boot is refused (error.code 'capacity'). busy(slug): a world with live viewers is never put to sleep.
    * stopGraceMs: how long stop() waits after SIGTERM before SIGKILL (10 s; tests shorten it).
@@ -454,10 +458,13 @@ export class ChildPool {
     this.settlePending(k, k.ready);
     return this.waitFor(k.ready, timeoutMs, world.slug);
   }
-  /** D2b (0.134): the refusal (code `new-engine`) for a world `o.refuse(world)` names, a world the new engine runs; else null. */
+  /** D2b (0.134): the refusal (code `new-engine`) for a world `o.refuse(world)` names, a world the new engine runs;
+   *  #6380: code `old-engine` for a world only the old engine's default program would run, unless `o.oldEngine`; else null. */
   refused(world) {
     const why = world && this.o.refuse?.(world);
-    return why ? Object.assign(new Error(`world ${world.slug} runs on the new engine: ${why}; its old process is not started`), { code: 'new-engine' }) : null;
+    if (why) return Object.assign(new Error(`world ${world.slug} runs on the new engine: ${why}; its old process is not started`), { code: 'new-engine' });
+    if (world && !this.o.command && !this.o.oldEngine && !world.fork) return Object.assign(new Error(`world ${world.slug} would run on the old engine, which this launcher does not start`), { code: 'old-engine' });
+    return null;
   }
   /** The caller's own wait for a boot (ensure's timeoutMs): past it the caller is refused (code 'starting'), and the boot
    *  itself goes on, judged by its progress (healthy()). */
@@ -576,7 +583,7 @@ export class ChildPool {
   }
   /** Spawn one world process on `port` (its log appended to the world's log file); not yet the world's child. */
   launch(k, port, extraEnv = {}, { rotate = true } = {}) {
-    const base = (this.o.command ?? defaultCommand)(k.world, port, this.o);
+    const base = (this.o.command ?? (k.world.fork ? forkCommand : defaultCommand))(k.world, port, this.o);
     const { cmd, args, env } = this.o.decorate ? this.o.decorate(base, k.world) : base;
     const logFile = join(this.o.logDir, `${k.slug}.log`);
     if (rotate) rotateLog(logFile);

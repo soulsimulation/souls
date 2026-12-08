@@ -940,6 +940,24 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   assert.equal(command, `front-door: to install it, as root, once this release's move is done: sudo bash ${lib}/proxy/frontdoor-install.sh`);
   assert.doesNotMatch(plan.stdout, /\/s\/\*/, 'the live file has the streams');
   printsNoLine(plan.stdout + plan.stderr);
+  // #7079: a live file that serves /mars-assets from a folder by hand says so, with a count and never the folder; the
+  // same rule in another Caddy file is named by that file, since installing the front door leaves it
+  const hand = '/srv/hand-mars-folder';
+  writeFileSync(livePath, live.replace('https://soul.game {\n', `https://soul.game {\n  handle_path /mars-assets/* {\n    root * ${hand}\n    file_server\n  }\n`));
+  const marsPlan = run(['front-door', 'plan', sha], env);
+  assert.equal(marsPlan.status, 0, marsPlan.stdout + marsPlan.stderr);
+  assert.match(marsPlan.stdout, /^front-door: differs: the live file lacks .*; 1 world line differs; the live file serves 1 folder the release's does not, with a \/mars-assets rule \(gone at install\)\nfront-door: to install it/);
+  assert.ok(!marsPlan.stdout.includes(hand), marsPlan.stdout);
+  writeFileSync(livePath, live);
+  const other = join(caddy, 'Caddyfile');
+  writeFileSync(other, `(blobs) {\n  @legacy path /mars-assets/*\n  handle @legacy {\n    root * /srv/sim-blobs/legacy\n  }\n}\nhandle_path /mars-assets/* {\n  root * ${hand}\n}\n`);
+  const elsewhere = run(['front-door', 'plan', sha], env);
+  assert.match(elsewhere.stdout, /^front-door: differs: the live file lacks .*; 1 world line differs\nfront-door: Caddyfile also serves \/mars-assets from 1 folder no release writes: installing the front door does not change it\nfront-door: to install it/);
+  assert.ok(!elsewhere.stdout.includes(hand), elsewhere.stdout);
+  // the blobs folder is the release's (activate.sh restages it): no line
+  writeFileSync(other, '(blobs) {\n  @legacy path /mars-assets/*\n  handle @legacy {\n    root * /srv/sim-blobs/legacy\n  }\n}\n');
+  assert.doesNotMatch(run(['front-door', 'plan', sha], env).stdout, /also serves/);
+  rmSync(other);
   // the release's file live: the same; a world added to the table since: only its line differs
   writeFileSync(livePath, readFileSync(rendered));
   assert.equal(run(['front-door', 'plan', sha], env).stdout, 'front-door: same\n');

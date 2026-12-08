@@ -30,6 +30,12 @@
 #   /w/<slug>/v1/account/*, which stays with today's launcher.
 # - The chat-app connector (#6198): /w/<slug>/mcp, its OAuth sign-in and their .well-known documents, for every world,
 #   to souls-mcp.service (7360).
+# - The site's Mars web files, /mars-assets/* (the static and campus manifests, the Draco decoders, #7079): no rule of
+#   their own. `import blobs` (tools/world-launcher/deploy/blobs/sim-blobs.snippet) answers a name staged in the blobs
+#   folder, which activate.sh's blobs-follow restages from the live release at each activation; every other name goes
+#   to today's launcher, which answers it from the live release's mars-web. So what the page loads there is always the
+#   release's, and no folder is ever placed by hand: this file serves files only from the live release
+#   (front-paths.test.mjs). A hand rule that served them from another folder goes when this file is installed.
 # - Everything else to today's launcher, stamped `X-Souls-System: today` (what the new system answers says `v2`), so
 #   from outside every answer says which system gave it (v2/tools/ops/front-check.mjs).
 # - Pages refuse framing by other sites; API answers are not indexed. Neither replaces a header the answer already has.
