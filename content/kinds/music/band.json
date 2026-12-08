@@ -8,6 +8,7 @@
       "n": 28,
       "type": "enum",
       "values": [
+        "none",
         "waltz",
         "harbour_lights",
         "low_tide",
@@ -15,7 +16,7 @@
         "paper_lanterns",
         "open_window"
       ],
-      "default": "waltz",
+      "default": "none",
       "audience": {
         "rule": "everyone"
       }
@@ -345,6 +346,12 @@
           "field": "playing",
           "is": false,
           "says": "already_playing"
+        },
+        {
+          "need": "state",
+          "field": "tune",
+          "not": "none",
+          "says": "call_a_tune_first"
         }
       ],
       "steps": [],
@@ -383,6 +390,12 @@
           "field": "playing",
           "to": false,
           "event": "tune_ended"
+        },
+        {
+          "change": "set",
+          "field": "tune",
+          "to": "none",
+          "event": "tune_cleared"
         }
       ]
     },
@@ -403,6 +416,12 @@
           "field": "playing",
           "to": false,
           "event": "tune_ended"
+        },
+        {
+          "change": "set",
+          "field": "tune",
+          "to": "none",
+          "event": "tune_cleared"
         }
       ]
     }
@@ -506,7 +525,8 @@
     "howto_listen": "Sit down near the band to listen; stop listening to go.",
     "end_the_tune_first": "end the tune first",
     "already_playing": "the band is playing already",
-    "not_playing": "the band is not playing"
+    "not_playing": "the band is not playing",
+    "call_a_tune_first": "call a tune first"
   },
   "card": {
     "text": "card",
