@@ -1979,3 +1979,52 @@ fn a_here_selector_ranks_the_same_from_the_cells_on_all_of_eden() {
         "most lists find something: {found} of {compared}"
     );
 }
+
+/// #6520: a run that ended keeps nothing of its places. With no run at the asking cursor any more, the tick drops its
+/// ask and a plan already made for it, and an answer that comes back from the checker after the run ended is not kept.
+#[test]
+fn i6520_an_answer_for_a_run_that_ended_is_dropped_with_its_ask_and_plan() {
+    let generated = testworld::generate(1, 0).unwrap();
+    let imported = import_eden::load(&generated.text).unwrap();
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let body = Id::new(Scope([0x73; 16]), 1).unwrap();
+    let mut acts = Acts::new(Json::Obj(Vec::new()), Vec::new(), header, body.scope());
+    let key = |step| MakeKey {
+        body,
+        intent: Id::new(Scope([0x74; 16]), 9).unwrap(),
+        stage: 0,
+        step,
+    };
+    let pose = replica::pose::Pose {
+        frame: Frame {
+            node: body,
+            slot: None,
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: replica::pose::Support::Slot,
+    };
+    {
+        let mut m = acts.makes.borrow_mut();
+        m.asked.insert(
+            key(1),
+            MakeAsked {
+                pose,
+                kinds: vec![Name::new("test:piece").unwrap()],
+                again: false,
+                sent: true,
+            },
+        );
+        m.ready.insert(key(2), MakePlan::Places(Vec::new()));
+    }
+    // The checker's answer for the ended run arrives.
+    acts.made(key(1), Err(refusal("setdown.no-room", "late")));
+    acts.judge_makes(None);
+    let m = acts.makes.borrow();
+    assert!(m.asked.is_empty(), "the ask is dropped");
+    assert!(
+        m.ready.is_empty(),
+        "no plan is kept, the late answer's nor the earlier one"
+    );
+    assert!(m.back.is_empty(), "the answer is taken off the queue");
+}

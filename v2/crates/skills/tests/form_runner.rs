@@ -985,6 +985,51 @@ mod places {
         (runner, host)
     }
 
+    /// A run whose last step is a hand step (a move, whose contact is otherwise the effect's instant) that makes pieces
+    /// here: the contact lands nothing; after the move the run waits for the places, and lands them all at once.
+    #[test]
+    fn a_hand_steps_contact_lands_nothing_when_the_run_makes_here() {
+        let mut host = Placing {
+            fake: Fake::default(),
+            plan: MakePlan::Pending,
+            asked: RefCell::default(),
+        };
+        let slide = Step::Move {
+            name: Name::new("slide").unwrap(),
+            at: None,
+            on: None,
+            repeat: None,
+        };
+        for last in [slide, Step::Hand] {
+            let hand = last == Step::Hand;
+            let mut runner = Runner::new(vec![last], node(), Limits::default());
+            runner.makes(vec![piece()]);
+            let next = runner.wake(&mut host, Woke::Start);
+            if !hand {
+                assert!(matches!(next, Next::Move { .. }), "a move");
+                runner.wake(&mut host, Woke::Contact);
+                assert!(!runner.take_effect(), "no effect at the contact");
+                let next = runner.wake(&mut host, Woke::Moved(Name::new("done").unwrap()));
+                assert!(matches!(next, Next::Planning), "waits for its places");
+            } else {
+                assert!(
+                    matches!(next, Next::Planning),
+                    "a bare hand step waits for its places"
+                );
+            }
+            assert!(!runner.take_effect(), "no effect before the places");
+            assert_eq!(runner.placing(), Some(1));
+            host.plan = MakePlan::Refused(Name::new("setdown.no-room").unwrap());
+            assert_eq!(
+                ended(&runner.wake(&mut host, Woke::Planning)),
+                Some("setdown.no-room")
+            );
+            assert!(!runner.take_effect(), "refused: no effect");
+            host.plan = MakePlan::Pending;
+            host.fake.timers.clear();
+        }
+    }
+
     #[test]
     fn the_places_in_hand_land_the_effect() {
         let (mut runner, mut host) = waiting();
