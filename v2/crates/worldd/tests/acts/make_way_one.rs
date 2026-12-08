@@ -166,6 +166,9 @@ fn stalled_as(third: Vec3, sent: Option<Vec3>, form: bool) -> (Bodies, Vec<Ended
         if aimed && gap_of(p, was) < 2_000 && gap_of(p, at1()) > 200_000 {
             break;
         }
+        if std::env::var_os("PROBE").is_some() && b.runner.now % 250_000 == 0 {
+            println!("PROBE stall {} at {:?} corner {:?} leg {:?} running {}", b.runner.now, p, b.town.next_corner_toward(w1()), b.unstuck.ladder.leg(w1()).map(|l| l.0), b.runner.running(w1()));
+        }
         was = p;
         assert!(
             b.runner.now < 4_000_000,
@@ -356,6 +359,9 @@ fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
         let body = *b.runner.controller.body(still()).expect("the sitter");
         if body.pose.support == Support::Slot {
             break;
+        }
+        if std::env::var_os("PROBE").is_some() {
+            println!("PROBE sit {} at {:?} support {:?} held {:?} running {} ended {:?}", b.runner.now, body.pose.position, body.pose.support, b.slots.held_by(still()), b.runner.running(still()), ended);
         }
         if b.slots.held_by(still()).is_some() {
             let aside = b.make_way(w1());
