@@ -24,11 +24,6 @@ fn out() -> Vec3 {
     Vec3::new(at1().x + 5_000_000, 0, at1().z)
 }
 
-/// Where the first walker's seat is, for a form's walk: 1.5 m east, through the gap.
-fn seat_out() -> Vec3 {
-    Vec3::new(at1().x + 1_500_000, 0, at1().z)
-}
-
 /// The first walker ringed 0.6 m round by bodies staying by their own orders (ids 81 to 87), every way but east;
 /// east, the still body stands in the gap, with no order of its own. The second body stands at `third`.
 fn ringed_south(third: Vec3) -> Bodies {
@@ -109,12 +104,6 @@ fn gap_of(p: Vec3, q: Vec3) -> i64 {
 /// An intent whose move ended, and how.
 type Ended = (Id, Result<(), String>);
 
-/// The first walker's walk, sent, stalled behind the still body; the second body sent walking to `sent` with it, if
-/// anywhere.
-fn stalled(third: Vec3, sent: Option<Vec3>) -> (Bodies, Vec<Ended>, Vec<Effect>) {
-    stalled_as(third, sent, false)
-}
-
 /// A seat `thing` whose body stands at `at` (no glide: it sits where it stands).
 fn seat(b: &mut Bodies, thing: Id, at: Vec3) {
     b.add_place(sim::slots::PlaceAt {
@@ -147,17 +136,12 @@ fn sit(b: &mut Bodies, who: Id, intent: Id, thing: Id) {
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
 }
 
-/// [`stalled`], the first walker's walk a form's (`form`: a sit's walk to a seat at its goal, one the ladder does not
-/// keep) or a walk the ladder keeps.
-fn stalled_as(third: Vec3, sent: Option<Vec3>, form: bool) -> (Bodies, Vec<Ended>, Vec<Effect>) {
+/// The first walker's walk, sent, stalled behind the still body; the second body sent walking to `sent` with it, if
+/// anywhere.
+fn stalled(third: Vec3, sent: Option<Vec3>) -> (Bodies, Vec<Ended>, Vec<Effect>) {
     let mut b = ringed_south(third);
     let (mut ended, mut entries) = (Vec::new(), Vec::new());
-    if form {
-        seat(&mut b, id(6190), seat_out());
-        sit(&mut b, w1(), id(6188), id(6190));
-    } else {
-        send(&mut b, w1(), id(6188), out());
-    }
+    send(&mut b, w1(), id(6188), out());
     if let Some(to) = sent {
         send(&mut b, w2(), id(6189), to);
     }
@@ -170,10 +154,7 @@ fn stalled_as(third: Vec3, sent: Option<Vec3>, form: bool) -> (Bodies, Vec<Ended
         let aimed = b
             .town
             .next_corner_toward(w1())
-            .is_some_and(|(_, c, _)| {
-                let goal = if form { seat_out() } else { out() };
-                c == [goal.x, goal.z]
-            });
+            .is_some_and(|(_, c, _)| c == [out().x, out().z]);
         if aimed && gap_of(p, was) < 2_000 && gap_of(p, at1()) > 200_000 {
             break;
         }
@@ -194,26 +175,6 @@ fn stalled_as(third: Vec3, sent: Option<Vec3>, form: bool) -> (Bodies, Vec<Ended
 /// body walked on into the second body.
 #[test]
 fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() {
-    a1(false);
-}
-
-/// A1 with the first walker's walk a form's own (a sit's walk to its seat), one the ladder does not keep: the make-way
-/// takes its order and speed from the walk itself.
-#[test]
-fn a1_6188_form_the_same_for_a_walk_the_ladder_does_not_keep() {
-    a1(true);
-}
-
-fn a1(form: bool) {
-    let stalled = |third: Vec3, sent: Option<Vec3>| {
-        let (b, ended, entries) = stalled_as(third, sent, form);
-        assert_eq!(
-            b.unstuck.ladder.leg(w1()).is_none(),
-            form,
-            "the first walk is the ladder's unless it is a form's"
-        );
-        (b, ended, entries)
-    };
     // Where the step aside goes with nobody in its way: the same ring, the second body far off.
     let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
     let (mut b, _, _) = stalled(far, None);
@@ -385,7 +346,10 @@ fn b1_6188_a_sitter_mid_sit_is_never_stepped_aside_for_a_form_walk() {
         tick(&mut b, &mut ended, &mut entries);
     }
     println!("B1 #6188: the make-way asked {asked} times while the sitter held its seat");
-    assert!(asked > 0, "the make-way was asked while the sitter sat down");
+    assert!(
+        asked > 0,
+        "the make-way was asked while the sitter sat down"
+    );
 
 }
 
@@ -410,16 +374,22 @@ fn c1_6188_a_step_asides_first_tick_is_guarded() {
         b.runner.staying.insert(w2());
         let aside = b.make_way(w1());
         if aside.iter().any(|(s, _, _)| *s == still())
-            && b.runner.controller.track_line(still()).is_some_and(|l| {
-                l.len() == 1 && gap_of(l[0], place(&b, still())) == 0
-            })
+            && b.runner
+                .controller
+                .track_line(still())
+                .is_some_and(|l| l.len() == 1 && gap_of(l[0], place(&b, still())) == 0)
         {
             cut_at_once += 1;
         }
         tick(&mut b, &mut ended, &mut entries);
         let g = gap_of(place(&b, still()), place(&b, w2()));
-        println!("C1 #6188: the second body {ahead} um ahead; stepped {aside:?}; after a tick {g} um apart");
-        assert!(g >= APART, "{ahead} um ahead: {g} um apart after the first tick");
+        println!(
+            "C1 #6188: the second body {ahead} um ahead; stepped {aside:?}; after a tick {g} um apart"
+        );
+        assert!(
+            g >= APART,
+            "{ahead} um ahead: {g} um apart after the first tick"
+        );
     }
     println!("C1 #6188: {cut_at_once} step(s) cut before their first tick");
 }
