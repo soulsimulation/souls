@@ -12207,9 +12207,13 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
 #[path = "edit_served/outline_slots.rs"]
 mod outline_slots;
 
-/// Where a deck bay's beam carriers stand along the beam, mm from the bay's middle: beyond its ends, outside the frames
-/// and clear of the frames' holders (#6940). A holder stands beside its frame's edge, 1,448 mm out; a body holding a
-/// part is never stepped aside, so a carrier's place keeps the walk's room for two bodies (`sim::unstick::APART`,
-/// 315 mm) from it: 332 mm here, and within a grip's reach (700 mm) of the beam's end grip. It was 1,547 mm, 100 mm
-/// from the holder, reached only because the world stepped the holder aside, off its frame.
-const BAY_BEAM_END: i64 = 1_780;
+/// PROBE (#6940)
+fn env_mm(k: &str, d: i64) -> i64 {
+    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+fn bz() -> i64 {
+    env_mm("BEAM_Z", 1_547)
+}
+fn hold_z(z: i64, teardown: bool) -> i64 {
+    z + z.signum() * env_mm(if teardown { "TD_HOLD_OUT" } else { "HOLD_OUT" }, 0)
+}

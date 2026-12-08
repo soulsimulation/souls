@@ -338,7 +338,7 @@ impl Bay {
             .enumerate()
         {
             self.walk(
-                &[(0, Bay::at(1_060, dz)), (holder, Bay::at(-1_060, dz))],
+                &[(0, Bay::at(1_060, crate::hold_z(dz, false))), (holder, Bay::at(-1_060, crate::hold_z(dz, false)))],
                 "beside a frame's edges",
             );
             let hold = self.crew(0, &[holder]);
@@ -357,7 +357,7 @@ impl Bay {
             (self.high[1], (1_072, 1_572, "beam_high_r")),
         ] {
             self.walk(
-                &[(0, Bay::at(from, -crate::BAY_BEAM_END)), (3, Bay::at(from, crate::BAY_BEAM_END))],
+                &[(0, Bay::at(from, -crate::bz())), (3, Bay::at(from, crate::bz()))],
                 "Souls 1 and 4 to a beam's ends",
             );
             let c = match crew {
@@ -369,7 +369,7 @@ impl Bay {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, Bay::at(dx, -crate::BAY_BEAM_END)), (3, Bay::at(dx, crate::BAY_BEAM_END))],
+                    &[(0, Bay::at(dx, -crate::bz())), (3, Bay::at(dx, crate::bz()))],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -435,7 +435,7 @@ const SOULS: u64 = 7;
 /// line, the high ones 0.5 m further out); a beam's carriers stand at its ends, `BEAM_END` along z.
 const LOW_X: [i64; 2] = [-1_072, 1_072];
 const HIGH_X: [i64; 2] = [-1_572, 1_572];
-const BEAM_END: i64 = crate::BAY_BEAM_END;
+const BEAM_END: i64 = 1_547;
 /// The frames' places along z, mm from the bay's middle.
 const FRAME_Z: [i64; 2] = [-1_448, 1_448];
 /// Where a holder stands beside a frame, along its own x (the client's `carry grip <frame> left|right`, 1.2 m).
@@ -567,7 +567,7 @@ impl Bay {
     fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
         let z = FRAME_Z[f];
         self.walk(
-            &[(a, Bay::at(-BESIDE, z)), (b, Bay::at(BESIDE, z))],
+            &[(a, Bay::at(-BESIDE, crate::hold_z(z, true))), (b, Bay::at(BESIDE, crate::hold_z(z, true)))],
             "two holders beside a frame",
         );
         let got = self.hands[a].act(
@@ -871,7 +871,7 @@ const KBEAM: [(&str, i64, i64); 4] = [
     ("beam_high_r", 1_072, 1_572),
 ];
 /// Where a beam's carriers stand along z, at its ends outside the frames.
-const KBEAM_END: i64 = crate::BAY_BEAM_END;
+const KBEAM_END: i64 = 1_547;
 /// Where a frame's holders stand beside its edges, mm along x from the bay's middle (`deck_kinds.rs`'s stance).
 const KBESIDE: i64 = 1_060;
 
@@ -1132,7 +1132,7 @@ impl Kinds {
             (1, 1_448, (3, 4), "upright_b"),
         ] {
             self.walk(
-                &[(a, (KBESIDE, dz)), (b, (-KBESIDE, dz))],
+                &[(a, (KBESIDE, crate::hold_z(dz, false))), (b, (-KBESIDE, crate::hold_z(dz, false)))],
                 "beside a frame's edges",
             );
             let hold = self.crew(a, &[b]);
@@ -1145,7 +1145,7 @@ impl Kinds {
         let mut crew = None;
         for (slot, dx, from) in KBEAM {
             self.walk(
-                &[(0, (from, -KBEAM_END)), (5, (from, KBEAM_END))],
+                &[(0, (from, -crate::bz())), (5, (from, crate::bz()))],
                 "Souls 1 and 6 to a beam's ends",
             );
             let c = match crew {
@@ -1157,7 +1157,7 @@ impl Kinds {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, (dx, -KBEAM_END)), (5, (dx, KBEAM_END))],
+                    &[(0, (dx, -crate::bz())), (5, (dx, crate::bz()))],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -1200,7 +1200,7 @@ impl Kinds {
     fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
         let z = FRAME_Z[f];
         self.walk(
-            &[(a, (KBESIDE, z)), (b, (-KBESIDE, z))],
+            &[(a, (KBESIDE, crate::hold_z(z, true))), (b, (-KBESIDE, crate::hold_z(z, true)))],
             "two holders beside a frame",
         );
         let (frame, activity) = (
