@@ -1212,7 +1212,7 @@ impl Slots {
     }
 
     /// Every body holding a place here (taken or being taken).
-    pub fn holders(&self) -> impl Iterator<Item = Id> + '_ {
+    pub fn holding_bodies(&self) -> impl Iterator<Item = Id> + '_ {
         self.by_body.keys().copied()
     }
 

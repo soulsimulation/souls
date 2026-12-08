@@ -2711,7 +2711,7 @@ impl Bodies {
         let keep = &mut self.runner.in_place;
         keep.clear();
         keep.extend(self.live.keys().copied());
-        keep.extend(self.slots.holders());
+        keep.extend(self.slots.holding_bodies());
     }
 
     /// The move `body` is making of its own (a walk, or a walk to its place), by its intent, if any.
