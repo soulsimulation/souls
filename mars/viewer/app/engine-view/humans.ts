@@ -260,6 +260,7 @@ type View = {
   /** Diagnostics: per arm, shoulder→grip point distance / arm length at the last frame (null = no point). */
   reachRatio: (number | null)[];
   diag?: Diag;
+  layered: boolean;
   gaze?: { prev: number; cur: number };
   /** Body activity layer (activity-poses.ts): the engine's prop, sitting on the ground, running, and the prop mesh. */
   propWanted?: string;
@@ -329,8 +330,9 @@ type View = {
   holdP?: THREE.Vector3;
   dist: number;
   speaking?: boolean;
-  /** Library actions playing at the last render (stopped when no longer wanted). */
-  libOn: Set<THREE.AnimationAction>;
+  /** #6913: the mixer's running actions in the order they were started, all of them started on the clip reference
+   *  (undefined until the first frame resets the mixer). */
+  mixOrder?: THREE.AnimationAction[];
 };
 /** Per-frame readout of the pose layers (lab hook `bones()`, e2e). */
 export type Diag = {
@@ -757,7 +759,7 @@ export class HumanViews {
     const touched = [...arms.flatMap((a) => [a.upper, a.lower, a.shoulder, a.hand, ...a.fingers, ...a.thumb]), ...legs.flatMap((l) => [l.upper, l.lower, l.foot]), spine?.body, spine?.hips, spine?.abdomen, spine?.torso, spine?.head, rig.model.getObjectByName('Root')];
     const saved = touched.filter((o): o is THREE.Object3D => !!o).map((o) => ({ o, p: o.position.clone(), q: o.quaternion.clone() }));
     const h = hashId(id);
-    const v: View = { rig, prev: s, cur: { ...s }, speed: 0, activity, age: 0, base: activity, arms, legs, spine, seat: SEAT_DEFAULT, vary: (h % 1000) / 1000, cross: ((Math.imul(h, 2654435761) >>> 15) & 1) === 1, saved, reachRatio: [], ankle: [], footRest: [], footLat: [], surf: { foot: new Map(), hand: new Map() }, dist: 0, libOn: new Set() };
+    const v: View = { rig, prev: s, cur: { ...s }, speed: 0, activity, age: 0, base: activity, arms, legs, spine, seat: SEAT_DEFAULT, vary: (h % 1000) / 1000, cross: ((Math.imul(h, 2654435761) >>> 15) & 1) === 1, saved, layered: false, reachRatio: [], ankle: [], footRest: [], footLat: [], surf: { foot: new Map(), hand: new Map() }, dist: 0 };
     v.clipReference=[];rig.model.traverse(o=>{if((o as THREE.Bone).isBone)v.clipReference!.push({o,p:o.position.clone(),q:o.quaternion.clone(),s:o.scale.clone()});});
     // The reference is sampled in the standing Idle pose, which turns the whole-body bone about 27 degrees and squares the
     // chest again further up. The seated loops carry no track for that bone (it rests there), so they must fall back to
@@ -1191,18 +1193,22 @@ export class HumanViews {
 
   private pose(v: View, alpha: number, reach?: Reach, sourcePose = false) {
     const a = v.prev, b = v.cur, h = v.rig.holder;
+    // Animation bindings capture original values when activated. Reset before activating any clip so random-access
+    // evaluation cannot capture a previous procedural layer as the next clip's reference pose (#6913: a frame that skips
+    // this reset starts no clip and stops none; one that would resets below, before the mixer applies).
     // Transition layouts change the lowest torso vertex; a prior-pose shortlist is not a valid contact sample.
     if(v.postureChange)v.restCache=undefined;
     const nativeHandOwner=!!(a.hands.left||a.hands.right||b.hands.left||b.hands.right||v.itemPose||v.handActuator);
     const pointFree=!!v.pointAim&&!nativeHandOwner&&!v.formPress?.length&&!v.itemPose&&!v.handActuator&&!v.lastHandActuator&&!v.transfer&&!v.watering&&!v.cup&&!v.letGo&&!v.handHold&&!v.rps&&!v.propWanted&&!v.prop?.obj.visible&&!v.instrument&&!v.grip&&!v.on;
-    // #6913: every frame starts the mixer from the rig's clip reference. A binding captures its bone's value as its
-    // original when a clip activates it, blends that original in where the clips' weights sum below 1, and puts it back
-    // when its last clip stops; the mixer then writes a bone only when its clip value changed. Started from whatever an
-    // earlier frame left on the bones (its layers, a clip since stopped), a page that played through kept bone values a
-    // page drawing the same moment fresh does not have. Each frame sets every clip's time and weight again below.
-    v.rig.mixer.stopAllAction();
-    for(const s of v.clipReference??[]){s.o.position.copy(s.p);s.o.quaternion.copy(s.q);s.o.scale.copy(s.s);}
-    v.rig.idle.play();v.rig.walk.play();
+    const clipHistoryReset=!!v.clipOrigin&&!v.speaking&&!v.instrument&&!v.propWanted&&!v.prop?.obj.visible&&!v.itemPose&&!v.handActuator&&!v.transfer&&!v.watering&&!v.cup&&!v.letGo&&!v.lastHandActuator&&!v.handHold&&!v.rps&&!v.grip&&!v.on&&!v.formPress?.length&&v.cur.walkW<.01&&v.cur.sitW===0&&postureKind(v.activity,v.base)==='stand'&&postureKind(v.clipOrigin.sample.activity??'idle',v.clipOrigin.sample.baseActivity)==='stand';
+    const plainIdle=v.activity==='idle'&&!pointFree&&!v.postureChange&&!clipHistoryReset&&!(v.heldArmKnown!==undefined&&(heldArmBinding(v)!==undefined||v.heldEntries===undefined));
+    const seatReset=!!v.seatSample&&!v.itemPose&&!v.handActuator&&(SEATED.has(v.base)||!!v.seatPlan&&v.seatSample.postureChange!.age<v.seatPlan.end+ACT_BLEND);
+    const mixReset=(!nativeHandOwner || seatReset) && !plainIdle;
+    if(mixReset){
+      v.rig.mixer.stopAllAction();
+      for(const s of v.clipReference??[]){s.o.position.copy(s.p);s.o.quaternion.copy(s.q);s.o.scale.copy(s.s);}
+      v.rig.idle.play();v.rig.walk.play();v.layered=false;v.mixOrder=undefined;
+    }
     h.position.set(a.p[0] + (b.p[0] - a.p[0]) * alpha, a.p[1] + (b.p[1] - a.p[1]) * alpha, a.p[2] + (b.p[2] - a.p[2]) * alpha);
     let yaw = lerpAngle(a.yaw, b.yaw, alpha);
     const engineYaw = yaw;
@@ -1407,12 +1413,12 @@ export class HumanViews {
       const want = (n0 + v0) * g * Math.min(idleHandoff, v.handoffAtWalk ?? 1), have = neutralW + variantW;
       if (want > have + 1e-4 && hgOff < 1e-4) { const k = Math.min(20, (want - have) / Math.max(1e-3, 1 - want)) / (n0 + v0); armsN = n0 * k; armsV = v0 * k; }
     }
-    const libOn = new Set<THREE.AnimationAction>();
+    // The clips this frame plays, in the order they start (#6913): times and weights are applied once the mixer is ready.
+    const mixWant = new Map<THREE.AnimationAction, { time: number; weight: number }>();
     const libAt = (act: THREE.AnimationAction | null, weight: number, time: number, loop = true) => {
       if (!act || weight <= 1e-4) return;
-      if (!act.isRunning()) act.play();
-      const d = act.getClip().duration;
-      act.time = loop ? ((time % d) + d) % d : Math.max(0,Math.min(d-1e-7,time)); act.setEffectiveWeight(weight + (libOn.has(act) ? act.getEffectiveWeight() : 0)); libOn.add(act);
+      const d = act.getClip().duration, was = mixWant.get(act)?.weight ?? 0;
+      mixWant.set(act, { time: loop ? ((time % d) + d) % d : Math.max(0,Math.min(d-1e-7,time)), weight: weight + was });
     };
     if (lib.cur) libAt(lib.cur.act, curW, lib.cur.time, lib.cur.pick.mode==='loop');
     if (lib.prev) libAt(lib.prev.act, prevW, lib.prev.time, lib.prev.pick.mode==='loop');
@@ -1426,18 +1432,37 @@ export class HumanViews {
     if (armsN > 0) libAt(armsAction(v.rig, 'Idle_Neutral'), armsN, tSec);
     if (armsV > 0 && gv) libAt(armsAction(v.rig, gv.clip), armsV, variantTime(gv.clip, h.name, tSec + slowed));
     if (jog) { const sp = jog.getClip().name === 'Sprint_Loop' ? v.rig.template.sprintSpeed : v.rig.template.jogSpeed; libAt(jog, runW, sp ? v.dist / sp : tSec); }
-    for (const x of v.libOn) if (!libOn.has(x)) x.stop();
-    v.libOn = libOn;
     const clipAt = (k: 'wave' | 'run' | 'interact' | 'idleNeutral', weight: number, time: number) => {
       const c = extra[k];
-      if (!c) return;
-      if (weight > 1e-4) { if (!c.isRunning()) c.play(); c.time = ((time % c.getClip().duration) + c.getClip().duration) % c.getClip().duration; c.setEffectiveWeight(weight); }
-      else if (c.isRunning()) c.stop();
+      if (c && weight > 1e-4) mixWant.set(c, { time: ((time % c.getClip().duration) + c.getClip().duration) % c.getClip().duration, weight });
     };
     clipAt('run', jog ? 0 : runW, v.dist/(v.rig.template.runSpeed ?? 2.5));
     clipAt('wave', waveW, wave&&extra.wave?wave.phase*extra.wave.getClip().duration:0);
     clipAt('interact', interactW, tSec);
     clipAt('idleNeutral', 0, tSec); // drawn as a gesture (arms, neck, head) above
+    // #6913: a binding takes its bone's value as its original when a clip starts it, mixes it in wherever the clips'
+    // weights sum below 1, and puts it back when its last clip stops. So a clip starts or stops only on the clip
+    // reference: when this frame's clips or their order differ from the running ones, the mixer is reset first. Otherwise
+    // every bone a clip drives was started on the reference, and the frame is a function of the times and weights alone
+    // (a jump in time, a body back in view), whatever earlier frames drew.
+    const mixOrder = [idle, walk, ...[...mixWant.keys()].filter((x) => x !== idle && x !== walk)];
+    const same = !!v.mixOrder && v.mixOrder.length === mixOrder.length && v.mixOrder.every((x, i) => x === mixOrder[i]);
+    if (!same) {
+      if (!mixReset) {
+        const it = idle.time, wt = walk.time;
+        mixer.stopAllAction();
+        for(const s of v.clipReference??[]){s.o.position.copy(s.p);s.o.quaternion.copy(s.q);s.o.scale.copy(s.s);}
+        idle.time = it; walk.time = wt;
+      }
+      for (const x of mixOrder) x.play();
+      v.mixOrder = mixOrder;
+    } else if (v.layered) {
+      // The mixer only writes a bone when its clip value changed since the last apply, so undo last
+      // frame's pose layers first (back to that clip value) or they would accumulate while paused.
+      for (const s of v.saved) { s.o.position.copy(s.p); s.o.quaternion.copy(s.q); }
+    }
+    v.layered = false;
+    for (const [x, { time, weight }] of mixWant) { x.time = time; x.setEffectiveWeight(weight); }
     walk.setEffectiveWeight(w - runW);
     idle.setEffectiveWeight(Math.max(0, 1 - w - waveW - interactW - neutralW - variantW - curW - prevW));
     v.diag = undefined;
@@ -1495,6 +1520,7 @@ export class HumanViews {
     const handGame = handGameActive(v) && freeBody && sitW === 0 && !hasHands && !gripping;
     if (!(v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
     for (const s of v.saved) { s.p.copy(s.o.position); s.q.copy(s.o.quaternion); }
+    v.layered = true;
     _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); // engine yaw 0 faces +x; holder.rotation.y = -yaw
     _right.set(-Math.sin(yaw), 0, Math.cos(yaw));
     const seatClip = this.libraryBody(v, lib, curW, prevW, yaw);
