@@ -3034,6 +3034,8 @@ mod selection_tests {
                     stands: vec![],
                     within: None,
                     link: None,
+                    least: 1,
+                    turns: true,
                 })
                 .collect();
             let mut acts = Activities::new(
@@ -4904,6 +4906,8 @@ mod leave_tests {
                 stands: Vec::new(),
                 within: None,
                 link: None,
+                least: 1,
+                turns: true,
             }],
             proposal_lasts: 60_000_000,
             leave_within: 0,
