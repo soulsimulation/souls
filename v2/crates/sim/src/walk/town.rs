@@ -65,7 +65,7 @@ use crate::links::{
     Building, Doors, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
 };
 use crate::mover::{Body, Surface};
-use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, on_pieces};
+use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_on, on_pieces};
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Value, encode};
@@ -1636,11 +1636,14 @@ impl Town {
         let open = &basis.open;
         let on =
             |sq: (i32, i32), p: [i64; 2]| open.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
+        let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
+        let near = |p: [i64; 2]| nearest_on(&square, p, END_ON_EDGE);
         let o = Open {
             ground,
             place: crate::ground::scene::Xform::IDENTITY,
             meets: &open.meets,
             on: &on,
+            near: &near,
             doors: &open.doors,
             terrain: open.tops.as_deref(),
         };
@@ -1667,12 +1670,15 @@ impl Town {
         let open = &basis.open;
         let on =
             |sq: (i32, i32), p: [i64; 2]| open.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
+        let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
+        let near = |p: [i64; 2]| nearest_on(&square, p, END_ON_EDGE);
         let read = |thing: Id| {
             let o = Open {
                 ground,
                 place: xform_to(after, after.handle(thing)?, gh).ok()?,
                 meets: &open.meets,
                 on: &on,
+                near: &near,
                 doors: &open.doors,
                 terrain: open.tops.as_deref(),
             };
@@ -4627,12 +4633,15 @@ impl Town {
                 .flatten();
             let out = |e: String| refusal("out-of-range", e);
             if let Some(e) = far {
-                // Where the map stands it, else the end's middle; then on the mover's surface (#3168).
-                let stand = map
-                    .spot_near(to, e.middle(), AT_EDGE)
-                    .map_or(e.middle(), |s| {
-                        Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
-                    });
+                // Where the map stands it, else the end's middle; then on the mover's surface (#3168). On the open
+                // ground the line's own end, which the link stands on that ground (#6817).
+                let aim = match (to == self.ground, line.last()) {
+                    (true, Some(p)) => place.point(*p).map_err(out)?,
+                    _ => e.middle(),
+                };
+                let stand = map.spot_near(to, aim, AT_EDGE).map_or(aim, |s| {
+                    Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
+                });
                 let mut stand = self
                     .landing(size, to, stand)
                     .ok_or_else(|| refusal("link-end-off-ground", show(link)))?;

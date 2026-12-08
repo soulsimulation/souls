@@ -668,7 +668,10 @@ fn run(r: &mut Runner, t: &mut Town, who: Id, has: Mask, ticks: usize) -> Walked
             assert!(
                 d <= bar,
                 "no jump: {d} µm in a tick from {g0:?} to {g1:?}; DBG was {was:?} now {now:?} carrying {:?} crossing {:?} track {:?} lands {:?}",
-                r.controller.carrying(who), r.controller.crossing(who), r.controller.track_line(who), r.controller.lands_at(who)
+                r.controller.carrying(who),
+                r.controller.crossing(who),
+                r.controller.track_line(who),
+                r.controller.lands_at(who)
             );
         }
         assert!(sim::routes::may_stand(g1, has), "{g1:?} with {has}");
@@ -992,11 +995,18 @@ fn a_swimmer_with_long_ticks_and_found_again_in_the_water() {
 fn probe_6816() {
     let im = eden();
     let ground = im.nodes["ground"];
-    let raw = sim::ground::scene::Terrain::of(&im.tree, ground).unwrap().unwrap();
-    let idx = sim::ground::open::Index::of(&im.tree, ground, Some(std::sync::Arc::new(raw.clone()))).unwrap();
+    let raw = sim::ground::scene::Terrain::of(&im.tree, ground)
+        .unwrap()
+        .unwrap();
+    let idx =
+        sim::ground::open::Index::of(&im.tree, ground, Some(std::sync::Arc::new(raw.clone())))
+            .unwrap();
     let tops = idx.tops();
     let with = raw.with_tops(&tops);
-    let (was, now) = ((-106_510_153i64, 27_121_827i64), (-106_496_810i64, 27_095_403i64));
+    let (was, now) = (
+        (-106_510_153i64, 27_121_827i64),
+        (-106_496_810i64, 27_095_403i64),
+    );
     for k in -10..=30 {
         let x = was.0 + (now.0 - was.0) * k / 10;
         let z = was.1 + (now.1 - was.1) * k / 10;
@@ -1009,13 +1019,30 @@ fn probe_6816() {
         );
     }
     for s in &tops {
-        let inside = s.ring.iter().any(|p| (p[0] - now.0).abs() < 30_000_000 && (p[1] - now.1).abs() < 30_000_000);
+        let inside = s
+            .ring
+            .iter()
+            .any(|p| (p[0] - now.0).abs() < 30_000_000 && (p[1] - now.1).abs() < 30_000_000);
         if inside && s.y > 50_000 && s.y < 250_000 {
-            println!("PROBE top y {} ring {:?}", s.y, s.ring.iter().take(8).collect::<Vec<_>>());
+            println!(
+                "PROBE top y {} ring {:?}",
+                s.y,
+                s.ring.iter().take(8).collect::<Vec<_>>()
+            );
         }
     }
-    for (x, z) in [(144_341_000i64, 2_000_000i64), (144_341_000, 801_000), (144_341_000, 3_199_000), (143_659_000, 2_000_000)] {
-        println!("PROBE bridge ({x},{z}) raw {:?} with {:?} top_over {:?}", raw.height_at(x, z), with.height_at(x, z), with.top_over(x, z));
+    for (x, z) in [
+        (144_341_000i64, 2_000_000i64),
+        (144_341_000, 801_000),
+        (144_341_000, 3_199_000),
+        (143_659_000, 2_000_000),
+    ] {
+        println!(
+            "PROBE bridge ({x},{z}) raw {:?} with {:?} top_over {:?}",
+            raw.height_at(x, z),
+            with.height_at(x, z),
+            with.top_over(x, z)
+        );
     }
     let scene = Scene::of(&im.tree, ground).unwrap();
     for w in &scene.waters {
