@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { BEHIND_US, CHUNK, PLAY_DELAY, V2Bridge, doingOf } from './bridge.ts';
+import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, doingOf } from './bridge.ts';
 import { DT, TICK_US } from './takes.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { setCarryHeading } from './carry-heading.ts';
@@ -363,6 +363,34 @@ function heldFrames(arrivals: { at: number; m: Parameters<V2Bridge['receive']>[0
   } finally { performance.now = now; }
   return held;
 }
+
+test('#5566: a part more than 0.6 s after the one before it, and a sample inside a chunk already made, are counted', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), now = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  try {
+    b.receive({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+    const walk = (n: number, from = T0 + n * 500_000) => {
+      const samples: [string, string, number | null, number, number, number, number][] = [];
+      for (let at = from; at < T0 + (n + 1) * 500_000; at += 200_000) samples.push(['b.7', 'w.2', null, at, 1_000_000 + Math.round((at - T0) * 1.4), 0, 0]);
+      return samples;
+    };
+    // on time: a part every half second, give or take 50 ms; every sample is after the chunks made
+    for (let n = 0; n < 10; n++) { clock = n * 500 + (n % 2 ? 50 : -50); b.receive(part(n, walk(n))); }
+    assert.equal(b.view.parts, 10);
+    assert.ok(b.view.takes.chunks.length > 5);
+    assert.deepEqual([b.view.lateParts, b.view.lateSamples], [0, 0], 'nothing late on the stream\'s own cadence');
+    // a part that comes after a held stream: late once
+    clock += LATE_PART_MS + 300;
+    b.receive(part(10, walk(10)));
+    assert.equal(b.view.lateParts, 1);
+    // a part that carries one sample from a chunk already made (1 s back): that sample is late, the others are not
+    const made = b.view.takes.chunks.at(-1)!.fromTick * TICK_US;
+    clock += 500;
+    b.receive(part(11, [['b.7', 'w.2', null, made + 100_000, 1_000_000 + Math.round((made - T0) * 1.4), 0, 0], ...walk(11)]));
+    assert.deepEqual([b.view.lateParts, b.view.lateSamples], [1, 1]);
+  } finally { performance.now = now; }
+});
 
 test('PL: on the stream\'s own cadence the page never plays up to the newest chunk; two ticks less play delay would', () => {
   // a part every half second, give or take 30 ms (PL, a local Eden with 16 and 20 Souls

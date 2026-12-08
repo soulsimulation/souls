@@ -70,6 +70,10 @@ export type V2View = {
   /** #4535: the stream's format this bundle cannot read, while the page shows its notice and reloads (stream-format.ts). */
   reloading?: number;
   parts: number;
+  /** #5566, counted, never sent: parts that came more than LATE_PART_MS after the one before them (the page's clock),
+   *  and samples whose time is inside a chunk already made (drawn in the next one instead). */
+  lateParts: number;
+  lateSamples: number;
   /** #4684: the reader is catching up: how many parts it was behind at its latest word, and how many words it has said
    *  (each one the stream alive); absent once a part or a snapshot has come since. */
   catching?: { behind: number; said: number };
@@ -136,6 +140,8 @@ export const CHUNK = 10;
  *  for a part that comes late, where the old socket's one-second chunks need 30. The least that holds no more frames
  *  (PL, measured: parts come 0.49 to 0.51 s apart nine times in ten; 11 ticks doubles the 0.1 s and longer holds). */
 export const PLAY_DELAY = 12;
+/** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
+export const LATE_PART_MS = 600;
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 const rotate = (q: Mat['q'], v: [number, number, number]): [number, number, number] => {
   const [w, x, y, z] = q, [vx, vy, vz] = v;
@@ -152,7 +158,7 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 const KEEP_CHUNKS_US = 12_000_000;
 
 export class V2Bridge {
-  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, speech: [], conversations: [], ticker: [], world: null };
+  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new Map<string, NodeRec>();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
@@ -168,6 +174,8 @@ export class V2Bridge {
   /** The v2 body catalogue by hash (`souls/bodies/1`), once given (`looks`): a body-kind hash's old-page look. */
   private catalogue: Map<string, CatalogueBody> | null = null;
   private readonly built = new Map<number, RecordedChunk>();
+  /** When the last part came (performance.now), for `lateParts`. */
+  private lastPartAt: number | null = null;
   /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
   private said: Said[] = [];
   private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
@@ -296,6 +304,9 @@ export class V2Bridge {
     for (const [k, at] of this.saidSeen) { if (at >= p.to - SAID_KEEP_US) break; this.saidSeen.delete(k); }
     this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
     this.view.parts++;
+    const now = performance.now();
+    if (this.lastPartAt !== null && now - this.lastPartAt > LATE_PART_MS) this.view.lateParts++;
+    this.lastPartAt = now;
     delete this.view.catching;
     this.publish();
   }
@@ -549,6 +560,7 @@ export class V2Bridge {
   /** One motion sample (µm, in `frame`'s frame) into the body's world track (mm); a sample in a frame the copy cannot
    *  place is not drawn. */
   private sample(id: string, frame: string, slot: number | null, at: number, pos: [number, number, number]): void {
+    if (this.built.has(Math.floor(at / TICK_US / this.chunk) * this.chunk)) this.view.lateSamples++;
     // K4: in a frame on a course (a balloon's rider) the body is where the course has its frame at each time
     const moving = this.onCourseFrame(frame, slot);
     const placeAt = (t?: number): [number, number, number] | null => {
