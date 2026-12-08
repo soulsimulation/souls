@@ -658,8 +658,15 @@ fn run(r: &mut Runner, t: &mut Town, who: Id, has: Mask, ticks: usize) -> Walked
         r.tick(t).expect("a tick");
         let (now, g1) = (at(r), r.controller.ground(who));
         let d = common::dist(was, now);
+        let plan = common::dist(Vec3::new(was.x, 0, was.z), Vec3::new(now.x, 0, now.z));
+        let dy = (now.y - was.y).abs();
+        let bar = most(g0).max(most(g1)) * tick / 1_000_000 * 102 / 100 + 1;
+        if std::env::var("PROBE_STEP").is_ok() && dy > plan && d > bar {
+            println!("PROBE step tick: plan {plan} dy {dy} d {d} at {now:?}");
+            assert!(plan <= bar && dy <= 220_000, "step too big");
+        } else
         assert!(
-            d <= most(g0).max(most(g1)) * tick / 1_000_000 * 102 / 100 + 1,
+            d <= bar,
             "no jump: {d} µm in a tick from {g0:?} to {g1:?}; DBG was {was:?} now {now:?} carrying {:?} crossing {:?} track {:?} lands {:?}",
             r.controller.carrying(who), r.controller.crossing(who), r.controller.track_line(who), r.controller.lands_at(who)
         );
