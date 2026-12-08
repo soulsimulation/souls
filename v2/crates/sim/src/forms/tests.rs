@@ -2520,6 +2520,7 @@ fn e14_a_slot_of_another_thing_is_refused_when_private_a_body_or_undeclared() {
                 &entry,
                 form,
                 &args,
+                None,
                 intent(body, n),
                 Limits::default(),
                 now,

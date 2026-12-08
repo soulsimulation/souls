@@ -254,8 +254,8 @@ pub fn targets(entry: &Json, form: &str, args: &Args) -> Result<(Json, Option<Id
 /// thing argument, `thing` as [`targets`] returns it, not to the form's own thing (#6980): it is aimed at the argument's
 /// place, read when the walk starts, and ends within the move's reach of it, as a `walk_to` a thing argument does
 /// (F14). The move then judges its reach from there. A body the move already reaches from where it stands does not
-/// walk (sim's `forms`, #5796); one with no way to the argument makes the move from where it stands, which ends
-/// `out-of-reach`.
+/// walk (sim's `forms`, #5796); one with no way to the argument makes the move from where it stands, which judges its
+/// own reach.
 pub fn approach_argument(steps: &mut [Step], thing: Id) {
     for k in 1..steps.len() {
         let at_arg =
@@ -279,6 +279,34 @@ pub fn approach_argument(steps: &mut [Step], thing: Id) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #6980: a form whose first move is toward a thing argument is bound with its approach aimed at that thing, not at
+    /// the form's own: `targets` returns the argument, and the walk the binder puts before the move is on it.
+    #[test]
+    fn i6980_the_approach_to_a_move_toward_an_argument_is_on_that_argument() {
+        use skills::form_runner::bind_with;
+        let entry = replica::rules::json::parse(
+            r#"{ "format": "souls-entry/1", "kind": "test:post", "owner": "thing",
+              "forms": { "push": { "who": "anyone", "takes": { "who": { "type": "thing" } },
+                "steps": [{ "step": "move", "move": "press", "toward": { "arg": "who" } }] } } }"#,
+        )
+        .expect("JSON");
+        let other = Id::new(replica::ids::Scope([7; 16]), 9).expect("an id");
+        let args = Args::from([("who".to_owned(), Arg::Node(other))]);
+        let (e, thing) = targets(&entry, "push", &args).expect("targets");
+        assert_eq!(thing, Some(other));
+        let mut steps = bind_with(&e, "push", &args).expect("binds");
+        approach_argument(&mut steps, other);
+        println!("#6980 bound: {steps:?}");
+        assert!(
+            matches!(
+                &steps[..],
+                [Step::WalkTo { on: Some(t), approach: true, .. }, Step::Move { at: Some(p), .. }]
+                    if *t == other && p.as_str() == AT_ARG
+            ),
+            "an approach on the argument, then the move at it"
+        );
+    }
     use replica::pose::{Frame, Quat};
 
     /// 0.135 E21: a seated body is at its slot's point of the thing it is in, carried onto the floor, not at its slot

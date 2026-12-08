@@ -2015,13 +2015,14 @@ impl Forms {
     ) -> Result<Asked, Refusal> {
         let args = form_runner::Args::new();
         self.commit_with(
-            w, audiences, names, body, node, entry, form, &args, intent, limits, now,
+            w, audiences, names, body, node, entry, form, &args, None, intent, limits, now,
         )
     }
 
     /// [`Forms::commit`] with the act's arguments `args` (F14, #3384), bound into the form's steps and effects
     /// ([`form_runner::bind_with`], [`form_runner::bind_effects_args`]). Refused as [`Forms::commit`] is, and
-    /// `arg-missing` for an argument the form uses and the act does not give.
+    /// `arg-missing` for an argument the form uses and the act does not give. `toward` is the thing argument a move is
+    /// at or toward, as [`crate::reach::targets`] returns it: the approach to that move walks to it (#6980).
     #[allow(clippy::too_many_arguments)]
     pub fn commit_with<G: Geometry, R: Reach>(
         &mut self,
@@ -2033,6 +2034,7 @@ impl Forms {
         entry: &replica::rules::json::Value,
         form: &str,
         args: &form_runner::Args,
+        toward: Option<Id>,
         intent: Intent,
         limits: Limits,
         now: Micros,
@@ -2040,10 +2042,13 @@ impl Forms {
         // A long form (F11) binds as its stages; any other as its steps and effects.
         let bound = match bind_stages(entry, form)? {
             Some(stages) => Err(stages),
-            None => Ok((
-                form_runner::bind_with(entry, form, args)?,
-                form_runner::bind_effects_args(entry, form, args)?,
-            )),
+            None => {
+                let mut steps = form_runner::bind_with(entry, form, args)?;
+                if let Some(t) = toward {
+                    crate::reach::approach_argument(&mut steps, t);
+                }
+                Ok((steps, form_runner::bind_effects_args(entry, form, args)?))
+            }
         };
         let known =
             self.by_intent.contains_key(&intent.id) || self.applied.contains_key(&intent.id);
