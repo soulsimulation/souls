@@ -133,10 +133,12 @@ test('served: a bay framed with no deck: object <frame> offers no climb, and a c
   let beams = null;
   for (const [beam, from, to, slot] of [['beam-low-l', -1_072, -1_072, 'beam_low_l'], ['beam-low-r', 1_072, 1_072, 'beam_low_r'],
     ['beam-high-l', -1_572, -1_072, 'beam_high_l'], ['beam-high-r', 1_572, 1_072, 'beam_high_r']]) {
-    await walk([[a, [from, -1_547]], [d, [from, 1_547]]]);
+    // 1,780 mm out, clear of the frames' holders 1,448 mm out: a body holding a part is never stepped aside (#6940;
+    // worldd's `BAY_BEAM_END`). It was 1,547, 100 mm from a holder.
+    await walk([[a, [from, -1_780]], [d, [from, 1_780]]]);
     beams ??= await crew(a, d);
     ok(await cli(a, 'part', 'take', beams, ids[beam]), `${beam} taken`);
-    if (to !== from) await walk([[a, [to, -1_547]]], beams);
+    if (to !== from) await walk([[a, [to, -1_780]]], beams);
     ok(await cli(a, 'part', 'put', beams, ids.bay, slot), `${beam} in ${slot}`);
   }
   for (const [holder, hold] of holds) ok(await cli(holder, 'carry', 'leave', hold), 'a holder lets go');

@@ -15,7 +15,14 @@
 //!   engine's first tick), and its log before them replays unchanged. The library's names are the shared names (its
 //!   namespace, `eden:` today, is in every pin, role and link of every world, so it is not renamed; a Soul is offered
 //!   an action by its plain name): a world's own entry of the same name in its own namespace overrides one, which is
-//!   then not added. A fork keeps its entries: its `boot` pins them (`served-fork-support-mismatch` otherwise).
+//!   then not added.
+//! - A fork (a world made from a template, `worldd fork`) is brought up for added kinds only (#6802): its `boot` and
+//!   its header are written once, at the fork, and pin the entries it was made with, so an entry it has is never
+//!   changed, whatever the release holds (listed as kept), and one of a kind its header already pins by some revision
+//!   (from its facts) is not added. One only the release has is added as for a seeded world; its start takes an entry
+//!   `boot` does not name as an added kind (`serve`'s fork check) and defines it in its history (`serve::added_kinds`).
+//!   The rehearsal below holds for it too, and any pin of its header the build would leave with no definition refuses
+//!   it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
 //! - A change is refused, by name, where the world's state may no longer fit it: a state field gone
 //!   (`entries.state-removed`), given another number or type (`entries.state-retyped`), an enum value gone
 //!   (`entries.state-value-removed`), an int's range narrowed (`entries.state-narrowed`), a slot gone, renumbered or
@@ -71,7 +78,11 @@ pub(crate) struct Plan {
     pub overridden: Vec<String>,
     /// `entries.<name>: <kind>: <why>` each.
     pub refused: Vec<String>,
-    /// Why nothing was looked at: a fork, or no entries.
+    /// A fork's entries the release has another revision of (#6802): its `boot` pins them, so they are kept as they are.
+    pub pinned: Vec<String>,
+    /// The release's entries of kinds a fork's header pins already, by some revision (from its facts): not added.
+    pub in_header: Vec<String>,
+    /// Why nothing was looked at: no entries.
     pub kept: Option<&'static str>,
 }
 
@@ -274,10 +285,7 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
     let mut p = Plan::default();
     let meta_path = dir.join("world.json");
     let meta = json::parse(&std::fs::read_to_string(&meta_path).map_err(io(&meta_path))?)?;
-    if meta.get("fork") == Some(&Json::Bool(true)) {
-        p.kept = Some("a fork: its boot pins its entries");
-        return Ok(p);
-    }
+    let fork = meta.get("fork") == Some(&Json::Bool(true));
     let mut world = BTreeMap::new();
     if dir.join("entries").is_dir() {
         world_entries(&dir.join("entries"), &mut world)?;
@@ -303,6 +311,8 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
         match release.get(kind) {
             None => p.own.push(kind.clone()),
             Some(new) if new.to_json() == old.to_json() => p.unchanged += 1,
+            // A fork's `boot` pins the entries it was made with: never changed, whatever the release holds (#6802).
+            Some(_) if fork => p.pinned.push(kind.clone()),
             Some(new) => {
                 p.refused.extend(unfit(kind, old, new));
                 p.changes.push(Change {
@@ -314,12 +324,32 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
             }
         }
     }
+    let header =
+        match std::fs::read(dir.join("header")) {
+            Ok(bytes) => Some(replica::effects::Header::read(&bytes).map_err(|e| {
+                format!("{}: {}: {}", dir.join("header").display(), e.name, e.detail)
+            })?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(io(&dir.join("header"))(e)),
+        };
+    // A fork's start takes an extra entry only of a kind its header pins by no revision, nor its activity
+    // (`serve`'s fork check): one its facts already make is not added.
+    let pinned = |kind: &str| {
+        header.as_ref().is_some_and(|h| {
+            h.kinds.iter().any(|k| {
+                let p = plain(k.as_str());
+                p == kind || p.strip_suffix("_activity") == Some(kind)
+            })
+        })
+    };
     // A name without its namespace: a world's own entry of one overrides the library's.
     let bare = |k: &str| k.split_once(':').map_or(k, |(_, n)| n).to_owned();
     let own: Vec<String> = p.own.iter().map(|k| bare(k)).collect();
     for (kind, entry) in release.iter().filter(|(k, _)| !world.contains_key(*k)) {
         if own.contains(&bare(kind)) {
             p.overridden.push(kind.clone());
+        } else if fork && pinned(kind) {
+            p.in_header.push(kind.clone());
         } else {
             p.added.push((kind.clone(), entry.clone()));
         }
@@ -329,18 +359,13 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
     }
     // The engine's own word: the world built from its facts with the new entries, as its next start builds it, under
     // the header it keeps.
-    let header = match std::fs::read(dir.join("header")) {
-        Ok(bytes) => replica::effects::Header::read(&bytes)
-            .map_err(|e| format!("{}: {}: {}", dir.join("header").display(), e.name, e.detail))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            p.refused.push(
-                "entries.header-missing: the world: it keeps no header (seeded before K16), so a start with other \
-                 entries would rebuild its header and refuse its log"
-                    .into(),
-            );
-            return Ok(p);
-        }
-        Err(e) => return Err(io(&dir.join("header"))(e)),
+    let Some(header) = header else {
+        p.refused.push(
+            "entries.header-missing: the world: it keeps no header (seeded before K16), so a start with other \
+             entries would rebuild its header and refuse its log"
+                .into(),
+        );
+        return Ok(p);
     };
     let mut candidate: Vec<(String, Json)> = Vec::new();
     serve::entries(&dir.join("entries"), &mut candidate)?;
@@ -362,6 +387,14 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
     let unknown = serve::adopt(&mut built, header, &serve::owners(dir));
     for pin in unknown {
         let name = plain(&pin);
+        // A fork serves only under every pin its header holds (`serve`'s fork check): any left with no definition
+        // would stop its start, so the added entries are not staged.
+        if fork {
+            p.refused.push(format!(
+                "entries.kind-unpaired: {name}: the fork's {pin} would have no definition"
+            ));
+            continue;
+        }
         if let Some(kind) = p
             .changes
             .iter()
@@ -494,6 +527,18 @@ pub fn run(args: &[String]) -> i32 {
             p.overridden.join(" ")
         );
     }
+    if !p.pinned.is_empty() {
+        println!(
+            "entries: {world}: a fork's boot pins them, kept as they are: {}",
+            p.pinned.join(" ")
+        );
+    }
+    if !p.in_header.is_empty() {
+        println!(
+            "entries: {world}: the fork's header pins them already, not added: {}",
+            p.in_header.join(" ")
+        );
+    }
     if !p.refused.is_empty() {
         for r in &p.refused {
             let (name, why) = r.split_once(": ").unwrap_or((r, ""));
@@ -567,5 +612,72 @@ mod tests {
             Some(r#"arranged as a grid, now {"shape":"rows"}"#)
         );
         assert!(slot_narrowed(&rows, &line).is_some());
+    }
+
+    /// #6802: a fork whose release brings one new kind with no roles and one new group Soul Action takes both. A group
+    /// one is a child of the open ground's kind, and that changes no pin the fork's header holds: the rehearsal under
+    /// the fork's header leaves none of them with no definition, and nothing is refused.
+    #[test]
+    fn a_fork_takes_a_new_kind_and_a_new_group_soul_action() {
+        let d = std::env::temp_dir().join(format!("fork-groups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let (old, release) = (d.join("old"), d.join("release"));
+        for f in [&old, &release] {
+            std::fs::create_dir_all(f).unwrap();
+            std::fs::copy(content.join("body/humanoid.json"), f.join("humanoid.json")).unwrap();
+        }
+        std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
+        let wave = content.join("greetings/wave_together.json");
+        std::fs::copy(&wave, release.join("wave_together.json")).unwrap();
+        let group = json::parse(&std::fs::read_to_string(&wave).unwrap()).unwrap();
+        assert!(
+            group
+                .get("roles")
+                .and_then(Json::obj)
+                .is_some_and(|r| r.len() >= 2),
+            "a group Soul Action"
+        );
+        let facts = d.join("facts.json");
+        std::fs::write(&facts, testworld::generate(1, 0).unwrap().text).unwrap();
+        let world = d.join("w");
+        let args = [
+            "worldd",
+            "seed",
+            "--facts",
+            facts.to_str().unwrap(),
+            "--entries",
+            old.to_str().unwrap(),
+            "--souls",
+            "0",
+            "--at",
+            "0,0",
+            "--dir",
+            world.to_str().unwrap(),
+        ]
+        .map(str::to_owned);
+        assert_eq!(serve::seed(&args), 0, "seeded");
+        // As `worldd fork` leaves a world: marked a fork, and keeping no owners of its header's kinds.
+        let meta = std::fs::read_to_string(world.join("world.json")).unwrap();
+        let (fields, _) = meta.rsplit_once('}').unwrap();
+        std::fs::write(
+            world.join("world.json"),
+            format!("{fields}, \"fork\": true}}"),
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(world.join("header.kinds"));
+        let p = plan(&world, &release).unwrap();
+        let added: Vec<&str> = p.added.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            added,
+            ["eden:part", group.get("kind").and_then(Json::str).unwrap()],
+            "both added"
+        );
+        assert!(
+            p.refused.is_empty() && p.changes.is_empty(),
+            "{:?}",
+            p.refused
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

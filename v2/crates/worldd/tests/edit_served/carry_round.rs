@@ -655,7 +655,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     let t0 = Instant::now();
     let mut corners = corners_now();
     loop {
-        std::thread::sleep(Duration::from_millis(300));
+        pass(&c.w, Duration::from_millis(300));
         let again = corners_now();
         if again == corners || t0.elapsed() > Duration::from_secs(10) {
             break;
@@ -709,7 +709,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     let from = logged_all(&c.w).len();
     let got = c.hands[1].act("part:take", c.crew, BTreeMap::from([(1, c.fa.to_value())]));
     assert_eq!(got.kind, 1, "{what}: taken again: {got:?}");
-    std::thread::sleep(Duration::from_secs(5));
+    pass(&c.w, Duration::from_secs(5));
     let back = v3(to.x - (f.x - b.x), 0, to.z - (f.z - b.z));
     c.hands[0].send("eden:walk", c.g, heading_walk(to, back));
     let end = socket_end(&mut c.hands[0].s);

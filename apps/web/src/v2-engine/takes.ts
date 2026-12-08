@@ -9,7 +9,8 @@
 
 import { heldAt, heldEntriesAt, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { LOOPS, RISE_GLIDE, SEATED_GESTURES, consumeAt, glideOf, gestureHandAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
 
 /** Seconds a tick, as the old engine's takes. */
@@ -461,7 +462,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves);
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
-    let pressKey: string | undefined, pointKey: string | undefined, seatMoveKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
+    let pressKey: string | undefined, pointKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
+    let juggleKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSeat: number | undefined;
@@ -508,13 +510,21 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // P5d D1b: the sit or rise being drawn, so the page plays its clip over the world's record (take-replay.ts)
       const move = seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
+      // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
+      const span = gestureSpanRec(b.gestures, t), nextSpan = JSON.stringify(span);
+      if (k < ticks && nextSpan !== spanKey && (span !== null || spanKey !== undefined)) { changes.push([k, b.entity, 'gestureSpan', span]); spanKey = nextSpan; }
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
       // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
       const climbed = climbs.length && !seatHere ? climbHeading(climbs, b.samples, t, b.heading, drawn) : null;
       track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); }
-      const seat = walking ? null : seatHere, nextSeat = seat && !seat.ride ? seat.height / POS_Q : null, nextProp = heldAt(b.held, t);
+      // #5064: a juggle is one record on the body from its start until its hands are down (juggle.ts draws the balls
+      // and the hands from it and the clock); while its balls are in the air the set is not also drawn in the hand.
+      const juggle = walking ? null : juggleAt(b.gestures, t), nextJuggle = juggle ? JSON.stringify(juggle) : null;
+      if (k < ticks && nextJuggle !== (juggleKey ?? null) && (juggle !== null || juggleKey !== undefined)) { changes.push([k, b.entity, 'juggleV1', juggle]); juggleKey = nextJuggle ?? undefined; }
+      const seat = walking ? null : seatHere, nextSeat = seat && !seat.ride ? seat.height / POS_Q : null;
+      const nextProp = juggle && juggleBallsOut(juggle, fromTick + k) ? null : heldAt(b.held, t);
       if (k < ticks && nextSeat !== (seatH ?? null)) { changes.push([k, b.entity, 'seatHeight', nextSeat]); seatH = nextSeat; }
       // #6812: the thing whose slot holds the body (the world's newest sample's), by the page's id: the page draws the body
       // in that thing's drawn frame (its bob and roll), so a boat does not rock through its rider
@@ -615,12 +625,24 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's
- *  landing (C + RISE_GLIDE) or the sit's end. */
+ *  landing (the world's, else C + RISE_GLIDE) or the sit's end. */
 function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number } | null {
   let m: SeatMove | undefined;
   for (const x of moves ?? []) { if (x.start > t) break; m = x; }
   if (!m) return null;
-  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? m.contact + RISE_GLIDE : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
+  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
+}
+
+/** #5624: how long a one-off gesture's record stays in the take after its end, µs: its return to rest
+ *  (activity-poses.ts GESTURE_RETURN, 0.5 s). */
+export const GESTURE_SPAN_TAIL = 500_000;
+const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
+/** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
+ *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
+export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number } | null {
+  let g: Gesture | undefined;
+  for (const x of gestures ?? []) if (x.start <= t && x.activity && !x.hold && ONE_OFF.has(x.activity)) g = x;
+  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
 }
 
 /** #5979: 1 when the newest sample at or before t holds the body in a seat that is not a ride's, else 0. */

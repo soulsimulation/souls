@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, followSoul, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -158,4 +158,20 @@ test('a tick is 50 ms of world time', () => {
   assert.equal(dayOfTick(0), 0);
   assert.equal(dayOfTick(86_400 * 20 - 1), 0);
   assert.equal(dayOfTick(86_400 * 20), 1);
+});
+
+test('#6353: the feed check names each release item whose changelog link has no entry, following `next`', async () => {
+  const rel = (id, v) => ({ id, kind: 'release', title: `Soul ${v}`, url: `https://soul.test/changelog#v${v}` });
+  const html = '<h2 id="v0.157">0.157</h2><h3 id="v0.157-h">x</h3><h2 id="v0.156">0.156</h2>';
+  const pages = { '': { items: [rel('f1', '0.131'), { id: 'f2', kind: 'service', title: 'Hello', url: 'https://soul.test/changelog#v0.1' }], next: 'f2' },
+    f2: { items: [rel('f3', '0.156'), rel('f4', '0.157')], next: 'f4' }, f4: { items: [], next: 'f4' } };
+  const get = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/changelog') return { ok: true, text: async () => html };
+    return { ok: true, json: async () => pages[u.searchParams.get('after') ?? ''] };
+  };
+  const gaps = await readFeedGaps('https://soul.test', get);
+  assert.deepEqual(gaps, { releases: 3, missing: ['f1 Soul 0.131'] });
+  assert.equal(feedLine(gaps), 'feed: 3 release items, 1 without a changelog entry: f1 Soul 0.131');
+  assert.equal(feedLine(feedGaps([rel('f4', '0.157')], html)), 'feed: 1 release items, 0 without a changelog entry');
 });

@@ -173,6 +173,17 @@ test('scoreRundown: each number of the yardstick on a made-up Broadcast take', a
   assert.deepEqual(c.cost, { mean: 2.5, p95: 4, frames: 4 });
   assert.deepEqual(c.rundown, { records: 7, gaps: 0, overlaps: 0, unscaled: 0, unmoved: 0 });
   assert.match(printRundown({ new: c }), /Social share\s+65\.0% of 40 s/);
+
+  // #6977: a record that opens with no cut on the same key, at the scale and side of the one before it (a move out of
+  // it, measured before it lands), is that shot going on: neither a repeat nor a shot of the index. A cut back to the
+  // same framing still is one.
+  const going = { cost: [], rundown: [
+    shot(0, 10, 'k1', [1], 'C', 'push-in', true),
+    shot(10, 20, 'k1', [1], 'C', 'pull-out', false),
+    shot(20, 30, 'k2', [3], 'M', 'still', true, [0, 2, 10]),
+    shot(30, 40, 'k1', [1], 'C', 'still', true)] };
+  const g = scoreRundown(going, scene, record);
+  assert.deepEqual([g.shots, g.goingOn, g.repeats, g.repeatIndex], [4, 1, 1, 1 / 3]);
 });
 
 test('the live yardstick scene: every event begun by one step of its first Soul, inside the scene, tier 1 or 2', async () => {

@@ -7,6 +7,8 @@
 import { pathToFileURL } from 'node:url';
 
 export const TITLE = 'Nightly battery';
+/** The jobs that only report (ci-scope.mjs JOBS with `report`): ci-ok does not count them, so neither does this. */
+export const REPORT_ONLY = ['v2-worldd-rack'];
 const MAX_TESTS = 20;
 
 /** The failing tests a job log names, in order, once each. */
@@ -43,8 +45,8 @@ async function main() {
   };
   const run = process.env.GITHUB_RUN_ID;
   const { jobs } = await (await call(`/repos/${repo}/actions/runs/${run}/jobs?per_page=100`)).json();
-  // ci-ok fails whenever another job does; it names no test of its own.
-  const red = jobs.filter(j => j.name !== 'ci-ok' && (j.conclusion === 'failure' || j.conclusion === 'timed_out'));
+  // ci-ok fails whenever another counted job does; it names no test of its own.
+  const red = jobs.filter(j => j.name !== 'ci-ok' && !REPORT_ONLY.includes(j.name) && (j.conclusion === 'failure' || j.conclusion === 'timed_out'));
   if (!red.length) { console.log('nightly-report: no failed job; nothing posted'); return; }
   const named = [];
   for (const j of red) {

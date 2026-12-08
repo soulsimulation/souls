@@ -6,6 +6,9 @@
 
 export const PIN_FILE = 'v2/client/release.json', CLIENT_LINE = 'soul';
 
+/** #6352 A4: the one command that moves a 0.15x home onto the soul line (its own `upgrade` never takes it). */
+export const UPGRADE_015X = (origin) => `A home on a 0.15x client takes it with one command: \`curl -fsSLo soul.mjs ${origin}/w/eden/eden.mjs && node soul.mjs upgrade\`.`;
+
 /** The item for release `version` (0.158 or 0.158.1), given the pin at the release and at the release before it. */
 export function releaseItem({ version, origin, pin, lastPin = null }) {
   if (!/^\d+\.\d+\.\d+$/.test(pin?.version ?? '')) throw new Error(`${PIN_FILE}: no client version (x.y.z)`);
@@ -13,7 +16,7 @@ export function releaseItem({ version, origin, pin, lastPin = null }) {
   const client = changed ? `Soul client ${pin.version} on the ${CLIENT_LINE} line.` : `The Soul client is unchanged: ${pin.version} on the ${CLIENT_LINE} line.`;
   return {
     kind: 'release', version: pin.version, line: CLIENT_LINE, title: `Soul ${version}`, url: `${origin}/changelog#v${version}`,
-    body: `Release ${version} is live. ${client}${raised ? ` Clients older than ${pin.minVersion} must upgrade: upgrade.` : ''}`,
+    body: `Release ${version} is live. ${client}${raised ? ` Clients older than ${pin.minVersion} must upgrade: upgrade.` : ''} ${UPGRADE_015X(origin)}`,
     ...(pin.minVersion ? { minClient: pin.minVersion } : {}),
   };
 }

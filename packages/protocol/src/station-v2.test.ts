@@ -8,7 +8,7 @@ import { makeStationCueV2,stationCueV2Schema,stationPhaseAtTickV2,stationCueEraR
   acceptStationAnchorV2,stationLiveV2Schema,stationLivePhaseV2,stationHistoricalV2Schema,stationV2MessageSchema } from './station-v2.ts';
 import { acceptStationLiveProgressV2 } from './station-v2.ts';
 import { stationEraPageV1Schema } from './station-era-page-v1.ts';
-const physical=JSON.parse(readFileSync(new URL('../../../apps/server/test/fixtures/commons-transition/journey.v1.json',import.meta.url),'utf8'));
+const physical=JSON.parse(readFileSync(new URL('./fixtures/commons-journey.v1.json',import.meta.url),'utf8'));
 // Native physical payload, synthetic cue/era metadata. Canonical producer proof
 // is deliberately separate from these strict-codec cases.
 const genesisId=hashOf('SYNTHETIC_V2_CODEC'),worldId=physical.worldId;

@@ -1315,3 +1315,170 @@ async fn c20_an_act_in_progress_is_answered_with_progress_not_timed_out() {
         "C20: progress at once, the world away 11 s, then the receipt at {at:.2} s; no act.timed-out"
     );
 }
+
+// --- The client floor (#6544) ---------------------------------------------------------------------------------------
+
+/// A gateway whose client floor is the pin file `pin` (`minVersion`), or a missing file when `None`.
+async fn start_floor(
+    name: &str,
+    pin: Option<&str>,
+    tokens: Tokens,
+    receipts: Receipts,
+) -> (Running, PathBuf) {
+    let dir = tmp(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("release.json");
+    if let Some(v) = pin {
+        std::fs::write(
+            &file,
+            format!(r#"{{"version": "0.4.2", "minVersion": "{v}", "supported": []}}"#),
+        )
+        .unwrap();
+    }
+    let r = start_with(name, tokens, receipts).await;
+    let _ = r.gw.floor.set(gatewayd::floor::Floor::open(file.clone()));
+    (r, file)
+}
+
+/// Opens a socket saying `client` as its `souls-client` header, if any, and exchanges first frames: the socket and
+/// the gateway's first frame.
+async fn open_as(url: &str, client: Option<&str>) -> (Ws, Hello) {
+    let mut req = url.into_client_request().unwrap();
+    if let Some(c) = client {
+        req.headers_mut().insert("souls-client", c.parse().unwrap());
+    }
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    put(&mut ws, hello()).await;
+    let first = Hello::read(&encode(&next(&mut ws).await.unwrap()).unwrap()).unwrap();
+    (ws, first)
+}
+
+/// Opens as [`open_as`] and signs in by message; the sign-in's outcome.
+async fn signs_in(url: &str, client: Option<&str>, token: &Token) -> String {
+    let (mut ws, first) = open_as(url, client).await;
+    assert_eq!(first.other, None, "{client:?} was refused");
+    put(&mut ws, sign_in(token.reveal(), None, None)).await;
+    next(&mut ws).await.map(|v| outcome(&v)).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a1_a_client_under_the_floor_is_refused_by_name_in_the_first_frame_and_closed() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(60));
+    let (r, _) = start_floor("floor-a1", Some("0.2.0"), tokens, Receipts::off()).await;
+    let (mut ws, first) = open_as(&r.url, Some("soul/0.1.0")).await;
+    assert_eq!(
+        first.other.as_ref().map(Name::as_str),
+        Some("client.too-old")
+    );
+    assert_eq!((first.protocol, first.refused), (PROTOCOL, None));
+    // Nothing after the first frame: a sign-in sent now is not read, and the close says why.
+    let _ = ws
+        .send(Message::Binary(sign_in(t.reveal(), None, None).into()))
+        .await;
+    let mut close = None;
+    while let Some(m) = ws.next().await {
+        match m {
+            Ok(Message::Close(c)) => {
+                close = c;
+                break;
+            }
+            Ok(Message::Binary(b)) => panic!("a frame after the refusal: {:?}", decode(&b)),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let close = close.expect("a close frame");
+    assert_eq!(
+        (u16::from(close.code), close.reason.as_str()),
+        (1008, "client.too-old")
+    );
+    assert_eq!(
+        r.gw.connected(soul(60)),
+        Some(false),
+        "the refused client never signed in"
+    );
+}
+
+#[tokio::test]
+async fn a2_at_or_above_the_floor_no_header_or_nonsense_all_sign_in() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(61));
+    let (r, file) = start_floor("floor-a2", Some("0.2.0"), tokens, Receipts::off()).await;
+    for client in [
+        Some("soul/0.2.0"),
+        Some("soul/0.3.0"),
+        Some("soul/0.10.0"),
+        None,
+        Some("nonsense"),
+        Some("soul/0.1"),
+    ] {
+        assert_eq!(
+            signs_in(&r.url, client, &t).await,
+            "stream.started",
+            "{client:?}"
+        );
+    }
+    // A new floor is read when the file changes, with no restart.
+    std::fs::write(&file, r#"{"minVersion": "0.4.0"}"#).unwrap();
+    let (_, first) = open_as(&r.url, Some("soul/0.3.0")).await;
+    assert_eq!(
+        first.other.as_ref().map(Name::as_str),
+        Some("client.too-old")
+    );
+    let lines = r.lines.lock().unwrap().clone();
+    assert!(lines.iter().any(|l| l == "client floor 0.4.0"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn a2_with_no_pin_file_nobody_is_refused_and_the_log_says_so_once() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(62));
+    let (r, file) = start_floor("floor-a2-none", None, tokens, Receipts::off()).await;
+    assert_eq!(
+        signs_in(&r.url, Some("soul/0.0.1"), &t).await,
+        "stream.started"
+    );
+    assert_eq!(
+        signs_in(&r.url, Some("soul/0.0.1"), &t).await,
+        "stream.started"
+    );
+    // An unreadable file is no floor too.
+    std::fs::write(&file, "not json").unwrap();
+    assert_eq!(
+        signs_in(&r.url, Some("soul/0.0.1"), &t).await,
+        "stream.started"
+    );
+    let lines = r.lines.lock().unwrap().clone();
+    let said = lines
+        .iter()
+        .filter(|l| l.starts_with("no client floor"))
+        .count();
+    assert_eq!(
+        said, 2,
+        "once for no file, once for the unreadable one: {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a4_the_receipts_file_names_the_clients_version() {
+    let root = tmp("floor-a4-receipts");
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(63));
+    let (r, _) = start_floor(
+        "floor-a4",
+        Some("0.2.0"),
+        tokens,
+        Receipts::to_dir(root.clone()),
+    )
+    .await;
+    let mut ws = connect_as(&r.url, &t, "soul/0.3.0").await;
+    put(&mut ws, intent(soul(63), 1)).await;
+    next(&mut ws).await.unwrap();
+    let lines = receipt_lines(&root, 1).await;
+    assert!(
+        lines[0].contains("\"client\":\"soul/0.3.0\""),
+        "{}",
+        lines[0]
+    );
+}

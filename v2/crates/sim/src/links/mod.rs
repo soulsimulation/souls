@@ -44,7 +44,8 @@
 //!   the same way on another thing's floor its top meets at its height (Eden's roof stairs onto their roofs, #1960),
 //!   and a flight's foot on the open ground is carried out along it past its own solids, onto the ground.
 //! - **Ends on the terrain.** An end on the open ground stands at the ground's height there (#3227,
-//!   `ground::scene::Terrain::ground`), as a body on it does (N11a), though N3's pieces of it are a plan at 0.
+//!   `ground::scene::Terrain::ground`), as a body on it does (N11a), though N3's pieces of it are a plan at 0: on the
+//!   top of the ground cover or low box there (`Terrain::with_tops`, #6817), where a crossing stands the body.
 //! - **Shores** (N11c, #3218). Where dry ground meets wading ground, a [`Kind::Wade`] (`souls:wade`); where wading
 //!   ground or dry ground meets swimming water, a [`Kind::Swim`] (`souls:swim`). No link of the tree (its id is
 //!   derived, [`shore_id`]): the routes find them along the edges the open ground's pieces share (`crate::routes`).
@@ -407,13 +408,22 @@ pub struct Open<'a> {
     /// Whether a point (mm, the ground's frame) lies on a piece of a square: N3 gives a side's segment to each piece
     /// its passage overlaps, and only one whose middle lies on its square's ground is an end there.
     pub on: &'a dyn Fn((i32, i32), [i64; 2]) -> bool,
+    /// The point of the open ground's dry ground nearest a point (mm, the ground's frame) within [`END_ON_EDGE`], if
+    /// any (`crate::routes::nearest_dry`): where a link's end there stands, on the ground a body lands on (#6817).
+    pub near: &'a dyn Fn([i64; 2]) -> Option<[i64; 2]>,
     /// The doors standing on the open ground, by the doorway each stands in ([`ground_doors`]): a building's outer
     /// door may be a thing of the ground, not of the building.
     pub doors: &'a BTreeMap<Id, Id>,
-    /// The open ground's terrain (N1b), if any: an end on the open ground stands at its height (#3227), as a body
-    /// there does (N11a's mover), though N3's pieces of it are a plan at 0.
+    /// The open ground's terrain (N1b), if any, with the tops a body stands on (`Terrain::with_tops`): an end on the
+    /// open ground stands at its height (#3227, #6817), as a body there does (N11a's mover), though N3's pieces of it
+    /// are a plan at 0.
     pub terrain: Option<&'a Terrain>,
 }
+
+/// How far a link's end on the open ground may lie off its dry ground, mm (the map's rounding: N3's segment of a
+/// passage lies on a piece's edge, and a straight end across a bent edge lies just off it): its middle is stood on the
+/// nearest point there ([`Open::near`]), where a crossing lands the body.
+pub const END_ON_EDGE: i64 = 20;
 
 /// An end on the open ground lifted onto its terrain `t`: each of its points at the open ground's height there under
 /// something at `y` (µm, the ground's frame; [`Terrain::ground`]).
@@ -753,6 +763,10 @@ impl Building {
                 // A doorway to the open ground: its other end is where its passage meets the ground's squares. Each
                 // patch holds one end, so there is no one passage through a patch to ask for.
                 let to_ground = open.filter(|o| nodes.contains(&o.ground));
+                // The ground end's middle on the ground a body lands on, lifted where it lies (#6817): an end across a
+                // top's edge (a path 40 mm up) has one corner on the top and one off it, and the mean of their heights
+                // is neither.
+                let mut ground_middle = None;
                 if let Some(o) = to_ground
                     && let Some(k) = (0..2).find(|&k| ends[k].is_none())
                 {
@@ -768,6 +782,10 @@ impl Building {
                         let y = ends[1 - k]
                             .and_then(|f| o.place.point(f.middle()).ok())
                             .map_or(0, |p| p.y);
+                        let m = e.middle();
+                        let (x, z) = (o.near)([m.x.div_euclid(1000), m.z.div_euclid(1000)])
+                            .map_or((m.x, m.z), |q| (q[0] * 1000, q[1] * 1000));
+                        ground_middle = Some(Vec3::new(x, Terrain::ground(o.terrain, x, z, y), z));
                         ends[k] = Some(lift(e, o.terrain, y));
                         width_left = gm.iter().map(|m| m.width_left).fold(width_left, i64::min);
                         through = true;
@@ -781,7 +799,9 @@ impl Building {
                     None
                 };
                 let local = |e: End| match to_ground {
-                    Some(o) if e.floor == o.ground => back(&o.place, e.middle()),
+                    Some(o) if e.floor == o.ground => {
+                        back(&o.place, ground_middle.unwrap_or_else(|| e.middle()))
+                    }
                     _ => Ok(e.middle()),
                 };
                 // A step that cannot be crossed is an edge with nothing to step down to (a wall, a rail, water): no

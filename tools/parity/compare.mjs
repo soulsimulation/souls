@@ -36,7 +36,7 @@ console.log(`${world}: ${visual.pairs.filter(p=>p.old&&p.candidate).length} pair
 const behaviour=config.captureOnly?{rows:[],limits:['Camera retake only; resident evidence is retained separately.']}:await runComparisonBehaviour({world,oldBase:oldUrl,newBase:candidateUrl,freshWorld:true,timeoutMs:45000});
 save('resident-comparison.json',behaviour);
 let content;
-if(!config.captureOnly)try{content=await loadRepoComparison(world,{root,oldMarsMap:world==='mars'});save('content-internal.json',content);}catch(e){content={error:String(e)};}
+if(!config.captureOnly)try{content=await loadRepoComparison(world,{root});save('content-internal.json',content);}catch(e){content={error:String(e)};}
 const review=config.captureOnly||config.views?.length?resolve(out,'retake-review'):(process.env.PARITY_REVIEW_DIR??scratchDir('parity/review'));
 const page=writeComparisonPage({review,config,visual,behaviour,poses});
 save('comparison.json',{schema:'sim-human-comparison/1',world,candidate:config.candidate,at:new Date().toISOString(),page,

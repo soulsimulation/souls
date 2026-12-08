@@ -23,7 +23,7 @@ import { WorldModel, stableStringify, CAN_OPENING, CAN_ROSE, CUP_RIM, KETTLE_OPE
 import { GENERATORS, expandKitProgram } from '@souls/generators';
 import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
-import { meshFor, type MeshCtx } from './gen-mesh/index.ts';
+import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { animate, glowKind, hasMotion, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
@@ -682,12 +682,14 @@ export class WorldEntityLayer {
       }
       // t4-phone-new: of the near things, those the arrival camera can see (or whose shadow can reach its view) are drawn
       // before the poster; the fill then draws the next things in view, then the near ones behind or beside it (arrival-view.ts)
-      const { list: all, first: nearCount } = view && keyOf && byId ? viewFirst(sorted, far < 0 ? sorted.length : far, arrivalSeen(m, view, keyOf, byId, true), FILL_AHEAD) : { list: sorted, first: far < 0 ? sorted.length : far };
+      const { list: all, first: nearCount, inView = nearCount } = view && keyOf && byId ? viewFirst(sorted, far < 0 ? sorted.length : far, arrivalSeen(m, view, keyOf, byId, true), FILL_AHEAD) : { list: sorted, first: far < 0 ? sorted.length : far, inView: undefined };
       (window as unknown as { __soulsViewFirst?: unknown }).__soulsViewFirst = { near: far < 0 ? sorted.length : far, seen: nearCount, wedge: view, eager: eagerShas().length, eagerKB: Math.round(Object.values(eagerSizes).reduce((a, b) => a + b, 0) / 1e3) };   // probes
       for (let i = 0; i < all.length;) {
-        if (i >= nearCount && !this.filling) { this.active = true; this.building = false; this.filling = true; this.fill = this.fillRest(m, all, i, pending, signal, workersLater); return; }
+        if (i >= nearCount && !this.filling) { this.active = true; this.building = false; this.filling = true; this.fill = this.fillRest(m, all, i, pending, signal, workersLater, inView); return; }
         const until = performance.now() + BUILD_SLICE_MS;
-        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { this.draw(all[i++], false); if (performance.now() >= until) break; } });
+        // #7047: the ground a thing drapes on is baked a tile per step (groundReady), and a builder with steps builds it in
+        // parts (partsReady), before it is drawn
+        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
         else if (i < all.length) await nextTask();
@@ -706,7 +708,10 @@ export class WorldEntityLayer {
   }
   /** The fill after a progressive first build (resolves when it is done or given up). */
   fill: Promise<void> = Promise.resolve();
-  private async fillRest(m: WorldModel, all: readonly Entity[], from: number, pending: Map<string, Promise<void>>, signal: AbortSignal, workersNow: boolean) {
+  /** #7047: `inView` = the things up to it are in the arrival camera's view (viewFirst's shown and next): the fill draws
+   *  them first, before it refines coarse ground, in longer slices (VIEW_FILL_SLICE_MS), so what the visitor looks at
+   *  is not held back by the parts the big things are now built in. */
+  private async fillRest(m: WorldModel, all: readonly Entity[], from: number, pending: Map<string, Promise<void>>, signal: AbortSignal, workersNow: boolean, inView = from) {
     try {
       // the arrival's own last steps (first frame, shaders, the card, the Live pill's preparation) go first: the fill starts
       // at the first live frame, not when the card goes (it took the 4x phone's main thread from Live's preparation)
@@ -716,10 +721,11 @@ export class WorldEntityLayer {
       for (let i = from; i < all.length || this.coarse.size;) {
         await nextTask('user-visible'); if (signal.aborted || this.model !== m) return;  // background tasks starve between busy phone frames
         // P7: one coarse terrain sector at full detail, then a slice of things
-        if (this.refineCoarseSector(arrival)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
+        const viewing = i < inView;
+        if (!viewing && this.refineCoarseSector(arrival, performance.now() + FILL_SLICE_MS)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
         if (i >= all.length) continue;
-        const until = performance.now() + FILL_SLICE_MS;
-        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { this.draw(all[i++], false); if (performance.now() >= until) break; } });
+        const until = performance.now() + (viewing ? VIEW_FILL_SLICE_MS : FILL_SLICE_MS);
+        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
@@ -1507,6 +1513,7 @@ export class WorldEntityLayer {
   };
 
   dispose() {
+    this.dropParts();
     this.decoderDisposed = true; this.decoder?.dispose();
     this.sites.dispose();
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.removeEventListener('childadded', this.onPoolGeometryAdded);
@@ -1531,6 +1538,7 @@ export class WorldEntityLayer {
   /** P7: sectors drawn coarse at the arrival, still to be refined (keys `sx,sz`). */
   private coarse = new Set<string>();
   private rebuildTerrain(onlyTiles?: Set<string>, deferMottle = false, fineNear?: { at: [number, number][]; r: number; view?: ViewWedge | null }) {
+    this.dropParts();   // #7047: a thing part-built on the old ground is built again on the new
     for (const _ of this.terrainSteps(onlyTiles, deferMottle, fineNear)) { /* every sector now */ }
   }
   /** The terrain rebuild one sector per step (lane PERF-SNAPSHOT: the first build takes them in slices, start()); the
@@ -1558,6 +1566,8 @@ export class WorldEntityLayer {
       // PERF-STREAM: a sector beyond the ring is not built now (streamSectors draws it when the camera comes near)
       if (within && !onlyTiles && !this.sectors.has(key) && !within.at.some(([x, z]) => rectDistance(x, z, X0, Z0, X1, Z1) <= within.r)) continue;
       if (fineNear?.view && !onlyTiles && shapeWedgeDistance(fineNear.view, [[X0, Z0], [X1, Z0], [X1, Z1], [X0, Z1]], true) > 0) { const old = this.sectors.get(key); if (old) { this.terrainGroup.remove(old); old.geometry.dispose(); this.sectors.delete(key); } this.coarse.add(key); continue; }
+      // #7047: a sector drawn from its tiles bakes them a step each first (16 at once held a desktop ~0.7 s)
+      if (!fineNear) yield* this.tileSteps(this.sectorTiles(key));
       this.placeSector(key, this.sectorMesh(sx, sz, [tx0, tz0, tx1, tz1], deferMottle, coarse ? COARSE_STEP : TERRAIN_STEP, !!fineNear));
       if (coarse || fineNear) this.coarse.add(key); else this.coarse.delete(key);
       yield;
@@ -1577,15 +1587,42 @@ export class WorldEntityLayer {
     const old = this.sectors.get(key); if (old) { this.terrainGroup.remove(old); old.geometry.dispose(); }
     this.sectors.set(key, mesh); this.terrainGroup.add(mesh);
   }
-  /** P7: refine one coarse sector (the nearest to `at` first) at full detail; false when none is left. */
-  refineCoarseSector(at: [number, number] | null): boolean {
+  /** P7: refine one coarse sector (the nearest to `at` first) at full detail; false when none is left. #7047: its tiles are
+   *  baked first, until `until`; a call that runs out of time leaves the sector coarse and the next call goes on with it. */
+  refineCoarseSector(at: [number, number] | null, until = Infinity): boolean {
     const m = this.model; if (!m || !this.coarse.size) return false;
     let best = '', bd = Infinity;
     for (const key of this.coarse) { const [sx, sz] = key.split(',').map(Number), d = at ? rectDistance(at[0], at[1], sx * SECTOR_TILES * TILE_M, sz * SECTOR_TILES * TILE_M, (sx + 1) * SECTOR_TILES * TILE_M, (sz + 1) * SECTOR_TILES * TILE_M) : 0; if (d < bd) { bd = d; best = key; } }
-    this.coarse.delete(best);
     const [bx0, bz0, bx1, bz1] = m.ground().extent, [sx, sz] = best.split(',').map(Number);
+    const drawn = this.sectors.has(best) || this.wantedSector(sx, sz);   // t4-phone-new: or one not drawn yet
+    if (drawn) for (const _ of this.tileSteps(this.sectorTiles(best))) if (performance.now() >= until) return true;
+    this.coarse.delete(best);
     const t: [number, number, number, number] = [Math.floor(bx0 / TILE_M), Math.floor(bz0 / TILE_M), Math.ceil(bx1 / TILE_M) - 1, Math.ceil(bz1 / TILE_M) - 1];
-    if (this.sectors.has(best) || this.wantedSector(sx, sz)) this.placeSector(best, this.sectorMesh(sx, sz, t, true));   // t4-phone-new: or one not drawn yet
+    if (drawn) this.placeSector(best, this.sectorMesh(sx, sz, t, true));
+    return true;
+  }
+  /** #7047: the ground tiles in `tiles` not baked yet, one bake per step, so a builder can hand the main thread back between
+   *  them. A tile is baked by the same recipe as Terrain.sample's lazy bake, so what is drawn from it is the same. */
+  private *tileSteps(tiles: Iterable<readonly [number, number]>): Generator<void> {
+    const t = this.model!.terrain; if (fixedTerrain(t)) return;
+    const baked = t.baked();
+    for (const [tx, tz] of tiles) if (!baked.has(`${tx},${tz}`)) { t.tile(tx, tz); yield; }
+  }
+  /** #7047: the ground tiles a thing's picture reads: a world builder's (roads, areas, scatters drape on the ground) within
+   *  its shape's reach (reachesTiles' pad), inside the extent. None for anything else, or a world builder with no shape. */
+  private groundTilesOf(e: Entity): [number, number][] {
+    const m = this.model!, def = m.resolvedDef(e.def); if (!def || !meshFor(def)?.world) return [];
+    const b = shapeBounds(e); if (!b) return [];
+    const [bx0, bz0, bx1, bz1] = m.ground().extent;
+    const tx0 = Math.max(Math.floor(bx0 / TILE_M), Math.floor(b[0] / TILE_M)), tz0 = Math.max(Math.floor(bz0 / TILE_M), Math.floor(b[1] / TILE_M));
+    const tx1 = Math.min(Math.ceil(bx1 / TILE_M) - 1, Math.floor(b[2] / TILE_M)), tz1 = Math.min(Math.ceil(bz1 / TILE_M) - 1, Math.floor(b[3] / TILE_M));
+    const out: [number, number][] = []; for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) out.push([tx, tz]);
+    return out;
+  }
+  /** #7047: bakes the ground `e` drapes on, a tile per step, until `until`; true once it is all baked (then it is drawn).
+   *  A thing over a large ground (a long road, a wide wood) was one task of seconds on a slowed phone, all of it tile bakes. */
+  private groundReady(e: Entity, until: number): boolean {
+    for (const _ of this.tileSteps(this.groundTilesOf(e))) if (performance.now() >= until) return false;
     return true;
   }
   private sectorMesh(sx: number, sz: number, t: [number, number, number, number], deferMottle = false, step = TERRAIN_STEP, direct = false): THREE.Mesh {
@@ -1845,19 +1882,48 @@ export class WorldEntityLayer {
 
   /** One Object3D for an entity, from its def's mesh half (gen-mesh registry). Null when it has no picture (landforms, prefab roots, bodies). */
   private build(e: Entity, def: StoredDef): THREE.Object3D | null {
-    const m = this.model!;
+    const builder = this.builderFor(e, def);
+    if (!builder) return null;
+    // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
+    const p = this.parts; let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
+    if (p?.done && p.m === this.model && p.e === e) { this.parts = null; made = p; ctx = p.ctx; } else ctx = this.ctxFor(e, def);
+    try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
+  }
+  /** The builder that draws a thing, or none (landforms, prefab roots, bodies; flags while they are switched off). */
+  private builderFor(e: Entity, def: StoredDef): MeshBuilder | null {
     if (def.make.kind === 'none' || def.make.kind === 'parts') return null;
     if (!godFeature('flags') && isFlagDef((def as { ref?: string }).ref ?? e.def)) return null;   // G5: flags are switched off; their poles are not drawn
-    const builder = meshFor(def);
-    if (!builder) return null;
-    const params = paramsOf(e, def);
-    const ctx: MeshCtx = {
+    return meshFor(def) ?? null;
+  }
+  private ctxFor(e: Entity, def: StoredDef): MeshCtx {
+    const m = this.model!, params = paramsOf(e, def);
+    return {
       canonicalContext: this.immutable, def, entity: e, params, args: def.make.kind === 'gen' ? ((def.make.args ?? {}) as Record<string, unknown>) : {},
       baked: m.bake(def, e.params ?? {}, e.seed ?? 0, e.shape), model: m, materials: this.lib,
       // R4: a creator's recolour of one of the def's palette keys (`souls-god recolor --part <key>`) is that part's colour
       tint: paletteTint(def, params, e.state),
     };
-    try { const obj = builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
+  }
+  /** #7047: the thing being built in parts (a builder with steps), kept across the first build's or the fill's tasks for
+   *  that entity record in that model; build() takes it once done. */
+  private parts: { m: WorldModel; e: Entity; ctx: MeshCtx; steps: Generator<void, THREE.Object3D | null>; done: boolean; obj: THREE.Object3D | null; error?: unknown } | null = null;
+  /** #7047: builds `e` in parts until `until` when its builder gives steps (a wide draped area was one task of seconds on a
+   *  slowed phone); true once it is built (draw() then takes it) or when it has no steps (draw() builds it at once). */
+  private partsReady(e: Entity, until: number): boolean {
+    const m = this.model!, def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def);
+    if (!def || !builder?.buildSteps) return true;
+    let p = this.parts;
+    if (!p || p.m !== m || p.e !== e) { this.dropParts(); let ctx: MeshCtx; try { ctx = this.ctxFor(e, def); } catch { return true; }   // build() meets the same error
+      p = this.parts = { m, e, ctx, steps: builder.buildSteps(ctx), done: false, obj: null }; }
+    if (p.done) return true;
+    try { for (;;) { const step = p.steps.next(); if (step.done) { p.done = true; p.obj = step.value; return true; } if (performance.now() >= until) return false; } }
+    catch (error) { p.done = true; p.error = error ?? Error('build failed'); return true; }
+  }
+  /** #7047: a part-built picture nobody took (the thing was not drawn after all, or the build moved on): its geometry goes. */
+  private dropParts() {
+    const p = this.parts; if (!p) return; this.parts = null;
+    if (!p.done) { p.steps.return(null); return; }
+    p.obj?.traverse((o) => { (o as THREE.Mesh).geometry?.dispose(); });
   }
 
   private material(key: string, make: () => THREE.Material) { let m = this.materials.get(key); if (!m) { m = make(); this.materials.set(key, m); } return m; }
@@ -1888,6 +1954,9 @@ function coarseHeights(g: Ground, x0: number, z0: number, nx: number, nz: number
 }
 /** P1 phones: the fill's slices run between frames, so they are short. */
 const FILL_SLICE_MS = 25;
+/** #7047: the fill's slices for the things in the arrival's view: longer, so they are drawn about as soon as when a big
+ *  thing was built in one task, without that task's freeze. */
+const VIEW_FILL_SLICE_MS = 300;
 /** Entities sorted by distance (xz) from the nearer of two points; things without a pose (world-wide: terrain kits, ...) first.
  *  `at` gives a point, or (P7) a shape's points: a path (polyline) or an area (polygon, distance 0 inside), measured to its
  *  nearest point, so a long footpath or a woodland that crosses the arrival is near even when its pose is far away.
@@ -2007,13 +2076,18 @@ function attached(o: THREE.Object3D): boolean { let p: THREE.Object3D | null = o
 /** Lane PERF2: two grounds differ only in landforms, waters or extent (what a world diff's tile list covers), so baked
  *  tiles outside that list stay valid. A change to anything else (base, noise) re-bakes everything. */
 function reachesTiles(e: Entity, tiles: Set<string>): boolean {
+  const b = shapeBounds(e); if (!b) return true;
+  for (const k of tiles) { const [tx, tz] = k.split(',').map(Number); if (tx * TILE_M <= b[2] && (tx + 1) * TILE_M >= b[0] && tz * TILE_M <= b[3] && (tz + 1) * TILE_M >= b[1]) return true; }
+  return false;
+}
+/** The ground a shaped thing (a path or an area) reaches: its points' bounds and the reach past them; null without a shape. */
+function shapeBounds(e: Entity): [number, number, number, number] | null {
   const sh = e.shape as { path?: [number, number][]; area?: [number, number][] } | undefined;
-  const pts = sh?.area ?? sh?.path; if (!pts?.length) return true;
+  const pts = sh?.area ?? sh?.path; if (!pts?.length) return null;
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of pts) { if (x < x0) x0 = x; if (z < z0) z0 = z; if (x > x1) x1 = x; if (z > z1) z1 = z; }
   const pad = 16;   // road and river widths, verges and scatter jitter reach past the centre line
-  for (const k of tiles) { const [tx, tz] = k.split(',').map(Number); if (tx * TILE_M <= x1 + pad && (tx + 1) * TILE_M >= x0 - pad && tz * TILE_M <= z1 + pad && (tz + 1) * TILE_M >= z0 - pad) return true; }
-  return false;
+  return [x0 - pad, z0 - pad, x1 + pad, z1 + pad];
 }
 function sameBase(a: Ground, b: Ground): boolean {
   const rest = (g: Ground) => JSON.stringify({ ...g, landforms: undefined, waters: undefined, extent: undefined, _ordered: undefined });

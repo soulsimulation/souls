@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {hashOf} from '../../../packages/engine-contract/src/hash.ts';
-import {connectedCommonsShoreFixture} from '../../../packages/engine-mars/src/connected-shore.ts';
-import {EDEN_GROUND_EXTENSION_V1} from '../../../packages/engine-mars/src/eden-ground.ts';
+// The old engine's connected commons shore scenes, plain and with Eden's east/north ground extension, recorded once (#6404).
+import recorded from './fixtures/connected-shore-scenes.json' with {type:'json'};
 // WorldGeometry reads the page path at import; a node test has none.
 (globalThis as {location?:unknown}).location??={pathname:'/w/eden/',search:'',hash:''};
 const {parseSceneInfo}=await import('./WorldGeometry.ts');
@@ -11,8 +11,8 @@ const {parseSceneInfo}=await import('./WorldGeometry.ts');
 // metadata hash was on no list; its spatial projection was already the qualified east/north extension.
 const CHECKPOINT_RULES='sim-mars/1+retained-shore/1+mars-engine/1+mars-assembly/3+activities/31+bodies/1+eg/1+crew-removal/1+commons/1+arrival-clearance/1+walk-block/1+souls-repair/1+cp/2+commons-kitchen/2+l/1+ss/1';
 const spatial=(s:any)=>({bounds:s.bounds,levels:s.levels,surfaces:s.surfaces,obstacles:s.obstacles,links:s.links});
-const connected=(await connectedCommonsShoreFixture()).renderScene();
-const expanded=(await connectedCommonsShoreFixture(undefined,EDEN_GROUND_EXTENSION_V1)).renderScene();
+const connected=structuredClone(recorded.connected);
+const expanded=structuredClone(recorded.expanded);
 const accepts=(raw:any)=>{const info=parseSceneInfo(structuredClone(raw));assert.equal(info.shore?.profile,'connected-commons-shore/1');return info;};
 const refuses=(raw:any,why:string)=>assert.throws(()=>parseSceneInfo(raw),/Unsupported connected commons shoreline capture/,why);
 

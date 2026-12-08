@@ -4,7 +4,8 @@
 // string-literal `import('…')`, must name a file the bundle carries, inside the trees installed side by side under $LIB
 // (ops, origin, web, client, templates), and every other import must be a `node:` built-in, since no node_modules is
 // installed. Their import of tools/lib/is-main.mjs climbed out of $LIB (to /usr/local/tools/lib), so the installed
-// initializer could not load.
+// initializer could not load. The cost meter (souls-cost.service, $LIB/ops/cost) and the watcher's look ($LIB/watch,
+// install.sh watch) are held to the same rule (#6588).
 //   node --test v2/tools/ops/installed-imports.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,6 +55,9 @@ test("every import of every bundled .mjs resolves, where it is installed, to a b
     const mjs = files(b).filter((f) => f.endsWith('.mjs'));
     assert.ok(mjs.some((f) => f.endsWith(`${sep}ops${sep}place-created-world.mjs`)), 'the initializer is bundled');
     assert.ok(mjs.some((f) => f.endsWith(`${sep}origin${sep}origin.mjs`)), 'the origin is bundled');
+    assert.ok(mjs.some((f) => f.endsWith(`${sep}ops${sep}cost${sep}cost.mjs`)), 'the cost meter is bundled (#6588)');
+    assert.ok(existsSync(join(b, 'ops', 'cost', 'prices.json')), 'with its prices');
+    assert.match(readFileSync(join(b, 'units', 'souls-cost.service'), 'utf8'), /^ExecStart=.* \/usr\/local\/lib\/souls\/ops\/cost\/cost\.mjs sample /m, 'its unit runs the installed meter');
     const bad = [];
     for (const f of mjs) {
       const at = relative(b, f);
@@ -66,6 +70,26 @@ test("every import of every bundled .mjs resolves, where it is installed, to a b
       }
     }
     assert.deepEqual(bad, []);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the watcher's look, as install.sh watch lays it out, imports only files it carries (with the cost meter, #6588)", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'installed-watch-'));
+  try {
+    execFileSync('bash', [join(OPS, 'install.sh'), 'watch', join(tmp, 'w')], { stdio: 'pipe' });
+    const bad = [];
+    for (const f of files(join(tmp, 'w')).filter((x) => x.endsWith('.mjs'))) {
+      for (const s of specifiers(readFileSync(f, 'utf8'))) {
+        if (s.startsWith('node:')) continue;
+        const target = resolve(dirname(f), s);
+        if (!s.startsWith('.') || relative(join(tmp, 'w'), target).startsWith('..') || !existsSync(target)) bad.push(`${relative(tmp, f)}: '${s}'`);
+      }
+    }
+    assert.deepEqual(bad, []);
+    const look = await import(join(tmp, 'w', 'watch', 'look.mjs'));
+    assert.equal(typeof look.costDay, 'function', 'the installed look loads');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
