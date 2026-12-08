@@ -170,12 +170,13 @@ fn group_at() -> ActivityKind {
     k
 }
 
-/// [`group`] whose second role stands in a ring sized by its count (#6481), facing its middle, the first on it too.
+/// [`dance`] (its move on the beat, as the story ring's and the jumping jacks' are) whose second role stands in a ring
+/// sized by its count (#6481), facing its middle, the first on it too.
 fn ring() -> ActivityKind {
     let mut k = ActivityKind {
         name: name(&full(RING)),
         proposal_lasts: 180_000_000,
-        ..group()
+        ..dance()
     };
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Ring,
