@@ -520,12 +520,17 @@ impl Runtime {
                             let fresh = self.resolve(gw,grant,&r.name,sequence).await;
                             if self.valid(gw,grant) {
                                 if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
-                                    for item in &candidates {
-                                        if let Some(item) = checked.extract(&stream,item) {
-                                            let stored = self.store().put(&grant.to_text(),item,now());
-                                            if stored.is_err() { self.gap(grant); } else { self.ring(gw,grant); }
-                                            self.notify();
-                                        }
+                                    let kept: Vec<_> = candidates.iter().filter_map(|item| checked.extract(&stream,item)).collect();
+                                    // #7045: the store syncs each write to disk. It waits on a thread kept for blocking
+                                    // work, never on one of the gateway's own: a slow disk held every socket's answers.
+                                    let n = kept.len();
+                                    let (runtime, g) = (self.clone(), grant.to_text());
+                                    let stored = tokio::task::spawn_blocking(move || {
+                                        kept.into_iter().map(|item| runtime.store().put(&g,item,now()).is_ok()).collect::<Vec<_>>()
+                                    }).await.unwrap_or_else(|_| vec![false; n]);
+                                    for ok in stored {
+                                        if ok { self.ring(gw,grant); } else { self.gap(grant); }
+                                        self.notify();
                                     }
                                 } else { self.gap(grant); }
                             }
