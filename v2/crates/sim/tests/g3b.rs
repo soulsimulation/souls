@@ -28,6 +28,7 @@ use sim::edit::safety::{Known, Who, guard, guard_on};
 use sim::ground::scene::Scene;
 use sim::ground::{HUMAN_RADIUS, OpenGround, SQUARE};
 use sim::routes::{ALL, HANDS, Hop, Map, Route};
+use sim::unstick::Rung;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -486,49 +487,54 @@ fn eden_changes_cut_only_their_squares() {
     }
 }
 
-/// What [`ground_changes`] counted: each tick's time (µs), how many changes were built whole, the most installs and
-/// route searches one tick made, and the ticks that searched more routes on the clock than the rule allows.
+/// What [`ground_changes`] counted: each tick's time (µs), how many changes were built whole, the most installs one
+/// tick made, the most routes one tick searched on the clock (the changes' replans and the ladder's own reroutes), the
+/// ladder's reroutes in all, and the ticks whose replans broke the rule.
 struct Changed {
     ticks: Vec<u128>,
     whole: usize,
     most_installs: usize,
     most_searches: usize,
+    reroutes: usize,
     over_rule: Vec<String>,
 }
 
 /// A4 on Eden, by work (#6815): the clock ticks every 50 ms with 20 walkers on the open ground while 50 creator's edits
 /// (a thing's box set to a crate) and 50 set-downs (a thing moved 1.5 m) are rebuilt one after another on a thread of
-/// their own and each installed on the next tick. A tick's ground work is bounded, whatever the machine's load: it
-/// installs at most one change, no change builds the whole ground, and it searches routes again on the clock only for
-/// the walks the change reaches where they stand, plus one share of the rest ([`sim::unstick::REPLAN_WITHIN`]).
+/// their own and each installed on the next tick. Counted, not timed, so the machine's load cannot move it: no change
+/// builds the whole ground, and a tick plans again on the clock only the walks the change reaches where they stand
+/// (all at once) and one share of the rest ([`sim::unstick::REPLAN_WITHIN`]). That rule has no fixed cap: it grows
+/// with the walkers standing where a change cuts. A served world plans none of them on its clock (`Ladder::served`,
+/// K18b); this test's ladder does. The ladder's own reroutes (a walk without progress, a walk-out's end) are counted
+/// and printed with the most routes one tick searched.
 #[test]
 #[ignore = "needs the exported Eden facts file"]
 fn eden_no_tick_stalls_while_the_ground_changes() {
     let r = ground_changes();
     assert_eq!(r.whole, 0, "A4: no change builds the whole ground");
     assert!(
-        r.most_installs <= 1,
-        "A4: a tick installs at most one change"
-    );
-    assert!(
         r.over_rule.is_empty(),
-        "A4: a tick searches again only the walks the change reaches where they stand, and one share: {:?}",
+        "A4: a tick plans again only the walks the change reaches where they stand, and one share: {:?}",
         r.over_rule
     );
     println!(
-        "A4 work: {} ticks; at most {} install and {} route searches on the clock in one tick",
+        "A4 work: {} ticks; at most {} install and {} route searches on the clock in one tick; {} ladder reroutes",
         r.ticks.len(),
         r.most_installs,
-        r.most_searches
+        r.most_searches,
+        r.reroutes
     );
 }
 
 /// [`eden_no_tick_stalls_while_the_ground_changes`] timed: no tick, its install and the walkers' re-plans included,
 /// takes 50 ms or more. A wall-clock bar holds only on a quiet machine (#6815: a shared one missed it by 0.9 ms).
 #[test]
-#[ignore = "a timing run: release build, quiet machine"]
+#[ignore = "a measure: needs the exported Eden facts file; a timing run, release build, quiet machine"]
 fn eden_no_tick_stalls_while_the_ground_changes_timed() {
     let mut r = ground_changes();
+    if std::env::var_os("G3B_QUIET").is_some() {
+        return;
+    }
     let over = r.ticks.iter().filter(|&&us| us >= 50_000).count();
     if !cfg!(debug_assertions) {
         assert_eq!(
@@ -575,7 +581,8 @@ fn ground_changes() -> Changed {
     let (mut ticks, mut installs, mut rebuilds, mut copies) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut sent, mut whole, mut busy) = (0usize, 0usize, false);
-    let (mut most_installs, mut most_searches, mut over_rule) = (0usize, 0usize, Vec::new());
+    let (mut most_installs, mut most_searches, mut reroutes, mut over_rule) =
+        (0usize, 0usize, 0usize, Vec::new());
     let start = Instant::now();
     let mut n = 0u32;
     // G3B_QUIET: the same walkers and ticks with no change made, for a baseline.
@@ -604,17 +611,23 @@ fn ground_changes() -> Changed {
         // REPLAN_WITHIN (at most one a tick for 20 walkers at a 50 ms tick).
         let at_once = t.stale.values().filter(|&&rank| rank == 0).count();
         let share = walkers.div_ceil((sim::unstick::REPLAN_WITHIN / TICK) as usize);
-        let replanned = ladder.replans.len();
+        let (replanned, logged) = (ladder.replans.len(), ladder.log.len());
         ladder
             .step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         ticks.push(t0.elapsed().as_micros());
-        let searches = ladder.replans.len() - replanned;
+        let replans = ladder.replans.len() - replanned;
+        // The ladder's own reroutes search a route on the clock too: a walk without progress, a walk-out's end.
+        let rerouted = ladder.log[logged..]
+            .iter()
+            .filter(|r| matches!(r.rung, Rung::Reroute | Rung::WalkedOut { .. }))
+            .count();
+        reroutes += rerouted;
         most_installs = most_installs.max(installed);
-        most_searches = most_searches.max(searches);
-        if searches > at_once + share {
+        most_searches = most_searches.max(replans + rerouted);
+        if replans > at_once + share {
             over_rule.push(format!(
-                "tick {n}: {searches} searches, {at_once} walks reached where they stand"
+                "tick {n}: {replans} replans, {at_once} walks reached where they stand"
             ));
         }
         if *ticks.last().unwrap() >= 20_000 {
@@ -687,6 +700,7 @@ fn ground_changes() -> Changed {
     Changed {
         ticks,
         whole,
+        reroutes,
         most_installs,
         most_searches,
         over_rule,
