@@ -1860,6 +1860,147 @@ fn dance_a_dancer_who_walks_off_the_floor_leaves_the_dance_and_joins_again() {
     assert_eq!(first, second, "the same steps, the same world");
 }
 
+/// Every `souls:activity-ended` the log holds, in order: (the node it is told at, its cause, field 1, field 2, field 3).
+fn told_over(store: &Mem) -> Vec<(Id, Cause, Option<Value>, Option<Value>, Option<Value>)> {
+    let mut out = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == sim::forms::OVER {
+                    let f = |k| ev.fields.get(&k).cloned();
+                    out.push((e.envelope.node, e.envelope.cause, f(1), f(2), f(3)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #6929: a dance says it is over. The DJ plays the deck and a dancer joins; the DJ's `stop_the_music`, the form
+/// its entry says `ends` the dance, tells each member at its own body that it is over (`souls:activity-ended`: the
+/// floor, why by the entry's words, `eden:the_music_stopped`, and the one command each sends next, `souls:leave`),
+/// caused by the DJ's intent. Each then leaves by its role's own leave, and ends free: no role link left on the floor,
+/// neither body in it, and the dancer walks away. Before the end nobody is told anything.
+#[test]
+fn dance_the_music_stopping_tells_every_member_it_is_over_and_each_leaves_free() {
+    let (world, store, initial, _) = hall_world(
+        "dance-over",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(
+        w1(),
+        1,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, 900, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ plays: {done:?}");
+    let (done, t, seated) = join_the_dance(&world, w2(), 1, t);
+    let r = replay(&initial, &store);
+    println!(
+        "dance over: DJ playing, dancer joined {done:?} by tick {t}, seated {seated:?}, dancers {}, DJs {}",
+        dancers(&r),
+        linked(&r, dance_floor(), "dj")
+    );
+    assert!(matches!(done, Some(Ok(_))), "dancing: {done:?}");
+    assert_eq!((dancers(&r), linked(&r, dance_floor(), "dj")), (1, 1));
+    assert!(told_over(&store).is_empty(), "nothing is over yet");
+
+    let stop = intent_bytes(
+        w1(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, stop)));
+    assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
+    let told = told_over(&store);
+    println!("dance over: told {told:?}");
+    let at: Vec<Id> = told.iter().map(|t| t.0).collect();
+    assert_eq!(
+        at,
+        vec![w1(), w2()],
+        "each member is told at its own body, the DJ and the dancer"
+    );
+    for (_, cause, thing, why, next) in &told {
+        assert!(
+            matches!(cause, Cause::Intent(_)),
+            "caused by the DJ's stop: {cause:?}"
+        );
+        assert_eq!(thing.as_ref(), Some(&dance_floor().to_value()), "the floor");
+        assert_eq!(
+            why.as_ref(),
+            Some(&Value::Text(name("eden:the_music_stopped")))
+        );
+        assert_eq!(next.as_ref(), Some(&Value::Text(name("souls:leave"))));
+    }
+    assert_eq!(told[0].1, told[1].1, "one cause");
+
+    // Each leaves by its role's own leave: the DJ's, the dancer's.
+    let leave = intent_bytes(
+        w1(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ leaves: {done:?}");
+    let leave = intent_bytes(
+        w2(),
+        2,
+        "eden:leave_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(matches!(done, Some(Ok(_))), "the dancer leaves: {done:?}");
+    let r = replay(&initial, &store);
+    println!(
+        "dance over: both left by tick {t}, seated {seated:?}, dancers {}, DJs {}, parents {:?} {:?}",
+        dancers(&r),
+        linked(&r, dance_floor(), "dj"),
+        parent(&r, w1()),
+        parent(&r, w2())
+    );
+    assert!(
+        seated.is_empty(),
+        "nobody on the floor's places: {seated:?}"
+    );
+    assert_eq!(
+        (dancers(&r), linked(&r, dance_floor(), "dj")),
+        (0, 0),
+        "no role link left"
+    );
+    for w in [w1(), w2()] {
+        assert_ne!(
+            parent(&r, w).0,
+            Some(dance_floor()),
+            "{w:?} is off the floor"
+        );
+    }
+    let walk = intent_bytes(w2(), 3, "eden:walk", Some(ground()), point(at2()));
+    let (done, t, _) = run_to(&world, t + 600, Some((t + 1, walk)));
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "the dancer walks away, free: {done:?}"
+    );
+    assert_eq!(told_over(&store).len(), 2, "told once");
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
+    world.stop();
+}
+
 /// A dancer who leaves the floor by another act, here the pool table's `play` (a form of another thing), is no
 /// longer one of the floor's dancers, from the tick it leaves its place; it is the table's player.
 #[test]

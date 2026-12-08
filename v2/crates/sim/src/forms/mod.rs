@@ -595,7 +595,7 @@ fn slots_taken(
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { .. } | E::Unlink { all: false, .. } | E::Set { .. }
+                E::Link { .. } | E::Unlink { all: false, .. } | E::Set { .. } | E::End { .. }
             )
         });
     let mut taken: Vec<(Id, u64)> = steps
@@ -609,6 +609,49 @@ fn slots_taken(
     taken.sort_unstable();
     taken.dedup();
     taken
+}
+
+/// The event an activity over tells each member (#6929), the one an activity ended without a member's leave tells
+/// (`crate::activity::ENDED`): `{1: the thing, 2: why (the entry's words, by key), 3: the command each sends next}`.
+pub const OVER: &str = crate::activity::ENDED;
+/// What each member of an activity that is over sends next: its own `leave` of the thing in field 1.
+pub const LEAVE: &str = "souls:leave";
+
+/// The entries that tell `members` of `thing`'s activity that it is over, `why` (#6929): one at each member's own
+/// node, seen as that node is, in the order given; one at the thing when nobody holds a role, so the effect is still
+/// written once. A member no longer in the tree is not told.
+fn over(
+    tree: &Tree,
+    members: &[Id],
+    thing: Id,
+    why: &Name,
+) -> Vec<(Id, replica::world_model::Audience, Option<Event>)> {
+    let event = || Event {
+        name: name(OVER),
+        fields: BTreeMap::from([
+            (1, thing.to_value()),
+            (2, Value::Text(why.clone())),
+            (3, Value::Text(name(LEAVE))),
+        ]),
+        changes: Vec::new(),
+        rest: Rest::new(),
+    };
+    let told: Vec<_> = members
+        .iter()
+        .filter_map(|m| {
+            tree.handle(*m)
+                .and_then(|h| tree.node(h))
+                .map(|n| (*m, n.audience(), Some(event())))
+        })
+        .collect();
+    if told.is_empty() {
+        let audience = tree
+            .handle(thing)
+            .and_then(|h| tree.node(h))
+            .map_or(replica::world_model::Audience::Everyone, |n| n.audience());
+        return vec![(thing, audience, None)];
+    }
+    told
 }
 
 /// Whether a form with `steps` and `effects` only goes to its thing and stays there a while (a warm by a campfire, a
@@ -2112,6 +2155,41 @@ impl Forms {
                 now: at,
                 stocks: &self.stocks,
             };
+            // #6929: an activity over is told to each member at its own node, the effect's key on the first.
+            if let form_runner::Effect::End { why, roles } = e {
+                let view = amounts::View {
+                    tree,
+                    out: &self.out,
+                };
+                let told = over(tree, &links::holders(&view, fr.node, roles), fr.node, why);
+                keys.push((id, n));
+                for (i, (node, audience, ev)) in told.into_iter().enumerate() {
+                    let key = (i == 0).then(|| Event {
+                        name: name(KEY),
+                        fields: BTreeMap::from([
+                            (1, Value::Uint(n)),
+                            (2, int(fr.intent.expiry)),
+                            (3, Value::Bytes(fr.intent.digest.to_vec())),
+                        ]),
+                        changes: Vec::new(),
+                        rest: Rest::new(),
+                    });
+                    self.out.push(Effect {
+                        envelope: Envelope {
+                            sequence: 0,
+                            at,
+                            cause: Cause::Intent(id),
+                            actor: fr.intent.actor,
+                            audience,
+                            node,
+                        },
+                        body: Body::Changes(Vec::new()),
+                        events: Some(key.into_iter().chain(ev).collect()),
+                        rest: Rest::new(),
+                    });
+                }
+                continue;
+            }
             let made = pin_made(self.header.as_ref(), e);
             let entries = match cx.entries(mint, made.as_ref().unwrap_or(e)) {
                 Ok(x) => x,

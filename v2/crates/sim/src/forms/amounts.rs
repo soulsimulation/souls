@@ -530,6 +530,7 @@ impl Cx<'_> {
             | Bound::Unlink { .. }
             | Bound::Timer { .. }
             | Bound::Timed { .. }
+            | Bound::End { .. }
             | Bound::Here => Vec::new(),
             Bound::Transfer { from, into, .. } => vec![self.of(*from), self.of(*into)],
             Bound::Make { .. } => vec![self.node],
@@ -815,6 +816,12 @@ impl Cx<'_> {
                     }]),
                 )])
             }
+            // Told by the forms' own writer (`Forms::emit`, #6929), each member at its node: here it changes nothing.
+            Bound::End { .. } => Ok(vec![(
+                self.node,
+                Audience::Everyone,
+                Body::Changes(Vec::new()),
+            )]),
             Bound::Here => match self.view.at(self.body) {
                 Some(f) if f.node == self.node && f.slot.is_some() => refuse(
                     "body-seated",
