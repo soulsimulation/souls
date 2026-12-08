@@ -864,8 +864,9 @@ impl Skill for Route {
         // Let into a link taken in turns and held HOLD ticks in a row, the bodies at rest that wait for that link
         // give way to it too: held at an edge whose line to the link's end passes one of them, it no longer slides
         // on into that body's whole space (#6185), and no other way leads to the end it was let into.
-        self.let_in_held = if granted && self.short {
-            self.let_in_held + 1
+        // Once so, it stays so until it is inside: the step it then takes is not held.
+        self.let_in_held = if granted && (self.short || self.let_in_held >= HOLD) {
+            (self.let_in_held + 1).min(HOLD)
         } else {
             0
         };
