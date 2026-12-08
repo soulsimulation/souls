@@ -9,6 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CHARACTER_WIRE } from './character-wire.ts';
 import { templateFromGltf, type Template } from './people.ts';
 import { TakePeople } from './take-replay.ts';
+import { walkTotals } from './take-walk.ts';
 import type { HumanViews } from './humans.ts';
 import { sampleTake } from '../../engine/take/replay.ts';
 import type { Take } from '../../engine/take/types.ts';
@@ -48,12 +49,14 @@ function body(jump = false): Body {
 function player(b: Body, source: Template) {
   const frame = { rulesVersion: 'seat-approach/1', datetime: '2026-06-01T12:00:00.000Z' };
   const takes = Array.from({ length: 10 }, (_, i) => chunkOf([b], B / TICK_US + i * TICKS, frame).take as unknown as Take);
+  // the metres walked in the chunks before each, as the page carries a walker's gait across chunks (chapter-set.ts)
+  const offsets = takes.map((_, i) => takes.slice(0, i).reduce<Record<string, number>>((o, t) => { for (const [id, m] of Object.entries(walkTotals(t))) o[id] = (o[id] ?? 0) + m; return o; }, {}));
   const p = new TakePeople(takes[0]); p.setTemplates([source]); p.setWaterHistory(takes);
   const views = (p as unknown as { humans: { views: Map<string, { rig: { holder: THREE.Object3D } }>; clear: HumanViews['clear'] } }).humans;
   const V = () => new THREE.Vector3();
   const at = (s: number) => {
     const i = Math.min(9, Math.floor(s + 1e-9)), take = takes[i];
-    p.setTake(take); p.setWaterHistory(takes); p.show(s - i, s);
+    p.setTake(take, offsets[i]); p.setWaterHistory(takes); p.show(s - i, s);
     const holder = views.views.get(b.entity)!.rig.holder; holder.updateMatrixWorld(true);
     const bone = (name: string) => holder.getObjectByName(name)!.getWorldPosition(V());
     const local = holder.worldToLocal(bone('Hips'));
