@@ -13,8 +13,8 @@ const names = files => jobsFor(files).include.map(j => j.name);
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
 // Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
-/** BY_DIFF less the pick-up check and the playtest tests, which only their own paths select (K36b, #6669). */
-const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest');
+/** BY_DIFF less the pick-up check, the playtest tests and the decoder tests, which only their own paths select (K36b, #6669, #5744). */
+const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder');
 
 /** The parallel legs of a kind split by test-legs.mjs (launcher-0 ...), in matrix order. */
 const LEGS = kind => JOBS.filter(j => j.kind === kind).map(j => j.name);
@@ -81,7 +81,7 @@ test('routing: the server shards and the long legs go to CI_HEAVY_RUNNER; the sh
 
 test('routing: the short legs go to CI_LIGHT_RUNNER when set; native and latency keep their wall-time budgets hosted', () => {
   const light = JOBS.filter(j => j.light).map(j => j.name).sort();
-  assert.deepEqual(light, ['client-cli', 'kinds', 'pickup', 'playtest', 'playtest-nightly', 'soul-tools', 'types-web', 'web']);
+  assert.deepEqual(light, ['client-cli', 'decoder', 'kinds', 'pickup', 'playtest', 'playtest-nightly', 'soul-tools', 'types-web', 'web']);
   for (const job of JOBS) assert.deepEqual(runnerFor(job, 'souls-heavy', 'souls-light'), job.heavy ? 'souls-heavy' : job.light ? 'souls-light' : 'ubuntu-latest', job.name);
   for (const kind of ['native', 'latency']) assert.equal(runnerFor(JOBS.find(j => j.kind === kind), 'souls-heavy', 'souls-light'), 'ubuntu-latest', kind);
   assert.ok(jobsFor(['package.json']).include.some(j => j.light === true), 'the flag reaches the matrix');
@@ -122,11 +122,18 @@ test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; 
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
 });
 
+test('#5744: the decoder job runs on a replica, lockfile or decoder-test change and in the full runs, never on other launcher or page files', () => {
+  for (const f of ['v2/crates/replica/src/intents.rs', 'v2/Cargo.lock', 'tools/world-launcher/canonical-appearance.mjs', 'tools/world-launcher/canonical-appearance.test.mjs', 'apps/web/src/v2-engine/creator-build.ts', 'apps/web/src/v2-engine/creator-build.test.ts']) assert.ok(names([f]).includes('decoder'), f);
+  for (const f of ['tools/world-launcher/server.mjs', 'apps/web/src/v2-engine/bridge.ts', 'v2/crates/sim/src/lib.rs', 'pnpm-lock.yaml', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes('decoder'), f);
+  assert.ok(names(null).includes('decoder'), 'the daily and manual full runs run it');
+});
+
 const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-edit', 'v2-wasm', 'v2-client'];
 test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing else (K15, #2637)', () => {
-  for (const files of [['v2/x.rs'], ['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock']]) {
-    assert.deepEqual(names(files), V2_NAMES, files.join());
-    assert.deepEqual(jobsFor(files).include.map(j => j.leg), V2_LEGS);
+  // the lockfile also selects the decoder tests (#5744), which build the replica package it pins
+  for (const [files, also] of [[['v2/x.rs'], []], [['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock'], ['decoder']]]) {
+    assert.deepEqual(names(files), [...V2_NAMES, ...also], files.join());
+    assert.deepEqual(jobsFor(files).include.filter(j => j.kind === 'v2').map(j => j.leg), V2_LEGS);
     assert.equal(jobsFor(files).scope, 'none');
     assert.equal(smokeFor(files), false);
   }
@@ -153,7 +160,7 @@ test('affected paths: a page-only change runs the client and rust legs; the page
 });
 test('affected paths: a Rust, workspace or v2 tools change runs every v2 leg and nothing else', () => {
   for (const f of ['v2/crates/sim/src/lib.rs', 'v2/Cargo.lock', 'v2/Cargo.toml', 'v2/clippy.toml', 'v2/rust-toolchain.toml', 'v2/tools/ci.sh', 'v2/tools/ops/stores.json', 'v2/newdir/x.rs'])
-    assert.deepEqual(plan([f, 'changes/x.md']).matrix, V2_NAMES, f);
+    assert.deepEqual(plan([f, 'changes/x.md']).matrix, f === 'v2/Cargo.lock' ? [...V2_NAMES, 'decoder'] : V2_NAMES, f);
 });
 test('affected paths: content the v2 world loads runs every v2 leg; other content does not', () => {
   for (const f of ['content/kinds/seating/bench.json', 'content/moves/sit.json', 'content/worlds/eden/map.json']) assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), V2_NAMES, f);
@@ -499,7 +506,7 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'apps/server/src/world.ts', 'changes/server.md'].join(','), '--event', 'merge_group');
-  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && j.name !== 'pickup' && j.name !== 'playtest').map(j => j.name), 'true']);
+  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_NO_PIN.includes(j.name)).map(j => j.name), 'true']);
 });
 
 test('v2-worldd-nightly, v2-worldd-slots and v2-worldd-rack run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {

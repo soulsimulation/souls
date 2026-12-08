@@ -176,7 +176,7 @@ jobs:
     # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
     # which reads qualify's result, does not count it.
     continue-on-error: ${{ matrix.report || false }}
-    timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
+    timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
@@ -220,8 +220,9 @@ jobs:
         if: matrix.kind != 'v2'
         run: node tools/world-launcher/soul/inline.mjs
       # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it and the lockfile.
+      # The decoder job (#5744) too, for the replica WASM package it builds.
       - name: Install the pinned Rust toolchain
-        if: matrix.kind == 'v2'
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
         working-directory: v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -231,7 +232,7 @@ jobs:
       # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below).
       - name: Restore cargo cache
         id: cargo-cache
-        if: matrix.kind == 'v2'
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -371,6 +372,27 @@ jobs:
             v2)
               # Engine v2 (K15, #2637): not a gate step; picked by ci-scope.mjs from its own paths
               bash v2/tools/ci.sh "$V2_LEG"
+              ;;
+            decoder)
+              # #5744: the two tests that read a built replica WASM package (SOULS_REPLICA_PKG) and skip without one. Build
+              # it as timed-run.yml does (no `vectors` feature), run both, and fail if either skipped. Never saves the cache.
+              set -o pipefail
+              (
+                cd v2
+                channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+                rustup target add wasm32-unknown-unknown --toolchain "$channel"
+                bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+                cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+                cargo build -p replica --release --target wasm32-unknown-unknown --locked
+                target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+              )
+              export SOULS_REPLICA_PKG="$PWD/v2/target/wasm-load/pkg"
+              out="$RUNNER_TEMP/decoder"; mkdir -p "$out"
+              node --test --test-reporter=tap tools/world-launcher/canonical-appearance.test.mjs | tee "$out/launcher.tap"
+              node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap apps/web/src/v2-engine/creator-build.test.ts | tee "$out/web.tap"
+              if grep -E '# SKIP( |$)|^# skipped [1-9]' "$out/launcher.tap" "$out/web.tap"; then
+                echo "::error::a decoder test skipped: SOULS_REPLICA_PKG must hold the built replica package (#5744)"; exit 1
+              fi
               ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
