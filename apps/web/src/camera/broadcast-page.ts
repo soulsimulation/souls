@@ -117,7 +117,11 @@ export class BroadcastStage {
     const souls = input.members.filter((m) => !!f.entities[m.id]);
     const asked = 'scale' in b ? b as Step : null;
     const opens = asked ? seq!.opens(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
-    if ((b.fresh || opens) && b !== this.beat) input.fresh = true;
+    // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
+    // its beat runs, and chosen afresh on its first frame
+    const close = asked?.scale === 'C' && b.kind !== 'scene';
+    if (close) input.close = true;
+    if ((b.fresh || opens || close) && b !== this.beat) input.fresh = true;
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     this.beat = b; this.shownKey = choice.key;
@@ -130,7 +134,9 @@ export class BroadcastStage {
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(asked ? { ask: { scale: asked.scale, move: asked.move } } : {}) });
     this.planned = out;
-    this.moved = m.move ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
+    // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
+    // planner's own lens, and no close measured C)
+    this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move, souls: shows, ...(asked ? { scale: asked.scale } : {}) };

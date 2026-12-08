@@ -9,7 +9,7 @@ export const newCamera = (): boolean => typeof location !== 'undefined' && new U
  *  their shots at 75 to 85% of the air time. Off until the planner films a story with its moving and close shots (#6507). */
 export const storiesFirst = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('director') === 'stories';
 /** #6509: `?shots=sequences` (off by default): Broadcast covers a choice by sequences of scales and moves
- *  (camera/broadcast-sequences.ts). Off until its closes measure C and its repeats are back at the programme's. */
+ *  (camera/broadcast-sequences.ts). Its closes measure C since #6939; off until its repeats are back at 15% or less. */
 export const sequencesOn = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('shots') === 'sequences';
 /** `?camera-log=1` with `?camera=old` (C12): the camera log takes the stream itself, to read riding and rooms
  *  from the world's tree on the old camera too (log.ts). With the new camera the log reads the new Follow's tree. */
