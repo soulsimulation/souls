@@ -288,6 +288,7 @@
               {"change": "reparent", "node": "b1", "to": {"node": "room"}}
             ],
             "events": [
+              {"event": "eden:passed_the_turn", "node": "t1", "changes": []},
               {"event": "eden:left_the_game", "node": "t1", "changes": [0]},
               {"event": "eden:stood_up", "node": "t1", "changes": [1]}
             ],

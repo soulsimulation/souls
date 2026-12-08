@@ -23,6 +23,9 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
   - a home folder of its own: `HOME` is a new empty folder (so `~/souls` is the walk's, never yours, and the agent's
     first command finds no client), and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at your
     configuration; its working folder is inside that home;
+  - its sign-in: where the keychain cannot store a login, export `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived token
+    `claude setup-token` prints) before the walk; it passes to the agent and is cut from every log, transcript and
+    report. The walk's first log line names the route it found (`sign-in: token` or `sign-in: config folder`), never the token;
   - `claude -p --setting-sources project --permission-mode default --permission-prompt-tool mcp__person__answer
     --output-format stream-json --verbose` run in that folder, so no hooks, plugins, user settings or this repo's
     `AGENTS.md` reach it, and every approval dialog the app would show goes to the person's hand

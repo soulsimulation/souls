@@ -11,14 +11,16 @@ import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
-import { freshOpening, inView, Programme, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
+import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 
-/** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. */
-export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | null; souls: string[]; scale?: Scale };
+/** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. `move`:
+ *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the
+ *  stage and taken this beat. */
+export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | 'arc' | 'push' | null; souls: string[]; scale?: Scale };
 /** #6577: a beat that is a move round the story (`move: 'round'`): reported, not planned; the caller films it with the
  *  group tracker (broadcast-tracking.ts), or refuses it (`refuse`). `souls`: the scene's Souls drawn, its focus first. */
 export type StageRound = { round: Step; lead: string; souls: string[] };
@@ -52,10 +54,12 @@ export class BroadcastStage {
   private rounded = false;
   /** The frame (the caller's `now`) last played. */
   private frameAt = NaN;
+  /** #6512: the trajectories asked of the planner, beat by beat. */
+  private readonly traj: Trajectories;
 
   /** `sequences` (#6509, unless `?shots=timetable`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
-  constructor(seed: number, sequences?: Sequences) { this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
+  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
@@ -94,7 +98,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.rounded = false;
+    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.rounded = false; this.traj.reset();
   }
 
   /** #6577: the move round the story showed its first frame (its beat runs from now); or there is none clear (the
@@ -171,7 +175,12 @@ export class BroadcastStage {
     if (close) input.close = true;
     if ((b.fresh || opens || close) && b !== this.beat) input.fresh = true;
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
+    // #6512: the trajectory asked of the planner (a walker's travelling shot, an arc round a still subject), and its answer
+    const lead = input.members[0], doing = lead ? f.entities[lead.id]?.activity : null;
+    const ask = this.traj.ask(b, asked, input, this.follow.planner.last, typeof doing === 'string' && WALKING.test(doing), eye, now, prior, this.follow.space);
+    if (ask) input.prefer = ask;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
+    this.traj.answer(this.follow.planner.preferred);
     this.beat = b; this.shownKey = choice.key;
     // (#6510: a close of the sequences, or their closing wide; on the programme, a member filmed closer)
     if ('scale' in b ? b.scale === 'C' || b.why === 'closing' : b.kind === 'member') this.closedKey = choice.key;
@@ -189,7 +198,7 @@ export class BroadcastStage {
     this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
-    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move, souls: shows, ...(asked ? { scale: asked.scale } : {}) };
+    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move ?? this.traj.took, souls: shows, ...(asked ? { scale: asked.scale } : {}) };
   }
 }
 

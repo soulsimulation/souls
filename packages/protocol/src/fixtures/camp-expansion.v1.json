@@ -1,0 +1,19 @@
+{
+  "rulesVersion": "sim-mars/1+mars-engine/1+mars-assembly/3+activities/31+bodies/1+crew-removal/1+arrival-clearance/1",
+  "transition": {
+    "contract": "camp-ground-expansion/1",
+    "tick": 37,
+    "fromRulesVersion": "sim-mars/1+mars-engine/1+mars-assembly/3+activities/31+bodies/1+crew-removal/1+arrival-clearance/1",
+    "toRulesVersion": "sim-mars/1+mars-engine/1+mars-assembly/3+activities/31+bodies/1+camp-ground-expansion/1+crew-removal/1+arrival-clearance/1",
+    "fromBase": {
+      "campus": "eden-camp",
+      "staticHash": "0c3f943383487974006313c844dda5e802e4cfa3e974280dcd5eef52ae25126a"
+    },
+    "toBase": {
+      "campus": "eden-camp-ground-eight/1",
+      "staticHash": "876f7d5e3a8577b780d9c3f099152c47c11eccc0e9609bda7592298431ca4c74"
+    },
+    "fromNativeHash": "29f60e4a996776e4643a0505c2d2651382cd4975dd112d03c779b4c9b7b1d012",
+    "additionsHash": "1fbe32cb3acf4c0f1bc2f993e9d121433f5107645eea2e658952333d0a68d6a9"
+  }
+}

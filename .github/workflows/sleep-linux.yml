@@ -15,6 +15,8 @@ on:
       - v2/crates/supervisor/src/sleep.rs
       - v2/crates/supervisor/src/alarm.rs
       - v2/crates/supervisor/src/wake.rs
+      - v2/crates/supervisor/src/health.rs
+      - v2/tools/ops/world-stop.sh
       - v2/crates/supervisor/runs/sleep-and-wake.sh
       - v2/tools/ops/install.sh
       - v2/tools/ops/units/souls-alarms.service
@@ -90,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [quiet, burst, kill, intent]
+        mode: [quiet, burst, kill, intent, stopped]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -101,5 +103,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
           cargo build --release --locked -q -p supervisor --bin supervisor --example sleeper
       - name: sleep-and-wake.sh ${{ matrix.mode }}
+        # `bash` sets pipefail: without it the step takes tee's status and a mode that misses its bar passes.
+        shell: bash
         run: |
           sudo O1_BIN="$GITHUB_WORKSPACE/v2/target" bash v2/crates/supervisor/runs/sleep-and-wake.sh ${{ matrix.mode }} | tee -a "$GITHUB_STEP_SUMMARY"

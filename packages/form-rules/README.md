@@ -150,7 +150,10 @@ zero the same way; `reparent` moves the actor, the thing or a `thing` argument i
 on the ground or a surface is Engine v2's set-down, E4), with the id `<receipt>.<n>` and the fields its `set` names (a value, or the
 choice a value argument made; refused as `bad_input` if the made kind has no such field or value); `link` / `unlink` join the
 actor to the thing, and `unlink` with `from: "all"` frees every end of the link on this thing, one `unlink` change
-each, sorted (none when it has none). Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
+each, sorted (none when it has none). An `unlink` of the actor's own end with none to take down changes nothing, as the
+engine's, except of the form's own `who` link (`not_linked`: the world refuses such an actor before the form). A `link`
+`from: {"next": <role>}` (#6485) links the holder of that role who joined next after the actor, wrapping to the first:
+the role's ends on the thing are in joining order, and an actor who holds no such role is refused `not_linked`. Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
 done refuses the whole form with `{verdict: "no", reason, effect, detail}`.
 
 A stock's take (an entry's `stock` section names the form, [#2851](https://github.com/soulsimulation/souls/issues/2851))

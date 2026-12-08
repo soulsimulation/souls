@@ -2160,3 +2160,45 @@ fn i6520_an_answer_for_a_run_that_ended_is_dropped_with_its_ask_and_plan() {
     );
     assert!(m.back.is_empty(), "the answer is taken off the queue");
 }
+
+/// #6485: the away rule takes a member out of a thing only where the thing's own leave passes a link on (a turn): the
+/// card table's `leave` for a `player`, which hands the turn to the next player. A thing whose leave passes nothing on
+/// (the chess table's, the piano's, the stage's) is left as it was, and a Soul holding no link the leave is for is not
+/// taken out.
+#[test]
+fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
+    use skills::form_runner::Effect as E;
+    let table = content_entry("games/card_table");
+    let held = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let leave = passing_leave(&table, "eden:card_table", &held(&["eden:player"]))
+        .expect("the table's leave");
+    assert!(
+        matches!(&leave[0], E::Unlink { ty, to: Some(r), all: false, .. }
+        if ty.as_str() == "eden:turn" && r.as_str() == "eden:player")
+    );
+    assert!(passing_leave(&table, "eden:card_table", &held(&["eden:turn"])).is_none());
+    assert!(passing_leave(&table, "eden:card_table", &held(&[])).is_none());
+    for (path, plain_links) in [
+        ("games/chess_table", vec!["white", "black"]),
+        ("rest/piano", vec!["player"]),
+        ("floors/stage", vec!["on_stage"]),
+    ] {
+        let entry = content_entry(path);
+        let kind = entry.get("kind").and_then(Json::str).expect("a kind");
+        let links: Vec<String> = plain_links
+            .iter()
+            .map(|l| replica::audience::link_type(kind, l))
+            .collect();
+        // It has a form for those links (its leave), and that leave passes nothing on.
+        let forms = entry.get("forms").and_then(Json::obj).expect("forms");
+        assert!(
+            forms.iter().any(|(_, g)| g
+                .get("who")
+                .and_then(|w| w.get("link"))
+                .and_then(Json::str)
+                .is_some_and(|w| links.contains(&replica::audience::link_type(kind, w)))),
+            "{path}: a form for its links"
+        );
+        assert!(passing_leave(&entry, kind, &links).is_none(), "{path}");
+    }
+}
