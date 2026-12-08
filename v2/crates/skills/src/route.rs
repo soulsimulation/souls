@@ -136,6 +136,8 @@ pub const GIVE: u32 = 20;
 pub const GIVE_MOST: u32 = 100;
 /// A yielding walker stands this many ticks while the lower id holding it is near.
 pub const BACK: u32 = 10;
+/// How many of the points it stood at lately a walker keeps, the way it came (#6185): two seconds of walking.
+pub const TRAIL: usize = 40;
 
 /// The turns a stalled step is tried at, in order: none, then 45 degrees either way, then 70 either way (cosine and
 /// sine in thousandths).
@@ -201,6 +203,8 @@ pub struct Route {
     rounded: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
+    /// Where it stood lately on this node, oldest first, at most [`TRAIL`]: the way it came (#6185).
+    trail: Vec<Vec3>,
     /// The line of the ground edge it slid along lately, the way into the edge (the part of its step the mover took
     /// off), and the ticks it is still taken to be there.
     slide: Option<([i64; 2], [i64; 2], u32)>,
@@ -244,6 +248,7 @@ impl Route {
             vain: Vec::new(),
             rounded: Vec::new(),
             seen: Vec::new(),
+            trail: Vec::new(),
             slide: None,
             short: false,
             landed: None,
@@ -564,6 +569,7 @@ impl Skill for Route {
             self.mark(host, body, None);
             // Its move while held is the world's, not a step of its own the mover slid.
             (self.last, self.slide) = (None, None);
+            self.trail.clear();
             return Progress::Going;
         }
         // The shoulder turn (N10's rung): the still bodies the world named as it began, to squeeze past (E16).
@@ -591,6 +597,7 @@ impl Skill for Route {
                 (Crossing::Carried, false) => {
                     self.crossing = None;
                     (self.last, self.slide) = (None, None);
+                    self.trail.clear();
                     self.leg += 1;
                     self.landed = Some(p);
                     return Progress::Going;
@@ -1090,6 +1097,16 @@ impl Skill for Route {
                             self.detour = Some((m, self.leg, DETOUR_TICKS));
                             self.yielding = None;
                             self.rounded.push(b.id);
+                        } else if !wait
+                            && self.slide.is_some()
+                            && let Some(q) = self.came_back(host, p, b.position, &near)
+                        {
+                            // Held at that edge with no gap ahead either: a step back the way it came, along the
+                            // points it stood at, and from there it looks for a way round again. A step back away
+                            // from its aim can run into the edge's corner; the way it came cannot.
+                            self.detour = Some((q, self.leg, DETOUR_TICKS));
+                            self.yielding = None;
+                            self.retry = Some(b.position);
                         }
                     }
                 }
@@ -1108,6 +1125,12 @@ impl Skill for Route {
                 self.slide.map(|(t, n, k)| (t, n, k)), self.detour.map(|(s, _, l)| (s.x / 1000, s.z / 1000, l)), self.blocked, wait, self.short,
                 self.rounded.iter().map(|i| i.counter()).collect::<Vec<_>>(), nb
             );
+        }
+        if self.trail.last() != Some(&p) {
+            if self.trail.len() >= TRAIL {
+                self.trail.remove(0);
+            }
+            self.trail.push(p);
         }
         self.last = Some((p, step, turn));
         walk(host, step);
@@ -1251,6 +1274,25 @@ impl Route {
             self.clear_to(p, m, near, Some(b))
                 && matches!(host.ask(&Ask::Toward { from: body, to: m }), Some(Answer::Point(q)) if q.x == m.x && q.z == m.z)
         })
+    }
+
+    /// For a walker held at a ground edge by `b`, with no way round, no step back and no gap ahead: the latest point it
+    /// stood at, at least a way round's pass from where it stands and farther from `b`, that a straight walk reaches
+    /// clear of every body (#6185). It stood there, so it is ground it may stand on.
+    fn came_back(&self, host: &mut dyn Host, p: Vec3, b: Vec3, near: &[Near]) -> Option<Vec3> {
+        let body = host.body();
+        let pass = 2 * self.room + SLACK + PASS;
+        let from_b = |q: Vec3| len([q.x - b.x, q.z - b.z]);
+        self.trail
+            .iter()
+            .rev()
+            .copied()
+            .filter(|q| len([q.x - p.x, q.z - p.z]) >= pass && from_b(*q) > from_b(p))
+            .filter(|q| self.clear_to(p, *q, near, None))
+            .take(3)
+            .find(|q| {
+                matches!(host.ask(&Ask::Toward { from: body, to: *q }), Some(Answer::Point(a)) if a.x == q.x && a.z == q.z)
+            })
     }
 
     /// Whether a straight walk from `p` to `s` keeps out of every near body's space: no point of it comes nearer a
