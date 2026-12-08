@@ -18,6 +18,7 @@ A take is **stepped** by default (#6992):
 3. The page's clock (Playwright's clock: `requestAnimationFrame`, timers and `performance.now`) is paused and run on
    one output frame at a time.
 4. Each frame is read from the canvas once it is drawn.
+5. The page's `Math.random` runs from one fixed seed, so the same span renders the same way twice.
 
 A 60 fps clip therefore has 60 drawn moments a second, however slowly the machine draws. A busy page on a shared GPU
 drew about 8. The take takes longer than the clip, and has no sound.
