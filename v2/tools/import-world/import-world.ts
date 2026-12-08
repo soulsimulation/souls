@@ -19,7 +19,7 @@ const ROOT = resolve(import.meta.dirname, '../../..');
 
 /** The export's command line for one backup: node, its permission grants, the exporter and its arguments. */
 export function exportArgv(backup: string, out: string, map: string, world = '', assets = ''): string[] {
-  const read = ['packages/', 'node_modules/', 'v2/tools/import-eden/export/', 'v2/tools/import-world/export/', 'worlds/core-assets/'].map((p) => join(ROOT, p));
+  const read = ['packages/', 'node_modules/', 'v2/tools/import-eden/export/', 'v2/tools/import-world/export/', 'worlds/core-assets/', 'content/kinds/'].map((p) => join(ROOT, p));
   read.push(resolve(map));
   read.push(resolve(backup));
   if (assets) read.push(`${resolve(assets)}/`);
