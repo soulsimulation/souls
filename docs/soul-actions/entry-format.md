@@ -367,6 +367,12 @@ A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a membe
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to eight.
+A role whose `places` stand it in `"shape": "pairs"` on open ground (#6491) pairs the activity's members in the order
+they join (0 and 1, 2 and 3), and the activity's node says who is whose partner (its field 5). Each pair keeps its own
+two places, partners facing across `apart_mm` and each pair `apart_mm` from the next, filled from the middle outward;
+on the beat each member's move is aimed at its partner instead of its own body. A held move then lasts while both stay:
+when one leaves, only its partner's hold is let go, the partner keeps its place and waits, and the next to join takes
+the free place facing it (`together/partner_dance.json`).
 `"follows": true` (0.135 G2) marks the role whose member follows the other's: once the offer is accepted, the follower's
 own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1 to 2.5 m behind, until either
 leaves, the follower acts on its own, or the order ends (`follow`).
