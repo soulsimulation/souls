@@ -149,7 +149,7 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
     for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
     for (const p of plansIn()) {
       const a = await god('apply-batch', p.file);
-      log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''}`}`);
+      log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''} ${JSON.stringify(a).slice(0, 600)}`}`);
     }
     const yard = await stageLive(god, () => {}, YARD);
     log(`rack yard: ${yard.ok ? 'placed' : `NOT PLACED ${JSON.stringify(yard.failed).slice(0, 200)}`}`);
