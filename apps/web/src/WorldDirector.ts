@@ -678,7 +678,9 @@ export class WorldDirector {
     const worth = all.filter(c => effective(c) >= LANDMARK_SCORE);
     // #6507: the hard bounds come first; the draw (the lean, the floor's pool) is among what they leave
     const bounded = this.bounded(worth.length ? worth : all, input);
-    const best = this.returnOrView(bounded.waived, input, floor) ? null : this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
+    // (#6883: and rather than cut to a return, the subject on screen stays while it may: staying is no return)
+    const stay = bounded.waived === 1 && !!curNow && !this.isCooling(curNow.key);
+    const best = this.returnOrView(bounded.waived, input, floor) || stay ? null : this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
     // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
     if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9) && !(this.stories && curNow && curNow.score >= 9)) return this.landmark(input, now, true);

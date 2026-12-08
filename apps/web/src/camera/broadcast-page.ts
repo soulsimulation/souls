@@ -119,7 +119,7 @@ export class BroadcastStage {
     this.planned = out;
     this.moved = m.move ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
-    const shows = b.kind === 'scene' ? [...ids].sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
+    const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move, souls: shows };
   }
 }
