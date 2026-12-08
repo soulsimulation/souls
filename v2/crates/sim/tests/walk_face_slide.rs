@@ -32,7 +32,6 @@ const TICK: Micros = 50_000;
 /// No tick ends with the walker nearer the standing body than two radii and slack, or than it was a tick before when
 /// that is less: the guard's rule, over a walk that slides along the face.
 #[test]
-#[ignore = "#6185, not fixed: held at the face the walker closes to 155 mm of the body (nine steps inside 315 mm)"]
 fn c6185_a_step_slid_along_a_face_never_closes_on_a_body() {
     let (mut t, nodes) = common::town(b"souls/walk-face-slide/1");
     let ground = nodes["ground"];
