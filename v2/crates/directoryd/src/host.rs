@@ -282,8 +282,10 @@ pub mod stand_in {
     }
 
     impl StandIn {
-        fn answer(&self, machine: &str, verb: &str, body: &Json) -> Result<Json, String> {
+        fn answer(&self, machine: &str, verb: &str, body: &Json, within: Duration) -> Result<Json, String> {
+            // A stopped agent: the call waits out its limit, as an unanswered one does.
             if self.stopped.lock().unwrap().contains(machine) {
+                std::thread::sleep(within);
                 return Err(UNREACHABLE.into());
             }
             let root = self.roots.get(machine).ok_or("host-machine-unlisted")?;
@@ -364,7 +366,7 @@ pub mod stand_in {
             ..StandIn::default()
         });
         let answer = stand_in.clone();
-        let call: Call = Arc::new(move |machine, verb, body, _| answer.answer(machine, verb, body));
+        let call: Call = Arc::new(move |machine, verb, body, within| answer.answer(machine, verb, body, within));
         let listed = machines.iter().map(|(n, _, a)| ((*n).to_owned(), *a)).collect();
         (Hosts::new(machines[0].0, listed, call), stand_in)
     }

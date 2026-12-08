@@ -21,15 +21,16 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/var/lib/souls/directory /var/lib/souls/worlds/directory /var/lib/souls/worlds/worlds /etc/souls/placement-data/requests
+# No world's folder and no placement folder (#6591): every world machine, this one too, is reached through its host
+# agent (souls-host, port 7340 on loopback here), with /etc/souls/host.key, read once at start.
+ReadWritePaths=/var/lib/souls/directory /var/lib/souls/worlds/directory
 Environment=DIRECTORYD_TEMPLATES=/usr/local/lib/souls/templates
 Environment=DIRECTORYD_PLACEMENT_BACKUP=/var/lib/souls/directory/placement-backup
 Environment=DIRECTORYD_WORLD_STORE=/var/lib/souls/worlds/directory
-Environment=DIRECTORYD_PLACEMENT=/etc/souls/placement-data
 Environment=DIRECTORYD_PLACEMENT_CONFIG=/etc/souls/placement.json
 Environment=DIRECTORYD_AUTHORITY_MAP=/etc/souls/placement-data/authority.json
-# The list's Souls in each world (rule 9 of directoryd's worlds::list): each world folder's health.json, read-only.
-Environment=DIRECTORYD_WORLDS_ROOT=/var/lib/souls/worlds/worlds
+# The directory's own copy of the map of placed worlds: each world placed through it, its instance and machine.
+Environment=DIRECTORYD_PLACED=/var/lib/souls/directory/placed.json
 
 [Install]
 WantedBy=multi-user.target
