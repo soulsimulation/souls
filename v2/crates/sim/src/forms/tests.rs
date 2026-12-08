@@ -1948,8 +1948,14 @@ fn i6822_a_seated_body_asked_to_sit_elsewhere_rises_first() {
         stand: false,
         on,
     };
-    b.steps(body, chair, vec![sit(None)], intent(body, 0), Limits::default())
-        .expect("started");
+    b.steps(
+        body,
+        chair,
+        vec![sit(None)],
+        intent(body, 0),
+        Limits::default(),
+    )
+    .expect("started");
     b.run(30_000_000);
     assert_eq!(
         b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
@@ -1974,7 +1980,11 @@ fn i6822_a_seated_body_asked_to_sit_elsewhere_rises_first() {
         turns: Vec::new(),
     };
     let to = at.stand().expect("a stand point");
-    assert_ne!((to.x, to.z), (stand.x, stand.z), "another seat's stand point");
+    assert_ne!(
+        (to.x, to.z),
+        (stand.x, stand.z),
+        "another seat's stand point"
+    );
     b.slots.as_mut().expect("seats").add(at).expect("a place");
     b.snap.things.insert(other, (to, BTreeMap::new()));
     let walk = Step::WalkTo {
@@ -1994,7 +2004,11 @@ fn i6822_a_seated_body_asked_to_sit_elsewhere_rises_first() {
     .expect("started");
     b.run(30_000_000);
     let e = b.forms.ended.pop().expect("ended");
-    assert_eq!(e.how.as_str(), "done", "risen, walked and sat, not resource-held");
+    assert_eq!(
+        e.how.as_str(),
+        "done",
+        "risen, walked and sat, not resource-held"
+    );
     assert_eq!(
         b.slots.as_ref().and_then(|s| s.held_by(body)),
         Some(other),
