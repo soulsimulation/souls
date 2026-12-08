@@ -6,26 +6,14 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "predev": "node deploy/prepare-camera-demo.mjs",
     "dev": "vite",
     "build": "vite build",
-    "prebuild:cloudflare": "node deploy/prepare-camera-demo.mjs --for-build",
-    "build:cloudflare": "vite build && node deploy/configure.mjs",
     "preview": "vite preview",
-    "start": "wrangler dev --config dist/server/cloudflare.json",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint app simulation lib deploy engine cinematography --ignore-pattern simulation/env.d.ts",
-    "test": "node --test deploy/*.test.mjs",
-    "test:simulation": "node deploy/simulation-integration.mjs",
-    "gate": "node deploy/gate.mjs",
-    "format": "oxfmt app simulation lib deploy vite.config.ts",
+    "lint": "oxlint app simulation lib engine cinematography --ignore-pattern simulation/env.d.ts",
+    "format": "oxfmt app simulation lib vite.config.ts",
     "pretest:engine": "node ../../tools/assets/pull.mjs --check --quiet --set runtime",
-    "test:engine": "node --test engine/test/*.test.ts",
-    "evidence": "node deploy/evidence-report.mjs",
-    "pree2e": "node ../../tools/assets/pull.mjs --check --quiet --only 'mars/viewer/**,worlds/**'",
-    "e2e": "PLAYWRIGHT_BROWSERS_PATH=.pw-browsers playwright test -c e2e/playwright.config.ts",
-    "e2e:update-baselines": "E2E_UPDATE_BASELINES=1 PLAYWRIGHT_BROWSERS_PATH=.pw-browsers playwright test -c e2e/playwright.config.ts",
-    "e2e:install": "PLAYWRIGHT_BROWSERS_PATH=.pw-browsers playwright install chromium"
+    "test:engine": "node --test engine/test/*.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

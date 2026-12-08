@@ -18,7 +18,6 @@
     "typecheck": "pnpm -r exec tsc --noEmit -p .",
     "check": "pnpm typecheck && pnpm test",
     "test:mars": "pnpm --filter ./mars/viewer test:engine",
-    "test:mars:release": "pnpm --filter ./mars/viewer gate",
     "test:client": "node --test --test-concurrency=1 tools/client-eval/*.test.mjs tools/world-launcher/soul/*.test.mjs",
     "e2e:smoke": "node e2e/local-smoke.mjs",
     "assets:pull": "node tools/assets/pull.mjs",
