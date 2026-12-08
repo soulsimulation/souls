@@ -308,7 +308,7 @@ fn step0_the_swap_with_n7_alone() {
 /// A1 to A3: the same swap with turns, two seeds: every walker arrives, the direction changes while both sides wait,
 /// and nobody inside is slower than 0.1 m/s for more than a second.
 #[test]
-#[ignore = "A2-3: one walker in seed 2 is walled in by bodies standing round it (no way round; make-way)"]
+#[ignore = "A2-3: one walker in seed 2 is walled in by bodies standing round it (no way round; make-way); since #6911 the rest cross: 99 of 100"]
 fn a1_a2_a3_fifty_each_way_on_the_stair_in_turns() {
     for seed in 1..=2 {
         let r = swap(seed, true, false, false);
@@ -354,23 +354,6 @@ fn a1_a2_a3_fifty_each_way_on_the_stair_in_turns() {
         line.push_str(&format!(" ({grants} in)"));
         println!("  timeline, the direction let in:{line}");
         println!("  direction changes while both sides wait: {both}");
-        println!(
-            "  DIAG end state: dir {:?} since {} ms, entered {}, granted {:?}, waits {:?}, last {:?}",
-            st.dir,
-            st.since / 1000,
-            st.entered,
-            st.granted.map(show),
-            st.waits
-                .iter()
-                .map(|(w, x)| (show(*w), x.0 / 1000, x.1))
-                .collect::<Vec<_>>(),
-            st.timeline.iter().rev().take(3).collect::<Vec<_>>()
-        );
-        for b in r.c.controller.bodies() {
-            if arrived(&r.c, b.id).is_none() {
-                println!("  DIAG not arrived {} at {:?}", show(b.id), b.pose.position);
-            }
-        }
         assert_eq!(r.arrived, 100, "A1: all 100 arrive");
         assert!(
             both >= 2,
