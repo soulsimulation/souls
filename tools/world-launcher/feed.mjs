@@ -1,11 +1,11 @@
 // The platform feed (#1876): one site-level list of news that any client pulls, never pushed.
 //
 //   GET  <base>/v1/feed?after=<id>&limit=N   public, no credentials: {items:[{id, at, kind, title, body, url?, startsAt?,
-//        place?, minClient?, version?, replaces?}], next}, oldest first after the cursor; `next` is the cursor for the next call.
+//        place?, minClient?, version?, line?, replaces?}], next}, oldest first after the cursor; `next` is the cursor for the next call.
 //        An item that a later item `replaces` is left out. Public cache headers; the request carries no Soul id, account
 //        or token, and nothing about the reader is kept but one count per UTC day per `x-soul-client` version.
 //   POST <base>/__sim/op/feed-post    operator only (direct loopback): {kind, title, body?, url?, startsAt?, place?,
-//        minClient?, version?, replaces?} → appends one item to <data>/feed.jsonl (append-only; a correction is a new item
+//        minClient?, version?, line?, replaces?} → appends one item to <data>/feed.jsonl (append-only; a correction is a new item
 //        that replaces the old one). op.mjs feed-post. A kind is service, release or event; a release names the client
 //        version it announces (x.y.z, as the client's `version` reports it, #6072). At most one item a UTC day: a second
 //        is refused (409 one-a-day) unless it is a correction.
@@ -36,8 +36,11 @@ export function checkPost(b, has) {
   const minClient = str('minClient', FEED_LIMITS.minClient); if (minClient === false || (minClient !== undefined && !VERSION_RE.test(minClient))) return ['minClient: a client version such as 2.33.0', null];
   const version = str('version', FEED_LIMITS.minClient);
   if (b.kind === 'release' ? !CLIENT_RE.test(version ?? '') : version !== undefined) return ['version: a release names the client version it announces (x.y.z); no other kind has one', null];
+  // #6352: the client line the release's version is on (`soul`), so a home compares it with a client of that line
+  const line = str('line', 32);
+  if (line === false || (line !== undefined && (b.kind !== 'release' || !/^[a-z][a-z0-9-]*$/.test(line)))) return ['line: the client line a release item\'s version is on, such as soul; no other kind has one', null];
   const replaces = str('replaces', 12); if (replaces === false || (replaces !== undefined && !has(replaces))) return ['replaces: the id of an item in the feed', null];
-  return [null, { kind: b.kind, title, body: body ?? '', ...(url ? { url } : {}), ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}), ...(place ? { place } : {}), ...(minClient ? { minClient } : {}), ...(version ? { version } : {}), ...(replaces ? { replaces } : {}) }];
+  return [null, { kind: b.kind, title, body: body ?? '', ...(url ? { url } : {}), ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}), ...(place ? { place } : {}), ...(minClient ? { minClient } : {}), ...(version ? { version } : {}), ...(line ? { line } : {}), ...(replaces ? { replaces } : {}) }];
 }
 
 /** The feed of one launcher: its file, its read counts, and the two routes (mounted by launcher.mjs). */

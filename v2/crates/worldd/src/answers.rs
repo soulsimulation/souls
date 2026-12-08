@@ -402,6 +402,9 @@ pub enum Event {
     /// A set-down checked off the clock thread by the edit checker's thread (E4's caller, #3604), with the walkers'
     /// maps prepared from its part when it changes what walkers go round, or its refusal.
     SetDown(Box<(Id, R<SetDownChecked>)>),
+    /// A form's things made where its body stands, placed off the clock by the edit checker's thread (#6520), or its
+    /// refusal: handed to the forms at the next tick (`Acts::made`).
+    Made(Box<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>),
     /// A crew's take or seating with the walkers' maps prepared from its part (0.135 A2), or its refusal.
     Part(Box<PartChecked>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
@@ -1481,6 +1484,8 @@ struct Clock {
     editing: bool,
     /// Set-downs checked since the last tick, committed (or refused) at the next (#3604).
     set_down: Vec<(Id, R<SetDownChecked>)>,
+    /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
+    made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     /// Where lifts' way searches go, off the clock (0.135 R2): the way thread, with the engine.
@@ -1639,7 +1644,11 @@ impl EditQueue {
         // A job that reads the bodies: the next snapshot point builds them.
         if matches!(
             job,
-            CheckJob::Edit(..) | CheckJob::Undo(_) | CheckJob::SetDown(_) | CheckJob::Part(_)
+            CheckJob::Edit(..)
+                | CheckJob::Undo(_)
+                | CheckJob::SetDown(_)
+                | CheckJob::Make(_)
+                | CheckJob::Part(_)
         ) {
             self.walkers.want();
         }
@@ -1681,6 +1690,8 @@ enum CheckJob {
     Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
     /// A Soul's set-down (#3604).
     SetDown(crate::setdown::Ask),
+    /// A form's things made where its body stands (#6520), by its run's cursor.
+    Make(Box<(acts::MakeKey, crate::setdown::MakeAsk)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
     Part(Box<(crate::assembly::Ready, u64)>),
     Wear(Box<WearRequest>),
@@ -3172,6 +3183,43 @@ impl Clock {
             && let Some(tx) = &self.edits
         {
             let _ = tx.send(CheckJob::Release(kept));
+        }
+    }
+
+    /// The forms' asks for the places of things made where a body stands (#6520), each to the edit checker's thread as
+    /// one job, counted outstanding until it comes back (lockstep waits for it, as for a set-down). With no checker
+    /// each is refused at once (`edit.no-checker`); one that places nothing (a world without the engine's rules)
+    /// refuses it `setdown-off`.
+    fn makes_out(&mut self, now: Micros) {
+        for (key, pose, kinds) in self.forms.make_asks() {
+            let soul = match self.open.get(&key.intent).map(|o| o.actor) {
+                Some(Actor::Soul(s)) => s,
+                _ => key.body,
+            };
+            let ask = crate::setdown::MakeAsk {
+                id: key.intent,
+                soul,
+                body: key.body,
+                pose: Some(pose),
+                kinds,
+                planned: self.replica.version(),
+                at: now,
+            };
+            let sent = self
+                .edits
+                .as_ref()
+                .is_some_and(|tx| tx.send(CheckJob::Make(Box::new((key, ask)))).is_ok());
+            if sent {
+                self.outstanding += 1;
+            } else {
+                self.forms.made(
+                    key,
+                    Err(Refusal {
+                        name: EDIT_NO_CHECKER,
+                        detail: String::new(),
+                    }),
+                );
+            }
         }
     }
 
@@ -5163,6 +5211,10 @@ impl Clock {
             self.settle(id, how, now);
         }
         let tick = u64::try_from(self.tick).unwrap_or(0);
+        // The places back from the checker (#6520), judged by the forms as the bodies stand now.
+        for (key, checked) in std::mem::take(&mut self.made) {
+            self.forms.made(key, checked);
+        }
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
@@ -6501,6 +6553,8 @@ impl Clock {
         self.start_moves(now);
         self.follow_orders(now);
         self.write_forms(now);
+        // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
+        self.makes_out(now);
         // 4. What the tick's acts made loose or kept: its timers, in the same tick (F10b, #3476).
         self.set_loose(now);
         // E14b: a body that left the seat or standing place its form put it in, by any act but a form of that same
@@ -7893,6 +7947,7 @@ pub fn start<S: Storage + 'static>(
         edits,
         editing,
         set_down: Vec::new(),
+        made: Vec::new(),
         seated: Vec::new(),
         ways,
         ways_back: Vec::new(),
@@ -8085,6 +8140,10 @@ pub fn start<S: Storage + 'static>(
                     Event::SetDown(k) => {
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.set_down.push(*k);
+                    }
+                    Event::Made(k) => {
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        c.made.push(*k);
                     }
                     Event::Part(k) => {
                         c.outstanding = c.outstanding.saturating_sub(1);
@@ -8354,6 +8413,8 @@ fn edit_checker(
         .spawn(move || {
             let mut town = buildsafe::TownCopy::new(kinds.clone());
             let structure = sim::structure::Structure::from_entries(&entries);
+            // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
+            let mut made_kinds = acts::loaded(&entries);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -8518,6 +8579,67 @@ fn edit_checker(
                             .send(Event::SetDown(Box::new((a.id, checked))))
                             .is_err()
                         {
+                            break;
+                        }
+                        continue;
+                    }
+                    // A form's things made where its body stands (#6520): E4's makes and G2's rule on the town, off
+                    // the clock, as a set-down's; flat things only, so no walkers' maps.
+                    CheckJob::Make(job) => {
+                        let (key, a) = *job;
+                        let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
+                            Ok(s) => (s, false),
+                            Err(s) => (s, true),
+                        };
+                        let needed = snapshot
+                            .map
+                            .as_ref()
+                            .map_or(edited, |m| edited.max(m.version))
+                            .max(a.planned);
+                        let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let ground = buildsafe::open_ground(&copy);
+                        // Each kind as the world's header pins it, read as the one loaded here of its plain name.
+                        for k in &a.kinds {
+                            if made_kinds.get(k.as_str()).is_none()
+                                && let Some(n) = made_kinds.admits().into_keys().find(|n| {
+                                    replica::world_model::plain(n)
+                                        == replica::world_model::plain(k.as_str())
+                                })
+                            {
+                                made_kinds.also_named(k.as_str(), &n);
+                            }
+                        }
+                        let checked = match &mut set_downs {
+                            _ if late || copy.version() < needed => Err(Refusal {
+                                name: "edit.stale",
+                                detail: if late {
+                                    "the bodies at the job's tick were not built in time".into()
+                                } else {
+                                    "the published copy has not reached the map basis".into()
+                                },
+                            }),
+                            Some((rules, mint)) => {
+                                let souls = buildsafe::souls(&copy, &kinds);
+                                let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                let t = town.on(&copy, ground, false);
+                                crate::setdown::check_makes(
+                                    &a,
+                                    &copy,
+                                    t,
+                                    rules,
+                                    &made_kinds,
+                                    mint,
+                                    &bodies,
+                                    &snapshot.classes,
+                                    souls,
+                                )
+                            }
+                            None => Err(Refusal {
+                                name: "setdown-off",
+                                detail: String::new(),
+                            }),
+                        };
+                        if events.send(Event::Made(Box::new((key, checked)))).is_err() {
                             break;
                         }
                         continue;
