@@ -1718,8 +1718,14 @@ fn i6822_a_closed_containers_count_loads_with_the_sections_audience() {
         .and_then(|f| f.first())
         .and_then(Json::str)
         .expect("a closed field");
-    let field = entry.get("state").and_then(|s| s.get(count)).expect("its field");
-    assert!(field.get("audience").is_none(), "the field declares no audience");
+    let field = entry
+        .get("state")
+        .and_then(|s| s.get(count))
+        .expect("its field");
+    assert!(
+        field.get("audience").is_none(),
+        "the field declares no audience"
+    );
     let n = match field.get("n") {
         Some(Json::Int(n)) => u64::try_from(*n).unwrap(),
         _ => panic!("its number"),
