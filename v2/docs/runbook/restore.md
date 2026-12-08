@@ -31,11 +31,11 @@ enough) and claims nothing:
 1. **Fetch** as below (the directory record, the pointer, one checkpoint, the pieces after it), under the world's store
    generation (`--generation`, else the support folder's `generation` file).
 2. **Check** the checkpoint as a served world's start reads it (its hashes and its seed), and that it names its place in
-   the log.
+   the log at or before its record (the log's durable place when it was sealed, which may trail it: #7041).
 3. **Write** `checkpoints/ckpt-<record>` and `log` in the shape the compactor leaves: the header, a hole to the place
    the log is kept from, then the records from there to the last shipped, at the offsets the lost log had, with
-   `log.cut` naming the place and the archive's part number there. A fork's is kept from the checkpoint (its archive
-   numbers by record). Any other world's is kept whole, from record 0: its archive's public history resumes only from
+   `log.cut` naming the place and the archive's part number there. A fork's is kept from the checkpoint's place (its
+   archive numbers by record). Any other world's is kept whole, from record 0: its archive's public history resumes only from
    the world's first part, and a log cut past it stops the archiver at the next start (#6761; then it is kept from
    the archive's reach, which `kept_log` already works out). That reads the pieces from record 0, the one read beyond
    step 1, and it grows with the world's age; every record's place is worked out as the writer made it, and the

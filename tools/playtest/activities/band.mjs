@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
+import { browsersPath, launchArgs } from '../lib/platform.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
 import { cameraShot } from '../../launch-video/scene.mjs';
 import { takeUrl } from '../../launch-video/capture.mjs';
@@ -42,7 +43,8 @@ async function find(seat, words, kind) {
 /** The page on the band view, recording; stills on request. */
 async function pageOn(page, dir, log) {
   const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
-  const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+  browsersPath();
+  const args = [...launchArgs().args, '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
   const ctx = await browser.newContext({ viewport: { width: SIZE[0], height: SIZE[1] }, deviceScaleFactor: 1, serviceWorkers: 'block', recordVideo: { dir, size: { width: SIZE[0], height: SIZE[1] } } });
   const tab = await ctx.newPage();
@@ -57,6 +59,10 @@ async function pageOn(page, dir, log) {
   const canvas = tab.locator('canvas[aria-label="Live 3D view of the world"]');
   return {
     still: (file) => canvas.screenshot({ path: file }),
+    /** A2 (#6484): the tune rows the page hears now (thing, row, piece, link ends, gain) and the notes it scheduled. */
+    sound: () => tab.evaluate(() => { const s = window.__edenSound; s?.unlock?.(); const st = s?.state?.(); return { ctx: st?.ctx ?? null, rows: st?.tunes?.rows ?? [], notes: s?.tuneLog?.() ?? [] }; }),
+    /** Frames the page drew per second over 2 s: a reading under 55 is a page too slow to measure timing on. */
+    fps: () => tab.evaluate(() => new Promise((ok) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else ok(Math.round((n * 1000) / (performance.now() - t0))); }; requestAnimationFrame(f); })),
     async close() { const v = tab.video(); await ctx.close(); await browser.close(); return v ? v.path() : null; },
   };
 }
@@ -136,9 +142,12 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     out.hearing = { control, line, seats: rows };
     log(`hearing: control ${JSON.stringify(control)}; ${JSON.stringify(rows)}`);
     const t0 = Date.now();
+    if (tab) await tab.sound(); // the audio clock starts on the page's first gesture
     for (const at of [20, 45]) { await sleep(Math.max(0, t0 + at * 1000 - Date.now())); if (tab) await tab.still(join(dir, 'shots', `band-playing-${at}.png`)); }
+    if (tab) out.sound = { playing: await tab.sound(), fps: await tab.fps() };
     await sleep(Math.max(0, t0 + playS * 1000 - Date.now()));
     out.ended = await lead.cli('act', `end_tune:${band.id}`, '--wait');
+    if (tab) { await sleep(1000); out.sound.ended = await tab.sound(); log(`fps ${out.sound.fps}; sound: playing ${JSON.stringify(out.sound.playing.rows)}; a second after the end ${JSON.stringify(out.sound.ended.rows)}`); }
     await sleep(5000);
     if (tab) await tab.still(join(dir, 'shots', 'band-ended.png'));
     out.after = await seats[0].cli('look');

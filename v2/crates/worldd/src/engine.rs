@@ -6093,15 +6093,26 @@ impl Engine {
         })
     }
 
-    /// Members that have taken their places (0.135 G3), by (activity, body): an activity's moves begin once all
-    /// have, at `now` on a copy of `live`. Its entries wait in [`Engine::out`].
-    pub fn placed(&mut self, live: &Tree, c: &mut Controller, done: &[(Id, Id)], now: Micros) {
+    /// Members whose taking of their places has ended (0.135 G3, [`crate::bodies::Taken`]), by (activity, body):
+    /// placed, or left off their places where they stand (#7044), which face their activity's middle as any member
+    /// left where it stands does. An activity's moves begin once every member's taking has ended, at `now` on a copy
+    /// of `live`. Its entries wait in [`Engine::out`].
+    pub fn placed(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        taken: &crate::bodies::Taken,
+        now: Micros,
+    ) {
+        for &(a, b) in &taken.off {
+            self.activities.left_off(a, b);
+        }
         // #423: one left where it stands turns to its activity's middle now.
         self.face_middles(live, c);
-        if done.is_empty() {
+        if taken.placed.is_empty() && taken.off.is_empty() {
             return;
         }
-        for &(a, b) in done {
+        for &(a, b) in &taken.placed {
             self.activities.placed(a, b);
         }
         let mut tree = live.frozen();

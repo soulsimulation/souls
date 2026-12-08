@@ -11,6 +11,7 @@ import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable } from './report.mjs';
 import { targetsOf } from './script.mjs';
+import { worldSkipped } from './first-day.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -341,4 +342,17 @@ test('the report puts the two headline numbers first and says met or missed for 
   const rows = md.split('\n').filter((l) => l.startsWith('| '));
   assert.match(rows[1], /\*\*Prompts\*\* \| 0 \| 3 \| skipped/); assert.match(rows[2], /\*\*Clicks\*\* \| 1 \| 5/);
   assert.match(md, /\| tActing after the paste \(s\) \| soul \| 300 \| not seen \| missed \|/);
+});
+
+test('#7072: a failed S4 does not skip the World path; a stopped run or no world-making home page names why it was skipped', () => {
+  // S4 failed, nothing stopped the run, the World path's stack is up: it runs
+  assert.equal(worldSkipped({ world: true, aborted: null, home: 'http://w/' }), null);
+  assert.equal(worldSkipped({ world: false }), null, '--no-world asks for no World path');
+  assert.match(worldSkipped({ world: true, aborted: null, home: null }), /no home page that makes worlds/);
+  const why = worldSkipped({ world: true, aborted: 'the page gave no prompt to give the agent', home: 'http://w/' });
+  assert.match(why, /^the run stopped before the World path: the page gave no prompt/);
+  // the report's World column says skipped and why, never a bare "-"
+  const paths = { watch: { prompts: 0, clicks: 1, typed: 0 }, soul: { prompts: 2, clicks: 3, typed: 1, tCard: null }, world: { skipped: why } };
+  const row = pathsTable({ mode: 'auto', paths, targets: targetsOf(paths) }).split('\n').find((l) => l.startsWith('| **Prompts**'));
+  assert.match(row, /\| 0 \| 2 \| skipped: the run stopped before the World path: the page gave no prompt/);
 });

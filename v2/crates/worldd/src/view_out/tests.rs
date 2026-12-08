@@ -6401,6 +6401,7 @@ fn the_started_joint_activities_with_two_members_are_counted_every_ten_seconds()
             state,
             expires: 0,
             members: (0..members).map(member).collect(),
+            pairs: Vec::new(),
         }
         .fields()
     };
