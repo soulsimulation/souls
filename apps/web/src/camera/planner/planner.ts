@@ -122,6 +122,9 @@ export const TUNING = {
 
 const tmp: Vec3 = [0, 0, 0], tmp2: Vec3 = [0, 0, 0];
 
+/** #6939: how far round the subject a shot back from a close stands from the medium the close replaced (radians). */
+const ASIDE = 45 * DEG;
+
 export class FollowPlanner {
   /** The running shot and its successor (null before the first frame, or when nothing else stands). */
   shot: Shot | null = null;
@@ -169,6 +172,9 @@ export class FollowPlanner {
   /** #6939: this frame asks for the close shot (`SubjectIn.close`, with `direct` only): offered whatever the beat, a
    *  fresh start takes it where one stands, and it is held, not left for a wider one, while it is asked. */
   private near = false;
+  /** #6939: where the camera stood when an asked close began (the medium it replaced): the next fresh shot, back from
+   *  the close, is taken from another side of the subject than that one where one stands. Null: none pending. */
+  private beforeClose: Vec3 | null = null;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -348,7 +354,13 @@ export class FollowPlanner {
     // (#6939: an asked close is the best close shot that stands, where one does; else the subject's other shots)
     const near = this.near ? pick(list.filter((c) => c.shot.kind === 'close' && c.v.parts.seen > 0.999)) : null;
     const rest = near ? [] : list.filter((c) => c.shot.kind !== 'close');
-    const best = near ?? (this.fresh ? pick(rest.filter((c) => this.clearly(s, c.shot, view.eye))) : null) ?? pick(rest);
+    // (#6939: back from a close, a fresh shot is from another side than the medium the close replaced)
+    const back = !near && this.fresh ? this.beforeClose : null, c0 = s.centre;
+    const aside = (c: { shot: Shot }) => !back || Math.abs(wrap(c.shot.frame + c.shot.az - Math.atan2(back[2] - c0[2], back[0] - c0[0]))) >= ASIDE;
+    const fresh = this.fresh ? rest.filter((c) => this.clearly(s, c.shot, view.eye)) : [];
+    const best = near ?? (back ? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh) : null) ?? pick(rest);
+    if (near && !this.beforeClose) this.beforeClose = [view.eye[0], view.eye[1], view.eye[2]];
+    else if (!near && this.fresh) this.beforeClose = null;
     const fallback: Shot = { kind: 'hold', az: 0, frame: s.front, dist: Math.hypot(view.eye[0] - s.centre[0], view.eye[2] - s.centre[2]), height: view.eye[1] - s.centre[1], fov: view.fov, anchor: [view.eye[0], view.eye[1], view.eye[2]] };
     this.shot = best?.shot ?? fallback; this.next = null; this.reason = best ? 'start' : 'stuck'; this.since = t; this.failAt = Infinity;
     this.threatened = null; this.waiting = false; this.betterSince = null;

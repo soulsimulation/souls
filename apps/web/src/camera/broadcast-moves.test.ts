@@ -171,14 +171,14 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
   const share = (eye: readonly number[], fov: number) => SCALES.body / (2 * Math.hypot(eye[0], eye[2]) * Math.tan((fov * Math.PI) / 360));
   /** The stage's part (broadcast-page.ts): the planner asked for its close on the C beat (`close`, `fresh` on the
    *  beat's first frame), then the asked lens; `cAt`: when the C beat opens; before it, a medium of what is shown. */
-  const film = (cAt: number, seconds: number) => {
+  const film = (cAt: number, seconds: number, backAt = Infinity) => {
     const planner = new FollowPlanner(new SpaceMap()), lens = new Lens(), medium = {}, close = {}, dt = 1 / 60, out = [];
     let view = { eye: [0, 3, 15] as Vec3, look: [0, 1, 0] as Vec3, fov: FOV, aspect: ASPECT };
     for (let i = 0; i * dt < seconds; i++) {
-      const t = i * dt, c = t >= cAt - dt / 2;
-      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(c ? { close: true as const } : {}), ...(c && t - cAt < dt / 2 ? { fresh: true as const } : {}) }, view);
+      const t = i * dt, back = t >= backAt - dt / 2, c = t >= cAt - dt / 2 && !back, first = (c && t - cAt < dt / 2) || (back && t - backAt < dt / 2);
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...(c ? { close: true as const } : {}), ...(first ? { fresh: true as const } : {}) }, view);
       const o = lens.apply({ t, pose, aspect: ASPECT, beat: c ? close : medium, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: c ? { scale: 'C', move: 'push-in' } : { scale: 'M', move: 'still' } });
-      out.push({ t, c, ...o, d: Math.hypot(o.eye[0], o.eye[2]), share: share(o.eye, o.fov) });
+      out.push({ t, c, ...o, d: Math.hypot(o.eye[0], o.eye[2]), share: share(o.eye, o.fov), at: Math.atan2(pose.eye[2], pose.eye[0]) });
       view = { ...view, eye: pose.eye, look: pose.look };
     }
     return out;
@@ -190,6 +190,10 @@ test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 
     assert.ok(end.share > 0.6 && end.fov <= FOV + 1e-9, `the close measures C: ${end.share.toFixed(2)} at ${(end.fov / FOV).toFixed(2)} of the lens, ${end.d.toFixed(1)} m`);
     assert.ok(end.d < 4.5, `from near: ${end.d.toFixed(1)} m`);
   }
+  // back from the close, a fresh medium is from another side than the medium the close replaced (45° or more round)
+  const back = film(6, 24, 14), medium = back.find((f) => f.c)!, after = back.at(-1)!, i = back.indexOf(medium) - 1;
+  const turn = Math.abs(Math.atan2(Math.sin(after.at - back[i].at), Math.cos(after.at - back[i].at)));
+  assert.ok(turn >= Math.PI / 4 - 1e-6, `another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
   // with the lens alone (no nearer camera), 15 m off, a lens of 0.5 holds the Soul near 30%: it would measure M
   assert.ok(share([0, 0, 15], FOV * 0.5) < 0.35);
 });
