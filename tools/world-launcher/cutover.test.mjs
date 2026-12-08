@@ -763,3 +763,24 @@ test('#6341: a new-engine world serves every file its release lists, and a newly
   rmSync(join(client, 'later.md'));
   const gone = await get('/later.md'); assert.equal(gone.status, 503); assert.equal((await gone.json()).code, 'cutover.client-unavailable');
 });
+
+test('#6537: the fence dials a gateway only where the one check (world-routes.mjs gatewayOf) accepts it here; a world on another listed machine is the relay\'s', t => {
+  const dir = mkdtempSync(new URL('machines-', scratch)), routesFile = join(dir, 'routes.json'), machines = join(dir, 'machines.json');
+  const env = { SOULS_MACHINES: process.env.SOULS_MACHINES, SOULS_MACHINE: process.env.SOULS_MACHINE };
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const row = (gateway, machine) => ({ gateway, stream: '/s/x/', canonical: true, ...(machine ? { machine } : {}) });
+  writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: {
+    lab: row('http://127.0.0.1:7312'), near: row('http://127.0.0.1:7313', 'm1'), far: row('http://10.0.0.2:7314', 'm2'), stray: row('http://10.0.0.9:7315', 'm2'), bare: row('http://10.0.0.2:7316'), odd: row('https://127.0.0.1:7317') } }));
+  const fence = cutoverFence({ binding: { oldWorldId: 'lab-1', canonicalSlug: 'lab', routesFile, clientDir: join(dir, 'client') } });
+  const ports = () => Object.fromEntries(['lab', 'near', 'far', 'stray', 'bare', 'odd'].map((slug) => [slug, fence.agent(slug, '/v2/ws')?.port ?? null]));
+  // no machines list: loopback only, and a route that names a machine is refused, as before the list existed
+  process.env.SOULS_MACHINES = join(dir, 'none.json'); delete process.env.SOULS_MACHINE;
+  assert.deepEqual(ports(), { lab: 7312, near: null, far: null, stray: null, bare: null, odd: null });
+  // a list: this machine's worlds by their loopback port; another machine's has no port here; an unlisted address none
+  writeFileSync(machines, JSON.stringify({ schema: 'souls/machines/1', machines: { m1: { address: '10.0.0.1', memory_bytes: 2 ** 36, accepts: false }, m2: { address: '10.0.0.2', memory_bytes: 2 ** 36, accepts: true } } }));
+  process.env.SOULS_MACHINES = machines; process.env.SOULS_MACHINE = 'm1';
+  assert.deepEqual(ports(), { lab: 7312, near: 7313, far: null, stray: null, bare: null, odd: null });
+  // a list that does not name this machine refuses every gateway
+  process.env.SOULS_MACHINE = 'm7';
+  assert.deepEqual(ports(), { lab: null, near: null, far: null, stray: null, bare: null, odd: null });
+});

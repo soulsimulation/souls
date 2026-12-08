@@ -323,8 +323,8 @@ async function sendJoined(res, { size, path, inos, sizes }, stats) {
  * before the connection is closed (`stats.stalled`).
  */
 export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, stallMs = 20_000 } = {}) {
-  const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes), upgrade = upgradeRefusal(site.client);
-  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: recentCounts(PATHS_MOST), bytes: {}, // bytes: served, by first segment (O11)
+  const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes, site.machines), upgrade = upgradeRefusal(site.client);
+  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, passed: 0, passFailed: 0, perPath: recentCounts(PATHS_MOST), bytes: {}, // bytes: served, by first segment (O11)
     joined: { sent: 0, cut: 0, sending: 0, sendingMost: 0 } };
   const shared = sharedFiles(cacheBytes, stats);
   const encode = encoder(stats);
@@ -338,6 +338,8 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       if (upgrade.handle(req, res)) return;
       if (worlds.handle(req, res)) return;
       if (pages.handle(req, res)) return;
+      // #6537: the stream and history of a world on another listed machine, from that machine's own origin
+      if (worlds.pass(req, res, stats)) return;
     } catch {
       return miss();
     }
@@ -497,7 +499,7 @@ function serveOne(dir, port, host, every) {
   const figures = () => {
     const cpu = process.cpuUsage();
     return { index, pid: process.pid, started, pointer: stats.pointer, immutable: stats.immutable, miss: stats.miss,
-      stalled: stats.stalled, reads: stats.reads, bytes: stats.bytes, joined: stats.joined, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
+      stalled: stats.stalled, passed: stats.passed, passFailed: stats.passFailed, reads: stats.reads, bytes: stats.bytes, joined: stats.joined, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
   };
   const end = () => {
     const f = figures();
