@@ -302,3 +302,44 @@ fn bounds(p: &sim::ground::Piece) -> [i32; 4] {
             ]
         })
 }
+
+/// #6821: a thing's own boxes (a seat's footprint, what a body climbing or stepping off it may pass over) are the same
+/// whether or not a place of it holds something its rows give no point for: a body standing in a place its entry
+/// declares, as a restart finds one. Here the bench holds a body-sized thing in its place 3 (its rows give 1 and 2): its
+/// boxes are the bench's as before, never none (before: `a slot its parent does not have`, read as no footprint).
+#[test]
+fn a_things_boxes_are_its_own_with_something_held_in_a_place_it_gives_no_point() {
+    let (im, _, _) = hall();
+    let alone = boxes(&im, "e_bench");
+    assert!(!alone.is_empty(), "the bench has boxes");
+    let held = HALL
+        .replace(
+            r#"{"ref": "core-kiosk@1", "hash": "ae", "name": "core:kiosk", "form": "point"}]"#,
+            r#"{"ref": "core-kiosk@1", "hash": "ae", "name": "core:kiosk", "form": "point"},
+            {"ref": "core-stand-in@1", "hash": "af", "name": "core:stand_in", "form": "point"}]"#,
+        )
+        .replace(
+            r#"  ],
+  "doors": [],"#,
+            r#"    ,{"id": "e_held", "def": "core-stand-in@1", "ref": "core-stand-in@1", "parent": "e_bench",
+     "slot": {"n": 3}, "pose": [0, 465, 0, 0], "world": [-3000, 465, -3000, 90000], "scale_ppm": 1000000,
+     "name": "held", "solids": [[0, 0, 200, 200, 0, 0, 1750, 0, 0]]}
+  ],
+  "doors": [],"#,
+        )
+        .replace(r#""bake": {"things": 5}"#, r#""bake": {"things": 6}"#);
+    let im = import_eden::load(&held).expect("the hall with a held thing loads");
+    let t = &im.tree;
+    let n = t.node(t.handle(im.nodes["e_held"]).unwrap()).unwrap();
+    assert_eq!(
+        n.slot(),
+        Some(3),
+        "held in the bench's place 3: {:?}",
+        im.left_out
+    );
+    let with = boxes(&im, "e_bench");
+    let key = |s: &[Solid]| -> Vec<([[i64; 2]; 4], i64, i64)> {
+        s.iter().map(|b| (b.ring, b.y0, b.y1)).collect()
+    };
+    assert_eq!(key(&with), key(&alone), "the bench's own boxes, as alone");
+}
