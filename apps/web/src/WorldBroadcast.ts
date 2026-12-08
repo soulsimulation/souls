@@ -141,10 +141,11 @@ const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(lo
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
  * own shots. Nothing else films. */
 export class WorldBroadcast {
-  constructor(loader: StageLoader = {}) {
+  /** `seed`: the director's and the planner's draws (#6515: a take that names Broadcast passes its range's first tick,
+   *  so the same take gives the same cuts twice); a page's own Broadcast is seeded by its load time. */
+  constructor(loader: StageLoader = {}, seed: number = Date.now()) {
     broadcastLog('mount', '');
     this.rundown = new Rundown(rundownList());
-    const seed = Date.now();
     this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides

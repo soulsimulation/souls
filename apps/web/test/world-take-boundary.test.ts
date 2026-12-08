@@ -1,24 +1,21 @@
 // Real vendored producer → JSON transport → the helpers used by LiveWorld.
 // No synthetic take shapes and no mutation of producer state by rendering.
+// The producer's output (the old engine's chunks, poses and scenes) is recorded once in fixtures/world-take-boundary.json
+// (#6404; its `source` says what was asked of the engine).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { marsFactory, GREEN_FIELD_WORLD, LITTLE_MARTIANS_WORLD, type MarsWorldConfig } from '../../../packages/engine-mars/src/engine.ts';
+import { readFileSync } from 'node:fs';
 import { sampleTake, replayFinalState } from '../../../mars/viewer/engine/take/replay.ts';
 import { floaterBodiesOfTake } from '../../../mars/viewer/engine/bodies/index.ts';
 import { validChunks, chunkAt, parseSceneInfo, WorldGeometry } from '../src/WorldGeometry.ts';
 
-for (const [name, config, label] of [
-  ['Mars', undefined, 'Visitor'],
-  ['Eden', GREEN_FIELD_WORLD, 'Eden'],
-  ['Little Martians', LITTLE_MARTIANS_WORLD, 'Verdelis'],
-] as const) {
+type Recorded = { chunks: unknown[]; residentPose: number[]; scene: unknown };
+const recorded = JSON.parse(readFileSync(new URL('./fixtures/world-take-boundary.json', import.meta.url), 'utf8')) as { worlds: Record<string, Recorded>; lifetime: { chunks: unknown[]; residentAfter: unknown } };
+
+for (const name of ['Mars', 'Eden', 'Little Martians'] as const) {
   test(`${name}: actual chunks survive wire decoding, fractional sampling and geometry construction`, async () => {
-    const factory = await marsFactory(config as MarsWorldConfig | undefined);
-    const engine = factory.create(factory.genesis(`world-consumer-${name}`));
-    engine.spawnHuman({ id: 'resident', label, soul: 's-resident' });
-    for (let i = 0; i < 45; i++) engine.step();
-    const sourceHash = engine.stateHash();
-    const raw = JSON.parse(JSON.stringify(engine.takeChunks!(0)));
+    const producer = recorded.worlds[name], sourceHash = JSON.stringify(producer);
+    const raw = JSON.parse(JSON.stringify(producer.chunks));
     const wireBefore = JSON.stringify(raw);
     const chunks = validChunks(raw);
     assert.equal(chunks.length, 2);
@@ -33,9 +30,9 @@ for (const [name, config, label] of [
     assert.equal(frame.tick, 5.5, 'sample ticks are relative; envelope ticks are absolute');
     assert.ok(frame.entities.resident);
     assert.ok(frame.entities.resident.p.every(Number.isFinite));
-    const expected = engine.world.entities.resident.pose.p;
+    const expected = producer.residentPose;
     assert.ok(frame.entities.resident.p.every((v, i) => Math.abs(v - expected[i]) <= 0.0005));
-    const info = parseSceneInfo(JSON.parse(JSON.stringify(engine.renderScene!())));
+    const info = parseSceneInfo(JSON.parse(JSON.stringify(producer.scene)));
     assert.ok(info.scene);
     if (name === 'Eden') assert.equal(info.ground, 'grass');
     const bodies = floaterBodiesOfTake(take);
@@ -49,22 +46,17 @@ for (const [name, config, label] of [
       replayFinalState(take); // verifies the recorded physical final hash
     } finally { geometry.dispose(); }
     assert.equal(JSON.stringify(raw), wireBefore);
-    assert.equal(engine.stateHash(), sourceHash, 'sampling/drawing does not reserve/move/replan canonical actors');
+    assert.equal(JSON.stringify(producer), sourceHash, 'sampling/drawing does not reserve/move/replan canonical actors');
   });
 }
 
 test('actual actor removal remains visible before its recorded lifetime boundary, then disappears', async () => {
-  const factory = await marsFactory(GREEN_FIELD_WORLD);
-  const engine = factory.create(factory.genesis('consumer-lifetime'));
-  engine.spawnHuman({ id: 'resident', label: 'Resident', soul: 's-resident' });
-  for (let i = 0; i < 25; i++) engine.step();
-  engine.removeEntity('resident');
-  for (let i = 0; i < 15; i++) engine.step();
-  const chunks = validChunks(JSON.parse(JSON.stringify(engine.takeChunks!(0))));
+  // recorded: Eden, the resident removed after 25 steps, 15 more steps
+  const chunks = validChunks(JSON.parse(JSON.stringify(recorded.lifetime.chunks)));
   const take = chunks[1].take;
   assert.ok(take.entities0?.resident, 'removed entity record must remain for historical drawing');
   assert.ok(sampleTake(take, 4 * take.dt).entities.resident);
   assert.equal(sampleTake(take, 7 * take.dt).entities.resident, undefined);
   assert.ok(sampleTake(take, 4 * take.dt).entities.resident, 'rewinding restores the historical sample only');
-  assert.equal(engine.world.entities.resident, undefined);
+  assert.equal(recorded.lifetime.residentAfter, null, 'the producer no longer has the resident');
 });

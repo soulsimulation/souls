@@ -1779,6 +1779,8 @@ mod effect_refused;
 mod held_by_another;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
+#[path = "acts/make_way_one.rs"]
+mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
 mod mid_turn_copy;
 #[path = "acts/named_args.rs"]

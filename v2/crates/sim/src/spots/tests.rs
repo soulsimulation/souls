@@ -293,6 +293,80 @@ fn a_co_member_at_rest_keeps_its_room_and_the_place_is_nudged_off_it() {
     }
 }
 
+/// #6950, the read's ask: the point a place is stepped to is tested by every rule that keeps a place, not only by the
+/// bodies at rest. A co-member 460 mm off steps the place 100 mm away, as above. With a crew's member holding a claim
+/// (#6940) 350 mm off the place on the other side, the stepped point would stand 250 mm from it, inside the walk's
+/// room: the place is kept and the asker stands elsewhere, clear of both. And a second walker of the activity, whose
+/// own place lies 500 mm from the first's (spaced by the activity, so free of it), is not granted it once the first
+/// was stepped 100 mm toward it: the two stand a body's room apart.
+#[test]
+fn a_stepped_place_is_tested_by_every_rule_that_keeps_a_place() {
+    let id = |n| Id::new(replica::ids::Scope([0x69; 16]), n).unwrap();
+    let activity = id(100);
+    let ask = |who: u64, x: i64| Ask {
+        who: id(who),
+        order: id(100 + who),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: Target::new(node(), Vec3::new(x, 0, 0)),
+        carried: false,
+    };
+    let member = Vec3::new(460_000, 0, 0);
+    let resting = [(id(2), node(), member, Size::Standard)];
+    let body = 2 * Size::Standard.radius_mm() * 1000;
+    let of = |who: &[u64]| who.iter().map(|w| (id(*w), activity)).collect();
+
+    // A claim holder beside the stepped point.
+    let holder = Vec3::new(-350_000, 0, 0);
+    let first = ask(1, 0);
+    let mut spots = Spots::new();
+    spots.places_of = of(&[1, 2]);
+    spots.holding = vec![(id(3), node(), holder, Size::Standard)];
+    spots
+        .write_sized(&mut Open6040, &[(first, Size::Standard)], &resting, 0)
+        .unwrap();
+    let p = spots.of(first.who, &first.target).unwrap().unwrap();
+    assert!(flat(p, holder) >= HOLDER_ROOM, "clear of the holder: {p:?}");
+    assert!(flat(p, member) >= body, "clear of the member: {p:?}");
+    assert!(flat(p, Vec3::ZERO) >= PITCH, "another place: {p:?}");
+
+    // A second walker whose place the activity put 500 mm from the first's.
+    let second = ask(4, -500_000);
+    let mut spots = Spots::new();
+    spots.places_of = of(&[1, 2, 4]);
+    spots
+        .write_sized(
+            &mut Open6040,
+            &[(first, Size::Standard), (second, Size::Standard)],
+            &resting,
+            0,
+        )
+        .unwrap();
+    let a = spots.of(first.who, &first.target).unwrap().unwrap();
+    let b = spots.of(second.who, &second.target).unwrap().unwrap();
+    assert_eq!(a, Vec3::new(-100_001, 0, 0), "the first is stepped 100 mm");
+    assert!(flat(a, b) >= body, "the two stand a body's room apart: {a:?}, {b:?}");
+    // Unstepped, the activity's own spacing stands: no member at rest, both on their places.
+    let mut spots = Spots::new();
+    spots.places_of = of(&[1, 4]);
+    spots
+        .write_sized(
+            &mut Open6040,
+            &[(first, Size::Standard), (second, Size::Standard)],
+            &[],
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            spots.of(first.who, &first.target).unwrap().unwrap(),
+            spots.of(second.who, &second.target).unwrap().unwrap()
+        ),
+        (Vec3::ZERO, Vec3::new(-500_000, 0, 0)),
+        "unstepped places keep the activity's spacing"
+    );
+}
+
 /// #6040: open ground, every walk straight.
 struct Open6040;
 impl ClassGround for Open6040 {
