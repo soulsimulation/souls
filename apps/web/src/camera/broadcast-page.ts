@@ -15,7 +15,8 @@ import { freshOpening, inView, Programme, type Beat, type ProgrammeChoice } from
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 
-export type StageShot = { pose: Pose; beat: Beat; lead: string; move: MoveKind | null };
+/** `souls` (#6883): the Souls the shot films. */
+export type StageShot = { pose: Pose; beat: Beat; lead: string; move: MoveKind | null; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -118,7 +119,9 @@ export class BroadcastStage {
     const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior) });
     this.planned = out;
     this.moved = m.move ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
-    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move };
+    // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
+    const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
+    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move, souls: shows };
   }
 }
 
