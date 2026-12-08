@@ -2408,7 +2408,7 @@ fn a_walk_before_a_sit_goes_to_the_seats_own_stand_point() {
 /// born a few metres off it: a channel walked along (today's e_c3bd69c8), a wood's glade (e_062ad11b), a flower
 /// garden wandered (e_71c560a7) and a hedge hidden behind (e_0b36856a). Each ends `done`.
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn land_features_are_walked_to_on_their_own_shapes() {
     let ends = [
         (
@@ -2707,7 +2707,7 @@ fn edit_form(
 /// from here because a first move at a point is otherwise walked to first (#3688, `docs/soul-actions/entry-format.md`,
 /// steps): with the walk only left out, the far push walks the 19 m to the swings and ends `done` (#6820).
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     use replica::rules::json::{Value as J, parse};
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
