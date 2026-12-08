@@ -263,8 +263,11 @@ export async function stepFrames(page, { seconds, fps, out, preset = 'slow', log
   const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'ignore', 'pipe'] });
   let err = ''; ff.stderr.on('data', (d) => { err += d; });
   const closed = new Promise((r) => ff.on('close', r));
-  // a second ahead, so the target is never in the page's past by the time it arrives; the range stays cued until play()
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  // ahead of the page's clock, which runs on while the call travels (a busy page answers late): further each time it was
+  // already past. The range stays cued until play()
+  for (let k = 1; ; k++) {
+    try { await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2000 * k); break; } catch (e) { if (k >= 5 || !/past/.test(e.message)) throw e; }
+  }
   await page.evaluate(() => window.__soulsShot.play());
   const ticks = new Set(); let firstTick = null, lastTick = null, ran = 0;
   for (let i = 0; i < n; i++) {
