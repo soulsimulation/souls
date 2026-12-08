@@ -29,10 +29,18 @@ test('v2SoulId is the moved page\'s own Soul id; directorySouls keeps only moved
     { soul: 'soul-aa-3', world: null, name: 'Nowhere' },                  // no world named
     { soul: 'creator-aa-1', world: 'eden', name: 'Creator' },              // not a Soul
     { soul: 'soul-aa-4', world: 'eden', name: null, picture: 'javascript:alert(1)' },
+    // #7074: the portrait its world page drew, kept by the directory, when the owner set no picture; theirs wins
+    { soul: 'soul-aa-5', world: 'eden', name: 'Bo', picture: null, portrait: 'data:image/png;base64,BBBB' },
+    { soul: 'soul-aa-6', world: 'eden', name: 'Cy', picture: 'data:image/jpeg;base64,CCCC', portrait: 'data:image/png;base64,DDDD' },
+    { soul: 'soul-aa-7', world: 'eden', name: 'Di', picture: null, portrait: 'https://elsewhere.example/face.png' },
   ], new Map([['eden', eden]]), (w) => `/w/${w.slug}/`);
+  const at = [{ slug: 'eden', name: 'Eden', url: '/w/eden/' }];
   assert.deepEqual(got, [
-    { id: 's_aa-1', name: 'Ada', description: 'Keeps bees', bornAt: null, photoUrl: 'data:image/png;base64,AAAA', body: null, worlds: [{ slug: 'eden', name: 'Eden', url: '/w/eden/' }] },
-    { id: 's_aa-4', name: 'Unnamed Soul', description: '', bornAt: null, photoUrl: null, body: null, worlds: [{ slug: 'eden', name: 'Eden', url: '/w/eden/' }] },
+    { id: 's_aa-1', name: 'Ada', description: 'Keeps bees', bornAt: null, photoUrl: 'data:image/png;base64,AAAA', body: null, worlds: at },
+    { id: 's_aa-4', name: 'Unnamed Soul', description: '', bornAt: null, photoUrl: null, body: null, worlds: at },
+    { id: 's_aa-5', name: 'Bo', description: '', bornAt: null, photoUrl: 'data:image/png;base64,BBBB', body: null, worlds: at },
+    { id: 's_aa-6', name: 'Cy', description: '', bornAt: null, photoUrl: 'data:image/jpeg;base64,CCCC', body: null, worlds: at },
+    { id: 's_aa-7', name: 'Di', description: '', bornAt: null, photoUrl: null, body: null, worlds: at },
   ]);
   assert.deepEqual(directorySouls(null, new Map(), String), []);
 });
@@ -43,7 +51,7 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
   // the directory: each test person's own Souls (route.rs `/v1/account/souls`), and what it was asked
   const asked = [];
   const souls = {
-    alice: [{ soul: 'soul-5d0b-0', device: 'alice-laptop', world: 'eden', name: 'Oriel', description: 'Walks the shore', picture: null, retire_asked: false },
+    alice: [{ soul: 'soul-5d0b-0', device: 'alice-laptop', world: 'eden', name: 'Oriel', description: 'Walks the shore', picture: null, portrait: 'data:image/png;base64,T3JpZWw=', retire_asked: false },
       { soul: 'soul-5d0b-1', device: null, world: 'mars', name: 'Elsewhere', description: '', picture: null, retire_asked: false }],
     bob: [{ soul: 'soul-77aa-0', device: 'bob-box', world: 'eden', name: 'Bram', description: '', picture: null, retire_asked: false }],
   };
@@ -89,6 +97,7 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
   const oriel = mine.souls[1];
   assert.deepEqual(Object.keys(oriel).sort(), ['body', 'bornAt', 'description', 'id', 'name', 'photoUrl', 'worlds'], 'the fields the home page reads');
   assert.equal(oriel.name, 'Oriel'); assert.equal(oriel.description, 'Walks the shore');
+  assert.equal(oriel.photoUrl, 'data:image/png;base64,T3JpZWw=', '#7074: the portrait its world page drew, as the directory keeps it');
   assert.deepEqual(oriel.worlds, [{ slug: eden, name: 'Eden', url: `/w/${eden}/?dev=1` }], 'its world\'s page, where ?follow=1#soul/<id> follows it');
   assert.deepEqual(asked.at(-1), { path: '/v1/account/souls', authorization: null, body: { test_person: 'alice' } });
   for (const leak of ['alice-laptop', 'device', 'soul-5d0b', 'Bram', 'bob', 'dev:alice', 'account']) assert.ok(!text.includes(leak), `no ${leak} in the answer`);

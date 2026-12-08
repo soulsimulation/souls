@@ -58,9 +58,11 @@ export type LookRow = {
   tune?: string;
   mood?: string;
   link?: string;
+  /** #6484: a tune row's piece is the value of this state field (an enum: a tune's id, or a piece by its place in the list). */
+  tune_from?: string;
 };
 /** What is heard: which sound, how loud, how far, and (for a looping field-driven sound) the microseconds since its state began. */
-export type Heard = { sound: string; loop: boolean; volume_permille: number; reach_mm: number; tune?: string; mood?: string; link?: string; since_us?: number };
+export type Heard = { sound: string; loop: boolean; volume_permille: number; reach_mm: number; tune?: string; mood?: string; link?: string; tune_from?: string; since_us?: number };
 export type Placement = {
   show?: boolean;
   rotate_mdeg?: [number, number, number];
@@ -100,7 +102,7 @@ export function checkTable(table: unknown, fields?: Record<string, { type?: stri
   table.forEach((r, i) => {
     const p = `looks.table.${i}`;
     if (!isObj(r)) return void errs.push(`${p}: a row is an object`);
-    for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'axis', 'at', 'range', 'to', 'over_us', 'sound', 'mode', 'reach_mm', 'event', 'level', 'tune', 'mood', 'link'].includes(k)) errs.push(`${p}.${k}: not a looks field`);
+    for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'axis', 'at', 'range', 'to', 'over_us', 'sound', 'mode', 'reach_mm', 'event', 'level', 'tune', 'mood', 'link', 'tune_from'].includes(k)) errs.push(`${p}.${k}: not a looks field`);
     if (!DOS.includes(r.do as string)) errs.push(`${p}.do: one of ${DOS.join(', ')}`);
     if (r.do === 'sound') return void checkSound(r, p, fields, errs);
     if (typeof r.field !== 'string' || (fields && !(r.field in fields))) errs.push(`${p}.field: names a state field of the kind`);
@@ -145,8 +147,12 @@ function checkSound(r: Record<string, unknown>, p: string, fields: Parameters<ty
   if (r.part !== undefined && !name(r.part)) errs.push(`${p}.part: a name of letters, digits and _ - . : / @`);
   if (r.link !== undefined && !name(r.link)) errs.push(`${p}.link: a name of letters, digits and _ - . : / @`);
   for (const k of ['axis', 'over_us']) if (r[k] !== undefined) errs.push(`${p}.${k}: a sound has no ${k}`);
-  if (r.sound === 'tune') { if ((r.tune === undefined) === (r.mood === undefined)) errs.push(`${p}: a tune names its tune or its mood, one of the two`); else if (!name(r.tune ?? r.mood)) errs.push(`${p}.${r.tune === undefined ? 'mood' : 'tune'}: a name of letters, digits and _ - . : / @`); }
-  else for (const k of ['tune', 'mood']) if (r[k] !== undefined) errs.push(`${p}.${k}: only a tune has a ${k}`);
+  if (r.sound === 'tune') {
+    const named = ['tune', 'mood', 'tune_from'].filter((k) => r[k] !== undefined);
+    if (named.length !== 1) errs.push(`${p}: a tune names its tune, its mood or the field it is from (tune_from), one of the three`);
+    else if (!name(r[named[0]])) errs.push(`${p}.${named[0]}: a name of letters, digits and _ - . : / @`);
+    else if (named[0] === 'tune_from' && fields && fields[r.tune_from as string]?.type !== 'enum') errs.push(`${p}.tune_from: names an enum state field of the kind`);
+  } else for (const k of ['tune', 'mood', 'tune_from']) if (r[k] !== undefined) errs.push(`${p}.${k}: only a tune has a ${k}`);
   if ((r.field === undefined) === (r.event === undefined)) return void errs.push(`${p}: a sound is driven by a field or by a named event, one of the two`);
   const level = (v: unknown, w: string) => { if (!isInt(v) || v < 0 || v > 1000) errs.push(`${w}: loudness in permille, 0 to 1000`); };
   if (r.event !== undefined) {
@@ -210,7 +216,7 @@ function amountOf(row: LookRow, state: Record<string, Value>, input: LooksInput)
 export const SELF = '@self';
 const heard = (row: LookRow, volume: number, since?: number): Heard => ({
   sound: row.sound as string, loop: row.mode !== 'once', volume_permille: clamp(volume, 0, 1000), reach_mm: row.reach_mm as number,
-  ...(row.tune !== undefined ? { tune: row.tune } : {}), ...(row.mood !== undefined ? { mood: row.mood } : {}), ...(row.link !== undefined ? { link: row.link } : {}),
+  ...(row.tune !== undefined ? { tune: row.tune } : {}), ...(row.mood !== undefined ? { mood: row.mood } : {}), ...(row.link !== undefined ? { link: row.link } : {}), ...(row.tune_from !== undefined ? { tune_from: row.tune_from } : {}),
   ...(since !== undefined ? { since_us: since } : {}),
 });
 /** What a named event makes heard (each sound once, at the level the row states), for the one who recorded the event. */
