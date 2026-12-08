@@ -3154,6 +3154,7 @@ impl Bodies {
                     }
                     *walks += 1;
                     *wait = PLACE_WAIT;
+                    let walks = *walks;
                     if let Ok(id) = self.mint.mint() {
                         match self.walk_own(body, node, to, id, activity) {
                             Ok(()) => {
