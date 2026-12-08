@@ -1516,8 +1516,11 @@ impl Slots {
         // Among the near where it is held, as a sit that glided onto its place leaves it, never where the restart added
         // it standing (its seat's stand point): there it would take the landing of every rise from that seat (#6821).
         if let Ok(o) = place.facing.rotate(position) {
-            let m = c.mark_held(body, place.floor, [place.point.x + o.x, place.point.z + o.z]);
-            eprintln!("DIAG6821 restore {} m={m} near={:?} floor={}", show(body), c.near().body(body), show(place.floor));
+            c.mark_held(
+                body,
+                place.floor,
+                [place.point.x + o.x, place.point.z + o.z],
+            );
         }
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
@@ -2014,22 +2017,6 @@ impl Slots {
                     dx * dx + dz * dz < room * room
                 })
         };
-        if stood {
-            let rp = rise_point(floor, &from, body, build, &taken);
-            let rp0 = rise_point(floor, &from, body, build, &|_| false);
-            let nb: Vec<(String, Option<Frame>, Option<(Id, [i64; 2])>)> = rp0
-                .as_ref()
-                .ok()
-                .and_then(|p| *p)
-                .map(|p| {
-                    near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
-                        .into_iter()
-                        .map(|(o, _)| (show(o), c.body(o).map(|b| b.pose.frame), near.body(o)))
-                        .collect()
-                })
-                .unwrap_or_default();
-            eprintln!("DIAG6821 stand {} here={:?} stand={:?} rp={rp:?} rp0={rp0:?} near_rp0={nb:?}", show(body), here.point, from.stand());
-        }
         if let Some(p) = rise_point(floor, &from, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
@@ -2055,33 +2042,6 @@ impl Slots {
                 i128::from(placed.pose.position.z - here.point.z),
             );
             let way = clear.way_out(placed.pose.position);
-            {
-                let from = clear.from;
-                let to = placed.pose.position;
-                let grow = (build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
-                let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
-                let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
-                let samples: Vec<(i64, i64, bool, bool, bool)> = (0..=n)
-                    .map(|k| {
-                        let q = Vec3::new(
-                            from.x + (dx * i128::from(k) / i128::from(n)) as i64,
-                            0,
-                            from.z + (dz * i128::from(k) / i128::from(n)) as i64,
-                        );
-                        (
-                            q.x,
-                            q.z,
-                            floor.place_built(body, clear.frame(), q, at.facing, build).is_ok(),
-                            all.wet(at.floor, q),
-                            own.iter().any(|r| near_ring(r, [q.x, q.z], grow)),
-                        )
-                    })
-                    .collect();
-                eprintln!(
-                    "DIAG6821 way {} stood={stood} p={p:?} way={way} own={own:?} samples={samples:?}",
-                    show(body)
-                );
-            }
             if stood && way {
                 let mut from = placed;
                 from.pose.position = here.point;
