@@ -117,7 +117,8 @@ const at2 = (v: readonly number[]) => v.map(x => Math.round(x * 100) / 100);
  *  else closes it and opens the next. A ride framing cuts whenever it changes; the planner and the town views say
  *  whether they cut. */
 export class Rundown {
-  constructor(readonly list: RundownRecord[]) {}
+  readonly list: RundownRecord[];
+  constructor(list: RundownRecord[]) { this.list = list; }
   private open: { path: Framing['path']; id: string; pose: CameraPose; framing: Framing } | null = null;
   /** The framing of the open record (a held shot extends it). */
   get current(): Framing | null { return this.open ? { ...this.open.framing, cut: false } : null; }
@@ -147,10 +148,11 @@ const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(lo
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
  * own shots. Nothing else films. */
 export class WorldBroadcast {
-  constructor(loader: StageLoader = {}) {
+  /** `seed`: the director's and the planner's draws (#6515: a take that names Broadcast passes its range's first tick,
+   *  so the same take gives the same cuts twice); a page's own Broadcast is seeded by its load time. */
+  constructor(loader: StageLoader = {}, seed: number = Date.now()) {
     broadcastLog('mount', '');
     this.rundown = new Rundown(rundownList());
-    const seed = Date.now();
     this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
