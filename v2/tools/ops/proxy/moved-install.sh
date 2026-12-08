@@ -1,29 +1,32 @@
 #!/usr/bin/env bash
-# Installs soul-game-moved.caddy (beside this file) as the live soul.game front door, or puts the previous file back.
-# The release owner runs it on the production host, as root, from a copy of this folder (a checkout or the live release):
+# The steps under frontdoor-install.sh (beside this file), which is the one command the owner runs; this script is not
+# run by hand on production. It installs a filled soul-game-moved.caddy (SRC: its @@WORLD_LINES@@ replaced by the lines
+# below) as the live soul.game front door, or puts the file the last install replaced back:
 #
-#   bash moved-install.sh lines          # the right line for every world in worlds.json, and whether its bootstrap moves
+#   bash moved-install.sh lines          # the line for every world in worlds.json, and whether its bootstrap moves
+#   bash moved-install.sh render         # SRC with this host's launcher port and trusted proxies, to stdout; changes nothing
 #   sudo bash moved-install.sh install   # check, back up, write, validate, reload, check through the front door; undoes itself on a failure
-#   sudo bash moved-install.sh undo      # the original file back (no moved world), validated, reloaded
+#   sudo bash moved-install.sh undo      # the file the last install replaced back, validated, reloaded
 #
 # install, step by step; it stops with nothing changed at the first failed check:
-#   1. reads today's launcher port and trusted_proxies from the original file (the live one at the first install);
-#   2. checks on loopback: the directory's pairing card; for each `import moved-world|moved-gateway <slug> <port>` line,
-#      that worlds.json names the loopback gateway on <port> for that world, that the line's kind matches the world's
-#      `canonical` (moved-world for a canonical world, moved-gateway for any other), that the gatewayd there opens
-#      /v2/ws (101), and for a moved-world line that the viewers' origin gives the bootstrap; and the pairing card file;
-#      when the file routes the chat-app connector (#6198), that it answers its card on loopback;
+#   1. reads today's launcher port and trusted_proxies from the first original file (/etc/caddy/soul-game.caddy.before-moved,
+#      kept at the first install; the live file before that);
+#   2. checks on loopback: the directory's pairing card; for each `import moved-world|moved-gateway <slug> <host:port>`
+#      line, that worlds.json names the gateway http://<host:port> for that world, that the line's kind matches the
+#      world's `canonical` (moved-world for a canonical world, moved-gateway for any other), that the gatewayd there
+#      opens /v2/ws (101), and for a moved-world line that the viewers' origin gives the bootstrap; and the pairing card
+#      file; when the file routes the chat-app connector (#6198), that it answers its card on loopback;
 #      and it loads each moved world's page config through the front door as it is now (window.__simConfig);
-#   3. keeps the file it replaces as /etc/caddy/soul-game.caddy.before-last-install, and the first original as
-#      /etc/caddy/soul-game.caddy.before-moved (both outside sites/, so Caddy never imports them);
+#   3. keeps the file it replaces (for this run; it becomes /etc/caddy/soul-game.caddy.before-last-install, the undo
+#      point, only when the install succeeds), and the first original as
+#      /etc/caddy/soul-game.caddy.before-moved (both outside sites/, so Caddy never imports them; the first original is
+#      only read, for the launcher's port and trusted_proxies, and never put back);
 #   4. writes the new file, runs `caddy validate`; on a failure puts the replaced file back and does not reload;
 #   5. reloads Caddy, then through the front door: each moved world's /w/<slug>/v2/ws opens (101); a moved-world's
 #      bootstrap comes from the new system and a moved-gateway's from the launcher; each page config that loaded
 #      before still loads, for its own world; an unmoved world's path and / reach the launcher. On a failure it puts
 #      the replaced file back and reloads again. With the connector routed, its card comes through the front door from
 #      it, and a moved world's /mcp asked with no token gets its 401.
-# The one-line undo, if this script is not at hand:
-#   sudo cp -a /etc/caddy/soul-game.caddy.before-moved /etc/caddy/sites/soul-game.caddy && sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 #
 # Every path and address below has the production default; moved-standin.mjs overrides them to run this same script
 # against a scratch Caddy on this machine. Fake minds and scratch folders only there; nothing here reads a secret.
@@ -35,6 +38,7 @@ ETC="${ETC:-/etc/caddy}"
 LIVE="$ETC/sites/soul-game.caddy"
 SAVED="${SAVED:-$ETC/soul-game.caddy.before-moved}"
 PREVIOUS="${PREVIOUS:-$ETC/soul-game.caddy.before-last-install}"
+KEEP="$PREVIOUS.this-run"   # the live file while one install or undo runs; it becomes PREVIOUS only when an install succeeds
 CADDY="${CADDY:-caddy}"
 RELOAD="${RELOAD:-systemctl reload caddy}"
 SITE="${SITE:-https://soul.game}"
@@ -46,6 +50,7 @@ ORIGIN="${ORIGIN:-localhost:7320}"
 MCP="${MCP:-localhost:7360}"   # the chat-app connector (souls-mcp.service, #6198), when the file routes to it
 ROUTES="${ROUTES:-/var/lib/souls/routes/worlds.json}"
 WEB="${WEB:-/srv/sim-worlds/production/apps/web/dist}"
+POSTER="${POSTER:-/srv/sim-worlds/production/tools/world-launcher/deploy/caddy}"   # poster.html, the page while nothing answers (#6848)
 # How this host reaches its own front door: https://soul.game through loopback, unless FRONT names another address.
 FRONT="${FRONT:-}"
 OLD_WORLD="${OLD_WORLD:-no-such-moved-world}"
@@ -81,19 +86,34 @@ page() { # the page config world <slug>'s page carries (what the browser opens i
     });' "$1"
 }
 restore() { cp -a "$1" "$LIVE" && say "$1 is back at $LIVE"; }
+putback() { # after the write: KEEP back at LIVE, validated and reloaded; the last line says which, and exits 1
+  if ! restore "$KEEP"; then say "FAILED: $1, and the file before could not be put back: Caddy may serve the new file on its next reload: sudo cp -a $KEEP $LIVE"; exit 1; fi
+  if ! validate; then say "FAILED: $1; the file before is back but fails caddy validate: Caddy NOT reloaded; check $LIVE"; exit 1; fi
+  if ! $RELOAD; then say "FAILED: $1; the file before is back at $LIVE, but its reload failed: Caddy still serves the new file"; exit 1; fi
+  rm -f "$KEEP"; say "$1: the replaced file is back and reloaded"; exit 1
+}
+host_values() { # PORT and PROXIES, today's launcher's loopback port and trusted_proxies, from the original file (the live one before the first install)
+  local from="$LIVE"; [ -f "$SAVED" ] && from="$SAVED"
+  [ -f "$from" ] || { say "no live $LIVE: nothing changed"; return 1; }
+  PORT="$(grep -m1 -o 'reverse_proxy 127\.0\.0\.1:[0-9][0-9]* {' "$from" | sed 's/.*:\([0-9]*\) {/\1/')"
+  PROXIES="$(sed -n 's/^[[:space:]]*trusted_proxies[[:space:]]\{1,\}\(.*[^[:space:]]\)[[:space:]]*$/\1/p' "$from" | head -1)"
+  [[ "$PORT" =~ ^[0-9]+$ ]] || { say "no launcher port (reverse_proxy 127.0.0.1:<port> {) in $from: nothing changed"; return 1; }
+  [ -n "$PROXIES" ] || { say "no trusted_proxies in $from: nothing changed"; return 1; }
+}
+render() { # SRC as it is written to LIVE: this host's values go into directives only, never into the comments
+  sed -e "/^[[:space:]]*#/!s|@@LAUNCHER_PORT@@|$PORT|g" -e "/^[[:space:]]*#/!s|@@TRUSTED_PROXIES@@|$PROXIES|g" \
+      -e "/^[[:space:]]*#/!s|localhost:7310|$DIRECTORY|g" -e "/^[[:space:]]*#/!s|localhost:7320|$ORIGIN|g" -e "/^[[:space:]]*#/!s|localhost:7360|$MCP|g" \
+      -e "s|/srv/sim-worlds/production/apps/web/dist|$WEB|g" -e "s|/srv/sim-worlds/production/tools/world-launcher/deploy/caddy|$POSTER|g" -e "s|^https://soul.game {|$SITE_LINE {|" "$SRC"
+}
 
 case "${1:-}" in
 install)
   [ -f "$SRC" ] || { say "no $SRC: nothing changed"; exit 1; }
   [ -f "$LIVE" ] || { say "no live $LIVE: nothing changed"; exit 1; }
   [ -f "$ROUTES" ] || { say "no $ROUTES: nothing changed"; exit 1; }
-  from="$LIVE"; [ -f "$SAVED" ] && from="$SAVED"
-  PORT="$(grep -m1 -o 'reverse_proxy 127\.0\.0\.1:[0-9][0-9]* {' "$from" | sed 's/.*:\([0-9]*\) {/\1/')"
-  PROXIES="$(sed -n 's/^[[:space:]]*trusted_proxies[[:space:]]\{1,\}\(.*[^[:space:]]\)[[:space:]]*$/\1/p' "$from" | head -1)"
-  [[ "$PORT" =~ ^[0-9]+$ ]] || { say "no launcher port (reverse_proxy 127.0.0.1:<port> {) in $from: nothing changed"; exit 1; }
-  [ -n "$PROXIES" ] || { say "no trusted_proxies in $from: nothing changed"; exit 1; }
-  LINES="$(sed -nE 's/^[[:space:]]*import moved-(world|gateway) ([a-z0-9][a-z0-9-]*) ([0-9]+)[[:space:]]*$/\1 \2 \3/p' "$SRC")"
-  [ -n "$LINES" ] || { say "no 'import moved-world|moved-gateway <slug> <port>' line in $SRC: nothing changed"; exit 1; }
+  host_values || exit 1
+  LINES="$(sed -nE 's/^[[:space:]]*import moved-(world|gateway) ([a-z0-9][a-z0-9-]*) ([^[:space:]]+:[0-9]+)[[:space:]]*$/\1 \2 \3/p' "$SRC")"
+  [ -n "$LINES" ] || { say "no 'import moved-world|moved-gateway <slug> <host:port>' line in $SRC: nothing changed"; exit 1; }
   say "launcher port $PORT, trusted proxies '$PROXIES', moved worlds: $(echo "$LINES" | cut -d' ' -f2 | tr '\n' ' ')"
   curl -fsS --max-time 10 -o /dev/null "http://$DIRECTORY/pair" || { say "the directory ($DIRECTORY) does not answer its pairing card: nothing changed"; exit 1; }
   ROUTES_MCP=0; grep -q '^[^#]*localhost:7360' "$SRC" && ROUTES_MCP=1
@@ -105,29 +125,27 @@ install)
   BEFORE=""
   while read -r kind w p; do
     read -r g canonical <<< "$(route_of "$w")"
-    [ "$g" = "http://127.0.0.1:$p" ] || [ "$g" = "http://localhost:$p" ] \
-      || { say "$w: the line says gatewayd on port $p, but $ROUTES says '${g:-no such world}': fix the line (\`bash moved-install.sh lines\`); nothing changed"; exit 1; }
+    [ "$g" = "http://$p" ] \
+      || { say "$w: the line says gatewayd at $p, but $ROUTES says '${g:-no such world}': fix the line (\`bash moved-install.sh lines\`); nothing changed"; exit 1; }
     want=gateway; [ "$canonical" = true ] && want=world
     [ "$kind" = "$want" ] || { say "$w: canonical is $canonical in $ROUTES, so its line is 'import moved-$want $w $p', not moved-$kind (\`bash moved-install.sh lines\`); nothing changed"; exit 1; }
-    code="$(upgrade "http://127.0.0.1:$p/v2/ws")"
-    [ "$code" = 101 ] || { say "$w: its gatewayd on port $p does not open /v2/ws (got '$code', 101 expected): nothing changed"; exit 1; }
+    code="$(upgrade "http://$p/v2/ws")"
+    [ "$code" = 101 ] || { say "$w: its gatewayd at $p does not open /v2/ws (got '$code', 101 expected): nothing changed"; exit 1; }
     if [ "$kind" = world ]; then
       curl -fsS --max-time 10 -H "Host: ${SITE#*://}" "http://$ORIGIN/w/$w/v1/bootstrap" | grep -q "\"gateway\":\"/w/$w/v2/ws\"" \
         || { say "$w: the viewers' origin ($ORIGIN) gives no bootstrap: nothing changed"; exit 1; }
     fi
     pg="$(page "$w")"; [ "$pg" = ok ] && BEFORE="$BEFORE $w"
-    say "$w: gatewayd on port $p opens /v2/ws (101); bootstrap $([ "$kind" = world ] && echo 'moves (canonical)' || echo 'stays on the launcher (not canonical)'); page config now: $pg"
+    say "$w: gatewayd at $p opens /v2/ws (101); bootstrap $([ "$kind" = world ] && echo 'moves (canonical)' || echo 'stays on the launcher (not canonical)'); page config now: $pg"
   done <<< "$LINES"
   [ -f "$WEB/pair.html" ] || { say "no pairing card at $WEB/pair.html: nothing changed"; exit 1; }
-  cp -a "$LIVE" "$PREVIOUS" || { say "could not save $LIVE: nothing changed"; exit 1; }
-  if [ -f "$SAVED" ]; then say "the replaced file is $PREVIOUS; the original stays $SAVED"; else cp -a "$LIVE" "$SAVED" || { say "could not save $LIVE: nothing changed"; exit 1; }; say "saved $LIVE as $SAVED"; fi
-  # values go into directives only, never into the comments
-  sed -e "/^[[:space:]]*#/!s|@@LAUNCHER_PORT@@|$PORT|g" -e "/^[[:space:]]*#/!s|@@TRUSTED_PROXIES@@|$PROXIES|g" \
-      -e "/^[[:space:]]*#/!s|localhost:7310|$DIRECTORY|g" -e "/^[[:space:]]*#/!s|localhost:7320|$ORIGIN|g" -e "/^[[:space:]]*#/!s|localhost:7360|$MCP|g" \
-      -e "s|/srv/sim-worlds/production/apps/web/dist|$WEB|g" -e "s|^https://soul.game {|$SITE_LINE {|" "$SRC" > "$LIVE.new" \
-    && mv "$LIVE.new" "$LIVE" || { restore "$PREVIOUS"; say "could not write $LIVE: Caddy NOT reloaded"; exit 1; }
-  if ! validate; then restore "$PREVIOUS"; say "caddy validate failed: the replaced file is back, Caddy NOT reloaded"; exit 1; fi
-  $RELOAD || { restore "$PREVIOUS"; $RELOAD; say "the reload failed: the replaced file is back"; exit 1; }
+  [ -f "$POSTER/poster.html" ] || { say "no back-in-a-moment page at $POSTER/poster.html: nothing changed"; exit 1; }
+  cp -a "$LIVE" "$KEEP" || { say "could not save $LIVE: nothing changed"; exit 1; }
+  if [ ! -f "$SAVED" ]; then cp -a "$LIVE" "$SAVED" || { rm -f "$KEEP"; say "could not save $LIVE: nothing changed"; exit 1; }; say "saved $LIVE as $SAVED (read for the launcher's port and trusted_proxies only)"; fi
+  render > "$LIVE.new" && mv "$LIVE.new" "$LIVE" || { restore "$KEEP"; rm -f "$KEEP" "$LIVE.new"; say "could not write $LIVE: nothing changed, Caddy NOT reloaded"; exit 1; }
+  if ! validate; then restore "$KEEP"; rm -f "$KEEP"; say "caddy validate failed: the replaced file is back, nothing changed, Caddy NOT reloaded"; exit 1; fi
+  # a failed reload leaves Caddy on the old configuration: putting the file back is all that is needed
+  $RELOAD || { restore "$KEEP"; rm -f "$KEEP"; say "the reload failed: the replaced file is back, nothing changed"; exit 1; }
   sleep 1
   bad=0
   while read -r kind w p; do
@@ -145,21 +163,34 @@ install)
     w="$(head -1 <<< "$LINES" | cut -d' ' -f2)"
     r="$(front -X POST "/w/$w/mcp")"; say "front door POST /w/$w/mcp (no token): $r"; [ "$r" = "401 v2" ] || bad=1
   fi
-  if [ "$bad" = 1 ]; then restore "$PREVIOUS"; $RELOAD; say "the front door did not answer as it should: the replaced file is back and reloaded"; exit 1; fi
-  say "installed; back one install: restore $PREVIOUS; to the original: sudo bash $here/moved-install.sh undo"
+  [ "$bad" = 1 ] && putback "the front door did not answer as it should"
+  mv -f "$KEEP" "$PREVIOUS" || say "could not keep the replaced file as $PREVIOUS (it is $KEEP)"
+  say "installed; the file it replaced is $PREVIOUS (undo: sudo bash $here/frontdoor-install.sh undo)"
+  ;;
+render)
+  [ -f "$SRC" ] || { say "no $SRC: nothing changed"; exit 1; }
+  host_values || exit 1
+  render
   ;;
 undo)
-  [ -f "$SAVED" ] || { say "no saved file $SAVED: nothing to undo"; exit 1; }
-  restore "$SAVED" || exit 1
-  validate || { say "caddy validate failed on the saved file: Caddy NOT reloaded"; exit 1; }
-  $RELOAD && say "undone; Caddy reloaded"
+  [ -f "$PREVIOUS" ] || { say "no $PREVIOUS (no install has replaced a file): nothing to undo, nothing changed"; exit 1; }
+  [ -f "$LIVE" ] || { say "no live $LIVE: nothing changed"; exit 1; }
+  cmp -s "$PREVIOUS" "$LIVE" && { say "$LIVE is already $PREVIOUS: nothing to undo, nothing changed"; exit 1; }
+  cp -a "$LIVE" "$KEEP" || { say "could not save $LIVE: nothing changed"; exit 1; }
+  cp -a "$PREVIOUS" "$LIVE" || { restore "$KEEP"; rm -f "$KEEP"; say "could not write $LIVE: nothing changed"; exit 1; }
+  if ! validate; then restore "$KEEP"; rm -f "$KEEP"; say "caddy validate failed on $PREVIOUS: the live file is back as it was, nothing changed, Caddy NOT reloaded"; exit 1; fi
+  if ! $RELOAD; then restore "$KEEP"; rm -f "$KEEP"; say "the reload failed: the live file is back as it was, nothing changed"; exit 1; fi
+  rm -f "$KEEP"; say "undone: $PREVIOUS is back at $LIVE; Caddy reloaded"
   ;;
 lines)
   node -e 'for (const [w, e] of Object.entries(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).worlds ?? {})) {
     if (e.archived) continue;
-    const port = new URL(e.gateway).port, c = e.canonical === true;
-    console.log(`  # ${w}: bootstrap ${c ? "moves (canonical)" : "stays on the launcher (not canonical)"}\n  import moved-${c ? "world" : "gateway"} ${w} ${port}`);
+    let u = null; try { u = new URL(e.gateway); } catch {}
+    // the same shapes install reads back: a slug, and http://<host>:<port> with nothing else
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(w) || !u || u.protocol !== "http:" || !u.port || e.gateway !== u.origin) { console.error(`moved-install: ${w}: no line: its gateway ${JSON.stringify(e.gateway)} is not http://<host>:<port>, or its name is not a slug`); process.exit(1); }
+    const host = u.host, c = e.canonical === true;
+    console.log(`  # ${w}: bootstrap ${c ? "moves (canonical)" : "stays on the launcher (not canonical)"}\n  import moved-${c ? "world" : "gateway"} ${w} ${host}`);
   }' "$ROUTES"
   ;;
-*) echo "usage: moved-install.sh install|undo|lines" >&2; exit 2 ;;
+*) echo "usage: moved-install.sh install|undo|lines|render" >&2; exit 2 ;;
 esac

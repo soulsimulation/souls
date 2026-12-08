@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // The coordinator's private state file holds only what GitHub cannot: who owns the agenda, whether it is paused,
 // private bindings (machines, run ids, handles) and at most twelve standing rules, each anchored to the decision that
-// made it. Everything else (lanes, PRs, heads, claims, releases) is computed from GitHub by status.mjs --agenda.
+// made it. Everything else (lanes, PRs, heads, claims, releases) is computed from GitHub by status.mjs --plan (or
+// --agenda for an old agenda issue).
 //
 //   node tools/coordinator/state.mjs check <file> [--max-age <hours>]
 //        exit 1 with each problem when the file has a missing or unknown field, a bad value, more than twelve rules,
 //        more than 6,000 bytes, or (with --max-age) an updated_at older than that
-//   node tools/coordinator/state.mjs checkpoint <file> --agenda <issue> [--repo o/r]
+//   node tools/coordinator/state.mjs checkpoint <file> --plan <issue> | --agenda <issue> [--repo o/r]
 //        the status table plus the standing rules as Markdown, bindings left out; refused (exit 1, nothing printed)
 //        unless the output passes tools/proof/publication.mjs
 //
@@ -17,7 +18,7 @@
 import { isMain } from '../lib/is-main.mjs';
 import { readFileSync } from 'node:fs';
 import { publicationFindings } from '../proof/publication.mjs';
-import { collectAgenda, formatAgenda, repoFromGit } from './status.mjs';
+import { collectAgenda, collectPlan, formatAgenda, repoFromGit } from './status.mjs';
 
 export const MAX_BYTES = 6000, MAX_RULES = 12;
 const FIELDS = ['owner', 'paused', 'bindings', 'rules', 'updated_at'];
@@ -71,16 +72,16 @@ export function checkpoint(state, agendaStatus) {
 async function main(argv) {
   const [cmd, file] = argv;
   const opt = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
-  if (!['check', 'checkpoint'].includes(cmd) || !file) { console.error('usage: state.mjs check <file> [--max-age <hours>] | checkpoint <file> --agenda <issue> [--repo o/r]'); return 2; }
+  if (!['check', 'checkpoint'].includes(cmd) || !file) { console.error('usage: state.mjs check <file> [--max-age <hours>] | checkpoint <file> --plan <issue> | --agenda <issue> [--repo o/r]'); return 2; }
   const text = readFileSync(file, 'utf8');
   const maxAge = opt('--max-age');
   const problems = check(text, { maxAgeHours: maxAge == null ? undefined : Number(maxAge) });
   if (problems.length) { for (const p of problems) console.error(`state: ${p}`); return 1; }
   if (cmd === 'check') { console.log('state: ok'); return 0; }
-  const agenda = opt('--agenda');
-  if (!agenda) { console.error('checkpoint needs --agenda <issue>'); return 2; }
+  const agenda = opt('--agenda'), plan = opt('--plan');
+  if (!agenda && !plan) { console.error('checkpoint needs --plan <issue> (or --agenda <issue>)'); return 2; }
   const repo = opt('--repo') ?? process.env.GITHUB_REPOSITORY ?? await repoFromGit();
-  const out = checkpoint(JSON.parse(text), await collectAgenda({ repo, agenda }));
+  const out = checkpoint(JSON.parse(text), plan ? await collectPlan({ repo, plan }) : await collectAgenda({ repo, agenda }));
   const findings = publicationFindings(out);
   if (findings.length) { console.error(`checkpoint refused, publication check: ${findings.join(', ')}`); return 1; }
   console.log(out);

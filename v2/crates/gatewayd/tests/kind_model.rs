@@ -49,6 +49,17 @@ fn basis(sequence: u64) -> Value {
 
 /// An edit intent: `ops` from `actor` under `sequence`, planned against version `planned`.
 fn edit_intent(actor: Actor, sequence: u64, planned: u64, ops: &[Op]) -> Vec<u8> {
+    edit_intent_until(actor, sequence, planned, ops, i64::MAX)
+}
+
+/// [`edit_intent`] that the world takes until `expiry` (unix µs).
+fn edit_intent_until(
+    actor: Actor,
+    sequence: u64,
+    planned: u64,
+    ops: &[Op],
+    expiry: i64,
+) -> Vec<u8> {
     let i = Intent {
         actor,
         verb: Name::new(VERB).unwrap(),
@@ -56,7 +67,7 @@ fn edit_intent(actor: Actor, sequence: u64, planned: u64, ops: &[Op]) -> Vec<u8>
         parameters: parameters(ops),
         sequence,
         basis: basis(planned),
-        expiry: i64::MAX,
+        expiry,
         resources: Vec::new(),
         fallbacks: Vec::new(),
         replaces: None,
@@ -187,6 +198,16 @@ fn checker() -> PathBuf {
 
 /// A world with a creator behind a gateway keeping uploads in `dir`, and the creator's socket and the world's root.
 async fn world(tag: &str, dir: &std::path::Path) -> (Ws, Actor, Id) {
+    let (ws, creator, root, ..) = world_with(tag, dir, |u| u).await;
+    (ws, creator, root)
+}
+
+/// [`world`], its uploads passed through `with` first; with the gateway's address and the creator's token.
+async fn world_with(
+    tag: &str,
+    dir: &std::path::Path,
+    with: impl FnOnce(Uploads) -> Uploads,
+) -> (Ws, Actor, Id, String, Token) {
     let built = toggles::World::build(1, 0, 0);
     let root = built
         .replica
@@ -230,15 +251,34 @@ async fn world(tag: &str, dir: &std::path::Path) -> (Ws, Actor, Id) {
     let gw = Gateway::with_receipts(tokens, BUILD.to_vec(), log, Receipts::off());
     let _ = gw
         .uploads
-        .set(Uploads::open(dir, checker(), false).unwrap());
+        .set(with(Uploads::open(dir, checker(), false).unwrap()));
     tokio::spawn(world_link::run(gw.clone(), path));
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}{}", tcp.local_addr().unwrap(), socket::PATH);
+    let base = tcp.local_addr().unwrap().to_string();
+    let url = format!("ws://{base}{}", socket::PATH);
     tokio::spawn(axum::serve(tcp, socket::router(gw.clone())).into_future());
     while !gw.link.up() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    (connect(&url, &ct).await, creator, root)
+    (connect(&url, &ct).await, creator, root, base, ct)
+}
+
+/// One HTTP request to the gateway at `base` with the creator's bearer `token`: the status and the body.
+async fn http(base: &str, method: &str, path: &str, token: &Token, body: &[u8]) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = TcpStream::connect(base).await.unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {base}\r\nauthorization: Bearer {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        token.reveal(),
+        body.len()
+    );
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).await.unwrap();
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    (head[9..12].parse().unwrap(), body.to_owned())
 }
 
 /// A kind definition at the root, as the creator's client places one (`define`): its entry names `model`.
@@ -322,5 +362,140 @@ async fn i2_a_kind_naming_an_allowed_upload_passes_and_the_world_defines_it() {
     .await;
     assert_eq!((got.kind, got.reason.as_str()), (1, ""), "defined: {got:?}");
     assert!(got.version > 0, "the world committed it: {got:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #6471 A2: the creator lists the world's uploads; removing one a kind of the world names (read from the world's own
+/// definitions) is refused `upload.in-use`, naming the kind; removing the other is taken and frees its share of the
+/// quota: an upload the quota refused before the removal passes the quota after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_a2_a_used_upload_is_kept_and_an_unused_one_is_removed_freeing_the_quota() {
+    let dir = uploads_dir("a6471");
+    let (used, spare) = (
+        format!("1220{}", "cd".repeat(32)),
+        format!("1220{}", "ef".repeat(32)),
+    );
+    std::fs::write(dir.join(&used), b"glTF the statue's model").unwrap();
+    std::fs::write(dir.join(&spare), b"glTF a model nobody uses").unwrap();
+    let two = assets::store::WorldLimits {
+        count: 2,
+        bytes: 200_000_000,
+    };
+    let (mut c, creator, root, base, token) =
+        world_with("a6471", &dir, |u| u.with_limits(two)).await;
+    let got = send(
+        &mut c,
+        edit_intent(creator, 1, 0, &[define(root, &format!("upload:{used}"))]),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the statue is defined: {got:?}");
+    let (status, list) = http(&base, "GET", "/v2/uploads", &token, b"").await;
+    println!("the list: {list}");
+    assert_eq!(status, 200, "{list}");
+    for h in [&used, &spare] {
+        assert!(
+            list.contains(&format!("{{\"hash\":\"{h}\",\"format\":\"glb\",")),
+            "{h}: {list}"
+        );
+    }
+    assert!(
+        list.contains("\"files\":2,") && list.contains("\"most_files\":2,"),
+        "{list}"
+    );
+    // Full: an upload is refused by the quota before its check.
+    let (status, full) = http(
+        &base,
+        "POST",
+        gatewayd::uploads::PATH,
+        &token,
+        b"not a model",
+    )
+    .await;
+    assert_eq!(status, 422, "{full}");
+    assert!(full.contains("\"refused\":\"upload.quota\""), "{full}");
+    let (status, kept) = http(&base, "DELETE", &format!("/v2/uploads/{used}"), &token, b"").await;
+    println!("removing the statue's model: {status} {kept}");
+    assert_eq!(status, 409, "{kept}");
+    assert!(
+        kept.contains("\"refused\":\"upload.in-use\"") && kept.contains("i2:statue@"),
+        "{kept}"
+    );
+    assert!(dir.join(&used).is_file(), "kept");
+    let (status, removed) = http(
+        &base,
+        "DELETE",
+        &format!("/v2/uploads/{spare}"),
+        &token,
+        b"",
+    )
+    .await;
+    println!("removing the spare: {status} {removed}");
+    assert_eq!(status, 200, "{removed}");
+    assert!(
+        removed.contains("\"files\":1,") && removed.contains("caches"),
+        "{removed}"
+    );
+    assert!(!dir.join(&spare).exists(), "removed");
+    // The quota is free again: the same body now reaches the check, which refuses it for what it is.
+    let (status, checked) = http(
+        &base,
+        "POST",
+        gatewayd::uploads::PATH,
+        &token,
+        b"not a model",
+    )
+    .await;
+    println!("after the removal: {status} {checked}");
+    assert!(
+        !checked.contains("upload.quota"),
+        "the quota no longer refuses: {checked}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #6471 (the read): an edit naming an upload that passed the gateway may still reach the world, so the upload is not
+/// removed until that edit's expiry (and the slack) has passed, though the world refused it and names nothing.
+// An intent's expiry is real time (T5), as the gateway reads it.
+#[allow(clippy::disallowed_methods)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a6471_an_upload_an_edit_named_is_not_removed_before_that_edit_s_expiry() {
+    let dir = uploads_dir("a6471-named");
+    let pending = format!("1220{}", "ab".repeat(32));
+    std::fs::write(dir.join(&pending), b"glTF a model on its way").unwrap();
+    let (mut c, creator, _, base, token) = world_with("a6471-named", &dir, |u| u).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
+    // Under a parent the world does not hold: it passes the gateway, and the world refuses it.
+    let nowhere = Id::new(Scope([0x77; 16]), 9).unwrap();
+    let got = send(
+        &mut c,
+        edit_intent_until(
+            creator,
+            1,
+            0,
+            &[define(nowhere, &format!("upload:{pending}"))],
+            now + 1_000_000,
+        ),
+    )
+    .await;
+    assert_ne!(got.kind, 1, "refused by the world: {got:?}");
+    let at = format!("/v2/uploads/{pending}");
+    let (status, early) = http(&base, "DELETE", &at, &token, b"").await;
+    println!("removing it at once: {status} {early}");
+    assert_eq!(status, 503, "{early}");
+    assert!(
+        early.contains("\"refused\":\"upload.unchecked\"")
+            && early.contains("may still reach the world"),
+        "{early}"
+    );
+    assert!(dir.join(&pending).is_file(), "kept");
+    let lapse = 1_000_000 + gatewayd::uploads::NAMED_SLACK_US + 300_000;
+    tokio::time::sleep(Duration::from_micros(lapse as u64)).await;
+    let (status, later) = http(&base, "DELETE", &at, &token, b"").await;
+    println!("after its expiry: {status} {later}");
+    assert_eq!(status, 200, "{later}");
+    assert!(!dir.join(&pending).exists(), "removed");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,0 +1,28 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:group_jumping_jacks",
+  "card": "Group jumping jacks in rows, the starter in front; join or leave independently.",
+  "category": "exercise",
+  "synonyms": ["group_jumping_jacks"],
+  "geometry": { "bounds_mm": [5800, 100, 3600] },
+  "roles": {
+    "starter": {
+      "need": "required",
+      "most": 1,
+      "places": { "in": "here", "within_mm": 5000 },
+      "move": "jumping_jacks",
+      "on_beat": true
+    },
+    "participant": {
+      "need": "required",
+      "most": 30,
+      "places": { "in": "here", "within_mm": 5000, "shape": "rows", "apart_mm": 1500 },
+      "move": "jumping_jacks",
+      "on_beat": true
+    }
+  },
+  "text": {
+    "group_jumping_jacks": "jumping jacks",
+    "rules": "Offer group jumping jacks to nearby standing Souls on the same floor. Invited Souls may accept and walk to their own places through ordinary movement admission. The starter exercises with the group. Each accepted member repeats jumping jacks and may leave independently."
+  }
+}

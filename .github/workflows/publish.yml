@@ -33,6 +33,10 @@ concurrency:
   cancel-in-progress: false
 env:
   SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   publish:
     runs-on: ubuntu-latest

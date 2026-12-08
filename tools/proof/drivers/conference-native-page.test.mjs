@@ -123,15 +123,14 @@ test('actual production chamfered, merged lectern shells preserve gaps and bevel
   const args=template.batches.flatMap(b=>b.ops).find(o=>o.op==='define'&&o.def.name==='core-hall_lecture').def.make.args;
   const scene=new THREE.Scene(),root=buildKit(args,{materials:new MaterialLib(),tint:(_key,fallback)=>fallback});scene.add(root);scene.updateMatrixWorld(true);
   const layer={drawn:new Map([['lectern',{obj:root}]]),instancer:{pools:new Map()}},tools=clearanceTools(),load=tools.lectern(layer,scene,'lectern');
-  // #5766: the shipped lectern (core-hall_lecture, retained in the template); the screen lecture's dais, shaft and top are
-  // the same three boxes (with its screen's five, feet, posts and panel, its mesh has eight pieces); the corners below are
-  // the shipped lectern's
-  assert.equal(load.parts.length,4,'the real merged mesh has four disconnected closed authored pieces');
-  assert.equal(tools.clearance([vertex([.4,.4,0])],load).insideVertices,0,'empty gap inside total bounds stays empty');
-  assert.equal(tools.clearance([vertex([0,.64,.1])],load).insideVertices,1,'actual shaft interior is detected');
-  const bevel=tools.clearance([vertex([.799,.099,.599])],load);
-  assert(bevel.projectedPartOverlaps>0);assert.equal(bevel.insideVertices,0,'outer dais corner is outside its actual bevel');
-  const surface=tools.clearance([vertex([0,.1,0])],load);assert.equal(surface.insideVertices,0);assert.equal(surface.surfaceUncertainVertices,1,'surface contact stays uncertain');
+  // #5766: Eden's lectern (core-hall_lecture, the template's def made from its entry, #6657): foot, shaft and top, on
+  // the floor with no dais (#5716); the corners below are its foot's
+  assert.equal(load.parts.length,3,'the real merged mesh has three disconnected closed authored pieces');
+  assert.equal(tools.clearance([vertex([.3,.4,.1])],load).insideVertices,0,'empty gap inside total bounds stays empty');
+  assert.equal(tools.clearance([vertex([0,.54,.1])],load).insideVertices,1,'actual shaft interior is detected');
+  const bevel=tools.clearance([vertex([.279,.059,.309])],load);
+  assert(bevel.projectedPartOverlaps>0);assert.equal(bevel.insideVertices,0,'outer foot corner is outside its actual bevel');
+  const surface=tools.clearance([vertex([0,.06,.28])],load);assert.equal(surface.insideVertices,0);assert.equal(surface.surfaceUncertainVertices,1,'surface contact stays uncertain');
 });
 
 test('visible bodyDraw sampling honors indexed drawRange/material groups and excludes hidden source primitives',()=>{

@@ -19,8 +19,12 @@ const POOL: &str = "eden:pool_table";
 const PETANQUE: &str = "eden:petanque_piste";
 const DANCE_FLOOR: &str = "eden:dance_floor";
 const PIANO: &str = "eden:piano";
+const AUDIENCE: &str = "eden:hall_audience_floor";
+const QUEUE: &str = "test:queue";
+/// #6485: the form-rules cases' story circle, a turn passed round its members (no seats, no steps).
+const CIRCLE_OF_TURNS: &str = "test:story_circle";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 12] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -30,7 +34,58 @@ const KINDS: [&str; 9] = [
     PETANQUE,
     DANCE_FLOOR,
     PIANO,
+    AUDIENCE,
+    QUEUE,
+    CIRCLE_OF_TURNS,
 ];
+
+/// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
+/// the first walker, and a line of five (a queue, its head toward +z) 6 m west and 8 m north of it: each walker comes
+/// to them from behind, nearest their back places.
+fn audience_floor() -> Id {
+    id(52)
+}
+fn audience_floor_at() -> Vec3 {
+    Vec3::new(at1().x - 12_000_000, 0, at1().z - 6_000_000)
+}
+fn queue() -> Id {
+    id(53)
+}
+fn queue_at() -> Vec3 {
+    Vec3::new(at1().x - 6_000_000, 0, at1().z + 8_000_000)
+}
+
+/// A line of five, a body's step apart from its head, taken by `join_the_line`: an arrangement that is not the hall's.
+const QUEUE_ENTRY: &str = r#"{
+  "format": "souls-entry/1",
+  "kind": "test:queue",
+  "owner": "thing",
+  "links": { "waiting": { "n": 1, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+  "points": { "head": { "role": "stand", "at_mm": [0, 0, 2000], "yaw_mdeg": 0 } },
+  "slots": {
+    "in_line": {
+      "admits": "body",
+      "most": 5,
+      "at_mm": [0, 0, 2000],
+      "arrange": { "shape": "line", "apart_mm": 800 },
+      "stand": "head"
+    }
+  },
+  "geometry": { "bounds_mm": [1200, 200, 4800] },
+  "roles": { "waiting": { "need": "optional", "places": { "in": "this", "slots": ["in_line"] } } },
+  "forms": {
+    "join_the_line": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "unlinked", "link": "waiting", "end": "actor" }, { "need": "slot_free", "slot": "in_line" }],
+      "steps": [{ "step": "walk_to", "point": "in_line" }],
+      "effects": [
+        { "change": "link", "link": "waiting", "from": "actor", "event": "joined_the_line" },
+        { "change": "reparent", "what": "actor", "into": "in_line", "event": "stood_in_line" }
+      ]
+    }
+  }
+}"#;
 
 /// Eden's dance floor 10 m south of the first walker, away from the benches, the tables and the lectures: its
 /// `join_the_dance` hands a Soul into one of the `on_the_floor` places (slot 2) and links it `dancer`.
@@ -51,6 +106,14 @@ fn piano_at() -> Vec3 {
 }
 /// The piano's `music` field (its entry's state).
 const MUSIC: u64 = 28;
+
+/// #6485: a story circle 4 m north of the first walker, away from the rest: its members take turns telling.
+fn circle_of_turns() -> Id {
+    id(56)
+}
+fn circle_of_turns_at() -> Vec3 {
+    Vec3::new(at1().x, 0, at1().z + 4_000_000)
+}
 
 /// #5774 review: a pool table 4 m south of the second walker, its `side` nearest it, and a pétanque piste whose
 /// circle (one slot of six places) is 4.5 m north-west of the first walker.
@@ -150,21 +213,35 @@ fn pinned(kind: &str) -> String {
         PETANQUE => 0x46,
         DANCE_FLOOR => 0x47,
         PIANO => 0x48,
+        AUDIENCE => 0x49,
+        QUEUE => 0x4a,
+        CIRCLE_OF_TURNS => 0x4b,
         _ => 0x42,
     };
     full(kind, n)
 }
 
 fn entry(kind: &str) -> Json {
+    if kind == CIRCLE_OF_TURNS {
+        // The form-rules cases' story circle, read as data from this checkout (as the who-may tests read the cases).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json");
+        return parse(&std::fs::read_to_string(&path).expect("the cases' story circle")).unwrap();
+    }
     parse(match kind {
         HALL_LECTURE => include_str!("../../../../../content/kinds/hall/lecture.json"),
         LECTURE => include_str!("../../../../../content/kinds/gathering/lecture.json"),
         TENT => include_str!("../../../../../content/kinds/containers/tent.json"),
         CARD_GAME => include_str!("../../../../../content/kinds/games/card_game.json"),
         POOL => include_str!("../../../../../content/kinds/play/pool_table.json"),
-        PETANQUE => include_str!("../../../../../content/kinds/play/petanque_piste.json"),
+        // #6490: a thing of one standing slot of six bodies, the piste's entry before it had two sides (its live entry
+        // has one-body places now); this test is about a slot of several bodies across a restart, not about pétanque.
+        PETANQUE => include_str!("one_slot_of_six.json"),
         DANCE_FLOOR => include_str!("../../../../../content/kinds/together/dance_floor.json"),
         PIANO => include_str!("../../../../../content/kinds/rest/piano.json"),
+        AUDIENCE => include_str!("../../../../../content/kinds/hall/audience_floor.json"),
+        QUEUE => QUEUE_ENTRY,
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -248,6 +325,19 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             BTreeMap::new(),
         ),
         (piano(), PIANO, piano_at(), BTreeMap::new()),
+        (
+            audience_floor(),
+            AUDIENCE,
+            audience_floor_at(),
+            BTreeMap::new(),
+        ),
+        (queue(), QUEUE, queue_at(), BTreeMap::new()),
+        (
+            circle_of_turns(),
+            CIRCLE_OF_TURNS,
+            circle_of_turns_at(),
+            BTreeMap::new(),
+        ),
     ]
 }
 
@@ -327,8 +417,16 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
     base.tree.apply(&header, &part)?;
     base.doors.header = header;
     base.doors.next = base.tree.next();
-    let town =
+    let mut town =
         Town::new(base.tree, ground, base.doors).expect("the town with the hall's furniture");
+    // #6774: the arranged places as a served world registers them from their entries (`worldd::places::register`).
+    let (arranged, ..) = worldd::places::register(
+        &mut town,
+        &[
+            (AUDIENCE.to_owned(), entry(AUDIENCE)),
+            (QUEUE.to_owned(), entry(QUEUE)),
+        ],
+    );
     let planner = town.copy().expect("an independent planner town");
     let frame = Frame {
         node: ground,
@@ -360,6 +458,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
             })?;
         }
     }
@@ -379,6 +478,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     // #6608: the piano's `bench`, slot 1, a seat as a bench's.
     let place = replica::moves::Place::from_value(
@@ -396,6 +496,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     // #5774: the standing slots, only where a test takes them (the gathering lecture's pick of the nearest free seat
     // in its parent is left as the other tests have it): the hall lecture's `lectern` 520 mm and the card game's
@@ -414,6 +515,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
             })?;
         }
         // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
@@ -447,6 +549,18 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                     Vec3::new(0, 0, -900_000),
                 ],
             ),
+            // #6929: its `at_the_deck` (its first slot), the DJ's, stood on its own point.
+            (
+                dance_floor(),
+                1,
+                "[0, 0]".to_owned(),
+                {
+                    let (d, _) = at_of(DANCE_FLOOR, "slots", "at_the_deck");
+                    let f = dance_floor_at();
+                    Vec3::new(f.x + d.x, f.y + d.y, f.z + d.z)
+                },
+                Vec::new(),
+            ),
         ] {
             let place = replica::moves::Place::from_value(
                 &decode(&replica::effects::fixture_bytes(&format!(
@@ -456,6 +570,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 .value,
             )?;
             b.add_place(sim::slots::PlaceAt {
+                turns: Vec::new(),
                 thing,
                 place,
                 point,
@@ -463,6 +578,11 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 floor: ground,
                 more,
             })?;
+        }
+    }
+    if standing {
+        for p in arranged {
+            b.add_place(p)?;
         }
     }
     Ok(b)
@@ -511,7 +631,7 @@ fn hall_world(
         .unwrap();
     let mut rules = tree_rules();
     for kind in KINDS {
-        let slots = if kind == BENCH || kind == POOL || kind == DANCE_FLOOR {
+        let slots = if kind == BENCH || kind == POOL || kind == DANCE_FLOOR || kind == AUDIENCE {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
                 (2, BTreeSet::from(["body".to_owned()])),
@@ -908,8 +1028,7 @@ fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> 
 }
 
 /// A listener seated on the hall's bench when the world restarts, then rising, leaves the lecture's audience: the
-/// world reads the seat's links back from the restarted world, so the lecture's `lapse` (which needs no listener)
-/// can still happen.
+/// world reads the seat's links back from the restarted world, so the lecture's audience is empty afterwards.
 #[test]
 fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     let (world, store, initial, _) = hall("restart", true);
@@ -948,7 +1067,7 @@ fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     assert_eq!(
         listeners(&r, hall_lecture()),
         0,
-        "no listener: the lecture's lapse needs none"
+        "no listener left in the lecture's audience"
     );
     world.stop();
 }
@@ -1780,6 +1899,301 @@ fn dance_a_dancer_who_walks_off_the_floor_leaves_the_dance_and_joins_again() {
     assert_eq!(first, second, "the same steps, the same world");
 }
 
+/// Every `souls:activity-ended` the log holds, in order: (the node it is told at, its cause, field 1, field 2, field 3).
+type Told = (Id, Cause, Option<Value>, Option<Value>, Option<Value>);
+
+fn told_over(store: &Mem) -> Vec<Told> {
+    let mut out = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == sim::forms::OVER {
+                    let f = |k| ev.fields.get(&k).cloned();
+                    out.push((e.envelope.node, e.envelope.cause, f(1), f(2), f(3)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #6929: a dance says it is over. The DJ plays the deck and a dancer joins; the DJ's `stop_the_music`, the form
+/// its entry says `ends` the dance, tells each member at its own body that it is over (`souls:activity-ended`: the
+/// floor, why by the entry's words, `eden:the_music_stopped`, and the one command each sends next, `souls:leave`),
+/// caused by the DJ's intent. Each then leaves by its role's own leave, and ends free: no role link left on the floor,
+/// neither body in it, and the dancer walks away. Before the end nobody is told anything.
+#[test]
+fn dance_the_music_stopping_tells_every_member_it_is_over_and_each_leaves_free() {
+    let (world, store, initial, _) = hall_world(
+        "dance-over",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(
+        w1(),
+        1,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, 900, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ plays: {done:?}");
+    let (done, t, seated) = join_the_dance(&world, w2(), 1, t);
+    let r = replay(&initial, &store);
+    println!(
+        "dance over: DJ playing, dancer joined {done:?} by tick {t}, seated {seated:?}, dancers {}, DJs {}",
+        dancers(&r),
+        linked(&r, dance_floor(), "dj")
+    );
+    assert!(matches!(done, Some(Ok(_))), "dancing: {done:?}");
+    assert_eq!((dancers(&r), linked(&r, dance_floor(), "dj")), (1, 1));
+    assert!(told_over(&store).is_empty(), "nothing is over yet");
+
+    let stop = intent_bytes(
+        w1(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, stop)));
+    assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
+    let told = told_over(&store);
+    println!("dance over: told {told:?}");
+    let at: Vec<Id> = told.iter().map(|t| t.0).collect();
+    assert_eq!(
+        at,
+        vec![w1(), w2()],
+        "each member is told at its own body, the DJ and the dancer"
+    );
+    for (_, cause, thing, why, next) in &told {
+        assert!(
+            matches!(cause, Cause::Intent(_)),
+            "caused by the DJ's stop: {cause:?}"
+        );
+        assert_eq!(thing.as_ref(), Some(&dance_floor().to_value()), "the floor");
+        assert_eq!(
+            why.as_ref(),
+            Some(&Value::Text(name("eden:the_music_stopped")))
+        );
+        assert_eq!(next.as_ref(), Some(&Value::Text(name("souls:leave"))));
+    }
+    assert_eq!(told[0].1, told[1].1, "one cause");
+
+    // Each leaves by its role's own leave: the DJ's, the dancer's.
+    let leave = intent_bytes(
+        w1(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ leaves: {done:?}");
+    let leave = intent_bytes(
+        w2(),
+        2,
+        "eden:leave_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(matches!(done, Some(Ok(_))), "the dancer leaves: {done:?}");
+    let r = replay(&initial, &store);
+    println!(
+        "dance over: both left by tick {t}, seated {seated:?}, dancers {}, DJs {}, parents {:?} {:?}",
+        dancers(&r),
+        linked(&r, dance_floor(), "dj"),
+        parent(&r, w1()),
+        parent(&r, w2())
+    );
+    assert!(
+        seated.is_empty(),
+        "nobody on the floor's places: {seated:?}"
+    );
+    assert_eq!(
+        (dancers(&r), linked(&r, dance_floor(), "dj")),
+        (0, 0),
+        "no role link left"
+    );
+    for w in [w1(), w2()] {
+        assert_ne!(
+            parent(&r, w).0,
+            Some(dance_floor()),
+            "{w:?} is off the floor"
+        );
+    }
+    let walk = intent_bytes(w2(), 3, "eden:walk", Some(ground()), point(at2()));
+    let (done, t, _) = run_to(&world, t + 600, Some((t + 1, walk)));
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "the dancer walks away, free: {done:?}"
+    );
+    assert_eq!(told_over(&store).len(), 2, "told once");
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
+    world.stop();
+}
+
+/// #6929 review: the DJ playing, then (`dancer_first`) a dancer still on its way to its place or dancing its turn, its
+/// `dancer` link not yet written, when the DJ stops the music; or (not `dancer_first`) a dancer who joins after the
+/// stop, while the DJ, told, still holds the deck. Either way the dancer is told once, and leaves free.
+fn dancer_mid_join_or_late(tag: &str, dancer_first: bool) {
+    let (world, store, initial, _) = hall_world(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(
+        w1(),
+        1,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, mut t, _) = run_to(&world, 900, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "{tag}: the DJ plays: {done:?}");
+    let join = intent_bytes(
+        w2(),
+        1,
+        "eden:join_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let stop = intent_bytes(
+        w1(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    if dancer_first {
+        // 2 s into its join (50 ms a tick): walking to its place, nowhere near the end of its turn.
+        let (_, at, _) = run_to(&world, t + 40, Some((t + 1, join)));
+        assert_eq!(
+            dancers(&replay(&initial, &store)),
+            0,
+            "{tag}: not yet a dancer"
+        );
+        let (done, at, _) = run_to(&world, at + 300, Some((at + 1, stop)));
+        assert!(
+            matches!(done, Some(Ok(_))),
+            "{tag}: the music stops: {done:?}"
+        );
+        let told = told_over(&store);
+        println!("{tag}: told at the stop {told:?}");
+        assert_eq!(
+            told.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![w1(), w2()],
+            "the DJ, then the dancer still joining"
+        );
+        t = at;
+        // Its join runs on to its end and writes its link: it is not told a second time.
+        while dancers(&replay(&initial, &store)) == 0 {
+            assert!(t < 4000, "{tag}: the join never ended");
+            t = run_to(&world, t + 100, None).1;
+        }
+    } else {
+        let (done, at, _) = run_to(&world, t + 300, Some((t + 1, stop)));
+        assert!(
+            matches!(done, Some(Ok(_))),
+            "{tag}: the music stops: {done:?}"
+        );
+        assert_eq!(
+            told_over(&store).len(),
+            1,
+            "{tag}: only the DJ holds a role"
+        );
+        let (done, at, _) = run_to(&world, at + 900, Some((at + 1, join)));
+        assert!(
+            matches!(done, Some(Ok(_))),
+            "{tag}: a dancer joins after the stop: {done:?}"
+        );
+        t = at;
+    }
+    let told = told_over(&store);
+    println!("{tag}: told {told:?}");
+    assert_eq!(
+        told.iter().filter(|x| x.0 == w2()).count(),
+        1,
+        "{tag}: the dancer is told once"
+    );
+    assert_eq!(
+        told.iter().filter(|x| x.0 == w1()).count(),
+        1,
+        "{tag}: the DJ is told once"
+    );
+    let dancer = told.iter().find(|x| x.0 == w2()).unwrap();
+    assert_eq!(
+        dancer.3.as_ref(),
+        Some(&Value::Text(name("eden:the_music_stopped")))
+    );
+    assert_eq!(dancer.4.as_ref(), Some(&Value::Text(name("souls:leave"))));
+    assert_eq!(
+        dancers(&replay(&initial, &store)),
+        1,
+        "{tag}: it holds its link"
+    );
+    let leave = intent_bytes(
+        w2(),
+        2,
+        "eden:leave_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "{tag}: the dancer leaves: {done:?}"
+    );
+    let leave = intent_bytes(
+        w1(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "{tag}: the DJ leaves: {done:?}"
+    );
+    let r = replay(&initial, &store);
+    assert!(
+        seated.is_empty(),
+        "{tag}: nobody on the floor's places: {seated:?}"
+    );
+    assert_eq!(
+        (dancers(&r), linked(&r, dance_floor(), "dj")),
+        (0, 0),
+        "{tag}: no role link left"
+    );
+    let still = ran(&world, t + 20).still;
+    assert!(still, "{tag}: the world reads still");
+    world.stop();
+}
+
+#[test]
+fn dance_a_dancer_still_joining_when_the_music_stops_is_told_once() {
+    dancer_mid_join_or_late("dance-over-mid", true);
+}
+
+#[test]
+fn dance_a_dancer_joining_after_the_music_stopped_is_told_as_it_joins() {
+    dancer_mid_join_or_late("dance-over-late", false);
+}
+
 /// A dancer who leaves the floor by another act, here the pool table's `play` (a form of another thing), is no
 /// longer one of the floor's dancers, from the tick it leaves its place; it is the table's player.
 #[test]
@@ -1907,5 +2321,238 @@ fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_pla
     assert_eq!(seated, vec![(w2(), piano())]);
     assert_eq!(linked(&r, piano(), "player"), 1, "one player, one link");
     assert_eq!(music(&r), "eden:calm");
+    world.stop();
+}
+
+/// Where `body` is held: its thing, slot, and its pose in the slot's frame.
+fn held_at(r: &Replica, body: Id) -> (Option<Id>, Option<u64>, Option<replica::tree::Place>) {
+    let t = r.tree();
+    let n = t.node(t.handle(body).expect("the body")).expect("the body");
+    (n.parent(), n.slot(), n.place())
+}
+
+/// #6774: two Souls come from behind to the hall's audience floor (rows of eight facing its stage) and to a line of
+/// five (a queue: an arrangement that is not the hall's), each by its entry's own form, nearest their back places.
+/// Each takes the places in the arrangement's fill order (a walker is sent to the lowest free place): the first the
+/// slot's point (the front row's middle, the line's head), the second the next (beside it in the front row, behind the
+/// head in the line), as the entries' places list them; each held turned to its place's facing, so every listener
+/// faces the stage within 5 degrees and the line its front. The same steps in a second world give the same digest.
+fn arranged_places(tag: &str) -> [u8; 32] {
+    let (world, store, initial, _) = hall_world(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let slots_of = |thing: Id, kind: &str| {
+        import_eden::body_slots_of(
+            thing,
+            &pinned(kind),
+            &BTreeMap::new(),
+            &[(kind.to_owned(), entry(kind))],
+        )
+    };
+    let audience = slots_of(audience_floor(), AUDIENCE)
+        .into_iter()
+        .find(|s| !s.more.is_empty())
+        .expect("the audience's slot");
+    let line = slots_of(queue(), QUEUE).remove(0);
+    let mut t = 0;
+    let mut n = 0;
+    for (thing, form, slot) in [
+        (audience_floor(), "eden:join_the_audience", &audience),
+        (queue(), "test:join_the_line", &line),
+    ] {
+        n += 1;
+        for soul in [w1(), w2()] {
+            let join = intent_bytes(soul, n, form, Some(thing), BTreeMap::new());
+            let (done, at, seated) = run_to(&world, t + 900, Some((t + 1, join)));
+            println!("{tag}: {form} by {soul:?}: {done:?} by tick {at}, seated {seated:?}");
+            assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
+            t = at;
+        }
+        let r = replay(&initial, &store);
+        for (k, soul) in [w1(), w2()].into_iter().enumerate() {
+            let (on, in_slot, place) = held_at(&r, soul);
+            let place = place.expect("a place");
+            assert_eq!(
+                (on, in_slot),
+                (Some(thing), Some(slot.slot)),
+                "{form}: held in its slot"
+            );
+            let want = if k == 0 { Vec3::ZERO } else { slot.more[0] };
+            assert_eq!(place.position, want, "{form}: place {k}, in the fill order");
+            let turn = match slot.turns[k] {
+                0 => Quat::IDENTITY,
+                t => Quat::from_yaw_mdeg(t).expect("a turn"),
+            };
+            assert_eq!(place.orientation, turn, "{form}: turned its place's way");
+        }
+        // Each body's own turn, after its slot's front (the entry's `yaw_mdeg`; the thing is unturned), is the way it
+        // faces in the world: every listener toward the stage, the line the slot's front.
+        let (_, entry_slot) = at_of(
+            if thing == audience_floor() {
+                AUDIENCE
+            } else {
+                QUEUE
+            },
+            "slots",
+            if thing == audience_floor() {
+                "in_the_audience"
+            } else {
+                "in_line"
+            },
+        );
+        let yaw = match entry_slot.get("yaw_mdeg") {
+            Some(Json::Int(m)) => *m as i64,
+            _ => 0,
+        };
+        for (k, soul) in [w1(), w2()].into_iter().enumerate() {
+            let place = held_at(&r, soul).2.expect("a place");
+            let way = place
+                .orientation
+                .rotate(Vec3::new(0, 0, 1_000_000))
+                .and_then(|v| Quat::from_yaw_mdeg(yaw)?.rotate(v))
+                .expect("a way");
+            let (wx, wz) = (way.x as f64, way.z as f64);
+            if thing == audience_floor() {
+                let at = Vec3::new(
+                    slot.at.x + place.position.x,
+                    0,
+                    slot.at.z + place.position.z,
+                );
+                let (stage, _) = at_of(AUDIENCE, "points", "stage");
+                let (dx, dz) = ((stage.x - at.x) as f64, (stage.z - at.z) as f64);
+                let cos = (wx * dx + wz * dz) / (wx.hypot(wz) * dx.hypot(dz));
+                assert!(
+                    cos > 5f64.to_radians().cos(),
+                    "listener {k} faces the stage: cos {cos}"
+                );
+            } else {
+                assert!(
+                    wz > 0.999 * wx.hypot(wz),
+                    "in line {k}, facing the line's front (+z): {way:?}"
+                );
+            }
+        }
+    }
+    let end = ran(&world, t + 20);
+    world.stop();
+    end.state
+}
+
+#[test]
+fn arranged_bodies_take_their_places_in_order_turned_their_way() {
+    let first = arranged_places("arranged-1");
+    let second = arranged_places("arranged-2");
+    assert_eq!(first, second, "the same steps, the same world");
+}
+
+/// The `souls:member-gone` events in the log at `thing`, each with its changes' count and field 5 (the round over).
+fn members_gone(store: &Mem, thing: Id) -> Vec<(usize, Option<Value>)> {
+    let mut out = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:member-gone"
+                    && ev.fields.get(&1) == Some(&thing.to_value())
+                {
+                    out.push((ev.changes.len(), ev.fields.get(&5).cloned()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #6485: a member whose agent goes away while it holds the turn holds up no round. Two Souls join a story circle and
+/// the first begins; its client goes away (#5378's away rule, here 1 s) and the world takes it out as the circle's own
+/// `leave` would: the turn passes to the other member, told `souls:member-gone` (the turn moved, the round goes on),
+/// and the round goes on with the one left. Then the last member goes away holding the turn: the turn is taken down
+/// and `souls:member-gone` says the round is over. Its body is never moved. Read again from its log, the world is the
+/// same.
+#[test]
+fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_gone("turns", true, Mem::default(), GONE, None);
+    let tell = |rows: Vec<(Id, bool)>, whole: bool| {
+        world
+            .events
+            .send(answers::Event::Presence(1, rows, whole))
+            .unwrap();
+    };
+    tell(vec![(w1(), true), (w2(), true)], true);
+    let circle = circle_of_turns();
+    let act = |soul: Id, seq: u64, form: &str, t: i64| {
+        let bytes = intent_bytes(soul, seq, form, Some(circle), BTreeMap::new());
+        let (done, t, _) = run_to(&world, t + 40, Some((t + 1, bytes)));
+        assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
+        t
+    };
+    let t = act(w1(), 1, "test:join", 0);
+    let t = act(w2(), 1, "test:join", t);
+    let t = act(w1(), 2, "test:begin", t);
+    let holder = |r: &Replica| -> Vec<Id> {
+        r.tree()
+            .links_at(circle)
+            .iter()
+            .filter(|e| r.tree().ty(e).as_str().ends_with(":teller"))
+            .map(|e| e.other)
+            .collect()
+    };
+    let r = replay(&initial, &store);
+    assert_eq!(holder(&r), vec![w1()], "the first tells");
+    assert_eq!(linked(&r, circle, ":member"), 2);
+    let w1_at = at(&r, w1());
+
+    // The holder's agent goes away mid-turn: after the time, the turn is the other member's.
+    tell(vec![(w1(), false)], false);
+    let (_, t, _) = run_to(&world, t + TICKS - 2, None);
+    assert_eq!(
+        holder(&replay(&initial, &store)),
+        vec![w1()],
+        "held within the time"
+    );
+    let (_, t, _) = run_to(&world, t + TICKS + 20, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#6485 away holder: tick {t}, teller {:?}, members {}",
+        holder(&r),
+        linked(&r, circle, ":member")
+    );
+    assert_eq!(holder(&r), vec![w2()], "the turn passed on");
+    assert_eq!(linked(&r, circle, ":member"), 1, "the away member is out");
+    assert_eq!(at(&r, w1()), w1_at, "its body is not moved");
+    assert_eq!(
+        members_gone(&store, circle),
+        vec![(2, Some(Value::Uint(0)))],
+        "told once, on the pass: its turn taken down and the next linked; the round goes on"
+    );
+
+    // The round goes on with the one left: its pass gives the turn back to itself.
+    let t = act(w2(), 2, "test:pass", t);
+    assert_eq!(holder(&replay(&initial, &store)), vec![w2()]);
+
+    // The last member goes away holding the turn: taken down, and the round is over.
+    tell(vec![(w2(), false)], false);
+    let (_, t, _) = run_to(&world, t + 2 * TICKS + 20, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#6485 last away: tick {t}, teller {:?}, members {}",
+        holder(&r),
+        linked(&r, circle, ":member")
+    );
+    assert_eq!(holder(&r), Vec::<Id>::new(), "nobody holds the turn");
+    assert_eq!(linked(&r, circle, ":member"), 0);
+    let gone = members_gone(&store, circle);
+    assert_eq!(gone.len(), 2, "told once more: {gone:?}");
+    assert_eq!(gone[1], (1, Some(Value::Uint(1))), "the round is over");
     world.stop();
 }

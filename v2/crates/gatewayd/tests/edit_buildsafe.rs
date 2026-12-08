@@ -10,7 +10,8 @@
 //!
 //! The same three, planned and committed on a copy with the bodies and ground worldd reads (`worldd::buildsafe`),
 //! name the Soul in G2's refusal (A3 of #2761's texts). A closed building where no Soul is commits whole in one batch:
-//! a way newly cut off with nobody shut in is not refused, as G2 does today.
+//! a way newly cut off with nobody shut in is not refused, as G2 does today. A naming pass on B's seat (its title,
+//! other names, description and uses) commits; setting the seat's slots is still `edit.in-use` (#6905).
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -475,6 +476,65 @@ fn g1c_worldd_reads_the_souls_and_the_open_ground_and_g2_names_the_soul() {
     }
 }
 
+/// A creator's words for the seat B sits on: its title (field 4), other names, description and uses (#6905).
+fn naming_pass(b: &Built) -> Vec<Op> {
+    replica::fields::WORDS
+        .into_iter()
+        .map(|field| Op::Set {
+            node: Ref::Node(b.seat),
+            field,
+            to: Value::Bytes(b"the bench by the well".to_vec()),
+        })
+        .collect()
+}
+
+/// #6905: a naming pass on the seat a Soul sits on commits; setting the same seat's slots is still `edit.in-use`.
+#[test]
+fn a_naming_pass_on_a_seat_in_use_commits_and_its_shape_is_still_refused() {
+    let b = build();
+    let copy = b.replica.frozen();
+    let souls = buildsafe::souls(&copy, &b.kinds);
+    let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+    let world = edit::World {
+        creator,
+        kinds: b.kinds.clone(),
+    };
+    let reseat = Op::Set {
+        node: Ref::Node(b.seat),
+        field: F_SLOTS,
+        to: Value::Array(vec![row(&[1, 0, 300, 0])]),
+    };
+    let try_ = |ops: Vec<Op>| {
+        let e = Edit {
+            claim: None,
+            intent: Id::new(LINEAGE, 9_000).unwrap(),
+            actor: Actor::Creator(creator),
+            planned: copy.version(),
+            ops,
+        };
+        let planned = edit::check(e, &copy, &world)
+            .and_then(|c| sim::edit::plan(c, &copy, buildsafe::open_ground(&copy)))
+            .expect("planned");
+        let mut live = b.replica.frozen();
+        let mut minter = Minter::at(LINEAGE, 10_000);
+        let r = sim::edit::commit(&mut live, &mut minter, &planned, &souls, 0);
+        (r.map(|_| ()), live.version())
+    };
+    let (words, version) = try_(naming_pass(&b));
+    assert!(words.is_ok(), "the naming pass commits: {words:?}");
+    assert!(version > copy.version());
+    let (shape, version) = try_(vec![reseat]);
+    let r = shape.expect_err("refused");
+    println!("{}: {}", r.name, r.detail);
+    assert_eq!(r.name, "edit.in-use");
+    assert!(
+        r.detail.contains(&format!("Soul {}", show(b.b))),
+        "{}",
+        r.detail
+    );
+    assert_eq!(version, copy.version(), "nothing written");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn g1c_unsafe_edits_through_the_gateway_are_refused_by_name_and_nothing_is_committed() {
     let b = build();
@@ -484,6 +544,7 @@ async fn g1c_unsafe_edits_through_the_gateway_are_refused_by_name_and_nothing_is
         unreachable!()
     };
     let unsafe_ = unsafe_edits(&b);
+    let naming = naming_pass(&b);
     let pen = place_box(&b, 8 * M, 8 * M, closed_building());
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.measures = false;
@@ -539,7 +600,13 @@ async fn g1c_unsafe_edits_through_the_gateway_are_refused_by_name_and_nothing_is
     let built = send(ws, edit_intent(creator, sequence, start, &[pen])).await;
     assert_eq!(built.kind, 1, "{built:?}");
     assert!(built.version > start);
-    println!("refusals 3, receipts 1");
+    // A naming pass on the seat B sits on (#6905): words are not what B uses, so it commits.
+    sequence += 1;
+    let ws = &mut sockets[(sequence % 2) as usize];
+    let named = send(ws, edit_intent(creator, sequence, start, &naming)).await;
+    assert_eq!(named.kind, 1, "{named:?}");
+    assert!(named.version > built.version);
+    println!("refusals 3, receipts 2");
     world.stop();
 }
 

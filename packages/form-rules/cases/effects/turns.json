@@ -1,0 +1,1506 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "A turn passed round a circle of any size (#6485): test:story_circle's `pass` unlinks the teller and links the next member in joining order (`from: {\"next\": \"member\"}`), wrapping to the first. A member who left is not in the order; one who leaves telling passes the story on (`leave` unlinks it with `to: {\"next\": \"member\"}`), and the last one leaving telling only takes it down: the round is over. Shared: the engine runs these same cases from the replica's form-rules snapshot (v2/crates/sim/src/forms/links_tests.rs), each step done or refused alike, comparing each link type's ends in joining order after it.",
+ "cases": [
+  {
+   "name": "five_tell_in_joining_order_and_the_turn_goes_round",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "b5",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "test:story_circle"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b5": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b4",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "sa0",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b4"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "sa1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b2"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b5",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "sa2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b5"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "sa3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b1"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "sa4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b3"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b5",
+     "act": {
+      "this": "c1",
+      "form": "begin"
+     },
+     "receipt": "sb",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b5"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b5",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "sp0",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b5"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "sp1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "sp2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b4"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "sp3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b4"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "sp4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b5"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b5",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "sp5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b5"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "sp6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "test:story_circle",
+     "links": {
+      "member": [
+       "b4",
+       "b2",
+       "b5",
+       "b1",
+       "b3"
+      ],
+      "teller": [
+       "b3"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "one_leaves_off_its_turn_and_is_skipped_one_leaves_on_it_and_the_turn_passes_on_a_late_joiner_comes_last",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "b5",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "test:story_circle"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b5": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "la0",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "la1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "la2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "la3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b4"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "begin"
+     },
+     "receipt": "lb",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:began_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "c1",
+      "form": "leave"
+     },
+     "receipt": "l1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:passed_the_story_on",
+        "node": "c1",
+        "changes": []
+       },
+       {
+        "event": "test:left_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "l1x",
+     "expect": {
+      "verdict": "no",
+      "reason": "not_linked"
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "l2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b4"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b5",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "l3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b5"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "l4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b4"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b5"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b5",
+     "act": {
+      "this": "c1",
+      "form": "leave"
+     },
+     "receipt": "l5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b5"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b5"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:passed_the_story_on",
+        "node": "c1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "test:left_the_circle",
+        "node": "c1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "l6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "l7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b4"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "l8",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b4"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "test:story_circle",
+     "links": {
+      "member": [
+       "b1",
+       "b2",
+       "b4"
+      ],
+      "teller": [
+       "b1"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a_circle_of_one_gives_the_turn_back_to_the_teller",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "test:story_circle"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "o1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b1"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "begin"
+     },
+     "receipt": "o2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "o3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "pass"
+     },
+     "receipt": "o4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:finished_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:the_next_tells",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "test:story_circle",
+     "links": {
+      "member": [
+       "b1"
+      ],
+      "teller": [
+       "b1"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "the_last_member_leaves_telling_and_the_round_ends",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "test:story_circle"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "e1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "e2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "begin"
+     },
+     "receipt": "e3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:began_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "c1",
+      "form": "leave"
+     },
+     "receipt": "e4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:passed_the_story_on",
+        "node": "c1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "test:left_the_circle",
+        "node": "c1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "leave"
+     },
+     "receipt": "e5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:passed_the_story_on",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "test:left_the_circle",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "c1",
+      "form": "join"
+     },
+     "receipt": "e6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "member",
+        "n": 1,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:joined_the_circle",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "c1",
+      "form": "begin"
+     },
+     "receipt": "e7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "c1",
+        "link": "teller",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "test:began_a_story",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "test:story_circle",
+     "links": {
+      "member": [
+       "b3"
+      ],
+      "teller": [
+       "b3"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

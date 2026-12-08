@@ -87,7 +87,8 @@ test('name tag has no leader line: name, doing, card, channel chip only',()=>{
 test('LiveWorld hangs the plate below its anchor and reads the radius from the drawn ring',async()=>{
  const src=await readFile(join(here,'LiveWorld.tsx'),'utf8');
  assert.match(src,/obj\.center\.set\(0\.5, 0\)/);assert.match(src,/seatedPlate\(at\.entities\[soul\.entityId\]\?\.activity/);assert.match(src,/l\.obj\.center\.set\(0\.5, 1\)/);assert.match(src,/ring\.geometry\.parameters\.outerRadius/);
- assert.doesNotMatch(src,/leader/);assert.match(src,/plateAnchor\(pos, eye, down, ringR\)/);
+ // #7054: the anchor is the drawn body's place (WorldTagAnchor.ts tagPlace), the world's point only while none is drawn
+ assert.doesNotMatch(src,/leader/);assert.match(src,/plateAnchor\(tag\.plateGround, eye, down, ringR\)/);
 });
 test('#1645: the doing line wraps within a max width and stops at two lines with an ellipsis',()=>{
  const make=tag=>({tagName:tag.toUpperCase(),style:{},dataset:{},className:'',children:[],append(...c){this.children.push(...c);}});

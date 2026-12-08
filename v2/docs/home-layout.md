@@ -33,7 +33,9 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 |---|---|---|---|---|---|
 | `.gitignore` | `*`: a home inside a repository is never committed | `home/home.mjs` `makeHome`, `served/loader.mjs` | client | no (written once, with the home) | text |
 | `config.json` | worlds by key (`url`, `gateway`, `history`, `name`); Souls (`id`, `world`, `name`, `account`); `default`; `accounts`, `activeAccount`, `device`; news `feeds`; `consolidation` settings; `output.chars`, the character budget of `next`, `look` and `act --wait` (`output --chars`); the client record (`client`, `previousClient`, `previousSkill`, `clientSite`, `clientLib`). No token. | `pair/pair.mjs`, `account/account.mjs`, `home/commands.mjs`, `home/news.mjs`, `home/output.mjs`, `upgrade/*` | owner | yes: the client record; bringing a Soul across, its world's `gateway` (the file as it was is kept first in `upgrade/config-before.json`) | none (a home from the earlier line carries `version: 1`, which is kept and not read) |
-| `credentials.json` | mode 0600, every token in the home: `souls.<id>.<world>.token`, `accounts.<alias>.token`, `pendingLogins`, `formerly`, `upgraded` | `pair/pair.mjs`, `account/account.mjs`, `home/commands.mjs` (move), `upgrade/upgrade.mjs` | owner | yes, bringing a Soul across: adds its new token and moves the old entry, untouched, under `formerly`; `--rollback` parks the new one under `upgraded`. No token is dropped. | none |
+| `credentials.json` | mode 0600, every token in the home: `souls.<id>.<world>.token` (a world creator's helpers too, as `souls.c_<helper id>`, removed when the helper lapses or its claim is released), `accounts.<alias>.token`, `pendingLogins`, `formerly`, `upgraded` | `pair/pair.mjs`, `account/account.mjs`, `home/commands.mjs` (move), `upgrade/upgrade.mjs`, `creator/souls-god.mjs` (a helper's seat) | owner | yes, bringing a Soul across: adds its new token and moves the old entry, untouched, under `formerly`; `--rollback` parks the new one under `upgraded`. No token is dropped. | none |
+| `helpers.json` | a world creator's helpers' seats in this home, by seat (`c_<helper id>`): the claim each builds under, the creator that made it, its world and when it lapses; `status` and `build claims` remove a lapsed or released one with its token | `creator/souls-god.mjs` | client | no | none |
+| `locks/<name>.lock/holder.json` | mode 0600, the process holding a lock of the home (`credentials`, `turns`); taken over when its holder ended | `home/lock.mjs` | client | no | none |
 | `aliases.json` | each Soul's former id and the id it has now | `upgrade/upgrade.mjs` | owner | yes (only an upgrade writes it) | `souls-aliases/1` |
 | `upgrade.json` | which Soul became which when brought across | `upgrade/upgrade.mjs` | client | yes | `souls-upgrade/1` |
 | `upgrade.log` | the output of the background crossing (`upgrade --finish`) | `upgrade/upgrade.mjs` | client | yes | text |
@@ -69,7 +71,7 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | `kinds/.activities-<world>.json` | the activities a world serves; removed when it serves none | `pair/pair.mjs` | client | no | the world's |
 | `kinds/<world>.kinds` | a world's kinds, as text | `pair/pair.mjs` | client | no | the world's |
 | `kinds/.kinds-<world>.json` | the tag of the kinds kept | `pair/pair.mjs` | client | no | none |
-| `helpers/<claim>/config.json` | a world creator's short-lived helper: its own small home | `creator/souls-god.mjs` | client | no | as `config.json` |
+| `helpers/<claim>/config.json` | a world creator's short-lived helper: its own small home, made by a client before soulsimulation/soul#122 (souls#6581), which keeps a helper's seat in `credentials.json` and `helpers.json` instead; an older one is left alone and still works when `SOULS_HOME` names it | `creator/souls-god.mjs` | client | no | as `config.json` |
 | `helpers/<claim>/credentials.json` | the helper's token, mode 0600 | `creator/souls-god.mjs` | client | no | as `credentials.json` |
 | `helpers/<claim>/helper.json` | the helper's claim, creator and expiry | `creator/souls-god.mjs` | client | no | none |
 | `helpers/<claim>/kinds/<world>.kinds` | the creator's kinds, copied for the helper | `creator/souls-god.mjs` | client | no | the world's |
@@ -196,8 +198,10 @@ Names in these modules that are files the client only reads, never writes: a har
 `node_modules/@openai/codex/bin/codex.js` and `node_modules/@anthropic-ai/claude-code/cli.js` (`away/runner.mjs`
 starts the harness from them), and `noop.js`, the name `shoot/shoot.mjs` resolves a browser module from.
 
-The client after the pin in `v2/client` adds one writer, pair/first.mjs (the first-walk mark, soulsimulation/soul#80). It
-joins the list above when `v2/client` takes that release; the list holds the pinned code, as its test checks.
+The client after the pin in `v2/client` adds two writers, pair/first.mjs (the first-walk mark, soulsimulation/soul#80)
+and home/lock.mjs (the home's locks, `locks/<name>.lock/`). They join the list above when `v2/client` takes that
+release; the list holds the pinned code, as its test checks. From soulsimulation/soul#122 (souls#6581) a helper's
+files are `credentials.json` and `helpers.json`, written whole and renamed under the `credentials` lock.
 
 Modules that write but not to a home:
 

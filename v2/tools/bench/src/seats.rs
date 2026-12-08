@@ -117,6 +117,7 @@ fn hall(place: &Place, per: usize) -> Hall {
                     facing: Quat::IDENTITY,
                     floor: floor_id(),
                     more: Vec::new(),
+                    turns: Vec::new(),
                 })
                 .expect("a place");
             chairs.push(thing);

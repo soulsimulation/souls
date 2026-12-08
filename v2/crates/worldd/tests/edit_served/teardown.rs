@@ -56,7 +56,7 @@ fn refused_as(got: &Got, name: &str, what: &str) {
 /// Where body `body` last was, as the log's body rows have it: the node it stands on and its place there.
 fn body_on(w: &Seeded, body: Id) -> (Id, Vec3) {
     let mut at = None;
-    for p in logged(w) {
+    for p in logged_all(w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 if b == body {
@@ -357,7 +357,10 @@ impl Bay {
             (self.high[1], (1_072, 1_572, "beam_high_r")),
         ] {
             self.walk(
-                &[(0, Bay::at(from, -1_547)), (3, Bay::at(from, 1_547))],
+                &[
+                    (0, Bay::at(from, -BAY_BEAM_END)),
+                    (3, Bay::at(from, BAY_BEAM_END)),
+                ],
                 "Souls 1 and 4 to a beam's ends",
             );
             let c = match crew {
@@ -369,7 +372,10 @@ impl Bay {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, Bay::at(dx, -1_547)), (3, Bay::at(dx, 1_547))],
+                    &[
+                        (0, Bay::at(dx, -BAY_BEAM_END)),
+                        (3, Bay::at(dx, BAY_BEAM_END)),
+                    ],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -565,7 +571,7 @@ impl Bay {
     /// Two holders for frame `f`: Souls `a` and `b` beside it along its own x, outside the bay, a crew offered on the
     /// frame (`carry offer <b> --on <frame>`, `carry accept`).
     fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
-        let z = FRAME_Z[f];
+        let z = outside(FRAME_Z[f]);
         self.walk(
             &[(a, Bay::at(-BESIDE, z)), (b, Bay::at(BESIDE, z))],
             "two holders beside a frame",
@@ -1145,7 +1151,7 @@ impl Kinds {
         let mut crew = None;
         for (slot, dx, from) in KBEAM {
             self.walk(
-                &[(0, (from, -KBEAM_END)), (5, (from, KBEAM_END))],
+                &[(0, (from, -BAY_BEAM_END)), (5, (from, BAY_BEAM_END))],
                 "Souls 1 and 6 to a beam's ends",
             );
             let c = match crew {
@@ -1157,7 +1163,7 @@ impl Kinds {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, (dx, -KBEAM_END)), (5, (dx, KBEAM_END))],
+                    &[(0, (dx, -BAY_BEAM_END)), (5, (dx, BAY_BEAM_END))],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -1198,7 +1204,7 @@ impl Kinds {
     /// Two holders for frame `f`, Souls `a` and `b` beside its edges outside the bay: a crew offered on the frame
     /// (`carry offer <b> --on <frame>`), accepted.
     fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
-        let z = FRAME_Z[f];
+        let z = outside(FRAME_Z[f]);
         self.walk(
             &[(a, (KBESIDE, z)), (b, (-KBESIDE, z))],
             "two holders beside a frame",

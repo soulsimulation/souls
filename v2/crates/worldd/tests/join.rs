@@ -342,6 +342,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -1380,9 +1381,16 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// 6, 18 and 27 end their second walks 0.69 to 0.72 m short (0.70 to 0.74 m before), at places shifted up to 1.4 m by
 /// theirs, and Soul 1's walk after its replaced one ends 20 ticks sooner at the same point. No answer changes: the same
 /// 74 receipts and refusals by name. 860 records, 1,667 motion samples. With only that grant rule switched off the run
-/// writes the previous pin (45c64d84...), so the rule is the whole difference.
+/// writes the previous pin (45c64d84...), so the rule is the whole difference. Re-pinned by #6776: that grant rule now
+/// holds for a Soul asking from farther than [`sim::spots::LANE`] too, where the bodies at rest round the point shut a
+/// place, so the places granted to Souls sent from far off change, and their walks with them (833 records, 1,602
+/// motion samples; 860 and 1,667 before). Main at 8d02f363a2 writes the previous pin (8447b9bd...) and this branch
+/// with main merged in writes this one, so the rule is the whole difference. Which Souls end where was not compared.
+/// Re-pinned by #6723: the world writes where its host puts new Souls on its root at its first tick, one more set in
+/// a record of its own; no walk changes. Main at a580f45998 writes the previous pin (1fb606d7...) and this change on it
+/// writes this one, so the write is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "8447b9bd70027318a3c6a9d24f1db58a643b18f4137fb804f36f53a28d0691f7";
+    "80d32fa3b631861d34bdc8a26a26f4dc65477483827240a95b8f974a7d90194e";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

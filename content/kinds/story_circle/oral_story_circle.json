@@ -14,166 +14,10 @@
     "listener": {
       "n": 2,
       "from": "body",
-      "most": 7,
+      "most": 30,
       "audience": {
         "rule": "everyone"
       }
-    }
-  },
-  "points": {
-    "by_teller": {
-      "role": "stand",
-      "at_mm": [
-        0,
-        0,
-        -1000
-      ],
-      "yaw_mdeg": 270000
-    },
-    "by_l1": {
-      "role": "stand",
-      "at_mm": [
-        1000,
-        0,
-        0
-      ],
-      "yaw_mdeg": 180000
-    },
-    "by_l2": {
-      "role": "stand",
-      "at_mm": [
-        707,
-        0,
-        707
-      ],
-      "yaw_mdeg": 135000
-    },
-    "by_l3": {
-      "role": "stand",
-      "at_mm": [
-        0,
-        0,
-        1000
-      ],
-      "yaw_mdeg": 90000
-    },
-    "by_l4": {
-      "role": "stand",
-      "at_mm": [
-        -707,
-        0,
-        707
-      ],
-      "yaw_mdeg": 45000
-    },
-    "by_l5": {
-      "role": "stand",
-      "at_mm": [
-        -1000,
-        0,
-        0
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_l6": {
-      "role": "stand",
-      "at_mm": [
-        -707,
-        0,
-        -707
-      ],
-      "yaw_mdeg": 315000
-    },
-    "by_l7": {
-      "role": "stand",
-      "at_mm": [
-        707,
-        0,
-        -707
-      ],
-      "yaw_mdeg": 225000
-    }
-  },
-  "slots": {
-    "teller": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        0,
-        0,
-        -1000
-      ],
-      "stand": "by_teller"
-    },
-    "l1": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        1000,
-        0,
-        0
-      ],
-      "stand": "by_l1"
-    },
-    "l2": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        707,
-        0,
-        707
-      ],
-      "stand": "by_l2"
-    },
-    "l3": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        0,
-        0,
-        1000
-      ],
-      "stand": "by_l3"
-    },
-    "l4": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        -707,
-        0,
-        707
-      ],
-      "stand": "by_l4"
-    },
-    "l5": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        -1000,
-        0,
-        0
-      ],
-      "stand": "by_l5"
-    },
-    "l6": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        -707,
-        0,
-        -707
-      ],
-      "stand": "by_l6"
-    },
-    "l7": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        707,
-        0,
-        -707
-      ],
-      "stand": "by_l7"
     }
   },
   "geometry": {
@@ -189,9 +33,6 @@
       "need": "required",
       "places": {
         "in": "here",
-        "slots": [
-          "teller"
-        ],
         "within_mm": 3000
       },
       "move": "tell_story",
@@ -201,16 +42,10 @@
       "need": "required",
       "places": {
         "in": "here",
-        "slots": [
-          "l1",
-          "l2",
-          "l3",
-          "l4",
-          "l5",
-          "l6",
-          "l7"
-        ],
-        "within_mm": 3000
+        "within_mm": 3000,
+        "shape": "ring",
+        "apart_mm": 900,
+        "facing": "centre"
       },
       "move": "listen",
       "on_beat": true
@@ -223,7 +58,7 @@
     "ever": true
   },
   "text": {
-    "card": "An oral story circle: one teller, up to seven listeners; accept or leave.",
+    "card": "An oral story circle: a teller and a ring of listeners; accept or leave.",
     "story": "story",
     "circle": "circle",
     "oral_story_circle": "oral story circle",

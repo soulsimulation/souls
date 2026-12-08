@@ -6,11 +6,12 @@
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
-import { check, checkProtocol, fetchRelease, PIN, pinTo, readPin, served, worldProtocol } from './pin.mjs';
+import { check, checkProtocol, fetchRelease, PIN, pinTo, readPin, releaseVerdict, REPOSITORY, served, SOULS, stale, worldProtocol } from './pin.mjs';
+import { answer } from './served/serve.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-k36b-pin-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -51,11 +52,14 @@ test('a pin without its hash, its length, its kit or minVersion is refused by na
 
 test('the served set is the pinned release, checked, with the world\'s minVersion in its soul-client.json', async () => {
   const r = release('1.2.3'), out = join(dir, 'served');
-  const c = await served({ out, pin: r.pin, from: r.tar, cache: join(dir, 'cache'), protocol: 2 });
+  const c = await served({ out, pin: r.pin, from: r.tar, cache: join(dir, 'cache'), protocol: 2, release: '0.158' });
   assert.equal(c.version, '1.2.3');
   assert.equal(c.sha256, r.clientSha256);
-  assert.deepEqual(readdirSync(out).sort(), ['eden.mjs', 'skill.md', 'soul-client.json']);
+  assert.deepEqual(readdirSync(out).sort(), ['eden.mjs', 'release.json', 'skill.md', 'soul-client.json']);
   assert.equal(JSON.parse(readFileSync(join(out, 'soul-client.json'), 'utf8')).minVersion, '0.150.0');
+  // #6398: the pin's copy beside the set names the world; it is not a served file
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'release.json'), 'utf8')), { ...r.pin, world: { release: '0.158', protocol: 2, kit: '2.1' } });
+  assert.equal(answer(out, '/w/eden/release.json'), null);
   // cached by its hash: a second pick-up reads no source
   assert.ok(existsSync(join(dir, 'cache', `soul-client-1.2.3-${r.pin.sha256}.tar`)));
   const again = await fetchRelease(r.pin, { cache: join(dir, 'cache'), fetchFile: () => assert.fail('fetched again') });
@@ -87,9 +91,128 @@ test('check takes the pinned release and each supported one, by hash', async () 
   assert.deepEqual(readdirSync(join(dir, 'scratch')), [], 'the check leaves no unpacked copy');
 });
 
-test('pin <x.y.z> writes the release\'s hash, length and kit, and keeps minVersion and supported', () => {
-  const f = join(dir, 'pin.json');
-  writeFileSync(f, JSON.stringify({ version: '1.0.0', sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.1', protocol: 2 }, minVersion: '0.140.0', supported: [{ version: '0.9.0', sha256: 'b'.repeat(64), bytes: 2 }] }));
-  const p = pinTo('1.1.0', { file: f, read: () => ({ version: '1.1.0', sha256: 'c'.repeat(64), bytes: 3, clientSha256: 'd'.repeat(64), kit: { version: '2.2', sha256: 'e'.repeat(64), protocol: 2 } }) });
-  assert.deepEqual(p, { version: '1.1.0', sha256: 'c'.repeat(64), bytes: 3, kit: { version: '2.2', protocol: 2 }, minVersion: '0.140.0', supported: [{ version: '0.9.0', sha256: 'b'.repeat(64), bytes: 2 }] });
+test('A2: pin <x.y.z> writes the release\'s hash, length and kit, and moves the window: the pin before is supported[0] and minVersion', () => {
+  const f = join(dir, 'pin.json'), was = { version: '0.2.0', sha256: 'a'.repeat(64), bytes: 1 };
+  writeFileSync(f, JSON.stringify({ ...was, kit: { version: '2.1', protocol: 2 }, minVersion: '0.1.0', supported: [{ version: '0.1.0', sha256: 'b'.repeat(64), bytes: 2 }], hold: 'waiting on a fix' }));
+  const read = (v) => ({ version: v, sha256: 'c'.repeat(64), bytes: 3, clientSha256: 'd'.repeat(64), kit: { version: '2.2', sha256: 'e'.repeat(64), protocol: 2 } });
+  const p = pinTo('0.3.0', { file: f, read });
+  assert.deepEqual(p, { version: '0.3.0', sha256: 'c'.repeat(64), bytes: 3, kit: { version: '2.2', protocol: 2 }, minVersion: '0.2.0', supported: [was] });
+  assert.deepEqual(p.supported.map((r) => r.version), ['0.2.0']);
+  // the same version again keeps the window; a first pin's window is that release alone
+  assert.deepEqual(pinTo('0.3.0', { file: f, read }), p);
+  const first = join(dir, 'first-pin.json');
+  assert.deepEqual([pinTo('0.3.0', { file: first, read }).minVersion, readPin(first).supported], ['0.3.0', []]);
+});
+
+test('a pin\'s hold is a reason; an empty one is refused', () => {
+  const good = JSON.parse(readFileSync(PIN, 'utf8')), f = join(dir, 'hold.json');
+  writeFileSync(f, JSON.stringify({ ...good, hold: 'the 0.5 walk fails' }));
+  assert.equal(readPin(f).hold, 'the 0.5 walk fails');
+  writeFileSync(f, JSON.stringify({ ...good, hold: ' ' }));
+  assert.throws(() => readPin(f), { code: 'pin.bad' });
+});
+
+test('A3: check fails when a supported release cannot be fetched', async () => {
+  const pinned = release('3.0.0'), cache = join(dir, 'cache-unreachable');
+  const fetchFile = (r, to) => {
+    if (r.version !== '3.0.0') throw Object.assign(new Error(`gh release download v${r.version}: release not found`), { code: 'pin.unreachable' });
+    writeFileSync(to, readFileSync(pinned.tar));
+  };
+  const pin = { ...pinned.pin, minVersion: '2.9.0', supported: [{ version: '2.9.0', sha256: 'f'.repeat(64), bytes: 10 }] };
+  await assert.rejects(check({ pin, cache, scratch: join(dir, 'scratch-unreachable'), protocol: 2, fetchFile }), { code: 'pin.unreachable' });
+  // and when its bytes are not the pin's
+  await assert.rejects(check({ pin, cache, scratch: join(dir, 'scratch-unreachable'), protocol: 2, fetchFile: (r, to) => writeFileSync(to, readFileSync(pinned.tar)) }), { code: 'pin.hash-mismatch' });
+});
+
+test('A1: a world\'s /v1/config lays the pin\'s minVersion and supported over soulClient and names the world', async () => {
+  const r = release('4.0.0'), out = join(dir, 'served-config');
+  const pin = { ...r.pin, minVersion: '3.9.0', supported: [{ version: '3.9.0', sha256: 'f'.repeat(64), bytes: 10 }] };
+  await served({ out, pin, from: r.tar, cache: join(dir, 'cache-config'), protocol: 2, release: '0.159' });
+  const c = JSON.parse(answer(out, '/w/eden/v1/config').body);
+  assert.deepEqual([c.soulClient.version, c.soulClient.minVersion, c.soulClient.supported], ['4.0.0', '3.9.0', ['3.9.0']]);
+  assert.deepEqual(c.world, { release: '0.159', protocol: 2, kit: '2.1' });
+  // a set with no pin's copy (one a machine's switch laid alone) answers its soul-client.json as it is
+  rmSync(join(out, 'release.json'));
+  assert.deepEqual(JSON.parse(answer(out, '/w/eden/v1/config').body), { soulClient: JSON.parse(readFileSync(join(out, 'soul-client.json'), 'utf8')) });
+});
+
+// #6559: `stale`, on fixture answers. `gh api` answers by path; the client repository's newest release, the newest kit
+// here and the client repository's kit pin (base64, as the contents endpoint gives it).
+const answers = ({ releases = ['v0.4.3', 'v0.4.2', 'v0.4.1'], kits = ['refs/tags/kit-2.1', 'refs/tags/kit-2.2'], kitPin = '2.2' } = {}) => ({
+  [`repos/${REPOSITORY}/releases`]: releases,
+  [`repos/${SOULS}/git/matching-refs/tags/kit-`]: kits,
+  [`repos/${REPOSITORY}/contents/kit.pin.json`]: [Buffer.from(JSON.stringify({ version: kitPin, sha256: 'a'.repeat(64) })).toString('base64')],
+});
+const pinAt = (version, extra = {}) => ({ version, sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.2', protocol: 2 }, minVersion: version, supported: [], ...extra });
+const site = (version, status = 200) => async (url) => ({ ok: status === 200, status, json: async () => ({ soulClient: { version }, url }) });
+
+test('#6559 A1: stale on a pin one release behind answers behind and names both versions; versions compare as numbers', async () => {
+  const a = answers({ releases: ['v0.10.0', 'v0.9.0', 'kit-2.2', 'v0.9.1'] });
+  const s = await stale({ pin: pinAt('0.9.1'), ask: (path) => a[path] });
+  assert.deepEqual(s.client, { state: 'behind', pin: '0.9.1', newest: '0.10.0' });
+  assert.equal(s.equal, false);
+  assert.match(s.lines[0], /0\.9\.1.*0\.10\.0 \(behind\)/);
+  assert.equal(s.site, undefined, 'no site asked, none compared');
+  const same = await stale({ pin: pinAt('0.4.3'), ask: (path) => answers()[path], site: 'https://world.example', get: site('0.4.3') });
+  assert.deepEqual([same.equal, same.client.state, same.site.state, same.site.site, same.kit.state], [true, 'equal', 'equal', 'https://world.example/w/eden/v1/config', 'equal']);
+});
+
+test('#6559 stale: what a site serves and soul\'s kit pin, each against its own; one that cannot be compared is unknown', async () => {
+  const s = await stale({ pin: pinAt('0.4.3'), ask: (path) => answers({ kitPin: '2.1' })[path], site: 'https://world.example', get: site('0.4.2') });
+  assert.deepEqual([s.client.state, s.site.state, s.site.serves, s.kit], ['equal', 'behind', '0.4.2', { state: 'behind', pin: '2.1', newest: '2.2' }]);
+  assert.equal(s.equal, false);
+  const down = await stale({ pin: pinAt('0.4.3'), ask: () => { throw new Error('gh: HTTP 404'); }, site: 'https://world.example', get: site('0.4.3', 502) });
+  assert.deepEqual([down.client.state, down.site.state, down.kit.state, down.equal], ['unknown', 'unknown', 'unknown', false]);
+  assert.match(down.site.message, /answered 502/);
+  assert.match(down.lines.join('\n'), /not compared: gh: HTTP 404/);
+});
+
+test('#6559 A2: the release\'s line: a real run stops on a pin behind with no hold, a dry run prints it and goes on, a hold passes', async () => {
+  const s = await stale({ pin: pinAt('0.4.2'), ask: (path) => answers()[path] });
+  const real = releaseVerdict(s, { dryRun: false });
+  assert.equal(real.stop, true);
+  assert.equal(real.lines[0], 'Stopped: the client pin 0.4.2 is behind soul\'s newest release 0.4.3: move it with `node v2/client/pin.mjs pin 0.4.3`, or give v2/client/release.json a "hold": "<reason>".');
+  const dry = releaseVerdict(s, { dryRun: true });
+  assert.deepEqual([dry.stop, dry.lines[0].startsWith('A real run would stop here: the client pin 0.4.2 is behind soul\'s newest release 0.4.3')], [false, true]);
+  const held = releaseVerdict(await stale({ pin: pinAt('0.4.2', { hold: 'the 0.4.3 walk fails' }), ask: (path) => answers()[path] }), { dryRun: false });
+  assert.deepEqual([held.stop, held.lines[0]], [false, 'Held: the client pin 0.4.2 is behind soul\'s newest release 0.4.3; the pin\'s hold: the 0.4.3 walk fails']);
+  assert.equal(releaseVerdict(await stale({ pin: pinAt('0.4.3'), ask: (path) => answers()[path] }), { dryRun: false }).stop, false);
+  // a comparison that cannot be made warns and goes on: it does not say the pin is behind
+  const unknown = releaseVerdict(await stale({ pin: pinAt('0.4.2'), ask: () => { throw new Error('gh: HTTP 401'); } }), { dryRun: false });
+  assert.deepEqual([unknown.stop, unknown.warn], [false, true]);
+});
+
+test('#6559 A1, A2: the command itself, with gh answering from fixtures: stale answers behind; stale --release stops a real run only', () => {
+  const bin = join(dir, 'fake-gh'), log = join(dir, 'gh-calls.txt');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs'), [, , cmd, path] = process.argv;
+fs.appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');
+const a = JSON.parse(process.env.FAKE_GH_ANSWERS)[path];
+if (cmd !== 'api' || !a) { process.stderr.write('HTTP 404 ' + path); process.exit(1); }
+process.stdout.write(a.join('\\n') + '\\n');
+`);
+  chmodSync(join(bin, 'gh'), 0o755);
+  const run = (pin, args, env = {}) => {
+    const f = join(dir, `cli-pin-${pin.version}-${pin.hold ? 'held' : 'free'}.json`);
+    writeFileSync(f, JSON.stringify(pin));
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, 'pin.mjs'), 'stale', '--pin', f, ...args], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_GH_ANSWERS: JSON.stringify(answers()), GITHUB_STEP_SUMMARY: '', ...env } });
+    return { status: r.status, out: r.stdout };
+  };
+  const json = run(pinAt('0.4.2'), []);
+  assert.equal(json.status, 0);
+  const s = JSON.parse(json.out);
+  assert.deepEqual([s.client, s.equal], [{ state: 'behind', pin: '0.4.2', newest: '0.4.3' }, false]);
+  assert.match(readFileSync(log, 'utf8'), /^api repos\/soulsimulation\/soul\/releases --paginate --jq /m);
+
+  const dry = run(pinAt('0.4.2'), ['--release'], { DRY_RUN: 'true' });
+  assert.deepEqual([dry.status, /^A real run would stop here: the client pin 0\.4\.2 is behind soul's newest release 0\.4\.3/.test(dry.out)], [0, true]);
+  const real = run(pinAt('0.4.2'), ['--release'], { DRY_RUN: 'false' });
+  assert.equal(real.status, 1);
+  assert.match(real.out, /^Stopped: .*0\.4\.2.*0\.4\.3: move it with `node v2\/client\/pin\.mjs pin 0\.4\.3`/m);
+  assert.match(real.out, /^::error title=Client pin behind::Stopped:/m);
+  const held = run(pinAt('0.4.2', { hold: 'waiting on a fix' }), ['--release'], { DRY_RUN: 'false' });
+  assert.deepEqual([held.status, /^Held: .*waiting on a fix$/m.test(held.out)], [0, true]);
+  assert.equal(run(pinAt('0.4.3'), ['--release'], { DRY_RUN: 'false' }).status, 0);
 });

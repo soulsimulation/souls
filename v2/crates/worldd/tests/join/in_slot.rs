@@ -74,6 +74,7 @@ fn lecture() -> ActivityKind {
         claims: Vec::new(),
         mv: None,
         stands: Vec::new(),
+        shape: None,
         within,
         link: Some(RoleLink {
             ty: name(r),
@@ -310,6 +311,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     b.add_place(PlaceAt {
         thing: chair(),
@@ -318,6 +320,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     b.add_place(PlaceAt {
         thing: upper_chair(),
@@ -326,6 +329,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: upstairs,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     let pose = Pose {
         frame: Frame {

@@ -1,0 +1,30 @@
+# The `contract` check (#6600, contract C14). A pull request that changes a product contract's files (the table "Files
+# that define each contract" in docs/architecture/contracts.md) says `Contract: C<n>` in its description. The job lists
+# each contract touched with its owner lane in the step summary, and a missing line is a warning annotation naming the
+# contract and its owner lane. It always passes: a description never blocks (AGENTS.md, Checks).
+name: contracts
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: contracts-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  contract:
+    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: node --test tools/contracts/check.test.mjs
+        continue-on-error: true
+      - name: Contracts this pull request changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node tools/contracts/check.mjs --advice --base "$BASE" --head "$HEAD_SHA" || true

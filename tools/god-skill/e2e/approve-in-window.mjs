@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { clickNewSoulEntry, waitAccountReady } from './window-entry.mjs';
 import { windowCheck, startWindowListener } from './window-fixture.mjs';
+import { clerkStandIn } from './clerk-stand-in.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
@@ -62,25 +63,7 @@ const agent = (folder, argv, timeout = 120_000) => new Promise((ok, bad) => exec
 const json = (s) => { try { return JSON.parse(s); } catch { const m = String(s).match(/\{[\s\S]*\}\s*$/); return m ? JSON.parse(m[0]) : { raw: String(s).slice(0, 400) }; } };
 
 // ---------- Clerk in the browser: the stand-in of approve-on-top.mjs, signed in as the context's account
-const STUB = `(() => {
-  const KEY = 'stubClerk.user', listeners = new Set();
-  const make = () => { const sub = window.Clerk && window.Clerk.loaded ? localStorage.getItem(KEY) : null;
-    if (!sub) return { client: { sessions: [], signedInSessions: [], activeSessions: [], lastActiveSessionId: null }, session: null, user: null, organization: null };
-    const user = { id: sub, firstName: sub.slice(5), primaryEmailAddress: { emailAddress: sub + '@example.test' }, emailAddresses: [], organizationMemberships: [] };
-    const sid = 'sess_' + sub.replace(/[^A-Za-z0-9]/g, '');
-    const session = { id: sid, status: 'active', user, actor: null, lastActiveToken: { jwt: { claims: { sub, sid, iss: 'https://clerk.example.test' } } }, factorVerificationAge: null,
-      getToken: async () => window.__stubClerkMint(sub), checkAuthorization: () => true };
-    return { client: { sessions: [session], signedInSessions: [session], activeSessions: [session], lastActiveSessionId: sid }, session, user, organization: null }; };
-  let state = make();
-  const emit = () => { state = make(); for (const l of listeners) l({ ...state }); };
-  window.Clerk = { loaded: false, status: 'loading', version: 'stub', sdkMetadata: {}, instanceType: 'production', frontendApi: 'clerk.example.test', isSatellite: false,
-    get client() { return state.client; }, get session() { return state.session; }, get user() { return state.user; }, get organization() { return null; },
-    async load() { await new Promise((r) => setTimeout(r, 600)); this.loaded = true; this.status = 'ready'; emit(); },
-    addListener(l) { listeners.add(l); l({ ...state }); return () => listeners.delete(l); },
-    on(event, handler) { if (event === 'status' && typeof handler === 'function') setTimeout(() => handler(this.status), 0); }, off() {}, __internal_getOption() {}, __internal_updateProps() {}, telemetry: { record() {} },
-    openSignIn() {}, openSignUp() {}, closeSignIn() {}, async signOut() { localStorage.removeItem(KEY); emit(); },
-    async setActive() {}, buildSignInUrl() { return location.href; }, buildSignUpUrl() { return location.href; }, redirectToSignIn() {} };
-})();`;
+const STUB = clerkStandIn({ loadMs: 600 });
 
 async function context(browser, sub, { viewport, dpr, mobile, colorScheme } = {}) {
   const ctx = await browser.newContext({ viewport: viewport ?? { width: 1352, height: 780 }, deviceScaleFactor: dpr ?? 1, isMobile: !!mobile, hasTouch: !!mobile, colorScheme: colorScheme ?? 'light' });

@@ -33,7 +33,7 @@
 // answers its reads again. Local and operator use; it never touches a v2 world, the front door or any store.
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { BINDINGS, bindingsOf, cutoverFence } from './cutover.mjs';
+import { BINDINGS, SITE_FIELDS, bindingsOf, cutoverFence } from './cutover.mjs';
 import { isMain } from '../lib/is-main.mjs';
 
 const writeJson = (file, value) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + '\n'); renameSync(`${file}.tmp`, file); };
@@ -74,8 +74,12 @@ export function v2Switch({ binding: file, back = false, slug, oldWorld, stream, 
     const given = { canonicalSlug: slug, oldWorldId: oldWorld ?? (slug && !binding ? `${slug}-1` : undefined), routesFile: routes, clientDir: client, staticDir, bodiesDir: bodies };
     const inherited = binding || !list[0] ? {} : { routesFile: list[0].routesFile, clientDir: list[0].clientDir, ...(list[0].bodiesDir ? { bodiesDir: list[0].bodiesDir } : {}) };
     binding = { ...inherited, ...(binding ?? {}), ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) };
-    const worlds = at >= 0 ? list.map((b, i) => (i === at ? binding : b)) : [...list, binding];
-    const whole = worlds.length === 1 ? worlds[0] : { schema: BINDINGS, worlds };
+    // #6530: the file's site-wide fields (the stream CDN default, created worlds' switches) stay at its top level, also
+    // when a one-world file becomes a list: they are never a world's own, so rebinding never drops them
+    const site = Object.fromEntries(SITE_FIELDS.filter((k) => read?.[k] !== undefined).map((k) => [k, read[k]]));
+    const own = (b) => Object.fromEntries(Object.entries(b).filter(([k]) => !SITE_FIELDS.includes(k)));
+    const worlds = (at >= 0 ? list.map((b, i) => (i === at ? binding : b)) : [...list, binding]).map(own);
+    const whole = worlds.length === 1 ? { ...worlds[0], ...site } : { ...(Array.isArray(read?.worlds) ? read : {}), schema: BINDINGS, worlds, ...site };
     cutoverFence({ binding: whole }); // the launcher's own check: refuses (cutover.binding-invalid) before anything is written
     if (!existsSync(join(binding.clientDir, 'replica.js')) || !existsSync(join(binding.clientDir, 'replica_bg.wasm'))) throw Error('v2-switch.client-missing-replica');
     if (binding.bodiesDir && !existsSync(join(binding.bodiesDir, 'bodies.json'))) throw Error('v2-switch.bodies-missing-catalogue');

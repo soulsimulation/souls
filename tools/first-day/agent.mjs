@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIENT_RE, plainCommand } from './hand.mjs';
 
-export { CLIENT_RE } from './hand.mjs';
+export { CLIENT_RE, hideSignIn } from './hand.mjs';
 /** The client's command as a person's agent runs it, in one place: one client, one home at `~/souls` (#6415). Today's
  *  served client is `node eden.mjs` in the Soul's own folder; `CLIENT_RE` knows both. */
 export const CLIENT_COMMAND = 'node ~/souls/soul.mjs';
@@ -55,13 +55,18 @@ export function walkHome(repo, base = tmpdir()) {
 }
 
 /** A terminal's environment, not this session's: no CLAUDE_*, SOULS_*, SIM_* or other harness variables reach the agent.
- *  With `home`, `HOME` is the walk's and the app's own sign-in setting (`CLAUDE_CONFIG_DIR`) names the tester's. */
+ *  With `home`, `HOME` is the walk's and the app's own sign-in setting (`CLAUDE_CONFIG_DIR`) names the tester's. The
+ *  tester's long-lived sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`) passes when set, for a
+ *  workstation whose keychain cannot store a login (#7018); the walk never writes it down (`hideSignIn`). */
 export function personEnv(env = process.env, { home = null, configDir = null } = {}) {
-  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR'];
+  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'CLAUDE_CODE_OAUTH_TOKEN'];
   const out = Object.fromEntries(keep.filter((k) => env[k] != null).map((k) => [k, env[k]]));
   if (home) { out.CLAUDE_CONFIG_DIR = configDir ?? env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? homedir(), '.claude'); out.HOME = home; }
   return out;
 }
+
+/** Which sign-in the agent's app gets, by name only: the token route when it is set, else the configuration folder. */
+export const signInRoute = (env = process.env) => (env.CLAUDE_CODE_OAUTH_TOKEN ? 'token (CLAUDE_CODE_OAUTH_TOKEN)' : 'config folder (CLAUDE_CONFIG_DIR)');
 
 /** The skills a person's own home folder would give a Claude Code session (`~/.claude/skills`), by name. */
 export function homeSkills(home = homedir()) {
