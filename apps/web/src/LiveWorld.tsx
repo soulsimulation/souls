@@ -589,7 +589,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         if('thing' in of){const nodes=buildNodes(),hit=nodes?resolveSpot(spots(nodes,captureBody),of.thing):null;a=nodes&&hit?aimAt(nodes,captureBody,hit):null;}
         else{const [x,z]=of.at,y=entityLayer.active?entityLayer.groundAt(x,z)??0:0;a=aimAt(new Map([['wide',{id:'wide',kind:'point:body',parent:null}]]),()=>({name:null,p:[x,y,z],yaw:0}),{id:'wide',name:'',role:'place'});}  // a point: framed as a place of one point
         return a?{position:a.eye,target:a.target,fov:45}:null;},
-      known:body=>{const soul=shotBody(body),e=soul?.entityId??entityOf(body.replace(/-(\d+)$/,'.$1')),p=shown.current.entities[e]?.p??shown.current.take?.entities0?.[e]?.pose.p;return p?[p[0],p[2]]:null;},
+      known:body=>{const e=shotBody(body)?.entityId??entityOf(body.replace(/-(\d+)$/,'.$1')),es=shown.current.entities,e0=shown.current.take?.entities0,k=[e,e+'_a',e+'_b',e+'_c'].find(x=>es[x]||e0?.[x]),p=k?es[k]?.p??e0?.[k]?.pose.p:null;return p?[p[0],p[2]]:null;},  // a body drawn in its look (bridge.ts bodies): its look's entity
     };
     const followMotion=new WorldFollowMotion();
     let followTick:number|null=null,followEpoch:string|null=null;

@@ -43,7 +43,7 @@ test('a shot may name the page\'s own camera in place of a track: exactly one of
     assert.equal(parseShotTrack(named(bad)), null, JSON.stringify(bad));
 });
 
-const pose = (x: number) => ({ position: [x, 10, 0], target: [x, 0, 0], fov: 45 });
+const pose = (x: number): NonNullable<ReturnType<NamedCameraPage['wide']>> => ({ position: [x, 10, 0], target: [x, 0, 0], fov: 45 });
 function page(drawnAt: number | null) {
   const asked: string[] = [];
   const p: NamedCameraPage & { asked: string[] } = { asked,
