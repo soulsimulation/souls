@@ -662,9 +662,7 @@ impl Skill for Route {
                 // A walker let into its own narrow place close by: it stands aside, square to the line between
                 // them, so it never stands in the mouth that walker goes to (#4215, N8).
                 let reach = 2 * (2 * self.room + SLACK);
-                // For its own link, only one farther from the end than itself: one nearer it is not held by it,
-                // unless they touch: the one let in may be held at an edge whose line to the end passes this body
-                // (#6185: it no longer slides on into this body's space, so this body moves off that line).
+                // For its own link, only one farther from the end than itself: one nearer it is not held by it.
                 // A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
                 // one too, so a queue never walls a walker in (#4215).
                 let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
@@ -673,7 +671,7 @@ impl Skill for Route {
                         .filter(|n| dist(n) <= reach)
                         .find(|n| match mark_of(host, n.id) {
                             Some((l, g)) => {
-                                (Some(l) != leg.link || g > gap || dist(n) <= touch)
+                                (Some(l) != leg.link || g > gap)
                                     && host.read(l).and_then(|s| {
                                         s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
                                     }) == Some(n.id)
@@ -859,6 +857,23 @@ impl Skill for Route {
             })
             .map(|n| n.id)
             .collect();
+        // Let into a link taken in turns, the bodies at rest that wait for that link give way to it too: held at an
+        // edge whose line to the link's end passes one of them, it no longer slides on into that body's whole space
+        // (#6185), and no other way leads to the end it was let into.
+        let given: Vec<Id> = if granted {
+            near.iter()
+                .filter(|n| {
+                    n.velocity.x == 0
+                        && n.velocity.z == 0
+                        && dist(n) <= 2 * room
+                        && mark_of(host, n.id).is_some_and(|(l, _)| Some(l) == leg.link)
+                })
+                .map(|n| n.id)
+                .chain(given)
+                .collect()
+        } else {
+            given
+        };
         // The edge it slid along lately: its move last tick when the mover turned it from the step asked. A walker
         // that has not left that edge's line since (it stood, or moved along it) is at that edge still: the line is
         // kept, not counted down, so a guard that holds it there never lets a step slide on after SLID ticks (#6185).
