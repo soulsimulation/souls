@@ -1281,6 +1281,11 @@ impl Geometry for Sight<'_> {
         };
         match planning.ask(key, *me, query, &self.map) {
             Some(FormResult::Walk(walk)) => {
+                eprintln!(
+                    "DIAG6820 plan_walk body={body:?} step={step} shape={shape:?} node={node:?} at={at:?} reach={reach} aim={aim:?} door={door:?} approach={} legs={:?}",
+                    self.approaches.contains(&body),
+                    walk.as_ref().map(|l| l.iter().map(|l| (l.to, l.link)).collect::<Vec<_>>()).map_err(|r| r.name)
+                );
                 // A later stage may start in this same call before Sight's context is refreshed: it must request its
                 // own answer, even when its step number and target repeat the preceding stage.
                 planning.current.remove(&key);
