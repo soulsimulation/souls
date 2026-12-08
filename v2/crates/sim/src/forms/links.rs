@@ -113,6 +113,20 @@ pub(super) fn link(
     )])
 }
 
+/// Who holds one of `types` of the node's own links now (#6929): each link's other end, once, in the order of the
+/// types and then of the links (oldest first), so every world tells them in one order.
+pub(super) fn holders(view: &View, node: Id, types: &[Name]) -> Vec<Id> {
+    let mut out: Vec<Id> = Vec::new();
+    for ty in types {
+        for (_, end, _) in owned(view, node, ty) {
+            if !out.contains(&end) {
+                out.push(end);
+            }
+        }
+    }
+    out
+}
+
 /// The node's own links of type `ty` taken down, each in an entry of its audience: the one ending at the actor's end
 /// (its Soul when `soul`, else its body), or every one when `all`. With none, one entry of no change.
 pub(super) fn unlink(cx: &Cx, ty: &Name, soul: bool, all: bool) -> R<Vec<Entry>> {

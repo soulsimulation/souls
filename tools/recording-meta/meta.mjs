@@ -7,7 +7,7 @@
 // (tools/proof/publication.mjs) before it is written: a personal path, host, private address, local URL, token or
 // private name refuses it, and nothing is written.
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publicationFindings } from '../proof/publication.mjs';
@@ -91,6 +91,32 @@ export function writeRecordingMeta(clip, fields, opts = {}) {
   if (findings.length) throw Error(`recording meta refused: ${findings.join(', ')}`);
   writeFileSync(metaPath(clip), JSON.stringify(meta, null, 1) + '\n');
   return metaPath(clip);
+}
+
+/** #6515: the camera of a `souls-shot/1` file (apps/web/src/WorldShotTrack.ts) as a clip's `camera` field: the page's own
+ *  camera it names, `{mode: 'follow', body}`, `{mode: 'wide', thing}` or `{mode: 'wide', at: [x, z]}`, `{mode:
+ *  'broadcast', seed}` (the range's first tick), or a track's `{mode: 'shot', move}`. `shown`: what the page says it set
+ *  (its canvas's `data-camera-shot`, in the capture's pacing): a Follow whose body was never drawn says it fell back to a
+ *  wide of the body's first known place. */
+export function shotCameraMeta(shot, shown = null) {
+  const c = shot?.camera;
+  if (!shot) return undefined;
+  if (!c) return { mode: 'shot', move: shot.move };
+  const named = c.follow ? { mode: 'follow', body: c.follow } : c.wide ? { mode: 'wide', ...(c.wide.thing ? { thing: c.wide.thing } : { at: c.wide.at }) } : { mode: 'broadcast', seed: shot.fromTick ?? 0 };
+  return typeof shown === 'string' && shown.startsWith('wide:fallback:') ? { ...named, fallback: 'wide', why: 'the body was not drawn within 2 s of the start: a wide of its first known place' } : named;
+}
+
+/** Puts `camera` into a clip's written sidecar (a tool that learns after the take what its camera did), checked as when
+ *  written. → its path, or null with a warning when there is none or it is refused. */
+export function amendCamera(clip, camera, { warn = (s) => console.error(s), denylist } = {}) {
+  try {
+    const meta = JSON.parse(readFileSync(metaPath(clip), 'utf8'));
+    meta.camera = compact({ ...meta.camera, ...camera });
+    const findings = publicationFindings(meta, denylist ? { denylist } : undefined);
+    if (findings.length) throw Error(`recording meta refused: ${findings.join(', ')}`);
+    writeFileSync(metaPath(clip), JSON.stringify(meta, null, 1) + '\n');
+    return metaPath(clip);
+  } catch (e) { warn(`warn: ${clip.split(/[\\/]/).pop()}: ${e.message}`); return null; }
 }
 
 /** A take tick in µs of world time (apps/web/src/v2-engine/takes.ts TICK_US: 0.05 s). */

@@ -131,7 +131,8 @@
    ["indoors", "1 when a room is among the body's parents in the world's tree, else 0"]
   ],
   "optional": [
-   ["blocked", "frame field: 1 when the straight line from the previous frame's eye to this one meets something drawn (one ray, only when the eye moved more than 0.05 m), else 0. Used only by the wall-pass detector"]
+   ["blocked", "frame field: 1 when the straight line from the previous frame's eye to this one meets something drawn (one ray, only when the eye moved more than 0.05 m), else 0. Used only by the wall-pass detector"],
+   ["past", "frame field: 1 when the new camera filmed the past (a rewind, a moment's link, a track), the Soul alone without the present's facts (#5365), else 0"]
   ]
  },
  "derived": {

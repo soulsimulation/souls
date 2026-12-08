@@ -141,10 +141,11 @@ const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(lo
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
  * own shots. Nothing else films. */
 export class WorldBroadcast {
-  constructor(loader: StageLoader = {}) {
+  /** `seed`: the director's and the planner's draws (#6515: a take that names Broadcast passes its range's first tick,
+   *  so the same take gives the same cuts twice); a page's own Broadcast is seeded by its load time. */
+  constructor(loader: StageLoader = {}, seed: number = Date.now()) {
     broadcastLog('mount', '');
     this.rundown = new Rundown(rundownList());
-    const seed = Date.now();
     this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
@@ -201,6 +202,8 @@ export class WorldBroadcast {
     carriers?: readonly CarrierPose[];
     /** C21: the page's chunks, for the planner's forecast of where bodies are going. */
     chunks?: readonly ChunkLike[];
+    /** #5365: the page plays the past: the planner films what is drawn, without the present's facts. */
+    past?: boolean;
     /** #6508: the bodies of the viewer's own Souls in this world (none: the plain programme). */
     mine?: () => readonly string[] };
   private godViews: { key: string; tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null = null;
@@ -282,7 +285,7 @@ export class WorldBroadcast {
       const carriers = hints?.carriers ?? [];
       if (this.stage) this.speaking = new Set(speaking.keys());
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
-      const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds) ?? [] : [];
+      const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds, !!hints?.past) ?? [] : [];
       this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
       this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories });
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
@@ -309,7 +312,7 @@ export class WorldBroadcast {
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2));
+      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2));
       if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; }
       else if (out) {
         this.lastTick = tick; this.opening = null; this.blank = null; this.staged = out.lead;
@@ -321,7 +324,7 @@ export class WorldBroadcast {
         this.lastBeat = b;
         const q = out.pose;
         this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null,
-          souls: b.kind === 'scene' || b.wide ? [out.lead, ...members.filter(id => id !== out.lead)] : [out.lead],
+          souls: out.souls.length ? out.souls : [out.lead],
           move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
         return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
       }
