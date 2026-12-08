@@ -3,11 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { releaseItem } from './deploy/ship/release-item.mjs';
 import { checkPost } from './feed.mjs';
-import { newsCommand } from '../../v2/client/src/home/news.mjs';
 
 const ORIGIN = 'https://soul.test';
 const pin = (version, minVersion = '0.1.0') => ({ version, minVersion, sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.2', protocol: 2 } });
@@ -33,17 +35,38 @@ test('a release that keeps the pinned client says the client is unchanged; a rai
   assert.throws(() => releaseItem({ version: '0.158', origin: ORIGIN, pin: null }), /no client version/);
 });
 
+// The client's `news`, run as the client is run (K14: nothing outside v2/ imports from it), against a stand-in site that
+// serves the item; its answer is read as data.
+const CLIENT = fileURLToPath(new URL('../../v2/client/src/cli/souls.mjs', import.meta.url));
+const news = (home) => new Promise((ok) => {
+  const p = spawn(process.execPath, [CLIENT, 'news'], { cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, BRAIN_MODE: 'fake' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '', err = '';
+  p.stdout.on('data', (d) => { out += d; });
+  p.stderr.on('data', (d) => { err += d; });
+  p.on('close', () => { try { ok(JSON.parse(out.trim().split('\n').at(-1))); } catch { ok({ raw: out + err }); } });
+});
+
 test('with the pin at 0.1.0, the item for release 0.157 makes `news` say a 0.1.0 home is current and a 0.0.9 home behind', async () => {
   const item = { id: 'f38', at: '2026-12-06T10:17:49.320Z', ...checkPost(releaseItem({ version: '0.157', origin: ORIGIN, pin: pin('0.1.0') }), () => false)[1] };
-  const get = async () => ({ ok: true, json: async () => ({ items: [item], next: 'f38' }) });
+  const server = createServer((req, res) => {
+    if (new URL(req.url, 'http://x').pathname !== '/v1/feed') return res.writeHead(404).end('{}');
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ items: [item], next: 'f38' }));
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const site = `http://127.0.0.1:${server.address().port}`;
   const behindOn = async (client) => {
     const home = mkdtempSync(join(tmpdir(), 'release-item-'));
     try {
-      writeFileSync(join(home, 'config.json'), JSON.stringify({ client, worlds: { eden: { url: `${ORIGIN}/w/eden` } } }));
-      const out = await newsCommand(home, [], { get });
-      return out.items.find((i) => i.id === 'f38').behind;
+      writeFileSync(join(home, 'config.json'), JSON.stringify({ client, worlds: { eden: { url: `${site}/w/eden` } } }));
+      const out = await news(home);
+      const got = out.items?.find((i) => i.id === 'f38');
+      assert.ok(got, JSON.stringify(out));
+      return got.behind;
     } finally { rmSync(home, { recursive: true, force: true }); }
   };
-  assert.equal(await behindOn('0.1.0'), false);
-  assert.equal(await behindOn('0.0.9'), true);
+  try {
+    assert.equal(await behindOn('0.1.0'), false);
+    assert.equal(await behindOn('0.0.9'), true);
+  } finally { server.close(); }
 });
