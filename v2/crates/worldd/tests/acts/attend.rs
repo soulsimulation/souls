@@ -2015,6 +2015,158 @@ fn dance_the_music_stopping_tells_every_member_it_is_over_and_each_leaves_free()
     world.stop();
 }
 
+/// #6929 review: the DJ playing, then (`dancer_first`) a dancer still on its way to its place or dancing its turn, its
+/// `dancer` link not yet written, when the DJ stops the music; or (not `dancer_first`) a dancer who joins after the
+/// stop, while the DJ, told, still holds the deck. Either way the dancer is told once, and leaves free.
+fn dancer_mid_join_or_late(tag: &str, dancer_first: bool) {
+    let (world, store, initial, _) = hall_world(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(
+        w1(),
+        1,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, mut t, _) = run_to(&world, 900, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "{tag}: the DJ plays: {done:?}");
+    let join = intent_bytes(
+        w2(),
+        1,
+        "eden:join_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let stop = intent_bytes(
+        w1(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    if dancer_first {
+        // 2 s into its join (50 ms a tick): walking to its place, nowhere near the end of its turn.
+        let (_, at, _) = run_to(&world, t + 40, Some((t + 1, join)));
+        assert_eq!(
+            dancers(&replay(&initial, &store)),
+            0,
+            "{tag}: not yet a dancer"
+        );
+        let (done, at, _) = run_to(&world, at + 300, Some((at + 1, stop)));
+        assert!(
+            matches!(done, Some(Ok(_))),
+            "{tag}: the music stops: {done:?}"
+        );
+        let told = told_over(&store);
+        println!("{tag}: told at the stop {told:?}");
+        assert_eq!(
+            told.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![w1(), w2()],
+            "the DJ, then the dancer still joining"
+        );
+        t = at;
+        // Its join runs on to its end and writes its link: it is not told a second time.
+        while dancers(&replay(&initial, &store)) == 0 {
+            assert!(t < 4000, "{tag}: the join never ended");
+            t = run_to(&world, t + 100, None).1;
+        }
+    } else {
+        let (done, at, _) = run_to(&world, t + 300, Some((t + 1, stop)));
+        assert!(
+            matches!(done, Some(Ok(_))),
+            "{tag}: the music stops: {done:?}"
+        );
+        assert_eq!(
+            told_over(&store).len(),
+            1,
+            "{tag}: only the DJ holds a role"
+        );
+        let (done, at, _) = run_to(&world, at + 900, Some((at + 1, join)));
+        assert!(
+            matches!(done, Some(Ok(_))),
+            "{tag}: a dancer joins after the stop: {done:?}"
+        );
+        t = at;
+    }
+    let told = told_over(&store);
+    println!("{tag}: told {told:?}");
+    assert_eq!(
+        told.iter().filter(|x| x.0 == w2()).count(),
+        1,
+        "{tag}: the dancer is told once"
+    );
+    assert_eq!(
+        told.iter().filter(|x| x.0 == w1()).count(),
+        1,
+        "{tag}: the DJ is told once"
+    );
+    let dancer = told.iter().find(|x| x.0 == w2()).unwrap();
+    assert_eq!(
+        dancer.3.as_ref(),
+        Some(&Value::Text(name("eden:the_music_stopped")))
+    );
+    assert_eq!(dancer.4.as_ref(), Some(&Value::Text(name("souls:leave"))));
+    assert_eq!(
+        dancers(&replay(&initial, &store)),
+        1,
+        "{tag}: it holds its link"
+    );
+    let leave = intent_bytes(
+        w2(),
+        2,
+        "eden:leave_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "{tag}: the dancer leaves: {done:?}"
+    );
+    let leave = intent_bytes(
+        w1(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "{tag}: the DJ leaves: {done:?}"
+    );
+    let r = replay(&initial, &store);
+    assert!(
+        seated.is_empty(),
+        "{tag}: nobody on the floor's places: {seated:?}"
+    );
+    assert_eq!(
+        (dancers(&r), linked(&r, dance_floor(), "dj")),
+        (0, 0),
+        "{tag}: no role link left"
+    );
+    let still = ran(&world, t + 20).still;
+    assert!(still, "{tag}: the world reads still");
+    world.stop();
+}
+
+#[test]
+fn dance_a_dancer_still_joining_when_the_music_stops_is_told_once() {
+    dancer_mid_join_or_late("dance-over-mid", true);
+}
+
+#[test]
+fn dance_a_dancer_joining_after_the_music_stopped_is_told_as_it_joins() {
+    dancer_mid_join_or_late("dance-over-late", false);
+}
+
 /// A dancer who leaves the floor by another act, here the pool table's `play` (a form of another thing), is no
 /// longer one of the floor's dancers, from the tick it leaves its place; it is the table's player.
 #[test]

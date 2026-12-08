@@ -612,7 +612,9 @@ fn slots_taken(
 }
 
 /// The event an activity over tells each member (#6929), the one an activity ended without a member's leave tells
-/// (`crate::activity::ENDED`): `{1: the thing, 2: why (the entry's words, by key), 3: the command each sends next}`.
+/// (`crate::activity::ENDED`): `{1: the thing, 2: why (the entry's words, by key), 3: the command each sends next,
+/// 4: the role link types it ended}`. A body that links to one of those roles while a member told still holds one is
+/// told too, as its link is written.
 pub const OVER: &str = crate::activity::ENDED;
 /// What each member of an activity that is over sends next: its own `leave` of the thing in field 1.
 pub const LEAVE: &str = "souls:leave";
@@ -625,6 +627,7 @@ fn over(
     members: &[Id],
     thing: Id,
     why: &Name,
+    roles: &[Name],
 ) -> Vec<(Id, replica::world_model::Audience, Option<Event>)> {
     let event = || Event {
         name: name(OVER),
@@ -632,6 +635,10 @@ fn over(
             (1, thing.to_value()),
             (2, Value::Text(why.clone())),
             (3, Value::Text(name(LEAVE))),
+            (
+                4,
+                Value::Array(roles.iter().cloned().map(Value::Text).collect()),
+            ),
         ]),
         changes: Vec::new(),
         rest: Rest::new(),
@@ -757,6 +764,17 @@ pub struct Forms {
     /// While a run is woken by the world's refusal of its step ([`Forms::refused`]): the run, the refusal's name and
     /// its words, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
     refusal: Option<(RunId, Name, String)>,
+    /// Things whose activity a form said is over (#6929, [`OVER`]), as the log has it: why, the role link types it
+    /// named, and the bodies told. A state change at the thing begins it anew ([`Forms::logged`]).
+    over: BTreeMap<Id, Over>,
+}
+
+/// An activity a form said is over (#6929), until a state change at its thing begins it anew.
+#[derive(Clone, Debug, Default)]
+struct Over {
+    why: Option<Name>,
+    roles: Vec<Name>,
+    told: BTreeSet<Id>,
 }
 
 /// Each slot argument on another thing (E14: a lecture's seat on a bench, a collage's patch on a board) is checked as
@@ -1362,6 +1380,7 @@ impl Forms {
     /// The log holds entry `e` (numbered): a form's effect is applied from now on, and its sequence is its receipt.
     /// Any other entry changes nothing here.
     pub fn logged(&mut self, e: &Effect) {
+        self.over_logged(e);
         let Some(((id, n), digest, expiry)) = key_of(e) else {
             return;
         };
@@ -1373,6 +1392,72 @@ impl Forms {
         });
         kept.entries.entry(n).or_insert(e.envelope.sequence);
         self.expiring.insert((expiry, id));
+    }
+
+    /// #6929: what the log says of activities over, entry by entry, so a restart reads the same: a state change at a
+    /// thing begins its activity anew (the stop's own `set` comes before its telling), and each [`OVER`] marks its
+    /// thing over, with the roles it names and the body it was told at.
+    fn over_logged(&mut self, e: &Effect) {
+        for c in e.changes() {
+            if let Change::Set { node, .. } = c.change {
+                self.over.remove(&node);
+            }
+        }
+        for ev in e
+            .events
+            .iter()
+            .flatten()
+            .filter(|ev| ev.name.as_str() == OVER)
+        {
+            let (Some(Ok(thing)), Some(Value::Text(why))) =
+                (ev.fields.get(&1).map(read_id), ev.fields.get(&2))
+            else {
+                continue;
+            };
+            let roles: Vec<Name> = match ev.fields.get(&4) {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::Text(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let o = self.over.entry(thing).or_default();
+            o.why = Some(why.clone());
+            o.roles = roles;
+            if e.envelope.node != thing {
+                o.told.insert(e.envelope.node);
+            }
+        }
+    }
+
+    /// #6929: why `body`'s new role link of type `ty` at `thing` joins an activity already over, if it does: the thing's
+    /// activity is over, `ty` is one of its roles, `body` was not told, and a member told it was over still holds a
+    /// role there (once every told member has left, a new link begins a new activity and is told nothing).
+    fn joins_over(&self, tree: &Tree, thing: Id, body: Id, ty: &Name) -> Option<Name> {
+        let o = self.over.get(&thing)?;
+        let told_now = |b: Id| {
+            self.out.iter().any(|x| {
+                x.envelope.node == b
+                    && x.events.iter().flatten().any(|ev| {
+                        ev.name.as_str() == OVER && ev.fields.get(&1) == Some(&thing.to_value())
+                    })
+            })
+        };
+        if !o.roles.contains(ty) || o.told.contains(&body) || told_now(body) {
+            return None;
+        }
+        let view = amounts::View {
+            tree,
+            out: &self.out,
+        };
+        links::holders(&view, thing, &o.roles)
+            .iter()
+            .any(|h| o.told.contains(h) || told_now(*h))
+            .then(|| o.why.clone())
+            .flatten()
     }
 
     /// Forgets the keys of intents whose expiry passed before `now`; a resend of one is refused `intent-expired`.
@@ -2161,7 +2246,20 @@ impl Forms {
                     tree,
                     out: &self.out,
                 };
-                let told = over(tree, &links::holders(&view, fr.node, roles), fr.node, why);
+                // Every holder of a role, then every body whose run at the thing will link it to one (a dancer still
+                // walking to its place or dancing its turn), by run.
+                let mut members = links::holders(&view, fr.node, roles);
+                for r in self.runs.values().filter(|r| {
+                    r.node == fr.node
+                        && r.effects.iter().any(|x| {
+                            matches!(x, form_runner::Effect::Link { ty, .. } if roles.contains(ty))
+                        })
+                }) {
+                    if !members.contains(&r.body) {
+                        members.push(r.body);
+                    }
+                }
+                let told = over(tree, &members, fr.node, why, roles);
                 keys.push((id, n));
                 for (i, (node, audience, ev)) in told.into_iter().enumerate() {
                     let key = (i == 0).then(|| Event {
@@ -2190,6 +2288,12 @@ impl Forms {
                 }
                 continue;
             }
+            // #6929: a role link written at a thing whose activity is over, while a member told so still holds a
+            // role there: its body is told too, at once, after the link.
+            let late = match e {
+                form_runner::Effect::Link { ty, .. } => self.joins_over(tree, fr.node, fr.body, ty),
+                _ => None,
+            };
             let made = pin_made(self.header.as_ref(), e);
             let entries = match cx.entries(mint, made.as_ref().unwrap_or(e)) {
                 Ok(x) => x,
@@ -2226,6 +2330,28 @@ impl Forms {
                     events: key.map(|k| vec![k]),
                     rest: Rest::new(),
                 });
+            }
+            if let (Some(why), form_runner::Effect::Link { .. }) = (late, e) {
+                let roles = self
+                    .over
+                    .get(&fr.node)
+                    .map(|o| o.roles.clone())
+                    .unwrap_or_default();
+                for (node, audience, ev) in over(tree, &[fr.body], fr.node, &why, &roles) {
+                    self.out.push(Effect {
+                        envelope: Envelope {
+                            sequence: 0,
+                            at,
+                            cause: Cause::Intent(id),
+                            actor: fr.intent.actor,
+                            audience,
+                            node,
+                        },
+                        body: Body::Changes(Vec::new()),
+                        events: ev.map(|ev| vec![ev]),
+                        rest: Rest::new(),
+                    });
+                }
             }
         }
         self.pending.extend(keys);
