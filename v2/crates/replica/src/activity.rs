@@ -51,6 +51,13 @@ pub const F_STATE: u64 = 2;
 pub const F_EXPIRES: u64 = 3;
 /// The members, `[[role, body, soul, link, intent], ...]`, in the order they joined.
 pub const F_MEMBERS: u64 = 4;
+/// Who is whose partner (#6491), in a kind whose members stand in pairs ([`ActivityKind::paired`]): `[[first,
+/// second], ...]`, pair by pair, each place a member's body or `0` while it is free. A member takes the first free
+/// place of a pair with one member, else opens a pair: members 0 and 1, 2 and 3 in joining order. One whose partner
+/// leaves keeps its pair and its place and waits there; a pair left empty keeps its place in the list while a later
+/// one stands, and the list ends at its last pair with a member. Written with the members; a node without it pairs
+/// nobody.
+pub const F_PAIRS: u64 = 5;
 /// Where the node holds a thing riding each slot its kind gives (a moving group's rider, `v2/docs/moving-group.md`
 /// rule 2): `[[slot, x, y, z], ...]`, mm in the node's own frame, in slot order, rowed as a thing's slot points are
 /// (N1's field 13). The engine holds a rider in the node's own frame (`sim::activity::carry::Load::held`), so each
@@ -395,9 +402,19 @@ impl ActivityKind {
     }
 
     /// Whether the kind stands its members in a shape sized by their count (#6481): every join and leave of it started
-    /// re-places them all.
+    /// re-places them all, unless they stand in pairs ([`ActivityKind::paired`]).
     pub fn shaped(&self) -> bool {
         self.roles.iter().any(|r| r.shape.is_some())
+    }
+
+    /// The pairs shape its members stand in (#6491), when a role stands in pairs: each member then has a partner on
+    /// the node ([`F_PAIRS`]), its role's move is aimed at that partner, and a pair keeps its place while it stands
+    /// (a join takes a free place; a leave frees one), so nobody holding a partner is walked.
+    pub fn paired(&self) -> Option<&Arrange> {
+        self.roles
+            .iter()
+            .filter_map(|r| r.shape.as_ref())
+            .find(|a| a.shape == Shape::Pairs)
     }
 
     /// How many members `role` takes in one activity, its places (#5372): its link's `most` on the entry (a carry's
@@ -458,6 +475,9 @@ pub enum State {
     Started,
 }
 
+/// One pair's two places (#6491, [`F_PAIRS`]): the body in each, none while it is free.
+pub type Pair = [Option<Id>; 2];
+
 /// What an activity node holds, read from and written to its fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
@@ -465,6 +485,8 @@ pub struct Node {
     pub state: State,
     pub expires: Micros,
     pub members: Vec<Member>,
+    /// Who is whose partner, in a kind whose members stand in pairs ([`F_PAIRS`]); empty in any other.
+    pub pairs: Vec<Pair>,
 }
 
 /// [`F_RIDES`]' value for a node whose kind gives `slots`; none when it gives none.
@@ -483,6 +505,73 @@ fn int(n: i64) -> Value {
 }
 
 impl Node {
+    /// Pairs its members again after a join or a leave (#6491, [`F_PAIRS`]): a body no longer a member frees its
+    /// place, and each member in no pair, in joining order, takes the first free place of a pair with one member, else
+    /// the first empty pair, else opens a pair. Trailing empty pairs are dropped.
+    pub fn pair_members(&mut self) {
+        let here: BTreeSet<Id> = self.members.iter().map(|m| m.body).collect();
+        for p in &mut self.pairs {
+            for b in p.iter_mut() {
+                if b.is_some_and(|b| !here.contains(&b)) {
+                    *b = None;
+                }
+            }
+        }
+        let paired: BTreeSet<Id> = self.pairs.iter().flatten().flatten().copied().collect();
+        for body in self.members.iter().map(|m| m.body) {
+            if paired.contains(&body) {
+                continue;
+            }
+            let half = self.pairs.iter().position(|p| p.iter().flatten().count() == 1);
+            let empty = || self.pairs.iter().position(|p| p.iter().all(Option::is_none));
+            match half.or_else(empty) {
+                Some(k) => {
+                    let p = &mut self.pairs[k];
+                    let free = usize::from(p[0].is_some());
+                    p[free] = Some(body);
+                }
+                None => self.pairs.push([Some(body), None]),
+            }
+        }
+        while self.pairs.last().is_some_and(|p| p.iter().all(Option::is_none)) {
+            self.pairs.pop();
+        }
+    }
+
+    /// `body`'s partner (#6491): the other member of its pair, if that place is held.
+    pub fn partner(&self, body: Id) -> Option<Id> {
+        self.pairs.iter().find_map(|p| match p {
+            [Some(a), b] if *a == body => *b,
+            [a, Some(b)] if *b == body => *a,
+            _ => None,
+        })
+    }
+
+    /// Where `body` stands among the pairs (#6491): its pair's index and its place in it (0 or 1).
+    pub fn pair_place(&self, body: Id) -> Option<(usize, usize)> {
+        self.pairs.iter().enumerate().find_map(|(k, p)| {
+            p.iter()
+                .position(|b| *b == Some(body))
+                .map(|side| (k, side))
+        })
+    }
+
+    /// The pairs' field value ([`F_PAIRS`]).
+    pub fn pairs_value(&self) -> Value {
+        Value::Array(
+            self.pairs
+                .iter()
+                .map(|p| {
+                    Value::Array(
+                        p.iter()
+                            .map(|b| b.map_or(Value::Uint(0), Id::to_value))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// The members' field value.
     pub fn members_value(&self) -> Value {
         Value::Array(
@@ -515,6 +604,9 @@ impl Node {
             (F_EXPIRES, int(self.expires)),
             (F_MEMBERS, self.members_value()),
         ])
+        .into_iter()
+        .chain((!self.pairs.is_empty()).then(|| (F_PAIRS, self.pairs_value())))
+        .collect()
     }
 
     /// Reads the node back from its fields (`not-an-activity` when one is missing or malformed).
@@ -552,11 +644,30 @@ impl Node {
                 intent: read_id(intent)?,
             });
         }
+        // #6491: absent on a kind not in pairs, and on a node whose members were never paired.
+        let mut pairs = Vec::new();
+        match f.get(&F_PAIRS) {
+            None => {}
+            Some(Value::Array(ps)) => {
+                for p in ps {
+                    let place = |v: &Value| match v {
+                        Value::Uint(0) => Ok(None),
+                        v => read_id(v).map(Some),
+                    };
+                    match p {
+                        Value::Array(p) if p.len() == 2 => pairs.push([place(&p[0])?, place(&p[1])?]),
+                        _ => return refuse("not-an-activity", "a pair is [body or 0, body or 0]"),
+                    }
+                }
+            }
+            Some(_) => return refuse("not-an-activity", "the pairs are a list"),
+        }
         Ok(Node {
             revision,
             state,
             expires,
             members,
+            pairs,
         })
     }
 }
@@ -777,7 +888,67 @@ mod tests {
                 link: id(),
                 intent: id(),
             }],
+            pairs: Vec::new(),
         };
         assert_eq!(Node::from_fields(&node.fields()).expect("reads"), node);
+    }
+
+    /// #6491: members pair in joining order, 0 and 1, 2 and 3; one whose partner leaves keeps its place and waits, and
+    /// the next to join takes the free place beside it; the pairs round-trip through the node, and a node without
+    /// them reads as pairing nobody.
+    #[test]
+    fn members_pair_in_joining_order_and_a_joiner_takes_a_free_place() {
+        let mut mint = Minter::new(Scope([0x64; 16]));
+        let mut id = || mint.mint().expect("an id");
+        let mut member = || Member {
+            role: n("a"),
+            body: id(),
+            soul: id(),
+            link: id(),
+            intent: id(),
+        };
+        let ms: Vec<Member> = (0..6).map(|_| member()).collect();
+        let b: Vec<Id> = ms.iter().map(|m| m.body).collect();
+        let mut node = Node {
+            revision: 1,
+            state: State::Started,
+            expires: 0,
+            members: ms[..5].to_vec(),
+            pairs: Vec::new(),
+        };
+        let fields = node.fields();
+        assert!(!fields.contains_key(&F_PAIRS));
+        assert!(Node::from_fields(&fields).expect("reads").pairs.is_empty());
+        node.pair_members();
+        assert_eq!(
+            node.pairs,
+            vec![
+                [Some(b[0]), Some(b[1])],
+                [Some(b[2]), Some(b[3])],
+                [Some(b[4]), None]
+            ]
+        );
+        assert_eq!(node.partner(b[1]), Some(b[0]));
+        assert_eq!(node.partner(b[4]), None, "an odd member has none");
+        // b[2] leaves: b[3] keeps its place and waits; b[4] is not moved over to it.
+        node.members.retain(|m| m.body != b[2]);
+        node.pair_members();
+        assert_eq!(node.partner(b[3]), None);
+        assert_eq!(node.pair_place(b[3]), Some((1, 1)));
+        assert_eq!(node.pair_place(b[4]), Some((2, 0)));
+        // The next to join takes the first free place of a pair with one member: beside b[3].
+        node.members.push(ms[5].clone());
+        node.pair_members();
+        assert_eq!(node.pairs[1], [Some(b[5]), Some(b[3])]);
+        assert_eq!(node.partner(b[3]), Some(b[5]));
+        assert_eq!(Node::from_fields(&node.fields()).expect("reads"), node);
+        // A pair emptied in the middle keeps its place; trailing empty pairs go.
+        node.members.retain(|m| m.body != b[5] && m.body != b[3]);
+        node.pair_members();
+        assert_eq!(node.pairs.len(), 3);
+        assert_eq!(node.pairs[1], [None, None]);
+        node.members.retain(|m| m.body != b[4]);
+        node.pair_members();
+        assert_eq!(node.pairs, vec![[Some(b[0]), Some(b[1])]]);
     }
 }

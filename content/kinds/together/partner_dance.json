@@ -1,0 +1,75 @@
+{
+ "format": "souls-entry/1",
+ "kind": "eden:partner_dance",
+ "owner": "thing",
+ "links": {
+  "one": {
+   "n": 1,
+   "from": "body",
+   "most": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "other": {
+   "n": 2,
+   "from": "body",
+   "most": 11,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   3000,
+   100,
+   3000
+  ]
+ },
+ "forms": {},
+ "roles": {
+  "one": {
+   "need": "required",
+   "places": {
+    "in": "here",
+    "within_mm": 3000
+   },
+   "move": "hold_hand",
+   "on_beat": true
+  },
+  "other": {
+   "need": "required",
+   "places": {
+    "in": "here",
+    "within_mm": 3000,
+    "shape": "pairs",
+    "apart_mm": 800,
+    "facing": "partner"
+   },
+   "move": "hold_hand",
+   "on_beat": true
+  }
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "text": {
+  "card": "A partner dance for two to twelve: hold your partner's hand; leave any time.",
+  "dance": "dance",
+  "partner_dance": "partner dance",
+  "couples_dance": "couples dance",
+  "rules": "Offer the dance, then accepted members pair in the order they joined and walk to their places in pairs, partners facing. On the beat each holds its partner's hand. When one leaves, its partner's hand is let go and it waits in its place; the next to join takes the place facing it."
+ },
+ "card": {
+  "text": "card",
+  "category": "dance",
+  "synonyms": [
+   "partner_dance",
+   "couples_dance"
+  ]
+ }
+}
