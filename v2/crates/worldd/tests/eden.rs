@@ -2697,13 +2697,17 @@ fn edit_form(
 /// - the yoga mat's own `yoga` (a walk to `middle`, then a `stretch`, no `at`), with its `link` effect left out of the
 ///   served entries (effects are C24's);
 /// - the park swings' (e_7dacb4f7, 19 m away) `push`, a press `toward` its `who` argument, here the yoga mat, with its
-///   walk to the argument left out (a walk to a thing argument is C25's): the press reaches the mat, not the swings;
+///   walk to the argument left out and the press made `"from": "here"`: the press reaches the mat, not the swings;
 /// - the same swings given the humanoid's own `touch` (a touch `at` its `target` argument), at the yoga mat, its walk
-///   to the argument left out too.
+///   to the argument left out and made from here too, and without its needs: they are the body's own (`posture`), and
+///   the world decides needs at commit (#3888) on the thing the form is on, whose kind has no such field
+///   (`bad_input`).
 ///
-/// Without the argument the push is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`.
+/// Without the argument the push is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`. Made
+/// from here because a first move at a point is otherwise walked to first (#3688, `docs/soul-actions/entry-format.md`,
+/// steps): with the walk only left out, the far push walks the 19 m to the swings and ends `done` (#6820).
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     use replica::rules::json::{Value as J, parse};
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
@@ -2718,6 +2722,13 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
             panic!("steps")
         };
         steps.retain(|s| s.get("step").and_then(J::str) != Some("walk_to"));
+        for s in steps.iter_mut() {
+            if let J::Obj(o) = s
+                && o.iter().any(|(k, v)| k == "step" && v.str() == Some("move"))
+            {
+                o.push(("from".into(), J::Str("here".into())));
+            }
+        }
     };
     edit_form(&entries, "play/swings.json", "push", no_walk);
     let body =
@@ -2727,6 +2738,7 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     };
     edit_form(&entries, "play/swings.json", "touch", |f| {
         *f = touch;
+        f.retain(|(k, _)| k != "needs");
         no_walk(f);
     });
     let facts = facts_path();

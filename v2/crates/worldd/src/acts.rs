@@ -623,7 +623,8 @@ impl Sight<'_> {
     /// the floor's frame (the thing's), at the room's height. An area that is no room is on the thing's floor where a
     /// body may stand within `reach` of it, the nearest such in height; with none, it is off the thing's floors (a
     /// house's back garden, a bridge's ends) and planned as any other point, on the open ground under it, as today's
-    /// game walks to an area by its centre. `None` for any other walk, planned as before.
+    /// game walks to an area by its centre. `None` for any other walk, planned as before. With `drawn`, `at` is already
+    /// laid on the thing's own drawn shape ([`Sight::on_shape`]), so it is not fitted to the thing's floors again.
     fn area_floor(
         &self,
         body: Id,
@@ -631,6 +632,7 @@ impl Sight<'_> {
         node: Id,
         at: Vec3,
         reach: i64,
+        drawn: bool,
     ) -> Option<(Id, Vec3)> {
         use import_eden::{F_ORIGIN, FLOOR, ROOM};
         let &(at_step, thing, ref point) = self.walks.get(&body)?;
@@ -703,7 +705,13 @@ impl Sight<'_> {
             return None;
         }
         let entry = self.kinds.get(entry_of(&n))?;
-        let fitted = fit(&areas_span(entry)?, &extent(self.tree, &own)?, local);
+        // A point on the thing's own drawn shape is in its floors' frame already: fitted again, the kind's areas'
+        // span stretched onto the floors would carry it off the thing (a flower garden's path 670 m away, #6820).
+        let fitted = if drawn {
+            local
+        } else {
+            fit(&areas_span(entry)?, &extent(self.tree, &own)?, local)
+        };
         // A body is in an area within its radius: its floor is sought within that and `reach`.
         let reach = match entry.get("areas")?.get(point.as_str())?.get("radius_mm") {
             Some(Json::Int(r)) => {
@@ -1239,7 +1247,7 @@ impl Geometry for Sight<'_> {
             _ => (node, at),
         };
         let (node, at) = self
-            .area_floor(body, step, node, at, reach)
+            .area_floor(body, step, node, at, reach, shape.is_some())
             .unwrap_or((node, at));
         // An approach to a move's point (#3688): a point of a thing on a building with floors (an inner door) is on
         // the building's floor nearest its height, so the walk goes in to it, and once in through a link the runner
