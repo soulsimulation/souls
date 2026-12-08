@@ -141,8 +141,16 @@ const RESERVED: &[Reserved] = &[
 
 /// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
 /// (101), its description (106), a labelled part's box (108) and its uses (109). The world moves, supports and seats
-/// nothing by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905).
+/// nothing by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905). They are a thing's numbers
+/// only: see [`sets_words`].
 pub const WORDS: [u64; 5] = [4, 101, 106, 108, 109];
+
+/// Whether setting `field` on a node whose fields are `on` sets a thing's [`WORDS`]. An activity's node is not a
+/// thing: it is read as one by its own fields 1 to 4 ([`crate::activity::Node::from_fields`]), and its field 4 is its
+/// members ([`crate::activity::F_MEMBERS`]), never words.
+pub fn sets_words(on: &std::collections::BTreeMap<u64, crate::encode::Value>, field: u64) -> bool {
+    WORDS.contains(&field) && crate::activity::Node::from_fields(on).is_err()
+}
 
 /// Every engine-reserved node field number above the import's, in the order listed.
 pub fn reserved() -> &'static [Reserved] {
@@ -171,6 +179,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn words_are_a_things_and_an_activitys_members_are_not_words() {
+        use crate::activity::{F_EXPIRES, F_MEMBERS, F_REVISION, F_STATE};
+        use crate::encode::Value;
+        use std::collections::BTreeMap;
+        let thing = BTreeMap::from([(2, Value::Bytes(b"eden-bench".to_vec()))]);
+        for field in WORDS {
+            assert!(sets_words(&thing, field), "{field} on a thing");
+        }
+        assert!(!sets_words(&thing, 13), "a thing's slots are not words");
+        let activity = BTreeMap::from([
+            (F_REVISION, Value::Uint(1)),
+            (F_STATE, Value::Uint(2)),
+            (F_EXPIRES, Value::Uint(0)),
+            (F_MEMBERS, Value::Array(Vec::new())),
+        ]);
+        assert_eq!(F_MEMBERS, 4);
+        assert!(!sets_words(&activity, F_MEMBERS), "an activity's members");
     }
 
     #[test]
