@@ -59,68 +59,76 @@ fn um(v: &Value) -> Result<i64, String> {
         .ok_or_else(|| "a solid's numbers are whole mm within the world".into())
 }
 
-/// Actual horizontal top faces of ordinary field-12 boxes, returned as zero-height rings.
-/// A collision envelope over a sloping box supplies no horizontal support.
-pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
-    let mut boxes = Vec::new();
-    for r in fields.get(&F_SOLIDS).map(rows).unwrap_or_default() {
-        let n: Vec<i64> = rows(r).iter().take(7).map(um).collect::<Result<_, _>>()?;
-        let [cx, cz, hx, hz, yaw, y0, y1, ..] = n[..] else {
-            return Err("a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into());
-        };
-        let local = Quat::from_yaw_mdeg(yaw / 1000).map_err(pose)?;
-        let centre = turn
-            .rotate(Vec3::new(cx, (y0 + y1) / 2, cz))
-            .map_err(pose)?;
-        // Centre has already been turned; axes compose the row's own yaw with the actual turn.
-        let rot = turn.then(local).map_err(pose)?;
-        let axes = [
-            Vec3::new(hx, 0, 0),
-            Vec3::new(0, (y1 - y0) / 2, 0),
-            Vec3::new(0, 0, hz),
-        ];
-        let axes = [
-            rot.rotate(axes[0]).map_err(pose)?,
-            rot.rotate(axes[1]).map_err(pose)?,
-            rot.rotate(axes[2]).map_err(pose)?,
-        ];
-        boxes.push((centre, axes, Quat::IDENTITY));
+/// A row's numbers, µm: `[cx, cz, hx, hz, yaw, y0, y1]`.
+fn numbers(r: &Value) -> Result<[i64; 7], String> {
+    let n: Vec<i64> = rows(r).iter().take(7).map(um).collect::<Result<_, _>>()?;
+    n.try_into()
+        .map_err(|_| "a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into())
+}
+
+/// One row's collision box in the reader's frame and the row's composed turn.
+fn collision(n: [i64; 7], at: Vec3, turn: Quat) -> Result<(Solid, Quat), String> {
+    let [cx, cz, hx, hz, yaw, y0, y1] = n;
+    let local = Quat::from_yaw_mdeg(yaw / 1000).map_err(pose)?;
+    let origin = at
+        .plus(turn.rotate(Vec3::new(cx, 0, cz)).map_err(pose)?)
+        .map_err(pose)?;
+    let rot = turn.then(local).map_err(pose)?;
+    let [_, qx, _, qz] = rot.parts();
+    if qx != 0 || qz != 0 {
+        // Whole-mm heights have an exact micrometre midpoint, including an odd-mm span.
+        let centre = Vec3::new(0, (y0 + y1) / 2, 0);
+        let x = Vec3::new(hx, 0, 0);
+        let y = Vec3::new(0, (y1 - y0) / 2, 0);
+        let z = Vec3::new(0, 0, hz);
+        return Ok((project(centre, [x, y, z], origin, rot)?, rot));
     }
+    let p = |x, z| {
+        origin
+            .plus(rot.rotate(Vec3::new(x, 0, z)).map_err(pose)?)
+            .map_err(pose)
+            .map(|p| [p.x, p.z])
+    };
+    let b = Solid {
+        ring: [p(-hx, -hz)?, p(hx, -hz)?, p(hx, hz)?, p(-hx, hz)?],
+        y0: shifted(y0, origin.y)?,
+        y1: shifted(y1, origin.y)?,
+    };
+    Ok((b, rot))
+}
+
+/// Whether `v` is within 1/1024 of level, the tolerance [`tilted`] allows a frame.
+fn level(v: Vec3) -> bool {
+    let square = |n: i64| i128::from(n) * i128::from(n);
+    square(v.y) * square(1024) <= square(v.x) + square(v.z)
+}
+
+/// The tops of ordinary field-12 boxes that have a horizontal face (within 1/1024), returned as zero-height rings.
+/// A collision envelope over a sloping box supplies no horizontal support. A top is its collision box's own ring at
+/// its top ([`now`]), never a second ring worked out apart from it, so whether a box is stood on never depends on how
+/// two calculations round.
+pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
     let mut out = Vec::new();
-    for (centre, axes, rot) in boxes {
-        let centre = at.plus(rot.rotate(centre).map_err(pose)?).map_err(pose)?;
+    for r in fields.get(&F_SOLIDS).map(rows).unwrap_or_default() {
+        let n = numbers(r)?;
+        let [_, _, hx, hz, _, y0, y1] = n;
+        let (b, rot) = collision(n, at, turn)?;
         let axes = [
-            rot.rotate(axes[0]).map_err(pose)?,
-            rot.rotate(axes[1]).map_err(pose)?,
-            rot.rotate(axes[2]).map_err(pose)?,
+            rot.rotate(Vec3::new(hx, 0, 0)).map_err(pose)?,
+            rot.rotate(Vec3::new(0, (y1 - y0) / 2, 0)).map_err(pose)?,
+            rot.rotate(Vec3::new(0, 0, hz)).map_err(pose)?,
         ];
-        for k in 0..3 {
+        let face = (0..3).any(|k| {
             let (u, v) = (axes[(k + 1) % 3], axes[(k + 2) % 3]);
             let cross = i128::from(u.x) * i128::from(v.z) - i128::from(u.z) * i128::from(v.x);
-            if u.y != 0 || v.y != 0 || cross == 0 || axes[k].y == 0 {
-                continue;
-            }
-            let top = if axes[k].y > 0 {
-                centre.plus(axes[k])
-            } else {
-                centre.minus(axes[k])
-            }
-            .map_err(pose)?;
-            let mut ring = [[0; 2]; 4];
-            for (p, (su, sv)) in ring.iter_mut().zip([(-1, -1), (1, -1), (1, 1), (-1, 1)]) {
-                let p0 = if su > 0 { top.plus(u) } else { top.minus(u) }.map_err(pose)?;
-                let p0 = if sv > 0 { p0.plus(v) } else { p0.minus(v) }.map_err(pose)?;
-                *p = [p0.x, p0.z];
-            }
-            if cross < 0 {
-                ring.reverse();
-            }
+            level(u) && level(v) && cross != 0 && axes[k].y != 0
+        });
+        if face {
             out.push(Solid {
-                ring,
-                y0: top.y,
-                y1: top.y,
+                ring: b.ring,
+                y0: b.y1,
+                y1: b.y1,
             });
-            break;
         }
     }
     Ok(out)
@@ -129,41 +137,13 @@ pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<S
 /// Ordinary field-12 boxes in the reader's frame. Off-level composed row rotations project all eight corners;
 /// exact level boxes retain their planar arithmetic and vertical band.
 pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
-    let mut out = Vec::new();
-    for r in fields.get(&F_SOLIDS).map(rows).unwrap_or_default() {
-        let n: Vec<i64> = rows(r).iter().take(7).map(um).collect::<Result<_, _>>()?;
-        let [cx, cz, hx, hz, yaw, y0, y1, ..] = n[..] else {
-            return Err("a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into());
-        };
-        let local = Quat::from_yaw_mdeg(yaw / 1000).map_err(pose)?;
-        let origin = at
-            .plus(turn.rotate(Vec3::new(cx, 0, cz)).map_err(pose)?)
-            .map_err(pose)?;
-        let rot = turn.then(local).map_err(pose)?;
-        let [_, qx, _, qz] = rot.parts();
-        if qx != 0 || qz != 0 {
-            // Whole-mm heights have an exact micrometre midpoint, including an odd-mm span.
-            let centre = Vec3::new(0, (y0 + y1) / 2, 0);
-            let x = Vec3::new(hx, 0, 0);
-            let y = Vec3::new(0, (y1 - y0) / 2, 0);
-            let z = Vec3::new(0, 0, hz);
-            let axes = [x, y, z];
-            out.push(project(centre, axes, origin, rot)?);
-            continue;
-        }
-        let p = |x, z| {
-            origin
-                .plus(rot.rotate(Vec3::new(x, 0, z)).map_err(pose)?)
-                .map_err(pose)
-                .map(|p| [p.x, p.z])
-        };
-        out.push(Solid {
-            ring: [p(-hx, -hz)?, p(hx, -hz)?, p(hx, hz)?, p(-hx, hz)?],
-            y0: shifted(y0, origin.y)?,
-            y1: shifted(y1, origin.y)?,
-        });
-    }
-    Ok(out)
+    fields
+        .get(&F_SOLIDS)
+        .map(rows)
+        .unwrap_or_default()
+        .iter()
+        .map(|r| collision(numbers(r)?, at, turn).map(|(b, _)| b))
+        .collect()
 }
 
 /// Turn every corner about its real origin, then enclose its shadow along the rotated metre X or Z basis with
