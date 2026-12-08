@@ -117,6 +117,7 @@ jobs:
           tools/test-harness/browser-channel.test.mjs
           .github/scripts/merge-train.test.mjs
           .github/scripts/nightly-report.test.mjs
+          .github/scripts/release-nightly.test.mjs
           .github/scripts/restack.test.mjs
           .github/scripts/install-hooks.test.mjs
           tools/proof/tier.test.mjs
@@ -171,6 +172,9 @@ jobs:
     # 21 Nov, job wall time in minutes, p95/max): native 15.0/17.8 -> 30; v2 10.0/29.6 (a cold cargo build) -> 45;
     # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli, latency
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
+    # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
+    # which reads qualify's result, does not count it.
+    continue-on-error: ${{ matrix.report || false }}
     timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false

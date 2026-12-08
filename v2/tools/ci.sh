@@ -5,8 +5,8 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-edit,
-# worldd-nightly, worldd-slots, wasm or client (ci-scope.mjs JOBS, the v2-* names; worldd-nightly and worldd-slots only
-# in the daily and manual full runs). No argument (or `all`)
+# worldd-nightly, worldd-slots, worldd-rack, wasm or client (ci-scope.mjs JOBS, the v2-* names; worldd-nightly,
+# worldd-slots and worldd-rack only in the daily and manual full runs). No argument (or `all`)
 # runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -14,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -121,6 +121,49 @@ tests_worldd_nightly() {
   [[ -n $names ]] || { echo "v2: no nightly tests found in edit_served" >&2; return 1; }
   # shellcheck disable=SC2086 # one filter per name
   step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+}
+# The rack tests set aside from the blocking set (#6397): `#[ignore = "rack: ..."]`, picked by that reason as the nightly
+# tests are by theirs, in the daily and manual full runs only, on a leg ci-ok does not count (worldd-rack; ci.yml lets
+# it fail). It fails only when the build does: a failing test is reported, one line per test in the run's summary
+# (passed, or failed with the panic's first line), and the leg ends green. The rack lane brings a test back to the
+# blocking set by changing its reason back to `nightly:`.
+tests_worldd_rack() {
+  local names log line
+  names=$(grep -h -A3 '#\[ignore = "rack' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
+    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
+  if [[ -z $names ]]; then
+    line="worldd rack tests: none set aside"
+    echo "v2: $line"; [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
+    return 0
+  fi
+  step tests-worldd-rack-build cargo test -p worldd --locked --test edit_served --no-run
+  log=$(mktemp)
+  # shellcheck disable=SC2086 # one filter per name
+  step tests-worldd-rack bash -c 'cargo test -p worldd --locked --test edit_served --no-fail-fast -- --ignored "${@:2}" 2>&1 |
+    tee "$1"' _ "$log" $names || true
+  { echo "### worldd rack tests (reported, not blocking; #6397)"; echo; rack_results "$log" $names; } |
+    tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  rm -f "$log"
+}
+# One line per name from cargo's output in $1: passed; failed, with the panic's first line (the message after
+# `panicked at <file>:<line>:<col>:`); or no result, when the run ended before the test did.
+rack_results() {
+  local log=$1 name
+  shift
+  for name in "$@"; do
+    awk -v n="$name" '
+      $0 ~ "^test (.*::)?" n " \\.\\.\\. ok$" { r = "passed" }
+      $0 ~ "^test (.*::)?" n " \\.\\.\\. FAILED$" { r = "failed" }
+      $0 ~ "^---- (.*::)?" n " stdout ----$" { inside = 1; next }
+      inside && /^---- / { inside = 0 }
+      inside && msg == "" && after { msg = $0 }
+      inside && msg == "" && / panicked at / { after = 1; at = $0; sub(/.* panicked at /, "", at); sub(/:$/, "", at) }
+      END {
+        if (r == "failed") printf "- `%s`: failed: %s (%s)\n", n, (msg == "" ? "no panic message" : msg), at
+        else if (r == "passed") printf "- `%s`: passed\n", n
+        else printf "- `%s`: no result (the run ended before it did)\n", n
+      }' "$log"
+  done
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
@@ -440,6 +483,7 @@ if on worldd-long; then tests_worldd_long; fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
+if on worldd-rack && [[ -n $full ]]; then tests_worldd_rack; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

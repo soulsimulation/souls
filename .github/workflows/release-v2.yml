@@ -25,6 +25,8 @@ on:
       called: { type: boolean, default: true }
       # stage: build and stage only; move: the reseed, the move and the news entry of a release part=stage staged
       part: { type: string, required: true }
+      # Why a real run releases on a nightly that is not green (#6397); empty: such a run stops at preflight
+      nightly_red_reason: { type: string, required: false }
   workflow_dispatch:
     inputs:
       version:
@@ -51,6 +53,9 @@ on:
       reseed:
         description: 'empty = no reseed; fresh = Eden starts fresh on this build before the move (a dry run runs only the pre-check); a label (YYYYMMDDTHHMMSSZ) resumes that reseed'
         required: false
+      nightly_red_reason:
+        description: Why this release goes out although the last scheduled ci run on main is not green or is over 36 h old (the first line of the summary). Empty = a real run stops there
+        required: false
 permissions:
   contents: read
 # release.yml's and install-v2.yml's group: one release step on the machine at a time. Called by release.yml, it runs in
@@ -74,6 +79,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
+      # The nightly the release stands on (#6397): the last completed scheduled ci run on main, its result, commit and
+      # age, first in the summary. A real run stops when it is not green or over 36 h old, unless nightly_red_reason
+      # says why; a dry run says what a real run would do and goes on (.github/scripts/release-nightly.mjs).
+      - name: The nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          NIGHTLY_RED_REASON: ${{ inputs.nightly_red_reason }}
+        run: |
+          set -o pipefail
+          gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event schedule --branch main --status completed --limit 1 --json conclusion,createdAt,headSha,url |
+            node .github/scripts/release-nightly.mjs
       - id: refs
         name: The release head
         env:

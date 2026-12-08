@@ -104,7 +104,7 @@ export const JOBS = [
   // The pick-up check (K36b #6094): the `soul` release the pin names, fetched and checked by hash, its kit's protocol
   // the world's, and the compatibility tests with it. No Rust build. `pathsOnly`: only its own paths and the full runs.
   { name: 'pickup', kind: 'pickup', light: true, assets: false, steps: [], pathsOnly: true, paths: PICKUP_PATHS },
-  // worldd's nightly tests (`ci.sh worldd-nightly`: a3, a4 and the real-grips step-out, about 20 minutes together), on
+  // worldd's nightly tests (`ci.sh worldd-nightly`: the real-grips step-out, about 15 minutes), on
   // their own runner so neither they nor tests/edit_served.rs (about 23 minutes, v2-worldd-edit) runs into the v2 jobs'
   // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
   // runs where ci.sh runs those tests.
@@ -112,6 +112,10 @@ export const JOBS = [
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
+  // The rack tests set aside from the blocking set (`ci.sh worldd-rack`: `#[ignore = "rack: ..."]`, a3 and a4 on 7 Dec,
+  // #6397), full runs only. `report`: ci.yml lets the job fail and ci-ok does not count it, and the nightly report names
+  // no failure of it (REPORT_ONLY in nightly-report.mjs); each test's result is a line in the run's summary.
+  { name: 'v2-worldd-rack', kind: 'v2', leg: 'worldd-rack', assets: false, steps: [], fullOnly: true, report: true },
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
