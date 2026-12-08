@@ -570,7 +570,6 @@ impl Follow {
                 let cross = i128::from(h.0) * i128::from(me.z - them.z)
                     - i128::from(h.1) * i128::from(me.x - them.x);
                 self.side = if cross > 0 { -1 } else { 1 };
-                eprintln!("P6940 side {} cross {} back {} h {:?} prev {:?} off {:?}", self.side, cross, back, h, self.heading.and_then(|h| h.1), (me.x - them.x, me.z - them.z));
             }
             self.heading = Some((them, Some(h)));
         }
