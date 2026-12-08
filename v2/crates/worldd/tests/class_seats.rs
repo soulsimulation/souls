@@ -1,12 +1,83 @@
-//! #6607 probe: every registered seat of a facts file, by class: where its stand point is and where each class rises.
+//! #6607: a body of every size class takes a seat at the party of the E502 rehearsal (#5451), where three medium
+//! guests were refused at every bench (`place-no-stand-point`) and only the host joined. The scene is join-once's
+//! `party` case (`tools/playtest/join-once/cases.mjs`) exported to facts: a party table with a bench along each side.
+//!
+//! The cause: a seat's stand point is placed for a standard body (moved clear at registration), and the check that a
+//! body can rise from a seat (`sim::slots::rise_point`) searched only along the seat's exit, from the slot through
+//! the stand point. A larger class's ground is cut its own clearance from each thing, and here the exit runs toward
+//! the table: the benches' stand points are moved clear past the table's corners, and the cake's slot is its own
+//! stand point, facing the table. So no point on the exit held a medium, large or giant body, though such ground lay
+//! beside the stand point. Now the search goes round the stand point too, out to the same bound (the class's radius).
+//!
+//! - In process: every seat as `worldd serve` registers it ([`worldd::places::register`]), and whether a body of each
+//!   class rises from it, as the sit's own check asks before it seats anyone.
+//! - Served: one world per class, as `worldd serve` runs it; a Soul walks to a start west of the table, puts on a
+//!   body of its class (`life:wear`) and joins the party as a guest (`eden:join_the_party`, the form the client's
+//!   `join` sends): it ends seated.
+//!
+//! `cargo test -p worldd --test class_seats -- --nocapture` from `v2/` (the served test: four worlds at once, about
+//! half a minute).
+
+// A real process on the real clock: the waits are real time.
+#![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
-use replica::ids::{Id, Scope};
+use replica::effects::Actor;
+use replica::encode::{Name, Value, decode, encode, from_hex};
+use replica::ids::{Id, Scope, Version};
+use replica::intents::{Intent, Target};
 use replica::kinds::sizes::{Build, Size};
+use replica::rules::json::{self, Value as Json};
+use worldd::answers;
 
-fn entries(dir: &Path, out: &mut Vec<(String, replica::rules::json::Value)>) {
+mod world_child;
+use world_child::SpawnWorld;
+
+/// The party table's id in the facts.
+const TABLE: &str = "e_5f056e19";
+
+/// The party scene's facts. Its flat ground's four tiles are one tile, stored once without its heights (all 0).
+fn party_facts() -> String {
+    let path = format!(
+        "{}/tests/fixtures/party-benches.facts.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let f = json::parse(&text).unwrap();
+    let classes = f
+        .get("ground")
+        .and_then(|g| g.get("tiles"))
+        .and_then(Json::arr)
+        .and_then(|t| t.first())
+        .and_then(|t| t.get("classes"))
+        .and_then(Json::str)
+        .unwrap()
+        .to_owned();
+    // 16,900 zero bytes (130 × 130 heights), in base64.
+    let heights = "A".repeat(16_900 / 3 * 4) + "AA==";
+    let tiles: Vec<String> = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+        .iter()
+        .map(|(x, z)| {
+            format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
+        })
+        .collect();
+    let start = text.find(r#""tiles":["#).unwrap();
+    let end = start + text[start..].find(']').unwrap() + 1;
+    format!(
+        "{}\"tiles\":[{}]{}",
+        &text[..start],
+        tiles.join(","),
+        &text[end..]
+    )
+}
+
+fn entries(dir: &Path, out: &mut Vec<(String, Json)>) {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -16,11 +87,11 @@ fn entries(dir: &Path, out: &mut Vec<(String, replica::rules::json::Value)>) {
         if p.is_dir() {
             entries(&p, out);
         } else if p.extension().is_some_and(|x| x == "json") {
-            let Ok(v) = replica::rules::json::parse(&std::fs::read_to_string(&p).unwrap()) else {
+            let Ok(v) = json::parse(&std::fs::read_to_string(&p).unwrap()) else {
                 continue;
             };
-            if v.get("format").and_then(|f| f.str()) == Some("souls-entry/1")
-                && let Some(k) = v.get("kind").and_then(|k| k.str())
+            if v.get("format").and_then(Json::str) == Some("souls-entry/1")
+                && let Some(k) = v.get("kind").and_then(Json::str)
             {
                 out.push((k.to_owned(), v.clone()));
             }
@@ -28,68 +99,326 @@ fn entries(dir: &Path, out: &mut Vec<(String, replica::rules::json::Value)>) {
     }
 }
 
-/// The party scene of the E502 rehearsal (`tools/playtest/join-once/cases.mjs`, `party`), exported to facts: a party
-/// table with a bench along each side. Its flat ground's four tiles are one tile, stored once, its heights all 0.
-fn party_facts() -> String {
-    use replica::rules::json::{self, Value};
-    let path = format!("{}/tests/fixtures/party-benches.facts.json", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(path).unwrap();
-    let classes = json::parse(&text).unwrap();
-    let classes = classes.get("ground").and_then(|g| g.get("tiles")).and_then(|t| t.arr()).unwrap()[0]
-        .get("classes").and_then(Value::str).unwrap().to_owned();
-    // 16,900 zero bytes in base64.
-    let heights = "A".repeat(16_900 / 3 * 4) + "AA==";
-    let tiles: Vec<String> = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
-        .iter()
-        .map(|(x, z)| format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#))
-        .collect();
-    let start = text.find(r#""tiles":["#).unwrap();
-    let end = start + text[start..].find(']').unwrap() + 1;
-    format!("{}\"tiles\":[{}]{}", &text[..start], tiles.join(","), &text[end..])
-}
-
-#[test]
-#[ignore = "probe"]
-fn probe_seats_by_class() {
+/// Each seat of the party scene as `worldd serve` registers it (the thing's facts id and the slot), and whether a body
+/// of `size` rises from it (`sim::slots::rise_point` on the class's ground): where it would stand, mm, or `None`.
+fn rises(size: Size) -> Vec<(String, u64, Option<(i64, i64)>)> {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = party_facts();
     let mut found = Vec::new();
     entries(Path::new(&format!("{root}/content/kinds")), &mut found);
-    let report = import_eden::clear_stand_points(&import_eden::load(&text).unwrap(), &mut found);
-    for l in &report {
-        println!("import: {l}");
-    }
-    let texts: Vec<(String, String)> = found.iter().map(|(k, e)| (k.clone(), e.to_json())).collect();
+    let _ = import_eden::clear_stand_points(&import_eden::load(&text).unwrap(), &mut found);
+    let texts: Vec<(String, String)> = found
+        .iter()
+        .map(|(k, e)| (k.clone(), e.to_json()))
+        .collect();
     let im = import_eden::load_with(&text, &texts).unwrap();
+    let names: BTreeMap<Id, String> = im.nodes.iter().map(|(k, v)| (*v, k.clone())).collect();
     let ground = im.nodes["ground"];
     let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
     let next = im.tree.to_state().next;
-    let mut town =
-        sim::walk::town::Town::new(im.tree, ground, sim::links::Doors::new(header, im.rules, next)).unwrap();
-    let classes = [Size::Standard, Size::Medium, Size::Large, Size::Giant];
-    town.prepare_classes(classes).unwrap();
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .unwrap();
+    town.prepare_classes([Size::Standard, size]).unwrap();
     let (places, ..) = worldd::places::register(&mut town, &found);
     let body = Id::new(Scope([0xc1; 16]), 1).unwrap();
-    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for p in &places {
-        let stand = p.stand().unwrap();
-        let key = format!(
-            "{} slot {} point ({},{}) stand ({},{})",
-            replica::world_model::show(p.thing),
-            p.place.slot,
-            p.point.x / 1000,
-            p.point.z / 1000,
-            stand.x / 1000,
-            stand.z / 1000
-        );
-        for size in classes {
-            let build = Build { size, ..Build::STANDARD };
+    let build = Build {
+        size,
+        ..Build::STANDARD
+    };
+    places
+        .iter()
+        .map(|p| {
             let floor = town.surfaces_for(size).and_then(|s| s.get(&p.floor));
-            let r = floor.map(|f| sim::slots::rise_point(f, p, body, build, &|_| false));
-            out.entry(key.clone()).or_default().push(format!("{}: {:?}", size.name(), r.map(|r| r.map(|o| o.map(|q| (q.x / 1000, q.z / 1000))))));
+            let at = floor
+                .and_then(|f| sim::slots::rise_point(f, p, body, build, &|_| false).ok())
+                .flatten()
+                .map(|q| (q.x / 1000, q.z / 1000));
+            (names[&p.thing].clone(), p.place.slot, at)
+        })
+        .collect()
+}
+
+/// Every seat of the scene, the cake's standing place and the benches' four seats, holds a body of `size` rising.
+fn every_seat_holds(size: Size) {
+    let rows = rises(size);
+    for (thing, slot, at) in &rows {
+        println!("RISE {} | {thing} slot {slot} | {at:?}", size.name());
+    }
+    assert_eq!(rows.len(), 5, "the cake's place and four bench seats");
+    let none: Vec<_> = rows.iter().filter(|r| r.2.is_none()).collect();
+    assert!(
+        none.is_empty(),
+        "a {} body rises nowhere from {none:?}",
+        size.name()
+    );
+}
+
+#[test]
+fn a_standard_body_rises_from_every_party_seat() {
+    every_seat_holds(Size::Standard);
+}
+
+/// Before the fix: no seat (`None` at all five).
+#[test]
+fn a_medium_body_rises_from_every_party_seat() {
+    every_seat_holds(Size::Medium);
+}
+
+/// Before the fix: no seat.
+#[test]
+fn a_large_body_rises_from_every_party_seat() {
+    every_seat_holds(Size::Large);
+}
+
+/// Before the fix: no seat.
+#[test]
+fn a_giant_body_rises_from_every_party_seat() {
+    every_seat_holds(Size::Giant);
+}
+
+// ---- Served ----
+
+fn scratch(tag: &str) -> PathBuf {
+    // Short: a Unix socket's path is at most 104 bytes on macOS.
+    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).expect("a scratch folder");
+    d
+}
+
+struct Served(Child);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `worldd seed` from the facts `text` with the kind library as entries, one Soul born at `at` (`x,z` m), and a
+/// catalogue of one preset of `class`, then `worldd serve`: the server, its socket's path and the Soul's body.
+fn serve(d: &Path, text: &str, at: &str, class: &str, height: i64) -> (Served, PathBuf, Id) {
+    let path = d.join("facts.json");
+    std::fs::write(&path, text).unwrap();
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let dir = d.join("w");
+    let out = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["seed", "--facts"])
+        .arg(&path)
+        .arg("--dir")
+        .arg(&dir)
+        .args(["--entries", &format!("{root}/content/kinds")])
+        .args(["--souls", "1", "--at", at])
+        .output()
+        .expect("seed runs");
+    assert!(
+        out.status.success(),
+        "seed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(
+        dir.join("bodies.json"),
+        format!(
+            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{class}","hash":"{}","size":"{class}","height":{height},"hover":0}}]}}"#,
+            "66".repeat(32)
+        ),
+    )
+    .unwrap();
+    let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
+    let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(Json::str).unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let socket = d.join("s");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(&socket)
+        .args(["--machine", "test-machine"])
+        .env_remove("WORLDD_STORE")
+        .env_remove("DIRECTORY_STORE_URL")
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .stdout(Stdio::piped())
+        .spawn_world()
+        .expect("worldd serve starts");
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let served = Served(child);
+    let mut line = String::new();
+    while out.read_line(&mut line).unwrap() > 0 && !line.contains("listening ") {
+        line.clear();
+    }
+    std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
+    (served, socket, Id::new(Scope(scope), 1).unwrap())
+}
+
+fn connect(socket: &Path) -> UnixStream {
+    let end = Instant::now() + Duration::from_secs(60);
+    let s = loop {
+        match UnixStream::connect(socket) {
+            Ok(s) => break s,
+            Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => panic!("the socket: {e}"),
+        }
+    };
+    s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+    s
+}
+
+fn int(v: i64) -> Value {
+    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+}
+
+/// Sends one intent of `body`'s on the world's socket and reads its end: `Ok` done, or the refusal's name and words.
+fn act(
+    s: &mut UnixStream,
+    lineage: Scope,
+    body: Id,
+    sequence: u64,
+    verb: &str,
+    target: Option<Id>,
+    parameters: BTreeMap<u64, Value>,
+) -> Result<(), String> {
+    let i = Intent {
+        actor: Actor::Soul(body),
+        verb: Name::new(verb).unwrap(),
+        target: target.map(Target::Node),
+        parameters,
+        sequence,
+        basis: Version {
+            lineage,
+            zone: Id::new(lineage, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: answers::now() + 120_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let bytes = encode(&i.to_value()).unwrap();
+    s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    s.write_all(&bytes).unwrap();
+    loop {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).expect("an answer");
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut frame).unwrap();
+        let Value::Map(mut f) = decode(&frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = f.remove(&2) else {
+            continue;
+        };
+        match (a.get(&3), a.get(&4)) {
+            (Some(Value::Uint(1)), _) => return Ok(()),
+            (Some(Value::Uint(2)), Some(Value::Text(t))) => {
+                let words = match a.get(&8) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    _ => String::new(),
+                };
+                return Err(format!("{} ({words})", t.as_str()));
+            }
+            _ => {}
         }
     }
-    for (k, v) in out {
-        println!("{k}\n    {}", v.join("\n    "));
+}
+
+/// One world of `class`: its Soul walks to a start west of the table, puts on its body, and joins as a guest.
+fn joins(class: &str, height: i64) -> Result<(), String> {
+    let text = party_facts();
+    let im = import_eden::load(&text).expect("the scene loads");
+    let d = scratch(&format!("c6607{}", &class[..2]));
+    let (served, socket, body) = serve(&d, &text, "-5,-1", class, height);
+    let lineage = im.nodes["world"].scope();
+    let mut s = connect(&socket);
+    let to = BTreeMap::from([(
+        1,
+        Value::Array(vec![int(-5_000_000), int(0), int(1_000_000)]),
+    )]);
+    let out = (|| {
+        act(
+            &mut s,
+            lineage,
+            body,
+            1,
+            "eden:walk",
+            Some(im.nodes["ground"]),
+            to,
+        )
+        .map_err(|e| format!("never at its start: {e}"))?;
+        if class != "standard" {
+            let words = BTreeMap::from([(
+                worldd::words::WORDS,
+                Value::Bytes(class.as_bytes().to_vec()),
+            )]);
+            let mut worn = Err(String::new());
+            for n in 0..10 {
+                std::thread::sleep(Duration::from_secs(1));
+                worn = act(
+                    &mut s,
+                    lineage,
+                    body,
+                    2 + n,
+                    skills::wear::VERB,
+                    None,
+                    BTreeMap::from([(1, Value::Map(words.clone()))]),
+                );
+                if !worn
+                    .as_ref()
+                    .is_err_and(|e| e.starts_with("body-change-stale"))
+                {
+                    break;
+                }
+            }
+            worn.map_err(|e| format!("never in its body: {e}"))?;
+        }
+        act(
+            &mut s,
+            lineage,
+            body,
+            20,
+            "eden:join_the_party",
+            Some(im.nodes[TABLE]),
+            BTreeMap::new(),
+        )
+    })();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    out
+}
+
+/// Before the fix the medium, large and giant guests were refused `place-no-stand-point`, as in the rehearsal.
+#[test]
+fn a_guest_of_every_class_joins_the_party() {
+    let classes = [
+        ("standard", 1_750),
+        ("medium", 2_000),
+        ("large", 2_500),
+        ("giant", 5_000),
+    ];
+    let ends: Vec<Result<(), String>> = std::thread::scope(|sc| {
+        let runs: Vec<_> = classes
+            .iter()
+            .map(|&(c, h)| sc.spawn(move || joins(c, h)))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let mut wrong = Vec::new();
+    for ((class, _), end) in classes.iter().zip(&ends) {
+        println!("JOIN {class} | {end:?}");
+        if let Err(e) = end {
+            wrong.push(format!("{class}: {e}"));
+        }
     }
+    assert!(wrong.is_empty(), "guests not seated:\n{}", wrong.join("\n"));
 }
