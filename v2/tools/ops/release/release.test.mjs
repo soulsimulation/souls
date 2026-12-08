@@ -394,6 +394,8 @@ test('a move gives each world the page\'s body catalogue before its deploy, and 
   assert.equal(binding.worlds[1].bodiesDir, undefined, 'a world that names its catalogue keeps it');
   assert.equal(read(lib, 'web/assets/bodies/bodies.json'), released);
   assert.match(moved.stdout, /bodies: the binding serves .* for eden; 1 already named a catalogue/);
+  // the release's own appearance step (#6798), run from the staged release; these worlds have no route, so each keeps its binding
+  assert.match(moved.stdout, /appearance: eden keeps its binding: ENOENT\nappearance: lab keeps its binding: ENOENT/);
   // again: nothing changes
   assert.match(run(['bodies', 'binding'], env).stdout, /for no other world; 2 already named a catalogue/);
   const pageHash = /"name":"page.tar","hash":"(1220[0-9a-f]{64})"/.exec(read(data, 'releases', sha, 'manifest.json'))[1];
