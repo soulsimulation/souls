@@ -12,16 +12,19 @@
 // `$WORLDS_ROOT/health/cost/<UTC day>.jsonl`:
 // - processor seconds and resident memory of the world's process (`worldd@<world>`'s MainPID), read from the OS
 //   (`/proc` on Linux, `ps` elsewhere); a world with no process uses neither;
-// - local disk: the bytes under `$WORLDS_ROOT/worlds/<world>`;
+// - local disk: the bytes under `$WORLDS_ROOT/worlds/<world>`. Measuring them can be slow: when one sample's measure
+//   took over DISK_SLOW_MS, the next ones carry it and measure again every DISK_EVERY_MS (#6588), and `sample` says so;
 // - bytes served: the origin's counters (`ORIGIN_STATS`, v2/tools/origin/origin.mjs), by the stream path's first
 //   segment, which is the world's name.
 //
+// On a machine, `souls-cost.timer` runs one `sample` each minute (v2/tools/ops/units/souls-cost.service, #6588).
 // The page (`page`) is one table written to `$WORLDS_ROOT/health/cost.html`, readable by the machine's owner only
 // (mode 0600); nothing serves it. Usage:
 //   node cost.mjs sample <worlds root> [world=pid ...]
 //   node cost.mjs run <worlds root> [seconds]
 //   node cost.mjs page <worlds root> [day] [prices.json]
-import { isMain } from '../../../../tools/lib/is-main.mjs';
+// is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the install puts this meter beside it ($LIB/ops/cost).
+import { isMain } from '../is-main.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -60,6 +63,11 @@ export function unitPrices(p) {
     uploads: p.uploads.usd_per_million / 1e6,
     bytes_served: (p.bytes_served.eur_per_tb * fx) / 1e12,
   };
+}
+
+/** Whether the machine's price is still the example one, not the owner's invoice (its source says "Example price"). */
+export function examplePrice(p) {
+  return /^example price/i.test(p.machine?.source ?? '');
 }
 
 /** The machine's capacity in each machine part's unit over `hours`. */
@@ -218,10 +226,41 @@ function diskBytes(dir) {
   }
 }
 
-const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+export const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-/** One sample of every world under `root`, appended to the day's file. `pids` overrides the unit's MainPID. */
-export function sample(root, pids = {}, now = Date.now()) {
+/** A measure of the worlds' folders that took longer than this is slow: the next samples carry it (#6588). */
+export const DISK_SLOW_MS = 10_000;
+/** How often a slow measure is taken again: every tenth minute. */
+export const DISK_EVERY_MS = 10 * 60_000;
+
+/**
+ * Each world's folder bytes: `{bytes, took_ms, carried_from}`. Measured now, unless the last measure (kept in
+ * `health/cost/disk.json`) took over DISK_SLOW_MS and is under DISK_EVERY_MS old: then carried from it
+ * (`carried_from` its time), a world it lacks measured alone. `measure(dir)` and `clock()` are the tests' stand-ins.
+ */
+export function folderBytes(root, worlds, now, { measure = diskBytes, clock = Date.now } = {}) {
+  const file = join(root, 'health', 'cost', 'disk.json'), worldsDir = join(root, 'worlds');
+  let last = null;
+  try { last = JSON.parse(readFileSync(file, 'utf8')); } catch {}
+  if (last && last.took_ms > DISK_SLOW_MS && now >= last.at_ms && now - last.at_ms < DISK_EVERY_MS) {
+    const bytes = Object.fromEntries(worlds.map((w) => [w, w in last.bytes ? last.bytes[w] : measure(join(worldsDir, w))]));
+    return { bytes, took_ms: last.took_ms, carried_from: last.at_ms };
+  }
+  const start = clock();
+  const bytes = Object.fromEntries(worlds.map((w) => [w, measure(join(worldsDir, w))]));
+  const took_ms = clock() - start;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(`${file}.tmp`, JSON.stringify({ at_ms: now, took_ms, bytes }), { mode: 0o600 });
+  renameSync(`${file}.tmp`, file);
+  return { bytes, took_ms, carried_from: null };
+}
+
+/**
+ * One sample of every world under `root`, appended to the day's file. `pids` overrides the unit's MainPID. A world
+ * with no process (asleep or stopped) uses no processor or memory: that is its use, not a failure. `log` is told how
+ * the disk was read.
+ */
+export function sample(root, pids = {}, now = Date.now(), { measure, clock, log = () => {} } = {}) {
   const worldsDir = join(root, 'worlds');
   const worlds = existsSync(worldsDir) ? readdirSync(worldsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name) : [];
   let origin = null;
@@ -229,10 +268,15 @@ export function sample(root, pids = {}, now = Date.now()) {
     origin = JSON.parse(readFileSync(process.env.ORIGIN_STATS ?? join(root, 'health', 'origin-stats.json'), 'utf8'));
   } catch {}
   const lines = [];
-  for (const world of worlds.sort()) {
+  worlds.sort();
+  const disk = folderBytes(root, worlds, now, { measure, clock });
+  log(disk.carried_from == null
+    ? `disk measured in ${disk.took_ms} ms${disk.took_ms > DISK_SLOW_MS ? `: over ${DISK_SLOW_MS / 1000} s, so measured again every tenth minute` : ''}`
+    : `disk carried from ${new Date(disk.carried_from).toISOString()} (its measure took ${Math.round(disk.took_ms / 1000)} s; measured every tenth minute)`);
+  for (const world of worlds) {
     const pid = world in pids ? pids[world] : mainPid(world);
     const proc = pid == null ? null : readProcess(pid);
-    const s = { at_ms: now, world, pid: proc ? pid : null, cpu_s: proc?.cpu_s ?? 0, rss_bytes: proc?.rss_bytes ?? 0, disk_bytes: diskBytes(join(worldsDir, world)) };
+    const s = { at_ms: now, world, pid: proc ? pid : null, cpu_s: proc?.cpu_s ?? 0, rss_bytes: proc?.rss_bytes ?? 0, disk_bytes: disk.bytes[world] };
     if (origin) Object.assign(s, { origin: origin.started, served_bytes: origin.bytes?.[world] ?? 0 });
     lines.push(JSON.stringify(s));
   }
@@ -242,11 +286,20 @@ export function sample(root, pids = {}, now = Date.now()) {
   return lines.length;
 }
 
+/** A day's samples from `health/cost/<day>.jsonl`, or null when there is no day file. */
+export function daySamples(root, day) {
+  const file = join(root, 'health', 'cost', `${day}.jsonl`);
+  if (!existsSync(file)) return null;
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+}
+
+/** A priced row's dollars: the sum of its metered parts. */
+export const rowTotal = (row) => total(row);
+
 /** The day's page and figures, written for the owner only. Returns the priced day and the check. */
 export function writePage(root, day = utcDay(Date.now()), pricesPath = PRICES) {
   const p = JSON.parse(readFileSync(pricesPath, 'utf8'));
-  const file = join(root, 'health', 'cost', `${day}.jsonl`);
-  const samples = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const samples = daySamples(root, day) ?? [];
   const priced = price(p, useFromSamples(samples));
   const out = join(root, 'health', 'cost.html');
   writeFileSync(`${out}.tmp`, page(priced, { day, pricesDate: p.machine.date }), { mode: 0o600 });
@@ -259,7 +312,7 @@ if (isMain(import.meta.url)) {
   const [cmd, root, ...rest] = process.argv.slice(2);
   if (!root) throw new Error('usage: node cost.mjs sample|run|page <worlds root> ...');
   const pids = Object.fromEntries(rest.filter((a) => a.includes('=')).map((a) => a.split('=')).map(([w, p]) => [w, Number(p) || null]));
-  if (cmd === 'sample') console.log(`sampled ${sample(root, pids)}`);
+  if (cmd === 'sample') console.log(`sampled ${sample(root, pids, Date.now(), { log: console.log })}`);
   else if (cmd === 'run') {
     const every = Number(rest[0] ?? 60) * 1000;
     sample(root);

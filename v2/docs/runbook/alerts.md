@@ -268,7 +268,8 @@ the 24 hours before the look). For each world:
   (`memory.max`).
 - **asleep**: the share of the day asleep on purpose, not downtime. Until #6377 writes `asleep` in the restart record,
   a sleep is a `stop` and its time shows as stopped.
-- **dollars**: `not metered` until the look carries the cost (the cost meter's task). Never 0.
+- **dollars**: yesterday's (the UTC day before the look, `cost_usd_day`, [read the cost](read-the-cost.md)), with
+  "(example price)" while `prices.json` holds no invoice; `not metered` when the meter has no day file. Never 0.
 
 For each machine: the services seen down since the last daily message (#6378), the disk's free space and about how
 many days until it is full (from the free space the last daily message saw), and the room for more worlds. Below it,

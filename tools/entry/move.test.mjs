@@ -152,6 +152,11 @@ test('#6486: a drawing names a move and a pose the page has, or keys in order; a
   assert.equal(refused({pose: 'wave', whole_body: false, loop: false, seated_ok: true, pair: false}), '');
   assert.equal(refused({keys: [{at_permille: 0, hands: [null, hand]}, {at_permille: 1000, hands: [null, hand], lean_mrad: 20}]}, 'clap', moves.clap), '');
   assert.equal(refused({hold: true}, 'hold_hand', moves.hold_hand), '');
+  // #5064: a toss is drawn from the held thing and the clock: true alone, never with a pose, keys or pose flags
+  assert.equal(refused({toss: true}, 'juggle', moves.juggle), '');
+  assert.match(refused({toss: false}, 'juggle', moves.juggle), /toss: true, or left out/);
+  assert.match(refused({toss: true, pose: 'wave'}, 'juggle', moves.juggle), /exactly one/);
+  assert.match(refused({toss: true, loop: true}, 'juggle', moves.juggle), /no pose flags/);
   assert.match(refused({pose: 'wave'}, 'no_such', null), /no move "no_such"/);
   assert.match(refused({pose: 'juggle'}), /not a pose the page has/);
   assert.match(refused({pose: 'wave', keys: []}), /exactly one/);
