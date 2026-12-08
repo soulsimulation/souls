@@ -621,6 +621,14 @@ impl Link {
         let Ok(bytes) = encode(&Value::Map(ask)) else {
             return Sent::Restarting;
         };
+        // #7045: a passive read (an away Soul's kept words proving whose body it is, a god's upload check) is asked
+        // as its actor but waits in a line and is charged a bound of its own, apart from that actor's own client's:
+        // the descents an addressed burst set off held the client's syncs behind them until it gave its socket up.
+        let key = if passive.is_some() {
+            passive_line(&key)
+        } else {
+            key
+        };
         let charge = bytes.len() + KEPT_EACH;
         let held = s.sync_charged.get(&key).copied().unwrap_or(0);
         if held + charge > SYNCS_MOST {
@@ -893,6 +901,11 @@ impl Link {
             .map(|a| (a.key, a.session, a.n))
             .collect()
     }
+}
+
+/// The line and charge of an actor's passive sync reads (#7045): its key, marked so it is never its own client's.
+fn passive_line(key: &[u8]) -> Vec<u8> {
+    [b"passive:".as_slice(), key].concat()
 }
 
 /// Holds the link to the world at `path` for as long as the gateway runs, reconnecting whenever it drops.
@@ -1276,6 +1289,46 @@ mod kept_tests {
         assert!(link.state.lock().unwrap().sync_charged.is_empty());
         let _queue = link.connected();
         assert_eq!(ask(&key, n + 3), Sent::Sent);
+    }
+
+    /// #7045: an actor's passive reads (its away words proving its body) wait in a line of their own, so a burst of
+    /// them never holds its own client's syncs; the world still reads them as that actor's.
+    #[tokio::test]
+    async fn passive_reads_never_take_their_actors_place_in_the_sync_line() {
+        let link = Arc::new(Link::default());
+        let mut queue = link.connected();
+        let grant = crate::token::Grant::Actor(Actor::Soul(Id::new(Scope([3; 16]), 1).unwrap()));
+        let key = grant.key();
+        let ids = || BTreeMap::from([(wire::IDS, Value::Array(Vec::new()))]);
+        // More passive reads than the line holds, none answered.
+        for _ in 0..SYNC_TURN + 3 {
+            let l = link.clone();
+            tokio::spawn(async move { l.passive(grant, ids()).await });
+        }
+        tokio::task::yield_now().await;
+        let mut sent = Vec::new();
+        while let Ok(b) = queue.try_recv() {
+            sent.push(b);
+        }
+        assert_eq!(sent.len(), SYNC_TURN, "the passive line's own turn");
+        for b in &sent {
+            let Value::Map(m) = decode(b).unwrap().value else {
+                unreachable!()
+            };
+            assert_eq!(m.get(&wire::ACTOR), Some(&Value::Bytes(key.clone())));
+        }
+        // Its own client's syncs go to the world at once, every place of its line free.
+        for n in 0..SYNC_TURN as u64 {
+            assert_eq!(link.ask(key.clone(), 1, Value::Uint(n), ids()), Sent::Sent);
+        }
+        let mut own = 0;
+        while queue.try_recv().is_ok() {
+            own += 1;
+        }
+        assert_eq!(
+            own, SYNC_TURN,
+            "its client never waits behind its passive reads"
+        );
     }
 
     /// O8 (#5195 triage): a sync request the world never answers, or whose socket ended, never holds the agent's later

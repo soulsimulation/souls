@@ -25,11 +25,27 @@ enum Profile {
     Unavailable,
 }
 
+/// How many of the latest ownership descents a record must have been read by to stay in [`Read`] (#7045): more than
+/// the descents that may run at once ([`Runtime::reads`]'s four), so one under way never loses a record another
+/// pruned.
+const KEPT_DESCENTS: u64 = 8;
+
+/// The world's records the ownership descents have read and checked, by hash (#7045). A record is its hash's bytes, so
+/// a descent asks the world only for the records it has not read yet: after the first, a small change costs the
+/// records on its path, not the whole world. Each record keeps the number of the last descent that read it; one no
+/// descent of the last [`KEPT_DESCENTS`] read is dropped, so what is held is about one world's records.
+#[derive(Default)]
+struct Read {
+    records: BTreeMap<Vec<u8>, (Arc<[u8]>, u64)>,
+    descents: u64,
+}
+
 pub struct Runtime {
     store: Mutex<Store>,
     profiles: PathBuf,
     running: Mutex<BTreeSet<String>>,
     reads: Semaphore,
+    read: Mutex<Read>,
     changed: watch::Sender<u64>,
     bells: Mutex<Bells>,
     ringing: Mutex<BTreeSet<String>>,
@@ -44,6 +60,7 @@ impl Runtime {
             profiles,
             running: Mutex::new(BTreeSet::new()),
             reads: Semaphore::new(4),
+            read: Mutex::new(Read::default()),
             changed: watch::channel(0).0,
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
@@ -452,22 +469,44 @@ impl Runtime {
                     }
                 }
                 frame = async { match &mut subscription { Some((_,rx)) => rx.recv().await, None => std::future::pending().await } } => {
-                    let Some(frame) = frame else { subscription = None; recipient = None; self.gap(grant); continue };
-                    let Some(r) = &recipient else { continue };
-                    let Some(item) = source_item(&frame) else { self.gap(grant); continue };
-                    // First discard everything except addressed candidates; ordinary scene detail is never stored.
-                    let dummy = Hash::of(Purpose::Header,b"candidate");
-                    let Some(_) = r.extract(&dummy,&item) else { continue };
-                    let sequence = source_sequence(&item).unwrap_or(u64::MAX);
-                    let fresh = self.resolve(gw,grant,&r.name,sequence).await;
-                    if !self.valid(gw,grant) { continue; }
-                    if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
-                        if let Some(item) = checked.extract(&stream,&item) {
-                            let stored = self.store().put(&grant.to_text(),item,now());
-                            if stored.is_err() { self.gap(grant); } else { self.ring(gw,grant); }
-                            self.notify();
+                    // #7045: every item already queued is taken with it, and ownership is proven once for them all,
+                    // at the newest one's sequence: a descent for each kept the queue waiting while it filled.
+                    let mut frames: Vec<Vec<u8>> = frame.into_iter().collect();
+                    let mut ended = frames.is_empty();
+                    if let Some((_, rx)) = &mut subscription {
+                        loop {
+                            match rx.try_recv() {
+                                Ok(f) => frames.push(f),
+                                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => { ended = true; break }
+                            }
                         }
-                    } else { self.gap(grant); }
+                    }
+                    if let Some(r) = &recipient {
+                        // First discard everything except addressed candidates; ordinary scene detail is never stored.
+                        let dummy = Hash::of(Purpose::Header,b"candidate");
+                        let mut candidates = Vec::new();
+                        for frame in &frames {
+                            let Some(item) = source_item(frame) else { self.gap(grant); continue };
+                            if r.extract(&dummy,&item).is_some() { candidates.push(item); }
+                        }
+                        let newest = candidates.iter().map(|i| source_sequence(i).unwrap_or(u64::MAX)).max();
+                        if let Some(sequence) = newest {
+                            let fresh = self.resolve(gw,grant,&r.name,sequence).await;
+                            if self.valid(gw,grant) {
+                                if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
+                                    for item in &candidates {
+                                        if let Some(item) = checked.extract(&stream,item) {
+                                            let stored = self.store().put(&grant.to_text(),item,now());
+                                            if stored.is_err() { self.gap(grant); } else { self.ring(gw,grant); }
+                                            self.notify();
+                                        }
+                                    }
+                                } else { self.gap(grant); }
+                            }
+                        }
+                    }
+                    if ended { subscription = None; recipient = None; self.gap(grant); }
                 }
             }
         }
@@ -499,6 +538,7 @@ impl Runtime {
         minimum: u64,
     ) -> Option<(Recipient, Hash)> {
         let _permit = self.reads.acquire().await.ok()?;
+        let descent = self.descent();
         let (cursor, hashes) = loop {
             let raw = gw
                 .link
@@ -544,22 +584,8 @@ impl Runtime {
             if batch.is_empty() {
                 continue;
             }
-            let raw = gw
-                .link
-                .passive(
-                    grant,
-                    BTreeMap::from([(
-                        wire::RECORDS,
-                        Value::Array(batch.iter().cloned().map(Value::Bytes).collect()),
-                    )]),
-                )
-                .await?;
-            let v = decode(&raw).ok()?.value;
-            let records = replica::sync::read_records(map(&v)?).ok()?;
-            if records.len() != batch.len() {
-                return None;
-            }
-            for (hash, record) in batch.iter().zip(records) {
+            let records = self.records(gw, grant, descent, &batch).await?;
+            for record in records {
                 bytes += record.len();
                 if record.is_empty() {
                     continue;
@@ -567,17 +593,9 @@ impl Runtime {
                 let v = decode(&record).ok()?.value;
                 let m = map(&v)?;
                 // Only public body ownership can establish an inbox recipient.
-                let public =
-                    matches!(m.get(&5),Some(Value::Map(a)) if a.get(&1)==Some(&Value::Uint(1)));
-                let purpose = if public {
-                    Purpose::StatePublic
-                } else {
-                    Purpose::StatePrivate
-                };
-                if Hash::of(purpose, &record).to_bytes() != *hash {
-                    return None;
-                }
-                if public && let Some(r) = Recipient::from_record(grant, name, &record) {
+                if public(m)
+                    && let Some(r) = Recipient::from_record(grant, name, &record)
+                {
                     if found.is_some() {
                         return None;
                     }
@@ -596,6 +614,93 @@ impl Runtime {
         }
         found.map(|r| (r, stream))
     }
+    /// A new descent's number; the records no descent of the last [`KEPT_DESCENTS`] read are dropped.
+    fn descent(&self) -> u64 {
+        let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        read.descents += 1;
+        let n = read.descents;
+        read.records
+            .retain(|_, (_, used)| *used + KEPT_DESCENTS > n);
+        n
+    }
+    /// The records of `batch` in its order, empty for one the world does not hold (#7045): those read before from
+    /// [`Read`], the rest asked of the world in one request, each checked against its hash before it is kept.
+    async fn records(
+        &self,
+        gw: &Gateway,
+        grant: Grant,
+        descent: u64,
+        batch: &[Vec<u8>],
+    ) -> Option<Vec<Arc<[u8]>>> {
+        let mut out: Vec<Option<Arc<[u8]>>> = {
+            let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+            batch
+                .iter()
+                .map(|h| {
+                    read.records.get_mut(h).map(|(record, used)| {
+                        *used = descent;
+                        record.clone()
+                    })
+                })
+                .collect()
+        };
+        let missing: Vec<Value> = batch
+            .iter()
+            .zip(&out)
+            .filter(|(_, r)| r.is_none())
+            .map(|(h, _)| Value::Bytes(h.clone()))
+            .collect();
+        if !missing.is_empty() {
+            let asked = missing.len();
+            let raw = gw
+                .link
+                .passive(
+                    grant,
+                    BTreeMap::from([(wire::RECORDS, Value::Array(missing))]),
+                )
+                .await?;
+            let v = decode(&raw).ok()?.value;
+            let fetched = replica::sync::read_records(map(&v)?).ok()?;
+            if fetched.len() != asked {
+                return None;
+            }
+            let mut fetched = fetched.into_iter();
+            let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+            for (hash, slot) in batch.iter().zip(out.iter_mut()) {
+                if slot.is_some() {
+                    continue;
+                }
+                let record: Arc<[u8]> = fetched.next()?.into();
+                if !record.is_empty() {
+                    if !checked(hash, &record) {
+                        return None;
+                    }
+                    read.records.insert(hash.clone(), (record.clone(), descent));
+                }
+                *slot = Some(record);
+            }
+        }
+        out.into_iter().collect()
+    }
+}
+/// Whether a record is public: only public body ownership can establish an inbox recipient.
+fn public(m: &BTreeMap<u64, Value>) -> bool {
+    matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)))
+}
+/// Whether `record` is the record `hash` names, read for its audience as the world hashed it.
+fn checked(hash: &[u8], record: &[u8]) -> bool {
+    let Some(m) = decode(record).ok().map(|d| d.value) else {
+        return false;
+    };
+    let Some(m) = map(&m) else {
+        return false;
+    };
+    let purpose = if public(m) {
+        Purpose::StatePublic
+    } else {
+        Purpose::StatePrivate
+    };
+    Hash::of(purpose, record).to_bytes() == *hash
 }
 fn now() -> i64 {
     i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX)
