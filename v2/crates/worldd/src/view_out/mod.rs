@@ -1449,6 +1449,11 @@ pub struct PublicWriter<S> {
     /// The world time a still world's pointer was last brought up to (its quiet time, or the newest part's end), so
     /// [`PublicWriter::idle`] writes it every [`PUBLIC_QUIET_EVERY_US`] (rule 11), not each 20 ms.
     quiet_from: Option<Micros>,
+    /// #6893: the world time every record before which the stream has taken ([`PublicWriter::reached`]), when the
+    /// world says so. An idle never cuts a stretch or says the world is still past it: on a loaded machine the clock's
+    /// records reach the stream later than [`SETTLE_US`], and a stretch cut by the clock alone was followed by a second
+    /// part for the same half second, its records in time the pointer had already called still.
+    reached: Option<Micros>,
     /// The wall time, ms, at which the newest world time the pointer last published (its newest part's end, or the
     /// quiet time it is still up to) fell, by that pointer's own anchor; `i64::MIN` before the first. How far a viewer
     /// is behind the world is the wall time now less this (`stream_behind_ms` in `health.json`).
@@ -2634,6 +2639,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             still_at: None,
             asleep: None,
             quiet_from: None,
+            reached: None,
             shown_wall_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
             files: None,
             broken: false,
@@ -5069,6 +5075,16 @@ impl<S: ObjectStore> PublicWriter<S> {
     pub fn idle(&mut self, real: i64) -> R<()> {
         self.quiet_now(real).map(|_| ())
     }
+    /// #6893: every record before world time `to` has been pushed; idle cuts and quiet time stay at or before it.
+    pub fn reached(&mut self, to: Micros) {
+        self.reached = Some(self.reached.map_or(to, |r| r.max(to)));
+    }
+    /// #6893: after a start, before the world says how far it has handed: what the recovered stream holds (its newest
+    /// part's end, else nothing). The log's catch-up records queued behind it may still belong to its open half
+    /// second, so until [`PublicWriter::reached`] says more an idle cuts nothing and calls nothing still past it.
+    pub fn reached_restored(&mut self) {
+        self.reached(self.last_to.unwrap_or(Micros::MIN));
+    }
     /// [`PublicWriter::idle`]: whether it wrote the pointer quiet.
     fn quiet_now(&mut self, real: i64) -> R<bool> {
         self.whole_on_disk()?;
@@ -5076,9 +5092,14 @@ impl<S: ObjectStore> PublicWriter<S> {
             return Ok(false);
         }
         let world = mapped_now(self.canonical.tree().time(), self.clock_seed, real)?;
+        // #6893: never past what the world has handed (a sleeping world has handed all: the stream drained it).
+        let settled = match (self.reached, self.asleep) {
+            (Some(r), None) => world.saturating_sub(SETTLE_US).min(r),
+            _ => world.saturating_sub(SETTLE_US),
+        };
         if self
             .window
-            .is_some_and(|w| world >= (w + 1) * stream::PERIOD_US + SETTLE_US)
+            .is_some_and(|w| settled >= (w + 1) * stream::PERIOD_US)
         {
             self.flush()?;
         }
@@ -5086,7 +5107,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             return Ok(false);
         }
         // Every PUBLIC_QUIET_EVERY_US of world time (rule 11); a sleeping world's pointer is written when asked for.
-        let quiet = world.saturating_sub(SETTLE_US);
+        let quiet = settled;
+        // #6893: a fresh start before the world's first word holds nothing to call still.
+        if quiet == Micros::MIN {
+            return Ok(false);
+        }
         if self.asleep.is_none()
             && self
                 .quiet_from

@@ -832,6 +832,10 @@ pub struct Config {
     /// Each log record once it is on the disk, input records included, in order (C1, #3365): `worldd serve`'s own
     /// view tier and shipper read them here, off the clock thread.
     pub synced: Option<Sender<Synced>>,
+    /// #6893: the world time (µs) every record before which has been sent on `synced`: raised by the answers thread
+    /// after it sends a batch's records, and, once no tick waits for the disk, to the clock's newest tick. A reader of
+    /// `synced` that has taken everything sent before it read this knows the world got that far, records or none.
+    pub synced_to: Option<Arc<std::sync::atomic::AtomicI64>>,
     /// The clock's rate, world µs per real µs as `(num, den)` (E7b, #3516). With one, the mapping in force is
     /// published on the zone root ([`replica::time::F_CLOCK_WORLD`]) with its time effect, at the first tick of each
     /// start that applies a mapping: a first start's (world time is real time), or a new one when the rate differs
@@ -1095,6 +1099,7 @@ impl Config {
             edits: None,
             creator: None,
             synced: None,
+            synced_to: None,
             planner_wait: None,
             planned: BTreeMap::new(),
             batch_bytes: BATCH_BYTES,
@@ -1414,6 +1419,8 @@ struct Tick {
     ran: Option<(Sender<Ran>, Ran)>,
     /// Its bytes while it waits for the disk (`log_waiting` in the measures): records, parts' stored bytes and answers.
     size: u64,
+    /// #6893: the world time its tick ends at (its records are all earlier); none for a lockstep run's report.
+    to: Option<Micros>,
 }
 
 struct Clock {
@@ -6680,6 +6687,7 @@ impl Clock {
                 words: self.text.marks().0,
                 ran: None,
                 size,
+                to: Some(now + self.tick_us),
             });
         }
         self.records += written;
@@ -7015,6 +7023,10 @@ fn answer_loop<S: Storage + 'static>(
     tier: Option<Arc<Tier>>,
     measures: Option<Arc<Measures>>,
     synced: Option<Sender<Synced>>,
+    progress: Option<(
+        Arc<std::sync::atomic::AtomicI64>,
+        Arc<std::sync::atomic::AtomicI64>,
+    )>,
     served: Option<crate::views::served::Feed>,
     mut follow: Option<Offer>,
     syncs: Sender<ToSync>,
@@ -7038,7 +7050,27 @@ fn answer_loop<S: Storage + 'static>(
     // answers sent, in tick order. A batch stops at `batch_bytes` ([`BATCH_BYTES`]): after a stall, the thousands of ticks that waited
     // go to the disk a few MB at a time, so their copies (the log's, the views', the stream's) are made for one batch
     // at once, never for all of them.
-    while let Ok(first) = ticks.recv() {
+    // #6893: how far the world got, said to `synced`'s reader (Config::synced_to): a batch's newest tick once its
+    // records are sent; with no tick waiting, the clock's newest tick (one with no record sends none here).
+    let mut next: Option<Tick> = None;
+    loop {
+        let first = match next.take() {
+            Some(t) => t,
+            None if progress.is_none() => match ticks.recv() {
+                Ok(t) => t,
+                Err(_) => break,
+            },
+            None => match ticks.recv_timeout(PROGRESS_EVERY) {
+                Ok(t) => t,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(p) = &progress {
+                        pass_progress(p, &ticks, &mut next, None);
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+        };
         let mut bytes = first.size;
         let mut batch = vec![first];
         while bytes < batch_bytes
@@ -7114,6 +7146,7 @@ fn answer_loop<S: Storage + 'static>(
             halt(format!("the log failed: {e}"));
             return;
         }
+        let batch_to = done.iter().filter_map(|(t, _, _)| t.to).max();
         for (key, (t, appended, durable_part)) in keys.zip(done) {
             if trace {
                 for (_, frame, _) in &t.replies {
@@ -7170,6 +7203,44 @@ fn answer_loop<S: Storage + 'static>(
         }
         let left = measures.as_ref().map_or(0, |m| m.log_waiting.bytes());
         give_back.after_batch(bytes, left);
+        if let Some(p) = &progress {
+            pass_progress(p, &ticks, &mut next, batch_to);
+        }
+    }
+}
+
+/// #6893: how often the answers thread, with no tick to take, says how far the clock got (Config::synced_to).
+const PROGRESS_EVERY: Duration = Duration::from_millis(10);
+
+/// The clock's newest tick's end, and [`Config::synced_to`].
+type SyncedProgress = (
+    Arc<std::sync::atomic::AtomicI64>,
+    Arc<std::sync::atomic::AtomicI64>,
+);
+
+/// #6893: after a batch (`to`, its newest tick's end, its records sent) or a wait with no tick: raises `synced_to` to
+/// what every record sent covers. The clock's mark only when no tick waits, read before the queue is looked at, so
+/// a tick the clock sent before raising it is never passed; a tick found waiting is kept in `next` for the next batch.
+fn pass_progress(
+    progress: &SyncedProgress,
+    ticks: &Receiver<Tick>,
+    next: &mut Option<Tick>,
+    to: Option<Micros>,
+) {
+    use std::sync::atomic::Ordering;
+    let (ticked, synced_to) = progress;
+    if let Some(to) = to {
+        synced_to.fetch_max(to, Ordering::Release);
+    }
+    if next.is_some() {
+        return;
+    }
+    let clock = ticked.load(Ordering::Acquire);
+    match ticks.try_recv() {
+        Ok(t) => *next = Some(t),
+        Err(_) => {
+            synced_to.fetch_max(clock, Ordering::Release);
+        }
     }
 }
 
@@ -7855,6 +7926,9 @@ pub fn start<S: Storage + 'static>(
     let durable = log.durable_mark();
     let world_durable = log.durable_mark();
     let synced = cfg.synced.take();
+    // #6893: the end of the clock's newest tick, raised after its records are sent to the answers thread.
+    let ticked = Arc::new(std::sync::atomic::AtomicI64::new(Micros::MIN));
+    let progress = cfg.synced_to.take().map(|to| (Arc::clone(&ticked), to));
     let served = cfg.served.take();
     // Seal any remaining changes before the clock runs. The sync thread (C16) starts from the sealed world and
     // one complete cache: restored records, the pre-clock checkpoint's records, and this seal's incremental records.
@@ -7893,6 +7967,7 @@ pub fn start<S: Storage + 'static>(
                 answer_tier,
                 answer_measures,
                 synced,
+                progress,
                 served,
                 follow,
                 answer_syncs,
@@ -8021,6 +8096,7 @@ pub fn start<S: Storage + 'static>(
     let thread_beat = Arc::clone(&beat);
     let quiet = Arc::new(Quiet::default());
     let thread_quiet = Arc::clone(&quiet);
+    let thread_ticked = Arc::clone(&ticked);
     let clock_syncs = syncs.clone();
     let clock = thread::Builder::new()
         .name("clock".into())
@@ -8230,8 +8306,11 @@ pub fn start<S: Storage + 'static>(
                         let _ = c.text.wait(c.text.marks().0);
                         let Ok(due) = ticker.due() else { break };
                         *shared.lock().unwrap_or_else(|p| p.into_inner()) = due;
-                        if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s))
-                        {
+                        if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| {
+                            c.tick(n, s);
+                            thread_ticked
+                                .fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                        }) {
                             eprintln!("worldd: {}", e.name());
                             stop = true;
                         }
@@ -8248,6 +8327,7 @@ pub fn start<S: Storage + 'static>(
                         ran: Some((done, c.ran())),
                         parts: Vec::new(),
                         size: 0,
+                        to: None,
                     };
                     if let Err(e) = c.answers.send(ran)
                         && let Some((done, ran)) = e.0.ran
@@ -8260,7 +8340,10 @@ pub fn start<S: Storage + 'static>(
                     continue;
                 }
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
-                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
+                    c.tick(n, s);
+                    thread_ticked.fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                }) {
                     eprintln!("worldd: {}", e.name());
                     break;
                 }
@@ -9140,6 +9223,57 @@ mod tests {
 
     /// K2 (#3934): a link is named a new id when the edit is lowered, so it is reserved at intake as a place is. Before,
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.
+    /// #6893: the answers thread never says the world got past a tick whose records it has not sent. A tick waiting
+    /// in the queue holds the clock's mark back until its batch is sent; a batch's own end is passed at once.
+    #[test]
+    fn synced_to_never_passes_a_tick_not_yet_sent() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let tick = |to: Micros| Tick {
+            inputs: None,
+            record: Some(vec![1]),
+            replies: Vec::new(),
+            started: None,
+            handed: None,
+            parts: Vec::new(),
+            words: 0,
+            bare: Vec::new(),
+            ran: None,
+            size: 1,
+            to: Some(to),
+        };
+        let progress: SyncedProgress = (
+            Arc::new(AtomicI64::new(Micros::MIN)),
+            Arc::new(AtomicI64::new(Micros::MIN)),
+        );
+        let said = || progress.1.load(Ordering::Acquire);
+        let (tx, rx) = channel();
+        let mut next = None;
+        // The clock sent the tick ending at 1.05 s, then raised its mark; the answers thread has not taken it yet.
+        tx.send(tick(1_050_000)).unwrap();
+        progress.0.store(1_050_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(
+            said(),
+            Micros::MIN,
+            "a tick in the queue holds the mark back"
+        );
+        assert!(next.is_some(), "and is kept for the next batch");
+        // Its batch sent: its end is said, and with nothing waiting, the clock's mark (no newer tick sent).
+        let t = next.take().unwrap();
+        pass_progress(&progress, &rx, &mut next, t.to);
+        assert_eq!(said(), 1_050_000);
+        // Still ticks with no record (none sent): the clock's mark is passed once no tick waits.
+        progress.0.store(1_200_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(said(), 1_200_000);
+        // A tick sent while a batch was on the disk: the batch's end is said, never the clock's past the waiting tick.
+        tx.send(tick(1_300_000)).unwrap();
+        progress.0.store(1_300_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, Some(1_250_000));
+        assert_eq!(said(), 1_250_000);
+        assert_eq!(next.as_ref().and_then(|t| t.to), Some(1_300_000));
+    }
+
     #[test]
     fn k2_a_links_id_is_reserved_at_intake() {
         let id = |n| Id::new(Scope([0x42; 16]), n).unwrap();
