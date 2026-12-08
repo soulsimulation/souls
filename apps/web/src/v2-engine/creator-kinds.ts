@@ -21,7 +21,7 @@ import { KIT_ROLES } from '@souls/generators';
 import { drawnState, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
 import { layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
-import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
+import { placedDef, shapeOf } from './source/stream-scene.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
 import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
@@ -358,16 +358,14 @@ export class CreatorKinds {
       if (d?.texts) for (const [name, k] of Object.entries(d.texts)) this.onWords(eid, name, n.texts?.[k]);
       const shown = d?.fields ? { ...lookState(n.fields as Fields | undefined, d.fields), ...(tint !== undefined ? { tint } : {}) }
         : drawn && Object.keys(drawn).length ? drawn : tint !== undefined ? { tint } : undefined;
-      // #6895: a thing placed on an outline (`place --rect`, `--size`) is drawn on it, as the world lays its places
-      const outline = outlineParam(n);
-      const ref = d ? d.def.ref : old!, key = JSON.stringify([ref, to.p.map((v) => Math.round(v * 1000)), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, outline ?? null]);
+      const ref = d ? d.def.ref : old!, key = JSON.stringify([ref, to.p.map((v) => Math.round(v * 1000)), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null]);
       live.add(eid);
       if (this.sent.get(eid) === key && m.entities.has(eid) && !(d && need(d.def))) continue;
       if (d && need(d.def)) defs.push(d.def);
       // K5: a part carried laid flat is drawn so (the layer's `r: [yaw, x, z]`), and stood up again once set down so
       const r = turnOf(to, this.tilted.has(eid));
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
-      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}) });
+      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}) });
       this.sent.set(eid, key);
     }
     // sent again with each diff until the layer has dropped it (a diff it did not apply loses nothing)

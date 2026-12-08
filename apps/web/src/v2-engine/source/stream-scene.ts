@@ -85,10 +85,6 @@ export function placedDef(kind: string, shape?: { line?: number[][]; outline?: n
   return undefined;
 }
 
-/** A thing's outline (field 11, mm) as its entity's `outline` param, `[x, z]` metres in its own frame (#6895). */
-export function outlineParam(n: { outline?: number[][] }): [number, number][] | undefined {
-  return n.outline && n.outline.length >= 3 ? n.outline.map(([x, z]) => [m(x), m(z)] as [number, number]) : undefined;
-}
 /** A shaped thing's shape as the layer's entity holds it (metres, world: a path's line and width, an area's outline),
  *  or null for a point def or a node without its shape. */
 export function shapeOf(def: StoredDef, n: { line?: number[][]; lineWidth?: number; outline?: number[][] }): Entity['shape'] | null {
@@ -192,9 +188,6 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     // its recorded params (W3) by the def it was imported from; else, from an older import, a building's size from its floors
     if (n.params && !def.name.startsWith('v2-')) e.params = n.params as Entity['params'];
     else if (def.make.kind === 'gen' && def.make.gen === 'building/1') { const bp = buildingParams(o, nodes); if (bp) e.params = bp; }
-    // #6895: a point thing placed on an outline is drawn on it, as the world lays its places (vocab-look.ts `onOutlineOf`)
-    const outline = shape ? undefined : outlineParam(n);
-    if (outline) e.params = { ...e.params, outline };
     // a scatter's species named by def (a Mars camp's rock-fields: grass tufts, rocks, cacti) are drawn by those defs,
     // which the layer has only when the snapshot carries them: without, it draws each as an oak
     for (const ref of speciesDefs(e.params)) { const d = own.get(ref) ?? lib.get(ref); if (d) defs.set(d.ref, d); }
