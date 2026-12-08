@@ -790,11 +790,6 @@ impl Controller {
         self.get(body).map(|s| &s.moved)
     }
 
-    /// The glide carrying `body` now, if any (#6951): a move whose contact began it records where and when it lands.
-    pub fn glide_of(&self, body: Id) -> Option<Glide> {
-        self.get(body).and_then(|s| s.glide.map(|(g, _)| g))
-    }
-
     /// The admitted build, retained separately from the mover's position.
     pub fn build(&self, body: Id) -> Option<Build> {
         self.get(body).map(|s| s.build)
@@ -1305,6 +1300,11 @@ impl Controller {
             (None, Some((g, _))) => Some((g.land.unwrap_or(s.moved.pose.frame.node), g.to)),
             (None, None) => None,
         }
+    }
+
+    /// When the glide carrying `body` sets it down, if one carries it (#6951); where is [`Controller::lands_at`].
+    pub fn glide_ends(&self, body: Id) -> Option<Micros> {
+        self.bodies.get(&body)?.glide.map(|(g, _)| g.by)
     }
 
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).

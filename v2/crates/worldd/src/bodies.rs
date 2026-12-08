@@ -2372,20 +2372,6 @@ impl Bodies {
         Ok(())
     }
 
-    /// Move `n`'s record with the landing of the glide its contact began on `body`, if one carries it now (#6951).
-    fn landed(&self, n: Instance, body: Id) -> Option<replica::moves::MoveRecord> {
-        let c = &self.runner.controller;
-        let g = c.glide_of(body)?;
-        let on = c.body(body)?.pose.frame.node;
-        let mut r = self.moves.record(n)?.clone();
-        r.land = Some(replica::moves::Landing {
-            at: g.by,
-            on,
-            position: g.to,
-        });
-        Some(r)
-    }
-
     /// Whether act `act`'s sit, lie or rise move is under way (#5019 follow-up: its act is answered accepted then).
     pub fn placing(&self, act: Id) -> bool {
         self.live
@@ -2428,9 +2414,9 @@ impl Bodies {
                 // A seat move whose contact began a glide of its body (a step off its seat) is written again with
                 // where and when the glide lands (#6951): the page times its clip by the world's step, not its own.
                 if let Some((Fired::Phase { instance, phase: 1 }, Some(Ok(_)))) = &fired
-                    && let Some(r) = self.landed(*instance, t.node)
+                    && let Some(r) = self.moves.record(*instance).filter(|r| r.land.is_some())
                 {
-                    self.wind_log.push(seat_move(at, t.node, &r));
+                    self.wind_log.push(seat_move(at, t.node, r));
                 }
                 // A seat move cut short (a walk took its legs) is written again with how it ended, whatever its act
                 // is now: the page cuts its clip there (P4d D6).

@@ -1988,6 +1988,80 @@ fn trial_0137_a_seated_bodys_form_at_another_thing_rises_first() {
     );
 }
 
+/// #6951: the rise a form run puts first (a seated body's walk to another thing) is written again at its contact with
+/// where and when its step off lands, as a bare rise is: the step's own time after the contact, the stand point, the
+/// chair's floor. The body is carried until then and stands there after.
+#[test]
+fn a_form_runs_rise_is_written_again_with_its_landing() {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let sit = Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    b.forms.out.clear();
+    let books = b.mint.mint().expect("id");
+    let to = Vec3::new(stand.x + 3_000_000, stand.y, stand.z);
+    b.snap.things.insert(books, (to, BTreeMap::new()));
+    let walk = Step::WalkTo {
+        point: Name::new("books").expect("a name"),
+        at: Vec3::ZERO,
+        on: None,
+        approach: true,
+        face: None,
+    };
+    b.steps(body, books, vec![walk], intent(body, 1), Limits::default())
+        .expect("started");
+    let mut log = Vec::new();
+    let landing = loop {
+        assert!(!b.forms.is_empty(), "the run ended with no landing written");
+        b.tick();
+        b.flush(&mut log);
+        let found = log.iter().filter(|e| is_move_record(e)).find_map(|e| {
+            let Some(Value::Map(r)) = e.events.as_ref()?[0].fields.get(&3) else {
+                return None;
+            };
+            let Some(Value::Map(l)) = r.get(&10) else {
+                return None;
+            };
+            Some((r.clone(), l.clone()))
+        });
+        if let Some(f) = found {
+            break f;
+        }
+    };
+    let (rec, l) = landing;
+    let int = |v: &Value| match v {
+        Value::Uint(n) => *n as i64,
+        Value::Nint(n) => -1 - *n as i64,
+        v => panic!("not an int: {v:?}"),
+    };
+    let Some(Value::Array(ends)) = rec.get(&8) else {
+        panic!("phase ends")
+    };
+    let (contact, at) = (int(&ends[0]), int(&l[&1]));
+    let Value::Array(p) = &l[&3] else {
+        panic!("a position")
+    };
+    let (x, y, z) = (int(&p[0]), int(&p[1]), int(&p[2]));
+    println!("form run's rise: contact {contact}, lands at {at} at {x},{y},{z} µm");
+    assert_eq!(b.now, contact, "written at the contact");
+    assert!(at > contact, "lands after the contact");
+    assert_eq!(l[&2], fixture(1).to_value(), "on the chair's floor");
+    assert_eq!((x, z), (stand.x, stand.z), "at the stand point");
+    while b.now < at {
+        assert!(b.c.carried(body), "carried until {at}, at {}", b.now);
+        b.tick();
+    }
+    b.tick();
+    assert!(!b.c.carried(body), "landed at {at}");
+}
+
 /// Review of the rise-first change: a bare take of a thing already within reach of the seat (a cup by the chair) is
 /// done from the seat, its approach skipped by the runner, so no rise is added: the body is still seated after it.
 #[test]

@@ -1940,6 +1940,19 @@ impl Slots {
                     Ok(_) => {
                         let _ = c.set(body, d, Part::Stance(Stance::Stand));
                         self.release(key);
+                        // A step off the seat: its record says where and when it lands (#6951).
+                        if let (Some(by), Some((on, position))) =
+                            (c.glide_ends(body), c.lands_at(body))
+                        {
+                            moves.land(
+                                instance,
+                                replica::moves::Landing {
+                                    at: by,
+                                    on,
+                                    position,
+                                },
+                            );
+                        }
                     }
                     Err(r) => {
                         moves.cancel(c, due, instance, now, lit(r.name));
