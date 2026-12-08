@@ -153,26 +153,23 @@ fn a1_6188_a_step_aside_for_a_form_walk_is_cut_when_a_body_walks_into_its_way() 
         panic!("one body stepped aside")
     };
     assert_eq!((s, from), (still(), gap()), "the still body steps aside");
-    // The second body stands 0.7 m on past where the step ends, its way from the gap's side, and walks back through.
+    // The second body stands a metre on past where that step ends, still: the step aside is planned round it. As the
+    // step begins, it walks back toward the gap through where the step ends.
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let d = gap_of(from, to).max(1);
-    let on = |by: i64| Vec3::new(to.x + dx * by / d, 0, to.z + dz * by / d);
-    let third = on(700_000);
-    println!(
-        "A1 #6188: the step aside alone goes {from:?} to {to:?}; the second body starts at {third:?}"
-    );
+    let third = Vec3::new(to.x + dx * 1_000_000 / d, 0, to.z + dz * 1_000_000 / d);
     let (mut b, mut ended, mut entries) = stalled(third);
-    send(&mut b, w2(), id(6189), on(-4_000_000));
-    let start = place(&b, w2());
-    while place(&b, w2()) == start {
-        tick(&mut b, &mut ended, &mut entries);
-        assert!(b.runner.now < 4_000_000, "the second body walks");
-    }
-    let aside = b.make_way(w1());
-    assert_eq!(
-        aside.iter().map(|a| a.0).collect::<Vec<_>>(),
-        vec![still()],
-        "the still body steps aside: {aside:?}"
+    let [(s, from, to)] = b.make_way(w1())[..] else {
+        panic!("one body stepped aside, the second body standing by")
+    };
+    assert_eq!((s, from), (still(), gap()), "the still body steps aside");
+    let (dx, dz) = (to.x - third.x, to.z - third.z);
+    let d = gap_of(third, to).max(1);
+    let through = Vec3::new(to.x + dx * 3_000_000 / d, 0, to.z + dz * 3_000_000 / d);
+    send(&mut b, w2(), id(6189), through);
+    println!(
+        "A1 #6188: the still body steps aside from {from:?} to {to:?}; the second body walks from {third:?} through \
+         it to {through:?}"
     );
     let ids: Vec<Id> = [w1(), w2(), still()]
         .into_iter()
