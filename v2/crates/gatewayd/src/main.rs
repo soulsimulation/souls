@@ -13,8 +13,8 @@
 //! entry stops it at start. Without the flag it says so on stderr and clients get no kinds. With `--uploads <dir>` a
 //! creator uploads a model or a picture through the check and hold point, and allowed ones are served by hash
 //! (#3697, `uploads.rs`; the checker is `assets-check` beside this program unless `--assets-check <path>`;
-//! `--uploads-hold` holds every upload for review; `--uploads-count <n>` and `--uploads-bytes <n>` set the world's
-//! limits, 2,000 files and 500 MB by default, counted from the folder at start, #6583). With `--wake <alarm daemon's socket> --world-name <world>` (O2,
+//! `--uploads-hold` holds every upload for review; `--uploads-most-files <n>` and `--uploads-most-bytes <n>` set the
+//! world's quota, 200 files and 200 MB by default, counted from the folder at start, #6583, #6471). With `--wake <alarm daemon's socket> --world-name <world>` (O2,
 //! #2731), an intent for the world while it sleeps is held and the alarm daemon asked to wake it.
 //!
 //! On SIGTERM or SIGINT it stops accepting, closes every signed-in socket with 1012 and exits within [`DRAIN`]
