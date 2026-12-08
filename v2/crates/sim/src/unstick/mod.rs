@@ -1600,16 +1600,6 @@ impl Ladder {
                 .collect()
         });
         let still: Vec<(Id, Id, Vec3)> = still.clone();
-        for b in runner.controller.bodies() {
-            if node_of(b) == node && len(b.pose.position, p) < NEAR && b.id != who {
-                let names: Vec<String> = runner
-                    .controller
-                    .claims(b.id)
-                    .map(|k| k.running().values().map(|i| format!("{}:{:?}", i.shape.name.as_str(), i.holds.iter().map(|n| n.as_str().to_owned()).collect::<Vec<_>>())).collect())
-                    .unwrap_or_default();
-                eprintln!("DBG6188 walker {who:?} near {:?} at {} mm running {} claims {names:?} support {:?}", b.id, len(b.pose.position, p) / 1000, runner.running(b.id), b.pose.support);
-            }
-        }
         let mut out = Vec::new();
         for (s, sn, sp) in still {
             let near = sn == node && len(sp, p) < NEAR;
