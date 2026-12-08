@@ -5031,7 +5031,8 @@ fn facts_in_room(
 }
 
 /// One Soul on a served Eden from `facts`, born at `at`, does each `(thing, form, want)` in turn: each step that does
-/// not end as wanted, named, and where the body stood after each (its node by origin key, x and z m).
+/// not end as wanted, named, and where the body stood after each (its node by origin key, x and z m). A want
+/// `<ending> on <node>` also wants the body on that node (by origin key) after the step.
 fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -> Vec<String> {
     let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
     let (served, mut soul, dir) = serve(facts, at, tag, im.nodes["world"].scope());
@@ -5050,6 +5051,10 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
             .last()
             .map(|b| (origin.get(&b.1).copied().unwrap_or("?"), b.2, b.3));
         println!("{tag}: {form} at {today}: {ended} (the body at {body:?})");
+        let ended = match (want.contains(" on "), body) {
+            (true, Some((on, _, _))) => format!("{ended} on {on}"),
+            _ => ended,
+        };
         if ended != *want {
             wrong.push(format!("{tag} {form} at {today}: {ended}, not {want}"));
         }
@@ -5060,8 +5065,11 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
 }
 
 /// A move's reach counts height. In a cottage on a served full Eden, a Soul walked to a mark on the living-room floor
-/// straight under the upstairs bathroom's toilet cannot flush it through the ceiling (`out-of-reach`); walked up to
-/// the toilet, it flushes it.
+/// straight under the upstairs bathroom's toilet never flushes it through the ceiling: the flush first walks to its
+/// handle (#3688: a form with no walk of its own walks to its point first), up the stairs, and flushes it from the
+/// bathroom. It was `out-of-reach` from below while the approach's planner found no way up and the move was tried
+/// from where the body stood (#6822). Flushed, the cistern is empty until it refills, so a second flush at once is
+/// refused by its need `field_differs`.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_toilet_upstairs_is_flushed_from_its_bathroom_not_from_below() {
@@ -5079,10 +5087,9 @@ fn a_toilet_upstairs_is_flushed_from_its_bathroom_not_from_below() {
         "180.0,38.0",
         "reachheight",
         &[
-            ("e_reach0001", "walk", "done"),
-            ("e_d427d095", "flush", "out-of-reach"),
-            ("e_d427d095", "walk", "done"),
-            ("e_d427d095", "flush", "done"),
+            ("e_reach0001", "walk", "done on e_1a460eb9/floor-0"),
+            ("e_d427d095", "flush", "done on e_1a460eb9/floor-1"),
+            ("e_d427d095", "flush", "field_differs"),
         ],
     );
     let _ = std::fs::remove_file(&facts);
