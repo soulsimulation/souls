@@ -2402,7 +2402,7 @@ fn i7028_a_refused_away_write_is_asked_again_and_after_six_takes_the_turn_down()
 fn a_walk_in_a_form_is_told_who_is_near() {
     use replica::pose::{Pose, Support};
     let id = |n: u64| Id::new(Scope([0xd1; 16]), n).unwrap();
-    let (floor, other_floor, seat) = (id(100), id(101), id(102));
+    let (floor, other_floor, thing) = (id(100), id(101), id(102));
     let standing = |n: u64, node: Id, x: i64, z: i64| Moved {
         id: id(n),
         pose: Pose {
@@ -2422,18 +2422,18 @@ fn a_walk_in_a_form_is_told_who_is_near() {
     let near_one = standing(2, floor, 400_000, 0);
     let far_one = standing(3, floor, 2_000_000, 0);
     let upstairs = standing(4, other_floor, 100_000, 0);
-    // Seated: its pose is in the seat's frame (at that frame's origin), its point among the near is on the floor.
+    // Seated: its pose is in the frame of what it sits on (at that origin), its point among the near on the floor.
     let seated = Moved {
         pose: Pose {
             frame: Frame {
-                node: seat,
+                node: thing,
                 slot: Some(0),
             },
             position: Vec3::new(0, 450_000, 0),
             orientation: Quat::IDENTITY,
             support: Support::Slot,
         },
-        ..standing(5, seat, 0, 0)
+        ..standing(5, thing, 0, 0)
     };
     let all = [walker, near_one, far_one, upstairs, seated];
     let at = |b: &Moved| match b.pose.support {
