@@ -6349,6 +6349,35 @@ impl Clock {
             })
             .map(|(id, a)| (a.body, *id))
             .collect();
+        // #7181: a crew walk that does not turn its crew goes where its walker's place in the crew is ground it may
+        // stand on, each end stepped beyond its place on its own line from its hold when that place is not.
+        if let Some(e) = self.engine.as_mut() {
+            for (id, a) in &mut asks {
+                if self.headings.contains_key(id) {
+                    continue;
+                }
+                let replica::move_check::Ask::Walk {
+                    node,
+                    point: Some(p),
+                    ..
+                } = &mut a.ask
+                else {
+                    continue;
+                };
+                if let Some(to) = e.crew_walk_goal(
+                    self.replica.tree(),
+                    &b.runner.controller,
+                    &b.slots,
+                    &b.town,
+                    *id,
+                    a.body,
+                    *node,
+                    *p,
+                ) {
+                    *p = to;
+                }
+            }
+        }
         // Each walk's gait, so its deadline is its route at that gait's speed (trial 0.137): the slowest of its ask
         // and its fallbacks, whichever of them starts.
         let gaits: BTreeMap<Id, i64> = asks

@@ -624,7 +624,7 @@ const STEP_LEAD: i64 = SET_IN_PACE * WALK_EARLY / 1_000_000;
 /// its walk and its hold's track are both straight, so how far apart they are is largest at an end of the walk; it
 /// arrives [`WALK_EARLY`] before the track ends, and its hold comes at most [`STEP_LEAD`] nearer in that time, which
 /// its place keeps in hand.
-fn step_beyond(
+pub(crate) fn step_beyond(
     c: &Carrier,
     node: (Vec3, Quat),
     beside: Vec3,

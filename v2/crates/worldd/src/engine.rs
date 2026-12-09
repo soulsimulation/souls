@@ -473,6 +473,9 @@ pub struct Engine {
     /// The walks that name a loaded crew (#5373, walk parameter [`CREW_WALK`]), by intent, until each starts: such a
     /// walk leads its crew ([`Engine::walked`]), or is already done while another member's leads it.
     marked: BTreeMap<Id, Id>,
+    /// How far beyond its place each end of a crew stands for the crew walk of each marked walk about to start, the
+    /// front's then the back's, µm ([`Engine::crew_walk_goal`], #7181), until the walk leads its crew ([`Led::outs`]).
+    outs: BTreeMap<Id, [i64; 2]>,
     /// The crews whose node holds a goal (#5373, `sim::activity::carry::F_GOAL`), and whether each has held its load
     /// since: the goal is set to `[]` once a part is seated in its slot, or once the load it held is set down.
     goals: BTreeMap<Id, bool>,
@@ -498,6 +501,9 @@ pub struct Led {
     pub from: i64,
     /// The walk's goal on its ground, when it names one (#5571, [`Engine::walking_into_seated`]).
     pub goal: Option<Vec3>,
+    /// How far beyond its place in the carry each end stands on this walk, the front's then the back's, µm (#7181,
+    /// [`Engine::crew_walk_goal`]): zero unless its place where the walk ends is ground it may not stand on.
+    pub outs: [i64; 2],
 }
 
 /// A carrier keeping its place in a led carry (moving-group rule 3): the carry, its front, the carrier's body and
@@ -1373,6 +1379,7 @@ impl Engine {
             answered: Vec::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
+            outs: BTreeMap::new(),
             ready: BTreeSet::new(),
             set_down: BTreeSet::new(),
             unmarked: None,
@@ -6103,6 +6110,71 @@ impl Engine {
         Some(dx * dx + dz * dz <= i128::from(length + GOAL_NEAR).pow(2))
     }
 
+    /// #7181: where crew walk `intent` of `body` (on `node`, to `goal`, µm) goes, when it leads a lifted load whose end
+    /// carrier, at its place in the crew where the walk ends, would stand on ground it may not stand on (a body's room
+    /// round a post beside where the part goes, say): that end stands instead at the nearest point beyond its place on
+    /// its own line from its hold, within reach ([`crate::assembly::step_beyond`], as a set-in's carrier does). Each
+    /// end is judged with the crew where the walk ends: its node moved as `body`'s walk moves it, not turned. What each
+    /// end stands beyond its place is kept for the walk ([`Led::outs`]), so the other carriers keep their places from
+    /// it; the walk's own goal is returned when `body` is such an end. None leaves the walk as it was asked: a walk that
+    /// turns its crew (its heading named), one that leads no lifted load, or one whose ends stand where they may.
+    #[allow(clippy::too_many_arguments)]
+    pub fn crew_walk_goal(
+        &mut self,
+        live: &Tree,
+        c: &Controller,
+        slots: &Slots,
+        town: &sim::walk::town::Town,
+        intent: Id,
+        body: Id,
+        node: Id,
+        goal: Vec3,
+    ) -> Option<Vec3> {
+        let a = *self.marked.get(&intent)?;
+        let carry = self
+            .carries
+            .get(&a)
+            .filter(|k| k.ground == node && !k.lowering() && !k.lifting())?;
+        let (at, turn) = carry.track.last().map(|(_, p, q)| (*p, *q))?;
+        let members = self.activities.members(a)?;
+        let ends = [members.first()?.body, members.get(1)?.body];
+        let feet = stands(c, body).ok()?.1;
+        let to = Vec3::new(goal.x - (feet.x - at.x), at.y, goal.z - (feet.z - at.z));
+        let holds = holds_on(live, a)?;
+        let carriers = self.reaches_of(live, c, slots, a, &holds);
+        let mut outs = [0; 2];
+        let mut own = None;
+        for (k, end) in ends.iter().enumerate() {
+            let Some(carrier) = carriers.iter().find(|x| x.body == *end) else {
+                continue;
+            };
+            let place = Vec3::new(
+                carrier.feet.x - at.x + to.x,
+                carrier.feet.y,
+                carrier.feet.z - at.z + to.z,
+            );
+            let ground = |p: Vec3| way_is_ground(c, town, node, *end, p, p);
+            if ground(place) {
+                continue;
+            }
+            let moved = crate::assembly::Carrier {
+                feet: place,
+                ..*carrier
+            };
+            let Some(p) = crate::assembly::step_beyond(&moved, (to, turn), place, &ground) else {
+                continue;
+            };
+            outs[k] = apart(place, p);
+            if *end == body {
+                own = Some(Vec3::new(p.x, goal.y, p.z));
+            }
+        }
+        if outs != [0; 2] {
+            self.outs.insert(intent, outs);
+        }
+        own
+    }
+
     /// Of the walks starting now, `asks` (intent, body), those that name a crew already walking (#5373, T3.4): a crew
     /// walk is going when its leader still walks it (`moving`, a body's walk now), or an earlier walk of these leads
     /// it. Each is answered "already done" (`souls:already-done`, why `carry:walk`, written now, caused by its intent)
@@ -6116,6 +6188,9 @@ impl Engine {
     ) -> Vec<Id> {
         self.marked
             .retain(|_, a| self.activities.members(*a).is_some());
+        // #7181: what a walk that never started kept for its ends goes with it.
+        let marked = &self.marked;
+        self.outs.retain(|id, _| marked.contains_key(id));
         let mut leading: BTreeMap<Id, Id> = self
             .led
             .iter()
@@ -6195,6 +6270,7 @@ impl Engine {
                     goal: goal
                         .filter(|(n, _)| self.carries.get(&a).is_some_and(|c| c.ground == *n))
                         .map(|(_, g)| g),
+                    outs: self.outs.remove(&intent).unwrap_or_default(),
                 },
             );
             return;
@@ -6506,9 +6582,10 @@ impl Engine {
             // Each place from the carry's middle (#5373: kept from its leader, whoever it is): the front half its span
             // ahead, the back half behind, each side where it stood at the lift or take.
             let members = self.activities.members(*a).unwrap_or(&[]);
+            // #7181: each end that stands beyond its place on this walk ([`Led::outs`]) is kept there.
             let from_middle = |k: usize, body: Id| match k {
-                0 => Some([carry.span / 2, 0]),
-                1 => Some([-carry.span / 2, 0]),
+                0 => Some([carry.span / 2 + led.outs[0], 0]),
+                1 => Some([-carry.span / 2 - led.outs[1], 0]),
                 _ => carry
                     .sides
                     .iter()
