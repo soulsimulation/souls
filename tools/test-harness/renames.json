@@ -178,6 +178,10 @@
     {"step": "V3-harness", "from": "collection recovery fails closed on missing, altered or incomplete retained evidence", "removed": true,"reason": "The historical four-group collector recovery checked V5 shards, which left with apps/server (#2839)", "pr": "#7133"},
     {"step": "V3-harness", "from": "v5 shards are an exact, ordered, non-empty cover balanced by seconds", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
     {"step": "V3-harness", "from": "v5 shards: unknown files weigh the median; more shards than files leaves empties at the end", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "without --install a missing revision is reported, exit 1, and nothing is installed", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "--install installs exactly the expected revision with the release's own CLI, never collecting other browsers, then checks it", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "a failed install never stops a release: exit 0, a WARN edenEyes: degraded line and the degraded marker", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "--warn checks only: a missing browser is WARN edenEyes: degraded and exit 0, and nothing is installed", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
     {
       "step": "V3-client-cli",
       "from": "\\#1268: a word in an id or name ranks above the same word in a description",
