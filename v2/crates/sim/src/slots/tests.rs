@@ -2248,6 +2248,11 @@ fn rise_across_a_way(across: bool) -> (bool, bool, Vec3) {
 /// it lands with no such seat, never climbed out or refused for the way.
 #[test]
 fn a_rise_with_no_point_clear_of_a_way_lands_as_before() {
+    // Every point a rise may land on lies within its bound of the stand point: under a landing room of the way.
+    assert!(
+        super::rise_bound(STANDARD_BUILD) < crate::controller::LANDING_ROOM,
+        "no point clear of the way"
+    );
     let (handed, climbed, alone) = rise_across_a_way(false);
     assert!(handed && !climbed, "alone, it rises beside its seat");
     let (handed, climbed, across) = rise_across_a_way(true);
