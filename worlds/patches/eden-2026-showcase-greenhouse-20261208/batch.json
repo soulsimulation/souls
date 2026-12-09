@@ -1,0 +1,17 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "issue": 7204,
+  "note": "Eden purpose (#7204, tracker #7199): the first greenhouse in the makers' yard, empty until now: a harvest basket two Souls pick into together, a rabbit and its feed, an earth column to dig and fill, a soil pail and a heap of garden litter, along its west side clear of the south door. Adds things only.",
+  "ops": [
+    {"op": "place", "name": "showcase-greenhouse-harvest", "kind": "eden:harvest_together", "in": "makers-greenhouse-1/Greenhouse", "at": [-2.4, 0, -4], "yaw": 1.5708, "title": "Harvest basket for two"},
+    {"op": "place", "name": "showcase-greenhouse-rabbit-feed", "kind": "eden:rabbit_feed", "in": "makers-greenhouse-1/Greenhouse", "at": [-2.6, 0, -1.5], "yaw": 1.5708, "title": "Rabbit feed"},
+    {"op": "place", "name": "showcase-greenhouse-rabbit", "kind": "eden:garden_rabbit", "in": "makers-greenhouse-1/Greenhouse", "at": [-1.4, 0, -1.4], "yaw": 4.7124, "title": "Garden rabbit"},
+    {"op": "place", "name": "showcase-greenhouse-earth-column", "kind": "eden:earth_column", "in": "makers-greenhouse-1/Greenhouse", "at": [-2.7, 0, 0.5], "yaw": 1.5708, "title": "Earth column"},
+    {"op": "place", "name": "showcase-greenhouse-soil-pail", "kind": "eden:soil_pail", "in": "makers-greenhouse-1/Greenhouse", "at": [-2.7, 0, 1.8], "yaw": 1.5708, "title": "Soil pail"},
+    {"op": "place", "name": "showcase-greenhouse-litter", "kind": "eden:litter", "in": "makers-greenhouse-1/Greenhouse", "at": [2.2, 0, -2], "yaw": 0, "title": "Garden litter"}
+  ],
+  "views": [
+    {"name": "greenhouse", "from": [148, 2.4, -91.5], "at": [147, 0.5, -99], "fov": 70}
+  ]
+}
