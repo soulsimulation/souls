@@ -570,6 +570,10 @@ jobs:
           "$dir/bin/caddy" version
       - name: Local smoke
         timeout-minutes: 15
+        env:
+          # run.sh downloads the pinned `soul` client release (v2/client/pin.mjs); unauthenticated, the runners' shared
+          # addresses meet GitHub's rate limit (8 Dec: HTTP 403). As release-bundle: SOUL_READ_TOKEN reads it while internal.
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
       # #5604: forced start failures against the build the smoke used: each shows its message and Try again opens the page
       - name: Start failures
