@@ -110,44 +110,36 @@ fn i7253_probe() {
     let front = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 740_000);
     let off = |dx: i64, dz: i64| Vec3::new(front.x + dx, 0, front.z + dz);
     let far = Vec3::new(-30_000_000, 0, 20_000_000);
-    for (name, start, stays, others) in [
-        ("front, none", off(0, 4_000_000), false, vec![]),
-        (
-            "front, one on the point",
-            off(0, 4_000_000),
-            false,
-            vec![off(0, 0)],
-        ),
-        (
-            "front, one on the point, staying",
-            off(0, 4_000_000),
-            true,
-            vec![off(0, 0)],
-        ),
-        (
-            "front-east, one on the point, staying",
-            off(2_000_000, 3_000_000),
-            true,
-            vec![off(0, 0)],
-        ),
-        (
-            "front, one 0.2 m in front, staying",
-            off(0, 4_000_000),
-            true,
-            vec![off(0, 200_000)],
-        ),
-        (
-            "front, two flanking 0.3 m, staying",
-            off(0, 4_000_000),
-            true,
-            vec![off(300_000, 150_000), off(-300_000, 150_000)],
-        ),
-    ] {
-        *SET.lock().unwrap() = (others.iter().map(|p| (*p, stays)).collect(), Some(start));
-        let (sat, a, _, seated) = sit_by(far);
-        println!(
-            "#7253 crowd {name}: sit {sat:?}, first last stood at {a:?}, seated {:?}",
-            seated.0.is_some()
-        );
+    // Start 4 m out, from due east round to due west through the front (+z), every 30 degrees.
+    let starts: Vec<(i64, Vec3)> = (0..=6)
+        .map(|k| {
+            let a = std::f64::consts::PI * f64::from(k) / 6.0;
+            (k * 30, off((4e6 * a.cos()) as i64, (4e6 * a.sin()) as i64))
+        })
+        .collect();
+    let blocks: Vec<(&str, Vec<Vec3>)> = vec![
+        ("on the point", vec![off(0, 0)]),
+        ("0.3 east", vec![off(300_000, 0)]),
+        ("0.3 west", vec![off(-300_000, 0)]),
+        ("0.3 front", vec![off(0, 300_000)]),
+        ("0.3 front-east", vec![off(210_000, 210_000)]),
+        ("0.3 front-west", vec![off(-210_000, 210_000)]),
+        ("east+west 0.35", vec![off(350_000, 0), off(-350_000, 0)]),
+    ];
+    for (name, others) in &blocks {
+        for (deg, start) in &starts {
+            *SET.lock().unwrap() = (others.iter().map(|p| (*p, true)).collect(), Some(*start));
+            let (sat, a, _, _) = sit_by(far);
+            let d = a.map(|a| {
+                (i128::from(a.x - front.x).pow(2) + i128::from(a.z - front.z).pow(2)).isqrt() / 1000
+            });
+            println!(
+                "#7253 {name}, from {deg} deg: {}, walk ended {d:?} mm from the stand point",
+                match &sat {
+                    Ok(_) => "sat".to_owned(),
+                    Err(e) => e.clone(),
+                }
+            );
+        }
     }
 }
