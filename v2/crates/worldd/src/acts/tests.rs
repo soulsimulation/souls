@@ -2432,3 +2432,102 @@ fn a_slot_argument_with_choices_picks_only_among_them() {
         "no choices listed: the world's pick is as before"
     );
 }
+
+/// #7196: a thing's place a form selects from its own free slots (the bike rack's `park` stand), left out by the act,
+/// is the free one nearest the anchor, by the slot's own point (the stands share one stand point); a stand already
+/// holding a bicycle is never given, and with none free there is none. A slot of a body is never a thing's place.
+#[test]
+fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
+    let entry = content_entry("vehicles/bike_rack");
+    let take = entry
+        .get("forms")
+        .and_then(|f| f.get("park"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("stand"))
+        .unwrap();
+    assert!(selects_thing_slot(take), "park's stand is a thing's place");
+    let form = |f: &str| entry.get("forms").and_then(|x| x.get(f)).unwrap();
+    assert!(
+        puts_in_place(form("park"), "bike"),
+        "park puts the bicycle in a stand with no take first: it must be held or within reach"
+    );
+    assert!(
+        !puts_in_place(form("take_out"), "bike"),
+        "take_out takes it into a hand, walking to it first"
+    );
+    // Measured across x from 1 m right of the rack: stand_3 (x 800 mm) is nearest, then stand_2, then stand_1.
+    let far = |p: [i64; 3]| Some(i128::from(p[0] - 1000).pow(2));
+    let none_full = |_: u64| false;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &far).as_deref(),
+        Some("stand_3")
+    );
+    let third_full = |s: u64| s == 3;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &third_full, &far).as_deref(),
+        Some("stand_2"),
+        "a stand holding a bicycle is not given"
+    );
+    let all_full = |_: u64| true;
+    assert_eq!(thing_slot_pick(&entry, take, &all_full, &far), None);
+    let unmeasured = |_: [i64; 3]| None;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &unmeasured).as_deref(),
+        Some("stand_1"),
+        "unmeasured: the first in the entry's order"
+    );
+    let bed = content_entry("rest/bed");
+    let side = bed
+        .get("forms")
+        .and_then(|f| f.get("lie"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("side"))
+        .unwrap();
+    assert_eq!(
+        thing_slot_pick(&bed, side, &none_full, &far),
+        None,
+        "a bed's sides are bodies' places"
+    );
+}
+
+/// #7196 review: a bicycle the world chooses for `park` is judged within reach from where the put is made (the stand
+/// point the chosen stand names, `front`), not from where the body stands before its walk. A Soul beside its bicycle
+/// 15 m from the rack was accepted by the old rule and the bicycle went into the stand from 15 m away; it is now far
+/// off. One beside the rack's stand point is within reach. With no place bound there is no put point.
+#[test]
+fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
+    let rack = content_entry("vehicles/bike_rack");
+    let bike = content_entry("vehicles/bicycle");
+    let park = rack.get("forms").and_then(|f| f.get("park")).unwrap();
+    let all = skills::form_runner::Args::from([(
+        "stand".to_owned(),
+        skills::form_runner::Arg::Name("stand_3".to_owned()),
+    )]);
+    assert_eq!(
+        put_point(&rack, park, "bike", &all),
+        Some([0, 0, 1200]),
+        "the stand's own stand point, where the body puts it from"
+    );
+    assert_eq!(
+        put_point(&rack, park, "bike", &skills::form_runner::Args::new()),
+        None
+    );
+    // The rack at the zone's origin, unturned: its put point at 1.2 m south.
+    let put_at = Vec3::new(0, 0, 1_200_000);
+    let far_bike = Vec3::new(0, 0, 15_000_000);
+    let beside_it = Vec3::new(500_000, 0, 15_000_000);
+    assert!(
+        reach_between(&bike, beside_it, far_bike, 0),
+        "the old rule, from the body before its walk, accepted it"
+    );
+    assert!(
+        !reach_between(&bike, put_at, far_bike, 0),
+        "from where it is put it is 13.8 m off: refused, never moved into the stand from afar"
+    );
+    assert!(reach_between(
+        &bike,
+        put_at,
+        Vec3::new(500_000, 0, 2_500_000),
+        0
+    ));
+}
