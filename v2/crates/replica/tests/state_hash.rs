@@ -749,3 +749,175 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
         SIBLINGS
     );
 }
+
+/// #6687: the zone's root held its fields in its own record (Eden's calendar offsets, about 5 KB), so every step
+/// below it re-sent them to each Soul that follows. A parent's field of `tree::FIELD_APART` bytes or more is a record
+/// of its own: a step below changes the parent's short record, never the field's. A leaf keeps its fields; its first
+/// child moves them apart and its last child's leaving brings them back, the state hash the seal's and the whole
+/// tree's at each. The copy reads the field through key 0, and a checkpoint's records read the tree back.
+#[test]
+fn a_step_below_a_parent_does_not_resend_its_larger_fields() {
+    use replica::effects::Refusal;
+    use replica::encode::decode;
+    use replica::sync::{Copy, Records, Served};
+    use replica::tree::{FIELD_APART, Tree};
+    const WIDE: u64 = 62;
+    const SMALL: u64 = 66;
+    let wide = Value::Bytes(vec![7; 4 * FIELD_APART]);
+    let mut g = Gen::new(6687);
+    g.replica.tree_for_seal().hold_fields_apart(true);
+    let root = g.nodes[0];
+    for (field, to) in [(WIDE, wide.clone()), (SMALL, Value::Uint(3))] {
+        g.apply(
+            root,
+            Change::Set {
+                node: root,
+                field,
+                to,
+                by: None,
+            },
+        );
+    }
+    let create = |g: &mut Gen, parent: Id, fields: BTreeMap<u64, Value>| {
+        let node = g.id();
+        let pose = g.pose(parent, None);
+        let kind = g.kinds[0].clone();
+        g.apply(
+            parent,
+            Change::Create {
+                node,
+                kind,
+                pose,
+                audience: Audience::Everyone,
+                fields,
+            },
+        );
+        g.nodes.push(node);
+        node
+    };
+    let ground = create(&mut g, root, BTreeMap::from([(WIDE, wide.clone())]));
+    g.same_as_whole("the ground made");
+    // The ground has no child yet: its field is in its record.
+    let fields_in = |g: &mut Gen, node: Id| -> (bool, bool) {
+        let sealed = g.replica.tree_for_seal().seal_whole().unwrap();
+        let bytes = sealed
+            .ids
+            .iter()
+            .zip(&sealed.nodes)
+            .find(|((id, n), _)| *id == node && *n == 0)
+            .map(|(_, (_, b))| b.clone())
+            .unwrap();
+        let Value::Map(m) = decode(&bytes).unwrap().value else {
+            panic!("a record is a map")
+        };
+        let inline = matches!(m.get(&6), Some(Value::Map(f)) if f.contains_key(&WIDE));
+        (inline, m.contains_key(&0))
+    };
+    assert_eq!(
+        fields_in(&mut g, ground),
+        (true, false),
+        "a leaf keeps its fields"
+    );
+    assert_eq!(
+        fields_in(&mut g, root),
+        (false, true),
+        "a parent's wide field is apart"
+    );
+    let body = create(&mut g, ground, BTreeMap::new());
+    g.same_as_whole("the ground's first child");
+    assert_eq!(
+        fields_in(&mut g, ground),
+        (false, true),
+        "apart once it has a child"
+    );
+    let mut records = Records::default();
+    records.keep(&g.replica.tree_for_seal().seal().unwrap());
+    let mut copy = Copy::default();
+    copy.sync(
+        &[root],
+        &mut Served {
+            tree: g.replica.tree(),
+            records: &records,
+        },
+    )
+    .unwrap();
+    for round in 0..3 {
+        let (parent, slot, _) = g.at(body);
+        let pose = g.pose(parent, slot);
+        let step = HandOff {
+            node: body,
+            at: g.seq as i64 * 50_000,
+            from: Owner::Mover,
+            to: Owner::Mover,
+            pose,
+            linear: Vec3::new(1_000_000, 0, 0),
+            angular: Vec3::ZERO,
+        };
+        g.apply(body, Change::Motion(step));
+        let sealed = g.replica.tree_for_seal().seal().unwrap();
+        records.keep(&sealed);
+        let s = copy
+            .sync(
+                &[root],
+                &mut Served {
+                    tree: g.replica.tree(),
+                    records: &records,
+                },
+            )
+            .unwrap();
+        // The root's record, the ground's and the body's: no field's record.
+        assert_eq!(s.fetched, 3, "round {round}: {} records fetched", s.fetched);
+        assert!(
+            s.got < 3 * FIELD_APART as u64,
+            "round {round}: a step fetched {} B beside two parents' {} B fields",
+            s.got,
+            4 * FIELD_APART
+        );
+        let t = g.replica.tree_for_seal();
+        assert_eq!(t.state_hashes().unwrap(), t.state_hashes_whole().unwrap());
+        assert_eq!(
+            t.state_hashes()
+                .unwrap()
+                .into_iter()
+                .collect::<BTreeMap<_, _>>(),
+            sealed.hashes()
+        );
+    }
+    // The copy reads the root's fields where they are: the small one in its record, the wide one through key 0.
+    let held = copy.record(&copy.roots()[&root]).unwrap();
+    let Value::Map(m) = decode(held).unwrap().value else {
+        panic!("a record is a map")
+    };
+    assert_eq!(copy.field(&m, WIDE), Some(wide.clone()));
+    assert_eq!(copy.field(&m, SMALL), Some(Value::Uint(3)));
+    // A checkpoint's records read the tree back, fields apart and all.
+    let whole = g.replica.tree().seal_whole().unwrap();
+    let mut all = BTreeMap::new();
+    for (h, b) in &whole.nodes {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    for (_, h, b) in &whole.audiences {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    let audiences: Vec<_> = whole
+        .audiences
+        .iter()
+        .map(|(a, h, _)| (*a, h.to_bytes()))
+        .collect();
+    let mut back = Tree::unseal(&audiences, &mut |h| {
+        all.get(h).cloned().ok_or(Refusal {
+            name: "checkpoint-missing",
+            detail: String::new(),
+        })
+    })
+    .unwrap();
+    back.hold_fields_apart(true);
+    assert_eq!(
+        back.state_hashes_whole().unwrap(),
+        g.replica.tree().state_hashes_whole().unwrap()
+    );
+    // The ground's last child leaves: its field is back in its record.
+    g.apply(body, Change::Remove { node: body });
+    g.same_as_whole("the ground's last child gone");
+    assert_eq!(fields_in(&mut g, ground), (true, false), "a leaf again");
+}
