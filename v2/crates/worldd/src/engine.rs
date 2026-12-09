@@ -2239,7 +2239,7 @@ impl Engine {
                 // #5067: the last member's leave waits while its carry's load is on its way down: the node holds it;
                 // and (#7353) while its landing is judged, the load held.
                 if (self.carries.get(&activity).is_some_and(Carry::lowering)
-                    || self.judging(activity))
+                    || self.judging(activity, now))
                     && self
                         .activities
                         .members(activity)
@@ -3474,18 +3474,20 @@ impl Engine {
             .is_some_and(|m| m.len() == 1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, judged) {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
-            // down as before when no body outside the crew is under it.
-            None if last && self.probe_out(activity) => match self.carries.remove(&activity) {
-                Some(k) if self.release_onto(c, &k, here.map(|h| h.0)).is_empty() => {
-                    self.kept.remove(&activity);
-                    Some(k)
+            // down as before when no body outside the crew is under it; never where its guard refused it (#7408).
+            None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
+                match self.carries.remove(&activity) {
+                    Some(k) if self.release_onto(c, &k, here.map(|h| h.0)).is_empty() => {
+                        self.kept.remove(&activity);
+                        Some(k)
+                    }
+                    Some(k) => {
+                        self.carries.insert(activity, k);
+                        None
+                    }
+                    None => None,
                 }
-                Some(k) => {
-                    self.carries.insert(activity, k);
-                    None
-                }
-                None => None,
-            },
+            }
             kept => kept,
         };
         let Some(mut carry) = kept else {
@@ -3997,7 +3999,7 @@ impl Engine {
                             self.broke.insert(a, why);
                             let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
                             let next = format!(
-                                "set down at {},{} m; next: part take {} {}",
+                                "set down at {},{} m once its landing is judged clear; next: part take {} {}",
                                 metres(rest.x),
                                 metres(rest.z),
                                 show(a),
@@ -4222,7 +4224,7 @@ impl Engine {
                     {
                         self.broke.insert(a, why);
                         let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
-                        let words = blocked_words(k, thing, &said, rest, &aside);
+                        let words = blocked_words(k, thing, &said, rest, &aside, true);
                         self.broke_said.insert(a, words);
                         let more = thing
                             .map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
@@ -4245,7 +4247,7 @@ impl Engine {
                     Ok(()) => {
                         let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
                         self.broke_said
-                            .insert(a, blocked_words(&carry, thing, &said, rest, &aside));
+                            .insert(a, blocked_words(&carry, thing, &said, rest, &aside, false));
                         if carry.lowering() {
                             self.carries.insert(a, carry);
                         }
@@ -6721,21 +6723,30 @@ impl Engine {
     }
 
     /// Whether crew `activity`'s load is about to go down (#7408): its landing judged off the clock now, or kept as it
-    /// was and last judged clear (it goes down on the next tick). A last member's leave waits for it, as for a lowering.
-    fn judging(&self, activity: Id) -> bool {
+    /// was and judged clear within [`PROBE_KEPT`] of `now` (it goes down on the next tick). A last member's leave waits
+    /// for it, as for a lowering.
+    fn judging(&self, activity: Id, now: Micros) -> bool {
         self.probe_out(activity)
             || (self.kept.contains_key(&activity)
                 && self
                     .probes
                     .get(&activity)
                     .and_then(|p| p.last())
-                    .is_some_and(|p| matches!(p.answer, Some((_, Ok(()))))))
+                    .is_some_and(|p| matches!(p.answer, Some((t, Ok(()))) if now - t < PROBE_KEPT)))
     }
 
-    /// Whether any crew's load is being judged off the clock or about to go down once judged clear (#7408): the
-    /// world is not still meanwhile, so its answer is read and the load goes down without another act to wake it.
+    /// Whether any crew's landing is being judged off the clock (#7408): the world is not still meanwhile, so its
+    /// answer is read before it sleeps.
     pub fn landing_judged(&self) -> bool {
-        self.carries.keys().any(|a| self.judging(*a))
+        self.carries.keys().any(|a| self.probe_out(*a))
+    }
+
+    /// Whether any place of crew `activity`'s landing was refused by its guard (#7408): a last member's leave never
+    /// brings it straight down then; it is left where it is held.
+    fn landing_refused(&self, activity: Id) -> bool {
+        self.probes
+            .get(&activity)
+            .is_some_and(|p| p.iter().any(|x| matches!(x.answer, Some((_, Err(_))))))
     }
 
     /// Whether crew `activity`'s landing is being judged off the clock (#7353): a probe of it out, its answer not back.
@@ -8680,6 +8691,7 @@ fn blocked_words(
     said: &str,
     rest: Vec3,
     aside: &[[i64; 2]],
+    judged: bool,
 ) -> String {
     let what = thing.map_or_else(
         || format!("the load met fixed geometry ({said})"),
@@ -8696,9 +8708,14 @@ fn blocked_words(
         ),
     };
     format!(
-        "{what}; set down at {},{} m; next: {again}{then}",
+        "{what}; set down at {},{} m{}; next: {again}{then}",
         metres(rest.x),
-        metres(rest.z)
+        metres(rest.z),
+        if judged {
+            " once its landing is judged clear"
+        } else {
+            ""
+        }
     )
 }
 
