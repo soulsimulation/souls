@@ -68,9 +68,17 @@ function trianglesOf(mesh: THREE.SkinnedMesh, out: Tri[], camera: THREE.Vector3,
 
 /** A straight-on head-and-shoulders portrait of the look as an 8-bit RGB PNG (PORTRAIT_SIZE square). */
 /** `soulId` picks the background tint (portraitTint); without one the background is the first tint. */
-export async function humanoidPortraitPNG(kit: HumanoidKit, params: unknown, size = PORTRAIT_SIZE, view: 'portrait' | 'full' | 'side' = 'portrait', soulId = ''): Promise<Uint8Array> {
+/** `pose` (for look sheets, tools/humanoid/render-looks.mjs): `yaw` turns the camera that many degrees about the body's
+ *  vertical axis (35 is three-quarter); `clip` at `time` seconds poses the body. Without them the output is today's, byte for byte. */
+export type PortraitPose = {yaw?: number; clip?: string; time?: number};
+export async function humanoidPortraitPNG(kit: HumanoidKit, params: unknown, size = PORTRAIT_SIZE, view: 'portrait' | 'full' | 'side' = 'portrait', soulId = '', pose: PortraitPose = {}): Promise<Uint8Array> {
   const look = resolveLook(params), template = await kit.template(look), rig = createRig(template);
-  rig.mixer.update(0.01); rig.holder.updateMatrixWorld(true);
+  if (pose.clip) {
+    const clip = THREE.AnimationClip.findByName(template.gltf.animations, pose.clip);
+    if (!clip) throw Error(`portrait: no clip ${pose.clip} (have ${template.gltf.animations.map(a => a.name).join(', ')})`);
+    rig.mixer.stopAllAction(); const action = rig.mixer.clipAction(clip); action.play(); action.time = pose.time ?? 0.01; rig.mixer.update(0);
+  } else rig.mixer.update(pose.time ?? 0.01);
+  rig.holder.updateMatrixWorld(true);
   const meshes: THREE.SkinnedMesh[] = []; rig.model.traverse(o => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(o as THREE.SkinnedMesh); });
   const headBone = rig.model.getObjectByName('Head'); if (!headBone) throw Error('portrait: rig has no Head bone');
   // The body faces +x (createRig). Frame the face, never hair or hats (a mohawk, a hat or the shoulders may be cut off, as in
@@ -85,6 +93,10 @@ export async function humanoidPortraitPNG(kit: HumanoidKit, params: unknown, siz
   const fullSpan = 2.1, viewSpan = view === 'portrait' ? span : fullSpan, viewY = view === 'portrait' ? cy : 0.98, dist = (viewSpan / 2) / tanH;
   const fwd = view === 'side' ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(-1, 0, 0), right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
   const cam = view === 'side' ? new THREE.Vector3(hp.x, viewY, cz + dist) : new THREE.Vector3(hp.x + dist, viewY, cz);
+  if (pose.yaw) { // turn the camera about the vertical through the head; yaw 0 keeps the exact path above
+    const turn = new THREE.Matrix4().makeRotationY(pose.yaw * Math.PI / 180);
+    fwd.applyMatrix4(turn); right.applyMatrix4(turn); cam.set(cam.x - hp.x, 0, cam.z - cz).applyMatrix4(turn).add(new THREE.Vector3(hp.x, viewY, cz));
+  }
   for (const mesh of meshes) trianglesOf(mesh, tris, cam, pattern);
   const S = size * 2, depth = new Float32Array(S * S).fill(Infinity), rgb = new Float32Array(S * S * 3);
   const bg = linear(portraitTint(soulId));
