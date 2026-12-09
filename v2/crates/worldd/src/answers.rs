@@ -1480,8 +1480,9 @@ struct Clock {
     /// Each follow activity running (0.135 G2): its follower and the `souls:follow` order kept for it, by intent.
     follows: BTreeMap<Id, (Id, Id)>,
     /// Each carrier keeping its place from its crew's front (moving-group rule 3), by (carry, carrier): the
-    /// `souls:follow` order kept for it, by intent, the front's walk it was made for, and whether it turns.
-    carry_follows: BTreeMap<(Id, Id), (Id, Id, bool)>,
+    /// `souls:follow` order kept for it, by intent, the front's walk it was made for, whether it turns, and the place
+    /// from the front it keeps (`Keeps::place`).
+    carry_follows: BTreeMap<(Id, Id), (Id, Id, bool, [i64; 2])>,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
@@ -6142,7 +6143,7 @@ impl Clock {
                 .copied()
                 .collect();
             for k in crew {
-                let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+                let Some((order, ..)) = self.carry_follows.remove(&k) else {
                     continue;
                 };
                 if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -6173,7 +6174,7 @@ impl Clock {
             .copied()
             .collect();
         for k in gone {
-            let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+            let Some((order, ..)) = self.carry_follows.remove(&k) else {
                 continue;
             };
             if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -6183,7 +6184,7 @@ impl Clock {
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
         // its carrier is still in the carry.
         self.carry_follows
-            .retain(|(_, f), (order, _, _)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
+            .retain(|(_, f), (order, ..)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
         let basis = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -6201,18 +6202,21 @@ impl Clock {
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
                 // the turn is finished there, each place its turned one.
-                Some((_, made_for, true)) if made_for == walk && !going => (true, true),
-                Some((_, made_for, _)) if made_for == walk => continue,
-                // The front's new walk: a turn either way takes the places again; a straight one keeps them.
-                Some((order, _, turned)) => {
+                Some((_, made_for, true, _)) if made_for == walk && !going => (true, true),
+                Some((_, made_for, ..)) if made_for == walk => continue,
+                // The front's new walk: a turn either way takes the places again; a straight one keeps them, unless
+                // its place from the front is another (#7181: an end stands beyond its place on this walk).
+                Some((order, _, turned, kept)) => {
                     // #5373: an order that follows another member (the crew's last leader) is taken again from this
                     // walk's leader.
                     let same = b.orders.open(walker).is_some_and(|o| {
                         o.intent == order && o.source.target == Some(Target::Node(k.front))
                     });
-                    if same && (!going || (!turned && k.led.turn.is_none())) {
+                    let straight = !turned && k.led.turn.is_none() && kept == k.place;
+                    if same && (!going || straight) {
                         if going {
-                            self.carry_follows.insert((a, walker), (order, walk, false));
+                            self.carry_follows
+                                .insert((a, walker), (order, walk, false, kept));
                         }
                         continue;
                     }
@@ -6268,7 +6272,7 @@ impl Clock {
             match crate::orders::accept(b, &order, walker, id, now) {
                 Ok(()) => {
                     self.carry_follows
-                        .insert((a, walker), (id, walk, turn.is_some() && !finish));
+                        .insert((a, walker), (id, walk, turn.is_some() && !finish, k.place));
                 }
                 Err(r) => eprintln!(
                     "worldd: {}'s place in its carry was refused: {r}",
