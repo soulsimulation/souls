@@ -5583,8 +5583,11 @@ impl Clock {
         // kind keeps to its room); every place held, or on another floor, it is passed over before any try.
         // A seated or lying body's frame is its seat's thing: its floor is that seat's.
         let floor = b.slots.held_place(body).map_or(frame, |p| p.floor);
+        // The thing whose place the body holds stays near: its own form judges a sit asked from it (#7272).
+        let held = b.slots.held_by(body);
         let open = |t: Id| match b.slots.place(t) {
             None => true,
+            Some(_) if held == Some(t) => true,
             Some(_) => b
                 .slots
                 .free_unless(c, body, t, &|s| {
