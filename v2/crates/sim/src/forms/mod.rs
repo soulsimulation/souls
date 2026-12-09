@@ -1693,15 +1693,19 @@ impl Forms {
             .and_then(|p| p.slots.held_place(body))
             .filter(|p| p.thing == node)
             .map(|p| p.place.slot);
-        // Only a form whose one posture step is that sit (a sleep, a lie): one that rises and sits again (sit-ups on
-        // an exercise chair) keeps its steps, and is refused for its taken slot as before.
+        // Only a form whose one posture step is that sit (a sleep, a lie), in the posture the body holds there: one
+        // that rises and sits again (sit-ups on an exercise chair) keeps its steps, and is refused for its taken slot
+        // as before; so is a sit asked by a body lying there, or a lie by one sitting (#7272), never answered done in
+        // the posture it did not ask for.
+        let stance = w.places.as_ref().and_then(|p| p.slots.stance(body));
         let at_own = held_slot.filter(|held| {
             let mut posture = steps
                 .iter()
                 .filter(|s| matches!(s, Step::Sit { .. } | Step::Rise | Step::Settle { .. }));
             matches!(
                 (posture.next(), posture.next()),
-                (Some(Step::Sit { slot, on: None, stand: false, .. }), None) if slot == held
+                (Some(Step::Sit { slot, on: None, stand: false, lie }), None) if slot == held
+                    && stance == Some(if *lie { crate::controller::Stance::Lie } else { crate::controller::Stance::Sit })
             )
         });
         // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
@@ -1739,18 +1743,32 @@ impl Forms {
         // A form that seats the actor in another place of the thing it already sits in, with no rise of its own (a
         // passenger's `ride` to the helm after its `board`, #7265), moves it over there from its seat (`Slots`): its
         // walks to the thing's points are dropped, never walked by legs the seat holds, and it never leaves the thing.
-        // Only from a finished sit, never from a seat that moves with its cabin: as `Slots` takes it.
+        // Only from a finished sit, never from a seat that moves with its cabin, and only in the posture it already
+        // holds (a sit asked lying is not a move over, #7272): as `Slots` takes it.
         let seated_here = w
             .places
             .as_ref()
-            .and_then(|p| p.slots.seated_in(body))
-            .filter(|(thing, _)| *thing == node)
-            .map(|(_, slot)| slot);
-        let moves_over = seated_here.is_some_and(|held| {
+            .and_then(|p| Some((p.slots.seated_in(body)?, p.slots.stance(body)?)))
+            .filter(|((thing, _), _)| *thing == node)
+            .map(|((_, slot), stance)| (slot, stance));
+        let moves_over = seated_here.is_some_and(|(held, stance)| {
             !steps.iter().any(|s| matches!(s, Step::Rise))
-                && steps
-                    .iter()
-                    .any(|s| matches!(s, Step::Sit { slot, on: None, .. } if *slot != held))
+                && steps.iter().any(|s| match s {
+                    Step::Sit {
+                        slot,
+                        lie,
+                        stand,
+                        on: None,
+                    } => {
+                        let asks = match (lie, stand) {
+                            (true, _) => crate::controller::Stance::Lie,
+                            (_, true) => crate::controller::Stance::Stand,
+                            _ => crate::controller::Stance::Sit,
+                        };
+                        *slot != held && asks == stance
+                    }
+                    _ => false,
+                })
         });
         if node == body || in_its_slot {
             steps.retain(|s| match s {
@@ -2294,6 +2312,7 @@ impl Forms {
         tree: &Tree,
         controller: &Controller,
         mint: &mut Minter,
+        within_reach: &dyn Fn(Id) -> Option<bool>,
         run: RunId,
         at: Micros,
     ) -> Result<(), Refusal> {
@@ -2372,6 +2391,7 @@ impl Forms {
                 now: at,
                 stocks: &self.stocks,
                 timed: &self.timed,
+                within_reach,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
@@ -2529,7 +2549,11 @@ impl Forms {
             |h| fr.runner.wake(h, why),
         );
         let effect = match fr.runner.take_effect() {
-            true => self.emit(w.tree, w.controller, w.mint, run, now),
+            true => {
+                let (geometry, body) = (w.geometry, fr.body);
+                let within = move |thing: Id| geometry.within_reach(body, thing);
+                self.emit(w.tree, w.controller, w.mint, &within, run, now)
+            }
             false => Ok(()),
         };
         for t in &staged.timers {
