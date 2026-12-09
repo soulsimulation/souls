@@ -3,11 +3,11 @@
 # before it goes to main and production. The plan, durations and how to read the results are at the top of
 # team/lanes/rec.md and in docs/god/MERGE-GUIDE.md §8.
 #
-#   tools/test-harness/one-validation.sh <outDir> [--baseline <tree at the previous production source>] [--skip V7,V8,…]
+#   tools/test-harness/one-validation.sh <outDir> [--baseline <tree at the previous production source>] [--skip V7,…]
 #
-# Optional defaults: SUITE_BASELINE and SUITE_DESCRIPTORS; --baseline overrides SUITE_BASELINE.
+# Optional default: SUITE_BASELINE; --baseline overrides it.
 # Ports: 5400–5449 only (port-remap moves Codex-era 4930–4969 test ports to 5400–5439, one step at a time).
-# Never touches 4930–4970/4986/4987. Production data is only ever copied read-only (V8). Chrome steps take the lease.
+# Never touches 4930–4970/4986/4987. Chrome steps take the lease.
 # Steps run strictly one after another, so at most one heavy job is ever running.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -18,7 +18,6 @@ while [ $# -gt 0 ]; do case "$1" in --baseline) BASELINE="$2"; shift;; --skip) S
 mkdir -p "$OUT"; SUM="$OUT/SUMMARY.tsv"; echo -e "step\texit\tseconds\tlog" > "$SUM"
 export SUITE_COVERAGE_DIR="$OUT"
 REMAP="--import=$ROOT/tools/test-harness/port-remap.mjs"
-DESCRIPTORS="${SUITE_DESCRIPTORS:-<team>/pm-integration/auth-account-20261009/runtime-modern-context-prep-001}"
 cd "$ROOT" || exit 1
 # Fan-out (modal_suite.py runs step groups in separate containers, then merges SUMMARY rows and logs):
 #   SUITE_ONLY=V1-types,V3-packages,…  run only these steps (rows for nothing else); the cheap V2 builds still run
@@ -33,10 +32,6 @@ step() {  # step <id> <seconds> <command…>
   case ",$SKIP," in *",${id%%-*},"*|*",$id,"*) echo -e "$id\tSKIP\t0\t-" >> "$SUM"; return;; esac
   local s=$(date +%s); echo "== $id: $*"
   perl -e 'alarm shift; exec @ARGV' "$t" "$@" > "$OUT/$id.log" 2>&1; local rc=$?
-  if [[ "$id" == V6-* ]]; then
-    node "$ROOT/tools/test-harness/e2e-receipt.mjs" "$id" "$ROOT" "$OUT" "$s" >> "$OUT/$id.log" 2>&1
-    local report_rc=$?; [ "$rc" -ne 0 ] || rc=$report_rc
-  fi
   echo -e "$id\t$rc\t$(( $(date +%s) - s ))\t$OUT/$id.log" >> "$SUM"; tail -n 3 "$OUT/$id.log" | cut -c1-240
 }
 skipped() { case ",$SKIP," in *",$1,"*) return 0;; esac; return 1; }
@@ -59,8 +54,7 @@ step V2-build-worlds 900 bash -c "cd apps/web && npx vite build --base /worlds/ 
 # V3 package and engine suites (no ports)
 # Preserve actual executed-file proof for harness tests, including baseline loader repairs.
 step V3-harness 1200 node --test --test-reporter=tap --test-reporter="$ROOT/tools/test-harness/file-reporter.mjs" --test-reporter-destination=stdout --test-reporter-destination="$OUT/V3-harness-files.jsonl" --test-concurrency=1 tools/test-harness/*.test.mjs
-# lane WALK: no place of the fixed world fixtures / a fresh Eden 2026 genesis less walkable than tools/test-harness/walk/baseline
-step V3-walk 900 node --test --test-reporter=tap --test-concurrency=1 tools/test-harness/walk/walk-gate.test.mjs
+# V3-walk (the old engine's walk audit on old-server fixtures) left with apps/server (#7135).
 # lane BUDGET: no web chunk (or the total) of the build V2-build-root just made >= 10% over tools/test-harness/bundle-budget/baseline.json
 step V3-bundle 600 node --test --test-reporter=tap --test-concurrency=1 tools/test-harness/bundle-budget/budget.test.mjs tools/test-harness/bundle-budget/bundle-gate.test.mjs
 step V3-packages 2400 bash tools/test-harness/package-suite.sh
@@ -88,23 +82,11 @@ if [ "$BASELINE" != none ]; then
   step V4-web-baseline 900 bash "$BASELINE/tools/test-harness/web-suite.sh"
 fi
 # V5 (the old server's suite) left with apps/server (#2839).
-# V6 new worlds: god + Soul e2es (real servers, fake minds, $0), Clerk via synthetic issuer, under /worlds
-step V6-scenarios 1500 node tools/god-skill/e2e/scenarios.mjs --port 5420
-step V6-party 1500 node tools/god-skill/e2e/party.mjs --no-shots --port 5421
-step V6-souls-r2 1500 node tools/god-skill/e2e/souls-r2.mjs --no-shots --port 5422
-step V6-join-clerk 900 node tools/god-skill/e2e/join.mjs --mode clerk --base /worlds --port 5425 --range 5426-5429
-step V6-join-dev 900 node tools/god-skill/e2e/join.mjs --mode dev --no-shots --port 5430 --range 5431-5434
-for e in souls-ux mars-two lm-two; do [ -f tools/god-skill/e2e/$e.mjs ] && step V6-$e 1500 node tools/god-skill/e2e/$e.mjs --no-shots --port 5423; done
+# V6 (the god-skill e2es on the old server or the launcher's old-engine mode) left with apps/server (#7135).
 # V7 real input in real Chrome (lease, GPU), dpr 1 and 2
-#   old worlds: local root-path eden/mars/LM from this tree (5401-5403) beside the baseline tree (5411-5413)
 #   new world:  launcher under /worlds (5441, children 5442-5444): home → New world → arrival, camera, Join line
 #   God modal:  its own launcher under /worlds (5445, children 5446-5447): tools/god-skill/e2e/launcher.mjs
 if ! skipped V7 && want V7; then
-OLD_WORLDS_OUT="$OUT/old-worlds" node tools/test-harness/old-worlds.mjs "$ROOT" 5401 head > "$OUT/V7-servers-head.log" 2>&1 & P1=$!
-OLD_WORLDS_OUT="$OUT/old-worlds" node tools/test-harness/old-worlds.mjs "$BASELINE" 5411 base > "$OUT/V7-servers-base.log" 2>&1 & P2=$!
-for p in 5403 5413; do for i in $(seq 1 90); do curl -s -m 2 "http://127.0.0.1:$p/w/littlemartians/v1/config" >/dev/null && break; sleep 2; done; done
-export WALK_BUILDS='{"base":5411,"head":5401}'; step V7-old-worlds 1800 node tools/test-harness/walk-old.mjs "$OUT/V7-old-worlds"
-kill $P1 $P2 2>/dev/null; sleep 3
 node tools/world-launcher/launcher.mjs --port 5441 --range 5442-5444 --data "$OUT/launcher-data" --base /worlds --web "$ROOT/.lane/web-worlds" --mars-web "$ROOT/.lane/mars-web" --dev-auth > "$OUT/V7-launcher.log" 2>&1 & P3=$!
 for i in $(seq 1 30); do curl -s -m 2 http://127.0.0.1:5441/worlds/__sim/worlds.json >/dev/null && break; sleep 1; done
 step V7-new-world 1800 node tools/test-harness/walk-new.mjs http://127.0.0.1:5441 "$OUT/V7-new-world"
@@ -113,7 +95,6 @@ kill $P3 2>/dev/null; sleep 3
 # the God modal (B8, the rewritten launcher e2e): Connect, pairing, a command acked, undo/redo, weather, Forsake; own launcher
 step V7-god-modal 900 node tools/god-skill/e2e/launcher.mjs --port 5445 --range 5446-5447 --web "$ROOT/.lane/web-worlds" --mars-web "$ROOT/.lane/mars-web" --out "$OUT/V7-god-modal"
 fi
-# V8 old-world data safety: production histories copied READ-ONLY, booted check-only on the baseline and on HEAD
-step V8-history-boot 3600 node tools/test-harness/history-boot-compare.mjs --descriptors "$DESCRIPTORS" --baseline "$BASELINE" --candidate "$ROOT" --out "$OUT/V8-history" --worlds mars,littlemartians,eden
+# V7-old-worlds and V8 (old worlds and their histories on the old server) left with apps/server (#7135).
 
 echo; echo "== SUMMARY ($SUM)"; column -t -s $'\t' "$SUM"; echo "leftover listeners in 5400-5449:"; busy

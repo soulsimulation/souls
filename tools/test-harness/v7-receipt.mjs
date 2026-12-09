@@ -1,4 +1,4 @@
-// Judge the V7 walk reports. node v7-receipt.mjs <outDir> <root> <rcOld> <rcNew> <rcGod> <rcApprove> <rcWindow>  → v7-receipt.json, exit 0 only on pass.
+// Judge the V7 walk reports. node v7-receipt.mjs <outDir> <root> <rcNew> <rcGod> <rcApprove> <rcWindow>  → v7-receipt.json, exit 0 only on pass.
 // god = the God modal e2e (tools/god-skill/e2e/launcher.mjs, <outDir>/god/report.json): every one of its checks must be there and pass.
 import { isMain } from '../lib/is-main.mjs';
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';import {execFileSync} from 'node:child_process';import {resolve} from 'node:path';
@@ -9,19 +9,10 @@ export const APPROVE_SCENARIOS=['desktop-dpr1-returning-god','desktop-dpr2-new-g
 // (create-soul --for CODE) comes up top right in the open window; Approve, Ask again, Refuse, one sounding tab.
 export const WINDOW_CHECKS=['A1','A2','A3','A4','A5a','A5','A6','A7','A8','A8b','A10','A9','B1','B2','B3','B4','B5','C1','C2','C3','D1'];
 export const GOD_CHECKS=['A1','A2','A3','A4','B1','C1','D1','D2','E1','F1','G1','G2','G3','G4','G5','H1','Z'];
-export function judge({old,fresh,god,approve,window:win,rcOld=0,rcNew=0,rcGod=0,rcApprove=0,rcWindow=0}){
+// The old worlds' walk (walk-old.mjs on old-worlds.mjs) left with apps/server (#7135).
+export function judge({fresh,god,approve,window:win,rcNew=0,rcGod=0,rcApprove=0,rcWindow=0}){
   const checks=[];const add=(id,ok,detail)=>checks.push({id,ok:!!ok,detail});
-  add('walk-old exit',rcOld===0,`rc=${rcOld}`);add('walk-new exit',rcNew===0,`rc=${rcNew}`);
-  const worlds=['eden','mars','littlemartians'];
-  for(const dpr of [1,2])for(const w of worlds){
-    const r=(old||[]).find(x=>x.world===w&&x.dpr===dpr);const id=`old ${w} dpr${dpr}`;
-    if(!r){add(id,false,'no run');continue;}
-    const g=r.geometry||{},buf=g.buffer,css=g.canvasCss;
-    add(`${id} arrived`,r.ui?.revealed==='true'&&!r.ui?.arrival,JSON.stringify({revealed:r.ui?.revealed,arrival:r.ui?.arrival}));
-    add(`${id} canvas dpr`,css&&buf&&buf[0]>=css[0]*dpr*0.9,JSON.stringify({css,buf}));
-    add(`${id} no page errors`,(r.errors||[]).length===0,(r.errors||[]).join(' | ').slice(0,300));
-    const moved=Object.values(r.input||{}).filter(Boolean).length;add(`${id} input moves camera`,moved>=2,`${moved}/4 ${JSON.stringify(r.input)}`);
-  }
+  add('walk-new exit',rcNew===0,`rc=${rcNew}`);
   for(const dpr of [1,2]){
     const r=(fresh?.runs||[]).find(x=>x.dpr===dpr);const id=`new-world dpr${dpr}`;
     if(!r){add(id,false,'no run');continue;}
@@ -40,8 +31,8 @@ export function judge({old,fresh,god,approve,window:win,rcOld=0,rcNew=0,rcGod=0,
   return {status:checks.every(c=>c.ok)?'pass':'fail',checks};
 }
 if(isMain(import.meta.url)){
-  const [out,root,rcOld,rcNew,rcGod,rcApprove,rcWindow]=process.argv.slice(2);const rd=p=>existsSync(p)?JSON.parse(readFileSync(p,'utf8')):null;
-  const j=judge({old:rd(resolve(out,'old/report.json')),fresh:rd(resolve(out,'new/report.json')),god:rd(resolve(out,'god/report.json')),approve:rd(resolve(out,'approve/report.json')),window:rd(resolve(out,'window/report.json')),rcOld:Number(rcOld),rcNew:Number(rcNew),rcGod:Number(rcGod??1),rcApprove:Number(rcApprove??1),rcWindow:Number(rcWindow??1)});
+  const [out,root,rcNew,rcGod,rcApprove,rcWindow]=process.argv.slice(2);const rd=p=>existsSync(p)?JSON.parse(readFileSync(p,'utf8')):null;
+  const j=judge({fresh:rd(resolve(out,'new/report.json')),god:rd(resolve(out,'god/report.json')),approve:rd(resolve(out,'approve/report.json')),window:rd(resolve(out,'window/report.json')),rcNew:Number(rcNew),rcGod:Number(rcGod??1),rcApprove:Number(rcApprove??1),rcWindow:Number(rcWindow??1)});
   const sha=execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
   const dirty=execFileSync('git',['-C',root,'status','--porcelain','--untracked-files=no'],{encoding:'utf8'}).trim()!=='';
   const receipt={schemaVersion:1,step:'V7',source:sha,dirty,at:new Date().toISOString(),ports:'5870-5879',...j,failed:j.checks.filter(c=>!c.ok).map(c=>c.id)};

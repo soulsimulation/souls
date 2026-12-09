@@ -11,22 +11,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // This is the CPU-only contract, not a discovery list supplied by a candidate.
 export const REQUIRED_STEPS = [
   'V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-packages',
-  'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web',
-  'V6-scenarios', 'V6-party', 'V6-souls-r2',
-  'V6-join-clerk', 'V6-join-dev', 'V6-mars-two', 'V6-lm-two',
+  'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-bundle', 'V4-web',
 ];
 // The launcher e2e (tools/god-skill/e2e/launcher.mjs) is not a CPU gate step: Z3 (2026-10-20) took the stale V6-launcher out;
 // GT (B8, 2026-10-20) rewrote it against the one-view God modal and it runs in V7 (v7-walks.sh), in real Chrome.
-// V3-walk (lane WALK, 2026-10-21): walkability of fixed world fixtures + a fresh Eden 2026 genesis against tools/test-harness/walk/baseline.
+// V3-walk (the old engine's walk audit on old-server fixtures), the V6 e2es (the old server, or the launcher's
+// old-engine mode) and V8 (old worlds' histories booted on the old server) left the contract with apps/server (#7135).
 // V3-bundle (lane BUDGET, 2026-10-22): web chunk/total sizes of V2-build-root's apps/web/dist against tools/test-harness/bundle-budget/baseline.json.
-const TAP_STEPS = new Set(['V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web']);
+const TAP_STEPS = new Set(['V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-bundle', 'V4-web']);
 // V5-server-full (the old server's suite) left the contract with apps/server (#2839).
 export const REQUIRED_PACKAGES = ['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'engine-native', 'conformance'];
 /** Runs made before 2026-10-16 name the EF4 conformance package by its old directory, packages/catalog. */
 const PACKAGE_ALIASES = { catalog: 'conformance' };
 const STEP_EXCLUSIONS = new Set(); // No step is excluded whole any more (the launcher e2e moved to V7, see above).
-const CASE_STEPS = new Set(REQUIRED_STEPS.filter(step => step.startsWith('V6-')));
-const EXPECTED_SKIP = ['V7', 'V8'];
+const EXPECTED_SKIP = ['V7'];
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const key = (step, id) => `${step}\u0000${id}`;
@@ -133,7 +131,6 @@ export function validateQuarantine(manifest) {
   for (const e of manifest.entries) {
     if (![e.step, e.id, e.reason, e.owner].every(v => typeof v === 'string' && v.trim())) throw Error('every quarantine needs step, id, reason and owner');
     if (!REQUIRED_STEPS.includes(e.step)) throw Error(`unknown quarantine step ${e.step}`);
-    if (CASE_STEPS.has(e.step)) throw Error(`V6 scenario failures cannot be quarantined: ${e.step}`);
     if (!['fail', 'skip', 'todo'].includes(e.status || 'fail')) throw Error(`invalid quarantine status ${e.status}`);
     if (e.kind === 'step' ? (!STEP_EXCLUSIONS.has(e.step) || e.id !== '*') : (e.id === '*' || e.kind && e.kind !== 'test')) throw Error(`invalid broad quarantine ${e.step}/${e.id}`);
     const k = key(e.step, e.id);
@@ -156,7 +153,6 @@ export function validateRenames(manifest) {
     if (!e.removed && (![e.step, e.from, e.reason].every(text) || !Array.isArray(to) || !to.length || !to.every(text))) throw Error('every rename needs step, from, to (an id or a list of ids) and reason');
     if (typeof e.pr !== 'string' || !/^#\d+$/.test(e.pr)) throw Error(`rename ${e.step}/${e.from}: pr must be "#<number>"`);
     if (!REQUIRED_STEPS.includes(e.step)) throw Error(`unknown rename step ${e.step}`);
-    if (CASE_STEPS.has(e.step)) throw Error(`V6 scenarios cannot be renamed away: ${e.step}`);
     if (to.includes(e.from) || new Set(to).size !== to.length) throw Error(`rename ${e.step}/${e.from}: replacements must be distinct from it and from each other`);
     const k = key(e.step, e.from);
     if (out.has(k)) throw Error(`duplicate rename ${e.step}/${e.from}`);
@@ -196,7 +192,6 @@ export function readRun(dir, expected, manifest, requiredSteps = REQUIRED_STEPS,
       const fields = line.split('\t');
       if (fields.length !== 4) { errors.push(`malformed summary row: ${line}`); continue; }
       const [step, exit, seconds, remoteLog] = fields;
-      if (step === 'V8-history-boot' && exit === 'SKIP') continue;
       if (!requiredSteps.includes(step) || steps[step]) { errors.push(`unexpected/duplicate step: ${step}`); continue; }
       if (!/^\d+$/.test(seconds)) errors.push(`${step}: invalid elapsed time`);
       const item = steps[step] = { exit, tests: [], log: remoteLog === '-' ? null : join(dir, 'out/suite', basename(remoteLog)) };
@@ -211,23 +206,7 @@ export function readRun(dir, expected, manifest, requiredSteps = REQUIRED_STEPS,
       let raw;
       try { raw = read(item.log); if (!raw.trim() && step !== 'V1-types') errors.push(`${step}: empty log`); }
       catch { errors.push(`${step}: missing log`); continue; }
-      if (CASE_STEPS.has(step)) {
-        try {
-          const cases = JSON.parse(read(join(dir, `out/suite/${step}-cases.json`)));
-          if (cases.schemaVersion !== 1 || cases.completed !== true || !Array.isArray(cases.steps) || !cases.steps.length || !Array.isArray(cases.harnessFailures) || typeof cases.sourceReport !== 'string' || !cases.sourceReport) errors.push(`${step}: missing/incomplete scenario case inventory`);
-          else {
-            const seen = new Set();
-            for (const c of cases.steps) {
-              if (typeof c.id !== 'string' || !c.id || !['pass', 'fail'].includes(c.status) || seen.has(c.id)) { errors.push(`${step}: malformed/duplicate scenario case`); continue; }
-              seen.add(c.id); item.tests.push({ id: c.id, status: c.status, aggregate: false, directive: '' });
-            }
-            if (cases.harnessFailures.length) errors.push(`${step}: scenario harness failures: ${cases.harnessFailures.join(', ')}`);
-            const failures = item.tests.filter(t => t.status === 'fail');
-            if (Number(exit) === 0 && failures.length) errors.push(`${step}: scenario failures hidden by zero exit`);
-            if (Number(exit) !== 0 && !failures.length && !cases.harnessFailures.length) errors.push(`${step}: nonzero exit without scenario failure evidence`);
-          }
-        } catch (e) { errors.push(`${step}: missing/invalid scenario case inventory: ${e.message}`); }
-      } else if (TAP_STEPS.has(step)) {
+      if (TAP_STEPS.has(step)) {
         const tap = parseTap(raw, step); item.tests = tap.tests; errors.push(...tap.errors);
         if (step === 'V3-packages') {
           const alias = (p) => PACKAGE_ALIASES[p] ?? p;
@@ -358,7 +337,7 @@ export function compareRuns(baseline, candidate, manifest, candidateSourceFiles 
 
 const MODAL_URL = /https?:\/\/\S*modal\.(?:com|run)\S*/g, BLOCK_LINES = 400;
 /** The output of each new failure (#5817), written beside the receipt as new-failures.txt so a blocked gate says why a
- * test failed: its TAP block from the candidate's step log, or, for a step without TAP (V6 scenarios) or an id not
+ * test failed: its TAP block from the candidate's step log, or, for a step without TAP or an id not
  * found there, the log lines around its name. Modal URLs are removed as the workflow's driver tails are. It decides
  * nothing: the receipt and its rules are unchanged. */
 export function newFailureOutput(receipt, read = path => readFileSync(path, 'utf8')) {
@@ -650,7 +629,7 @@ export function cacheAdd(runDir, { root = ROOT, cacheDir = defaultCacheDir(root)
     if (only && only.some(step => !REQUIRED_STEPS.includes(step))) throw Error(`steps-only run names an unknown step: ${only.filter(step => !REQUIRED_STEPS.includes(step)).join(', ')}`);
     run = readRun(runDir, { schemaVersion: 1, sourceSha: meta.sourceSha, harnessRef: meta.harnessRef, harnessTree, harnessArchiveSha256: sha256(archive), node: meta.node, ...(only && { only }) }, manifest, only || REQUIRED_STEPS, { root });
     // On its own terms, the run must pass as a gate baseline: every failure, skip and TODO has its exact quarantine,
-    // no test file failed to load and no V6 scenario failed (compareRuns of the run with itself, on its own source tree).
+    // and no test file failed to load (compareRuns of the run with itself, on its own source tree).
     const sourceFiles = new Set(gitAt(root, 'ls-tree', '-r', '--name-only', meta.sourceSha).split('\n'));
     if (!run.errors.length) run.errors.push(...compareRuns(run, run, manifest, sourceFiles).blockers.map(b => `run: ${b}`));
     // A gate receipt beside the run (a gate's baseline/ or candidate/) must name it and have passed. A bare
@@ -676,17 +655,15 @@ export function cacheAdd(runDir, { root = ROOT, cacheDir = defaultCacheDir(root)
 // always takes the default `--scope full`. Paths no rule names (root files, lockfile, mars/, worlds/, vendor/, infra/,
 // e2e/, .github/ ...) select the full contract; docs and other tools never gate (the CPU contract does not cover them),
 // except the tools directories whose own tests or e2es are contract steps.
-const V6_STEPS = REQUIRED_STEPS.filter(step => step.startsWith('V6-'));
-const STEP_SETS = { V1: ['V1-types'], V2: ['V2-build-root', 'V2-build-worlds'], V4: ['V4-web'], V6: V6_STEPS };
+const STEP_SETS = { V1: ['V1-types'], V2: ['V2-build-root', 'V2-build-worlds'], V4: ['V4-web'] };
 export const SCOPE_RULES = [
   ['apps/web/', ['V1', 'V2', 'V3-bundle', 'V4']],
   // Owned music inputs feed the generated web playlist as well as package composition checks.
   ['packages/music/', ['V1', 'V2', 'V3-bundle', 'V3-packages', 'V4']],
-  // V3-walk audits fixed world fixtures and a fresh Eden genesis, which the packages produce. CI runs no mars engine
-  // job any more (#2839), so no path picks V3-mars-engine here; a full gate still runs it while mars/ stands.
-  ['packages/', ['V1', 'V3-packages', 'V3-walk']],
+  // CI runs no mars engine job any more (#2839), so no path picks V3-mars-engine here; a full gate still runs it while
+  // mars/ stands.
+  ['packages/', ['V1', 'V3-packages']],
   ['tools/client-eval/', ['V3-client-cli']],
-  // The V6 e2es start the old server; no CI job runs them, so no path picks them (a full gate still lists them, #2839).
   ['tools/world-launcher/', ['V3-launcher-unit']],
   // The page, its tests and the packages import tools/god-skill (kits, vocabularies, the world compiler's legacy core).
   ['tools/god-skill/', ['V1', 'V3-packages', 'V4']],
@@ -723,9 +700,9 @@ export function scopeFor(files) {
 //   - each job's log shows complete node test summaries, and every skipped or todo test in it is quarantined for the
 //     step (a skip passes CI, but the gate counts it as unproved).
 // CI runs Node 22, so another --node takes no evidence. Not covered, on purpose: V2-build-worlds (CI builds only the
-// root base), V3-harness, V3-walk (no CI job), V3-bundle (CI runs the budget comparison, not the bundle tests),
+// root base), V3-harness, V3-bundle (CI runs the budget comparison, not the bundle tests),
 // V3-packages (CI's `pnpm -r test` misses protocol and engine-native), V3-mars-engine (CI skips the full campus
-// re-extraction), V6 (no CI job runs the scenarios).
+// re-extraction).
 export const CI_COVERED = {
   'V1-types': { jobs: ['types-web'], command: 'pnpm typecheck', defs: ['package.json#typecheck'], tests: false },
   'V2-build-root': { jobs: ['types-web'], command: 'pnpm --filter @souls/web build', defs: [], tests: false },

@@ -331,11 +331,12 @@ screenshots or transcripts. Machines without the original run folders can then r
 
 ## Timed runs
 
-Timed runs without a model (the walk gate, the scripted Soul eval, the eval's load mode, the capacity bench's client
-load, the meetup workload, the slopes tick profile) go to the `souls-timed` self-hosted runners through the manual
-`timed-run` workflow (`.github/workflows/timed-run.yml`): `ref`, `command` (`walk`, `eval-scripted`, `eval-load`,
-`bench-client`, `meetup` or `slopes-profile`), `repeats` (1 to 3) and allowlisted `args`. Each runner has cores of its
-own and takes one job; a run records its starting load and does not start while its own cores are busy. The last four
+Timed runs without a model (the scripted Soul eval, the eval's load mode, the viewers bench, the page with many Souls,
+a proof clip, an Engine v2 bench) go to the `souls-timed` self-hosted runners through the manual `timed-run` workflow
+(`.github/workflows/timed-run.yml`): `ref`, `command` (`eval-scripted`, `eval-load`, `viewers`, `clip`, `page`,
+`v2-bench`, `check-0132` or `away-scale`), `repeats` (1 to 3) and allowlisted `args`. The walk gate and the counted
+scenario kits went with the old engine (#7135). Each runner has cores of its
+own and takes one job; a run records its starting load and does not start while its own cores are busy. The split commands (`eval-load`, `viewers`, `page`)
 put the world on two of the runner's physical cores and the load generator on the rest (one on a three-core runner, two
 on a four-core one), the split recorded in `timed-run.json`. For those, `cores` sets a core plan instead:
 `world=N` or `world=N,launcher=M` physical cores, with the load drivers on the rest. The launcher processes are then
@@ -363,35 +364,20 @@ on a timed runner rather than a loaded workstation. `args` is `--bin <name>`, a 
 `v2/tools/bench/Cargo.toml`, then optionally `--` and the bench's own arguments, plain tokens of letters, digits and
 `. _ = / -` only (at most 20). The job installs the toolchain `v2/rust-toolchain.toml` pins with rustup in its per-run
 directory, builds the bench in release (untimed), then runs `cargo run -p bench --release --locked --bin <name> -- <args>`
-from `v2/` once per repeat, on the runner's own cores as `walk` does. Each repeat's stdout (the bench's table) is in the
+from `v2/` once per repeat, on the runner's own cores. Each repeat's stdout (the bench's table) is in the
 job summary, and the artifact `timed-run-v2-bench-<run>` holds `v2-bench-build.log`, `v2-bench-r<k>.log` and
 `timed-run.json` (each repeat's exit code, wall time, CPU count and the 1- and 5-minute load at its start and end).
 A bench that reads generated inputs names a prep after the bin: `--prep eden-facts` (#3185) installs the ref's
-packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 and N18's labels of today's
-engine (`.github/scripts/v2-prep/eden-labels.ts`, run against the ref) into the per-run directory; the bench's
-arguments name them `@facts` and `@labels`. The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
+packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 into the per-run directory; the
+bench's arguments name it `@facts` (N18's labels of the old engine, `@labels`, went with it). The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
 input's size and SHA-256. N15's scene:
-`gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts @labels uniform 1 1000 600'`.
+`gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts uniform 1 1000 600'`.
 To test a change to the workflow itself, dispatch with `--ref` set to its branch:
 `gh workflow run timed-run.yml -f ref=agent/2697-view-tier -f command=v2-bench -f args='--bin view-tier -- 400 2' -f repeats=2`.
 
 The runners use a dedicated, unprivileged account: the
 args allowlist is not a security boundary, since a branch's own scripts run. Live-model seats and GPU work stay on a
 workstation.
-
-A counted scenario playtest (a T3 change's two repeats per arm) runs on runners in parallel instead of the workstation
-lock. Declare the bar on the issue first, as for a workstation run: the scenario, `base` and candidate branches, the
-items, the pass rule per cell and the load rule. Then dispatch `command=counted`, `ref` = the candidate branch,
-`base` = the base branch (`main` or an `agent/<name>` branch), `repeats` = cells per arm and
-`args=--scenario stair-foot`, with `runner=hosted` (the GitHub-hosted runners) or `souls-timed`:
-`gh workflow run timed-run.yml -f command=counted -f ref=agent/<n>-x -f base=main -f repeats=2 -f args='--scenario stair-foot' -f runner=hosted`.
-Each cell (`base-1`, `cand-1`, `base-2`, …) is its own job on its own runner, all at once. Its artifact
-`timed-run-counted-<run>-<cell>` holds the files the workstation session writes: `counted/<cell>/run.json`, its log,
-`<cell>.scores.json`, `<cell>.class.json` and the replay's `probe.log`. `timed-run.json` records the commit, the kit's
-sha256s, and the 1- and 5-minute load at the start and end of the cell with the runner's CPU count. The kit comes from
-`tools/playtest/counted/<scenario>/` at the workflow's commit, so both arms run the same bytes. The stair kit is #1367's
-declared kit byte for byte. Its starting load is recorded, not gated, since the items pass or fail. Pair `base-k` with
-`cand-k` and score them by the declared rule.
 
 ## Request ceilings on local test worlds
 
