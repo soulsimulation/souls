@@ -391,6 +391,92 @@ fn t7283_a_token_is_handed_again_only_to_its_secret_while_current_and_unused() {
     );
 }
 
+/// #7297: the sealed copy is ChaCha20-Poly1305's: a row with one byte of its sealed copy or its nonce changed does not
+/// open. Its poll is handed nothing (refused `delivered`, as a copy past its window is) and the copy is deleted; an
+/// untouched row is handed the same token. The sealed copy is the 32 random bytes and the 16-byte tag.
+#[test]
+fn t7297_a_tampered_sealed_copy_is_refused_and_deleted() {
+    for column in [None, Some("sealed"), Some("nonce")] {
+        let (p, _) = store();
+        let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+        let soul = p.approve("acct_owner", &code, T0).expect("approved");
+        let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+            panic!("approved")
+        };
+        let sealed: String =
+            p.db.lock()
+                .unwrap()
+                .query_row("SELECT sealed FROM pair_handed_v1", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(sealed.len(), 2 * (32 + 16), "the bytes and the tag");
+        if let Some(column) = column {
+            let db = p.db.lock().unwrap();
+            let was: String = db
+                .query_row(&format!("SELECT {column} FROM pair_handed_v1"), [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            // One bit of its first byte flipped.
+            let mut bytes = from_hex(&was).unwrap();
+            bytes[0] ^= 1;
+            db.execute(
+                &format!("UPDATE pair_handed_v1 SET {column} = ?1"),
+                params![to_hex(&bytes)],
+            )
+            .unwrap();
+        }
+        let again = p.poll(&secret, T0 + 3);
+        println!("#7297 {column:?} changed: {again:?}");
+        match column {
+            None => assert_eq!(
+                again,
+                Poll::Token { token, grant: soul },
+                "untouched: the same token"
+            ),
+            Some(c) => {
+                assert_eq!(again, Poll::Refused("delivered".into(), None), "{c}");
+                assert_eq!(handed(&p), 0, "{c}: the copy is deleted");
+            }
+        }
+    }
+}
+
+/// #7297: a sealed copy opens only with the secret, code, grant and nonce it was sealed with and every byte of it,
+/// its tag included: a changed tag byte, another grant (the associated data), another code or secret (the key), or a
+/// copy cut short does not open.
+#[test]
+fn t7297_a_sealed_copy_opens_only_as_it_was_sealed() {
+    let (secret, code, grant) = ("ab".repeat(32), "WXYZ-2345", "soul-aa-0");
+    let nonce = random::<SEAL_NONCE>();
+    let bytes = random::<32>();
+    let sealed = seal(&secret, code, grant, &nonce, &bytes);
+    assert_eq!(sealed.len(), 32 + 16);
+    assert_eq!(open(&secret, code, grant, &nonce, &sealed), Some(bytes));
+    let mut tag = sealed.clone();
+    tag[40] ^= 1;
+    assert_eq!(open(&secret, code, grant, &nonce, &tag), None, "a tag byte");
+    assert_eq!(
+        open(&secret, code, "soul-aa-1", &nonce, &sealed),
+        None,
+        "another grant"
+    );
+    assert_eq!(
+        open(&secret, "WXYZ-2346", grant, &nonce, &sealed),
+        None,
+        "another code"
+    );
+    assert_eq!(
+        open(&"cd".repeat(32), code, grant, &nonce, &sealed),
+        None,
+        "another secret"
+    );
+    assert_eq!(
+        open(&secret, code, grant, &nonce, &sealed[..32]),
+        None,
+        "cut short"
+    );
+}
+
 /// #7283, served: the daemon's poll is answered after it stopped waiting (its answer never read), and its next poll
 /// still brings the Soul in: the same token, the one the gateway's tokens file names. After the agent first uses it,
 /// a poll is refused `delivered`. Before #7283 the next poll was refused `delivered` and the Soul was lost.
