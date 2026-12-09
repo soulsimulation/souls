@@ -449,6 +449,19 @@ impl Store {
         self.commit(grant, e)?;
         Ok(true)
     }
+    /// #7104: `n` words addressed to this recipient were let go before their ownership could be proven. They are
+    /// counted as overflow, the loss the client reads and is woken by. The file is left to the kept-words writer
+    /// ([`Store::waits_for_writer`]): the capture never syncs a file under this store's lock.
+    pub fn let_go(&mut self, grant: &str, n: u64) -> io::Result<()> {
+        let Some(mut e) = self.entries.get(grant).cloned() else {
+            return Ok(());
+        };
+        e.overflow = e.overflow.saturating_add(n);
+        self.deferring = true;
+        let committed = self.commit(grant, e);
+        self.deferring = false;
+        committed
+    }
     pub fn put(&mut self, grant: &str, item: Item, now: i64) -> io::Result<()> {
         let Some(mut e) = self.entries.get(grant).cloned() else {
             return Ok(());
