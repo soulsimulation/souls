@@ -375,7 +375,7 @@ on the beat each member's move is aimed at its partner instead of its own body. 
 when one leaves, only its partner's hold is let go, the partner keeps its place and waits, and the next to join takes
 the free place facing it (`together/partner_dance.json`).
 `"follows": true` (0.135 G2) marks the role whose member follows the other's: once the offer is accepted, the follower's
-own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1 to 2.5 m behind, until either
+own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1.2 to 2.5 m behind (through a doorway by a planned walk), until either
 leaves, the follower acts on its own, or the order ends (`follow`).
 Starting, leaving and ending are SA-G1b's and B5's; the rules are `packages/form-rules/src/activity.ts`. Section 17 is
 meaning, so covered by the hash.
@@ -642,10 +642,17 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, `in`: `this`,
   `here` or `parent`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/souls/issues/2709)).
+  A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
+  one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
+  link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
   A `thing` argument the act leaves out is bound by its selector when the act commits (#3914): `in: this` the
   thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, never the
   thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
   refused by name: `none_selected` in the rules (`@souls/form-rules`), `thing.none-selected` from the world.
+  A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
+  stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
+  `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)
+  must be held or within reach, else `out-of-reach` by its name, before any walk (#7196).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

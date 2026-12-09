@@ -1,0 +1,284 @@
+{
+ "format": "souls-entry/1",
+ "kind": "eden:bird_table",
+ "owner": "thing",
+ "state": {
+  "seed": {
+   "n": 28,
+   "type": "bool",
+   "default": false,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "points": {
+  "tray": {
+   "role": "contact",
+   "at_mm": [
+    0,
+    1250,
+    0
+   ]
+  },
+  "stand": {
+   "role": "stand",
+   "at_mm": [
+    0,
+    0,
+    550
+   ],
+   "yaw_mdeg": 180000
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   620,
+   1650,
+   620
+  ],
+  "front": "none"
+ },
+ "forms": {
+  "put_out_seed": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "state",
+     "field": "seed",
+     "is": false,
+     "says": "seed_left"
+    },
+    {
+     "need": "hand",
+     "free": true
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "stand"
+    },
+    {
+     "step": "move",
+     "move": "slide",
+     "at": "tray"
+    }
+   ],
+   "effects": [
+    {
+     "change": "set",
+     "field": "seed",
+     "to": true,
+     "event": "seed_put_out"
+    },
+    {
+     "change": "timer",
+     "form": "birds_feed",
+     "after_us": 3600000000,
+     "event": "birds_due"
+    }
+   ]
+  },
+  "birds_feed": {
+   "who": "world",
+   "starts": "timer",
+   "needs": [
+    {
+     "need": "state",
+     "field": "seed",
+     "is": true
+    }
+   ],
+   "steps": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "seed",
+     "to": false,
+     "event": "seed_eaten"
+    }
+   ]
+  }
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "shape": {
+   "round": 6,
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      0,
+      20,
+      0
+     ],
+     "size": [
+      420,
+      40,
+      420
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      620,
+      0
+     ],
+     "size": [
+      90,
+      1200,
+      90
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1235,
+      0
+     ],
+     "size": [
+      560,
+      30,
+      560
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1280,
+      270
+     ],
+     "size": [
+      560,
+      60,
+      20
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1280,
+      -270
+     ],
+     "size": [
+      560,
+      60,
+      20
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1265,
+      0
+     ],
+     "size": [
+      420,
+      30,
+      420
+     ],
+     "tint": "seed",
+     "role": "fill",
+     "pivot": [
+      0,
+      1250,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      -250,
+      1420,
+      0
+     ],
+     "size": [
+      40,
+      340,
+      40
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      250,
+      1420,
+      0
+     ],
+     "size": [
+      40,
+      340,
+      40
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "cone",
+     "at": [
+      0,
+      1590,
+      0
+     ],
+     "r": 450,
+     "h": 220,
+     "segments": 4,
+     "tint": "roof"
+    }
+   ],
+   "palette": {
+    "wood": "#8a6a45",
+    "seed": "#d9b36a",
+    "roof": "#6b4f35"
+   },
+   "tags": [
+    "garden",
+    "bird_table",
+    "object"
+   ]
+  },
+  "table": [
+   {
+    "part": "fill",
+    "field": "seed",
+    "do": "show",
+    "at": {
+     "true": 1,
+     "false": 0
+    }
+   }
+  ]
+ },
+ "text": {
+  "card": "A wooden bird table on a post: put out seed, and the birds eat it.",
+  "seed_left": "There is seed on the table still.",
+  "garden": "garden",
+  "bird_feeder": "bird feeder",
+  "feeder": "feeder"
+ },
+ "card": {
+  "text": "card",
+  "category": "garden",
+  "synonyms": [
+   "bird_feeder",
+   "feeder"
+  ]
+ }
+}

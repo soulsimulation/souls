@@ -2414,6 +2414,11 @@ impl Bodies {
         Ok(())
     }
 
+    /// Whether `body` has a sit, a lie or a rise asked and waiting for its reach (#7183: a move of its own).
+    pub fn asking(&self, body: Id) -> bool {
+        self.waiting.iter().any(|w| w.body == body)
+    }
+
     /// Whether act `act`'s sit, lie or rise move is under way (#5019 follow-up: its act is answered accepted then).
     pub fn placing(&self, act: Id) -> bool {
         self.live
