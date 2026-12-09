@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { pinnedClient } from '../../../v2/client/test/compat/pinned/source.mjs';
+import { pinnedClient } from '../../lib/pinned-client.mjs';
 
 // the client the worlds serve (#7363), not the old copy in v2/client/src
 const client = readFileSync((await pinnedClient()).cli, 'utf8');

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pinnedClient } from '../../v2/client/test/compat/pinned/source.mjs';
+import { pinnedClient } from '../lib/pinned-client.mjs';
 import { ERRANDS, scorecard, printable, readTrace, CAUSES, UNREACHABLE } from './acts.mjs';
 
 const T = Date.parse('2026-12-05T10:00:00Z');

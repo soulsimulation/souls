@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFi
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
-import { pinnedClient } from '../../../../v2/client/test/compat/pinned/source.mjs';
+import { seatClient } from './seat.mjs';
 import { CASES, FAILED_AFTER, NOT_SAVED, caseOf, chosen, run, watchCase } from './strangers.mjs';
 import {
   conferenceFacts, conferenceGoal, conferenceRecorder, conferenceSeat, conferenceTemplate, judgeConference, movesOf, partReader,
@@ -17,8 +17,8 @@ import {
 } from './strangers-conference.mjs';
 import { decode, encode } from '../../../../apps/web/node_modules/cborg/cborg.js';
 
-// the client's refusal codes (sourceWords) are the pinned release's (#7363): unpacked here if no seat has yet
-await pinnedClient();
+// the client's refusal codes (sourceWords) are the seats' client's (#7363): the pinned release, unpacked here once
+await seatClient();
 
 const read = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), 'utf8'));
 const GOAL = conferenceGoal();

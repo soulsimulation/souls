@@ -11,18 +11,21 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
-import { pinnedClient } from '../../../../v2/client/test/compat/pinned/source.mjs';
+import { pinnedClient } from '../../../lib/pinned-client.mjs';
 
-let client = null;
+let client = null, known = null;
 /** The client a seat runs (#7363): soul's source (`SOUL_CLIENT_SRC=<a soul checkout>/src`) where a run needs unreleased
  *  client code, else the release the worlds serve (v2/client/release.json), fetched by its hash and unpacked once
  *  (`pinnedClient`). Asked for when a seat first runs it, so a module that only imports this one fetches nothing.
  *  `{src, cli, pair, god}`: the client's source folder, its thin command, `pair.mjs` and the creator's command. */
 export function seatClient() {
   const of = (src) => ({ src, cli: join(src, 'cli/souls.mjs'), pair: join(src, 'pair/pair.mjs'), god: join(src, 'creator/souls-god.mjs') });
-  client ??= process.env.SOUL_CLIENT_SRC ? Promise.resolve(of(resolve(process.env.SOUL_CLIENT_SRC))) : pinnedClient().then((c) => of(c.src));
+  client ??= (process.env.SOUL_CLIENT_SRC ? Promise.resolve(of(resolve(process.env.SOUL_CLIENT_SRC))) : pinnedClient().then((c) => of(c.src)))
+    .then((c) => (known = c));
   return client;
 }
+/** seatClient's answer once it has come, else null: fetches nothing. */
+export const seatClientNow = () => known;
 export const REPLICA_PKG = process.env.SOULS_REPLICA_PKG ?? join(REPO_ROOT, 'v2/target/wasm-load/pkg');
 
 /** The last JSON line of a command's output, or null. */

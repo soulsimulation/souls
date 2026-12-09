@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pinnedClient } from '../../v2/client/test/compat/pinned/source.mjs';
+import { pinnedClient } from '../lib/pinned-client.mjs';
 import { releaseItem, UPGRADE_015X } from './deploy/ship/release-item.mjs';
 import { checkPost } from './feed.mjs';
 
