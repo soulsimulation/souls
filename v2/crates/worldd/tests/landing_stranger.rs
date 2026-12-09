@@ -776,8 +776,8 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     let side = |x: i64, a: i64, b: i64| (p(x, to + (a + b) / 2), [50, mm(b - a) / 2], 2000);
     let walls = [
         ("east", side(500_000, start, end)),
-        ("west-back", side(-500_000, start, -gap / 2)),
-        ("west-front", side(-500_000, gap / 2, end)),
+        ("west_back", side(-500_000, start, -gap / 2)),
+        ("west_front", side(-500_000, gap / 2, end)),
         ("end", (p(0, to + end + 50_000), [550, 50], 2000)),
     ];
     let mut c = Case::new_with("no-clear", |d, text| {
