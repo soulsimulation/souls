@@ -1556,8 +1556,9 @@ fn a2_every_point_a_form_walks_to_on_eden_can_be_stood_on() {
 }
 
 /// #5848: the things of Eden's showcase areas: each thing a showcase batch (`worlds/patches/eden-2026-showcase-*`)
-/// moves, places into or names, with everything in it, and each thing on the open ground within [`SHOWCASE_NEAR`] of
-/// one of those on the open ground or of a place a batch puts a thing there. By id, with its area's batch.
+/// moves, places into or names (a `<building>/<room>` path: the things in that room), with everything in it, and each
+/// thing on the open ground within [`SHOWCASE_NEAR`] of one of those on the open ground or of a place a batch puts a
+/// thing there. By id, with its area's batch.
 fn showcase_things(
     root: &str,
     facts: &replica::rules::json::Value,
@@ -1571,10 +1572,11 @@ fn showcase_things(
         J::Num(s) => s.parse::<f64>().ok(),
         _ => None,
     };
-    let by_name: BTreeMap<&str, &str> =
-        (facts.get("things").and_then(J::arr).unwrap_or(&[]).iter())
-            .filter_map(|t| Some((t.get("name")?.str()?, t.get("id")?.str()?)))
-            .collect();
+    let things = facts.get("things").and_then(J::arr).unwrap_or(&[]);
+    let by_name: BTreeMap<&str, &str> = things
+        .iter()
+        .filter_map(|t| Some((t.get("name")?.str()?, t.get("id")?.str()?)))
+        .collect();
     let mut out = BTreeMap::new();
     // On the open ground: (x, z) µm, and the batch.
     let mut centres: Vec<(i64, i64, String)> = Vec::new();
@@ -1609,11 +1611,49 @@ fn showcase_things(
                     }
                     continue;
                 }
-                let first = name.split('/').next().unwrap();
+                let (first, inner) = name.split_once('/').unwrap_or((name, ""));
                 let Some(&id) = by_name.get(first).and_then(|f| nodes.get(*f)) else {
                     continue;
                 };
-                let mut next = vec![tree.handle(id).unwrap()];
+                // What the path names: `<building>/<room>` the things in that room (by the room's name or id),
+                // `<building>/<thing>` that thing, a bare name its thing; each with everything in it. A building's other
+                // rooms and floors are not in the area (the hotel batch's lobby is not its guest rooms upstairs).
+                let fact = |f: &str| {
+                    things
+                        .iter()
+                        .find(|t| t.get("id").and_then(J::str) == Some(f))
+                };
+                let building = by_name[first];
+                let room = fact(building)
+                    .and_then(|b| b.get("rooms"))
+                    .and_then(J::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .find(|r| {
+                        [r.get("name"), r.get("id")]
+                            .into_iter()
+                            .flatten()
+                            .filter_map(J::str)
+                            .any(|n| n.eq_ignore_ascii_case(inner))
+                    })
+                    .and_then(|r| r.get("id")?.str());
+                let roots: Vec<Id> = match (inner, room) {
+                    ("", _) => vec![id],
+                    (_, Some(room)) => things
+                        .iter()
+                        .filter(|t| {
+                            t.get("parent").and_then(J::str) == Some(building)
+                                && t.get("slot").and_then(|s| s.get("room")).and_then(J::str)
+                                    == Some(room)
+                        })
+                        .filter_map(|t| nodes.get(t.get("id")?.str()?).copied())
+                        .collect(),
+                    (thing, None) => match by_name.get(thing).and_then(|f| nodes.get(*f)) {
+                        Some(&t) => vec![t],
+                        None => vec![id],
+                    },
+                };
+                let mut next: Vec<_> = roots.iter().filter_map(|&r| tree.handle(r)).collect();
                 while let Some(h) = next.pop() {
                     next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
                     if let Some(n) = tree.node(h) {
