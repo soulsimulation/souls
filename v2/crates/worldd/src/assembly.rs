@@ -602,7 +602,7 @@ const STEP_OUT_BY: i64 = 10_000;
 /// The turns from a base's own line out of a cut that [`clear_out`] tries next, as cosine and sine in millionths: 15°
 /// to 90° each way (#7187). A carrier beside the end of a long, thin part stands almost on the part's long line from
 /// its middle, so that line runs along the part's side, not away from it: a body 0.34 m beside a bent's post was still
-/// inside its cut 100 mm out along it, while a step about 50 mm straight out from the bent clears it.
+/// inside its cut 100 mm out along it, while 80 mm out along it turned 15° away from the bent is clear.
 const TURNS: [(i128, i128); 6] = [
     (965_926, 258_819),
     (866_025, 500_000),
@@ -2432,8 +2432,9 @@ impl Assembly {
     /// ([`ways`], `walkable` as there), or the put is refused `part.grip-out-of-reach` (#5067). `places`: each
     /// carrier's place from the crew's node, in its frame (µm), where one that would stand where the part goes, or
     /// one off its place and out of reach, is walked to (#5528). One who still would is stepped to the first point
-    /// clear of the part on its line, at most [`STEP_OUT`] beyond its place or where it would stand, that passes
-    /// [`may_step`] against all that is `around` (#5612); when one has none, the put is refused naming the first such.
+    /// clear of the part on its line, else on that line turned up to 90° either way ([`clear_out`], #7187), at most
+    /// [`STEP_OUT`] beyond its place or where it would stand, that passes [`may_step`] against all that is `around`
+    /// (#5612); when one has none, the put is refused naming the first such.
     /// Refused before anyone moves; else the set-in track is written on `tree`, the seating waits for its end
     /// ([`Assembly::due`]), and the walks returned are the caller's to start.
     #[allow(clippy::too_many_arguments)]
@@ -2804,8 +2805,8 @@ impl Assembly {
             }
         }
         // #5612: a crew's span is kept from its take, so its places can all be inside the cut, and no crew walk moves
-        // them out of it. Each carrier left inside is stepped to the first point clear of it on its own line
-        // ([`clear_out`]), its whole walk judged against everything [`Around`] it, over a set-in long enough that no
+        // them out of it. Each carrier left inside is stepped to the first point clear of it on its own line, else on
+        // that line turned (#7187; [`clear_out`]), its whole walk judged against everything [`Around`] it, over a set-in long enough that no
         // such walk is faster than a set-in's pace. The first carrier with no such point refuses the put by name, with
         // its place, before anyone moves: not always the first carrier that's cut off.
         let mut span = set_in_time(dist(from.0, end.0));
@@ -4451,39 +4452,60 @@ mod tests {
         assert_eq!(r.expect_err("unread").name, "seating.unread");
     }
 
-    /// #7187, on the shade's bent (an assembly that is not a rack): a 1.8 m bent put back upright where it stood, its
-    /// back carrier's place 0.66 m along it from its middle and 0.34 m beside it, inside the cut round its post (the
-    /// post 50 mm deep, the cut 390 mm out from its face here). Out along the line from the middle the cut runs on past
-    /// the cap; the line turned 15° away from the bent clears it, within the cap.
+    /// #7187, on the shade's bent (an assembly that is not a rack), at the engine's own reading in the stuck take-down:
+    /// a 1.8 m bent put back upright where it stood, its back carrier's place 0.66 m along it from its middle and 0.34 m
+    /// beside it, inside the ground's cut round the bent's west post (`cut_round`, a body's radius and the room). Out
+    /// along the line from the middle the cut runs on past the cap; the line turned 15° away from the bent clears it,
+    /// 80 mm out. A cut its own line leaves within the cap is left on that line: nothing turned is tried.
     #[test]
     fn clear_out_turns_its_line_when_a_carrier_beside_a_long_parts_end_is_still_inside_at_the_cap()
     {
         let middle = Vec3::new(10_000_000, 0, 13_500_000);
-        let cut =
-            |p: Vec3| Ok((p.x - middle.x).abs() < 1_290_000 && (p.z - middle.z).abs() < 440_000);
-        let base = Vec3::new(middle.x - 661_000, 0, middle.z - 341_000);
-        let yes = |_: Vec3| Ok(true);
-        let radial = |d: i64| {
-            let len = (661_000_i64.pow(2) + 341_000_i64.pow(2)).isqrt();
-            Vec3::new(base.x - 661_000 * d / len, 0, base.z - 341_000 * d / len)
+        let post = [
+            [9_100_000, 13_450_000],
+            [9_200_000, 13_450_000],
+            [9_200_000, 13_550_000],
+            [9_100_000, 13_550_000],
+        ];
+        let cut = |p: Vec3| {
+            Ok(sim::ground::cut_round(
+                &post,
+                [p.x, p.z],
+                sim::ground::HUMAN_RADIUS,
+            ))
         };
+        let base = Vec3::new(9_338_956, 0, 13_161_261);
+        let (dx, dz) = (base.x - middle.x, base.z - middle.z);
+        let len = (dx.pow(2) + dz.pow(2)).isqrt();
+        let radial = |d: i64| Vec3::new(base.x + dx * d / len, 0, base.z + dz * d / len);
+        assert_eq!(cut(base), Ok(true), "its place inside the cut");
         assert_eq!(
             cut(radial(STEP_OUT)),
             Ok(true),
             "still inside at the cap on its own line"
         );
+        let yes = |_: Vec3| Ok(true);
         let p = clear_out(middle, &[base], &cut, Some(&|_| true), &yes)
             .expect("read")
             .expect("a point out");
+        let (c, sn) = (
+            i64::try_from(TURNS[0].0).unwrap(),
+            i64::try_from(TURNS[0].1).unwrap(),
+        );
+        let (tx, tz) = (
+            (dx * c - dz * sn) / 1_000_000,
+            (dx * sn + dz * c) / 1_000_000,
+        );
+        let tl = (tx.pow(2) + tz.pow(2)).isqrt();
+        let turned = |d: i64| Vec3::new(base.x + tx * d / tl, 0, base.z + tz * d / tl);
+        assert!(
+            dist(p, turned(80_000)) <= 2,
+            "80 mm out on its line turned 15°: {p:?}"
+        );
         assert_eq!(cut(p), Ok(false), "{p:?}");
         assert!(dist(base, p) <= STEP_OUT, "{p:?}");
-        assert!(
-            p.z < base.z && p.x < base.x,
-            "out and away from the bent: {p:?}"
-        );
-        // Nothing turned is taken while the line itself has a point: a cut it leaves within the cap.
-        let short =
-            |p: Vec3| Ok((p.x - middle.x).abs() < 1_290_000 && (p.z - middle.z).abs() < 380_000);
+        assert!(p.z < base.z, "away from the bent: {p:?}");
+        let short = |p: Vec3| Ok(dist(p, middle) < 760_000);
         let q = clear_out(middle, &[base], &short, Some(&|_| true), &yes)
             .expect("read")
             .expect("a point");
