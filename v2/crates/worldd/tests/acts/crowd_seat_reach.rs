@@ -1,6 +1,37 @@
 //! #7253: in a crowd, a walk to a free seat ends short of its stand point and the sit is refused `out-of-reach`.
 use super::*;
 
+thread_local! {
+    /// Bodies at rest round the seat, each where it stands, and whether it stays (never stepped aside).
+    static OTHERS: std::cell::RefCell<Vec<(Vec3, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn crowded() -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let others: Vec<(Vec3, bool)> = OTHERS.with(|o| o.borrow().clone());
+    let mut placed = Vec::new();
+    for (k, (at, stays)) in others.iter().enumerate() {
+        let who = id(90 + k as u64);
+        placed.push((
+            who,
+            town.surfaces[&ground].place(who, frame, *at, Quat::IDENTITY)?,
+            *stays,
+        ));
+    }
+    let mut b = bodies_on(town, ground, [(ground, at1()), (ground, at2())])?;
+    for (who, p, stays) in placed {
+        b.add_body(humanoid(), p)?;
+        if stays {
+            b.runner.staying.insert(who);
+        }
+    }
+    Ok(b)
+}
+
 /// One Soul walks to `stand` and stands there; then the first asks to sit on the sofa (its nearer seat, seat 2, whose
 /// stand point is `front_2`). Returns the sit's answer, where the first Soul's walk ended (the last place it stood on
 /// the ground), and where the other stood.
@@ -12,7 +43,7 @@ fn sit_by(
     Option<Vec3>,
     (Option<Id>, Option<u64>),
 ) {
-    let run = lockstep();
+    let run = lockstep_with(crowded);
     let (walk, sit) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
     let arrive = |who, tick, verb: &str, target, parameters, reply| {
         let bytes = intent_bytes(who, 1, verb, target, parameters);
@@ -67,17 +98,51 @@ fn sit_by(
 #[test]
 fn i7253_probe() {
     let front = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 740_000);
-    for (name, dx, dz) in [
-        ("on the stand point", 0, 0),
-        ("0.35 m east of it", 350_000, 0),
-        ("0.35 m in front", 0, 350_000),
-        ("0.35 m east, 0.2 in front", 350_000, 200_000),
-        ("0.5 m east", 500_000, 0),
+    let off = |dx: i64, dz: i64| Vec3::new(front.x + dx, 0, front.z + dz);
+    let far = Vec3::new(-30_000_000, 0, 20_000_000);
+    for (name, stays, others) in [
+        ("none", false, vec![]),
+        (
+            "east and front",
+            false,
+            vec![off(350_000, 0), off(0, 350_000)],
+        ),
+        (
+            "east, front, corner",
+            false,
+            vec![off(350_000, 0), off(0, 350_000), off(350_000, 350_000)],
+        ),
+        (
+            "ring of 4 at 0.35",
+            false,
+            vec![
+                off(350_000, 0),
+                off(0, 350_000),
+                off(-350_000, 0),
+                off(350_000, 350_000),
+            ],
+        ),
+        (
+            "east and front, staying",
+            true,
+            vec![off(350_000, 0), off(0, 350_000)],
+        ),
+        (
+            "east, front, corner, staying",
+            true,
+            vec![off(350_000, 0), off(0, 350_000), off(350_000, 350_000)],
+        ),
+        (
+            "arc at 0.45",
+            true,
+            vec![off(450_000, 0), off(320_000, 320_000), off(0, 450_000)],
+        ),
     ] {
-        let at = Vec3::new(front.x + dx, 0, front.z + dz);
-        let (sat, a, b, seated) = sit_by(at);
+        OTHERS.with(|o| *o.borrow_mut() = others.iter().map(|p| (*p, stays)).collect());
+        let (sat, a, _, seated) = sit_by(far);
         println!(
-            "#7253 other {name}: sit {sat:?}, first ended at {a:?}, other at {b:?}, seated {seated:?}"
+            "#7253 crowd {name}: sit {sat:?}, first last stood at {a:?}, seated {:?}",
+            seated.0.is_some()
         );
     }
 }
