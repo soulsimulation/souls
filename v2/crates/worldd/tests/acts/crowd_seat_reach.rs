@@ -113,7 +113,7 @@ fn i7253_probe() {
     // Start 4 m out, from due east round to due west through the front (+z), every 30 degrees.
     let starts: Vec<(i64, Vec3)> = (0..=6)
         .map(|k| {
-            let a = std::f64::consts::PI * f64::from(k) / 6.0;
+            let a = std::f64::consts::PI * k as f64 / 6.0;
             (k * 30, off((4e6 * a.cos()) as i64, (4e6 * a.sin()) as i64))
         })
         .collect();
