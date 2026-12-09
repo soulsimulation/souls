@@ -73,7 +73,8 @@ Add `-f reseed=fresh` when the new build cannot read Eden's store. The inputs:
 | `accept_host_codes`, `unload_still` | none | Passed to ship.sh (`--accept-host-codes`, such as `halted`; `--unload-still 0\|1`) |
 | `receipts`, `accept_exceptions`, `receipts_only` | none, false, false | The gate-receipt path, used only with `gate=required` ([history](history/release-until-0.157.md#the-release-workflow)) |
 | `feed_only` | false | Post the feed item of a release already live and tagged, and stop (the job `feed`) |
-| `eyes_only` | false | Run the walks, poster, stall and header controls against the live build on the GPU runner, and stop |
+| `eyes_only` | false | Run the walks, poster, stall, header controls and the look against the live build, and stop |
+| `look_origin` | `SIM_ORIGIN` | With `eyes_only`: the address [the look](#the-look) reads, signed out only |
 
 `release-v2.yml` can also be dispatched alone, for the engine with no page release; it then makes its own tag,
 GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/release.md](../v2/docs/release.md)).
@@ -113,10 +114,10 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`: the
    probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
    ship waits up to 45 minutes for the verdict and fails closed without a pass.
-6. **eden-check** and **controls**, once ship has passed. eden-check reads `/w/eden/`: it answers and names the build
-   it should. controls clicks every main header control on every moved world's page on the GPU runner, and fails on
-   any console error or 4xx/5xx from the page's own origin.
-7. **publish.** Real releases only, once ship, v2-move, eden-check and controls passed: compiles `changes/` into
+6. **eden-check**, **controls** and **look**, once ship has passed. eden-check reads `/w/eden/`: it answers and names
+   the build it should. controls clicks every main header control on every moved world's page on the GPU runner, and
+   fails on any console error or 4xx/5xx from the page's own origin. look is [the look](#the-look) at the real address.
+7. **publish.** Real releases only, once ship, v2-move, eden-check, controls and look passed: compiles `changes/` into
    `CHANGELOG.md`, tags `v<version>` on the sha, creates the GitHub Release and opens the changelog commit as a pull
    request (`release/changelog-<version>`; the ruleset refuses a direct push to main).
 
@@ -148,9 +149,32 @@ recorded and the rest still run. `ship-result.json` says `live`, `live-with-fail
 `rehearsed`. Options, environment and the activation's exit codes:
 [history](history/release-until-0.157.md#shipsh). Tests: `node --test tools/world-launcher/ship-root.test.mjs`.
 
+## The look
+
+The release looks at the real address itself, after every deploy and in every dry run: the job `look`
+([`tools/release/look.mjs`](../tools/release/look.mjs), #7383), on a hosted runner in headless Chromium. Its summary is
+one table, a row per step with its seconds; a failed step fails the job by name, and publish waits for it.
+
+- **Signed out:** the home page draws (its hero and the listed worlds), a world draws (`/w/eden/` says Live and its
+  stream advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). A world whose
+  Souls all stand still makes "a Soul moves" `unproved`, not failed: the first day's walk is then the check.
+- **Signed in, the scripted first day:** the marked test person is signed in with a one-time sign-in token from the
+  provider (Clerk's `POST /v1/sign_in_tokens`; no password, no mail). A fake agent (the client the world serves,
+  `BRAIN_MODE=fake`, no model) runs `pair`; the page's own Approve on the card approves it; the Soul is seen on the
+  page; it is told to walk and the page sees it move; at the end it is retired as the page's Retire does, also when a
+  step failed. It needs `CLERK_SECRET_KEY` (production environment secret) and `SIM_FIRST_DAY_USER` (the test person's
+  provider user id, a variable); without them the first day is `not set up`, named in the table, and does not fail.
+- **A wrong address:** `gh workflow run release.yml --ref main -f version=<v> -f eyes_only=true -f
+  look_origin=https://wrong.invalid` looks there, signed out only (a sign-in token is never sent anywhere but
+  `SIM_ORIGIN`), and fails with each step named.
+
+By hand: `node tools/release/look.mjs [--origin <url>] [--out <dir>] [--first-day ticket | --first-day
+test-person:<name>]` (the second is a local world's dev sign-in).
+
 ## Post-checks
 
-After the workflow ships, the release owner looks at the real address in Playwright's Chromium with the signed-in
+The naive-agent first day below stays the release owner's: a fresh agent that knows nothing of this repository, which
+the look's fake agent is not. After the workflow ships, the release owner looks at the real address in Playwright's Chromium with the signed-in
 test profile ([`tools/release/post-check.mjs`](../tools/release/post-check.mjs); look at every screenshot), then walks
 the first day there (`node tools/first-day/first-day.mjs --site https://soul.game --profile <profile>`). A check
 leaves no world running that was not running before the release: every world holds about 1.9 GB from its start, even
@@ -206,6 +230,8 @@ Configuration lives in GitHub, never in the repository; preflight names whatever
 | `SIM_DEPLOY_HOST`, `SIM_DEPLOY_USER` | variables (or secrets) | SSH target of the production host, masked in every log |
 | `DEPLOY_SSH_KEY`, `SIM_DEPLOY_KNOWN_HOSTS` | `production` environment secrets | SSH key and the host's known-hosts entry |
 | `SIM_PROBE_GOD_JSON` | `production` environment secret | God folder of the release-probe world; ship and eyes refuse to run without it |
+| `CLERK_SECRET_KEY` | `production` environment secret | Mints the look's one-time sign-in token for the test person; without it the scripted first day is `not set up` |
+| `SIM_FIRST_DAY_USER` | `production` environment variable (or secret) | The marked test person's provider user id, for [the look](#the-look)'s first day |
 | `SOUL_READ_TOKEN` | secret | Reads the pinned client's release while `soulsimulation/soul` is internal |
 | `MERGE_TRAIN_TOKEN` | secret | Opens the changelog pull request so `ci` runs on it |
 | `SIM_ORIGIN` | optional variable | Public origin, default `https://soul.game` |
