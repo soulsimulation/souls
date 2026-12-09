@@ -11,7 +11,7 @@ It prints one table (the columns below) that the recipes for named harnesses quo
 
 | Column | Meaning |
 |---|---|
-| step | 1 armed, 2 message, 3 idle, 4 restart, 5 two messages, 6 stop; 7, 8, 10 the client alone; 11 `stream` and `next` at once |
+| step | 1 armed, 2 message, 3 idle, 4 restart, 5 two messages, 6 stop; 7 to 10 the client alone; 11 `stream` and `next` at once |
 | pass | pass, FAIL, or empty when the row was not run (its note says why) |
 | start s | from the owner's message to the turn that has it |
 | close s | from that turn to the message closed with a reply |
@@ -33,8 +33,14 @@ A real harness (Claude Code run headless, Codex, OpenClaw) is wrapped the same w
   `next --now` on a schedule) done by a script; `KIT_EVERY=20s` is the limit or the interval.
 - [`hermes.mjs`](hermes.mjs) (K27): Hermes Agent's own wake path, recipe B, through
   [`hermes-bridge.py`](hermes-bridge.py) run by an installed Hermes's Python (`HERMES_PYTHON`); a script is the model.
+- [`claude-code.mjs`](claude-code.mjs) (#7213): one Claude Code chat (headless, resumed each turn) as the body of
+  recipe B, over hours: an owner's message every 30 minutes, a wake rule each hour, and per turn the tokens in, tokens
+  read from cache, cost, seconds to the first command and acts in one call, folded by hour; it stops at `--max-usd`.
+  `node tools/client-eval/harness/claude-code.mjs run --dir .local/<fresh> --soul-src <soul checkout, kit fetched>`;
+  [`claude-stand-in.mjs`](claude-stand-in.mjs) as `--bin` runs it with no model.
 
 The results, per harness, are in section 5 of the contract and in `help harnesses`.
 
-Not run yet: check 9 (the wake budget across six firings: words of others are not yet charged to the one budget) and
-the plan step (`plan` is K28's); their rows say so.
+Check 9 runs on the second Soul (Otto), whose home has spent no turn: a wake rule on its own act ending, with no
+cooldown (`every` 0s), fires six times; the default budget (4 an hour) hands four and
+holds two, and the owner's message then comes at once. Not run yet: the plan step (`plan` is K28's); its row says so.

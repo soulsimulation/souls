@@ -71,7 +71,7 @@
           }
         },
         {
-          "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28, "promotion": 5}},
+          "act": {"this": "c1", "form": "move_white"},
           "receipt": "rc4",
           "expect": {
             "verdict": "yes",
@@ -82,7 +82,7 @@
         },
         {
           "actor": "b2",
-          "act": {"this": "c1", "form": "move_black", "args": {"from": 52, "to": 36, "promotion": 5}},
+          "act": {"this": "c1", "form": "move_black"},
           "receipt": "rc5",
           "expect": {
             "verdict": "yes",

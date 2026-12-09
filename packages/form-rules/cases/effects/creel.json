@@ -1,0 +1,86 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:creel (#7234): a Soul with a hand free takes the caught fish out of the creel, ready for a camp grill; an empty creel refuses. A stock's take, as an apple from a crate (storage).",
+ "cases": [
+  {
+   "name": "take_the_fish",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "c1": {
+      "kind": "eden:creel",
+      "fields": {
+       "fish": 1
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "take_fish"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "create",
+        "node": "r1.0",
+        "kind": "eden:camp_fish",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        },
+        "stock": "fish"
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "fish",
+        "n": 28,
+        "to": 0,
+        "by": -1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:fish_taken",
+        "node": "c1",
+        "changes": [
+         0,
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "r1.0": {
+     "kind": "eden:camp_fish"
+    },
+    "b1": {
+     "hands": {
+      "left": "r1.0",
+      "right": null
+     }
+    }
+   }
+  }
+ ]
+}
