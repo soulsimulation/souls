@@ -766,6 +766,9 @@ pub struct Forms {
     /// The world's stocked containers (#4837): a `create` of a stock's kind at one gives the made thing its carried
     /// fields ([`Forms::stocks`]).
     stocks: std::sync::Arc<Stocks>,
+    /// Every kind's timed fields' defaults (#6371): a `create` sets each on the made thing at its tick
+    /// ([`Forms::timed`]).
+    timed: std::sync::Arc<crate::timed::Defaults>,
     /// While a run is woken by the world's refusal of its step ([`Forms::refused`]): the run, the refusal's name and
     /// its words, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
     refusal: Option<(RunId, Name, String)>,
@@ -1147,6 +1150,13 @@ impl Forms {
     /// Whether `body` has a run open, or an act waiting for one (#4187).
     pub fn running(&self, body: Id) -> bool {
         self.by_body.contains_key(&body) || self.waiting.contains_key(&body)
+    }
+
+    /// The intent of `body`'s run in progress, if it has one (#6482: whether the run is still the one an intent
+    /// started).
+    pub fn run_intent(&self, body: Id) -> Option<Id> {
+        let run = self.by_body.get(&body)?;
+        self.runs.get(run).map(|fr| fr.intent.id)
     }
 
     /// Whether form `form` of `node`'s kind `entry` is for those its `who` link names (`who: {link: t}`), takes down
@@ -2205,6 +2215,12 @@ impl Forms {
         self.stocks = stocks;
     }
 
+    /// Every kind's timed fields' defaults (#6371, [`crate::timed::defaults_of`]): a `create` sets each on the made
+    /// thing at its tick, so none counts from world time zero. Called after [`Forms::new`] or [`Forms::recover`].
+    pub fn timed(&mut self, timed: std::sync::Arc<crate::timed::Defaults>) {
+        self.timed = timed;
+    }
+
     /// Writes run `run`'s effects at `at`, but no key already written or waiting to be. Each effect's entries, worked
     /// out against the tree and what is already in [`Forms::out`], go in order, the first carrying its key; they are
     /// one part. All of the run's effects or none: a refusal takes back what this call wrote and is returned.
@@ -2290,6 +2306,7 @@ impl Forms {
                 reserved: &reserved,
                 now: at,
                 stocks: &self.stocks,
+                timed: &self.timed,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {

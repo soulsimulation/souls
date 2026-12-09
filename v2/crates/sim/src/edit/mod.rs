@@ -30,6 +30,7 @@ pub mod weather;
 use crate::commit::{off_clock, write_guarded};
 use crate::ground::Versions;
 use crate::structure::Structure;
+use crate::timed::Defaults;
 use crate::walk::town::{Basis, Rebuilt};
 use replica::apply::Replica;
 use replica::edit::{Checked, Op, Ref, Refused, confirm};
@@ -252,7 +253,15 @@ fn plan_with(
         });
     }
     let names = names(&checked, &mut minter)?;
-    let effects = effects(copy.tree(), copy.version(), &checked, &names, 0);
+    // At the check no timed field is written: the commit writes them at its own tick (#6371).
+    let effects = effects(
+        copy.tree(),
+        copy.version(),
+        &checked,
+        &names,
+        0,
+        &Defaults::default(),
+    );
     let bytes = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(copy.header().hash().to_bytes())),
         (
@@ -328,7 +337,8 @@ fn names(checked: &Checked, minter: &mut Minter) -> Result<BTreeMap<u64, Id>, Re
 }
 
 /// Commits a planned edit on the live replica at world time `at` (see the module's notes), or refuses it whole: a
-/// refusal changes nothing. `bodies` are the zone's Souls' bodies as they stand on this tick.
+/// refusal changes nothing. `bodies` are the zone's Souls' bodies as they stand on this tick. A preview's or a test's:
+/// a placed thing gets no timed field (#6371), so a world's own commit is [`commit_guarded_classes`] with its table.
 pub fn commit(
     live: &mut Replica,
     minter: &mut Minter,
@@ -339,7 +349,7 @@ pub fn commit(
     commit_guarded(live, minter, planned, bodies, at, &Structure::default())
 }
 
-/// [`commit`], with the world's structure rule checked on the write (B18, `crate::structure`).
+/// [`commit`], with the world's structure rule checked on the write (B18, `crate::structure`); no timed fields.
 pub fn commit_guarded(
     live: &mut Replica,
     minter: &mut Minter,
@@ -356,9 +366,11 @@ pub fn commit_guarded(
         at,
         structure,
         &BTreeMap::new(),
+        &Defaults::default(),
     )
 }
 
+/// [`commit`], each body judged by its own size class's guard; no timed fields (a preview's).
 pub fn commit_classes(
     live: &mut Replica,
     minter: &mut Minter,
@@ -375,9 +387,12 @@ pub fn commit_classes(
         at,
         &Structure::default(),
         classes,
+        &Defaults::default(),
     )
 }
-/// [`commit_classes`], with the world's structure rule checked on the write (B18; a running world's, B20 #3356).
+/// [`commit_classes`], with the world's structure rule checked on the write (B18; a running world's, B20 #3356), and
+/// each placed thing given its kind's timed fields set at `at` (`timed`, #6371): the world's own commit. The other
+/// commits are previews and tests, and place with no timed defaults.
 #[allow(clippy::too_many_arguments)]
 pub fn commit_guarded_classes(
     live: &mut Replica,
@@ -387,6 +402,7 @@ pub fn commit_guarded_classes(
     at: Micros,
     structure: &Structure,
     classes: &BTreeMap<Id, Size>,
+    timed: &Defaults,
 ) -> Result<Committed, Refused> {
     let checked = &planned.checked;
     confirm(live, checked)?;
@@ -417,18 +433,20 @@ pub fn commit_guarded_classes(
         return Err(refused(first.name, detail.join("\n")));
     }
     let names = names(checked, minter)?;
-    let effects = effects(live.tree(), live.version(), checked, &names, at);
+    let effects = effects(live.tree(), live.version(), checked, &names, at, timed);
     let part = write_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
     Ok(Committed { part, names })
 }
 
-/// The effects of a checked edit on `tree` at version `first`, its placed nodes under `names`.
+/// The effects of a checked edit on `tree` at version `first`, its placed nodes under `names`, each placed thing with
+/// its kind's timed fields set at `at` (#6371) unless the place sets the field itself.
 fn effects(
     tree: &Tree,
     first: u64,
     checked: &Checked,
     names: &BTreeMap<u64, Id>,
     at: Micros,
+    timed: &Defaults,
 ) -> Vec<Effect> {
     let edit = &checked.edit;
     let audiences: BTreeMap<u64, Audience> = edit
@@ -646,18 +664,20 @@ fn effects(
                 name,
                 kind,
                 parent,
-                at,
+                at: spot,
                 audience,
                 fields,
             } => {
                 let p = id(*parent);
-                frames.insert(names[name], (p, at.slot));
+                frames.insert(names[name], (p, spot.slot));
+                let mut made = fields.clone();
+                timed.fill(kind.as_str(), &mut made, at);
                 let change = Change::Create {
                     node: names[name],
                     kind: kind.clone(),
-                    pose: at.pose(p),
+                    pose: spot.pose(p),
                     audience: *audience,
-                    fields: fields.clone(),
+                    fields: made,
                 };
                 (p, *audience, change)
             }
@@ -863,7 +883,14 @@ mod doorway_lowering_tests {
             geometry: BTreeMap::new(),
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
-        let lowered = effects(&im.tree, 0, &checked, &BTreeMap::from([(1, link)]), 0);
+        let lowered = effects(
+            &im.tree,
+            0,
+            &checked,
+            &BTreeMap::from([(1, link)]),
+            0,
+            &Defaults::default(),
+        );
         let bytes = encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
             (
@@ -953,7 +980,14 @@ mod doorway_lowering_tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
         };
-        let lowered = effects(&im.tree, 0, &checked, &BTreeMap::new(), 0);
+        let lowered = effects(
+            &im.tree,
+            0,
+            &checked,
+            &BTreeMap::new(),
+            0,
+            &Defaults::default(),
+        );
         let mut want = rows.clone();
         want[0] = Value::Array(first);
         want.push(added);
@@ -1026,7 +1060,14 @@ mod doorway_lowering_tests {
             )]),
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
-        let lowered = effects(&im.tree, 0, &checked, &BTreeMap::from([(1, link)]), 0);
+        let lowered = effects(
+            &im.tree,
+            0,
+            &checked,
+            &BTreeMap::from([(1, link)]),
+            0,
+            &Defaults::default(),
+        );
         let bytes = encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
             (
