@@ -1482,6 +1482,8 @@ struct Clock {
     /// Each carrier keeping its place from its crew's front (moving-group rule 3), by (carry, carrier): the
     /// `souls:follow` order kept for it, by intent, the front's walk it was made for, and whether it turns.
     carry_follows: BTreeMap<(Id, Id), (Id, Id, bool)>,
+    /// Each follower the world walks after a leader on another node (#7183).
+    follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
     /// rule 3), by intent: read when it starts, if it leads a carry.
     headings: BTreeMap<Id, [i64; 2]>,
@@ -5228,6 +5230,7 @@ impl Clock {
             b.runner.activity_memberships(memberships);
         }
         let mut ended = b.step(now);
+        self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
         let mut deadlines = Vec::new();
@@ -5949,6 +5952,19 @@ impl Clock {
     fn follow_orders(&mut self, now: Micros) {
         self.keep_follow_orders(now);
         self.keep_carry_orders(now);
+        // #7183: a follow whose leader stands on another node is walked after it by a planned walk.
+        if let Some(b) = self.bodies.as_mut() {
+            let (lineage, next) = (self.lineage, &mut self.next_intent);
+            self.follow_walks.keep(
+                b,
+                || {
+                    let id = Id::new(lineage, *next);
+                    *next += 1;
+                    id
+                },
+                now,
+            );
+        }
         // In this tick, with the follow's own entries: a stop between two ticks never finds an order without its
         // activity, or an activity without its order (0.135 G2, review R2).
         let orders = self
@@ -8259,6 +8275,7 @@ pub fn start<S: Storage + 'static>(
         walks: BTreeMap::new(),
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
+        follow_walks: crate::follow_walks::Walks::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
         overdue: BTreeSet::new(),
