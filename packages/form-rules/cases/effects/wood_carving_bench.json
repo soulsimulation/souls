@@ -1,0 +1,109 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:wood_carving_bench (#7234): a Soul sets the wooden blank it holds on the bench while the bench is clear, and takes it off with a hand free, as a sawhorse's plank is used (furniture).",
+ "cases": [
+  {
+   "name": "set_blank_then_take_blank",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "s1",
+       "x1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "s1": {
+      "kind": "eden:wood_carving_bench"
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "s1",
+      "form": "set_blank",
+      "args": {
+       "thing": "x1"
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "x1",
+        "to": {
+         "node": "s1",
+         "slot": "top"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:blank_set",
+        "node": "s1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "s1",
+      "form": "take_blank",
+      "args": {
+       "thing": "x1"
+      }
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "x1",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:blank_taken",
+        "node": "s1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "b1": {
+     "hands": {
+      "left": "x1",
+      "right": null
+     }
+    }
+   }
+  }
+ ]
+}
