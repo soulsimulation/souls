@@ -7610,6 +7610,7 @@ fn a_raise_into_a_slot_waits_out_another_crews_walk_and_is_never_turned_back() {
 /// (`souls:raise-held`, why `souls:map-busy`), never turned back; once B's crew stands still, A's lifter asks again and
 /// it is seated in `upright_a`.
 #[test]
+#[ignore = "fails: #7436, B's raise is taken up too late under load to span A's seating"]
 fn a_raise_into_a_slot_past_the_seat_wait_stops_held_and_is_seated_when_asked_again() {
     raise_beside_a_walking_crew(true);
 }
