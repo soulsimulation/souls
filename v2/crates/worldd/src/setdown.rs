@@ -242,7 +242,9 @@ pub fn of_form(
             s.get("step").and_then(Json::str) == Some("put") && s.get("slot").is_none()
         })?;
     let place = step.get("place")?;
-    let arg = |v: Option<&Json>| v.and_then(|v| v.get("arg")).and_then(Json::str);
+    fn arg(v: Option<&Json>) -> Option<&str> {
+        v.and_then(|v| v.get("arg")).and_then(Json::str)
+    }
     let what = step.get("what").or_else(|| {
         form.get("effects")
             .and_then(Json::arr)?
