@@ -403,10 +403,10 @@ impl Activities {
             .collect()
     }
 
-    /// #7320: ends `activity` of a withdrawn kind once its members have left it as a leave does (or it had none: a
-    /// proposal): what is left of it (its node, any member link and role link) goes, and each of `told` (its members'
-    /// bodies) is told at its body, by the world, `souls:activity-ended` why [`KIND_WITHDRAWN`]. A body gone from the
-    /// tree is not told.
+    /// #7320: `activity` of a withdrawn kind, once it has no member (its members left it as a leave does, or it never
+    /// had one: a proposal): what is left of it (its node and any role link) goes, with `souls:activity-ended` why
+    /// [`KIND_WITHDRAWN`] at its node. And each of `told` (bodies that have just left it) is told the same at its body,
+    /// by the world; a body gone from the tree is not told.
     pub fn end_withdrawn(
         &mut self,
         tree: &mut Tree,
@@ -418,7 +418,11 @@ impl Activities {
         let by = (at, Actor::World, Cause::World);
         let why =
             |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(KIND_WITHDRAWN)))]);
-        if let Some(l) = self.live.get(&activity) {
+        if let Some(l) = self
+            .live
+            .get(&activity)
+            .filter(|l| l.node.members.is_empty())
+        {
             for (b, d) in l.drivers.clone() {
                 let _ = c.release(b, d);
             }

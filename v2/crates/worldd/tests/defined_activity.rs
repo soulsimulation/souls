@@ -498,16 +498,26 @@ async fn an_undone_definition_withdraws_its_activity_at_the_commit_and_an_older_
         "the glass",
     );
     let bodies: BTreeSet<Id> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    // And one more glass proposed, with no member yet.
+    hands[0].send(
+        "activity:propose",
+        w.ground,
+        BTreeMap::from([(1, Value::Text(Name::new(&glass).unwrap()))]),
+    );
+    let proposed = socket_end(&mut hands[0].s);
+    assert_eq!(proposed.kind, 1, "a bare glass is proposed: {proposed:?}");
+    wait("two glasses", || {
+        activities_of(&w, "party:raise_a_glass_activity@").len() == 2
+    });
     let (got, _) = send(&mut ws, undo(&w, 4, got.version)).await;
     assert_eq!(got.kind, 1, "the glass's definition is undone: {got:?}");
     wait("the glass ends", || members(&w, a) == (0, false));
     wait("each member told why", || {
         ended(&w, a, sim::activity::KIND_WITHDRAWN) == bodies
     });
-    assert!(
-        activities_of(&w, "party:raise_a_glass_activity@").is_empty(),
-        "nothing of it is left"
-    );
+    wait("the bare glass ends too: nothing of it is left", || {
+        activities_of(&w, "party:raise_a_glass_activity@").is_empty()
+    });
     wait("no longer served", || !serves(&w, "party:raise_a_glass"));
     assert!(
         serves(&w, "party:raise_a_toast"),
