@@ -6656,9 +6656,10 @@ impl Engine {
         Ok(Judged::Pending)
     }
 
-    /// Whether a checker judges landings off the clock (#7353, [`Engine::judge_landing`]).
-    pub fn judge_landings(&mut self, judges: bool) {
+    /// An engine whose landings a checker judges off the clock (#7353, [`Engine::judge_landing`]).
+    pub fn with_judges(mut self, judges: bool) -> Self {
         self.judges = judges;
+        self
     }
 
     /// Whether crew `activity`'s landing is being judged off the clock (#7353): a probe of it out, its answer not back.

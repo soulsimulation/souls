@@ -6143,8 +6143,6 @@ impl Clock {
             }
             // #5067: acts held while a carry's lift or set-down ran, whose track has ended: run again, answered now.
             acts.extend(e.reruns());
-            // #7353: landings are judged off the clock only where a checker judges them.
-            e.judge_landings(self.edits.is_some());
             self.engine_done.extend(e.answered());
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
@@ -8994,6 +8992,8 @@ pub fn start<S: Storage + 'static>(
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
+    // #7353: the checker's thread judges a load's landing off the clock before it goes down.
+    let judges = edits.is_some();
     let build = move || Clock {
         replica: world,
         structure,
@@ -9069,6 +9069,7 @@ pub fn start<S: Storage + 'static>(
                     .with_stated(&engine_entries, stated)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
+                    .with_judges(judges)
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
