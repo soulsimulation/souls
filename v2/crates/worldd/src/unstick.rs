@@ -33,6 +33,9 @@ pub struct Unstuck {
     pub ladder: Ladder,
     /// The bodies off the ground a walk-out was asked for (each once while it is off the ground).
     asked_out: BTreeSet<Id>,
+    /// The bodies a restart found off the ground over no seat (#7129: inside a thing's boxes): never moved to resolve
+    /// the overlap, each is walked out only when its own walk runs, and that walk goes on from where it lands.
+    pub found: BTreeSet<Id>,
 }
 
 impl Default for Unstuck {
@@ -40,6 +43,7 @@ impl Default for Unstuck {
         Unstuck {
             ladder: Ladder::served(),
             asked_out: BTreeSet::new(),
+            found: BTreeSet::new(),
         }
     }
 }
@@ -75,10 +79,12 @@ impl Unstuck {
     /// go. Returns the world's entries for the rungs climbed since the last call.
     pub fn after(&mut self, runner: &mut Runner, town: &mut Town) -> Vec<Effect> {
         self.asked_out.retain(|b| runner.off_ground.contains(b));
+        self.found.retain(|b| runner.off_ground.contains(b));
         let off: Vec<Id> = runner
             .off_ground
             .iter()
             .filter(|b| !self.asked_out.contains(*b))
+            .filter(|b| !self.found.contains(*b) || runner.running(**b))
             .copied()
             .collect();
         for b in off {

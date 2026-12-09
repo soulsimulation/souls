@@ -1511,7 +1511,11 @@ fn restart_under(town: Town, ground: Id, bench: Id) {
         "left under the table, named"
     );
     let under = b.runner.controller.body(c).unwrap().pose.position;
-    assert_eq!((under.x, under.z), (in_table.x, in_table.z), "never moved there");
+    assert_eq!(
+        (under.x, under.z),
+        (in_table.x, in_table.z),
+        "never moved there"
+    );
     for (n, body) in [(1, a), (2, c)] {
         let p = b.runner.controller.body(body).unwrap().pose.position;
         assert!(

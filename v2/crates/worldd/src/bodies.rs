@@ -1065,8 +1065,16 @@ impl Bodies {
             self.restarted_as(id, "resume-lifted", floor, was, to);
         }
         // Found inside a thing's boxes (#7129): never moved to resolve the overlap, said where it stands.
+        // Held off the ground: its own next walk first walks it out, at walking speed (the ladder's last rung).
         if let Some((floor, at)) = overlaps {
             self.restarted_as(id, sim::slots::Resumed::Overlaps.name(), floor, at, at);
+            self.runner.off_ground.insert(id);
+            self.runner
+                .fields
+                .entry(id)
+                .or_default()
+                .insert(replica::host::F_HELD, replica::encode::Value::Uint(1));
+            self.unstuck.found.insert(id);
         }
         match resume {
             // Carried no faster up or down than a walk climbs (#5695): a body killed high on a step down from a raised
