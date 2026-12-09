@@ -207,9 +207,10 @@ pub struct Route {
     /// by the stand point), it ends short there ([`F_SHORT`]). A walk to a granted spot ends within [`AT_SPOT`]
     /// whatever this says.
     pub arrive: i64,
-    /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or
-    /// [`AT_GOAL`] for a form's walk before a step that needs its place within reach (a sit, a move, a hand's
-    /// contact, #7261): ended short farther off, that step would be refused out of reach. Held farther off, it stays
+    /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or,
+    /// for a form's walk before a step that needs its place within reach (#7261), what that step still reaches: for
+    /// a sit, its reach of the stand point less the walk's goal's distance from it; for a move or a hand's contact,
+    /// [`AT_GOAL`]. Ended short farther off, that step would be refused out of reach. Held farther off, it stays
     /// held: a way round, the world's make-way and a stall's end by name come first.
     pub short_within: i64,
 }
