@@ -10,8 +10,9 @@
 // `--soul-src` is a checkout of soulsimulation/soul: its served client is built (`served/build.mjs`) as `~/souls/soul.mjs`. The
 // chat's `HOME` is a new empty folder outside the checkout whose `souls/` holds the Soul's home; the client's own
 // `skill install` writes the stub skill there (`~/.claude/skills/souls/SKILL.md`), the chat's folder is that `HOME`,
-// so the app attaches the stub as a skill of its folder, and the stub prints the core with `help skill`. The app's
-// sign-in comes through `CLAUDE_CONFIG_DIR` (first-day's `personEnv`).
+// so the app attaches the stub as a skill of its folder, and the stub prints the core with `help skill`. On macOS the
+// app keeps the person's HOME for its sign-in and its shell commands get the chat's (`CLAUDE_ENV_FILE`); elsewhere
+// the sign-in comes through `CLAUDE_CONFIG_DIR` (first-day's `personEnv`).
 //
 // Each turn is one row in `<dir>/turns.jsonl`: tokens in (input + cache written + cache read), tokens read from cache,
 // the context at the turn's last call, cost (the app's `total_cost_usd`), seconds from the turn's start to its first
@@ -256,7 +257,14 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
   const script = join(home, 'souls', 'soul.mjs');
   copyFileSync(join(dir, 'client', 'soul.mjs'), script);
   const soulEnv = { PATH: process.env.PATH, HOME: home, SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake', LANG: 'en_US.UTF-8' };
-  const chatEnv = { ...personEnv(process.env, { home }), SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake' };
+  // The app's sign-in: on macOS it is in the login keychain, which the app finds only under the person's own HOME, so
+  // the app keeps that HOME and each of its shell commands gets the chat's (`CLAUDE_ENV_FILE`, sourced before each
+  // one); elsewhere the app's HOME is the chat's and its sign-in comes through CLAUDE_CONFIG_DIR.
+  const envFile = join(dir, 'chat-env.sh');
+  writeFileSync(envFile, `export HOME='${home}'\nexport SOULS_REPLICA_PKG='${pkg}'\nexport BRAIN_MODE=fake\n`);
+  const chatEnv = process.platform === 'darwin'
+    ? { ...personEnv(process.env), CLAUDE_ENV_FILE: envFile, SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake' }
+    : { ...personEnv(process.env, { home }), SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake' };
   const meta = { home, client: version, model, hours, every, wake, maxUsd, soulSrc, started: new Date().toISOString() };
   writeFileSync(join(dir, 'run.json'), JSON.stringify(meta, null, 2));
   log(`chat HOME ${home}`);
@@ -273,6 +281,11 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
     const cli = (...words) => client(script, soulEnv, [...words]).then((r) => r.lines.at(-1) ?? { ok: false, raw: r.out.slice(-300) });
     log(`paired ${seat.soul}; join ${JSON.stringify((await cli('act', 'life:join', '--wait', '--soul', seat.soul))?.phase ?? null)}`);
     // The stub skill, by the client's own install (the owner's yes to `skillOffer`).
+    // The home's core skill, as the served client's own pairing leaves it (`<home>/bin/skill.md`, what `help skill` prints)
+    mkdirSync(join(home, 'souls/.souls/bin'), { recursive: true });
+    copyFileSync(join(dir, 'client', 'skill.md'), join(home, 'souls/.souls/bin/skill.md'));
+    const core = await client(script, soulEnv, ['help', 'skill']);
+    if (core.code !== 0 || !/^---\nname: souls/.test(core.out)) throw new Error(`help skill prints no core: ${core.out.slice(0, 300)}`);
     const status = await cli('status', '--soul', seat.soul);
     if (status?.ok === false) throw new Error(`the Soul's client does not run: ${JSON.stringify(status).slice(0, 300)}`);
     const installed = await cli('skill', 'install');
@@ -303,6 +316,12 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
         appendFileSync(rowsFile, JSON.stringify(row) + '\n');
         appendFileSync(eventsFile, JSON.stringify({ at: row.at, events: said.events.map(({ type, subtype, _at, message, compact_metadata }) => ({ type, subtype, _at, compact_metadata, content: message?.content?.map((c) => (c.type === 'text' ? { text: c.text } : c.type === 'tool_use' ? { tool: c.name, input: c.input } : c.type === 'tool_result' ? { result: String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)).slice(0, 400) } : { type: c.type })) })) }) + '\n');
         log(`h${row.hour} ${row.kind} in ${row.tokensIn} cache ${row.cacheRead} ctx ${row.context} $${row.usd.toFixed(3)} first ${row.firstCommandS}s oneCall ${row.oneCall} rules ${row.followed ? 'kept' : row.why.join(',')}${row.compacted ? ' COMPACTED' : ''} spent $${row.spent.toFixed(3)}`);
+        // a turn the app answered without a model call (no sign-in, no network) ends the run: it would only repeat
+        if (!row.tokensIn) {
+          const said1 = said.events.find((e) => e.type === 'assistant')?.message?.content?.find((c) => c.type === 'text')?.text;
+          log(`the app made no model call: ${String(said1 ?? row.error ?? '').slice(0, 200)}; stopping`);
+          stop('no-model-call');
+        }
         if (spent >= maxUsd) { log(`the cap: $${spent.toFixed(3)} spent of $${maxUsd}; stopping`); stop('cap'); }
       },
     });
