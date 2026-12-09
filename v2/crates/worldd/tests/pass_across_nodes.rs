@@ -74,7 +74,10 @@ fn up_to(tree: &Tree, top: Id, mut node: Id, mut p: Vec3) -> Vec3 {
         let (Some(place), Some(parent)) = (n.place(), n.parent()) else {
             break;
         };
-        p = place.position.plus(place.orientation.rotate(p).unwrap()).unwrap();
+        p = place
+            .position
+            .plus(place.orientation.rotate(p).unwrap())
+            .unwrap();
         node = parent;
     }
     p
@@ -108,7 +111,10 @@ fn i6719_two_walkers_on_two_nodes_pass_through_a_doorway_apart() {
     let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
     let west = place(&town, id(9), ground, west_at);
     let legs = town.plan(&west, floor, inside).expect("a way in");
-    let k = legs.iter().position(|l| l.link.is_some()).expect("a doorway");
+    let k = legs
+        .iter()
+        .position(|l| l.link.is_some())
+        .expect("a doorway");
     let (link, outer) = (legs[k].link, legs[k].to);
     let back = place(&town, id(9), floor, inside);
     let legs = town.plan(&back, ground, west_at).expect("a way out");
@@ -164,12 +170,16 @@ fn i6719_two_walkers_on_two_nodes_pass_through_a_doorway_apart() {
             .iter()
             .map(|w| {
                 let p = c.body(*w).expect("the body").pose;
-                (p.frame.node, up_to(&bodies.town.tree, ground, p.frame.node, p.position))
+                (
+                    p.frame.node,
+                    up_to(&bodies.town.tree, ground, p.frame.node, p.position),
+                )
             })
             .collect();
         for (x, (na, qa)) in at.iter().enumerate() {
             for (nb, qb) in &at[x + 1..] {
-                let d = (i128::from(qa.x - qb.x).pow(2) + i128::from(qa.z - qb.z).pow(2)).isqrt() as i64;
+                let d = (i128::from(qa.x - qb.x).pow(2) + i128::from(qa.z - qb.z).pow(2)).isqrt()
+                    as i64;
                 nearest = nearest.min((d, tick));
                 if na != nb {
                     apart_nodes = apart_nodes.min((d, tick));

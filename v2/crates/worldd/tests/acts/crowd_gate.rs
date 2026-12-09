@@ -1271,7 +1271,9 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     }
     let doing = |k: usize, t: i64| -> Option<Verb> {
         let v = &sent[k];
-        v.partition_point(|(s, _)| *s <= t).checked_sub(1).map(|i| v[i].1)
+        v.partition_point(|(s, _)| *s <= t)
+            .checked_sub(1)
+            .map(|i| v[i].1)
     };
     let mut ticks: BTreeSet<i64> = tr.iter().flatten().map(|r| r.tick).collect();
     ticks.insert(end);
@@ -1319,7 +1321,10 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         m.walk_close_first.get_or_insert((a, b, d / 1000, t));
                         let kind = if (pos[a].y - pos[b].y).abs() > LEVEL_APART_UM {
                             "on two levels"
-                        } else if [a, b].iter().any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise))) {
+                        } else if [a, b]
+                            .iter()
+                            .any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise)))
+                        {
                             "one sitting down or rising"
                         } else if moving[a] && moving[b] {
                             "both walking"
@@ -1329,10 +1334,15 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         let kind = match (frame[a] == frame[b], kind) {
                             (true, k) => k,
                             (false, "both walking") => "both walking, in two frames",
-                            (false, "walking by one standing") => "walking by one standing, in two frames",
+                            (false, "walking by one standing") => {
+                                "walking by one standing, in two frames"
+                            }
                             (false, k) => k,
                         };
-                        m.walk_close_kinds.entry(kind).or_insert((0, (a, b, d / 1000, t))).0 += 1;
+                        m.walk_close_kinds
+                            .entry(kind)
+                            .or_insert((0, (a, b, d / 1000, t)))
+                            .0 += 1;
                     }
                     if d < radii {
                         m.radii_walk += 1;
@@ -1635,11 +1645,19 @@ fn reported(runs: &[Measured]) -> String {
     let mut close: BTreeMap<&str, (usize, String)> = BTreeMap::new();
     for m in runs {
         for (k, (c, (a, b, mm, t))) in &m.walk_close_kinds {
-            let e = close.entry(*k).or_insert_with(|| (0, format!("bodies {a} and {b} {mm} mm, seed {}, tick {t}", m.seed)));
+            let e = close.entry(*k).or_insert_with(|| {
+                (
+                    0,
+                    format!("bodies {a} and {b} {mm} mm, seed {}, tick {t}", m.seed),
+                )
+            });
             e.0 += c;
         }
     }
-    let close: Vec<String> = close.iter().map(|(k, (c, first))| format!("{k} {c} (first {first})")).collect();
+    let close: Vec<String> = close
+        .iter()
+        .map(|(k, (c, first))| format!("{k} {c} (first {first})"))
+        .collect();
     let p99 = runs.iter().map(|m| m.tick_p99_ms).fold(0.0, f64::max);
     let fm50 = runs.iter().map(|m| m.first_move_p50_s).fold(0.0, f64::max);
     let fm95 = runs.iter().map(|m| m.first_move_p95_s).fold(0.0, f64::max);

@@ -1163,7 +1163,13 @@ impl Geometry for Here<'_> {
 /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
 /// the controller's index holds them: where the mover left them at the end of the last tick (N16). Then the points of
 /// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it, in load order.
-fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64, across: &Across) -> Vec<Near> {
+fn near(
+    controller: &Controller,
+    carried: &[Carried],
+    body: Id,
+    radius: i64,
+    across: &Across,
+) -> Vec<Near> {
     let Some(me) = controller.body(body) else {
         return Vec::new();
     };
@@ -1210,7 +1216,10 @@ impl Across<'_> {
             let (Some(place), Some(parent)) = (n.place(), n.parent()) else {
                 return Some((origin, turn));
             };
-            origin = place.position.plus(place.orientation.rotate(origin).ok()?).ok()?;
+            origin = place
+                .position
+                .plus(place.orientation.rotate(origin).ok()?)
+                .ok()?;
             turn = place.orientation.then(turn).ok()?;
             on = parent;
         }
@@ -1220,7 +1229,14 @@ impl Across<'_> {
     /// The bodies on the walked surfaces other than `node` within `radius` (x and z) of `at` on `node`, each with its
     /// position and velocity in `node`'s frame, in id order of their nodes, then of bodies. None when `node` is not
     /// a walked surface (a seat, a bed, a body being carried): only a walker on a surface looks across.
-    fn bodies(&self, controller: &Controller, body: Id, node: Id, at: Vec3, radius: i64) -> Vec<Near> {
+    fn bodies(
+        &self,
+        controller: &Controller,
+        body: Id,
+        node: Id,
+        at: Vec3,
+        radius: i64,
+    ) -> Vec<Near> {
         let index = controller.near();
         if !self.surfaces.contains_key(&node) || index.peopled().all(|n| n == node) {
             return Vec::new();
@@ -1236,7 +1252,9 @@ impl Across<'_> {
             if n == node || !self.surfaces.contains_key(&n) {
                 continue;
             }
-            let Some((on, qn)) = self.frame(n) else { continue };
+            let Some((on, qn)) = self.frame(n) else {
+                continue;
+            };
             let Some(here) = top.minus(on).ok().and_then(|d| qn.unrotate(d).ok()) else {
                 continue;
             };
@@ -1253,7 +1271,11 @@ impl Across<'_> {
                     .and_then(|d| q.unrotate(d).ok());
                 let velocity = qn.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
                 if let (Some(position), Some(velocity)) = (position, velocity) {
-                    out.push(Near { id, position, velocity });
+                    out.push(Near {
+                        id,
+                        position,
+                        velocity,
+                    });
                 }
             }
         }
@@ -1681,7 +1703,13 @@ impl Runner {
     /// The other bodies not carried across a link within `radius` of `body` (x and z), on its node and on the walked
     /// surfaces beside it (#6719, in its frame), in id order, as they stood at the end of the last tick.
     pub fn near(&self, body: Id, radius: i64, town: &Town) -> Vec<Near> {
-        near(&self.controller, &self.carried, body, radius, &town.across())
+        near(
+            &self.controller,
+            &self.carried,
+            body,
+            radius,
+            &town.across(),
+        )
     }
 
     /// The loads being carried now, as the world sampled them at the end of the last tick ([`Carried`]): what the
