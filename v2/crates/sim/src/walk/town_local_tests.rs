@@ -1662,7 +1662,7 @@ fn a_cover_moved_under_a_stair_foot_past_the_decks_reach_equals_the_whole() {
         path,
         vec![Change::Reparent {
             node: path,
-            from: frame.clone(),
+            from: frame,
             pose: Pose {
                 frame,
                 position: Vec3::new(4_400_000, 0, 0),
