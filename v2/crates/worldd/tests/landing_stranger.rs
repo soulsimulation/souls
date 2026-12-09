@@ -1,0 +1,336 @@
+//! #7129, on a served world: a crew's set-down never lands its load on a body outside the crew, and a restart moves
+//! nobody.
+//!
+//! - **A set-down onto a stranger** is refused by name before the load moves, naming the body in the way and the next
+//!   step; the crew keeps holding, the stranger stands where it stood, and the load comes down once it steps clear.
+//! - **A restart moves nobody.** A body found inside a resting load's outline (here: a walker that reached the middle
+//!   of a set-down load, which the walkers' map does not yet hold) stays where it stands across restarts, with no
+//!   transient move published, and the overlap is reported by the world.
+//!
+//! The load is a plain two-grip crate with no assembly roles: the rule is the general one. Adapted from the #5735
+//! walk-map cases (b3, b5) on the V1 integration branch.
+#![allow(clippy::disallowed_methods)]
+
+include!("landing_stranger/support.rs");
+
+fn scratch(tag: &str) -> PathBuf {
+    let root = std::env::var_os("SOULS_TEST_SCRATCH").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/landing-stranger"),
+        PathBuf::from,
+    );
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = root.join(format!("{tag}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d.canonicalize().unwrap()
+}
+
+fn p(x: i64, z: i64) -> Vec3 {
+    Vec3::new(-36 * M + x, 0, 30 * M + z)
+}
+
+/// A two-grip load with no assembly roles or joint rules.
+fn crate_entry() -> json::Value {
+    json::parse(
+        r#"{
+      "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
+      "points": {
+        "left":{"role":"grip","at_mm":[0,300,-1000]},
+        "middle":{"role":"grip","at_mm":[0,300,0]},
+        "right":{"role":"grip","at_mm":[0,300,1000]}
+      },
+      "geometry":{"bounds_mm":[600,600,2000],"solids_mm":[[0,0,300,1000,0,0,600]]},
+      "motion":{"how":"two_hands"}, "loose":{"ever":true}
+    }"#,
+    )
+    .unwrap()
+}
+
+/// N2's test world with the crate lying on the open ground, away from its buildings.
+fn facts(d: &Path) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        root.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    std::fs::write(entries.join("crate.json"), crate_entry().to_json()).unwrap();
+    let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let num = |n: i64| json::Value::Int(i128::from(n));
+    for (key, value) in top.iter_mut() {
+        if let ("kinds", json::Value::Arr(kinds)) = (key.as_str(), &mut *value) {
+            kinds.push(
+                json::parse(&format!(
+                    r#"{{"ref":"crate@1","hash":"{}","name":"test:crate","form":"point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"crate@1"))
+                ))
+                .unwrap(),
+            );
+        }
+        if let ("things", json::Value::Arr(things)) = (key.as_str(), value) {
+            things.push(json::Value::Obj(vec![
+                ("id".into(), json::Value::s("crate")),
+                ("ref".into(), json::Value::s("crate@1")),
+                ("def".into(), json::Value::s("crate@1")),
+                ("parent".into(), json::Value::Null),
+                (
+                    "pose".into(),
+                    json::Value::Arr([-36_000, 0, 38_000, 0].map(num).to_vec()),
+                ),
+                ("scale_ppm".into(), num(1_000_000)),
+                ("name".into(), json::Value::s("crate")),
+                (
+                    "solids".into(),
+                    json::parse("[[0,0,300,1000,0,0,600,5,0]]").unwrap(),
+                ),
+            ]));
+        }
+    }
+    f.to_json()
+}
+
+struct Case {
+    w: Seeded,
+    process: Option<Served>,
+    socket: PathBuf,
+    hands: Vec<Hand>,
+    nodes: BTreeMap<String, Id>,
+}
+
+impl Case {
+    fn new(tag: &str) -> Self {
+        let d = scratch(tag);
+        let text = facts(&d);
+        let nodes = import_eden::load(&text)
+            .unwrap()
+            .nodes
+            .into_iter()
+            .collect();
+        let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
+        let socket = d.join("s");
+        let process = serve_with(&w, &socket, None);
+        process.line("listening ", 120);
+        let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+        let mut c = Self {
+            w,
+            process: Some(process),
+            socket,
+            hands,
+            nodes,
+        };
+        for i in 0..3 {
+            c.walk(i, p(-6 * M + i as i64 * 2 * M, 5 * M));
+        }
+        c
+    }
+
+    fn walk(&mut self, hand: usize, to: Vec3) -> Got {
+        let got = self.aim(hand, to);
+        assert_eq!(got.kind, 1, "walk: {}", got.why);
+        got
+    }
+
+    fn aim(&mut self, hand: usize, to: Vec3) -> Got {
+        self.hands[hand].walk_to(self.w.ground, to);
+        socket_end(&mut self.hands[hand].s)
+    }
+
+    fn at(&self, hand: usize) -> Vec3 {
+        last_row(&self.w, body_of(&self.w, self.w.souls[hand])).expect("body row")
+    }
+
+    /// Souls 0 and 1 take the load up as a crew, standing at its two places.
+    fn crew(&mut self, name: &str, at: Vec3, load: &json::Value) -> Id {
+        let [back, front] = sim::activity::carry::Load::of(load).unwrap().places();
+        for (i, z) in [(0, front), (1, back)] {
+            self.walk(i, Vec3::new(at.x - 2 * M, 0, at.z + z));
+            self.walk(i, Vec3::new(at.x, 0, at.z + z));
+        }
+        let body = body_of(&self.w, self.w.souls[1]);
+        let got = self.hands[0].act(
+            "activity:offer",
+            self.w.ground,
+            BTreeMap::from([
+                (1, pinned_activity(&self.w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![body.to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offer: {got:?}");
+        let crew = created_by(&self.w, &got.entries, "mars:carry_activity@");
+        let got = self.hands[1].act("activity:accept", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "accept: {got:?}");
+        let got = self.hands[0].act(
+            "carry:lift",
+            crew,
+            BTreeMap::from([(1, self.nodes[name].to_value())]),
+        );
+        assert_eq!(got.kind, 1, "lift: {got:?}");
+        self.settle();
+        crew
+    }
+
+    fn settle(&self) {
+        let bodies: Vec<_> = self.w.souls.iter().map(|s| body_of(&self.w, *s)).collect();
+        rest(&self.w, &self.socket, &bodies);
+    }
+
+    fn carry(&mut self, by: Vec3) {
+        let a = self.at(0);
+        let goal = Vec3::new(a.x + by.x, 0, a.z + by.z);
+        self.walk(0, goal);
+        self.settle();
+        assert!(
+            distance(self.at(0), goal) < 50_000,
+            "the carry reached its destination"
+        );
+    }
+
+    fn set_down(&mut self, crew: Id) -> Got {
+        let got = self.hands[1].act("carry:set-down", crew, BTreeMap::new());
+        self.settle();
+        got
+    }
+
+    fn restart(&mut self) {
+        self.hands.clear();
+        self.process.take();
+        let process = serve_with(&self.w, &self.socket, None);
+        process.line("listening ", 120);
+        self.process = Some(process);
+        self.hands = self
+            .w
+            .souls
+            .iter()
+            .map(|s| Hand::new(&self.socket, &self.w, *s))
+            .collect();
+        self.settle();
+    }
+}
+
+include!("landing_stranger/positions.rs");
+
+fn distance(a: Vec3, b: Vec3) -> i64 {
+    (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
+}
+
+/// Whether a body standing at `body` meets the crate (600 × 2000 mm, lying along z) resting at `at`.
+fn under(body: Vec3, at: Vec3) -> bool {
+    let dx = ((body.x - at.x).abs() - 300_000).max(0);
+    let dz = ((body.z - at.z).abs() - M).max(0);
+    i128::from(dx).pow(2) + i128::from(dz).pow(2)
+        < i128::from(sim::ground::HUMAN_RADIUS * 1000).pow(2)
+}
+
+#[test]
+fn a_set_down_onto_a_stranger_is_refused_and_the_crew_keeps_holding() {
+    let mut c = Case::new("onto-stranger");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    let stood = c.at(2);
+    assert!(
+        distance(stood, center) < 300_000,
+        "the stranger stands under the held load: {stood:?}, middle {center:?}"
+    );
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let got = c.set_down(crew);
+    assert_ne!(got.kind, 1, "a set-down onto a stranger is refused: {got:?}");
+    assert!(
+        got.why.contains("edit.would-bury"),
+        "refused by its name: {got:?}"
+    );
+    assert!(
+        got.why.contains(&replica::world_model::show(stranger)),
+        "the refusal names who is in the way: {got:?}"
+    );
+    assert!(got.why.contains("next:"), "the refusal names its next step: {got:?}");
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(
+        parent,
+        Some(c.w.ground),
+        "the load did not come down: the crew keeps holding it"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    // Once the stranger steps clear, the same set-down lands the load, clear of every body.
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "the set-down lands once the place is clear: {got:?}");
+    let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(c.w.ground), "the load lies on the ground");
+    for hand in 0..3 {
+        assert!(
+            !under(c.at(hand), at),
+            "the load came down on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
+    }
+}
+
+#[test]
+fn restarts_after_a_set_down_move_nobody() {
+    let mut c = Case::new("restart");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "free set-down: {got:?}");
+    let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
+    c.aim(2, at);
+    let before: Vec<_> = (0..3).map(|i| c.at(i)).collect();
+    let saved: BTreeMap<_, _> =
+        c.w.souls
+            .iter()
+            .zip(&before)
+            .map(|(soul, position)| (body_of(&c.w, *soul), *position))
+            .collect();
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let inside = under(before[2], at);
+    for restart in 1..=5 {
+        let first = logged(&c.w).len();
+        c.restart();
+        let after: Vec<_> = (0..3).map(|i| c.at(i)).collect();
+        assert_eq!(after, before, "restart {restart} moved a body");
+        // Answer-only and empty-effect records too: a startup jump followed by a correction back fails here.
+        let mut observed = std::collections::BTreeSet::new();
+        let mut reported = false;
+        for part in &logged(&c.w)[first..] {
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(position) = saved.get(&body) {
+                        assert_eq!(
+                            pose.position, *position,
+                            "restart {restart} published a transient body move"
+                        );
+                        observed.insert(body);
+                    }
+                }
+            }
+            reported |= part
+                .effects
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|e| {
+                    e.name.as_str() == "souls:overlap"
+                        && e.fields.get(&1) == Some(&stranger.to_value())
+                });
+        }
+        assert_eq!(
+            observed,
+            saved.keys().copied().collect(),
+            "restart {restart} published every restored body"
+        );
+        if inside {
+            assert!(
+                reported,
+                "restart {restart}: the body found inside the load is reported"
+            );
+        }
+    }
+}
