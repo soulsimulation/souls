@@ -343,6 +343,23 @@ pub struct Load {
     pub grip_mid: Vec3,
 }
 
+/// Whether an entry states a load (#7136): it says how many carry it (`state.carry_crew`), or gives a grip lying hand
+/// offsets (`hand_offsets_mm`). Grip points alone do not: a thing held in one hand, a barrow's handles or a chest's
+/// drawer pulls are grips and no load, nor is a part only held where it is seated (`state.hold_crew`). An entry that
+/// states no load is left out by [`Load::stated`] when it does not read as one.
+pub fn states_load(entry: &Json) -> bool {
+    entry
+        .get("state")
+        .and_then(|s| s.get("carry_crew"))
+        .is_some()
+        || entry
+            .get("points")
+            .and_then(Json::obj)
+            .unwrap_or(&[])
+            .iter()
+            .any(|(_, p)| p.get("hand_offsets_mm").is_some())
+}
+
 impl Load {
     /// B9's 2 m board, held at its ends: a load whose kind has no entry.
     pub fn board() -> Load {
@@ -446,6 +463,16 @@ impl Load {
         Ok((Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z), q))
     }
 
+    /// The load an entry states, read once at a world's start (#7136): `None` for an entry that states none ([`states_load`]),
+    /// its load, or why the load it states does not read, so a world never starts carrying a kind it cannot read.
+    pub fn stated(entry: &Json) -> Result<Option<Load>, String> {
+        match Load::of(entry) {
+            Ok(load) => Ok(Some(load)),
+            Err(why) if states_load(entry) => Err(why),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// A load from its kind's entry (`souls-entry/1`): `geometry.bounds_mm`, the `grip` points and
     /// `state.carry_crew` (else `state.hold_crew`). An entry with no bounds, or fewer than two grips apart along its length, is not a load.
     pub fn of(entry: &Json) -> Result<Load, String> {
@@ -456,12 +483,12 @@ impl Load {
             .ok_or("a load states geometry.bounds_mm")?
             .iter()
             .map(|v| match v {
-                Json::Int(n) => i64::try_from(*n).map_err(|_| "a side in mm"),
-                _ => Err("a side in mm"),
+                Json::Int(n) => i64::try_from(*n).map_err(|_| "geometry.bounds_mm: a side in mm"),
+                _ => Err("geometry.bounds_mm: a side in mm"),
             })
             .collect::<Result<_, _>>()?;
         let [w, h, d] = bounds[..] else {
-            return Err("bounds_mm are three sides".into());
+            return Err("geometry.bounds_mm are three sides".into());
         };
         let sides = [w, h, d];
         let axis = (0..3).max_by_key(|i| (sides[*i], 3 - *i)).unwrap_or(2);
@@ -495,10 +522,10 @@ impl Load {
         points.sort_by_key(|(a, _)| *a);
         let along: Vec<i64> = points.iter().map(|(a, _)| *a).collect();
         let (Some(&(back, b_at)), Some(&(front, f_at))) = (points.first(), points.last()) else {
-            return Err("a load names its grips".into());
+            return Err("a load names its grip points (points with role grip and at_mm)".into());
         };
         if front <= back {
-            return Err("a load's grips are apart along its length".into());
+            return Err("a load's grip points are apart along its longest side".into());
         }
         let mut inner = [None; INNER];
         let between = &along[1..along.len() - 1];
@@ -513,7 +540,8 @@ impl Load {
                 .and_then(|c| c.get("default"))
         };
         let crew = match count("carry_crew").or_else(|| count("hold_crew")) {
-            Some(Json::Int(n)) => u64::try_from(*n).map_err(|_| "a crew is a count")?,
+            Some(Json::Int(n)) => u64::try_from(*n)
+                .map_err(|_| "state.carry_crew (else state.hold_crew) is a count")?,
             _ => 2,
         };
         // Its longest side onto the carry's +x (0.135 C4): x stays; z by a quarter turn about y; y laid flat, by the

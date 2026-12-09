@@ -8087,6 +8087,12 @@ pub fn start<S: Storage + 'static>(
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
+    // #7136: the loads, grips and raises the entries state are read here, before the clock is built: one that does
+    // not read refuses the start by name.
+    let stated = engine_parts
+        .as_ref()
+        .map(|_| crate::engine::Stated::read(&engine_entries))
+        .transpose()?;
     let build = move || Clock {
         replica: world,
         structure,
@@ -8150,11 +8156,12 @@ pub fn start<S: Storage + 'static>(
         by_kind: BTreeMap::new(),
         sat_in: BTreeMap::new(),
         engine: engine_parts
+            .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
-            .map(|(rules, kinds)| {
+            .map(|((rules, kinds), stated)| {
                 Engine::new(engine_header, rules, kinds, engine_scope)
                     .with_beats(beats)
-                    .with_loads(&engine_entries)
+                    .with_stated(&engine_entries, stated)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
             }),

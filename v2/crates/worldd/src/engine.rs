@@ -583,6 +583,43 @@ impl WayAsk {
     }
 }
 
+/// The loads, their grips and the raises a world's entries state, by plain kind, read once at its start (0.135 C2,
+/// #7136). An entry that states none of them is left out; one whose load, grips or raise does not read refuses the
+/// start, `entry.unread` with the kind, what of it does not read and the reader's reason, so nothing is left out
+/// silently to fail later in a carry.
+#[derive(Clone, Debug, Default)]
+pub struct Stated {
+    loads: BTreeMap<String, Load>,
+    grips: BTreeMap<String, Vec<Grip>>,
+    raises: BTreeMap<String, sim::activity::carry::raise::Spec>,
+}
+
+impl Stated {
+    /// What `entries` (the world's kinds, an object of entries) state, or the first entry that does not read.
+    pub fn read(entries: &Json) -> R<Stated> {
+        let mut stated = Stated::default();
+        for (_, e) in entries.obj().unwrap_or(&[]) {
+            let Some(kind) = e.get("kind").and_then(Json::str) else {
+                continue;
+            };
+            let unread = |what: &'static str| {
+                move |why: String| refusal("entry.unread", format!("kind {kind}: {what}: {why}"))
+            };
+            if let Some(spec) = sim::activity::carry::raise::Spec::stated(e)
+                .map_err(unread("its raise does not read"))?
+            {
+                stated.raises.insert(kind.to_owned(), spec);
+            }
+            if let Some(load) = Load::stated(e).map_err(unread("its load does not read"))? {
+                let g = grips::grips_of(e).map_err(unread("its grips do not read"))?;
+                stated.loads.insert(kind.to_owned(), load);
+                stated.grips.insert(kind.to_owned(), g);
+            }
+        }
+        Ok(stated)
+    }
+}
+
 /// The holds kept on `activity`'s node (#5067, [`grips::F_GRIPS`]), if it keeps any.
 pub fn holds_on(tree: &Tree, activity: Id) -> Option<Holds> {
     let n = tree.handle(activity).and_then(|h| tree.node(h))?;
@@ -1110,25 +1147,20 @@ impl Engine {
     }
 
     /// The engine carrying each load whose kind `entries` states as its entry says (0.135 C2): `entries` is the
-    /// world's kinds, an object of entries; one that is not a load (no bounds, fewer than two grips) is left out. The
-    /// entries are kept, so a touch reaches a seated body at its seat (0.135 E21, [`feet_of`]).
-    pub fn with_loads(mut self, entries: &Arc<Json>) -> Engine {
+    /// world's kinds, an object of entries, read by [`Stated::read`], which refuses one whose load, grips or raise
+    /// does not read (#7136).
+    pub fn with_loads(self, entries: &Arc<Json>) -> R<Engine> {
+        Ok(self.with_stated(entries, Stated::read(entries)?))
+    }
+
+    /// The engine carrying the loads `stated` read from `entries` (0.135 C2). The entries are kept, so a touch
+    /// reaches a seated body at its seat (0.135 E21, [`feet_of`]).
+    pub fn with_stated(mut self, entries: &Arc<Json>, stated: Stated) -> Engine {
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
-        for (_, e) in entries.obj().unwrap_or(&[]) {
-            if let (Some(kind), Some(spec)) = (
-                e.get("kind").and_then(Json::str),
-                sim::activity::carry::raise::Spec::of(e),
-            ) {
-                self.raise_specs.insert(kind.to_owned(), spec);
-            }
-            if let (Some(kind), Ok(load)) = (e.get("kind").and_then(Json::str), Load::of(e)) {
-                self.loads.insert(kind.to_owned(), load);
-                if let Ok(g) = grips::grips_of(e) {
-                    self.grips.insert(kind.to_owned(), g);
-                }
-            }
-        }
+        self.loads = stated.loads;
+        self.grips = stated.grips;
+        self.raise_specs = stated.raises;
         self
     }
 

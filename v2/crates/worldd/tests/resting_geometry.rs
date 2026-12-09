@@ -128,7 +128,8 @@ fn fixture(
         );
     }
     let engine = Engine::new(header.clone(), im.rules.clone(), vec![], Scope([98; 16]))
-        .with_loads(&Arc::new(Json::Obj(vec![("crate".into(), entry(700))])));
+        .with_loads(&Arc::new(Json::Obj(vec![("crate".into(), entry(700))])))
+        .expect("the entry reads");
     (im.tree, header, im.rules, ground, object, engine)
 }
 

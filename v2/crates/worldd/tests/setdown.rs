@@ -1899,3 +1899,69 @@ mod served_makes {
         run.stop();
     }
 }
+
+/// #7136: a test entry for a board two carry, its second grip point `second` as given.
+fn board_entry(second: &str) -> Json {
+    parse(&format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:board", "owner": "thing",
+      "geometry": {{ "bounds_mm": [2000, 40, 600] }},
+      "state": {{ "carry_crew": {{ "n": 29, "type": "int", "unit": "count", "default": 2,
+        "audience": {{ "rule": "everyone" }} }} }},
+      "points": {{ "back": {{ "role": "grip", "at_mm": [-900, 20, 0] }}, "front": {second} }} }}"#
+    ))
+    .expect("a board entry")
+}
+
+/// The world started with `extra` among its entries and the engine on: its start's refusal, if it is refused.
+fn start_with(extra: Json) -> Option<replica::effects::Refusal> {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.engine = Some((tree_rules(), vec![pair_kind()]));
+    let Json::Obj(mut kinds) = entries() else {
+        panic!("the entries are an object")
+    };
+    kinds.push(("board".into(), extra));
+    let rules = Rules {
+        kinds: Json::Obj(kinds).into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    match answers::start(world(), rules, Mem::with(Vec::new()), cfg) {
+        Ok(world) => {
+            world.stop();
+            None
+        }
+        Err(why) => Some(why),
+    }
+}
+
+/// #7136: an entry that states a load whose grips or load do not read refuses the world's start by name
+/// (`entry.unread`, with the kind, what does not read and why), not left out to fail later in a carry; the same entry
+/// that reads starts.
+#[test]
+fn a_load_entry_that_does_not_read_refuses_the_start_by_name() {
+    let good = r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -150]] }"#;
+    assert_eq!(
+        start_with(board_entry(good)),
+        None,
+        "the board that reads starts"
+    );
+    for (second, what, why) in [
+        // The load reads; its grip's lying hand offsets are not centered.
+        (
+            r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -140]] }"#,
+            "its grips do not read",
+            "grip front: hand_offsets_mm",
+        ),
+        // The load does not read: its two grips are at one place along its length.
+        (
+            r#"{ "role": "grip", "at_mm": [-900, 20, 0] }"#,
+            "its load does not read",
+            "apart along its longest side",
+        ),
+    ] {
+        let refused = start_with(board_entry(second)).expect("the start is refused");
+        assert_eq!(refused.name, "entry.unread", "{refused:?}");
+        for said in ["kind test:board", what, why] {
+            assert!(refused.detail.contains(said), "{said}: {refused:?}");
+        }
+    }
+}

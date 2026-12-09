@@ -332,6 +332,7 @@ impl Commands {
         );
         let engine = Engine::new(header.clone(), rules.clone(), vec![kind], Scope([0x53; 16]))
             .with_loads(&entries)
+            .expect("the entries read")
             .with_structure(&entries);
         let far = 10_000;
         let corners = vec![
@@ -595,7 +596,7 @@ fn public_preexisting_level_carry_offers_set_down_and_finishes_on_the_ground() {
     );
     // The entry is replaced while a real level carry exists. No held motion is newly admitted.
     let entries = Arc::new(Json::Obj(vec![("ramp".into(), entry(true))]));
-    w.engine = w.engine.with_loads(&entries);
+    w.engine = w.engine.with_loads(&entries).expect("the entries read");
     for verb in [Verb::Turn, Verb::Put] {
         let before = w.tree.to_state();
         let why = w.run(0, verb, w.crew, BTreeMap::new()).unwrap_err();
@@ -631,7 +632,11 @@ fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box
     );
     assert_eq!(w.tree.to_state(), before);
     let entries = post_entry_with_held_box(&w.entries);
-    w.engine = w.engine.with_loads(&entries).with_structure(&entries);
+    w.engine = w
+        .engine
+        .with_loads(&entries)
+        .expect("the entries read")
+        .with_structure(&entries);
     let why = w
         .run(
             0,
@@ -692,7 +697,11 @@ fn post_entry_with_held_box(original: &Json) -> Arc<Json> {
 fn public_standing_held_box_does_not_inherit_the_legacy_unseat_exception() {
     let mut w = Commands::new_at(false, true);
     let entries = post_entry_with_held_box(&w.entries);
-    w.engine = w.engine.with_loads(&entries).with_structure(&entries);
+    w.engine = w
+        .engine
+        .with_loads(&entries)
+        .expect("the entries read")
+        .with_structure(&entries);
     w.commit(vec![Effect {
         envelope: Envelope {
             sequence: w.tree.next(),
@@ -748,7 +757,7 @@ fn malformed_custom_held_geometry_cannot_bypass_the_closed_guard() {
     };
     geometry.iter_mut().find(|(k, _)| k == "held_mm").unwrap().1 = Json::Null;
     let entries = Arc::new(Json::Obj(vec![("ramp".into(), ramp)]));
-    w.engine = w.engine.with_loads(&entries);
+    w.engine = w.engine.with_loads(&entries).expect("the entries read");
     let before = w.tree.to_state();
     let why = w
         .run(
