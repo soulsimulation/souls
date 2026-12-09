@@ -340,6 +340,47 @@ fn a2_a_soul_parks_and_takes_out_a_bicycle_through_edens_own_rack() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #7235: a bicycle named for `park` (`bike=<id>`) standing loose on the same ground as the Soul but nearly 10 m from
+/// the rack is refused at the put by name (`not-held`): the put measures beside from where the body stands at the
+/// stand's front, never anywhere on the same ground. It stays where it stands: nothing is put into a stand from afar.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7235_a_named_bicycle_far_from_the_rack_is_not_parked() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    // The rack by the west gate (e_9e923006, at (53.8, 1.6) m); its bicycle moved from 400 mm west of it to 9.6 m east.
+    let far = moved(
+        &text,
+        &[(
+            "e_a23bb167",
+            "core-bicycle@1",
+            "[53400,0,1600,2865]",
+            "[63400,0,1600,2865]",
+        )],
+    );
+    let path = std::env::temp_dir().join(format!("eden-i7235-{}.json", std::process::id()));
+    std::fs::write(&path, &far).unwrap();
+    let (rack, bike) = (im.nodes["e_9e923006"], im.nodes["e_a23bb167"]);
+    let (served, mut soul, dir) = serve(path.to_str().unwrap(), "52.6,3.5", "i7235", rack.scope());
+    let park = soul.act(
+        "eden:park",
+        Some(rack),
+        args(&[("bike", bike.to_value()), ("stand", Value::Uint(1))]),
+    );
+    println!("#7235 park a bicycle 9.6 m from the rack: {park:?}");
+    let moves = moves_of(&dir, bike);
+    println!("#7235 the bicycle's frames: {moves:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        park.as_ref().is_err_and(|e| e.contains("not-held")),
+        "refused at the put, by name: {park:?}"
+    );
+    assert!(moves.is_empty(), "never moved into a stand from afar");
+}
+
 /// `text` (a facts file) with each thing `(id, def, from, to)` moved from pose `from` to `to` (`[x, y, z, yaw]`, mm
 /// and millidegrees).
 fn moved(text: &str, things: &[(&str, &str, &str, &str)]) -> String {

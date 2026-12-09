@@ -2278,6 +2278,7 @@ impl Forms {
         tree: &Tree,
         controller: &Controller,
         mint: &mut Minter,
+        within_reach: &dyn Fn(Id) -> Option<bool>,
         run: RunId,
         at: Micros,
     ) -> Result<(), Refusal> {
@@ -2356,6 +2357,7 @@ impl Forms {
                 now: at,
                 stocks: &self.stocks,
                 timed: &self.timed,
+                within_reach,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
@@ -2513,7 +2515,11 @@ impl Forms {
             |h| fr.runner.wake(h, why),
         );
         let effect = match fr.runner.take_effect() {
-            true => self.emit(w.tree, w.controller, w.mint, run, now),
+            true => {
+                let (geometry, body) = (w.geometry, fr.body);
+                let within = move |thing: Id| geometry.within_reach(body, thing);
+                self.emit(w.tree, w.controller, w.mint, &within, run, now)
+            }
             false => Ok(()),
         };
         for t in &staged.timers {

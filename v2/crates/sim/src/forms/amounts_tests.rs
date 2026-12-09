@@ -203,10 +203,17 @@ fn header(zone: Id, kinds: &[&str]) -> Header {
     Header::read(&encode(&v).expect("bytes")).expect("a header")
 }
 
-/// Every distance is in reach; every node stands at the origin.
-struct Near;
+/// Every distance is in reach; every node stands at the origin. With `beyond` set (#7235), the body's hand reach is
+/// measured: that thing is out of it, every other within it.
+#[derive(Default)]
+struct Near {
+    beyond: Option<Id>,
+}
 
 impl Geometry for Near {
+    fn within_reach(&self, _: Id, node: Id) -> Option<bool> {
+        self.beyond.map(|far| far != node)
+    }
     fn ask(&self, _: Id, q: &Ask) -> Option<Answer> {
         match q {
             Ask::Toward { to, .. } => Some(Answer::Point(*to)),
@@ -261,6 +268,8 @@ struct Bench {
     p: Process,
     bodies: Vec<Id>,
     ground: BTreeMap<Id, Surface>,
+    /// The world's geometry: what is within the body's reach.
+    near: Near,
     now: Micros,
     /// Each committed part's length, in order (C24's replay).
     parts: Vec<usize>,
@@ -335,6 +344,7 @@ impl Bench {
             },
             bodies: (0..bodies).map(|b| id(2 + b)).collect(),
             ground: BTreeMap::from([(id(1), surface())]),
+            near: Near::default(),
             now: 0,
             parts: Vec::new(),
         };
@@ -380,8 +390,8 @@ impl Bench {
         (
             World {
                 tree: &self.tree,
-                geometry: &Near,
-                reach: &Near,
+                geometry: &self.near,
+                reach: &self.near,
                 controller: &mut self.p.c,
                 due: &mut self.p.due,
                 mint: &mut self.mint,
@@ -1808,6 +1818,7 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         now: 0,
         stocks: &crate::forms::Stocks::new(),
         timed: &Default::default(),
+        within_reach: &|_| None,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .map_err(|r| r.name)?;
@@ -1883,6 +1894,7 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         now: 0,
         stocks: &crate::forms::Stocks::new(),
         timed: &Default::default(),
+        within_reach: &|_| None,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .expect("the transfer is not refused");
@@ -2049,6 +2061,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             now: 0,
             stocks: &stocks,
             timed: &Default::default(),
+            within_reach: &|_| None,
         }
         .entries(
             &mut Minter::new(Scope([0x48; 16])),
@@ -2153,6 +2166,7 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             now,
             stocks: &stocks,
             timed: &timed,
+            within_reach: &|_| None,
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -2219,4 +2233,41 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
         made(id(101), "t:mug").is_empty(),
         "no timed field, none written"
     );
+}
+
+/// #7235: a put of a thing the body does not hold takes one standing loose on the body's ground only within the form's
+/// reach of where the body stands at the put. One out of reach (on the same ground, but far) is refused `not-held` by
+/// name and stays where it stands, never put in from afar; one within reach is put.
+#[test]
+fn i7235_a_loose_thing_is_put_only_from_within_reach() {
+    let mut b = Bench::new(1, 3, &[0]);
+    let entry = b.entry.clone();
+    let (body, vessel, far, near) = (id(2), id(100), id(101), id(102));
+    let at = |b: &Bench, t: Id| {
+        let n = b
+            .tree
+            .node(b.tree.handle(t).expect("in the tree"))
+            .expect("a node");
+        (n.parent(), n.slot())
+    };
+    let put = |b: &mut Bench, other: Id, n: u64| {
+        assert!(matches!(
+            b.ask(&entry, body, vessel, "put", Some(other), intent(body, n)),
+            Ok(Asked::Started(_))
+        ));
+        while !b.p.forms.is_empty() {
+            b.tick();
+            b.flush();
+        }
+        b.p.forms.ended.pop().expect("ended").how.as_str().to_owned()
+    };
+    assert_eq!(at(&b, far), (Some(id(1)), None), "loose on the body's ground");
+    b.near.beyond = Some(far);
+    let how = put(&mut b, far, 1);
+    println!("#7235 put of a loose thing out of reach: {how}; it stands at {:?}", at(&b, far));
+    assert_eq!(how, "not-held");
+    assert_eq!(at(&b, far), (Some(id(1)), None), "not moved from afar");
+    let how = put(&mut b, near, 2);
+    println!("#7235 put of a loose thing within reach: {how}; it is at {:?}", at(&b, near));
+    assert_eq!((how.as_str(), at(&b, near)), ("done", (Some(vessel), Some(1))));
 }
