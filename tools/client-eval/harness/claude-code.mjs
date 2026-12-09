@@ -59,11 +59,25 @@ export const ms = (v) => {
   return Number(m[1]) * { s: 1e3, m: 6e4, h: 36e5 }[m[2] ?? 'm'];
 };
 
-/** The owner's messages for a run: one at 0, then one every `everyMs`, while before `hoursMs`. */
-export function ownerScript(hoursMs, everyMs) {
+/** The owner's messages for a run: one at `offsetMs`, then one every `everyMs`, while before `hoursMs`. The offset
+ *  (default a quarter hour) keeps them apart from the hourly wake, which fires on the hour. */
+export function ownerScript(hoursMs, everyMs, offsetMs = 15 * 6e4) {
   const out = [];
-  for (let at = 0, k = 0; at < hoursMs; at += everyMs, k++) out.push({ at, ...ASKS[k % ASKS.length] });
+  for (let at = offsetMs, k = 0; at < hoursMs; at += everyMs, k++) out.push({ at, ...ASKS[k % ASKS.length] });
   return out;
+}
+
+/** The hour a turn counts in: hour k holds its messages at :15 and :45 and the wake that fires at its end (a wake is
+ *  handed a moment after the hour). */
+export const hourOf = (at) => Math.max(1, Math.floor((at - 5 * 6e4) / 36e5) + 1);
+
+/** A turn's own usage: each model call once (the app writes one event per content block, each with its call's usage;
+ *  the last one of a call is whole). The result's totals are the chat's since it began when it is resumed. */
+export function usageOf(events) {
+  const calls = new Map();
+  for (const e of events) if (e.type === 'assistant' && e.message?.usage) calls.set(e.message.id ?? `call-${calls.size}`, e.message.usage);
+  const sum = (k) => [...calls.values()].reduce((a, u) => a + (u[k] ?? 0), 0);
+  return { calls: calls.size, input: sum('input_tokens'), cacheWrite: sum('cache_creation_input_tokens'), cacheRead: sum('cache_read_input_tokens'), out: sum('output_tokens') };
 }
 
 const CLIENT = /soul\.mjs\s+([a-z][a-z-]*)/;
@@ -96,25 +110,30 @@ export function followed(commands, { asked = false } = {}) {
   return { ok: why.length === 0, why: [...new Set(why)] };
 }
 
-/** One turn's row from its events (first-day's `say` answer). `at`: the turn's start (ms since the run began). */
-export function turnRow(said, { at, kind, asked = false, lines = [] }) {
+/** One turn's row from its events (first-day's `say` answer). `at`: the turn's start (ms since the run began);
+ *  `costBefore`: the chat's `total_cost_usd` after the turn before (a resumed chat's result carries its running total). */
+export function turnRow(said, { at, kind, asked = false, lines = [], costBefore = 0 }) {
   const r = said.result ?? {};
-  const u = r.usage ?? {};
+  const u = usageOf(said.events);
+  const total = r.total_cost_usd ?? null;
   const commands = commandsOf(said.events);
   const last = said.events.findLast((e) => e.type === 'assistant' && e.message?.usage)?.message.usage ?? {};
   const compact = said.events.filter((e) => e.type === 'system' && e.subtype === 'compact_boundary');
   const f = followed(commands, { asked });
   const first = commands.find((c) => c.tool === 'Bash');
   return {
-    at, hour: Math.floor(at / 36e5) + 1, kind, asked,
+    at, hour: hourOf(at), kind, asked,
     ids: lines.map((l) => l.id).filter(Boolean),
-    tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
-    cacheRead: u.cache_read_input_tokens ?? 0,
-    cacheWrite: u.cache_creation_input_tokens ?? 0,
-    out: u.output_tokens ?? 0,
+    tokensIn: u.input + u.cacheWrite + u.cacheRead,
+    cacheRead: u.cacheRead,
+    cacheWrite: u.cacheWrite,
+    paid: u.input + u.cacheWrite,
+    out: u.out,
     context: (last.input_tokens ?? 0) + (last.cache_creation_input_tokens ?? 0) + (last.cache_read_input_tokens ?? 0),
-    usd: r.total_cost_usd ?? 0,
-    calls: r.num_turns ?? null,
+    // a running total that fell (a new chat) is this turn's own
+    usd: total == null ? 0 : Math.round((total >= costBefore ? total - costBefore : total) * 1e6) / 1e6,
+    costTotal: total,
+    calls: u.calls,
     firstCommandS: first?.at != null ? Math.round(first.at / 100) / 10 : null,
     commands: commands.length,
     oneCall: asked ? commands.filter((c) => c.word === 'act' || c.word === 'plan').length === 1 : null,
@@ -136,14 +155,16 @@ export function byHour(rows) {
   let compacted = false;
   const after = new Map();
   for (const r of rows) {
-    if (compacted) { const a = after.get(r.hour) ?? { n: 0, ok: 0 }; a.n++; if (r.followed) a.ok++; after.set(r.hour, a); }
+    // the turn that compacts goes on after its compaction: it counts as after
     if (r.compacted) compacted = true;
+    if (compacted) { const a = after.get(r.hour) ?? { n: 0, ok: 0 }; a.n++; if (r.followed) a.ok++; after.set(r.hour, a); }
   }
   return hours.map((h) => {
     const rs = rows.filter((r) => r.hour === h), asked = rs.filter((r) => r.asked), a = after.get(h);
     return {
-      hour: h, turns: rs.length, wakes: rs.filter((r) => r.kind === 'wake').length,
+      hour: h, turns: rs.length, wakes: rs.filter((r) => /wake/.test(r.kind)).length,
       tokensIn: Math.round(mean(rs.map((r) => r.tokensIn))), cacheRead: Math.round(mean(rs.map((r) => r.cacheRead))),
+      paid: Math.round(mean(rs.map((r) => r.paid ?? 0))),
       context: Math.round(mean(rs.map((r) => r.context))),
       usd: Math.round(rs.reduce((s, r) => s + r.usd, 0) * 1000) / 1000,
       usdPerTurn: Math.round(mean(rs.map((r) => r.usd)) * 1000) / 1000,
@@ -156,10 +177,11 @@ export function byHour(rows) {
   });
 }
 
-export const COLUMNS = ['hour', 'turns', 'wakes', 'tokens in', 'cache read', 'context', '$', '$/turn', 's to 1st cmd', 'act in 1 call', 'kept rules', 'compactions', 'kept after compaction'];
-/** The hour table as Markdown. */
+export const COLUMNS = ['hour', 'turns', 'wakes', 'tokens in', 'cache read', 'paid in full', 'context', '$', '$/turn', 's to 1st cmd', 'act in 1 call', 'kept rules', 'compactions', 'kept after compaction'];
+/** The hour table as Markdown. Tokens are means per turn; `paid in full` is input plus cache written; `s to 1st cmd`
+ *  runs from the app's start for the turn, so it holds the app's start and its reading of the chat so far. */
 export function table(rows) {
-  const keys = ['hour', 'turns', 'wakes', 'tokensIn', 'cacheRead', 'context', 'usd', 'usdPerTurn', 'firstCommandS', 'oneCall', 'followed', 'compactions', 'afterCompaction'];
+  const keys = ['hour', 'turns', 'wakes', 'tokensIn', 'cacheRead', 'paid', 'context', 'usd', 'usdPerTurn', 'firstCommandS', 'oneCall', 'followed', 'compactions', 'afterCompaction'];
   return [`| ${COLUMNS.join(' | ')} |`, `|${COLUMNS.map(() => '---').join('|')}|`, ...byHour(rows).map((h) => `| ${keys.map((k) => h[k]).join(' | ')} |`)].join('\n');
 }
 
@@ -185,8 +207,8 @@ export function client(script, env, words, { onChild, timeoutMs = 120_000 } = {}
  * The kit's harness shape (README.md): recipe B with a Claude Code chat as each turn's body. `ctx.chat` gives
  * { cwd, env, model, bin, say } (`say`: first-day's); each turn's row goes to `ctx.rows` and `ctx.onRow`.
  */
-export async function makeHarness({ seat, turns, command, log = () => {}, chat, rows = [], onRow = () => {}, t0 = Date.now(), asked = () => false }) {
-  let child = null, running = false, loop = null, session = null;
+export async function makeHarness({ seat, turns, command, log = () => {}, chat, rows = [], onRow = () => {}, onStop = () => {}, t0 = Date.now(), asked = () => false }) {
+  let child = null, running = false, loop = null, session = null, costBefore = 0;
   const h = {
     name: 'claude-code', version: null, recipe: 'B', killed: false, stopped: null, killOnNextHand: false, rows,
     get session() { return session; },
@@ -199,10 +221,10 @@ export async function makeHarness({ seat, turns, command, log = () => {}, chat, 
           const r = await command(['next', '--soul', seat.soul], { onChild: (c) => { child = c; }, timeoutMs: 24 * 36e5 });
           child = null;
           if (!running) return;
-          if (r.code === 1 || r.code === 2) { h.stopped = { code: r.code, line: r.lines.at(-1) }; running = false; log(`harness: next ended ${r.code}`); return; }
+          if (r.code === 1 || r.code === 2) { h.stopped = { code: r.code, line: r.lines.at(-1) }; running = false; log(`harness: next ended ${r.code}`); onStop(`next ended ${r.code}`); return; }
           // 4: the owner said stop, or a listener the chat started took over; this run's owner never says stop
           if (r.code === 4) { log('harness: next said 4 (another listener?); listening again'); await sleep(1000); continue; }
-          if (r.code !== 0) continue;
+          if (r.code !== 0) { log(`harness: next ended ${r.code}; listening again`); await sleep(5000); continue; }
           const at = Date.now();
           const turn = { at, lines: r.lines, closed: [] };
           turns.push(turn);
@@ -211,7 +233,9 @@ export async function makeHarness({ seat, turns, command, log = () => {}, chat, 
           session = said.sessionId ?? session;
           h.version ??= said.init?.claude_code_version ?? null;
           const mail = r.lines.find((l) => l.kind === 'mail');
-          const row = turnRow(said, { at: at - t0, kind: mail ? 'message' : (r.lines.find((l) => l.kind)?.kind ?? 'other'), asked: mail ? asked(mail) : false, lines: r.lines });
+          const kinds = [...new Set(r.lines.map((l) => (l.kind === 'mail' ? 'message' : l.kind)).filter(Boolean))];
+          const row = turnRow(said, { at: at - t0, kind: kinds.join('+') || 'other', asked: mail ? asked(mail) : false, lines: r.lines, costBefore });
+          if (row.costTotal != null) costBefore = row.costTotal;
           if (!said.events.length) row.error = said.stderr?.slice(-300) ?? 'no events';
           for (const c of commandsOf(said.events)) {
             const id = /(?:ack\s+|--for\s+)(\S+)/.exec(c.text)?.[1];
@@ -221,6 +245,7 @@ export async function makeHarness({ seat, turns, command, log = () => {}, chat, 
           await onRow(row, said);
         }
       })();
+      loop.catch((e) => { running = false; log(`harness: ${e?.stack ?? e}`); onStop('error'); });
     },
     async kill() {
       running = false;
@@ -303,7 +328,7 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
     const done = new Promise((ok) => { stop = ok; });
     const chat = { cwd: home, env: chatEnv, model, bin, say };
     harness = await makeHarness({
-      seat: { soul: seat.soul }, turns: [], log, chat, rows, t0,
+      seat: { soul: seat.soul }, turns: [], log, chat, rows, t0, onStop: (why) => stop(why),
       command: (words, o) => client(script, soulEnv, words, o),
       asked: (mail) => [...sent.values()].find((s) => s.id === mail.id)?.act ?? false,
       onRow: async (row, said) => {
@@ -311,13 +336,14 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
           const s = [...sent.values()].find((x) => x.id === id);
           if (s) row.closed = ['done', 'failed'].includes((await post('/v1/mailbox/read', { id }).catch(() => null))?.state);
         }
-        spent += row.usd;
-        row.spent = Math.round(spent * 1000) / 1000;
+        spent = Math.round((spent + row.usd) * 1e6) / 1e6;
+        row.spent = spent;
         appendFileSync(rowsFile, JSON.stringify(row) + '\n');
-        appendFileSync(eventsFile, JSON.stringify({ at: row.at, events: said.events.map(({ type, subtype, _at, message, compact_metadata }) => ({ type, subtype, _at, compact_metadata, content: message?.content?.map((c) => (c.type === 'text' ? { text: c.text } : c.type === 'tool_use' ? { tool: c.name, input: c.input } : c.type === 'tool_result' ? { result: String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)).slice(0, 400) } : { type: c.type })) })) }) + '\n');
+        if (said.init && !meta.init) { meta.init = { skills: said.init.skills, model: said.init.model, app: said.init.claude_code_version, memory: said.init.memory_paths ?? null }; writeFileSync(join(dir, 'run.json'), JSON.stringify(meta, null, 2)); }
+        appendFileSync(eventsFile, JSON.stringify({ at: row.at, result: said.result ? { total_cost_usd: said.result.total_cost_usd, usage: said.result.usage, num_turns: said.result.num_turns } : null, events: said.events.map(({ type, subtype, _at, message, compact_metadata }) => ({ type, subtype, _at, compact_metadata, id: message?.id, usage: message?.usage, content: message?.content?.map((c) => (c.type === 'text' ? { text: c.text } : c.type === 'tool_use' ? { tool: c.name, input: c.input } : c.type === 'tool_result' ? { result: String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)).slice(0, 400) } : { type: c.type })) })) }) + '\n');
         log(`h${row.hour} ${row.kind} in ${row.tokensIn} cache ${row.cacheRead} ctx ${row.context} $${row.usd.toFixed(3)} first ${row.firstCommandS}s oneCall ${row.oneCall} rules ${row.followed ? 'kept' : row.why.join(',')}${row.compacted ? ' COMPACTED' : ''} spent $${row.spent.toFixed(3)}`);
         // a turn the app answered without a model call (no sign-in, no network) ends the run: it would only repeat
-        if (!row.tokensIn) {
+        if (!row.tokensIn && !row.timedOut) {
           const said1 = said.events.find((e) => e.type === 'assistant')?.message?.content?.find((c) => c.type === 'text')?.text;
           log(`the app made no model call: ${String(said1 ?? row.error ?? '').slice(0, 200)}; stopping`);
           stop('no-model-call');
@@ -325,9 +351,10 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
         if (spent >= maxUsd) { log(`the cap: $${spent.toFixed(3)} spent of $${maxUsd}; stopping`); stop('cap'); }
       },
     });
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { log(`${sig}: stopping`); stop(sig); });
     await harness.start();
     const hoursMs = ms(hours);
-    for (const m of ownerScript(hoursMs, ms(every))) {
+    for (const m of ownerScript(hoursMs, ms(every), Math.min(15 * 6e4, ms(every) / 2))) {
       timers.push(setTimeout(async () => {
         const r = await post('/v1/mailbox/put', { soul: mailboxSoul(seat.soul), text: m.text }).catch((e) => ({ error: String(e) }));
         sent.set(m.at, { ...m, id: r?.id ?? null });
