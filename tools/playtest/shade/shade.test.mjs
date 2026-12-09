@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { runner, templateFacts } from '../rack-bay/rack-bay.mjs';
-import { AT, CLOTH_FROM, LABELS, RAIL_FROM, RAIL_OUT, between, buildFour, buildSix, stance, takeDown } from './shade.mjs';
+import { AT, CLOTH_FROM, LABELS, RAIL_OUT, between, buildFour, buildSix, stance, takeDown } from './shade.mjs';
 const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
 
 test('the template exports its shade yard in the carpentry kinds, each named, where the trial expects it', () => {
@@ -73,14 +73,11 @@ test('the take-down takes the cloth off first and holds the bents while the rail
   }
 });
 
-test('a rail\'s carriers stand within reach of its end grips and clear of the bents\' posts, from the entries (#7085)', async () => {
-  const [near, far] = stance(entry('timber_rail'));
-  assert.ok(near < far, `a place to stand: ${near} to ${far} µm`);
-  assert.ok(RAIL_FROM * 1e6 > near && RAIL_FROM * 1e6 < far, `${RAIL_FROM} m inside ${near} to ${far} µm`);
+test('a rail\'s carriers stand at its own end places, the ones the world publishes: no distance of the driver\'s own (#7181)', async () => {
   for (const [build, n] of [[buildFour, 4], [buildSix, 6], [takeDown, 4]]) {
     const rails = (await lines(build, n)).filter((w) => w[1] === 'carry' && w[2] === 'grip' && /^r[12]$/.test(w[3]));
     assert.ok(rails.length >= 4, `${build.name}: both rails gripped at both ends`);
-    for (const w of rails) assert.equal(w[w.indexOf('--from') + 1], String(RAIL_FROM), `${build.name}: ${w.join(' ')}`);
+    for (const w of rails) assert.ok(!w.includes('--from'), `${build.name}: ${w.join(' ')}`);
   }
 });
 

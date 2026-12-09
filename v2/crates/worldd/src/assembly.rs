@@ -64,7 +64,10 @@
 //!     the put by name before anyone moves. No carrier is exempt: none is named as holding on a track while out of
 //!     reach; one off its place in the crew but in reach from it is walked there by the world as the part is set in,
 //!     and one that would stand where the part goes is walked to its place (#5528), or, when that will not do, stepped
-//!     just clear of the part on the open ground ([`clear_out`], #5612). A seating refused at its track's end or its
+//!     just clear of the part on the open ground ([`clear_out`], #5612). One whose place beside the part where the
+//!     track ends is no ground it may walk (a body's room from a part already in the assembly) walks instead to the
+//!     nearest place beyond it on its own line from its hold, within reach ([`step_beyond`], #7181), so the end places
+//!     the world publishes for a part are good at its slot. A seating refused at its track's end or its
 //!     commit takes its walkers back with the part.
 //!   - **While a set-in runs**, a carrier who moves out of reach stops it by name: it goes back as a refused seating
 //!     does, to where it started, which every carrier could reach; there its carry goes on, or breaks off when its
