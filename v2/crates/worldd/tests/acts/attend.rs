@@ -502,13 +502,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
     // in its parent is left as the other tests have it): the hall lecture's `lectern` 520 mm and the card game's
     // `at_the_deck` 1600 mm on the walkers' side of their things, as the entries place them.
     if standing {
-        // #6482: and the dance floor's `at_the_deck` (slot 1), 6.4 m behind its middle, as the entry places it.
-        let floor_deck = Vec3::new(dance_floor_at().x, 0, dance_floor_at().z - 6_400_000);
-        for (thing, point) in [
-            (hall_lecture(), lectern_at()),
-            (card_game(), deck_at()),
-            (dance_floor(), floor_deck),
-        ] {
+        for (thing, point) in [(hall_lecture(), lectern_at()), (card_game(), deck_at())] {
             let place = replica::moves::Place::from_value(
                 &decode(&replica::effects::fixture_bytes(STANDING)?)
                     .unwrap()
