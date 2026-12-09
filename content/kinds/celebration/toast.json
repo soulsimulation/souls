@@ -1,0 +1,397 @@
+{
+  "from": "content/activities/toast.json",
+  "format": "souls-entry/1",
+  "kind": "eden:toast",
+  "owner": "thing",
+  "state": {
+    "raised": {
+      "n": 1,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "proposer": {
+      "n": 1,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "guest": {
+      "n": 2,
+      "from": "body",
+      "most": 30,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      360,
+      340,
+      360
+    ]
+  },
+  "roles": {
+    "proposer": {
+      "need": "replaceable",
+      "part": {
+        "act": "toast",
+        "while": {
+          "field": "raised",
+          "is": true
+        }
+      },
+      "places": {
+        "in": "here",
+        "within_mm": 15000
+      }
+    },
+    "guest": {
+      "need": "optional",
+      "open": true,
+      "part": {
+        "act": "toast",
+        "while": {
+          "field": "raised",
+          "is": true
+        }
+      },
+      "places": {
+        "in": "here",
+        "within_mm": 15000
+      }
+    }
+  },
+  "forms": {
+    "join_proposer": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "proposer",
+          "from": "actor",
+          "event": "joined_as_proposer"
+        }
+      ]
+    },
+    "leave_proposer": {
+      "who": {
+        "link": "proposer"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "proposer",
+          "from": "actor",
+          "event": "left_as_proposer"
+        }
+      ]
+    },
+    "join_guest": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "guest",
+          "from": "actor",
+          "event": "joined_as_guest"
+        }
+      ]
+    },
+    "leave_guest": {
+      "who": {
+        "link": "guest"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "guest",
+          "from": "actor",
+          "event": "left_as_guest"
+        }
+      ]
+    },
+    "raise": {
+      "who": {
+        "link": "proposer"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "raised",
+          "is": false
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "raised",
+          "to": true,
+          "event": "toast_raised"
+        },
+        {
+          "change": "timer",
+          "form": "lower",
+          "after_us": 6000000,
+          "event": "toast_timed"
+        }
+      ]
+    },
+    "lower": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [
+        {
+          "need": "state",
+          "field": "raised",
+          "is": true
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "raised",
+          "to": false,
+          "event": "toast_lowered"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "how": "one_hand"
+  },
+  "loose": {
+    "ever": true
+  },
+  "looks": {
+    "table": [
+      {
+        "part": "lid",
+        "field": "raised",
+        "do": "slide",
+        "axis": "y",
+        "at": {
+          "true": 60,
+          "false": 0
+        },
+        "over_us": 300000
+      }
+    ],
+    "shape": {
+      "round": 4,
+      "shapes": [
+        {
+          "kind": "cyl",
+          "at": [
+            0,
+            8,
+            0
+          ],
+          "r": 170,
+          "h": 16,
+          "segments": 24,
+          "tint": "tray"
+        },
+        {
+          "kind": "cyl",
+          "at": [
+            0,
+            18,
+            0
+          ],
+          "r": 176,
+          "h": 6,
+          "segments": 24,
+          "tint": "rim"
+        },
+        {
+          "kind": "lathe",
+          "at": [
+            -40,
+            16,
+            -20
+          ],
+          "profile": [
+            [
+              0,
+              0
+            ],
+            [
+              42,
+              0
+            ],
+            [
+              44,
+              150
+            ],
+            [
+              40,
+              190
+            ],
+            [
+              18,
+              230
+            ],
+            [
+              15,
+              290
+            ],
+            [
+              0,
+              290
+            ]
+          ],
+          "segments": 16,
+          "tint": "bottle"
+        },
+        {
+          "kind": "cyl",
+          "at": [
+            -40,
+            312,
+            -20
+          ],
+          "r": 15,
+          "h": 40,
+          "segments": 10,
+          "tint": "cork",
+          "role": "lid"
+        },
+        {
+          "kind": "lathe",
+          "at": [
+            80,
+            16,
+            60
+          ],
+          "profile": [
+            [
+              0,
+              0
+            ],
+            [
+              30,
+              0
+            ],
+            [
+              4,
+              6
+            ],
+            [
+              4,
+              90
+            ],
+            [
+              30,
+              110
+            ],
+            [
+              34,
+              170
+            ],
+            [
+              0,
+              170
+            ]
+          ],
+          "segments": 14,
+          "tint": "glass"
+        },
+        {
+          "kind": "lathe",
+          "at": [
+            90,
+            16,
+            -80
+          ],
+          "profile": [
+            [
+              0,
+              0
+            ],
+            [
+              30,
+              0
+            ],
+            [
+              4,
+              6
+            ],
+            [
+              4,
+              90
+            ],
+            [
+              30,
+              110
+            ],
+            [
+              34,
+              170
+            ],
+            [
+              0,
+              170
+            ]
+          ],
+          "segments": 14,
+          "tint": "glass"
+        }
+      ],
+      "palette": {
+        "tray": "#b8bcc0",
+        "rim": "#8e9396",
+        "bottle": "#2f5a32",
+        "cork": "#b58a55",
+        "glass": "#d8ecf2"
+      },
+      "tags": [
+        "celebration",
+        "item",
+        "toast",
+        "bottle",
+        "object"
+      ]
+    }
+  },
+  "text": {
+    "card": "A bottle on a tray: one proposes a toast and everyone joined raises a glass.",
+    "celebration": "celebration",
+    "toast": "toast",
+    "cheers": "cheers",
+    "glass": "glass",
+    "celebrate": "celebrate"
+  },
+  "card": {
+    "text": "card",
+    "category": "celebration",
+    "synonyms": [
+      "toast",
+      "cheers",
+      "glass",
+      "celebrate"
+    ]
+  }
+}
