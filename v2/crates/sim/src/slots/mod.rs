@@ -188,7 +188,8 @@ pub fn rise_point_by(
 /// Hands `body` into place `key.2` of seat `at` under driver `d` at `now`, held turned as its place faces (#6774), and
 /// marks it among the near where it is held: the place's point on the seat's floor. A sit at its contact and a restart
 /// handing a body back into its seat both take this one path, so a body restored into a seat is seen where it sits, as
-/// one that sat there is, never where the restart first added it standing (#6995).
+/// one that sat there is, never where the restart first added it standing (#6995). With `over`, a body moving over
+/// from another place of the same thing (#7265) is handed slot to slot.
 fn hand_in(
     c: &mut Controller,
     at: &PlaceAt,
@@ -196,6 +197,7 @@ fn hand_in(
     body: Id,
     d: Driver,
     now: Micros,
+    over: bool,
 ) -> R<HandOff> {
     let frame = Frame {
         node: key.0,
@@ -208,9 +210,52 @@ fn hand_in(
         name: e.name(),
         detail: "a place's offset".into(),
     })?;
-    let h = c.slot_in_turned(body, d, frame, spot, turn, now)?;
+    // A body moving over from another place of its thing (#7265) is handed from slot to slot.
+    let h = match over {
+        true => c.slot_over(body, d, frame, spot, turn, now)?,
+        false => c.slot_in_turned(body, d, frame, spot, turn, now)?,
+    };
     c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
     Ok(h)
+}
+
+/// The world's reach for a body moving over to another place of the thing it sits in (#7265): its sit is made in the
+/// place it is handed into at the start, so it reaches its own seat from there; everything else as `geo` answers.
+struct Over<'a, G: Reach> {
+    geo: &'a G,
+    body: Id,
+}
+
+impl<G: Reach> Reach for Over<'_, G> {
+    fn distance(
+        &self,
+        body: Id,
+        effector: &replica::moves::Effector,
+        limb: Option<&Name>,
+        target: Id,
+        point: &Name,
+    ) -> Option<i64> {
+        match body == self.body {
+            true => Some(0),
+            false => self.geo.distance(body, effector, limb, target, point),
+        }
+    }
+
+    fn tip(&self, body: Id, limb: &Name) -> Option<Name> {
+        self.geo.tip(body, limb)
+    }
+
+    fn aimed(&self, body: Id, point: &Name) -> Option<Id> {
+        self.geo.aimed(body, point)
+    }
+
+    fn seen(&self, body: Id, thing: Id) -> bool {
+        self.geo.seen(body, thing)
+    }
+
+    fn side(&self, body: Id, target: Id, point: &Name) -> Option<crate::moves::Side> {
+        self.geo.side(body, target, point)
+    }
 }
 
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
@@ -1502,12 +1547,25 @@ impl Slots {
                 format!("{}: held by {}", show(r.thing), by.join(", ")),
             );
         };
-        if let Some(t) = self.by_body.get(&r.body) {
-            return refuse(
-                "place-already-held",
-                format!("{} holds {}", show(r.body), show(t.0)),
-            );
-        }
+        // A body seated in another place of this same thing moves over to it (#7265: a passenger taking the helm of the
+        // boat it sits in): it never stands up in between, so it never leaves the thing. Only from a finished sit; a
+        // body still lowering or rising, or held by another thing, is refused as before.
+        let over = match self.by_body.get(&r.body) {
+            Some(&t)
+                if t.0 == r.thing
+                    && t.1 != slot
+                    && matches!(self.held.get(&t).map(|h| h.state), Some(State::Seated(_))) =>
+            {
+                Some(t)
+            }
+            Some(t) => {
+                return refuse(
+                    "place-already-held",
+                    format!("{} holds {}", show(r.body), show(t.0)),
+                );
+            }
+            None => None,
+        };
         // A slot that moves with its cabin is boarded where it stands at its own stop, where the body was walked to, and
         // measured there (N14); at another stop it is left only.
         let at = match self.stop_now(key, now, crate::links::boarding::CROSSING)? {
@@ -1554,6 +1612,10 @@ impl Slots {
                     rise_bound(build)
                 ),
             );
+        }
+        if let Some(from) = over {
+            let at = at.clone();
+            return self.move_over(c, due, mint, moves, geo, r, &at, from, spot, now);
         }
         // A sit whose way is taken is refused (P4e R1): a body standing still on the seat's floor within LANDING_ROOM
         // of the line from where this one stands to its place in the seat. One moving across that line (a walk, a
@@ -1689,7 +1751,7 @@ impl Slots {
         }
         let key = (thing, n, spot);
         let d = c.claim(body, &seated_shape())?;
-        hand_in(c, place, key, body, d, at)?;
+        hand_in(c, place, key, body, d, at, false)?;
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,
@@ -1912,6 +1974,102 @@ impl Slots {
         }
     }
 
+    /// `r.body`, seated at `from`, moves over to place `spot` of seat `at`, another slot of the same thing (#7265): its
+    /// seated driver ends, the sit (or lie) move starts and claims the legs, and the body is handed from slot to slot
+    /// at once, as a sit with no glide is handed in at its contact, and the sit is measured from there; the place it
+    /// left is released. A place farther than [`CLIMB_BOUND`] from the one it sits in is refused `out-of-reach`: a step
+    /// over, never a walk. From then on it is a sit in its slot finishing (`in_slot`): cancelled, it stays seated where
+    /// it now is, or is handed onto the floor when another claim took its legs, as after any sit's contact, so it is
+    /// never left in a slot it does not hold. Refused, it stays seated where it was.
+    #[allow(clippy::too_many_arguments)]
+    fn move_over(
+        &mut self,
+        c: &mut Controller,
+        due: &mut DueList,
+        mint: &mut Minter,
+        moves: &mut Moves,
+        geo: &impl Reach,
+        r: &Request,
+        at: &PlaceAt,
+        from: Spot,
+        spot: u32,
+        now: Micros,
+    ) -> R<Instance> {
+        // A step over within the thing, never a walk: as far as a climb out of a boat reaches ([`CLIMB_BOUND`]), from
+        // the place it sits in to the place it takes.
+        let left = self
+            .places
+            .get(&seat_of(from))
+            .and_then(|p| Some((p.point, p.facing.rotate(p.spot(from.2)).ok()?)));
+        let taken = at.facing.rotate(at.spot(spot)).map_err(|e| Refusal {
+            name: e.name(),
+            detail: "a place's offset".into(),
+        })?;
+        if let Some((point, d)) = left {
+            let (dx, dz) = (
+                i128::from(point.x + d.x - at.point.x - taken.x),
+                i128::from(point.z + d.z - at.point.z - taken.z),
+            );
+            let far = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX);
+            if far > CLIMB_BOUND {
+                return refuse(
+                    "out-of-reach",
+                    format!(
+                        "{} slot {}: {} mm from the place it sits in, a step over reaches {} mm; rise and walk there",
+                        show(r.thing),
+                        at.place.slot,
+                        far / 1000,
+                        CLIMB_BOUND / 1000
+                    ),
+                );
+            }
+        }
+        if let Some(Hold {
+            state: State::Seated(Some(d)),
+            ..
+        }) = self.held.get(&from).copied()
+        {
+            c.release(r.body, d)?;
+        }
+        // The sit is made where the body is handed, in the place it takes: its reach is measured from there.
+        let geo = Over { geo, body: r.body };
+        let instance = match moves.start(c, due, mint, &geo, r.body, r.mv, r.thing, now) {
+            Ok(n) => n,
+            Err(e) => {
+                self.sit_still(c, from);
+                return Err(e);
+            }
+        };
+        let key = (r.thing, at.place.slot, spot);
+        let d = moves.driver(instance).unwrap_or(0);
+        if let Err(e) = hand_in(c, at, key, r.body, d, now, true) {
+            moves.cancel(c, due, instance, now, lit(e.name));
+            self.sit_still(c, from);
+            return Err(e);
+        }
+        if let Err(e) = c.set(r.body, d, Part::Stance(r.stance)) {
+            moves.cancel(c, due, instance, now, lit(e.name));
+            self.sit_still(c, from);
+            return Err(e);
+        }
+        self.release(from);
+        self.held.insert(
+            key,
+            Hold {
+                body: r.body,
+                stance: r.stance,
+                state: State::Lowering {
+                    instance,
+                    in_slot: true,
+                    from: None,
+                },
+            },
+        );
+        self.by_body.insert(r.body, key);
+        self.changed.push(key.0);
+        Ok(instance)
+    }
+
     /// The body stays in the slot with no move: a driver with no timer holds its legs and its stance, if it can.
     fn sit_still(&mut self, c: &mut Controller, key: Spot) {
         let Some(h) = self.held.get(&key).copied() else {
@@ -1998,9 +2156,11 @@ impl Slots {
         }
         let (body, now) = (hold.body, t.due);
         let handed = match (&fired, hold.state) {
+            // Moved over from another place of its thing (#7265): handed in at its start, it is in the slot already.
+            (Fired::Phase { phase: 1, .. }, State::Lowering { in_slot: true, .. }) => None,
             (Fired::Phase { phase: 1, .. }, State::Lowering { .. }) => {
                 let d = moves.driver(instance).unwrap_or(0);
-                let h = hand_in(c, &at, key, body, d, now)
+                let h = hand_in(c, &at, key, body, d, now, false)
                     .and_then(|h| c.set(body, d, Part::Stance(hold.stance)).map(|()| h));
                 match &h {
                     Ok(_) => self.set(

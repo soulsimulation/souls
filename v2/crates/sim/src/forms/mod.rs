@@ -1736,11 +1736,20 @@ impl Forms {
             && !steps
                 .iter()
                 .any(|s| matches!(s, Step::Rise | Step::Sit { .. }));
+        // A form that seats the actor in another place of the thing it already sits in, with no rise of its own (a
+        // passenger's `ride` to the helm after its `board`, #7265), moves it over there from its seat (`Slots`): its
+        // walks to the thing's points are dropped, never walked by legs the seat holds, and it never leaves the thing.
+        let moves_over = held_slot.is_some_and(|held| {
+            !steps.iter().any(|s| matches!(s, Step::Rise))
+                && steps
+                    .iter()
+                    .any(|s| matches!(s, Step::Sit { slot, on: None, .. } if *slot != held))
+        });
         if node == body || in_its_slot {
             steps.retain(|s| match s {
                 Step::WalkTo {
                     on: None, approach, ..
-                } => !*approach && !stays,
+                } => !*approach && !stays && !moves_over,
                 // An approach to a thing argument (#6980) is the binding's, not the form's: dropped as the others.
                 Step::WalkTo { approach, .. } => !*approach,
                 _ => true,

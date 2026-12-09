@@ -3114,3 +3114,199 @@ fn i5695_a_restart_mid_rise_carries_the_body_down_to_its_floor() {
     assert!(matches!(q.support, Support::Surface { .. }));
     assert_eq!(slots.holder(w.chair), None);
 }
+
+/// #7265: a body seated in one place of a thing, asked to sit in another place of that same thing (a passenger taking
+/// the helm of the boat it sits in), moves over to it from its seat: handed from slot to slot under the sit's driver,
+/// never onto the floor, the place it left released at once and the new one held; the sit runs to its end there and
+/// leaves it seated. A rise from there stands it up as from any seat. A walk that takes its legs mid-sit hands it onto
+/// the floor and frees the seat, as after any sit's contact.
+#[test]
+fn i7265_a_body_seated_in_a_thing_moves_over_to_another_of_its_places() {
+    let sit = mv("souls:sit");
+    for cancelled in [false, true] {
+        let mut w = world(chair());
+        let mut place = chair();
+        place.slot = 2;
+        w.slots
+            .add(PlaceAt {
+                thing: w.chair,
+                point: Vec3::new(-600_000, place.height, 0),
+                place,
+                facing: Quat::IDENTITY,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+        let b = w.bodies[0];
+        w.sit(&[0], &sit)[0].1.clone().expect("sat");
+        w.run(i64::MAX);
+        assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "seated in slot 1");
+        let geo = w.geo();
+        let over = Request {
+            body: b,
+            thing: w.chair,
+            slot: Some(2),
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let out = w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            &w.floors,
+            &[over],
+            2_000_000,
+        );
+        out[0].1.as_ref().expect("moves over");
+        let p = w.c.body(b).expect("a body").pose;
+        assert_eq!(p.support, Support::Slot, "never on the floor");
+        assert_eq!(
+            p.frame,
+            Frame {
+                node: w.chair,
+                slot: Some(2)
+            }
+        );
+        assert_eq!(
+            (w.slots.holder_in(w.chair, 1), w.slots.holder_in(w.chair, 2)),
+            (None, Some(b)),
+            "the place it left is free"
+        );
+        if cancelled {
+            // A walk that takes its legs mid-sit hands it onto the floor and frees the seat, as after any sit's
+            // contact: never stuck in a slot.
+            let d = w.c.claim(b, &walk_shape()).expect("a walk takes the legs");
+            w.run(i64::MAX);
+            walks_away(&mut w, b, d);
+            continue;
+        }
+        w.run(i64::MAX);
+        assert!(
+            w.due.is_empty() && w.moves.is_empty(),
+            "nothing left running"
+        );
+        assert_eq!(w.slots.holder_in(w.chair, 2), Some(b), "seated in slot 2");
+        assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+        assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
+        let geo = w.geo();
+        w.slots
+            .rise(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &geo,
+                b,
+                &mv("souls:rise"),
+                9_000_000,
+            )
+            .expect("rises from its new place");
+        w.run(i64::MAX);
+        assert!(
+            matches!(
+                w.c.body(b).expect("a body").pose.support,
+                Support::Surface { .. }
+            ),
+            "stood up"
+        );
+        assert_eq!(w.slots.held_by(b), None);
+    }
+}
+
+/// #7265: a body seated in one thing asking for a place of another is refused as before (`place-already-held`), and
+/// stays seated: moving over is within one thing only.
+#[test]
+fn i7265_a_body_seated_in_one_thing_is_refused_another_things_place() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let other = w.mint.mint().expect("id");
+    let mut place = chair();
+    place.slot = 1;
+    w.slots
+        .add(PlaceAt {
+            thing: other,
+            point: Vec3::new(-600_000, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let r = Request {
+        body: b,
+        thing: other,
+        slot: Some(1),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[r],
+        2_000_000,
+    );
+    assert_eq!(
+        out[0].1.as_ref().expect_err("refused").name,
+        "place-already-held"
+    );
+    assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
+}
+
+/// #7265: moving over is a step within the thing, never a walk: a place of the same thing farther than a climb out
+/// reaches (`CLIMB_BOUND`) from the one the body sits in is refused `out-of-reach`, saying so, and it stays seated.
+#[test]
+fn i7265_a_place_of_the_thing_beyond_a_step_over_is_refused_and_the_body_stays_seated() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let mut place = chair();
+    place.slot = 2;
+    w.slots
+        .add(PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(-(super::CLIMB_BOUND + 100_000), place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let r = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[r],
+        2_000_000,
+    );
+    let e = out[0].1.as_ref().expect_err("refused");
+    assert_eq!(e.name, "out-of-reach");
+    assert!(e.detail.contains("step over"), "says why: {e}");
+    assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
+    assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
+}

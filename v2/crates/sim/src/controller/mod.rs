@@ -1034,6 +1034,44 @@ impl Controller {
         true
     }
 
+    /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for
+    /// the driver holding all its locomotion (#7265: a passenger moving to the helm of the boat it sits in). It never
+    /// touches a surface on the way: its motion's owner stays a slot. `support-not-slot` when it is in no slot.
+    pub fn slot_over(
+        &mut self,
+        body: Id,
+        driver: Driver,
+        frame: Frame,
+        position: Vec3,
+        turn: Quat,
+        at: Micros,
+    ) -> R<HandOff> {
+        let Some(s) = self.rested.get_mut(&body) else {
+            return refuse("support-not-slot", replica::world_model::show(body));
+        };
+        s.steers(driver)?;
+        let pose = Pose {
+            frame,
+            position,
+            orientation: turn,
+            support: Support::Slot,
+        };
+        s.moved.pose = pose;
+        s.moved.linear = Vec3::ZERO;
+        s.touched = true;
+        s.glide = None;
+        self.woken.insert(body);
+        Ok(HandOff {
+            node: body,
+            at,
+            from: Owner::Slot,
+            to: Owner::Slot,
+            pose,
+            linear: Vec3::ZERO,
+            angular: Vec3::ZERO,
+        })
+    }
+
     /// The reverse of [`Controller::slot_in`]: hands `body` from its slot to `placed`, a surface's placement of it (its
     /// seat's stand point), at rest. `support-not-slot` when it is in no slot.
     pub fn stand(&mut self, body: Id, driver: Driver, placed: Moved, at: Micros) -> R<HandOff> {
