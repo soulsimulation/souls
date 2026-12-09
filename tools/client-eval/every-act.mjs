@@ -1,0 +1,447 @@
+#!/usr/bin/env node
+// Every act a world's things offer, tried once from the client (#7172). On a local world of a template (fake minds),
+// Souls paired through the pinned client (`v2/client/release.json`, served as a world serves it: `/v1/config`,
+// `soul.mjs`) try each act every kind of thing offers, by the words an agent would use: `catalog` lists the kinds and
+// their offers, `find <kind words>` names the nearest one, `find <its name>` must name it again, the Soul walks there
+// (`walk:<id> gait=run`), then `act <offer>:<id> --wait`, a text argument filled with a word and a part with the
+// thing's first part, each read to its end from its receipt (`finish`). An act refused while another of the same thing's acts is
+// still to come is tried once more after them (`lie` before `get_up`, `take` before `eat`). Between kinds the Soul is
+// put back to standing, empty-handed.
+//
+// Each row is one of:
+//   done      the world took it and ended it, or took it and it goes on (`ongoing`: a nap), then stopped
+//   refused   refused by a rule the world states: a code in RULES, with its reason
+//   defect    refused with no usable reason, a code not in RULES, an act offered to nobody, an argument the offer
+//             cannot be given (`argDefect`), a hang, a walk that never arrives, a thing `find` cannot name, a kind
+//             with things but none the catalog can point to
+//
+//   node tools/client-eval/every-act.mjs run --dir .local/<fresh> [--template worlds/templates/eden-2026.json]
+//     [--seats 6] [--kinds eden:bed,eden:sofa] [--out <table.json>] [--md <table.md>]
+//   node tools/client-eval/every-act.mjs table <table.json> --dir <its run dir> [--out <t.json>] [--md <t.md>]
+//     (judge a finished run again from its seats' command logs, after RULES changed)
+//   SOUL_CLIENT_RELEASE=<dist>/release.json serves a client built from soulsimulation/soul (`node tools/release.mjs
+//     build --version <v> --out <dist>`) in place of the pinned one (#7282)
+//
+// The engine comes from the shared build (v2/tools/dev/engine-build.mjs); everything is on loopback under --dir.
+// `--out` keeps no addresses or ids beyond the world's own thing ids; run tools/proof/publication.mjs on it before it
+// leaves the machine.
+import { spawn, execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isMain } from '../lib/is-main.mjs';
+import { REPO_ROOT } from '../lib/paths.mjs';
+
+export const TEMPLATE = 'worlds/templates/eden-2026.json';
+const NAMES = ['Wren', 'Otto', 'Ada', 'Bea', 'Cal', 'Dot', 'Eli', 'Fay', 'Gus', 'Hal'];
+/** Offers that are not acts at the thing: `walk` is how the Soul gets there. */
+const NOT_ACTS = new Set(['walk']);
+/** The longest one command may take before it counts as a hang. */
+const COMMAND_MS = 150_000;
+
+/** Refusal codes that state a rule of the world: the reason is the world's, and a Soul can act on it. Anything
+ *  refused with a code not here is a defect until someone decides it states a rule. Keep each with its why. */
+export const RULES = {
+  'not-permitted': 'who may do it, as the kind says ("who may: whoever holds it"), with a `try` that makes it so',
+  field_differs: 'the thing is not in the state the act needs (a lamp at full brightness, a closed chest), with a fix',
+  not_held: 'the act needs the thing in hand (a book to read), with a `try` to pick it up',
+  not_holding_kind: 'the act needs another thing in hand (a watering can to water)',
+  'thing.none-selected': 'the act needs a held thing of a sort (a bowl to serve into, a letter to post)',
+  no_free_hand: 'the hands are full',
+  'out-of-reach': 'the part the act touches is out of reach from where the Soul stands, with how far',
+  'boarding-frame-away': 'a ride is away from its stop, with when it is back',
+  'resource-held': 'the body is busy (aboard a boat, seated), with how to free it',
+  already_linked: 'the thing already has who the act would add (someone in the bed)',
+  not_linked: 'the act needs someone in a part first (a player for white)',
+  slot_taken: 'the place the act needs is taken',
+  'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
+};
+
+/** The kind's words, as an agent would say them: `eden:floor_lamp` → `floor lamp`. */
+export const kindWords = (kind) => String(kind).split(':').at(-1).replace(/[_-]+/g, ' ').trim();
+
+/** The verdict for one try's answer (`a`: the client's JSON answer to `act … --wait`, or a stand-in for a hang). */
+export function judge(a, rules = RULES, { actor = null } = {}) {
+  if (!a || a.hang) return { result: 'defect', why: 'hang', reason: `no answer in ${COMMAND_MS / 1000} s` };
+  if (a.phase === 'done' || (a.phase === 'running' && !a.stillRunning)) return { result: 'done', phase: a.phase };
+  if (a.stillRunning) return { result: 'defect', why: 'unfinished', reason: 'still running when the sweep stopped waiting' };
+  // stopped on the Soul's machine (nothing sent): the world's rule the client checked, in `dropped`, and its fix
+  const local = a.code === 'stopped-locally' ? a.dropped?.[0] : null;
+  const refusal = a.receipt?.answers?.find((x) => x.answer === 'refused');
+  const code = local?.reason ?? a.code ?? refusal?.reason ?? a.refused ?? null;
+  const said = local ? local.detail : a.detail ?? a.why ?? refusal?.detail ?? null;
+  const detail = said == null || said === '' ? null : typeof said === 'string' ? said : JSON.stringify(said);
+  const fix = local?.fix?.form ? `fix: ${local.fix.form}` : a.try?.act ? `try: ${String(a.try.act).split(':')[0]}` : null;
+  const reason = [detail, fix].filter(Boolean).join('; ').slice(0, 200);
+  if (!code) return { result: 'defect', why: 'no-reason', reason: JSON.stringify(a).slice(0, 160) };
+  if (!detail) return { result: 'defect', why: 'no-usable-reason', code, reason };
+  // refused for being what the act would make it (its own sleeper, say): the act should be taken or be a no-op
+  if (actor && code === 'already_linked' && detail.startsWith(`${actor} (`)) return { result: 'defect', why: 'already-its-own', code, reason };
+  // offered, but no Soul may ever do it (`who: nobody`, it happens on its own): an offer an agent cannot take
+  if (/^who may: nobody/.test(detail)) return { result: 'defect', why: 'offered-to-nobody', code, reason };
+  if (Object.hasOwn(rules, code)) return { result: 'refused', code, reason };
+  return { result: 'defect', why: 'unruled-refusal', code, reason };
+}
+
+/** The last JSON line of a command's output, or null. */
+function lastJson(text) {
+  for (const line of String(text).trim().split('\n').reverse()) { try { return JSON.parse(line); } catch { /* a link line */ } }
+  return null;
+}
+
+function runNode(args, { env, cwd, timeoutMs = COMMAND_MS }) {
+  return new Promise((ok) => {
+    const p = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '', hung = false;
+    const t = setTimeout(() => { hung = true; p.kill('SIGKILL'); }, timeoutMs);
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('close', (code) => { clearTimeout(t); ok({ code, out, err, hung }); });
+  });
+}
+
+/** The world's address as a world serves its agents: the pinned client's set (`/v1/config`, `soul.mjs`, …) from
+ *  `served` (a folder, or a function giving it, so a run can switch the served release), everything else (the
+ *  gateway's socket included) passed to `upstream`. → {url, close} */
+export async function front(served, upstream) {
+  const { answer } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/served/serve.mjs')).href);
+  const up = new URL(upstream);
+  const server = createServer(async (req, res) => {
+    const a = req.method === 'GET' || req.method === 'HEAD' ? answer(typeof served === 'function' ? served() : served, new URL(req.url, 'http://x').pathname) : null;
+    if (a) { res.writeHead(a.status, { 'content-type': a.type }); return res.end(a.body); }
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    try {
+      const r = await fetch(new URL(req.url, up), { method: req.method, redirect: 'manual', body: chunks.length ? Buffer.concat(chunks) : undefined,
+        headers: Object.fromEntries(['content-type', 'authorization', 'accept'].filter((h) => req.headers[h]).map((h) => [h, req.headers[h]])) });
+      res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'text/plain' });
+      res.end(Buffer.from(await r.arrayBuffer()));
+    } catch { res.writeHead(502); res.end(); }
+  });
+  server.on('upgrade', (req, sock, head) => {
+    const to = connect(Number(up.port), up.hostname, () => {
+      to.write([`${req.method} ${req.url} HTTP/1.1`, ...Object.entries(req.headers).map(([k, v]) => `${k}: ${k === 'host' ? up.host : v}`), '', ''].join('\r\n'));
+      if (head?.length) to.write(head);
+      sock.pipe(to).pipe(sock);
+    });
+    to.on('error', () => sock.destroy()); sock.on('error', () => to.destroy());
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close(); } };
+}
+
+/** One Soul paired the ordinary way through the pinned client at `site` (the world's page), approved by its own test
+ *  owner on the directory, started, standing in the world. → {name, cli(...words), log} */
+export async function pairSeat({ client, site, directory, dir, name, waitMs = 90_000 }) {
+  const folder = join(dir, 'seats', name.toLowerCase());
+  mkdirSync(folder, { recursive: true });
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
+  const log = join(folder, 'commands.jsonl');
+  const cli = async (...words) => {
+    const t = Date.now();
+    const r = await runNode([client, ...words], { cwd: folder, env });
+    const answer = r.hung ? { hang: true } : lastJson(r.out) ?? { ok: false, raw: (r.out + r.err).slice(-300) };
+    appendFileSync(log, JSON.stringify({ at: t, ms: Date.now() - t, words, answer }) + '\n');
+    return answer;
+  };
+  const asked = await cli('pair', site, '--name', name);
+  if (asked.step !== 'approve') throw new Error(`${name}: pairing asked no approval: ${JSON.stringify(asked).slice(0, 300)}`);
+  const ok = await fetch(new URL('/v1/pair/approve', directory), { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: asked.code, confirm: true, test_person: `every-act-${name.toLowerCase()}` }) });
+  if (ok.status !== 200) throw new Error(`${name}: the owner's approval answered ${ok.status}`);
+  await cli('start');
+  for (const until = Date.now() + waitMs; Date.now() < until; await new Promise((r) => setTimeout(r, 500))) {
+    const s = await cli('status');
+    if (s.connected && !s.syncing && s.body) return { name, cli, folder };
+  }
+  throw new Error(`${name}: the paired Soul did not arrive in ${waitMs / 1000} s`);
+}
+
+/** Every kind the catalog lists, all pages: [{kind, count, nearest, offers}] */
+export async function catalog(seat) {
+  const kinds = [];
+  for (let cursor = null, n = 0; n < 50; n++) {
+    const page = await seat.cli('catalog', ...(cursor != null ? ['--cursor', String(cursor)] : []));
+    kinds.push(...(page.kinds ?? []));
+    const next = /--cursor (\d+)/.exec(String(page.next ?? ''))?.[1];
+    if (!next) break;
+    cursor = next;
+  }
+  return kinds;
+}
+
+/** Back to standing, empty-handed, in nothing. */
+async function settle(seat) {
+  await seat.cli('stop');
+  const look = await seat.cli('look');
+  if (!/^standing/.test(String(look.doing ?? 'standing'))) await seat.cli('act', 'rise', '--wait');
+  for (const line of look.in ?? []) {
+    const id = /leave ([0-9a-f]{32}-\d+)/.exec(String(line))?.[1];
+    if (id) await seat.cli('leave', id);
+  }
+  for (const held of heldIds(look.holding)) await seat.cli('set-down', held, 'here');
+}
+
+/** The ids of what `look` says the Soul holds (`nothing`, or [{id, name, kind}]). */
+export const heldIds = (holding) => (Array.isArray(holding) ? holding.map((h) => h?.id).filter(Boolean) : []);
+
+/** The names of the arguments an offer's usage gives as optional: `[bike=<id>]`. */
+export const optionalArgs = (usage) => [...String(usage ?? '').matchAll(/\[(\w+)=/g)].map((m) => m[1]);
+
+/** An argument refusal that is the offer's fault, not a rule: an argument its usage gives as optional refused as
+ *  missing (`[stand=<slot>]`), or a part (`room=<part>`) whose names no read lists (the part ids `inspect` gives are
+ *  refused `arg-type`). → {result, why} or {} */
+export function argDefect(code, detail, usage) {
+  if (code !== 'arg-missing' && code !== 'arg-type') return {};
+  const arg = String(detail ?? '');
+  if (code === 'arg-missing' && optionalArgs(usage).includes(arg)) return { result: 'defect', why: 'optional-arg-required' };
+  if (arg && String(usage ?? '').includes(`${arg}=<part>`)) return { result: 'defect', why: 'part-names-unlisted' };
+  return {};
+}
+
+/** The arguments an agent would fill from the offer alone (its `params` and usage): a text with a word, a part with the
+ *  thing's first part (`inspect`'s `related.parts`). Ids and slots of other things are left to the world to ask for. */
+export function argsFor(offer, parts = []) {
+  const optional = optionalArgs(offer?.usage), out = [];
+  for (const [name, p] of Object.entries(offer?.params ?? {})) {
+    if (optional.includes(name)) continue;
+    if (p?.type === 'text') out.push(`${name}=hello`);
+    // A part takes one of the names its offer lists (`params.<name>.of`, soul#158); an older client lists none, and
+    // the thing's first part id is sent (refused arg-type: #7195).
+    else if (p?.type === 'part' && p.of?.length) out.push(`${name}=${p.of[0]}`);
+    else if (p?.type === 'part' && parts[0]?.id) out.push(`${name}=${parts[0].id}`);
+  }
+  return out;
+}
+
+/** The longest a Soul waits on one act after the client's own wait (`stillRunning` after 60 s): a long walk first. */
+const FINISH_MS = 240_000;
+
+/** An act's answer as it ends: the client's `--wait` answers `stillRunning` after 60 s, so its receipt is read until
+ *  the world ends it (`receipt`: done; `refused`, with its reason). Still going at FINISH_MS: `ongoing`, done when the
+ *  world accepted it (an act that lasts: a nap, stargazing), a hang when it never did. */
+export async function finish(seat, a, { ms = FINISH_MS, every = 3000 } = {}) {
+  if (!a?.stillRunning || !Number.isInteger(a.sequence)) return a;
+  for (const until = Date.now() + ms; ;) {
+    const r = await seat.cli('receipt', String(a.sequence));
+    const end = finalAnswer(a, r);
+    if (end) return end;
+    if (Date.now() >= until) return (r.receipt?.answers ?? []).some((x) => x.answer === 'accepted') ? { ...a, stillRunning: undefined, phase: 'running', ongoing: true } : { hang: true };
+    await new Promise((ok) => setTimeout(ok, every));
+  }
+}
+
+/** The ended answer of a running act from its receipt (`receipt <sequence>`'s answer), or null while it goes on. */
+export function finalAnswer(a, r) {
+  const answers = r?.receipt?.answers ?? [];
+  const refused = answers.find((x) => x.answer === 'refused');
+  if (refused) return { ...a, stillRunning: undefined, phase: 'refused', code: refused.reason, detail: refused.detail ?? null, try: r.receipt.try ?? a.try };
+  if (answers.some((x) => x.answer === 'receipt')) return { ...a, stillRunning: undefined, phase: 'done' };
+  return null;
+}
+
+/** Tries every offer of one kind with `seat`; → rows */
+export async function tryKind(seat, k, catalogNearest) {
+  const offers = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o));
+  const base = { kind: k.kind, count: k.count ?? null };
+  if (!offers.length) return [];
+  // the nearest one, by the kind's words; else the catalog's nearest (the words did not name the kind)
+  const words = kindWords(k.kind);
+  const found = (await seat.cli('find', words)).found ?? [];
+  let thing = found.find((r) => r.kind === k.kind && r.id) ?? null;
+  const byWords = !!thing;
+  thing ??= catalogNearest?.id ? { id: catalogNearest.id, name: catalogNearest.name } : null;
+  if (!thing) return offers.map((act) => ({ ...base, thing: null, act, result: 'defect', why: 'no-thing-named', reason: `the catalog lists ${k.count ?? '?'} but points to none, and find "${words}" names none` }));
+  // `find <its name>` names it again (an agent told the name finds the thing)
+  const again = (await seat.cli('find', thing.name ?? words)).found ?? [];
+  const named = again.some((r) => r.id === thing.id);
+  const looked = await seat.cli('inspect', thing.id);
+  const offered = new Map((looked.offers ?? []).map((o) => [o.name, o]));
+  const parts = looked.related?.parts?.rows ?? [];
+  const walk = await finish(seat, await seat.cli('act', `walk:${thing.id}`, 'gait=run', '--wait'));
+  // a walk still going when the wait ends never arrived; one the world took and ended arrived
+  const walked = walk?.ongoing ? { result: 'defect', why: 'walk-not-arrived' } : judge(walk);
+  const rows = [];
+  const pending = [...offers];
+  const second = [];
+  const tried = async (act, retry) => {
+    const t = Date.now();
+    const args = argsFor(offered.get(act), parts);
+    const a = await finish(seat, await seat.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+    let v = judge(a, RULES, { actor: seat.name });
+    // an argument the offer's usage gives as optional (`[stand=<slot>]`), refused as missing
+    v = { ...v, ...argDefect(v.code, a?.detail, offered.get(act)?.usage) };
+    if (a?.phase === 'running' || a?.stillRunning) await seat.cli('stop');
+    return { ...base, seat: seat.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
+  };
+  // first pass; a refusal before the thing's last act is tried again after the rest (`lie` then `get_up`)
+  for (let i = 0; i < pending.length; i++) {
+    const row = await tried(pending[i], false);
+    if (row.result !== 'done' && i < pending.length - 1) second.push({ act: pending[i], first: row });
+    else rows.push(row);
+  }
+  for (const { act, first } of second) {
+    const row = await tried(act, true);
+    rows.push(row.result === 'done' ? row : { ...row, firstCode: first.code ?? first.why });
+  }
+  await settle(seat);
+  const notes = [...(!byWords ? [`find "${words}" names no ${k.kind}`] : []), ...(!named ? [`find "${thing.name}" does not name it`] : [])];
+  for (const r of rows) {
+    if (walked.result !== 'done') r.walk = walked.why === 'hang' ? 'hang' : walked.code ?? walked.why;
+    if (!named) r.notNamed = true;
+    if (notes.length) r.notes = notes;
+    if (r.result !== 'done') r.usage = offered.get(r.act)?.usage ?? null;
+  }
+  return rows;
+}
+
+/** Share of each result, and the defect causes by count. */
+export function summary(rows) {
+  const n = rows.length, by = (r) => rows.filter((x) => x.result === r).length;
+  const pct = (k) => (n ? Math.round((k / n) * 1000) / 10 : 0);
+  const causes = {};
+  for (const r of rows) {
+    if (r.result !== 'defect') continue;
+    const c = r.why === 'unruled-refusal' ? r.code : r.why;
+    causes[c] = (causes[c] ?? 0) + 1;
+  }
+  const notNamed = rows.filter((r) => r.notNamed).length, walkFailed = rows.filter((r) => r.walk).length;
+  return { tries: n, kinds: new Set(rows.map((r) => r.kind)).size, done: by('done'), refused: by('refused'), defect: by('defect'),
+    share: { done: pct(by('done')), refused: pct(by('refused')), defect: pct(by('defect')) },
+    defectCauses: Object.fromEntries(Object.entries(causes).sort((a, b) => b[1] - a[1])),
+    notNamedByFind: notNamed, walkNotArrived: walkFailed };
+}
+
+/** The table as Markdown: kind, thing, act, result, reason. A run's own ids (things', bodies') are left out. */
+export function markdown(rows, s = summary(rows)) {
+  const esc = (t) => String(t ?? '').replace(/\s*\(?[0-9a-f]{32}-\d+\)?/g, '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const rules = {};
+  for (const r of rows) if (r.result === 'refused') rules[r.code] = (rules[r.code] ?? 0) + 1;
+  const list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${c} ${k}`).join(', ') || 'none';
+  return [`Tries ${s.tries} over ${s.kinds} kinds: done ${s.done} (${s.share.done}%), refused by a stated rule ${s.refused} (${s.share.refused}%), defect ${s.defect} (${s.share.defect}%).`,
+    '', `Defect causes: ${list(s.defectCauses)}.`, '', `Refused by rule, by code: ${list(rules)}.`, '',
+    '| kind | thing | act | result | reason |', '|---|---|---|---|---|',
+    ...rows.map((r) => `| ${esc(r.kind)} | ${esc(r.thing)} | ${esc(r.act)}${r.args?.length ? ` ${esc(r.args.map((a) => a.replace(/=.*-\d+$/, '=<part>')).join(' '))}` : ''} | ${r.result}${r.retried ? ' (2nd try)' : ''} | ${esc([r.code, r.why && r.why !== 'unruled-refusal' ? r.why : null, r.reason, r.walk ? `walk: ${r.walk}` : null, ...(r.notes ?? [])].filter(Boolean).join('; '))} |`)].join('\n') + '\n';
+}
+
+/** The sweep on a fresh world in `dir`; → {rows, summary, ms} */
+export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null }) {
+  const { startWorld, stopWorld } = await import('../playtest/arena/new-engine/world.mjs');
+  const { served } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/pin.mjs')).href);
+  dir = resolve(dir);
+  mkdirSync(dir, { recursive: true });
+  const t0 = Date.now();
+  const clientDir = join(dir, 'client');
+  // A client built from soul main (#7282): SOUL_CLIENT_RELEASE names its release.json, the tar beside it.
+  const rel = process.env.SOUL_CLIENT_RELEASE ? JSON.parse(readFileSync(process.env.SOUL_CLIENT_RELEASE, 'utf8')) : null;
+  if (rel) {
+    const pin = { ...JSON.parse(readFileSync(join(REPO_ROOT, 'v2/client/release.json'), 'utf8')), version: rel.version, sha256: rel.sha256, bytes: rel.bytes };
+    await served({ out: clientDir, pin, from: join(process.env.SOUL_CLIENT_RELEASE, '..', `soul-client-${rel.version}.tar`) });
+  } else await served({ out: clientDir });
+  const env = {};
+  if (!process.env.V2_BIN) {
+    for (const line of execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/dev/engine-build.mjs'), '--env'], { encoding: 'utf8' }).split('\n')) {
+      const m = /^(V2_BIN|V2_REPLICA_PKG)=(.*)$/.exec(line.trim());
+      if (m) env[m[1]] = m[2];
+    }
+  }
+  const world = await startWorld({ template, dir: join(dir, 'world'), env });
+  log(`world up in ${Math.round(world.bootMs / 1000)} s`);
+  let door = null;
+  const seats = [];
+  try {
+    door = await front(clientDir, world.base);
+    const site = `${door.url}/w/${world.world}/`;
+    for (let i = 0; i < nSeats; i++) seats.push(await pairSeat({ client: join(clientDir, 'soul.mjs'), site, directory: world.directory, dir, name: NAMES[i] }));
+    log(`${seats.length} Souls paired through the pinned client`);
+    const all = await catalog(seats[0]);
+    const nearest = new Map(all.map((k) => [k.kind, k.nearest ?? null]));
+    const queue = all.filter((k) => (k.offers ?? []).some((o) => !NOT_ACTS.has(o)) && (!only || only.includes(k.kind)))
+      .sort((a, b) => (a.nearest?.metres ?? 1e9) - (b.nearest?.metres ?? 1e9));
+    log(`${all.length} kinds, ${queue.length} offer acts: ${queue.reduce((n, k) => n + k.offers.filter((o) => !NOT_ACTS.has(o)).length, 0)} tries`);
+    const rows = [];
+    await Promise.all(seats.map(async (seat) => {
+      for (let k; (k = queue.shift());) {
+        let got;
+        try { got = await tryKind(seat, k, nearest.get(k.kind)); } catch (e) {
+          got = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o)).map((act) => ({ kind: k.kind, thing: null, act, result: 'defect', why: 'sweep-error', reason: String(e?.message ?? e).slice(0, 160) }));
+        }
+        rows.push(...got);
+        for (const r of got) progress?.(r);
+        log(`${seat.name}: ${k.kind}: ${got.map((r) => `${r.act} ${r.result}${r.code ? ` ${r.code}` : r.why ? ` ${r.why}` : ''}`).join(', ')}`);
+      }
+    }));
+    rows.sort((a, b) => a.kind.localeCompare(b.kind) || a.act.localeCompare(b.act));
+    return { rows, summary: summary(rows), ms: Date.now() - t0 };
+  } finally {
+    for (const s of seats) await s.cli('quit').catch(() => null);
+    door?.close();
+    await stopWorld(world);
+  }
+}
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+  const write = (rows, s, extra = {}) => {
+    if (opt('out')) writeFileSync(opt('out'), JSON.stringify({ schema: 'souls-every-act/1', ...extra, summary: s, rows }, null, 2) + '\n');
+    if (opt('md')) writeFileSync(opt('md'), markdown(rows, s));
+  };
+  if (argv[0] === 'table' && argv[1]) {
+    const t = JSON.parse(readFileSync(argv[1], 'utf8'));
+    const rows = opt('dir') ? rejudgeFromLogs(resolve(opt('dir')), t.rows) : t.rows;
+    const s = summary(rows);
+    console.log(JSON.stringify(s, null, 2));
+    write(rows, s, { commit: t.commit, date: t.date, template: t.template, client: t.client, ran_s: t.ran_s });
+  } else if (argv[0] === 'run' && opt('dir')) {
+    const dir = resolve(opt('dir'));
+    if (existsSync(join(dir, 'world'))) { console.error('--dir: use a fresh folder'); process.exit(2); }
+    mkdirSync(dir, { recursive: true });
+    const rowsFile = join(dir, 'rows.jsonl');
+    const { rows, summary: s, ms } = await run({ dir, template: opt('template') ?? TEMPLATE, seats: Number(opt('seats') ?? 6), kinds: opt('kinds')?.split(','),
+      progress: (r) => appendFileSync(rowsFile, JSON.stringify(r) + '\n') });
+    console.log(JSON.stringify(s, null, 2));
+    console.log(`ran in ${Math.round(ms / 1000)} s`);
+    const commit = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
+    const client = JSON.parse(readFileSync(process.env.SOUL_CLIENT_RELEASE ?? join(REPO_ROOT, 'v2/client/release.json'), 'utf8')).version;
+    write(rows, s, { commit, date: new Date().toISOString().slice(0, 10), template: opt('template') ?? TEMPLATE, client, ran_s: Math.round(ms / 1000) });
+  } else {
+    console.error('usage: every-act.mjs run --dir .local/<fresh> [--template <t>] [--seats n] [--kinds a,b] [--out t.json] [--md t.md] | table <t.json> [--dir <run dir>] [--out t.json] [--md t.md]');
+    process.exit(2);
+  }
+}
+
+/** Each row judged again (by RULES and `judge` as they are now) from the answer its seat's command log recorded for
+ *  its last try: `act <act>:<id> --wait`. Rows whose answer is not found are kept as they were. */
+export function rejudgeFromLogs(dir, rows) {
+  const last = new Map();
+  for (const name of NAMES) {
+    const f = join(dir, 'seats', name.toLowerCase(), 'commands.jsonl');
+    if (!existsSync(f)) continue;
+    for (const line of readFileSync(f, 'utf8').split('\n')) {
+      if (!line) continue;
+      let c; try { c = JSON.parse(line); } catch { continue; }
+      if (c.words?.[0] === 'act' && c.words.at(-1) === '--wait' && !String(c.words[1]).startsWith('walk:')) last.set(c.words[1], { answer: c.answer, actor: name });
+      // a running act's end, read from its receipt (`finish`)
+      if (c.words?.[0] === 'receipt') {
+        for (const [k, v] of last) {
+          if (v.actor !== name || v.answer?.sequence !== Number(c.words[1]) || !v.answer.stillRunning) continue;
+          const end = finalAnswer(v.answer, c.answer);
+          if (end) last.set(k, { ...v, answer: end });
+          else if ((c.answer?.receipt?.answers ?? []).some((x) => x.answer === 'accepted')) last.set(k, { ...v, answer: { ...v.answer, accepted: true } });
+        }
+      }
+    }
+  }
+  return rows.map((r) => {
+    const got = r.id ? last.get(`${r.act}:${r.id}`) : null;
+    if (!got || r.why === 'sweep-error' || r.why === 'no-thing-named') return r;
+    // still running after every receipt read: the world took it and it goes on (`finish`'s `ongoing`)
+    const answer = got.answer?.stillRunning && got.answer.accepted ? { ...got.answer, stillRunning: undefined, phase: 'running' } : got.answer;
+    let { result, why, code, reason } = judge(answer, RULES, { actor: got.actor });
+    ({ result, why } = { result, why, ...argDefect(code, got.answer?.detail, r.usage) });
+    const { why: _w, code: _c, reason: _r, phase: _p, ...rest } = r;
+    return { ...rest, result, ...(why ? { why } : {}), ...(code ? { code } : {}), ...(reason ? { reason } : {}) };
+  });
+}

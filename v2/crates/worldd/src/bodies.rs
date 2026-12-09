@@ -112,6 +112,9 @@ struct StepBack {
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
 pub const STOPPED_SHORT_MM: u64 = 400;
+/// #7115: how near a point another body holds a walker the never-stuck ladder gave up on must stand for its walk to be
+/// done as near as the crowd allows, mm: beside that body, within a pace and a body's room of the point.
+const HELD_BESIDE_MM: u64 = 1_500;
 pub const WALK_AGAIN: u8 = 6;
 /// How near its point another body stands to be named as the one that held a walk off it (A2-4), µm: two rings of the
 /// spot tables (`sim::spots::PITCH`).
@@ -418,9 +421,15 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
 /// K18c, #3176). What a restart builds its bodies at.
 pub type Placed = BTreeMap<Id, (Pose, Option<Stance>)>;
 
+/// Where the log last had each body held in a seat's place away from that place's spot (#7265): moving over from it,
+/// or gliding back to it. A restart hands it back to that place ([`Bodies::seat_placed`]).
+pub type HeldFrom = BTreeMap<Id, u32>;
+
 /// The bodies whose pose changed since the tick's record last read them, a seated one with its stance, one on a link
-/// (a stair, a ladder) with the link and how far along it, in millionths (FOR-FABLE 8) ([`Bodies::moved`]).
-pub type MovedRows = Vec<(Id, Pose, Option<Stance>, Option<(Id, u32)>)>;
+/// (a stair, a ladder) with the link and how far along it, in millionths (FOR-FABLE 8), one moving over to another
+/// place of its thing, or a seated one away from its place's spot, with the place it is held in (#7265)
+/// ([`Bodies::moved`]).
+pub type MovedRows = Vec<(Id, Pose, Option<Stance>, Option<(Id, u32)>, Option<u32>)>;
 
 /// About how often a moving body's motion is written while nothing else about it changes (#3799): 200 ms of world
 /// time, counted in whole ticks.
@@ -498,6 +507,25 @@ pub fn row(body: Id, pose: &Pose, stance: Option<Stance>) -> Value {
     Value::Array(r)
 }
 
+/// A body's row ([`row`]) moving over from place `from` of its seat's slot to another place (#7265): `[body, pose,
+/// stance, from]`.
+pub fn row_from(body: Id, pose: &Pose, stance: Option<Stance>, from: Option<u32>) -> Value {
+    let mut r = row(body, pose, stance);
+    if let (Value::Array(r), Some(_), Some(k)) = (&mut r, stance, from) {
+        r.push(Value::Uint(u64::from(k)));
+    }
+    r
+}
+
+/// The place a row's body moves over from ([`row_from`]), if it names one.
+pub fn read_from(v: &Value) -> Option<u32> {
+    let Value::Array(p) = v else { return None };
+    let [_, _, Value::Uint(1..=3), Value::Uint(k)] = p.as_slice() else {
+        return None;
+    };
+    u32::try_from(*k).ok()
+}
+
 /// A body's row while it is carried across `link`, `along` millionths of the way ([`row`]).
 pub fn row_on(body: Id, pose: &Pose, (link, along): (Id, u32)) -> Value {
     Value::Array(vec![
@@ -535,9 +563,9 @@ pub fn read_row(v: &Value) -> Option<(Id, Pose, Option<Stance>)> {
         _ => return None,
     };
     let stance = match rest {
-        [Value::Uint(1)] => Some(Stance::Sit),
-        [Value::Uint(2)] => Some(Stance::Lie),
-        [Value::Uint(3)] => Some(Stance::Stand),
+        [Value::Uint(1)] | [Value::Uint(1), Value::Uint(_)] => Some(Stance::Sit),
+        [Value::Uint(2)] | [Value::Uint(2), Value::Uint(_)] => Some(Stance::Lie),
+        [Value::Uint(3)] | [Value::Uint(3), Value::Uint(_)] => Some(Stance::Stand),
         _ => None,
     };
     Some((
@@ -1178,6 +1206,7 @@ impl Bodies {
                             id,
                             (thing, Some(s)),
                             Some(spot),
+                            None,
                             sim::controller::Stance::Sit,
                             now,
                         )
@@ -1360,7 +1389,12 @@ impl Bodies {
     /// into that slot (its pose's frame names the thing and the slot, C19) from where it was added, at body time `at`,
     /// and its seat is held again. A seat gone or taken leaves it
     /// standing, named in the result.
-    pub fn seat_placed(&mut self, placed: &Placed, at: Micros) -> Vec<(Id, Refusal)> {
+    pub fn seat_placed(
+        &mut self,
+        placed: &Placed,
+        held: &HeldFrom,
+        at: Micros,
+    ) -> Vec<(Id, Refusal)> {
         let mut out = Vec::new();
         for (&body, (pose, stance)) in placed {
             if pose.support != Support::Slot || self.runner.controller.body(body).is_none() {
@@ -1371,13 +1405,24 @@ impl Bodies {
                 body,
                 (pose.frame.node, pose.frame.slot),
                 Some(pose.position),
+                held.get(&body).copied(),
                 stance.unwrap_or(Stance::Sit),
                 at,
             );
             match r {
-                Ok(()) => {
+                Ok(held) => {
                     if let Some(b) = self.runner.controller.body(body) {
                         self.logged.insert(body, b.pose);
+                    }
+                    // Held where the log had it, off its place's spot, its way back taken (#7265): named on the body.
+                    if let Some(why) = held {
+                        self.restarted_as(
+                            body,
+                            why.name,
+                            pose.frame.node,
+                            pose.position,
+                            pose.position,
+                        );
                     }
                 }
                 // Its seat gone or taken: it stands where it was added, its seat's stand point or the nearest legal
@@ -1448,6 +1493,15 @@ impl Bodies {
 
     /// The bodies whose pose changed since the last call, in id order, a body in a seat's slot with its stance: what
     /// the tick's record keeps of them (K18), so a restart stands each where it last stood or seats it again.
+    /// Each body moving over from one place of its thing to another and the place it moves from (#7265), as a
+    /// checkpoint keeps them beside [`Bodies::placed`].
+    pub fn held_from(&self) -> HeldFrom {
+        let c = &self.runner.controller;
+        c.ids()
+            .filter_map(|id| Some((id, self.slots.held_off_spot(id, c.body(id)?.pose.position)?)))
+            .collect()
+    }
+
     pub fn moved(&mut self) -> MovedRows {
         self.moved_and_poses().0
     }
@@ -1472,14 +1526,20 @@ impl Bodies {
             {
                 if self.crossed.get(&id) != Some(&now) {
                     self.crossed.insert(id, now);
-                    out.push((id, now, None, Some(on)));
+                    out.push((id, now, None, Some(on), None));
                 }
                 continue;
             }
             self.crossed.remove(&id);
             if self.logged.get(&id) != Some(&pose) {
                 self.logged.insert(id, pose);
-                out.push((id, pose, stance, None));
+                out.push((
+                    id,
+                    pose,
+                    stance,
+                    None,
+                    self.slots.held_off_spot(id, pose.position),
+                ));
             }
         }
         (out, poses)
@@ -1809,7 +1869,8 @@ impl Bodies {
         // Where that is no place to stand or the walker's walk cannot reach it (a sea, a ridge), from the point stood back [`select::GAP`] outside its edge (a wide line's side) it steps back
         // toward the walker a metre at a time to the first point a body may stand on that the walker's walk may reach
         // (`View::stand_reached`, no route search): the nearest walkable point at its edge on the walker's way there.
-        // A walker already within it, or with no such point nearer it, is there.
+        // A walker already within it on its ground, or with no such point nearer it, is there. One within it on a floor
+        // (a building or a deck standing on it) walks out onto its ground ([`ground_within`], #7123).
         if let Some((half, area)) = place_half_width(tree, node)
             && let Some((frame, at)) = self.pose(body)
             && let Some(ground) = tree
@@ -1820,8 +1881,15 @@ impl Bodies {
             let here = select::point_in(tree, frame, at, ground)?;
             let gap = select::gap(tree, node, ground, here)?;
             if gap <= half {
+                if frame != ground
+                    && let Some(p) =
+                        ground_within(&mut self.town, body, node, ground, here, half, (frame, at))?
+                {
+                    return Ok(Target::new(ground, p));
+                }
                 return Ok(Target::new(frame, at));
             }
+            let tree = &self.town.tree;
             let (edge, middle) = select::nearest_in(tree, node, ground, here)?;
             let (dx, dz) = (here.x - edge.x, here.z - edge.z);
             let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
@@ -2414,6 +2482,11 @@ impl Bodies {
         Ok(())
     }
 
+    /// Whether `body` has a sit, a lie or a rise asked and waiting for its reach (#7183: a move of its own).
+    pub fn asking(&self, body: Id) -> bool {
+        self.waiting.iter().any(|w| w.body == body)
+    }
+
     /// Whether act `act`'s sit, lie or rise move is under way (#5019 follow-up: its act is answered accepted then).
     pub fn placing(&self, act: Id) -> bool {
         self.live
@@ -2586,7 +2659,7 @@ impl Bodies {
                 .map(|(b, (id, _))| (*b, *id))
                 .collect();
             for (body, id) in walks {
-                let how = match self.runner.ended.get(&body) {
+                let mut how = match self.runner.ended.get(&body) {
                     Some((_, Progress::Done)) => {
                         // As near as the crowd allows (A2-4): named in the walk's `done`, then taken off the body.
                         if self
@@ -2610,6 +2683,33 @@ impl Bodies {
                     None if self.runner.running(body) => continue,
                     None => Err("claim-taken".to_owned()),
                 };
+                // #7115: a walk to a point that the never-stuck ladder ends `goal-unreachable` while another body holds
+                // that point ([`Self::taken_by`]: at rest there, or granted a place there), the walker held beside it
+                // ([`HELD_BESIDE_MM`]) on ground from which its walk may reach where that body stands
+                // (`View::stand_reached`, as #5619's crowd below asks of the point; the point itself may be no ground
+                // to stand on, by a counter), is done as near as the crowd allows (A2-4), at once: the way on is the other
+                // body, so it is not sent again. The point as its goal reads it: on the level the walk went to (a raised
+                // floor's, #5596).
+                let mut held = false;
+                if matches!(&how, Err(n) if n == "goal-unreachable")
+                    && let Some(&(t, Some(p))) = self.walked_to.get(&id)
+                    && let Ok(to) = self.goal(body, t, Some(p))
+                    && let Some(holder) = self.taken_by(body, to.node, to.point())
+                    && self
+                        .gap_to(body, to.node, to.point())
+                        .is_some_and(|mm| mm <= HELD_BESIDE_MM)
+                    && let Some(from) = self.pose(body)
+                    && let Some((on, there)) = self.pose(holder)
+                    && on == to.node
+                    && self
+                        .town
+                        .view_for(body)
+                        .is_ok_and(|v| v.stand_reached(on, there, from).is_some())
+                {
+                    self.short.insert(id);
+                    held = true;
+                    how = Ok(());
+                }
                 if let Err(name) = &how
                     && let Some(said) = self.no_spot_said(id, body, name)
                 {
@@ -2644,7 +2744,11 @@ impl Bodies {
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Some(mm) = self.gap_to(body, t, p).filter(|mm| *mm > STOPPED_SHORT_MM)
                 {
-                    let n = self.walked_again.get(&id).copied().unwrap_or(0);
+                    let n = if held {
+                        WALK_AGAIN
+                    } else {
+                        self.walked_again.get(&id).copied().unwrap_or(0)
+                    };
                     // Sent again half a second after it stopped, so bodies in its way have time to move off.
                     let since = self
                         .runner
@@ -3093,6 +3197,12 @@ impl Bodies {
             self.live.insert(body, (id, Live::Walk));
         }
         r
+    }
+
+    /// The place walks under way, by (activity, body) (0.135 G3): one whose member has left its activity ends where
+    /// it stands at the next [`Bodies::take_places`].
+    pub fn place_walks(&self) -> BTreeSet<(Id, Id)> {
+        self.place_moves.keys().copied().collect()
     }
 
     /// Members taking their places (0.135 G3, `sim::activity::places`): `(activity, body, Soul, node, place,
@@ -3866,6 +3976,56 @@ fn place_half_width(tree: &Tree, node: Id) -> Option<(i64, bool)> {
 /// the river ends.
 const INNER_REACH: i64 = 20_000_000;
 
+/// How far round a walker on a floor within a place [`ground_within`] looks for the place's ground, µm: across the
+/// largest building's floor to its walls.
+const OFF_FLOOR: i64 = 30_000_000;
+
+/// #7123: where a walker on a floor within place `node` (a building or a deck standing on the place's ground `ground`)
+/// steps onto that ground: of the points on rings [`sim::spots::PITCH`] apart round `here` (µm, the ground's frame), out
+/// to [`OFF_FLOOR`], the first, ring by ring, within `half` of the place where a body may stand that the walk from
+/// `from` may reach (`View::stand_reached`, map lookups only, no route search). `None` with none: the walker is there
+/// where it stands, as before.
+fn ground_within(
+    town: &mut Town,
+    body: Id,
+    node: Id,
+    ground: Id,
+    here: Vec3,
+    half: i64,
+    from: (Id, Vec3),
+) -> R<Option<Vec3>> {
+    let pitch = sim::spots::PITCH;
+    let within =
+        |town: &Town, p: Vec3| select::gap(&town.tree, node, ground, p).is_ok_and(|g| g <= half);
+    // Ring by ring: its points within the place (the tree's question), then the first where a body may stand that the
+    // walk may reach (the view's), the spot it snaps to still within the place.
+    for k in 1..=OFF_FLOOR / pitch {
+        let n = (6_283 * k / 1_000).max(6);
+        let ring: Vec<Vec3> = (0..n)
+            .filter_map(|j| {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
+                    .ok()?;
+                Some(Vec3::new(here.x + off.x, 0, here.z + off.z))
+            })
+            .filter(|p| within(town, *p))
+            .collect();
+        if ring.is_empty() {
+            continue;
+        }
+        let stood: Vec<Vec3> = {
+            let view = town.view_for(body)?;
+            ring.iter()
+                .filter_map(|p| view.stand_reached(ground, *p, from))
+                .collect()
+        };
+        if let Some(p) = stood.into_iter().find(|p| within(town, *p)) {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
 /// The area within area `node` (a child of `ground` too, [`place_half_width`]) whose middle the walker at `from` may
 /// stand on and reach, within [`INNER_REACH`] of `edge` (the point of `node`'s edge nearest the walker), nearest the
 /// walker's point `here` (both `ground`'s frame), the first by id on a tie; none when no such area lies within it.
@@ -4433,23 +4593,24 @@ mod taken_tests {
     /// second in the grid's order, as #6481's scenes do; those that have not joined yet stand among them, of no
     /// activity. On each join every member is to take the place the shape has for the count now (its index among
     /// them, `sim::activity::places::in_shapes`), in a frame at the grid's middle. Then the last `leave` leave, one a
-    /// second, and stay where they stand. Every member is sent a place walk; no walk takes a member away from its
-    /// place; once all have joined every member stands on its own place, and once the leavers have left every member
-    /// does but one whose place a leaver still stands on, which is reported off its place.
+    /// second, and stay where they stand; on each leave the shape is laid clear of the bodies at rest that are not its
+    /// members, as `sim::activity::Activities::pending_places` lays it (#7111, `sim::activity::places::clear_of`).
+    /// Every member is sent a place walk; no walk takes a member away from its place; once all have joined, and once
+    /// the leavers have left, every member stands on its own place.
     fn joined_one_by_one(
         shape: replica::arrange::Shape,
         apart: i64,
         grid: &[(f64, f64)],
         leave: usize,
         sizes: &[Size],
-    ) {
+    ) -> usize {
         let arrange = replica::arrange::Arrange {
             shape,
             apart: Some(apart),
             row: None,
             facing: replica::arrange::Facing::Centre,
         };
-        let middle = Vec3::new(0, 0, 30 * M);
+        let mut middle = Vec3::new(0, 0, 30 * M);
         let at: Vec<(Id, Vec3)> = grid
             .iter()
             .enumerate()
@@ -4491,7 +4652,7 @@ mod taken_tests {
         let activity = id(100);
         let pos =
             |b: &Bodies, who: Id| b.runner.controller.body(who).expect("a body").pose.position;
-        let places = |count: usize| -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
+        let places = |count: usize, middle: Vec3| -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
             replica::arrange::around_sized(&arrange, count as u64, &sizes[..count.min(sizes.len())])
                 .into_iter()
                 .zip(&at)
@@ -4507,6 +4668,7 @@ mod taken_tests {
         let mut walks: BTreeMap<Id, (Id, Vec3, i128)> = BTreeMap::new();
         let (mut ends, mut on, mut away) = (0, 0, 0i128);
         let n = at.len();
+        let mut left_on_way = 0;
         let counts: Vec<usize> = (2..=n).chain((n - leave..n).rev()).collect();
         for (k, &count) in counts.iter().enumerate() {
             b.runner.activity_memberships(
@@ -4515,7 +4677,50 @@ mod taken_tests {
                     .map(|(who, _)| (*who, BTreeSet::from([activity])))
                     .collect(),
             );
-            let todo = places(count);
+            // #7111: a leave lays the shape clear of the bodies at rest that are not its members.
+            if k > 0 && count < counts[k - 1] {
+                let size = |i: usize| sizes.get(i).copied().unwrap_or(Size::Standard);
+                let laid: Vec<(Id, Vec3, Size)> = places(count, middle)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| (t.1, t.4, size(i)))
+                    .collect();
+                let sized: Vec<(Vec3, Size)> = laid.iter().map(|l| (l.1, l.2)).collect();
+                // As worldd's engine has them: at rest, or on a place walk of this activity, which ends where it
+                // stands as the leaver has left (#7111: the last leaver leaves on its way).
+                let moving = b.runner.running_bodies();
+                let walks = b.place_walks();
+                let mut on_way = 0;
+                let still: Vec<(Vec3, Size)> = at[count..]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (who, _))| {
+                        let walking = walks.contains(&(activity, *who));
+                        on_way += usize::from(walking);
+                        !moving.contains(who) || walking
+                    })
+                    .map(|(i, (who, _))| (pos(&b, *who), size(count + i)))
+                    .collect();
+                let from: Vec<Vec3> = laid.iter().map(|l| pos(&b, l.0)).collect();
+                let town = &mut b.town;
+                let stood = |(dx, dz): (i64, i64)| {
+                    laid.iter()
+                        .zip(&from)
+                        .filter(|((who, p, _), f)| {
+                            let p = Vec3::new(p.x + dx, p.y, p.z + dz);
+                            town.view_for(*who)
+                                .is_ok_and(|v| v.stand_reached(ground, p, (ground, **f)).is_some())
+                        })
+                        .count()
+                };
+                let (dx, dz) = sim::activity::places::clear_of(&sized, &still, middle, stood);
+                middle = Vec3::new(middle.x + dx, 0, middle.z + dz);
+                left_on_way += on_way;
+                println!(
+                    "{shape:?} of {count}: laid {dx} µm, {dz} µm off the bodies at rest ({on_way} left on its way)"
+                );
+            }
+            let todo = places(count, middle);
             let mut left = todo.clone();
             let mut offs: BTreeSet<Id> = BTreeSet::new();
             // A second to the next join or leave; all have joined, or all the leavers left: until every taking ends.
@@ -4571,22 +4776,12 @@ mod taken_tests {
                 sent.len()
             );
             assert!(left.is_empty(), "takings never ended: {left:?}");
-            // A member off its place is reported off, never counted placed; and only one that has left, standing at
-            // rest within two bodies' room of that place, keeps a member off it.
-            let room = 2 * i128::from(Size::Standard.radius_mm()) * 1000 + 2 * i128::from(ON_PLACE);
+            // Every member stands on its place, the leavers' too having left: none is reported off.
             for (t, d) in todo.iter().zip(&off) {
                 let on_place = *d <= i128::from(ON_PLACE);
-                assert_eq!(
-                    offs.contains(&t.1),
-                    !on_place,
-                    "{shape:?} of {count}: a member {d} µm off its place"
-                );
                 assert!(
-                    on_place
-                        || at[count..]
-                            .iter()
-                            .any(|(gone, _)| flat(pos(&b, *gone), t.4) < room),
-                    "{shape:?} of {count}: off their places {off:?} µm, with nobody at rest on them"
+                    on_place && !offs.contains(&t.1),
+                    "{shape:?} of {count}: off their places {off:?} µm"
                 );
             }
             assert!(
@@ -4600,6 +4795,7 @@ mod taken_tests {
             away <= 300_000,
             "a place walk left its member {away} µm farther from its place than it began"
         );
+        left_on_way
     }
 
     /// #7044, #6481's ring scene (A1): twelve on a 1.2 m grid join a ring 0.9 m apart one a second, then four leave.
@@ -4654,13 +4850,15 @@ mod taken_tests {
             }
         }
         let sizes: Vec<Size> = (0..grid.len()).map(size).collect();
-        joined_one_by_one(
+        // #7111: four leave the ring, one a second, some on their way to their places; each who stays ends on its own.
+        let on_way = joined_one_by_one(
             replica::arrange::Shape::Ring,
             900_000,
             &grid[4..16],
-            0,
+            4,
             &sizes[4..16],
         );
+        assert!(on_way > 0, "a leaver left on its way to its place");
         joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &sizes);
     }
 }

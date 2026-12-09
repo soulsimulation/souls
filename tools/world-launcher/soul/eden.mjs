@@ -3283,7 +3283,7 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
                                                                                                                  
                                                                                                            
                                                
-                                                                                             
+                                                                                                               
                                
                                                                                                                        
                                                      
@@ -3381,11 +3381,12 @@ function decide(input       )          {
   // a far act is never a way to learn what a hiding place holds.
   const noneSelected = 'none' in chosen ? chosen.none : null;
   const args = 'args' in chosen ? chosen.args : { ...(act.args ?? {}) };
-  // A field or value argument is one of the form's own choices, so a form never writes a field it does not name.
+  // A field or value argument is one of the form's own choices, so a form never writes a field it does not name; a
+  // slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
   const takes        = form.takes && typeof form.takes === 'object' ? form.takes : {};
   for (const name of sorted(takes)) {
     const t = takes[name];
-    if (!t || (t.type !== 'field' && t.type !== 'value') || !has(args, name)) continue;
+    if (!t || !(t.type === 'field' || t.type === 'value' || (t.type === 'slot' && t.of !== undefined)) || !has(args, name)) continue;
     if (!Array.isArray(t.of) || !t.of.includes(args[name]          )) return bad(-1, 'not_a_choice', { arg: name, value: (args[name] ?? null)            });
   }
   // The asker's `sees` lists the audiences it belongs to: `owner`, `creator`, and `linked:<link type>` for each link
@@ -3498,11 +3499,18 @@ function decide(input       )          {
       const taken = count(at.slot);
       read.push([`${at.node}/slot/${at.slot}`, taken]);
       if (taken < def.most) return { ok: true };
+      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
+      // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
+      // #7272): it is where it is.
+      const mine = holder.slots?.[at.slot];
+      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix             = null;
       if (argName) {
+        // Another of the argument's own choices only, when it lists them (#7036).
+        const of = typeof ref === 'string' ? takes[argName]?.of : undefined;
         for (const other of sorted(kind .slots)) {
           const d = kind .slots [other];
-          if (other === at.slot || d.admits !== def.admits || count(other) >= d.most) continue;
+          if (other === at.slot || d.admits !== def.admits || count(other) >= d.most || (Array.isArray(of) && !of.includes(other))) continue;
           read.push([`${at.node}/slot/${other}`, count(other)]);
           fix = { form: act.form, args: { ...args, [argName]: typeof ref === 'string' ? other : { node: at.node, slot: other } } };
           break;
@@ -3913,6 +3921,29 @@ function crossing(def        , stored         , level                           
 }
 // timed:end
 
+/** The step by which `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step, when that
+ *  is a sit or a lie (worldd `seats_once`, #7193); else null. */
+function seatsOnce(form                  )                {
+  const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
+  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
+}
+
+/** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,
+ *  #7193, #7272): the form takes one posture and keeps it, and it is the posture the body holds the slot in. A `lie`
+ *  step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
+ *  `posture` field (`sit`, `lie` or `stand`, as the world states its stance there), or, with none, the slot's own
+ *  posture (D8). A body held standing is never already seated or laid. A seat held in another posture is not the
+ *  act's own, so the pick goes on to a free one, as the world's does. The world admits that act (its needs are met)
+ *  and then refuses its walk to another seat of the same thing at run time, `resource-held`, because the body's hold
+ *  on the seat it is in keeps its legs; these rules read needs, not the world's holds, so they answer yes there. With
+ *  no seat free they refuse `slot_taken` (need -1), their name for the world's `place.none-free` (#3802). */
+function heldAsAsked(form                  , def                                  , body                  )          {
+  const step = seatsOnce(form);
+  if (step === null || typeof def?.posture !== 'string') return false;
+  const held = typeof body?.fields?.posture === 'string' ? body.fields.posture : def.posture;
+  return held === (step === 'lie' || def.posture === 'lie' ? 'lie' : 'sit');
+}
+
 // who:begin. Who may do a form (SA-F7a, #2848): one closed list, shared with Engine v2 F6 (#2771). A form's `who` is a
 // test on links, never on a field: `anyone` (the default: owning does not lock); `holder`, the thing is in one of the
 // actor's hands (holding is a parent), or the actor sits in the slot its `vehicle.drive` names while it is in nobody's
@@ -3929,6 +3960,7 @@ const WHO = Object.freeze(['anyone', 'holder', 'world', 'link']);
                                                                                    
 
 /** Whether the actor may do `input.act` at all, before its needs: yes, no naming who may, or unknown. Never throws. */
+
 /** Whether slot argument `key` of `form` is the body's own place: a `select` of free slots that a `sit` or `lie` step
  *  takes, or that an effect reparents the actor into (worldd `selects_body_slot`, #3802). */
 function selectsBodySlot(form      , key        )          {
@@ -3954,9 +3986,17 @@ function chosenSlots(kinds                       , act              , state     
   const sq = (a          , b          ) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
   for (const key of sorted(form.takes)) {
     if (has(args, key) || !selectsBodySlot(form, key)) continue;
+    // Only the argument's own choices, when it lists them (a role's own places, #7036).
+    const of = form.takes[key]?.of;
+    // A body seated or lying in one of them is given its own: it is where it is (worldd `Acts`, #7193).
+    const own = Object.keys(entry.slots ?? {}).find((name) => {
+      const d = entry.slots [name], list = self.slots?.[name];
+      return heldAsAsked(form, d, actor) && d.admits === 'body' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
+    });
+    if (own !== undefined) { args[key] = own; continue; }
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
       const d = entry.slots [name], list = self.slots?.[name];
-      return d.admits === 'body' && (Array.isArray(list) ? list.length : 0) < d.most;
+      return d.admits === 'body' && (Array.isArray(list) ? list.length : 0) < d.most && (!Array.isArray(of) || of.includes(name));
     });
     if (!free.length) return { none: key };
     const origin = self.at_mm, me = actor?.at_mm;
@@ -3980,6 +4020,27 @@ function chosenSlots(kinds                       , act              , state     
     if (picked === undefined) continue;
     if (picked === null) return { none: key, thing: true };
     args[key] = picked;
+  }
+  // A thing's place the caller left out, which the form selects from this thing's free slots (a rack's stand), is the
+  // free one nearest the anchor as the engine picks it (worldd `thing_slot_pick`, #7196); none free is refused by name.
+  for (const key of sorted(form.takes)) {
+    const t = form.takes[key];
+    if (has(args, key) || t?.type !== 'slot' || t.select?.of !== 'free_slots' || t.select?.in !== 'this' || selectsBodySlot(form, key)) continue;
+    const of = t.of;
+    const free = Object.keys(entry.slots ?? {}).filter((name) => {
+      const d = entry.slots [name], list = self.slots?.[name];
+      return d.admits === 'thing' && (Array.isArray(list) ? list.length : 0) < d.most && (!Array.isArray(of) || of.includes(name));
+    });
+    if (!free.length) return { none: key };
+    const origin = self.at_mm, from = t.select.anchor === 'this' ? origin : actor?.at_mm;
+    // by the slot's own point, where the thing goes (a rack's stands share one stand point)
+    const far = (name        )                => {
+      const p = entry.slots [name].at_mm;
+      return Array.isArray(origin) && Array.isArray(from) && Array.isArray(p) ? sq(from, [0, 1, 2].map((k) => (origin[k] ?? 0) + (p[k] ?? 0))) : null;
+    };
+    let best = free[0];
+    for (const name of free) { const a = far(name), b = far(best); if (a !== null && b !== null && a < b) best = name; }
+    args[key] = best;
   }
   return { args };
 }
@@ -4186,7 +4247,7 @@ function measure(kinds                       , nodes                      , self
   if (!whole(want) || want < 0) return { bad: 'not_whole_number', detail: { amount: e.amount ?? null } };
   return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want };
 }
-return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, valueAt, crossing, WHO, chosenSlots, HERE_REACH_MM, selectThing, whoMay, measure };
+return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, valueAt, crossing, heldAsAsked, WHO, chosenSlots, HERE_REACH_MM, selectThing, whoMay, measure };
 })();
 // </inline rules.ts>
 // <inline can-i.mjs> generated by inline.mjs: edit can-i.mjs, not this block
@@ -5093,7 +5154,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.7";
+const VERSION = "2.36.11";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";

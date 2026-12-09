@@ -246,11 +246,20 @@ pub struct LooseStair {
 /// patch. Each is returned with the index in `bs` of the building that owns it. A step over open ground, or over
 /// nothing a body can stand on, joins nothing.
 pub fn floor_joins(bs: &[&Building]) -> Vec<(usize, Link)> {
+    (0..bs.len())
+        .flat_map(|i| steps_from(bs, i).into_iter().map(move |l| (i, l)))
+        .collect()
+}
+
+/// The steps of [`floor_joins`] that `bs[i]` owns, found among `bs` (#7076: an edit finds those of the buildings it
+/// reads again among the buildings within their reach).
+pub fn steps_from(bs: &[&Building], i: usize) -> Vec<Link> {
     let mut out = Vec::new();
-    for (i, b) in bs.iter().enumerate() {
+    let b = bs[i];
+    {
         for s in &b.loose {
             if let Some(st) = &s.stair {
-                out.extend(stair_join(bs, i, s, st).map(|l| (i, l)));
+                out.extend(stair_join(bs, i, s, st));
                 continue;
             }
             let d = 2 * (s.radius + MARGIN + 1) * 1000;
@@ -297,20 +306,17 @@ pub fn floor_joins(bs: &[&Building]) -> Vec<(usize, Link)> {
                 let Ok(there) = there else {
                     continue;
                 };
-                out.push((
-                    i,
-                    Link {
-                        id: s.link,
-                        kind: Kind::Step,
-                        nodes: [s.end.floor, far.floor],
-                        owner: s.end.floor,
-                        width: s.width,
-                        ends: [Some(s.end), Some(far)],
-                        line: vec![s.end.middle(), there],
-                        door: None,
-                        blocked: None,
-                    },
-                ));
+                out.push(Link {
+                    id: s.link,
+                    kind: Kind::Step,
+                    nodes: [s.end.floor, far.floor],
+                    owner: s.end.floor,
+                    width: s.width,
+                    ends: [Some(s.end), Some(far)],
+                    line: vec![s.end.middle(), there],
+                    door: None,
+                    blocked: None,
+                });
             }
         }
     }
@@ -607,7 +613,7 @@ pub fn on_patch(patch: &Patch, p: Vec3, tol: i64) -> bool {
 }
 
 /// How far a doorway's segment may lie off its patch and still be an end there, mm (the grid's rounding).
-const MEET_ON: i64 = 20;
+pub(crate) const MEET_ON: i64 = 20;
 
 /// How far a stair's end is carried along the floor, at most, to reach its patch (the clearance and then some), mm.
 pub(crate) const APRON_MAX: i64 = 1_000;
@@ -1084,12 +1090,14 @@ impl Building {
                 by_link.entry(sm.1.link).or_default().push(sm);
             }
         }
-        // Each gate's width, and its height (in the ground's frame: its ends stand on the ground there).
+        // Each gate's width, and its height (in the ground's frame: its ends stand on the ground there): the open
+        // ground's own doorways, as its scene reads them last, not the whole scene (#7076: an edit reads the gates
+        // again; a gate is a doorway of the tree, never a floor's step, whose link is derived).
         let widths: BTreeMap<Id, (i64, i64)> = if by_link.is_empty() {
             BTreeMap::new()
         } else {
-            Scene::of(tree, open.ground)?
-                .doorways
+            let gh = tree.handle(open.ground).ok_or("no such ground")?;
+            Scene::ground_doorways(tree, gh)?
                 .iter()
                 .map(|d| (d.link, (d.width, d.y)))
                 .collect()

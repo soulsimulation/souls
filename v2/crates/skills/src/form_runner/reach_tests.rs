@@ -49,12 +49,12 @@ impl Host for World {
     fn within_reach(&self, _: Id) -> Option<bool> {
         self.reach
     }
+    /// No way is answered as the world answers it (#7192): with the planner's words.
     fn plan_walk(&self, _: usize, _: Id, at: Vec3, _: i64) -> WalkPlan {
-        WalkPlan::Legs(if self.no_way {
-            Vec::new()
-        } else {
-            vec![(at, None)]
-        })
+        match self.no_way {
+            true => WalkPlan::NoWay("no place to stand within 600 mm of it; try ...".into()),
+            false => WalkPlan::Legs(vec![(at, None)]),
+        }
     }
     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
         self.next += 1;
@@ -113,9 +113,11 @@ fn w10_a_bare_take_walks_to_its_thing_first_and_takes_only_within_reach() {
         "out-of-reach"
     ));
     assert!(!r.take_effect(), "nothing taken from afar");
-    // The approach finds no way (the hand is tried from where the body stands): still nothing taken from afar.
+    // The approach finds no way (the hand is tried from where the body stands, not ended `souls:no-way`): still
+    // nothing taken from afar.
     let (mut h, mut r) = (world(false, true), run());
     assert!(ended(&r.wake(&mut h, Woke::Start), "out-of-reach"));
+    assert_eq!(r.words(&Name::new("souls:no-way").expect("a name")), None);
     assert!(!r.take_effect(), "nothing taken from afar");
 }
 

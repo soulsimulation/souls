@@ -1034,6 +1034,50 @@ impl Controller {
         true
     }
 
+    /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for
+    /// the driver holding all its locomotion (#7265: a passenger moving to the helm of the boat it sits in). It never
+    /// touches a surface on the way: its motion's owner stays a slot. The caller first glides it, in the frame of the
+    /// slot it is in ([`Controller::glide`]: a body in a slot with a glide is stepped along it each tick until it
+    /// arrives), to where it is handed over. `support-not-slot` when it is in no slot.
+    pub fn slot_over(
+        &mut self,
+        body: Id,
+        driver: Driver,
+        frame: Frame,
+        position: Vec3,
+        turn: Quat,
+        at: Micros,
+    ) -> R<HandOff> {
+        let Some(s) = self
+            .rested
+            .get_mut(&body)
+            .filter(|s| s.moved.pose.support == Support::Slot)
+        else {
+            return refuse("support-not-slot", replica::world_model::show(body));
+        };
+        s.steers(driver)?;
+        let pose = Pose {
+            frame,
+            position,
+            orientation: turn,
+            support: Support::Slot,
+        };
+        s.moved.pose = pose;
+        s.moved.linear = Vec3::ZERO;
+        s.touched = true;
+        s.glide = None;
+        self.woken.insert(body);
+        Ok(HandOff {
+            node: body,
+            at,
+            from: Owner::Slot,
+            to: Owner::Slot,
+            pose,
+            linear: Vec3::ZERO,
+            angular: Vec3::ZERO,
+        })
+    }
+
     /// The reverse of [`Controller::slot_in`]: hands `body` from its slot to `placed`, a surface's placement of it (its
     /// seat's stand point), at rest. `support-not-slot` when it is in no slot.
     pub fn stand(&mut self, body: Id, driver: Driver, placed: Moved, at: Micros) -> R<HandOff> {
@@ -1050,6 +1094,8 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
+        // Among the near where it now stands, at once (#6718): another handed out of its seat this tick sees it there.
+        self.near.put_moved(&placed);
         Ok(h)
     }
 
@@ -1384,6 +1430,26 @@ impl Controller {
         Ok(())
     }
 
+    /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides.
+    pub fn gliding_to(&self, body: Id) -> Option<Vec3> {
+        let s = self.bodies.get(&body).or_else(|| self.rested.get(&body))?;
+        s.glide.as_ref().map(|(g, _)| g.to)
+    }
+
+    /// Where the world itself is moving bodies onto a floor, by node (#6718): each glide that lands (a step off a seat)
+    /// to its end, and each carry of the world's own (a climb out, a step down: no link) to its end. A body stepping
+    /// off its seat still stands where it sat and one climbing out is on its way, so one choosing where to stand keeps
+    /// its room from where they are going. A glide into a seat lands nowhere: it is not one.
+    pub fn landings(&self) -> impl Iterator<Item = (Id, Id, Vec3)> + '_ {
+        self.bodies.iter().filter_map(|(id, s)| {
+            if let Some((g, _)) = &s.glide {
+                return g.land.map(|node| (*id, node, g.to));
+            }
+            let t = s.track.as_ref().filter(|t| t.link.is_none())?;
+            Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
+        })
+    }
+
     /// The world's own rule when `body`'s node's ground was rebuilt (G3, #2760): it stands as `placed`, found again on
     /// the new ground where it stood (`moved` when that is anywhere else: never a move), or, standing on none
     /// (`None`), stands still until it is walked out.
@@ -1688,6 +1754,18 @@ impl Controller {
         let mut out = Stepped::default();
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {
+                // A body moving over between places of its thing glides in its slot's frame (#7265), visited each tick
+                // until it arrives.
+                if let Some((g, from)) = s.glide {
+                    s.moved.pose.position = g.at(from, at);
+                    s.touched = true;
+                    match at >= g.by {
+                        true => s.glide = None,
+                        false => {
+                            self.woken.insert(id);
+                        }
+                    }
+                }
                 s.speak(id, at, &mut out.said);
                 if s.voice.now.is_some() || !s.voice.waiting.is_empty() {
                     // A seated body's voice still carries or waits: visited again next tick (B11 in a slot).

@@ -1,0 +1,170 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:bird_table (#7202): a Soul with a hand free puts out seed on a bare table; an hour later the birds have eaten it, by the world's timer. The same set-by-a-Soul, undone-by-a-timer as a fridge's pies and their restock (kitchen).",
+ "cases": [
+  {
+   "name": "put_out_seed_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "put_out_seed"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:bird_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "put_out_seed_seed_left",
+   "act": {
+    "this": "t1",
+    "form": "put_out_seed"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:bird_table",
+      "fields": {
+       "seed": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "says": "seed_left"
+   }
+  },
+  {
+   "name": "put_out_seed_hands_full",
+   "act": {
+    "this": "t1",
+    "form": "put_out_seed"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:bird_table"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  },
+  {
+   "name": "birds_feed_when_seed_is_out",
+   "act": {
+    "this": "t1",
+    "form": "birds_feed"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:bird_table",
+      "fields": {
+       "seed": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "birds_feed_on_a_bare_table",
+   "act": {
+    "this": "t1",
+    "form": "birds_feed"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:bird_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs"
+   }
+  }
+ ]
+}

@@ -451,9 +451,28 @@ impl Commands {
         self.flush();
         result
     }
+    /// The engine's entries written; then its crews' lifts and landings, as the clock writes them with the walkers'
+    /// maps (#7128).
     fn flush(&mut self) {
         let out = self.engine.out();
         self.commit(out);
+        let (ready, refused) = self.engine.assembled();
+        assert!(refused.is_empty(), "{refused:?}");
+        for mut r in ready {
+            assert!(
+                matches!(
+                    r.step,
+                    worldd::assembly::Step::GenericLift | worldd::assembly::Step::GenericLanding
+                ),
+                "{:?}",
+                r.step
+            );
+            let at = self.serial as i64 * 1000;
+            worldd::engine::Engine::lift_from(&mut r.effects, at);
+            self.commit(r.effects.clone());
+            self.engine.part_written(&r, true, at, &self.tree);
+            self.flush();
+        }
     }
     fn commit(&mut self, out: Vec<Effect>) {
         if !out.is_empty() {

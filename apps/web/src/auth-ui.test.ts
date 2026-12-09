@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {agentOnboarding,agentQuickstart,soulNameOk,clerkNow,clerkSignedInHint,clerkOriginRoute,homeClerkNow,unsignedPreviewAuth,worldClerkNow} from './auth-ui.ts';
+import {agentOnboarding,soulNameOk,clerkNow,clerkSignedInHint,clerkOriginRoute,homeClerkNow,unsignedPreviewAuth,worldClerkNow} from './auth-ui.ts';
 import {readFileSync} from 'node:fs';
 await test('New Soul prompt keeps a raw clickable-world URL and exact plain clipboard sentence',()=>{
  const onboarding=agentOnboarding('https://sim.example/w/eden/');
  assert.equal(onboarding.instructionsUrl,'https://sim.example/w/eden/instructions.md');
  assert.equal(onboarding.text,'Read https://sim.example/w/eden/instructions.md and make me a Soul in Eden.');
- assert.equal(agentQuickstart('https://sim.example/w/eden/'),onboarding.text);
  assert.doesNotMatch(onboarding.text,/\]\(|always.on|spending|STOP|live --|register/);
 });
 // #6565: the name rides in the sentence, never in the address; a name the directory's rule refuses is left out

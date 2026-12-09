@@ -9,9 +9,12 @@ import { createConnection, createServer } from 'node:net';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { request } from '../src/daemon/client.mjs';
-import { runtimeOf } from '../src/home/home.mjs';
-import { decode, idText, sequenceOf } from '../src/brief/copy.mjs';
+import { pinnedClient } from '../test/compat/pinned/source.mjs';
+// #6739: the client the world serves, the pinned release, never v2/client/src.
+const client = await pinnedClient();
+const { request } = await client.module('daemon/client.mjs');
+const { runtimeOf } = await client.module('home/home.mjs');
+const { decode, idText, sequenceOf } = await client.module('brief/copy.mjs');
 
 const v2=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const scratch=process.env.GROUND_WALK_SCRATCH??resolve(v2,'../.local/served-ground-walk');mkdirSync(scratch,{recursive:true});
@@ -19,7 +22,7 @@ const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const bin=name=>process.env[name.toUpperCase()]??join(v2,'target/debug',name);
 const pkg=process.env.SOULS_REPLICA_PKG??join(v2,'target/wasm-load/pkg');
-const CLI=join(v2,'client/src/cli/souls.mjs'),DAEMON=join(v2,'client/src/daemon/daemon.mjs');
+const CLI=client.cli,DAEMON=client.daemon;
 
 // All direct-ground assertions have one owner and a retained private receipt.
 test('served ground walk: current planner result moves the ordinarily joined body', {timeout:150_000}, async t=>{

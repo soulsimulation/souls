@@ -61,7 +61,7 @@ export function pathsTable(rep) {
   row('**Prompts**', (p) => (p.skipped && p.clicks == null ? `skipped: ${p.skipped}` : num(p.prompts)));
   row('**Clicks**', (p) => num(p.clicks));
   row('Typed replies', (p) => num(p.typed));
-  for (const k of ['tLanding', 'tLive', 'tDrawn', 'tCard', 'tConnected', 'tVisible', 'tMoving', 'tActing', 'tPlaced']) if (PATHS.some(([x]) => P[x]?.[k] !== undefined)) row(`${k} (s)`, (p) => (k in p ? num(p[k]) : ''));
+  for (const k of ['tLanding', 'tLive', 'tDrawn', 'tCard', 'tConnected', 'tVisible', 'tMoving', 'tActing', 'tAsked', 'tPlaced', 'tBuilt']) if (PATHS.some(([x]) => P[x]?.[k] !== undefined)) row(`${k} (s)`, (p) => (k in p ? num(p[k]) : ''));
   row('Bytes read before the first act', (p) => num(p.bytesBeforeFirstAct));
   L.push('');
   if (rep.targets?.length) {

@@ -969,7 +969,6 @@ export class WorldEntityLayer {
       this.baseGround = baseGround; this.baseChildren = baseGround.children.length;
       baseGround.traverse((o) => { if ((o.name === 'outside-ground' || o.name === 'commons-ground' || (o.parent === baseGround && (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry?.type === 'PlaneGeometry')) && !this.hiddenBase.has(o)) { o.visible = false; this.hiddenBase.add(o); } });
     }
-    this.instancer.updateBounds(); this.scatterPools.updateBounds();
     const view = this.viewer;
     // P1 phones: frozen things skip the matrix walk on the promise that what they hang from does not move; if it ever does, thaw all
     if (this.freezeSettled && !this.thingsGroup.matrixWorld.equals(this.frozenUnder)) { this.frozenUnder.copy(this.thingsGroup.matrixWorld); for (const [id, d] of this.drawn) if (d.frozen) { this.thaw(d); this.live.add(id); } }
@@ -1040,6 +1039,9 @@ export class WorldEntityLayer {
       if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
       if (carrying) { d.obj.updateWorldMatrix(true, false); const m = drawnMove(this.restMatrix, d.obj.matrixWorld, this.carriers.get(id) ?? new THREE.Matrix4()); this.carriers.set(id, still(m) ? null : m); }
     }
+    // #7084: the pools' culling spheres are measured after this frame's instances are placed, not before: a thing redrawn
+    // this frame (a raised part, its tilt changed) took a slot after the sphere was measured and was culled for that frame
+    this.instancer.updateBounds(); this.scatterPools.updateBounds();
     void dt;
   }
 

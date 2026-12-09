@@ -23,8 +23,8 @@
 // Pull request, merge_group and push runs never run the legs JOBS marks `heavy: true` (lightOnly): they run once a day
 // in the scheduled full run on main, on a manual run, and before a release in the remote gate, not per change.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_STEPS, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { SERVER_SHARDS } from './server-test-files.mjs';
@@ -225,8 +225,14 @@ export const REPO_TESTS = ['tools/assets/manifest.test.mjs', 'tools/assets/mars-
   'tools/proof/tier.test.mjs', 'tools/proof/gate.test.mjs', 'tools/proof/acceptance.test.mjs', 'tools/proof/upload.test.mjs',
   'tools/coordinator/status.test.mjs', 'tools/changelog/compile.test.mjs', 'tools/playtest/conference/owned-seats.test.mjs', 'e2e/local-smoke.test.mjs',
   'tools/speed/intent.test.mjs', 'tools/speed/texture-storage.test.mjs', 'tools/speed/profile-arrival.test.mjs', 'tools/first-day/first-day.test.mjs',
-  'tools/test-harness/e2e-controls/controls.test.mjs'];
-const repoChecks = f => REPO_TESTS.includes(f) || REPO_TESTS.includes(f.replace(/\.mjs$/, '.test.mjs'));
+  'tools/first-day/break.test.mjs', 'tools/worlds/purpose.test.mjs', 'tools/test-harness/e2e-controls/controls.test.mjs'];
+/** The sources a repo test imports from its own folder (`from './x.mjs'`, or data `from './x.json'`): it checks them too (#6679: first-day.test.mjs
+ * tests report.mjs and script.mjs, which were called checked by nothing). */
+export function repoTestImports(t, read = (f) => readFileSync(join(ROOT, f), 'utf8')) {
+  let text = ''; try { text = read(t); } catch { return []; }
+  return [...text.matchAll(/from '\.\/([\w.-]+\.(?:mjs|json))'/g)].map((m) => `${posix.dirname(t)}/${m[1]}`);
+}
+const repoChecks = f => REPO_TESTS.includes(f) || REPO_TESTS.includes(f.replace(/\.mjs$/, '.test.mjs')) || REPO_TESTS.some(t => repoTestImports(t).includes(f));
 /** `unscoped` (#6362): the changed files that no job a run of `event` does checks: no qualify job (heavy legs left to the
  * daily run do not count), not the smoke and not the repo job's tests. ci-ok prints them, and fails when there are
  * some and no qualify job or smoke ran. No diff means a full run: nothing is unscoped. */

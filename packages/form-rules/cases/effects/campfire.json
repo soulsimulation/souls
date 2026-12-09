@@ -1,0 +1,202 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:campfire (#7264): a held firewood log put on the fire and burned down; a Soul sat on a log round it.",
+ "cases": [
+  {
+   "name": "a_log_put_on_then_burned_down",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:campfire",
+      "fields": {
+       "lit": true
+      }
+     },
+     "w1": {
+      "kind": "eden:firewood_log"
+     },
+     "b1": {
+      "hands": {
+       "left": "w1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "add_fuel",
+      "args": {
+       "log": "w1"
+      }
+     },
+     "actor": "b1",
+     "now_us": 0,
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "remove",
+        "node": "w1"
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "fuel",
+        "n": 29,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:log_added",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:fire_fed",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:log_burning",
+        "node": "c1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "c1",
+        "form": "burn_down",
+        "after_us": 900000000,
+        "event": 2
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "c1",
+      "form": "burn_down"
+     },
+     "now_us": 900000000,
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "fuel",
+        "n": 29,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:log_burned",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:campfire",
+     "fields": {
+      "lit": true,
+      "fuel": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "sit_on_a_log",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "c1": {
+      "kind": "eden:campfire"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "sit",
+      "args": {
+       "seat": "log_2"
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "c1",
+         "slot": "log_2"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:sat_down",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:campfire",
+     "slots": {
+      "log_2": [
+       "b1"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}
