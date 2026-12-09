@@ -1554,9 +1554,10 @@ struct Clock {
     /// The sits by kind among them (#3178): each one's ranks and its intent, a selector's seat bound at its turn as
     /// the form starts.
     by_kind: BTreeMap<Id, (Vec<Rank>, Intent)>,
-    /// Each sit by kind bound on the open ground to a seat in a place there: the words its end writes (field 8), which
-    /// name that place and how far it was ([`Clock::seat_by_kind`]).
-    sat_in: BTreeMap<Id, String>,
+    /// The thing a selector or a bare act word chose, as the words its act's end writes (field 8): a sit by kind bound
+    /// on the open ground names the place of its seat and how far it was ([`Clock::seat_by_kind`]); a bare act word, the
+    /// thing and how far ([`Clock::start_offered`]).
+    chosen: BTreeMap<Id, String>,
     /// The engine's own acts (C2): joint activities, offers, carrying; and those taken since the last tick.
     engine: Option<Engine>,
     engine_acts: Vec<engine::Act>,
@@ -2300,10 +2301,37 @@ fn spot_of(
 }
 
 /// One rank of a sit list that holds a sit by kind (#3178): a form on a node, or the kind's selector, whose seat is
-/// bound at its turn ([`Clock::start_ranked`]).
+/// bound at its turn ([`Clock::start_ranked`]); or a bare act word (#7290), a form named with no target, which goes to
+/// the nearest thing that offers it and whose own start admits the body.
 enum Rank {
     Named(Id, String),
     Kind(Selector),
+    Offered(String),
+}
+
+/// How many of the nearest things that offer a bare act word are tried, nearest first, before it is refused (#7290).
+const OFFERED_TRIES: usize = 8;
+/// How many of the nearest things that offer a bare act word its refusal names (#7290).
+const OFFERED_NAMED: usize = 3;
+
+/// A bare act word (#7290): a form (`eden:sit`, `eden:eat`) with no target and no fallbacks, which no other reading
+/// takes (not a walk or a rise, not one of the engine's own acts, not a set-down): its form's name, else `None`.
+fn bare_form(intent: &Intent) -> Option<String> {
+    if intent.target.is_some() || !intent.fallbacks.is_empty() {
+        return None;
+    }
+    let verb = intent.verb.as_str();
+    if engine::Verb::of(verb).is_some() || verb == crate::setdown::VERB {
+        return None;
+    }
+    match verb.split_once(':') {
+        Some((ns, form))
+            if ns != "souls" && !matches!(form, "walk" | "rise") && !form.is_empty() =>
+        {
+            Some(form.to_owned())
+        }
+        _ => None,
+    }
 }
 
 /// A sit by kind (#3178) at any rank: a sit (`eden:sit`) aimed at I5's free-slot selector (selector 1, any free slot
@@ -2458,7 +2486,7 @@ impl Clock {
             return;
         };
         self.walks.remove(&id);
-        self.sat_in.remove(&id);
+        self.chosen.remove(&id);
         self.in_flight.remove(&(o.key.clone(), o.sequence));
         self.deadlines.close(o.body, id);
         self.progress.retain(|p| p.0 != id);
@@ -2852,7 +2880,9 @@ impl Clock {
         }
         // A sit by kind (#3178) is a seat's own form, its seat bound when it starts.
         let mut by_kind = match self.bodies {
-            Some(_) => kind_sit(&intent),
+            Some(_) => {
+                kind_sit(&intent).or_else(|| bare_form(&intent).map(|f| Ok(vec![Rank::Offered(f)])))
+            }
             None => None,
         };
         // A move goes to the bodies when the world has them (I4b); anything else is a form's act.
@@ -3948,16 +3978,22 @@ impl Clock {
     /// The body an intent drives: with joins (C3), a Soul's born body, else as [`body_of`] says.
     /// Whether the intent's target, or a lift's thing, is private to someone other than its Soul (#3700): a Soul
     /// actor is its own Soul; a body driven by the creator counts as the Soul it is linked to by `souls:body-of`.
-    fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> bool {
+    /// The Soul an act of `actor` on `body` is for: the actor's own, else the Soul whose body it is.
+    fn soul_of(&self, actor: Actor, body: Id) -> Id {
         let tree = self.replica.tree();
-        let soul = match actor {
+        match actor {
             Actor::Soul(s) => s,
             _ => tree
                 .links_at(body)
                 .iter()
                 .find(|e| replica::world_model::plain(tree.ty(e).as_str()) == "souls:body-of")
                 .map_or(body, |e| e.other),
-        };
+        }
+    }
+
+    fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> bool {
+        let tree = self.replica.tree();
+        let soul = self.soul_of(actor, body);
         let target = match &intent.target {
             Some(Target::Node(n)) => Some(*n),
             _ => None,
@@ -5472,6 +5508,16 @@ impl Clock {
                         }
                     }
                 }
+                Rank::Offered(form) => {
+                    at += 1;
+                    match self.start_offered(id, form, asked, body, args, intent, tick, now) {
+                        Ok(a) => return Ok(a),
+                        Err(r) => {
+                            first.get_or_insert(r);
+                            continue;
+                        }
+                    }
+                }
                 Rank::Named(..) => {
                     let mut run = Vec::new();
                     while let Some(Rank::Named(t, form)) = ranks.get(at) {
@@ -5493,7 +5539,7 @@ impl Clock {
             ) {
                 Ok(a) => {
                     if let Some(p) = place {
-                        self.sat_in.insert(id, p);
+                        self.chosen.insert(id, p);
                     }
                     return Ok(a);
                 }
@@ -5506,6 +5552,139 @@ impl Clock {
             name: "no_candidate",
             detail: String::new(),
         }))
+    }
+
+    /// A bare act word (#7290): `form` started on the nearest thing near that offers it and whose own start admits the
+    /// body (its free places, its needs, its reach), trying the nearest [`OFFERED_TRIES`] in order. A thing with places
+    /// is near when one is free on the body's own floor. The walk there is the form's own: one blocked on the way ends
+    /// the act blocked, as a named one does, and is not handed to the next. The act's end names the
+    /// thing chosen and how far it was. None admitting it, refused as the nearest refused, naming the nearest
+    /// [`OFFERED_NAMED`] that offer it; none offering it, `form-not-offered`.
+    #[allow(clippy::too_many_arguments)]
+    fn start_offered(
+        &mut self,
+        id: Id,
+        form: &str,
+        asked: &Intent,
+        body: Id,
+        args: &acts::Args,
+        intent: sim::forms::Intent,
+        tick: u64,
+        now: Micros,
+    ) -> Result<sim::forms::Asked, Refusal> {
+        let refused = |name, detail: String| Err(Refusal { name, detail });
+        let Some(b) = self.bodies.as_ref() else {
+            return refused("bodies-off", "the world has no bodies".into());
+        };
+        let tree = self.replica.tree();
+        let Some((frame, at)) = b.pose(body) else {
+            return refused("body-unknown", replica::world_model::show(body));
+        };
+        let root = tree.root();
+        let from = tree
+            .handle(frame)
+            .and_then(|h| sim::ground::scene::xform_to(tree, h, root).ok())
+            .and_then(|x| x.point(at).ok());
+        let soul = self.soul_of(asked.actor, body);
+        let c = &b.runner.controller;
+        let may = |t: Id| {
+            t != body
+                && c.body(t).is_none()
+                && replica::who_may::private_to(tree, t, soul).is_none()
+        };
+        // What offers the form is said first: a world where nothing does refuses it so, wherever the body stands.
+        let all = self
+            .forms
+            .offering(tree, form, from.unwrap_or(Vec3::ZERO), &may);
+        if all.is_empty() {
+            return refused("form-not-offered", format!("nothing here offers {form}"));
+        }
+        if from.is_none() {
+            return refused("body-unknown", replica::world_model::show(body));
+        }
+        // Near: a thing with places has one free on the floor the body stands on (the walk's own floor, as a sit by
+        // kind keeps to its room); every place held, or on another floor, it is passed over before any try.
+        // A seated or lying body's frame is its seat's thing: its floor is that seat's.
+        let floor = b.slots.held_place(body).map_or(frame, |p| p.floor);
+        // The thing whose place the body holds stays near: its own form judges a sit asked from it (#7272).
+        let held = b.slots.held_by(body);
+        let open = |t: Id| match b.slots.place(t) {
+            None => true,
+            Some(_) if held == Some(t) => true,
+            Some(_) => b
+                .slots
+                .free_unless(c, body, t, &|s| {
+                    self.forms.seat_reserved(b, t, s, body, now)
+                })
+                .and_then(|s| b.slots.place_in(t, s))
+                .is_some_and(|p| p.floor == floor),
+        };
+        let near: Vec<_> = all.iter().filter(|(_, t, _)| open(*t)).cloned().collect();
+        let metres = |gap: i128| {
+            let dm = (u128::try_from(gap).unwrap_or(0).isqrt() + 50_000) / 100_000;
+            format!("{}.{} m", dm / 10, dm % 10)
+        };
+        let named = |few: &[(i128, Id, String)]| {
+            few.iter()
+                .map(|(gap, t, kind)| {
+                    format!(
+                        "{kind} {} ({} away)",
+                        replica::world_model::show(*t),
+                        metres(*gap)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if near.is_empty() {
+            let few = &all[..all.len().min(OFFERED_NAMED)];
+            return refused(
+                "form-none-near",
+                format!(
+                    "nothing free on this floor offers {form}; the nearest that do: {}",
+                    named(few)
+                ),
+            );
+        }
+        let mut first: Option<Refusal> = None;
+        for (gap, t, kind) in near.iter().take(OFFERED_TRIES) {
+            match self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                &[(*t, form.to_owned())],
+                args,
+                intent,
+                tick,
+                now,
+            ) {
+                Ok(a) => {
+                    self.chosen.insert(
+                        id,
+                        format!(
+                            "{kind} {} {} away",
+                            replica::world_model::show(*t),
+                            metres(*gap)
+                        ),
+                    );
+                    return Ok(a);
+                }
+                Err(r) => {
+                    first.get_or_insert(r);
+                }
+            }
+        }
+        let r = first.expect("at least one tried");
+        let few = &near[..near.len().min(OFFERED_NAMED)];
+        Err(Refusal {
+            name: r.name,
+            detail: format!(
+                "{}{}the nearest that offer {form}: {}",
+                r.detail,
+                if r.detail.is_empty() { "" } else { "; " },
+                named(few)
+            ),
+        })
     }
 
     /// Hands the form acts taken since the last tick to the form runner (C2): each starts its run, joins the one
@@ -5823,7 +6002,7 @@ impl Clock {
         // #5063: a done act whose move was made from afar says so on its end (field 8), which its receipt names.
         self.words_next = why.clone().filter(|_| how == "done");
         if how == "done" && self.words_next.is_none() {
-            self.words_next = self.sat_in.remove(&id);
+            self.words_next = self.chosen.remove(&id);
         }
         self.note(id, FORM_ENDED, Some(&noted), now);
         if how == "done" {
@@ -8394,7 +8573,7 @@ pub fn start<S: Storage + 'static>(
         },
         forming: Vec::new(),
         by_kind: BTreeMap::new(),
-        sat_in: BTreeMap::new(),
+        chosen: BTreeMap::new(),
         engine: engine_parts
             .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
