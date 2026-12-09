@@ -1094,6 +1094,8 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
+        // Among the near where it now stands, at once (#6718): another handed out of its seat this tick sees it there.
+        self.near.put_moved(&placed);
         Ok(h)
     }
 
@@ -1426,6 +1428,13 @@ impl Controller {
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
         Ok(())
+    }
+
+    /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides (#6718): a body stepping off its
+    /// seat still stands where it sat, so one choosing where to stand keeps its room from where it is going too.
+    pub fn gliding_to(&self, body: Id) -> Option<Vec3> {
+        let s = self.bodies.get(&body).or_else(|| self.rested.get(&body))?;
+        s.glide.as_ref().map(|(g, _)| g.to)
     }
 
     /// The world's own rule when `body`'s node's ground was rebuilt (G3, #2760): it stands as `placed`, found again on
