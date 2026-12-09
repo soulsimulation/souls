@@ -45,6 +45,20 @@ fn selects_body_slot(form: &Value, key: &str) -> bool {
     })
 }
 
+/// `seatsOnce` (worldd `seats_once`): the form's only `sit`, `lie`, `rise` or `settle` step is a sit or a lie, so a
+/// body already in the slot it takes is where it would be (#7193).
+pub(super) fn seats_once(form: Option<&Value>) -> bool {
+    let posture: Vec<&str> = form
+        .and_then(|f| f.get("steps"))
+        .and_then(Value::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("step").and_then(Value::str))
+        .filter(|s| matches!(*s, "sit" | "lie" | "rise" | "settle"))
+        .collect();
+    matches!(posture.as_slice(), ["sit" | "lie"])
+}
+
 /// `chosenSlots`' body half: each body slot argument left out, the free one nearest the actor (from the slot's stand
 /// point, else the slot) when the input places both the actor and this thing, else the first free in the entry's
 /// order; the actor's own, when it sits or lies in one of them. `Err` names an argument with no slot free.
@@ -87,7 +101,8 @@ fn chosen_slots(
             .unwrap_or(&[])
             .iter()
             .find(|(name, d)| {
-                d.get("admits").and_then(Value::str) == Some("body")
+                seats_once(Some(form))
+                    && d.get("admits").and_then(Value::str) == Some("body")
                     && d.get("posture").and_then(Value::str).is_some()
                     && of
                         .and_then(Value::arr)

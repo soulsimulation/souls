@@ -232,6 +232,21 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// Whether form `f` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie.
+/// Such a form asked by a body already in the slot it would take is done where it is (#7193, `sim::forms`); one that
+/// rises and sits again (sit-ups) is not.
+fn seats_once(f: &Json) -> bool {
+    let posture: Vec<&str> = f
+        .get("steps")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("step").and_then(Json::str))
+        .filter(|s| matches!(*s, "sit" | "lie" | "rise" | "settle"))
+        .collect();
+    matches!(posture.as_slice(), ["sit" | "lie"])
+}
+
 /// Whether slot `slot` (1, 2, ... in the entry's order of `names`) is one of slot argument `take`'s choices: any, when
 /// it lists none; else one its `of` names (a role's own places, #7036).
 pub(crate) fn a_choice(take: &Json, names: &[(String, Json)], slot: u64) -> bool {
@@ -3545,6 +3560,7 @@ impl Acts {
                         .held_place(body)
                         .filter(|p| p.thing == *node && !unlisted(p.place.slot))
                         .filter(|_| b.slots.stance(body) != Some(sim::controller::Stance::Stand))
+                        .filter(|_| seats_once(f))
                         .map(|p| p.place.slot);
                     let free = held.or_else(|| {
                         b.slots

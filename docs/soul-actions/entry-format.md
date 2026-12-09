@@ -642,6 +642,9 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, `in`: `this`,
   `here` or `parent`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/souls/issues/2709)).
+  A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
+  one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
+  link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
   A `thing` argument the act leaves out is bound by its selector when the act commits (#3914): `in: this` the
   thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, never the
   thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is

@@ -1304,10 +1304,13 @@ impl<'a> Rules<'a> {
         if most(def).is_some_and(|m| taken < m) {
             return Outcome::Ok;
         }
-        // The place the actor itself sits or lies in is not taken from it (a sleep asked by a Soul lying in the bed,
-        // #7193): it is where it is.
+        // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps
+        // it (a sleep asked by a Soul lying in the bed, #7193): it is where it is.
         let me = self.state.get("actor").and_then(Value::str);
-        if def.get("posture").and_then(Value::str).is_some()
+        let form = has(kind.get("forms"), &js_text(self.act.get("form")));
+        if at_node == this_id
+            && def.get("posture").and_then(Value::str).is_some()
+            && select::seats_once(form)
             && me.is_some_and(|me| {
                 has(holder.get("slots"), &at_slot)
                     .and_then(Value::arr)

@@ -342,10 +342,10 @@ export function decide(input: Input): Verdict {
       const taken = count(at.slot);
       read.push([`${at.node}/slot/${at.slot}`, taken]);
       if (taken < def.most) return { ok: true };
-      // The place the actor itself sits or lies in is not taken from it (a sleep asked by a Soul lying in the bed,
-      // #7193): it is where it is.
+      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it
+      // (a sleep asked by a Soul lying in the bed, #7193): it is where it is.
       const mine = holder.slots?.[at.slot];
-      if (typeof def.posture === 'string' && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
+      if (at.node === act.this && typeof def.posture === 'string' && seatsOnce(form) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix: Fix | null = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -779,6 +779,13 @@ export type WhoVerdict =
   | { verdict: 'unknown'; who: unknown; node: string; link: string; read: Read[] };
 
 /** Whether the actor may do `input.act` at all, before its needs: yes, no naming who may, or unknown. Never throws. */
+/** Whether `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie, so
+ *  a body already in the slot it takes is where it would be (worldd `seats_once`, #7193). */
+export function seatsOnce(form: Form | undefined): boolean {
+  const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
+  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie');
+}
+
 /** Whether slot argument `key` of `form` is the body's own place: a `select` of free slots that a `sit` or `lie` step
  *  takes, or that an effect reparents the actor into (worldd `selects_body_slot`, #3802). */
 function selectsBodySlot(form: Form, key: string): boolean {
@@ -809,7 +816,7 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
     // A body seated or lying in one of them is given its own: it is where it is (worldd `Acts`, #7193).
     const own = Object.keys(entry.slots ?? {}).find((name) => {
       const d = entry.slots![name], list = self.slots?.[name];
-      return d.admits === 'body' && typeof d.posture === 'string' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
+      return seatsOnce(form) && d.admits === 'body' && typeof d.posture === 'string' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
     });
     if (own !== undefined) { args[key] = own; continue; }
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
