@@ -1139,6 +1139,12 @@ impl Engine {
     pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         let mut effects = Vec::new();
         let structure = sim::structure::Structure::from_entries(&self.entries);
+        // The kinds the world's history defines: a start-written definition admits its kind whether or not these
+        // rules name it yet (serve's walk map is projected before `added_kinds` names it, the writer after, #7101).
+        let written: std::collections::BTreeSet<String> = replica::kinds::defined::nodes(tree)
+            .into_iter()
+            .map(|(_, full, _)| full)
+            .collect();
         for (id, node) in tree.to_state().nodes {
             if node.fields.contains_key(&sim::ground::scene::F_SOLIDS) {
                 continue;
@@ -1147,15 +1153,23 @@ impl Engine {
             let entry = exact.as_ref().or_else(|| {
                 // Restored creator definitions are admitted by their exact stored record, independently of
                 // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
-                self.rules.kinds.get(node.kind.as_str())?;
+                let kind = node.kind.as_str();
+                if !self.rules.kinds.contains_key(kind) && !written.contains(kind) {
+                    return None;
+                }
                 self.entries.obj()?.iter().find_map(|(_, e)| {
                     (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
                         .then_some(e)
                 })
             });
             let Some(entry) = entry else { continue };
-            // #7101: the same rule a placement reads: a thing walked by its own stair (its entry's, or the one its
-            // facts seeded), shaped, or holding parts rests with no box from its entry.
+            let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                .map_err(|detail| refusal("part.geometry", detail))?
+            else {
+                continue;
+            };
+            // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
+            // seeded), shaped, or holding parts rests with no box from its entry.
             if crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
                 || tree
                     .handle(id)
@@ -1163,11 +1177,6 @@ impl Engine {
             {
                 continue;
             }
-            let Some(solids) = sim::ground::scene::solids_for_entry(entry)
-                .map_err(|detail| refusal("part.geometry", detail))?
-            else {
-                continue;
-            };
             effects.push(crate::carrier::entry(
                 tree,
                 id,

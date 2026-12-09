@@ -185,7 +185,9 @@ fn own_ways(entry: &Json) -> Option<replica::kinds::ways::Ways> {
 
 /// Whether a thing of `entry`, with `fields`, rests with no box from its entry at all, whatever its bounds or boxes
 /// say. Placement ([`stand_as_kinds`]) and the resting geometry a world records for a thing that has none (at
-/// start-up, `crate::engine::Engine::resting_solids`, and for a creator's placed load) read this one rule:
+/// start-up, `crate::engine::Engine::resting_solids`, and for a creator's placed load) all read it. Start-up also
+/// leaves unboxed a thing its facts seeded with a stair of its own ([`walked_by_own_stair`]), which a placed thing
+/// never is; the creator's path records loads only, as it did:
 ///
 /// - a thing whose slots take parts (`structure`'s): it is the frame its seated parts make, and they cut the ground;
 /// - a thing that declares a stair and no boxes of its own (a stair flight, a ramp): it is walked by its ways, as a
