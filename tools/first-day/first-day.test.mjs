@@ -1,10 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, readlinkSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { contamination, pairingIn, personReply, turnSummary, personEnv, signInRoute, hideSignIn, say, liveSession, walkHome, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
+import { contamination, pairingIn, personReply, turnSummary, personEnv, signInRoute, hideSignIn, say, liveSession, walkHome, keychainsOf, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
 import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
@@ -171,13 +171,27 @@ test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names t
 
 test('the walk\'s home is new and empty, outside the checkout, with nothing above it that would reach the agent', () => {
   const repo = tmp('first-day-repo-'), base = tmp('first-day-base-');
-  const home = walkHome(repo, base);
+  const home = walkHome(repo, base, { keychains: null });
   assert.deepEqual(readdirSync(home), []);
   made.push(home);
   assert.ok(naiveFolder(repo, home).startsWith(`${home}/`), 'the agent\'s folder is in the walk\'s home');
   assert.throws(() => walkHome(repo, repo), /inside the checkout/);
   const above = tmp('first-day-above-'); writeFileSync(join(above, 'AGENTS.md'), '');
   assert.throws(() => walkHome(repo, above), /AGENTS\.md is above/);
+});
+
+test('on macOS the walk\'s home links the tester\'s keychains, where the app\'s login is, and removing it leaves them (#6679)', () => {
+  const repo = tmp('first-day-repo-'), keychains = tmp('first-day-keychains-');
+  writeFileSync(join(keychains, 'login.keychain-db'), 'kept');
+  const home = walkHome(repo, tmp('first-day-base-'), { keychains });
+  assert.deepEqual(readdirSync(home), ['Library']);
+  assert.equal(readlinkSync(join(home, 'Library/Keychains')), keychains);
+  rmSync(home, { recursive: true, force: true });
+  assert.ok(existsSync(join(keychains, 'login.keychain-db')), 'the link went, the keychains stayed');
+  const fakeHome = tmp('first-day-tester-'); mkdirSync(join(fakeHome, 'Library/Keychains'), { recursive: true });
+  assert.equal(keychainsOf('darwin', fakeHome), join(fakeHome, 'Library/Keychains'));
+  assert.equal(keychainsOf('linux', fakeHome), null);
+  assert.equal(keychainsOf('darwin', tmp('first-day-nobody-')), null);
 });
 
 test('counted mode asks the person\'s hand; auto mode keeps --permission-mode auto', () => {
@@ -310,7 +324,7 @@ test('A2: a run leaves the tester\'s own ~/souls untouched, and the agent\'s fir
   const real = tmp('first-day-real-home-');
   mkdirSync(join(real, 'souls')); writeFileSync(join(real, 'souls', 'marker'), 'mine');
   const before = statSync(join(real, 'souls', 'marker')).mtimeMs;
-  const repo = tmp('first-day-repo-'), home = walkHome(repo, tmp('first-day-base-')), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
+  const repo = tmp('first-day-repo-'), home = walkHome(repo, tmp('first-day-base-'), { keychains: null }), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
   // a stand-in agent: its first command looks for the client, then it installs one in its home's souls
   writeFileSync(bin, `#!/bin/sh
 if [ -e "$HOME/souls/soul.mjs" ]; then found=yes; else found=no; fi

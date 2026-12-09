@@ -9,7 +9,7 @@
 // the agent on the app's default permission setting with the person's hand (hand.mjs) answering every dialog, so the
 // dialogs are counted; `auto` (`--permission-mode auto`) is the faster second mode, with no dialogs to count.
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,11 +47,26 @@ export function naiveFolder(repo, base = tmpdir()) {
 }
 
 /** The walk's home folder for the agent's process: new and empty (so no `souls` in it), outside `repo`, with the same
- *  check above it as the agent's folder. */
-export function walkHome(repo, base = tmpdir()) {
+ *  check above it as the agent's folder. On macOS it then holds one link, `Library/Keychains` to the tester's
+ *  (`keychainsOf`): the app keeps its login in the login keychain, which macOS finds under `HOME`, so with an empty
+ *  `HOME` the app fell back to an old copy of the login and every turn failed "OAuth session expired" (#6679). */
+export function walkHome(repo, base = tmpdir(), { keychains = keychainsOf() } = {}) {
   const home = outsideEverything(realpathSync(mkdtempSync(join(base, 'first-day-home-'))), repo, 'walk\'s home');
   if (readdirSync(home).length) throw new Error(`the walk's home ${home} is not empty`);
+  return signInFrom(home, keychains);
+}
+
+/** Lets the app in an empty `home` find the tester's login: on macOS a link `Library/Keychains` to `keychains`; a link,
+ *  never a copy, so removing the home removes the link and leaves the keychains alone. → home */
+export function signInFrom(home, keychains = keychainsOf()) {
+  if (keychains) { mkdirSync(join(home, 'Library'), { recursive: true }); symlinkSync(keychains, join(home, 'Library/Keychains')); }
   return home;
+}
+
+/** The tester's keychains folder on macOS (where the app's login is kept), or null elsewhere or when there is none. */
+export function keychainsOf(platform = process.platform, home = homedir()) {
+  const dir = join(home, 'Library/Keychains');
+  return platform === 'darwin' && existsSync(dir) ? dir : null;
 }
 
 /** A terminal's environment, not this session's: no CLAUDE_*, SOULS_*, SIM_* or other harness variables reach the agent.
