@@ -256,7 +256,10 @@ fn a_set_down_onto_a_stranger_is_refused_and_the_crew_keeps_holding() {
         got.why.contains(&replica::world_model::show(stranger)),
         "the refusal names who is in the way: {got:?}"
     );
-    assert!(got.why.contains("next:"), "the refusal names its next step: {got:?}");
+    assert!(
+        got.why.contains("next:"),
+        "the refusal names its next step: {got:?}"
+    );
     let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
     assert_ne!(
         parent,
@@ -267,7 +270,10 @@ fn a_set_down_onto_a_stranger_is_refused_and_the_crew_keeps_holding() {
     // Once the stranger steps clear, the same set-down lands the load, clear of every body.
     c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
     let got = c.set_down(crew);
-    assert_eq!(got.kind, 1, "the set-down lands once the place is clear: {got:?}");
+    assert_eq!(
+        got.kind, 1,
+        "the set-down lands once the place is clear: {got:?}"
+    );
     let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
     assert_eq!(parent, Some(c.w.ground), "the load lies on the ground");
     for hand in 0..3 {

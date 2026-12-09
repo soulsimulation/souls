@@ -5173,7 +5173,7 @@ impl Engine {
                 format!(
                     "{}: {} stand{} where it would lie; next: ask them to stand clear, then lay it down again",
                     show(part),
-                    named(&tree, &in_way),
+                    named(tree, &in_way),
                     if in_way.len() == 1 { "s" } else { "" }
                 )
             } else if own_only {
