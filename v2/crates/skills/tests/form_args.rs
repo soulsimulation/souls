@@ -549,7 +549,7 @@ fn a_walk_the_planner_refuses_ends_the_form_with_the_planners_name() {
             self.0.ask(q)
         }
         fn plan_walk(&self, _: usize, _: Id, _: Vec3, _: i64) -> WalkPlan {
-            WalkPlan::Refused(Name::new("walk.ground-changed").unwrap())
+            WalkPlan::Refused(Name::new("walk.ground-changed").unwrap(), String::new())
         }
         fn set_timer(&mut self, after: Micros, n: Name) -> Id {
             self.0.set_timer(after, n)

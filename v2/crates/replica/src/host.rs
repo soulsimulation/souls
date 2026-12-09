@@ -108,9 +108,12 @@ pub enum WalkPlan {
     Pending,
     Unplanned,
     Legs(Vec<(Vec3, Option<Id>)>),
-    /// The planner refused the walk by this name (the ground changed under it, its answer failed): the form ends with
-    /// it, not with no way (S13d).
-    Refused(Name),
+    /// No way there, and the planner's words for why and what would work (#7192): a form's walk ends `souls:no-way`
+    /// with them; its approach tries the move from where the body stands.
+    NoWay(String),
+    /// The planner refused the walk by this name, with its words (the ground changed under it, its answer failed):
+    /// the form ends with it, not with no way (S13d).
+    Refused(Name, String),
 }
 
 /// One thing a form makes `here` (#6520), as the world planned it: its id (minted off the clock: the one committed),

@@ -2177,6 +2177,8 @@ pub struct Runner {
     makes: Vec<Name>,
     /// Their places, once the world has planned them; taken by the world as it writes the effects.
     places: Option<Vec<replica::host::Made>>,
+    /// The words of the world's refusal the run ended by, when its plan said why (#7192, [`Runner::words`]).
+    words: Option<String>,
 }
 
 impl Runner {
@@ -2223,6 +2225,7 @@ impl Runner {
             ended: false,
             planning: false,
             hand,
+            words: None,
             effect: false,
             effected: false,
             leaving: false,
@@ -2312,6 +2315,17 @@ impl Runner {
         Next::End(how)
     }
 
+    /// Ends the run `how`, with the words the world refused it with (why, and what would work), for its act's answer.
+    fn end_saying(&mut self, host: &mut dyn Host, how: Name, words: String) -> Next {
+        self.words = Some(words);
+        self.end(host, how)
+    }
+
+    /// The words the run ended with, when the world's plan refused it with them (#7192: `souls:no-way`'s why).
+    pub fn words(&self) -> Option<&str> {
+        self.words.as_deref()
+    }
+
     /// Starts step `self.at`, or ends the run `done` past the last.
     fn begin(&mut self, host: &mut dyn Host) -> Next {
         if !self.planning
@@ -2397,14 +2411,23 @@ impl Runner {
                         self.planning = false;
                         return self.advance(host);
                     }
+                    replica::host::WalkPlan::NoWay(_) if approach => {
+                        self.planning = false;
+                        return self.advance(host);
+                    }
                     replica::host::WalkPlan::Legs(l) if l.is_empty() => {
                         return self.end(host, name("souls:no-way"));
                     }
-                    // The planner's own refusal (the ground changed under the walk, its answer failed), approach or
-                    // not: the form ends with that cause (S13d).
-                    replica::host::WalkPlan::Refused(why) => {
+                    // #7192: no way, with the world's words for why, which the act's refusal carries.
+                    replica::host::WalkPlan::NoWay(words) => {
                         self.planning = false;
-                        return self.end(host, why);
+                        return self.end_saying(host, name("souls:no-way"), words);
+                    }
+                    // The planner's own refusal (the ground changed under the walk, its answer failed), approach or
+                    // not: the form ends with that cause (S13d), and its words.
+                    replica::host::WalkPlan::Refused(why, words) => {
+                        self.planning = false;
+                        return self.end_saying(host, why, words);
                     }
                     replica::host::WalkPlan::Legs(l) => {
                         self.again = approach && !self.again && l.iter().any(|(_, k)| k.is_some());

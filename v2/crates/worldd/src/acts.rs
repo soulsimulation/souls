@@ -1309,11 +1309,12 @@ impl Geometry for Sight<'_> {
                 planning.queued.remove(&key);
                 match walk {
                     Ok(legs) => WalkPlan::Legs(legs.into_iter().map(|l| (l.to, l.link)).collect()),
-                    // The planner's refusal reaches the form by its own name (S13d); a name the profile does not
-                    // allow (none does today) is no way.
-                    Err(r) => {
-                        Name::new(r.name).map_or(WalkPlan::Legs(Vec::new()), WalkPlan::Refused)
-                    }
+                    // The planner's refusal reaches the form by its own name and words (S13d, #7192): no way says
+                    // why; a name the profile does not allow (none does today) is no way.
+                    Err(r) if r.name == sim::planner::NO_WAY => WalkPlan::NoWay(r.detail),
+                    Err(r) => Name::new(r.name).map_or(WalkPlan::NoWay(r.detail.clone()), |n| {
+                        WalkPlan::Refused(n, r.detail)
+                    }),
                 }
             }
             _ => WalkPlan::Pending,
