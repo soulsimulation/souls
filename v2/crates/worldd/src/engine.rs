@@ -3089,10 +3089,28 @@ impl Engine {
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
         let in_way = self.release_onto(c, &carry, here.map(|h| h.0));
+        let (activity, load) = (carry.activity, carry.board);
+        // #7353: a carry no walk leads (found after a restart, a part brought back) never comes down where its landing
+        // would be refused (a Soul it would cut off): judged off the clock first, kept held meanwhile. A led one stops
+        // with its walk, as before, and its landing is judged by its own guard as it lands.
+        if in_way.is_empty() && !self.led.contains_key(&activity) {
+            let now = by.0;
+            let ground = carry.ground;
+            let judged = self.judge_landing(tree, &carry, now, |p, t| {
+                p.release(t, now, ground, here, why).map(|_| ())
+            });
+            match judged {
+                Ok(Judged::Clear) | Err(_) => return Some(carry),
+                Ok(Judged::Pending) => {}
+                Ok(Judged::Refused(v)) => self.say_refused(tree, (activity, load), why, &v, by),
+            }
+            self.carries.insert(activity, carry);
+            self.kept.insert(activity, (why, here));
+            return None;
+        }
         if in_way.is_empty() {
             return Some(carry);
         }
-        let (activity, load) = (carry.activity, carry.board);
         self.carries.insert(activity, carry);
         self.kept.insert(activity, (why, here));
         self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
