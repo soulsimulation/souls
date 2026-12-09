@@ -137,7 +137,8 @@ export function expand(s, {from} = {}) {
   const roles = Object.entries(s.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const links = {}, points = {}, slots = {}, entryRoles = {}, forms = {}, howtos = {}, howtoText = {};
   const anyShape = roles.some(([, r]) => r.places.shape !== undefined);
-  const shares = roles.filter(([, r]) => r.places.in === 'this').length > 1;
+  // Two or more roles with places of their own (the activity's, or standing places near it) share the entry's slots.
+  const shares = roles.filter(([, r]) => r.places.slots !== undefined).length > 1;
   roles.forEach(([name, r], i) => {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
     const role = {};
@@ -258,7 +259,7 @@ export function casesOf(entry) {
     rule(`${join}_every_need_met`, join, base(seated), {verdict: 'yes'});
     if (!stays) rule(`${join}_its_place_is_taken`, join, {...base(seated), [holder]: {...base(seated)[holder], slots: {[slot]: ['b2']}}, b2: body()}, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: holder, slot}});
     // #7036: another role's own place is not this role's choice.
-    const other = seated || stays ? undefined : roles.find(([n, o]) => n !== name && o.places.in === 'this')?.[1].places.slots[0];
+    const other = seated || stays ? undefined : roles.find(([n, o]) => n !== name && Array.isArray(o.places.slots))?.[1].places.slots[0];
     if (other) {
       rule(`${join}_refused_another_role_s_place`, join, base(false), {verdict: 'no', reason: 'bad_input', need: -1, detail: {what: 'not_a_choice', arg: 'place', value: other}, fix: null}, {this: 't1', form: join, args: {place: other}});
       // Its own places all held and its place left out: none is chosen for it, though another role's are free.
@@ -266,6 +267,8 @@ export function casesOf(entry) {
       held.t1.slots = Object.fromEntries(own.map((s, k) => [s, [`h${k + 1}`]]));
       own.forEach((_, k) => { held[`h${k + 1}`] = body(); });
       rule(`${join}_refused_when_its_own_places_are_held`, join, held, {verdict: 'no', reason: 'slot_taken', need: -1, detail: {node: 't1', arg: 'place', free: 0}, fix: null}, {this: 't1', form: join});
+      // Its place named and held, and every other own place held too: no fix, though another role's place is free.
+      rule(`${join}_its_place_is_taken_and_no_own_place_is_free`, join, held, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: 't1', slot}, fix: null});
     }
     for (const [form, needs] of [[join, entry.forms[join].needs], [leave, entry.forms[leave].needs]]) {
       needs.forEach((n, i) => {
