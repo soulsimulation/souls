@@ -238,22 +238,35 @@ fn read(ty: &str, v: &Cbor) -> Option<Json> {
     }
 }
 
-/// Whether `body` stands in the role's place on `thing`: in one of its slots, or near it in its place.
+/// Whether `body` stands in the role's place on `thing`: in one of its slots, or near it in its place (the place the
+/// thing stands in, or the one what it stands on stands in).
 fn placed(tree: &Tree, body: Id, thing: Id, place: &Place) -> bool {
     let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
     match place {
         Place::Any => true,
         Place::This => node(body).and_then(|n| n.parent()) == Some(thing),
         Place::Here(within) => {
-            let Some(t) = node(thing) else { return false };
-            // The body, or the thing it sits in, in the thing's own place.
-            let mut at = Some(body);
-            while let Some(n) = at.and_then(node)
-                && n.parent() != t.parent()
-            {
-                at = n.parent();
-            }
-            let Some(n) = at.and_then(node) else {
+            // A node and what it stands in, up to the zone's root, each with its parent.
+            let up = |from: Id| {
+                let mut out = Vec::new();
+                let mut at = Some(from);
+                while let Some(n) = at.and_then(node)
+                    && out.len() < 64
+                {
+                    at = n.parent();
+                    out.push((n.id(), at));
+                }
+                out
+            };
+            // The body (or the thing it sits in) and the thing (or the thing it stands on, #7241: a thing on a table)
+            // walked up to their one place: the nearest pair under the same parent.
+            let things = up(thing);
+            let Some((n, t)) = up(body).into_iter().find_map(|(n, parent)| {
+                let (t, _) = things
+                    .iter()
+                    .find(|(_, p)| parent.is_some() && *p == parent)?;
+                Some((node(n)?, node(*t)?))
+            }) else {
                 return false;
             };
             let (Some(a), Some(b)) = (n.place(), t.place()) else {
