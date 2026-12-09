@@ -112,6 +112,9 @@ struct StepBack {
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
 pub const STOPPED_SHORT_MM: u64 = 400;
+/// #7115: how near a point another body holds a walker the never-stuck ladder gave up on must stand for its walk to be
+/// done as near as the crowd allows, mm: beside that body, within a pace and a body's room of the point.
+const HELD_BESIDE_MM: u64 = 1_500;
 pub const WALK_AGAIN: u8 = 6;
 /// How near its point another body stands to be named as the one that held a walk off it (A2-4), µm: two rings of the
 /// spot tables (`sim::spots::PITCH`).
@@ -2656,7 +2659,7 @@ impl Bodies {
                 .map(|(b, (id, _))| (*b, *id))
                 .collect();
             for (body, id) in walks {
-                let how = match self.runner.ended.get(&body) {
+                let mut how = match self.runner.ended.get(&body) {
                     Some((_, Progress::Done)) => {
                         // As near as the crowd allows (A2-4): named in the walk's `done`, then taken off the body.
                         if self
@@ -2680,6 +2683,21 @@ impl Bodies {
                     None if self.runner.running(body) => continue,
                     None => Err("claim-taken".to_owned()),
                 };
+                // #7115: a walk to a point that the never-stuck ladder ends `goal-unreachable` while another body at rest
+                // holds that point ([`Self::taken_by`]), the walker held beside it ([`HELD_BESIDE_MM`]), is done as near as
+                // the crowd allows (A2-4), as one that stops short of a taken point is: the way on is the other body.
+                // The point as its goal reads it: on the level the walk went to (a raised floor's, #5596).
+                if matches!(&how, Err(n) if n == "goal-unreachable")
+                    && let Some(&(t, Some(p))) = self.walked_to.get(&id)
+                    && let Ok(to) = self.goal(body, t, Some(p))
+                    && self.taken_by(body, to.node, to.point()).is_some()
+                    && self
+                        .gap_to(body, to.node, to.point())
+                        .is_some_and(|mm| mm <= HELD_BESIDE_MM)
+                {
+                    self.short.insert(id);
+                    how = Ok(());
+                }
                 if let Err(name) = &how
                     && let Some(said) = self.no_spot_said(id, body, name)
                 {
