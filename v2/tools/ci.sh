@@ -224,8 +224,11 @@ tests_facts() {
   p=$(printf '%s\n' "$paths" | grep -c . || true)
   echo "v2: facts-$crate: $attrs attributes, $n test names, $p tests listed by them"
   [[ $attrs == "$n" && $n == "$p" && $n -gt 0 ]] || { echo "v2: facts-$crate: the counts differ" >&2; return 1; }
-  paths=$(printf '%s\n' "$paths" | awk -v k="$k" -v of="$of" '(NR - 1) % of == k')
-  n=$(printf '%s\n' "$paths" | grep -c . || true)
+  # A filter runs in every test binary, so two files' tests of one name (sim's a3_eden_routes_before_and_after) are one
+  # filter: split the distinct filters, and expect as many tests as the listing has for this part's.
+  local listed=$paths
+  paths=$(printf '%s\n' "$paths" | awk '!seen[$0]++' | awk -v k="$k" -v of="$of" '(NR - 1) % of == k')
+  n=$(printf '%s\n' "$listed" | awk 'NR == FNR { want[$0] = 1; next } want[$0]' <(printf '%s\n' "$paths") - | grep -c . || true)
   echo "v2: facts-$crate: part $part runs $n of them"
   # The tests with no default path read these (absolute: a test runs in its crate's folder): Eden, and the Mars campus.
   dir=$(cd .. && pwd)/.local/import-eden
