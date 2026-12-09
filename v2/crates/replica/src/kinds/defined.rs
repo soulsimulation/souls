@@ -972,7 +972,7 @@ mod tests {
                 // that rule alone, never for a section.
                 let d = match read(entry.to_json().as_bytes(), &|_| false) {
                     Ok(d) => d,
-                    Err((why, _)) if why == "kind.place-outside" => continue,
+                    Err(("kind.place-outside", _)) => continue,
                     Err(e) => panic!("{}: {e:?}", path.display()),
                 };
                 assert!(d.entry.get("roles").is_some() && d.entry.get("from").is_some());
