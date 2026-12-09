@@ -367,6 +367,16 @@ pub struct Activities {
 }
 
 impl Activities {
+    /// Takes `kind` too (#7309: an activity a creator defined after the start), as `new` takes its kinds.
+    pub fn add_kind(&mut self, kind: ActivityKind) {
+        self.kinds.insert(kind.name.clone(), kind);
+    }
+
+    /// Whether an activity of `kind` can be written.
+    pub fn has_kind(&self, kind: &Name) -> bool {
+        self.kinds.contains_key(kind)
+    }
+
     /// A writer for activities of `kinds`, writing from sequence `next` under `header`, checked by `rules`.
     pub fn new(header: Header, rules: Rules, next: u64, kinds: Vec<ActivityKind>) -> Activities {
         Activities {

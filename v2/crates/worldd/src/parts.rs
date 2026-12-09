@@ -156,6 +156,19 @@ impl Parts {
         out
     }
 
+    /// Takes the parts of `more` too (#7309: an activity a creator defined after the start), each once.
+    pub fn extend(&mut self, more: Parts) {
+        for (link, roles) in more.by_link {
+            let have = self.by_link.entry(link).or_default();
+            for r in roles {
+                if !have.contains(&r) {
+                    have.push(r);
+                }
+            }
+        }
+        self.souls |= more.souls;
+    }
+
     /// Whether no entry declares a part: the clock then does nothing for parts.
     pub fn is_empty(&self) -> bool {
         self.by_link.is_empty()

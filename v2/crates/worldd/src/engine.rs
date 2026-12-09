@@ -1530,6 +1530,33 @@ impl Engine {
         self
     }
 
+    /// #7309: the activities a creator defined after the start (`definitions`, from `tree`), taken as the start takes
+    /// its entries' ([`crate::activity_kinds::admit`]): each a kind of the rules, its activities written as theirs.
+    /// Returns those it did not have.
+    pub fn add_activities(
+        &mut self,
+        tree: &Tree,
+        definitions: &[(String, Json)],
+        kinds: Vec<ActivityKind>,
+        ground: &str,
+    ) -> Vec<ActivityKind> {
+        let new: Vec<ActivityKind> = kinds
+            .into_iter()
+            .filter(|k| !self.activities.has_kind(&k.name))
+            .collect();
+        if new.is_empty() {
+            return new;
+        }
+        for rules in [&mut self.rules, &mut self.activities.rules] {
+            crate::activity_kinds::admit(&mut rules.kinds, Some(tree), definitions, &new, ground);
+        }
+        for k in &new {
+            self.activities.add_kind(k.clone());
+            self.kinds.push(k.clone());
+        }
+        new
+    }
+
     /// The activities `live` holds after a restart (their nodes and membership links are in the log), so a member can
     /// still speak in one and leave it: each started one takes its members' role claims again through `c`.
     /// The things on a course are handed to `slots` with the courses the log left them (#3603).
