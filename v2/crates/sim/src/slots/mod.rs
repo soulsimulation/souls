@@ -2733,20 +2733,27 @@ impl Slots {
             from.point.x += d.x;
             from.point.z += d.z;
         }
-        // A rise never lands on a standing body (P4e R2), and keeps from each other body the room the spot tables keep
-        // between their two classes (#6718, [`Size::room_mm`]): a point another stands within that room of, or is
-        // gliding to (one that rose before it this tick steps off toward its own point), is taken, for the rise as for
-        // the climb out. So is one another stands on within LANDING_ROOM while held standing in this seat (#5883
-        // review: a dancer on its place, in the slot's frame, which the floor's index does not hold).
+        // A rise never lands on a body (P4e R2): a point within LANDING_ROOM of one held in a seat is taken, and within
+        // the two classes' distance apart ([`Size::apart_mm`], as make-way and a restart's placing keep it, #6718) of
+        // one standing on the floor or gliding there (one that rose before it this tick steps off toward its own
+        // point), for the rise as for the climb out. So is one another stands on within LANDING_ROOM while held
+        // standing in this seat (#5883 review: a dancer on its place, in the slot's frame, which the floor's index
+        // does not hold).
         let near = c.near();
-        let reach = Size::Giant.room_mm(build.size) * 1000 + STEP_OFF_REACH;
+        let reach = Size::Giant.apart_mm(build.size) * 1000 + STEP_OFF_REACH;
         let kept: Vec<(Id, i64, Option<Vec3>)> = near
             .bodies_within(at.floor, [from.point.x, from.point.z], reach + rise_bound(build))
             .into_iter()
             .filter(|(o, _)| *o != body)
             .map(|(o, _)| {
                 let size = c.build(o).map_or(Size::Standard, |b| b.size);
-                (o, build.size.room_mm(size) * 1000, c.gliding_to(o))
+                let seated = c.body(o).is_some_and(|m| m.pose.frame.slot.is_some());
+                let r = if seated {
+                    crate::controller::LANDING_ROOM
+                } else {
+                    build.size.apart_mm(size) * 1000
+                };
+                (o, r, c.gliding_to(o))
             })
             .collect();
         let others: Vec<Vec3> = self
