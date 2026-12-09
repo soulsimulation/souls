@@ -66,7 +66,7 @@ impl Walks {
     /// The bodies' moves that ended this tick: those that were the world's walks after a leader are kept to read.
     pub fn ended(&mut self, ends: &[(Id, Result<(), String>)]) {
         for (id, how) in ends {
-            if self.going.values().any(|(w, _)| w == id) {
+            if self.going.values().any(|(w, _, _)| w == id) {
                 self.ended.insert(*id, how.clone());
             }
         }

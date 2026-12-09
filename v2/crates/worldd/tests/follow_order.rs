@@ -528,9 +528,19 @@ fn a_follower_stays_on_a_leader_that_crosses_one_doorway_after_another() {
         apart(l.1, f.1) / 1000
     );
     assert_eq!(ended(&b), None, "the follow goes on");
-    assert!(crossed >= 4, "the leader crossed the doorway {crossed} times");
-    assert!(theirs.len() >= 2, "walked after it more than once: {theirs:?}");
+    assert!(
+        crossed >= 4,
+        "the leader crossed the doorway {crossed} times"
+    );
+    assert!(
+        theirs.len() >= 2,
+        "walked after it more than once: {theirs:?}"
+    );
     assert_eq!((l.0, f.0), (ground, ground));
     assert!(!b.orders.paused(id(2)), "the trail again");
-    assert!(apart(l.1, f.1) <= 3_000_000, "near its leader: {} µm", apart(l.1, f.1));
+    assert!(
+        apart(l.1, f.1) <= 3_000_000,
+        "near its leader: {} µm",
+        apart(l.1, f.1)
+    );
 }
