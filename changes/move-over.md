@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul aboard a boat can take its helm, oars or paddle from the seat it boarded, moving over without getting off.
+A Soul seated aboard a boat (or on a sofa) can take another of its seats, such as the helm after boarding, moving over to it without getting up.

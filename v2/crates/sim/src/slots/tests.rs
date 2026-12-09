@@ -3160,7 +3160,7 @@ fn i7265_a_body_seated_in_a_thing_moves_over_to_another_of_its_places() {
             &[over],
             2_000_000,
         );
-        out[0].1.as_ref().expect("moves over");
+        let n = *out[0].1.as_ref().expect("moves over");
         let p = w.c.body(b).expect("a body").pose;
         assert_eq!(p.support, Support::Slot, "never on the floor");
         assert_eq!(
@@ -3169,6 +3169,23 @@ fn i7265_a_body_seated_in_a_thing_moves_over_to_another_of_its_places() {
                 node: w.chair,
                 slot: Some(2)
             }
+        );
+        // Handed in where it sits, as seen from its new place 600 mm west: never a jump. The world glides it there
+        // by the sit's contact.
+        assert_eq!(p.position, Vec3::new(600_000, 0, 0), "where it sat");
+        let contact = w.moves.record(n).expect("in progress").contact_at();
+        assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+        let x = w.c.body(b).expect("a body").pose.position.x;
+        assert!(x > 0 && x < 600_000, "on its way: {x} µm");
+        assert!(
+            w.c.step(&w.floors, contact - 2_050_000, contact)
+                .refused
+                .is_empty()
+        );
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.position,
+            Vec3::ZERO,
+            "in its place by contact"
         );
         assert_eq!(
             (w.slots.holder_in(w.chair, 1), w.slots.holder_in(w.chair, 2)),

@@ -1739,7 +1739,14 @@ impl Forms {
         // A form that seats the actor in another place of the thing it already sits in, with no rise of its own (a
         // passenger's `ride` to the helm after its `board`, #7265), moves it over there from its seat (`Slots`): its
         // walks to the thing's points are dropped, never walked by legs the seat holds, and it never leaves the thing.
-        let moves_over = held_slot.is_some_and(|held| {
+        // Only from a finished sit, never from a seat that moves with its cabin: as `Slots` takes it.
+        let seated_here = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.seated_in(body))
+            .filter(|(thing, _)| *thing == node)
+            .map(|(_, slot)| slot);
+        let moves_over = seated_here.is_some_and(|held| {
             !steps.iter().any(|s| matches!(s, Step::Rise))
                 && steps
                     .iter()
