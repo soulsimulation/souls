@@ -139,7 +139,13 @@
       ],
       "steps": [
         {
-          "step": "take"
+          "step": "walk_to",
+          "point": "front"
+        },
+        {
+          "step": "move",
+          "move": "slide",
+          "at": "handle"
         }
       ],
       "effects": [
