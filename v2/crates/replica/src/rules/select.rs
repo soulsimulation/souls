@@ -65,7 +65,9 @@ fn seats_once(form: Option<&Value>) -> Option<&str> {
 /// `heldAsAsked` (worldd `Acts` and `sim::forms`, #7193, #7272): a body in a slot defined `def` is already as the form
 /// would put it there: the form takes one posture and keeps it, and it is the posture the body holds the slot in. A
 /// `lie` step, or a sit into a slot whose posture is `lie`, lays the body; it is held lying when its `posture` says so,
-/// or, with none, when the slot's own does.
+/// or, with none, when the slot's own does. Another posture leaves the pick to a free seat, as the world's: the world
+/// admits it and refuses its walk at run time (`resource-held`, the body's hold), which rules of needs do not model;
+/// with none free, `slot_taken` (need -1), the rules' name for the world's `place.none-free` (#3802).
 pub(super) fn held_as_asked(form: Option<&Value>, def: &Value, body: Option<&Value>) -> bool {
     let (Some(step), Some(slot)) = (seats_once(form), def.get("posture").and_then(Value::str))
     else {

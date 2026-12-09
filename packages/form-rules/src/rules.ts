@@ -793,7 +793,11 @@ function seatsOnce(form: Form | undefined): string | null {
 /** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,
  *  #7193, #7272): the form takes one posture and keeps it, and it is the posture the body holds the slot in. A `lie`
  *  step, or a sit into a slot whose posture is `lie`, lays the body; it is held lying when its `posture` says so, or,
- *  with none, when the slot's own does. */
+ *  with none, when the slot's own does. A seat held in another posture is not the act's own, so the pick goes on to a
+ *  free one, as the world's does. The world admits that act (its needs are met) and then refuses its walk at run time,
+ *  `resource-held`, because the body's hold on the seat it is in keeps its legs. These rules read needs, not the
+ *  world's holds, so they answer yes there, as they do for any walk out of a held seat. With no seat free they refuse
+ *  `slot_taken` (need -1), their name for the world's `place.none-free` (#3802). */
 export function heldAsAsked(form: Form | undefined, def: { posture?: string } | undefined, body: Node | undefined): boolean {
   const step = seatsOnce(form);
   if (step === null || typeof def?.posture !== 'string') return false;
