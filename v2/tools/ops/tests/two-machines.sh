@@ -89,7 +89,7 @@ placed() {
   node "$HOST/stand-in.mjs" serve "$D" "$B" "$at" "$(cat "$D/host.port")" "$gp" "$D/seed/testworld-s$n-t0.facts.json" "$D/seed/entries" "$R/host.key" > "$D/host.log" 2>&1 &
   PIDS+=($!)
   until_ready "machine 2's host agent" "$D/host.log" grep -q "^host: listening $at:" "$D/host.log"
-  call request "{\"request\": \"$request\", \"create\": \"@json:$R/directory/create-$world.json\"}" > /dev/null \
+  call request "{\"request\": \"$request\", \"create\": \"@json:$R/directory/create-$world.json\", \"for_s\": 60}" > /dev/null \
     || die "the host agent refused the placement request"
   for _ in $(seq 600); do
     answer=$(call status "{\"name\": \"$world\", \"lineage\": \"$lineage\"}") || die "status refused: $answer"

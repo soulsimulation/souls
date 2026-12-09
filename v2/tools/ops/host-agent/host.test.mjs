@@ -55,14 +55,15 @@ test('A1 request: a placement (from the records it carries) or an archive reques
     const archived = 'f'.repeat(64), one = 'a'.repeat(64), bare = 'b'.repeat(64);
     let open; f.gate = new Promise(yes => { open = yes; });
     assert.deepEqual(await f.call('request', { request: archived }), { status: 202, body: { request: archived, accepted: true } });
-    assert.deepEqual(await f.call('request', { request: one, create: RECORDS(one) }), { status: 202, body: { request: one, accepted: true } });
-    await f.call('request', { request: one, create: RECORDS(one) });
+    assert.deepEqual(await f.call('request', { request: one, create: RECORDS(one), for_s: 60 }), { status: 202, body: { request: one, accepted: true } });
+    await f.call('request', { request: one, create: RECORDS(one), for_s: 60 });
     // #7105: a request with no records is an archive request only; never placed from a store of the machine's own.
     await f.call('request', { request: bare });
     open(); await f.agent.idle();
     assert.deepEqual(f.placed, [['archive', archived], ['place', one, one, 'none'], ['archive', bare]]);
     assert.ok(f.logs.some(l => l.includes(`request ${bare} refused (placement-records-missing)`)), f.logs.join('\n'));
-    assert.equal((await f.call('request', { request: one, create: { intent: {}, name: 'not hex', row: {} } })).body.refused, 'host-body-invalid');
+    for (const [create, holds] of [[{ intent: {}, name: 'not hex', row: {} }, 60], [{ ...RECORDS(one), intent: [] }, 60], [RECORDS(one), 61], [RECORDS(one), undefined]])
+      assert.equal((await f.call('request', { request: one, create, for_s: holds })).body.refused, 'host-body-invalid', JSON.stringify([create, holds]));
   } finally { await f.close(); }
 });
 
@@ -76,8 +77,8 @@ const cbor = value => {
 };
 
 test('#7105 a machine places a create from the records its request carried, holds no copy of the directory\'s store, and refuses records past their time', async () => {
-  let now = NOW;
-  const f = await fixture({ now: () => now, place: placeRequest, kind: async () => 'none' });
+  let clock = 0;
+  const f = await fixture({ place: placeRequest, kind: async () => 'none' });
   try {
     const request = 'a'.repeat(64), lineage = '1'.repeat(32), zone = 'e'.repeat(32), creator = `${'2'.repeat(32)}:0`;
     const row = { name: 'new-world', label: 'Owner', template: 'eden-2026', lineage, zone: `${zone}:0`, creator, made: NOW / 1000, ready: false };
@@ -96,24 +97,31 @@ test('#7105 a machine places a create from the records its request carried, hold
         await mkdir(join(f.config.routesOut, 'slugs'), { recursive: true }); await writeFile(join(f.config.routesOut, 'slugs', row.name), '');
       },
     };
-    let open; const held = new Promise(yes => { open = yes; });
-    const agent = verbs(f.config, { now: () => now, kind: async () => { await held; return 'none'; }, placeOptions, log: line => f.logs.push(line) });
-    // Past its time before the placement read them (the placement held until the clock moved): nothing is written,
-    // the refusal is named.
-    await agent.answer('request', { request, create });
-    now += RECORDS_FOR_MS + 1; open();
+    let open, held;
+    const hold = () => { held = new Promise(yes => { open = yes; }); };
+    const agent = verbs(f.config, { now: () => NOW, clock: () => clock, kind: async () => { await held; return 'none'; }, placeOptions, log: line => f.logs.push(line) });
+    // Past the bound the call named before the placement read them (the placement held until the clock moved):
+    // nothing is written, the refusal is named.
+    hold();
+    await agent.answer('request', { request, create, for_s: 15 });
+    clock += 15_001; open();
     await agent.idle();
     assert.ok(f.logs.some(l => l.includes('placement-records-stale')), f.logs.join('\n'));
     assert.deepEqual(await readdir(join(f.config.placement, 'status')), []);
-    // In time: placed through to ready, the world's history not pinned to a directory folder, and no store on the machine.
-    await agent.answer('request', { request, create });
+    // The newest records win: the same click asked again while the placement waits renews their time, and it is placed
+    // through to ready, the world's history not pinned to a directory folder, and no store on the machine.
+    hold();
+    await agent.answer('request', { request, create, for_s: 60 });
+    clock += 59_000;
+    await agent.answer('request', { request, create, for_s: 60 });
+    clock += 59_000; open();
     await agent.idle();
     assert.deepEqual(steps, ['prepare', 'probe', 'publish']);
     assert.equal((await agent.answer('status', { name: row.name, lineage })).state, 'placed');
     assert.ok(!configured.includes('--folder-store'));
     assert.ok(!(await readdir(f.config.worldsRoot)).includes('directory'), 'the machine holds no copy of the directory\'s store');
     // A store read past the time refuses, whatever the key.
-    await assert.rejects(givenStore(request, () => ({ create, at: NOW }), { now: () => NOW + RECORDS_FOR_MS + 1 }).get('world-list'), /placement-records-stale/);
+    await assert.rejects(givenStore(request, () => ({ create, until: RECORDS_FOR_MS }), { clock: () => RECORDS_FOR_MS + 1 }).get('world-list'), /placement-records-stale/);
   } finally { await f.close(); }
 });
 

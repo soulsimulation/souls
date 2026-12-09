@@ -184,9 +184,12 @@ first machine of the list marked `accepts`, written in its row as `machine` (non
 recorded with its instance and machine in the directory's own copy of the map (`DIRECTORYD_PLACED`). A create's
 `request` carries what its placement places it from (#7105): the stored create, the name's record and the list row's
 name, lineage, zone and creator. No machine reads the directory's store or holds a copy of it; a request with none is an
-archive request only. The placement re-reads them after writing its status (rule 10 of the list), so they hold for 60 s
-from the call (`placement-records-stale` past it; the next click sends them again), and the directory sends them only
-while that re-read still comes before rule 10 could end the create. Keys: this
+archive request only. The placement re-reads them after writing its status (rule 10 of the list), so each call names
+how long they hold on the agent's own clock (`for_s`, at most 60 s; `placement-records-stale` past it, and the next
+click sends them again): set when the request is sent, so the re-read ends at least 60 s before rule 10 could end the
+create, and no placement is asked in a create's last two minutes. A world ships its history to the machine's bucket if
+its secrets file names one, else to the directory's folder on the directory's own machine; on another machine with no
+bucket it ships nowhere. Keys: this
 machine's `/etc/souls/host.key`, another's `/etc/souls/hosts/<name>.key`, read once at start; a listed machine with no
 key refuses the start. Limits: 2 s for `presence`, `souls` and `status`, 10 s for `tokens`, 300 s for `request`. A
 machine that does not answer is marked down: its calls fail at once until a probe hears it again, so it never holds

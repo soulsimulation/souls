@@ -23,9 +23,11 @@ use std::time::Duration;
 pub const PORT: u16 = 7340;
 /// A call that got no answer (the machine down, a timeout, a transport error).
 pub const UNREACHABLE: &str = "host-unreachable";
-/// Seconds a host agent may place a create from the records its `request` carried (host.mjs's `RECORDS_FOR_MS`,
-/// #7105): the create, the name's record and the list's row. No machine reads the directory's store; a placement whose
-/// records are older refuses `placement-records-stale` and the next click sends new ones.
+/// At most how many seconds a host agent may place a create from the records its `request` carried (#7105): the
+/// create, the name's record and the list's row. Each request names its own bound (`for_s`), counted on the agent's
+/// own clock from the call: this, or less so that the placement's re-read after its status still comes at least this
+/// long before rule 10 could end the create. No machine reads the directory's store; a placement whose records are
+/// older refuses `placement-records-stale` and the next click sends new ones.
 pub const RECORDS_FOR: u64 = 60;
 
 /// How long a call may take, by verb.
@@ -326,6 +328,8 @@ pub mod stand_in {
         pub requests: Mutex<Vec<(String, String)>>,
         /// The records each request carried (its body's `create`), in the same order.
         pub records: Mutex<Vec<Json>>,
+        /// Each request's whole body, in the same order.
+        pub bodies: Mutex<Vec<Json>>,
     }
 
     impl StandIn {
@@ -411,6 +415,7 @@ pub mod stand_in {
                         .unwrap()
                         .push((machine.to_owned(), request.to_owned()));
                     self.records.lock().unwrap().push(body["create"].clone());
+                    self.bodies.lock().unwrap().push(body.clone());
                     Ok(json!({"request": request, "accepted": true}))
                 }
                 "status" => {

@@ -41,7 +41,9 @@
 //!     keeps the create, and so does a row any ready row shares a name and lineage with. The name record goes only after
 //!     the row itself was removed and a second probe still finds no placement. The probe asks the placement of the
 //!     machine the row names (`status` of its host agent, #6591), wherever the directory runs; a machine that does not
-//!     answer is not known, so its creates are kept.
+//!     answer is not known, so its creates are kept. The placement re-reads the create's records after writing its
+//!     status; they are sent with the request (#7105) and hold for a bound that ends at least
+//!     [`crate::host::RECORDS_FOR`] before rule 10 may act, so no placement is asked in a create's last two minutes.
 //! 11. **The machine's room** (#5491). A new create the machine cannot hold is refused `world-limit-machine`, for
 //!     every account, site owners too: the directory reads its own slice's live numbers at that moment ([`fit`]).
 
@@ -214,9 +216,11 @@ pub struct Start<'a> {
     /// The machine the world's row names (`None`: this one), whose host agent places it.
     pub machine: Option<&'a str>,
     /// What its placement places it from, sent with the request (#7105): `intent` (the stored create), `name` (the
-    /// name's record, hex) and `row` (the list row's name, lineage, zone and creator). `None` on a probe, and on a
-    /// click too near rule 10's end for a placement to use them ([`crate::host::RECORDS_FOR`]): nothing is asked then.
+    /// name's record, hex) and `row` (the list row's name, lineage, zone and creator). `None` on a probe.
     pub records: Option<&'a Json>,
+    /// When rule 10 may end this create (its `made` and [`PLACE_WITHIN`]), if it may: the starter, at the moment it
+    /// sends the request, bounds how long the records hold so the placement's re-read comes before it.
+    pub place_by: Option<u64>,
 }
 
 pub type Starter = Box<dyn Fn(&Start) -> R<()> + Send + Sync>;
@@ -506,6 +510,7 @@ impl<S: Store> Worlds<S> {
             probe: true,
             machine: text("machine"),
             records: None,
+            place_by: None,
         }) {
             Ok(()) => Some(true),
             Err(e) if e.name == "world-starting" => Some(false),
@@ -850,20 +855,15 @@ impl<S: Store> Worlds<S> {
             Ok(())
         })?;
         *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(rows);
-        // The world's machine places it from these alone (#7105), never from the directory's store. They are sent
-        // only while a placement may still use them before rule 10 could end this create: a placement re-reads them
-        // after writing its status, within RECORDS_FOR of receiving them, so that re-read comes before rule 10's first
-        // probe, as a re-read of the store itself would (the second RECORDS_FOR covers the call's own time).
-        let in_time = row.get("made").and_then(Json::as_u64).is_none_or(|made| {
-            now.saturating_add(2 * crate::host::RECORDS_FOR) < made.saturating_add(PLACE_WITHIN)
-        });
+        // The world's machine places it from these alone (#7105), never from the directory's store; the starter
+        // bounds how long they hold by `place_by`, read on its own clock when it sends them.
         let records = match inner.dir.store.get(&NameRecord::key(&ask.name))? {
-            Some(named) if in_time => Some(json!({
+            Some(named) => Some(json!({
                 "intent": intent,
                 "name": to_hex(&named.bytes),
                 "row": {"name": row["name"], "lineage": row["lineage"], "zone": row["zone"], "creator": row["creator"]},
             })),
-            _ => None,
+            None => None,
         };
         (self.starter)(&Start {
             name: &ask.name,
@@ -875,6 +875,10 @@ impl<S: Store> Worlds<S> {
             probe: false,
             machine: row.get("machine").and_then(Json::as_str),
             records: records.as_ref(),
+            place_by: row
+                .get("made")
+                .and_then(Json::as_u64)
+                .map(|made| made.saturating_add(PLACE_WITHIN)),
         })?;
         row["ready"] = json!(true);
         let (etag, rows) = read_rows(&inner.dir.store)?;
@@ -1146,7 +1150,7 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
         let mut worlds = Worlds::new(
             Directory::new(store, machine),
             found,
-            placement::starter(hosts.clone(), placed),
+            placement::starter(hosts.clone(), placed, crate::accounts::serve::now),
         );
         worlds.hosts = Some(hosts);
         worlds.fit = fit::Fit::from_env();

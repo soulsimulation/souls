@@ -1732,40 +1732,31 @@ fn t6591_a3_with_one_machines_agent_stopped_the_list_answers_within_3_s_with_the
 }
 
 /// #7105: a create's request carries what its machine places it from (the stored create, the name's record and the
-/// list row's four fields), so no machine reads the directory's store; near rule 10's end nothing is sent.
+/// list row's four fields), so no machine reads the directory's store, and when rule 10 may end it, so the starter
+/// bounds the records' time when it sends them.
 #[test]
-fn t7105_a_create_sends_its_records_with_the_request_and_none_near_its_end() {
+fn t7105_a_create_sends_its_records_with_the_request_and_when_rule_10_may_end_it() {
     let (store, gets) = (Memory::default(), AtomicUsize::new(0));
     let mut w = worlds(&store, &gets, Arc::new(AtomicUsize::new(0)));
-    let sent: Arc<std::sync::Mutex<Vec<Option<Json>>>> = Arc::default();
+    type Sent = (Option<Json>, Option<u64>);
+    let sent: Arc<std::sync::Mutex<Vec<Sent>>> = Arc::default();
     let seen = sent.clone();
     w.starter = Box::new(move |s: &Start| {
         assert!(!s.probe);
-        seen.lock().unwrap().push(s.records.cloned());
+        seen.lock().unwrap().push((s.records.cloned(), s.place_by));
         refuse("world-starting", "pending")
     });
     let t = 10 * DAY;
     let click = ask("lab-click", "my-mars-lab", "Mars Lab");
-    for at in [t, t + PLACE_WITHIN - 2 * crate::host::RECORDS_FOR - 1] {
+    for at in [t, t + PLACE_WITHIN - 1] {
         assert_eq!(
             w.create(&click, person(1), 0, at).unwrap_err().name,
             "world-starting"
         );
     }
-    assert_eq!(
-        w.create(
-            &click,
-            person(1),
-            0,
-            t + PLACE_WITHIN - 2 * crate::host::RECORDS_FOR
-        )
-        .unwrap_err()
-        .name,
-        "world-starting"
-    );
     let sent = sent.lock().unwrap().clone();
-    assert_eq!(sent.len(), 3);
-    let records = sent[0].clone().expect("records with the first click");
+    assert_eq!(sent.len(), 2);
+    let records = sent[0].0.clone().expect("records with the first click");
     let intent: Json = serde_json::from_slice(
         &store
             .get(&format!(
@@ -1795,12 +1786,13 @@ fn t7105_a_create_sends_its_records_with_the_request_and_none_near_its_end() {
         json!({"name": "my-mars-lab", "lineage": row["lineage"], "zone": row["zone"], "creator": row["creator"]})
     );
     assert_eq!(
-        sent[1].as_ref(),
-        Some(&records),
-        "the same click, still in time"
+        sent[0].1,
+        Some(t + PLACE_WITHIN),
+        "rule 10's end, from made"
     );
     assert_eq!(
-        sent[2], None,
-        "too near rule 10's end: nothing to place from"
+        sent[1],
+        (Some(records), Some(t + PLACE_WITHIN)),
+        "the same click asked again"
     );
 }
