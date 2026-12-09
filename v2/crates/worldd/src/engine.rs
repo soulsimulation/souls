@@ -1725,8 +1725,14 @@ impl Engine {
                             c.body(b)
                                 .map(|m| (sim::index::place_of(m).0, m.pose.position))
                         };
-                        let ahead =
-                            sim::activity::places::ahead(&[(r0, at(pair[0])), (r1, at(pair[1]))]);
+                        let size = |b: Id| {
+                            c.build(b)
+                                .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
+                        };
+                        let ahead = sim::activity::places::ahead(
+                            &[(r0, at(pair[0])), (r1, at(pair[1]))],
+                            &[size(pair[0]), size(pair[1])],
+                        );
                         for (b, p) in pair.into_iter().zip(ahead) {
                             // A seated member is placed where it sits (`Bodies::take_places`).
                             let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
@@ -6103,10 +6109,16 @@ impl Engine {
         &mut self,
         c: &Controller,
     ) -> Vec<(Id, Id, Id, Id, Vec3, replica::pose::Quat)> {
-        self.activities.pending_places(|b| {
-            c.body(b)
-                .map(|m| (sim::index::place_of(m).0, m.pose.position))
-        })
+        self.activities.pending_places(
+            |b| {
+                c.body(b)
+                    .map(|m| (sim::index::place_of(m).0, m.pose.position))
+            },
+            |b| {
+                c.build(b)
+                    .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
+            },
+        )
     }
 
     /// Members whose taking of their places has ended (0.135 G3, [`crate::bodies::Taken`]), by (activity, body):
