@@ -452,9 +452,18 @@ fn world_of(souls: u64) -> Replica {
     }
     let mut changes = vec![(root, open)];
     changes.extend((1..=souls).map(|n| create(soul(n), WALKER, g, start(n))));
+    // The upright lies with its resting geometry recorded, as a creator's edit records a load's (#6494): its own box
+    // is on the ground it is lifted from, and never in the way of its lift (rung 1's narrow passage and way west).
+    let (parent, mut lying) = create(upright(), UPRIGHT, g, upright_at());
+    if let Change::Create { fields, .. } = &mut lying {
+        let solids = sim::ground::scene::solids_for_entry(&upright_entry())
+            .expect("the upright's geometry")
+            .expect("the upright has resting geometry");
+        fields.insert(F_SOLIDS, solids);
+    }
     changes.extend([
         create(beam(), BEAM, g, beam_at()),
-        create(upright(), UPRIGHT, g, upright_at()),
+        (parent, lying),
         create(crate_(), CRATE, g, crate_at()),
     ]);
     if souls > 2 {
