@@ -648,6 +648,11 @@ impl Skill for Route {
                 .iter()
                 .filter(|n| dist(n) < BEHIND)
                 .any(|n| mark_of(host, n.id).is_some_and(|(l, g)| Some(l) == leg.link && g < gap));
+            // In its queue it gives way to nobody: the turns are the link's. One that was giving way when it joined
+            // the queue stops, and its mark goes (#7122).
+            if (gap <= QUEUE || (gap <= MARK && behind)) && self.giving.take().is_some() {
+                self.name_way(host, body, None);
+            }
             if gap < KEEP && gap > 0 {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
                 // let in next reaches the end (N8's keep-clear, A2-2).
