@@ -212,7 +212,9 @@ pub fn read_open(lines: &str) -> Vec<(Vec<u8>, String, String)> {
         .collect()
 }
 
-/// Reads the open messages every [`POLL`] and posts them to the signed-in sockets, while a mailbox is set.
+/// Reads the open messages every [`POLL`] and posts them to the signed-in sockets, while a mailbox is set; at once,
+/// too, after a page's message was put here (#7156: a page's words reach the agent in milliseconds, not up to a
+/// [`POLL`] later). Puts that come while a read runs wake one more read, not one each.
 pub async fn run(gw: Arc<Gateway>) {
     loop {
         if let Some(mb) = gw.mailbox.get()
@@ -220,7 +222,10 @@ pub async fn run(gw: Arc<Gateway>) {
         {
             gw.post_mail(read_open(&lines));
         }
-        tokio::time::sleep(POLL).await;
+        tokio::select! {
+            _ = tokio::time::sleep(POLL) => {}
+            _ = gw.mailbox_put.notified() => {}
+        }
     }
 }
 
@@ -381,7 +386,10 @@ pub fn on_view_text(
         let _held = held;
         let Some(mb) = gw.mailbox.get() else { return };
         let answer = match http(mb, "POST", "/v1/mailbox/put", "", "", &body).await {
-            Some(b) if b.starts_with("{\"id\":\"") => format!(r#"{{"sent":{b}}}"#),
+            Some(b) if b.starts_with("{\"id\":\"") => {
+                gw.mailbox_put.notify_one();
+                format!(r#"{{"sent":{b}}}"#)
+            }
             _ => refused("not-taken"),
         };
         let _ = reply.try_send(answer);
