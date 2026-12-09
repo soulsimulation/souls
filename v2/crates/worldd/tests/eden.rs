@@ -8618,14 +8618,15 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
 }
 
 /// #7321: the big top's round carpet (`big-top-ring`, at (277.0, 52.0) m) names the entry `eden:round_carpet` and its
-/// def declares no slots of its own: it takes the entry's seats as the entry places them, so a Soul beside it sits on
-/// it, and another lies down on it, each by the entry's own form.
+/// def declares no slots of its own: it takes the entry's seats as the entry places them, so a Soul outside the tent's
+/// south door walks in and sits on it, and another lies down on it, each by the entry's own form. (A body born inside
+/// the tent's footprint is born on the ground outside its walls, not on its floor.)
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i7321_a_soul_sits_and_lies_down_on_the_big_tops_round_carpet() {
     let facts = facts_path();
     let ring = facts_id_or(&facts, "big-top-ring");
-    act_in(&facts, "280.0,54.0", &ring, "eden:sit", "rugsit").expect("sat on the carpet, done");
-    act_in(&facts, "280.0,54.0", &ring, "eden:lie_down", "ruglie")
+    act_in(&facts, "277.0,66.0", &ring, "eden:sit", "rugsit").expect("sat on the carpet, done");
+    act_in(&facts, "277.0,66.0", &ring, "eden:lie_down", "ruglie")
         .expect("lay down on the carpet, done");
 }
