@@ -3600,7 +3600,7 @@ fn yard_world(d: &Path) -> (String, BTreeMap<String, u64>) {
 }
 
 /// [`yard_world`] on ground raised `raise_mm` everywhere: the open ground's terrain is flat tiles at that height
-/// (as import-eden reads Eden's), and every thing at the world's root stands on it.
+/// (as import-eden reads Eden's; at 0, the yard's own), and every thing at the world's root stands on it.
 fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -3720,7 +3720,6 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         }
     }
     if raise_mm != 0 {
-        let num = |v: i64| json::Value::Int(i128::from(v));
         for (k, v) in top.iter_mut() {
             if let ("things", json::Value::Arr(a)) = (k.as_str(), v) {
                 for t in a.iter_mut() {
@@ -3739,6 +3738,12 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
                 }
             }
         }
+    }
+    // #7128: the yard always has its terrain, flat at 0 unless raised. A world with no terrain has open ground only over
+    // the squares its things' boxes span: a crew taking frame A at that edge took the ground from under the yard, now
+    // that its take and its lift are written with the walkers' maps.
+    {
+        let num = |v: i64| json::Value::Int(i128::from(v));
         // Tiles 64 m a side, one cell each, flat at `raise_mm`: heights are four little-endian i32 mm, classes a byte.
         let mut bytes = Vec::new();
         for _ in 0..4 {

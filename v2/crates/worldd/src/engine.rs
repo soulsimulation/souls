@@ -5788,9 +5788,11 @@ impl Engine {
             return;
         };
         if written {
-            // The map's check takes no motion time: a lift written after the tick it was prepared for starts once
-            // it is written, and is said again with its times.
-            if let Some(h) = carry.hoist.as_mut().filter(|h| h.t0 < now) {
+            // The map's check takes no motion time. A lift written a tick or two after the tick it was prepared for
+            // (the check came back late) keeps its track, its next sample a little higher; one written later (its map
+            // went stale and was prepared again) starts once it is written, and is said again with its times.
+            let late = 2 * sim::activity::carry::HOIST_TICK;
+            if let Some(h) = carry.hoist.as_mut().filter(|h| h.t0 + late < now) {
                 let duration = h.t1 - h.t0;
                 h.t0 = now;
                 h.t1 = now + duration;
