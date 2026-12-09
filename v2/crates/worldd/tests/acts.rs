@@ -139,7 +139,8 @@ fn humanoid() -> Family {
 }
 
 /// N2's test world as a town and its ground: the replica's zone is rooted at a place over that ground ([`zone_place`]),
-/// so a body the town stands on the ground stands on the ground's node, as in a served world.
+/// so a body the town stands on the ground stands on the ground's node, as in a served world. Its doors carry the
+/// world's header and kinds, as a served world's town does: a crew's lift and landing are written to it (#7128).
 fn town() -> (Town, Id) {
     let (town, nodes) = town_named();
     (town, nodes["ground"])
@@ -149,24 +150,25 @@ fn town() -> (Town, Id) {
 fn town_named() -> (Town, BTreeMap<String, Id>) {
     let w = testworld::generate(1, 0).expect("the test world");
     let Import {
-        tree, rules, nodes, ..
+        tree,
+        mut rules,
+        nodes,
+        ..
     } = import_eden::load(&w.text).expect("the test world loads");
-    let v = Value::Map(BTreeMap::from([
-        (
-            1,
-            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/c2-town/1").to_bytes()),
-        ),
-        (2, Value::Bytes(schema_hash().to_bytes())),
-        (3, Value::Bytes(nodes["world"].scope().0.to_vec())),
-        (4, nodes["world"].to_value()),
-        (5, Value::Uint(0)),
-        (6, Value::Array(Vec::new())),
-        (7, Value::Array(Vec::new())),
-    ]));
-    let header = Header::read(&encode(&v).unwrap()).unwrap();
+    // The world's own kinds too, and its ground admits what the world's does (its activities): the town takes the
+    // parts the world writes to it.
+    let world_rules = tree_rules();
+    let admits = world_rules.kinds[&fullname(OPEN_GROUND)].children.clone();
+    for (name, kind) in &mut rules.kinds {
+        if name.starts_with(&format!("{OPEN_GROUND}@")) {
+            kind.children.extend(admits.iter().cloned());
+        }
+    }
+    rules.kinds.extend(world_rules.kinds);
     let next = tree.to_state().next;
     let ground = nodes["ground"];
-    let town = Town::new(tree, ground, Doors::new(header, rules, next)).expect("the town");
+    let doors = Doors::new(header(zone_place()), rules, next);
+    let town = Town::new(tree, ground, doors).expect("the town");
     (town, nodes)
 }
 
@@ -634,6 +636,9 @@ fn built() -> Vec<(Id, Change)> {
             Vec3::new(at1().x + 2_500_000, 0, at1().z - 500_000),
         ),
     ]
+    .into_iter()
+    .chain(corner_posts(g))
+    .collect()
 }
 
 /// N2's test world's ground with `changes` written on it as built.
@@ -3299,6 +3304,29 @@ fn sealed() -> Vec3 {
     Vec3::new(-30_000_000, 0, 54_000_000)
 }
 
+/// Two posts at far corners of the open ground. A world with no terrain has open ground only over the squares its
+/// things' boxes span (`sim::ground::OpenGround::squares`): without them, lifting the plank, the one box over its
+/// square, takes that square from under the Souls standing on it, and the lift, now judged with the walkers' maps
+/// (#7128), is refused `edit.would-bury`.
+fn corner_posts(g: Id) -> Vec<(Id, Change)> {
+    let int =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    [
+        (id(92), Vec3::new(-64_000_000, 0, -80_000_000)),
+        (id(93), Vec3::new(-16_000_000, 0, 96_000_000)),
+    ]
+    .into_iter()
+    .map(|(post, at)| {
+        let (on, mut c) = create(post, WALLS, g, at);
+        if let Change::Create { fields, .. } = &mut c {
+            let row = Value::Array([0, 0, 50, 50, 0, 0, 1_000].map(int).to_vec());
+            fields.insert(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]));
+        }
+        (on, c)
+    })
+    .collect()
+}
+
 /// The zone's place: the replica's root, the open ground under it (so a carry reads its fixed geometry, 0.135 C7).
 fn zone_place() -> Id {
     id(90)
@@ -3309,6 +3337,7 @@ fn zone_place() -> Id {
 fn crews_world() -> Replica {
     let g = ground();
     let mut changes = vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)];
+    changes.extend(corner_posts(g));
     let (on, mut wall) = create(id(91), WALLS, g, sealed());
     let int =
         |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
@@ -3583,14 +3612,16 @@ fn r2_a_lift_whose_way_is_late_is_refused_by_name() {
 #[test]
 fn r2_two_carriers_lift_one_carry_in_one_tick_and_nothing_is_kept() {
     let both = crews_lift(None, true);
+    // #7128: a lift is answered when it is written with the walkers' maps, the tick after its way comes back; the
+    // twenty crews' lifts are written together, all in that tick.
     for (k, pair) in both.answers.chunks(2).enumerate() {
         assert!(
-            matches!(&pair[0], (5, Ok(_))),
+            matches!(&pair[0], (6, Ok(_))),
             "crew {k}'s front lifts: {:?}",
             pair[0]
         );
         assert!(
-            matches!(&pair[1], (5, Ok(_))),
+            matches!(&pair[1], (6, Ok(_))),
             "crew {k}'s back: already done, {:?}",
             pair[1]
         );
@@ -3968,6 +3999,35 @@ fn n14_a_wheel_is_boarded_at_a_gondola_that_waits_while_gondola_1_is_aloft_throu
         "not gondola 1, aloft: {slot:?}"
     );
     run.stop();
+}
+
+/// #7292: a move over is never made from a seat that moves with its cabin (N14, `Slots::seated_in`): a Soul in a
+/// gondola of the big wheel asking to board another gondola of it, named, is refused by name: its walk there is
+/// refused by the gondola's hold on its legs. It stays in the gondola it boarded.
+#[test]
+fn i7292_a_move_over_from_a_gondola_is_refused_and_the_soul_stays_in_it() {
+    let (run, mut a, _) = serve("i7292w");
+    let boarded = a.act("test:board", Some(wheel()), BTreeMap::new());
+    println!("#7292 wheel board: {boarded:?}");
+    boarded.expect("boarded at a waiting gondola");
+    let first = parent(&run.replay(), w1());
+    // Another gondola, named: with none named the world gives a Soul the seat it already sits in (#7193).
+    let other = if first.1 == Some(2) { "g3" } else { "g2" };
+    let named = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"seat".to_vec()),
+            Value::Bytes(other.as_bytes().to_vec()),
+        ])]),
+    )]);
+    let again = a.act("test:board", Some(wheel()), named);
+    let detail = a.detail();
+    println!("#7292 board {other} from {first:?}: {again:?} {detail:?}");
+    let after = parent(&run.replay(), w1());
+    run.stop();
+    assert_eq!(first.0, Some(wheel()), "in a gondola");
+    assert_eq!(again, Err("resource-held".to_owned()), "refused by name");
+    assert_eq!(after, first, "still in the gondola it boarded");
 }
 
 // --- A far approach planned off the clock -----------------------------------------------------------------------------

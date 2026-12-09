@@ -939,7 +939,14 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   writeFileSync(livePath, live);
   const table = (worlds) => writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds }));
   table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true } });
-  const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_LIB: lib, RELEASE_CADDY_ETC: caddy, ROUTES: '/nowhere', SRC: '/nowhere' };
+  // #7336: the install's own checks, which the plan runs read only, on stand-ins: a connector that answers its card (curl)
+  // and a Caddy whose adapted config is the file FAKE_ADAPT (every server trusting the CDN, unless a test says not)
+  const fake = join(t, 'bin'), adapt = join(t, 'adapted.json');
+  exe(join(fake, 'curl'), 'exit 0');
+  exe(join(fake, 'caddy'), '[ "$1" = adapt ] && cat "$FAKE_ADAPT"');
+  const adapted = (trusted) => writeFileSync(adapt, JSON.stringify({ apps: { http: { servers: { srv0: { listen: [':443'], ...(trusted ? { trusted_proxies: { source: 'static', ranges: ['198.51.100.0/24'] } } : {}) } } } } }));
+  adapted(true);
+  const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_LIB: lib, RELEASE_CADDY_ETC: caddy, ROUTES: '/nowhere', SRC: '/nowhere', PATH: `${fake}:${process.env.PATH}`, FAKE_ADAPT: adapt };
   const rendered = join(t, 'rendered.caddy');
   const render = spawnSync('bash', [join(proxy, 'frontdoor-install.sh'), 'render', rendered], { encoding: 'utf8', env: { ...process.env, ETC: caddy, ROUTES: routes } });
   assert.equal(render.status, 0, render.stdout + render.stderr);
@@ -957,6 +964,19 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   assert.equal(command, `front-door: to install it, as root, once this release's move is done: sudo bash ${lib}/proxy/frontdoor-install.sh`);
   assert.doesNotMatch(plan.stdout, /\/s\/\*/, 'the live file has the streams');
   printsNoLine(plan.stdout + plan.stderr);
+  // #7336: Caddy's global options without the CDN's trust: the plan warns with the line the install itself refuses
+  // with (run here as its root, on the same files), between the verdict and the command; it still exits 0
+  adapted(false);
+  const untrusted = run(['front-door', 'plan', sha], env);
+  assert.equal(untrusted.status, 0, untrusted.stdout + untrusted.stderr);
+  const install = spawnSync('bash', [join(proxy, 'frontdoor-install.sh')], { encoding: 'utf8', env: { ...process.env, ...env, ETC: caddy, ROUTES: routes, SRC: join(proxy, 'soul-game-moved.caddy'), ROOT_UID: String(process.getuid()) } });
+  assert.equal(install.status, 1, install.stdout + install.stderr);
+  const refusal = install.stdout.trim().split('\n').at(-1);
+  assert.match(refusal, /^frontdoor-install: FAILED: Caddy's global options do not trust the CDN .*; nothing was changed$/);
+  assert.deepEqual(untrusted.stdout.trim().split('\n'), [verdict, `warn: release.front-door: the install would refuse: ${refusal}`, command]);
+  assert.equal(readFileSync(livePath, 'utf8'), live, 'neither wrote the live file');
+  printsNoLine(untrusted.stdout);
+  adapted(true);
   // #7079: a live file that serves /mars-assets from a folder by hand says so, with a count and never the folder; the
   // same rule in another Caddy file is named by that file, since installing the front door leaves it
   const hand = '/srv/hand-mars-folder';

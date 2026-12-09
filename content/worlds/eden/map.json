@@ -132,7 +132,7 @@
     {"def": "core/rail-wagon@1", "placed": 4, "entry": "eden:rail_wagon", "forms": "own", "pr": 3049},
     {"def": "core/sink@1", "placed": 4, "entry": "eden:sink", "forms": "own", "pr": 3048, "state": {"water": "default", "running": "default"}},
     {"def": "core/twinkle-lights@1", "placed": 4, "entry": "eden:twinkle_lights", "forms": "own", "pr": 3034, "state": {"on": {"from": "on"}}},
-    {"def": "core/watering-can@1", "placed": 4, "entry": "eden:watering_can", "forms": "own", "pr": 3060, "dropped": {"level": "the can carries no water of its own; holding it is what waters a planter"}},
+    {"def": "core/watering-can@1", "placed": 4, "entry": "eden:watering_can", "forms": "own", "pr": 3060, "state": {"water": "default"}, "note": "#7264: the can holds up to 5 l and starts half full; it is filled at a rain barrel and poured on a planter or a potted plant"},
     {"def": "core/wheelbarrow@1", "placed": 4, "entry": "eden:wheelbarrow", "forms": "own", "pr": 7232},
     {"def": "core/windmill@1", "placed": 4, "entry": "eden:windmill", "forms": "own", "state": {"on": {"from": "on"}}, "pr": 3076},
     {"def": "eden-bunting@1", "placed": 4, "entry": "eden:bunting", "forms": "base", "base": "scenery", "card": "description"},

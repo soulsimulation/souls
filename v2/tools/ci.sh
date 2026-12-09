@@ -244,8 +244,9 @@ tests_facts() {
     awk '{ s += $1 + $2; f += $2 } END { print s + 0, f + 0 }')
   [[ $failed == 0 ]] || failing=1
   rm -f "$log"
-  aside=$(grep -rhE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | wc -l | tr -d ' ')
-  set_aside=$(grep -rhoE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
+  # None set aside is a count of 0, not a failed grep.
+  aside=$({ grep -rhE '#\[ignore = "fails: #[0-9]+' "crates/$crate" || true; } | wc -l | tr -d ' ')
+  set_aside=$({ grep -rhoE '#\[ignore = "fails: #[0-9]+' "crates/$crate" || true; } | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
   line="facts tests ($crate, part $part): $ran ran, $aside set aside as failing${set_aside:+ (issues $set_aside)}"
   echo "v2: $line"
   [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
@@ -397,70 +398,31 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
     cargo test -p replica --test intents --locked the_built_checker_artifact_loads_by_its_hash -- --nocapture'
 }
 client_steps() {
-# The pinned client walks this checkout's world (#6399): the `soul` release v2/client/release.json pins (and each one it
-# lists as supported), fetched by hash from its served set into an empty folder, pairs, looks, finds, acts and answers
-# its owner, in the shape its served skill.md gives, and gets words kept for it while it was stopped (#6535). Never
-# this tree's client source.
+# #6739: every client this leg drives is the one people are served, the `soul` release v2/client/release.json pins,
+# fetched by hash through pin.mjs and unpacked as it unpacks for a person (client/test/compat/pinned/source.mjs); never
+# the older copy under client/src, whose own tests are soul's and run in its CI.
+# The pinned client walks this checkout's world (#6399): the pinned release (and each one it lists as supported), from
+# its served set in an empty folder, pairs, looks, finds, acts and answers its owner, in the shape its served skill.md
+# gives, and gets words kept for it while it was stopped (#6535).
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
 step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
   node --test client/test/compat/pinned/walk.test.mjs'
-# The client's library by build hash (R5, #2699): cached or downloaded, refused by name, run in a worker with a limit.
-step client-sync node --test client/src/sync/*.test.mjs
-# The resident daemon (R6, #2700): ten forced drops against the real gateway and the world's end of it (I4); R5b's resync after a long cut.
-step client-daemon bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && node --test client/src/daemon/*.test.mjs'
-# The world's clock on every copy (E7b, #3516): world now from the root's fields, against `worldd serve` across a rate change.
-step client-clock bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && node --test client/src/clock/*.test.mjs'
 # Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
 # gateway and its own origin, behind one front origin and one relay.
 step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
-# The thin command, the brief and find (R7, #2701): 100 scripted command sequences against the same gateway and world.
-step client-command bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
-  node --test --test-timeout=600000 client/src/away/*.test.mjs client/src/brief/*.test.mjs client/src/find/*.test.mjs client/src/cli/*.test.mjs client/src/shoot/*.test.mjs client/src/view/*.test.mjs client/src/home/*.test.mjs'
-# The creator's command (G7, #2796): a creator's daemon checks batches on its copy with no frame sent, and edits.
-# `move` and `clone` read the open ground's heights through packages/ground, whose one dependency is zod (#3728).
-step client-creator bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
-  cargo build -p gatewayd -p worldd -p directoryd -p assets --bins --locked --quiet && node --test $(ls client/src/creator/*.test.mjs | grep -v /forsake.test.mjs)'
-# Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591): world-side, so
-# it runs from tools/ops/tests; the carried client copy beside the creator's tests is soul's and is not run here.
+# Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591).
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
-# The client's trace and stats (R10, #2702): per achieved intent, local only, with the network refused.
-step client-stats node --test client/src/stats/*.test.mjs
-# The local check (R8, #2703): R2's rules on the copy, at `can` and again at send time (the daemon's side is above).
-step client-check node --test client/src/check/*.test.mjs
-# A Soul's memory (R14, #2754): a 30-day home opened unchanged, an hour of named events, digest, consolidate, aliases.
-step client-memory node --test client/src/memory/*.test.mjs client/src/soul/*.test.mjs
-# Asking what happened (R16, #2817): a recorded Eden of 100 acting Souls in V4's files, by place, thing and Soul.
-step client-history node --test client/src/history/*.test.mjs
-# A home on today's client comes across (R18, #2821): the released 2.36.2 client against the new answers, from v2/ alone.
-step client-upgrade node --test client/test/compat/*.test.mjs client/src/upgrade/*.test.mjs
-# Pairing a Soul to an agent (client/src/pair) is soulsimulation/soul's: its own CI tests the source there, and the
-# carried copy here, which no pull request may change (`client-moved`), is not run (#6989).
-# The served client (R17, #2818): the served files against the release's manifest, and a machine's switch (K43).
-# The served client carries packages/ground's zod for the land verbs (#3695), so the build needs it installed.
-# The one line, upgrade and rollback (client/served/client.test.mjs) is soul's, tested there (#6989).
-step client-served bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
-  cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
-  node --test $(ls client/served/*.test.mjs | grep -v /client.test.mjs)'
-# The served-world gate (#1960): an Eden slice served by worldd, gatewayd and directoryd, two Souls paired and joined,
-# real acts through the thin command; the page's worker on the public stream and the client's copy, across a restart.
-# Assertions that wait on an open fix are marked PENDING #<issue> in the file and printed, never skipped silently.
-step served-world-e2e bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
-  node --test client/served/e2e/world.test.mjs'
-# The reflex table (R9, #2728): the matcher, expiry, cool-down, count, standing consent, and 1,000 events at p99.
-step client-reflex node --test client/src/reflex/*.test.mjs
-# Wake rules and the owner's messages (R13, #2753): the budget, merging with no reader, the mailbox through the gateway.
-step client-wake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --locked --quiet && node --test client/src/wake/*.test.mjs'
+# The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
+# client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
+step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
+  node --test client/served/switch.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs'
 # The owner's box (W10, #2802): the page's message reaches the waiting agent, the act's phases and the close come back
 # to the owner's view socket alone, and the words are in no log, stream part or world file.
 step web-owner-box node --test web/src/owner/box.e2e.ts
-# The Soul's own schedule (R15, #2757): sent on time with no model turn, once across a kill, missed while off told.
-step client-schedule bash -c 'cargo build -p gatewayd -p worldd --locked --quiet && node --test client/src/schedule/*.test.mjs'
-# The MCP endpoint on v2 (R21, #3334): six tools, each answer the thin command's; 401, 405, 413; the card and page.
-step client-mcp bash -c 'cargo build -p gatewayd -p worldd --locked --quiet && node --test client/src/mcp/*.test.mjs'
 # A creator's terrain (G5, #2762): a landform's patches by today's packages/ground (zod is its one dependency; this job
-# runs no pnpm install), and its expansion into one edit.
+# runs no pnpm install).
 step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
-  node --test tools/terrain/*.test.ts client/src/creator/terrain/*.test.mjs'
+  node --test tools/terrain/*.test.ts'
 # The Eden showcase plans on current Eden (#7058): Eden exported from its template, served, and every plan in
 # worlds/patches/eden-2026-showcase-* applied by its creator; a refused op fails. The export reads packages/ground,
 # generators and world-compiler, which find zod and each other in packages/node_modules (this leg runs no pnpm install).
@@ -541,12 +503,11 @@ full=
 speed_bars() {
   # The speed bars: the wall-clock bounds the tests above print but do not assert (a loaded runner misses them with
   # no fault in the code), asserted here with V2_SPEED_BARS=1, Rust in release. Printed; a miss warns, never fails.
-  step speed-bars bash -c 'export V2_SPEED_BARS=1 R6_REPORT=1 R7_REPORT=1 R9_REPORT=1 &&
+  # The client's own bars (reflex, command, daemon) are soul's, run in its CI (#6739).
+  step speed-bars bash -c 'export V2_SPEED_BARS=1 &&
     cargo test --release --locked -p sim -p assets -p worldd -p gatewayd -- --include-ignored --nocapture \
       speed_bar a3_a4_a5_twenty_panics n19_a1_a2 a1_to_a5_ground_rebuilt a3_child_bounds a1_the_real_clock \
-      c8_an_intent_with_no_answer &&
-    node --test client/src/reflex/*.test.mjs client/src/cli/*.test.mjs client/src/daemon/daemon.test.mjs \
-      client/src/wake/pending.test.mjs ||
+      c8_an_intent_with_no_answer ||
     echo "::warning::a speed bar was missed (see above)"'
 }
 

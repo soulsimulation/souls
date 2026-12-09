@@ -252,7 +252,8 @@ standing reach above its feet. No carrier is exempt, at any step:
   why, with the same `next`. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
   own line at its pace, over ground it can stand on, so it is where its hold is all the way. A set-in that moves the
-  part less than 50 mm on the plan moves nobody but those walked to their places. Beyond that a side carrier walks with the part where the straight way
+  part less than 50 mm on the plan moves nobody but those walked to their places, and one a few centimetres out of reach
+  where it ends, who steps toward its hold, else is refused by name. Beyond that a side carrier walks with the part where the straight way
   beside it is ground it can stand on, else it stands; the front and the back stand while they reach their holds at
   both ends of the track, else they walk with it. A carrier who can neither stand within reach nor walk beside the part
   refuses the put by the same name before anyone moves. While the set-in runs, a carrier who moves out of reach stops
@@ -615,7 +616,7 @@ space's middle), `line` (one behind another from the slot's point, its head) and
 `row_mm` apart, filled two by two as a row is, the two of a pair face to face). `apart_mm` spaces places
 along a row or line (else the slot's own `apart_mm`, else a body's clearance diameter); `row_mm` spaces rows and the
 two of a pair (else `apart_mm`); neither is ever under 560 mm. On open ground (a role's `places` shape, #6481) a ring or rows also grow to
-the room the world keeps between the bodies who joined (`Size::room_mm`, #7081), so a shape of larger bodies stands wider. `facing` is `front` (the default but for pairs: each
+the room the world keeps between the bodies who joined (`Size::room_mm`, #7081), so a shape of larger bodies stands wider; one that closes up after a leave moves off the leavers, who stay where they stood, until each place keeps that room from them (#7111). `facing` is `front` (the default but for pairs: each
 faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's space), `partner` (pairs only, their
 default) or the name of one of the entry's points, which each place faces. Every shape is laid along the slot's front
 (`yaw_mdeg`), whatever its places face. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the
@@ -783,6 +784,12 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   `{"change": "transfer", "field": "green", "from": "this", "into": "this", "into_field": "well_green", "amount":
   {"arg": "green"}}`. It is two `set`s on the one thing that still sum to zero; to move a field's whole value, ask for
   its `max` (it moves what is there).
+  The other end may instead be a **`timed` field**, or a field in a **finer unit of the same quantity** (grams into
+  milligrams, the only pair today), [#7264](https://github.com/soulsimulation/souls/issues/7264): a watering can's
+  `water` (g) poured into a planter's `water` (mg, drying at its rate). The timed value is read at the act's time, its
+  room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
+  times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
+  timed field is never a transfer's source.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/souls/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole

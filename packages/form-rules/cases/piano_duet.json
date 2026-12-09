@@ -1,0 +1,790 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:piano's duet (#7377): two Souls at one piano, one in each part (primo at the treble, secondo at the bass), each a role of the piano's activity and each a player. A part already held, a Soul already in the other part, a Soul playing alone on the middle of the bench, or a taken place refuses the join; each leaves by its own part, and stop is not a duet member's way out.",
+ "cases": [
+  {
+   "name": "piano_play_primo_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "play_primo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_primo_with_the_other_part_taken",
+   "act": {
+    "this": "p1",
+    "form": "play_primo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "secondo": [
+        "b2"
+       ],
+       "player": [
+        "b2"
+       ]
+      },
+      "fields": {
+       "music": "happy"
+      },
+      "slots": {
+       "bass": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_primo_part_taken",
+   "act": {
+    "this": "p1",
+    "form": "play_primo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b2"
+       ],
+       "player": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "primo",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_play_primo_already_in_the_other_part",
+   "act": {
+    "this": "p1",
+    "form": "play_primo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "secondo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "player",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_play_primo_someone_plays_alone",
+   "act": {
+    "this": "p1",
+    "form": "play_primo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "slots": {
+       "bench": [
+        "b2"
+       ]
+      },
+      "links": {
+       "player": [
+        "b2"
+       ]
+      },
+      "fields": {
+       "music": "calm"
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 2,
+    "detail": {
+     "node": "p1",
+     "slot": "bench"
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_play_primo_place_taken",
+   "act": {
+    "this": "p1",
+    "form": "play_primo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "slots": {
+       "treble": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 3,
+    "detail": {
+     "node": "p1",
+     "slot": "treble"
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_leave_primo_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "leave_primo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "music": "happy"
+      },
+      "slots": {
+       "treble": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_stop_in_the_primo_part",
+   "act": {
+    "this": "p1",
+    "form": "stop"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "music": "happy"
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "primo",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_play_secondo_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "play_secondo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_secondo_with_the_other_part_taken",
+   "act": {
+    "this": "p1",
+    "form": "play_secondo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b2"
+       ],
+       "player": [
+        "b2"
+       ]
+      },
+      "fields": {
+       "music": "happy"
+      },
+      "slots": {
+       "treble": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_secondo_part_taken",
+   "act": {
+    "this": "p1",
+    "form": "play_secondo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "secondo": [
+        "b2"
+       ],
+       "player": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "secondo",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_play_secondo_already_in_the_other_part",
+   "act": {
+    "this": "p1",
+    "form": "play_secondo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "player",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_play_secondo_someone_plays_alone",
+   "act": {
+    "this": "p1",
+    "form": "play_secondo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "slots": {
+       "bench": [
+        "b2"
+       ]
+      },
+      "links": {
+       "player": [
+        "b2"
+       ]
+      },
+      "fields": {
+       "music": "calm"
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 2,
+    "detail": {
+     "node": "p1",
+     "slot": "bench"
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_play_secondo_place_taken",
+   "act": {
+    "this": "p1",
+    "form": "play_secondo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "slots": {
+       "bass": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 3,
+    "detail": {
+     "node": "p1",
+     "slot": "bass"
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "piano_leave_secondo_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "leave_secondo"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "secondo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "music": "happy"
+      },
+      "slots": {
+       "bass": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_stop_in_the_secondo_part",
+   "act": {
+    "this": "p1",
+    "form": "stop"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "secondo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "music": "happy"
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "detail": {
+     "link": "secondo",
+     "count": 1
+    },
+    "fix": null
+   }
+  }
+ ]
+}
