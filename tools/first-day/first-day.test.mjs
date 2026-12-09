@@ -126,6 +126,7 @@ let n = 0;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const text = JSON.parse(l).message.content[0].text; n++;
   setTimeout(() => {
+    console.log(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }));
     console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } }));
     console.log(JSON.stringify({ type: 'result', result: 'did ' + text + ' (' + n + ')', session_id: 's9' }));
     console.log(JSON.stringify({ type: 'result', result: 'a background task ended', session_id: 's9' }));
@@ -152,6 +153,7 @@ let free = Promise.resolve();
 require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const text = JSON.parse(l).message.content[0].text;
   free = free.then(() => new Promise((ok) => setTimeout(() => {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } });
     out({ type: 'result', result: 'did ' + text });
     if (text === 'walk') {
@@ -171,6 +173,34 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const b = await live.say('say hello');
   live.close();
   assert.deepEqual([a.final, b.final], ['did walk', 'did say hello']);
+});
+
+test('an ask taken up inside a running notice\'s turn is answered by that turn\'s one result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'first-day-merged-')), bin = join(dir, 'fake-claude');
+  // as Claude Code does: a line that arrives while a notice's turn runs is read into that turn, which ends once
+  writeFileSync(bin, `#!/usr/bin/env node
+const out = (e) => console.log(JSON.stringify({ session_id: 's9', ...e }));
+let n = 0;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const text = JSON.parse(l).message.content[0].text;
+  if (++n === 1) {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    out({ type: 'result', result: 'did ' + text });
+    setTimeout(() => { out({ type: 'system', subtype: 'task_notification' }); out({ type: 'assistant', message: { content: [] } }); }, 30);
+    return;
+  }
+  setTimeout(() => {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    out({ type: 'result', result: 'nobody is near, so no hello' });
+  }, 50);
+});
+`); chmodSync(bin, 0o755);
+  const live = liveSession({ cwd: dir, bin });
+  const a = await live.say('walk');
+  await new Promise((ok) => setTimeout(ok, 80));   // the notice's turn is running now
+  const b = await live.say('say hello', { maxSec: 3 });
+  live.close();
+  assert.deepEqual([a.final, b.final, b.timedOut], ['did walk', 'nobody is near, so no hello', false]);
 });
 
 // #6411: the walk's own home, the person's hand, the tally, both pairing flows, the clocks and the table

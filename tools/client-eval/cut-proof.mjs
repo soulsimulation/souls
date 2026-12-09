@@ -169,7 +169,58 @@ export async function run({ dir, release, log = console.log }) {
       for (const until = Date.now() + 30_000; state !== 'done' && Date.now() < until; await sleep(300)) state = (await post('/v1/mailbox/read', { id: m.id }))?.state;
       return [state === 'done', `handed by next, ack ${ack.ok === false ? ack.code : 'ok'}, on the page: ${state}`];
     });
+    // A, the 0.6 behaviours: a table for two, alone (souls#7325, #7326)
+    await step('A', 'join where the world lists it, alone at a table for two (#7325, #7326)', async () => {
+      const found = (await a.cli('find', 'chess table')).found ?? [];
+      if (!found[0]?.id) return [false, 'find chess table: nothing'];
+      await a.cli('act', `walk:${found[0].id}`, '--wait');
+      const look = await a.cli('look'), listed = JSON.stringify(look.to_join ?? look.toJoin ?? look).includes(found[0].id);
+      // `act join:<id>` on a thing with roles is not an act: its refusal's try is the `join` command to_join gives
+      // (souls#7325), never another offer (a chess table's `sit`); an agent follows the try
+      const j = await a.cli('act', `join:${found[0].id}`, '--wait');
+      const command = j.try?.command ?? null;
+      if (!command?.startsWith('join ')) return [false, `act join: ${j.code ?? j.phase}, its try ${JSON.stringify(j.try ?? null).slice(0, 80)}`];
+      const took = await a.cli(...command.split(' '));
+      const lone = /no other Soul is near/.test(JSON.stringify(took));
+      const left = await a.cli('leave', found[0].id);
+      return [listed && took.ok !== false && lone, `listed in to_join: ${listed}; act join: tries \`${command.replace(/\S+-\d+/, '<id>')}\`; it ${took.ok === false ? `was refused ${took.code}` : 'joined'}; "no other Soul is near" ${lone ? 'said' : 'not said'}; leave ${left.ok === false ? left.code : 'ok'}`];
+    });
+    // An open-ended ask ("explore the town") as an agent queues it from a seat: a plan of walks, which must get the
+    // Soul up and moving, not only report its first step running (souls#7324)
+    await step('A', 'from a seat, a queued plan of walks gets moving (#7324)', async () => {
+      await a.cli('act', 'sit:bench', '--wait');
+      const set = await a.cli('plan', `act ${windmill}`, 'wait 1m', 'act walk:fountain');
+      if (set.ok === false) return [false, `plan refused ${set.code}`];
+      const seen = [];
+      for (const until = Date.now() + 30_000; Date.now() < until; await sleep(2000)) {
+        const d = (await a.cli('look')).doing ?? '?';
+        if (seen.at(-1) !== d) seen.push(d);
+        if (/walk/.test(d)) break;
+      }
+      const p = await a.cli('plan');
+      await a.cli('plan', 'stop');
+      return [seen.some((d) => /walk/.test(d)), `doing: ${seen.join(' → ')} in 30 s; plan ${p.plan?.status ?? '?'} step ${p.plan?.step ?? '?'}${p.plan?.last ? `, last ${JSON.stringify(p.plan.last).slice(0, 60)}` : ''}`];
+    });
     await a.cli('quit');
+
+    // C: the creator's client, paired with the world's creator grant, and `god free` near the arrival (#6733: < 2 s)
+    let c = null;
+    await step('C', 'god pair, approved by the creator', async () => {
+      c = await install(site, join(dir, 'homes', 'c'));
+      const grant = `creator-${readFileSync(join(world.dir, 'creator'), 'utf8').trim()}`, creator = readFileSync(join(world.dir, 'creator-name'), 'utf8').trim();
+      const asked = await c.cli('god', 'pair', site, '--creator', grant);
+      const code = asked.code ?? /\b([A-Z0-9]{4}-[A-Z0-9]{4}|[0-9]{6})\b/.exec(JSON.stringify(asked))?.[1];
+      if (!code) return [false, `god pair asked no approval: ${JSON.stringify(asked).slice(0, 120)}`];
+      const r = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, confirm: true, test_person: creator }) });
+      const started = await c.cli('god', 'pair', site, '--creator', grant, '--wait');
+      return [r.status === 200 && started.connected !== false && started.ok !== false, `approval ${r.status}; ${started.step ?? ''} ${started.connected ? 'connected' : JSON.stringify(started).slice(0, 80)}`];
+    });
+    await step('C', 'god free 8x8 near the arrival, under 2 s (#6733)', async () => {
+      const t = Date.now(), f = await c.cli('god', 'free', '8x8', '--near', '0,0'), ms = Date.now() - t;
+      return [f.ok !== false && ms < 2000, `${(ms / 1000).toFixed(1)} s; ${f.ok === false ? `${f.code}: ${f.detail ?? ''}` : JSON.stringify(f.free ?? f.at ?? f).slice(0, 80)}`];
+    });
+    await c?.cli('god', 'quit');
 
     // B: a home of the release pinned now, upgraded in place.
     serving = sets.now;
