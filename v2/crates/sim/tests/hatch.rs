@@ -37,13 +37,28 @@ fn kit() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")
 }
 
-/// The kit's chess table, its hatch's stand-in module name replaced by the check's hash.
+/// The kit's chess table with the chess-move check as its moves' hatch, under the check's hash. The kit's own moves
+/// carry no hatch until the table lays out a board and the check writes the pieces (#7322, #7333): this is the hatch
+/// they had, and will have again.
 fn chess_table() -> Value {
     let text =
         fs::read_to_string(kit().join("games/chess_table.json")).expect("the kit's chess table");
-    let stand_in = format!("prov-1220{}", "0".repeat(64));
-    assert!(text.contains(&stand_in), "the kit names a stand-in module");
-    json::parse(&text.replace(&stand_in, &format!("prov-{}", hex(&named(CHESS))))).unwrap()
+    let steps = r#""steps": [{"step": "move", "move": "slide", "at": "board"}],"#;
+    assert_eq!(text.matches(steps).count(), 2, "the kit's two moves");
+    let hatch = format!(
+        r#"{steps} "hatch": {{ "module": "prov-{}", "reads": [{{"field": "pieces"}}, {{"field": "turn"}},
+        {{"field": "en_passant"}}, {{"field": "castling"}}, {{"arg": "from"}}, {{"arg": "to"}}, {{"arg": "promotion"}}],
+        "steps_most": 20000, "answers": "verdict", "why": "why_chess" }},"#,
+        hex(&named(CHESS))
+    );
+    let why =
+        r#""why_chess": "Whether a chess move is legal depends on every piece.", "howto_play":"#;
+    json::parse(
+        &text
+            .replace(steps, &hatch)
+            .replacen(r#""howto_play":"#, why, 1),
+    )
+    .unwrap()
 }
 
 struct Rng(u64);
