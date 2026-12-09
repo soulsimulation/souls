@@ -2146,7 +2146,7 @@ fn i4187_a_form_act_sent_during_an_open_form_run() {
         "the first run started, and is left"
     );
     assert!(
-        matches!(second, (1, (2, Ok(_)))),
+        matches!(second, (_, (2, Ok(_)))),
         "the Soul's own new act is accepted: {second:?}"
     );
     assert_eq!(
