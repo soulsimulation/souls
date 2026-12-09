@@ -126,52 +126,68 @@ fn i6719_two_walkers_on_two_nodes_pass_through_a_doorway_apart() {
         0,
         outer.z + dz * 3_000_000 / len,
     );
-    let (a, b) = (id(1), id(2));
-    let (pa, pb) = (place(&town, a, ground, outside), place(&town, b, floor, inside));
-    assert_ne!(
-        pa.pose.frame.node, pb.pose.frame.node,
-        "the two bodies stand on two nodes"
-    );
+    // Four walkers in a file outside, 1 m apart from 3 m out, and four on the floor beside its point inside, 1 m
+    // apart; each walks to its counterpart's place, all at once: in to the floor, out to the ground.
+    let mut placed = Vec::new();
+    for k in 0..4i64 {
+        let o = Vec3::new(
+            outer.x + dx * (3_000_000 + k * 1_000_000) / len,
+            0,
+            outer.z + dz * (3_000_000 + k * 1_000_000) / len,
+        );
+        let i = Vec3::new(inside.x + (k - 1) * 1_000_000, 0, inside.z);
+        placed.push((place(&town, id(1 + k as u64), ground, o), floor, i));
+        placed.push((place(&town, id(11 + k as u64), floor, i), ground, o));
+    }
     let mut bodies = Bodies::new(town, TICK).expect("the bodies");
-    bodies.add_body(humanoid(), pa).expect("the first body");
-    bodies.add_body(humanoid(), pb).expect("the second body");
+    for (p, _, _) in &placed {
+        bodies.add_body(humanoid(), *p).expect("a body");
+    }
     let mut now = 0;
     bodies.begin(now);
-    // Each walks to where the other stands: in to the floor, out to the ground.
-    let started = bodies.start(vec![
-        (id(101), walk(a, floor, inside)),
-        (id(102), walk(b, ground, outside)),
-    ]);
+    let started = bodies.start(
+        placed
+            .iter()
+            .map(|(p, node, to)| (id(100 + p.id.counter()), walk(p.id, *node, *to)))
+            .collect(),
+    );
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
-    let (mut done, mut nearest, mut apart_nodes) = (BTreeMap::new(), i64::MAX, i64::MAX);
-    for _ in 0..1200 {
+    let who: Vec<Id> = placed.iter().map(|(p, _, _)| p.id).collect();
+    let (mut done, mut nearest, mut apart_nodes) = (BTreeMap::new(), (i64::MAX, 0), (i64::MAX, 0));
+    for tick in 1..=2400 {
         now += TICK;
         for (walk, r) in bodies.step(now) {
             done.insert(walk, r);
         }
         let c = &bodies.runner.controller;
-        let at = |who: Id| {
-            let p = c.body(who).expect("the body").pose;
-            (p.frame.node, up_to(&bodies.town.tree, ground, p.frame.node, p.position))
-        };
-        let ((na, qa), (nb, qb)) = (at(a), at(b));
-        let d = (i128::from(qa.x - qb.x).pow(2) + i128::from(qa.z - qb.z).pow(2)).isqrt() as i64;
-        nearest = nearest.min(d);
-        if na != nb {
-            apart_nodes = apart_nodes.min(d);
+        let at: Vec<(Id, Vec3)> = who
+            .iter()
+            .map(|w| {
+                let p = c.body(*w).expect("the body").pose;
+                (p.frame.node, up_to(&bodies.town.tree, ground, p.frame.node, p.position))
+            })
+            .collect();
+        for (x, (na, qa)) in at.iter().enumerate() {
+            for (nb, qb) in &at[x + 1..] {
+                let d = (i128::from(qa.x - qb.x).pow(2) + i128::from(qa.z - qb.z).pow(2)).isqrt() as i64;
+                nearest = nearest.min((d, tick));
+                if na != nb {
+                    apart_nodes = apart_nodes.min((d, tick));
+                }
+            }
         }
-        if done.len() == 2 {
+        if done.len() == who.len() {
             break;
         }
     }
+    let arrived = done.values().filter(|r| r.is_ok()).count();
     println!(
-        "#6719 doorway {:?}: the walks {done:?}; nearest the two came {nearest} um, {apart_nodes} um on two nodes",
-        link
+        "#6719 doorway {link:?}: {arrived} of {} walks arrived {done:?}; the nearest two came {nearest:?} (um, tick), {apart_nodes:?} on two nodes",
+        who.len()
     );
-    assert_eq!(done.get(&id(101)), Some(&Ok(())), "the walk in arrives");
-    assert_eq!(done.get(&id(102)), Some(&Ok(())), "the walk out arrives");
+    assert_eq!(arrived, who.len(), "every walk arrives: {done:?}");
     assert!(
-        nearest >= APART,
-        "the two walkers kept two bodies' room through the doorway: {nearest} um ({apart_nodes} um on two nodes)"
+        nearest.0 >= APART,
+        "the walkers kept two bodies' room through the doorway: {nearest:?} ({apart_nodes:?} on two nodes)"
     );
 }
