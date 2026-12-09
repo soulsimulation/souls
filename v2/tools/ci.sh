@@ -401,9 +401,10 @@ client_steps() {
 # lists as supported), fetched by hash from its served set into an empty folder, pairs, looks, finds, acts and answers
 # its owner, in the shape its served skill.md gives, and gets words kept for it while it was stopped (#6535). Never
 # this tree's client source.
+# #7175: on Eden's district, an owner's "sit on the bench by the pond" comes with a first meant act that is done.
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
 step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
-  node --test client/test/compat/pinned/walk.test.mjs'
+  node --test client/test/compat/pinned/walk.test.mjs client/test/compat/pinned/meant.test.mjs'
 # The client's library by build hash (R5, #2699): cached or downloaded, refused by name, run in a worker with a limit.
 step client-sync node --test client/src/sync/*.test.mjs
 # The resident daemon (R6, #2700): ten forced drops against the real gateway and the world's end of it (I4); R5b's resync after a long cut.
