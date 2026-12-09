@@ -1690,7 +1690,7 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
     let mut started = b.start(Vec::new());
     // P4e: the far request's way crosses the first body gliding onto the near slot, so it is held in place until
     // that body is in its seat, then committed with the far slot's own reach. #7253: out of that reach, it walks to the
-    // far slot's stand point first, under its own intent, and is not answered yet.
+    // far slot's stand point first, under its own intent: started, its sit asked again where it ends.
     let mut t = 50_000;
     let walks = |b: &Bodies| b.moving(people[1]) == Some(soul(41_001));
     while first_is_near && started.len() < 2 && !walks(&b) && t < 1_000_000 {
@@ -1705,11 +1705,7 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
         started[0]
     );
     if first_is_near {
-        assert_eq!(
-            started.len(),
-            1,
-            "the far request is not answered: {started:?}"
-        );
+        assert_eq!(started[1], (soul(41_001), Ok(())), "its walk started");
         assert!(
             walks(&b),
             "the next request cannot reuse the occupied near slot's distance for the far free slot: it walks to it"

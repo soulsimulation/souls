@@ -343,6 +343,9 @@ pub struct Bodies {
     /// (#7253: as a form's sit walks to its seat), by intent: the thing and the stance. Kept until the sit is answered:
     /// once its walk has ended it is asked once more, and answered however it goes.
     approach: BTreeMap<Id, (Id, Stance)>,
+    /// Those walks sent since the world last asked its new walks' places, `(body, intent)`: their places are asked with
+    /// the gateway's walks of the same tick (#4974).
+    approach_sent: Vec<(Id, Id)>,
     /// Every body's interest set (B11, R4), kept as the bodies move.
     hearing: Hearing,
     /// The utterances started since the world last took them, each with its speaker, its record (hearers resolved
@@ -619,6 +622,7 @@ impl Bodies {
             reached: BTreeMap::new(),
             waiting: Vec::new(),
             approach: BTreeMap::new(),
+            approach_sent: Vec::new(),
             // The controller's input log is a test's: a served world keeps its inputs in its own log (#2803).
             runner: {
                 let mut runner = Runner::new(tick);
@@ -2003,7 +2007,11 @@ impl Bodies {
 
     /// The walks whose target or end distance is still kept: none once every walk has ended and been written.
     pub fn walks_kept(&self) -> usize {
-        self.walked_to.len() + self.away_of.len() + self.walked_again.len() + self.held_off_by.len()
+        self.walked_to.len()
+            + self.away_of.len()
+            + self.walked_again.len()
+            + self.held_off_by.len()
+            + self.approach.len()
     }
 
     /// Who has taken point `p` of node `node` (µm) from `body`'s walk to it (#5619): another body whose granted place,
@@ -2337,6 +2345,7 @@ impl Bodies {
         // The asks waiting from earlier ticks whose reach is back are committed; the new asks' reach goes to the
         // planner, for a later tick.
         out.extend(self.commit_waiting());
+        walked.append(&mut self.approach_sent);
         let pairs: Vec<(Id, Id, Id)> = asked
             .iter()
             .filter_map(|w| Some((w.body, w.place?, w.id)))
@@ -2470,6 +2479,9 @@ impl Bodies {
                 && self.walk_to_place(id, body, thing, slot)
             {
                 self.approach.insert(id, (thing, stance));
+                self.approach_sent.push((body, id));
+                // Started: the world watches it as it does a gateway walk, to its route's own deadline.
+                out.push((id, Ok(())));
                 continue;
             }
             self.approach.remove(&id);
@@ -2478,8 +2490,8 @@ impl Bodies {
         out
     }
 
-    /// #7253: sends `body` under intent `id` to the stand point of `thing`'s place `slot` (its nearest free one when
-    /// none is bound), a walk as an intent's to a point. Whether it was sent.
+    /// #7253: sends `body` under intent `id` to the stand point of `thing`'s place `slot` (its first place when none is
+    /// bound), a walk as an intent's to a point. Whether it was sent.
     fn walk_to_place(&mut self, id: Id, body: Id, thing: Id, slot: Option<u64>) -> bool {
         let Some((floor, to)) = self
             .slots
@@ -2995,6 +3007,10 @@ impl Bodies {
         if let Some(i) = open {
             self.walked_to.remove(&i);
             self.away_of.remove(&i);
+            self.approach.remove(&i);
+        }
+        for w in self.waiting.iter().filter(|w| w.body == r.body) {
+            self.approach.remove(&w.id);
         }
         self.logged.remove(&r.body);
         self.crossed.remove(&r.body);
