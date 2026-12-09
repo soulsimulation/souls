@@ -175,3 +175,88 @@ fn c33_a_row_written_before_standing_slots_still_restarts_seated() {
     let r = world(&Placed::from([(body(), (pose_back, None))]), 0).expect("the world");
     assert_eq!(r.slots.stance(body()), Some(Stance::Sit));
 }
+
+/// #7292: a restart whose log has a body seated off every place of a slot of several (mid move over, #7265) with no
+/// kept place to hand it back to is never guessed into one: `restore` refuses `place-unkept`, and the world starts the
+/// body as a served world adds it, at its seat's stand point on a point it may stand on, named `resume-stood`. The
+/// world keeps running: the body steps with it and its row is written again.
+#[test]
+fn i7292_a_restart_with_no_kept_place_stands_the_body_at_its_seats_stand_point() {
+    let (town, ground) = town();
+    let place = Place::from_value(&decode(&fixture_bytes(SLOT).unwrap()).unwrap().value).unwrap();
+    let slot = place.slot;
+    let seat = PlaceAt {
+        thing: thing(),
+        place,
+        point: Vec3::new(-38_000_000, 450_000, 30_000_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        // Two places, 600 mm apart.
+        more: vec![Vec3::new(600_000, 0, 0)],
+        turns: Vec::new(),
+    };
+    let stand = seat.stand().expect("the seat's stand point");
+    let placed = Placed::from([(
+        body(),
+        (
+            Pose {
+                frame: Frame {
+                    node: thing(),
+                    slot: Some(slot),
+                },
+                // Half way between its two places, as a move over cut by the restart leaves it.
+                position: Vec3::new(300_000, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            Some(Stance::Sit),
+        ),
+    )]);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    // Added as a served world's start adds a body the log had seated (`serve`'s `recorded_body`): at a point it may
+    // stand on near its seat's stand point.
+    let first = worldd::bodies::legal_near(
+        &town,
+        &town.surfaces[&ground],
+        body(),
+        frame,
+        stand,
+        Quat::IDENTITY,
+        replica::kinds::sizes::Build::STANDARD,
+    )
+    .unwrap();
+    let mut b = Bodies::new(town, TICK).expect("the bodies");
+    b.add_body_at(humanoid(), first, &placed)
+        .expect("it starts");
+    b.add_place(seat).expect("the seat");
+    let refused = b.seat_placed(&placed, &Default::default(), 0);
+    println!("#7292 restart with no kept place: {refused:?}");
+    assert_eq!(refused.len(), 1, "not seated again: {refused:?}");
+    assert_eq!(refused[0].1.name, "place-unkept", "never a guess");
+    assert_eq!(b.resumed, vec![(body(), "resume-stood")]);
+    assert_eq!(b.slots.held_by(body()), None, "no place of the seat held");
+    b.begin(0);
+    let mut now = 0;
+    for _ in 0..20 {
+        now += TICK;
+        b.step(now);
+    }
+    let p = b.runner.controller.body(body()).unwrap().pose;
+    println!("#7292 stands at {p:?}, the stand point {stand:?}");
+    assert_eq!(p.frame, frame, "on the ground");
+    assert!(
+        matches!(p.support, Support::Surface { .. }),
+        "standing: {p:?}"
+    );
+    assert!(
+        (p.position.x - stand.x).abs() <= 1_000 && (p.position.z - stand.z).abs() <= 1_000,
+        "at its seat's stand point: {p:?}"
+    );
+    assert!(
+        b.moved().iter().any(|row| row.0 == body()),
+        "the world runs on: its row is written again"
+    );
+}
