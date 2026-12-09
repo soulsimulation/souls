@@ -67,7 +67,7 @@
 //! table's holds a thing, as a child of that slot in the tree. [`Slots::occupant`] answers who is in a slot for both,
 //! so a thing is never put into a seat a body holds, and take and put refuse a filled slot by one name.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::bodies::{Class, SkillShape, Want};
 use replica::effects::Refusal;
@@ -1315,11 +1315,14 @@ impl Slots {
             .collect()
     }
 
-    /// Everyone holding a seat of `thing`, by slot and place.
+    /// Everyone holding a seat of `thing`, by slot and place, each once: a body moving over between two places of
+    /// the thing holds both until contact (#7265), and is named at the first (#7292).
     pub fn holders(&self, thing: Id) -> Vec<Id> {
+        let mut seen = BTreeSet::new();
         self.held
             .range((thing, 0, 0)..=(thing, u64::MAX, u32::MAX))
             .map(|(_, h)| h.body)
+            .filter(|b| seen.insert(*b))
             .collect()
     }
 
@@ -1487,9 +1490,13 @@ impl Slots {
         Some((key.0, under_way))
     }
 
-    /// Seats held.
+    /// The bodies holding a seat, each once (#7292: a body moving over holds two places until contact).
     pub fn len(&self) -> usize {
-        self.held.len()
+        self.held
+            .values()
+            .map(|h| h.body)
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -2287,8 +2294,9 @@ impl Slots {
     }
 
     /// The first body other than `body` within [`crate::controller::LANDING_ROOM`] of the line from `a` to `b` (x and z,
-    /// µm, on `floor`'s frame), standing on that floor or held in a seat there (at its place), and whether it moves:
-    /// what a move over between two places of a thing would pass through (#7265).
+    /// µm, on `floor`'s frame), standing on that floor or held in a seat there (where it is in its slot's frame: at
+    /// its place, or on its way for a body moving over, #7292), and whether it moves: what a move over between two
+    /// places of a thing would pass through (#7265).
     fn in_the_way(
         &self,
         c: &Controller,
@@ -2312,9 +2320,21 @@ impl Slots {
             .map(|(o, _)| o)
             .filter(|&o| o != body)
             .filter_map(|o| match self.by_body.get(&o) {
+                // Where it is (#7292): its pose in the frame of the slot it is in, which a body moving over glides
+                // in until contact; else its place's spot.
                 Some(&k) => {
-                    let p = self.places.get(&seat_of(k))?;
-                    let d = p.facing.rotate(p.spot(k.2)).ok()?;
+                    let here = c.body(o).and_then(|b| {
+                        let q = b.pose;
+                        Some((self.places.get(&(q.frame.node, q.frame.slot?))?, q.position))
+                    });
+                    let (p, at) = match here {
+                        Some(h) => h,
+                        None => {
+                            let p = self.places.get(&seat_of(k))?;
+                            (p, p.spot(k.2))
+                        }
+                    };
+                    let d = p.facing.rotate(at).ok()?;
                     Some((o, [p.point.x + d.x, p.point.z + d.z]))
                 }
                 None => {

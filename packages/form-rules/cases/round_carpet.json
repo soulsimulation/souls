@@ -38,6 +38,47 @@
    }
   },
   {
+   "name": "sit_naming_no_seat_takes_the_free_one",
+   "act": {
+    "this": "c1",
+    "form": "sit"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:round_carpet",
+      "slots": {
+       "seat_1": [
+        "b2"
+       ],
+       "seat_2": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
    "name": "sit_when_taken",
    "act": {
     "this": "c1",

@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 
 use replica::effects::{Change, Event, Refusal, read_id};
 use replica::encode::{Name, Value};
-use replica::host::{Answer, Ask, F_GIVES_WAY, Host, Near, Progress, Seen, Skill};
+use replica::host::{
+    Answer, Ask, F_GIVES_WAY, F_TURNS, F_WAITING, Host, Near, Progress, Seen, Skill,
+};
 use replica::ids::{Id, Scope};
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
@@ -37,11 +39,15 @@ struct Was {
     fields: BTreeMap<u64, Value>,
 }
 
-/// One body's view of the strip for one tick: itself now, the others as they were.
+/// No link on the strip.
+const NO_LINKS: BTreeMap<Id, BTreeMap<u64, Value>> = BTreeMap::new();
+
+/// One body's view of the strip for one tick: itself now, the others as they were, and the links' fields.
 struct Strip<'a> {
     body: Id,
     now: Micros,
     was: &'a BTreeMap<Id, Was>,
+    links: &'a BTreeMap<Id, BTreeMap<u64, Value>>,
     input: Option<ControllerInput>,
     set: Vec<(u64, Value)>,
 }
@@ -54,6 +60,15 @@ impl Host for Strip<'_> {
         self.body
     }
     fn read(&self, node: Id) -> Option<Seen> {
+        if let Some(fields) = self.links.get(&node) {
+            return Some(Seen {
+                id: node,
+                kind: Name::new("souls:link").expect("a name"),
+                parent: None,
+                position: Vec3::ZERO,
+                fields: fields.clone(),
+            });
+        }
         let w = self.was.get(&node)?;
         Some(Seen {
             id: node,
@@ -155,6 +170,7 @@ fn c6775_the_one_named_passes_one_radius_and_slack_off_and_one_not_named_is_held
                 body: a,
                 now,
                 was: &was,
+                links: &NO_LINKS,
                 input: None,
                 set: Vec::new(),
             };
@@ -235,6 +251,7 @@ fn held_by_one_that_never_passes(shuffles: bool) -> (i64, i64, i64, bool) {
             body: b,
             now,
             was: &was,
+            links: &NO_LINKS,
             input: None,
             set: Vec::new(),
         };
@@ -314,4 +331,128 @@ fn c6775_one_that_stands_still_holds_the_giver_give_ticks_and_once() {
         "it gives way {GIVE} ticks, and once: from {first} to {last}, {count} ticks"
     );
     assert!(!named, "the mark is off at the end");
+}
+
+/// #7122: a walker (id 2) held head-on, with no way round, by a body (id 1) that came toward it and stands, on the
+/// strip by a link taken in turns that lets nobody in, its end at x 3 m. The walker walks to that link to wait its
+/// turn when `to_link` (marked waiting from its first step: within `MARK` of the link's end, not yet in its queue), or
+/// past it along the strip; the body stands marked waiting for that link when `marked`. Returns the first tick the
+/// walker named the body as given way to, if it did.
+fn held_by_a_link(to_link: bool, marked: bool) -> Option<i64> {
+    let (a, b, link) = (id(1), id(2), id(99));
+    let links = BTreeMap::from([(link, BTreeMap::from([(F_TURNS, Value::Uint(1))]))]);
+    let mut was: BTreeMap<Id, Was> = [(a, Vec3::new(800_000 + IN * STEP, 0, 0)), (b, Vec3::ZERO)]
+        .into_iter()
+        .map(|(i, at)| {
+            let mut fields = BTreeMap::new();
+            if marked && i == a {
+                fields.insert(
+                    F_WAITING,
+                    Value::Array(vec![link.to_value(), Value::Uint(2_200_000)]),
+                );
+            }
+            (
+                i,
+                Was {
+                    at,
+                    velocity: Vec3::ZERO,
+                    fields,
+                },
+            )
+        })
+        .collect();
+    let end = Vec3::new(3_000_000, 0, 0);
+    let on = Vec3::new(8_000_000, 0, 0);
+    let legs = if to_link {
+        vec![
+            Leg {
+                to: end,
+                link: Some(link),
+            },
+            Leg { to: on, link: None },
+        ]
+    } else {
+        vec![Leg { to: on, link: None }]
+    };
+    let mut run = Route::new(legs, SPEED, TICK);
+    let (mut first, mut now) = (None, 0);
+    for tick in 0..200i64 {
+        let mut next = was.clone();
+        let mut host = Strip {
+            body: b,
+            now,
+            was: &was,
+            links: &links,
+            input: None,
+            set: Vec::new(),
+        };
+        run.step(&mut host);
+        let me = next.get_mut(&b).expect("a body");
+        for (f, to) in host.set {
+            me.fields.insert(f, to);
+        }
+        let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
+        let at = Vec3::new(
+            me.at.x + v.x * TICK / 1_000_000,
+            0,
+            me.at.z + v.z * TICK / 1_000_000,
+        );
+        if at.z.abs() <= HALF && at != me.at {
+            (me.at, me.velocity) = (at, v);
+        } else {
+            me.velocity = Vec3::ZERO;
+        }
+        // It comes toward the walker the first ticks (out of the link, or along to it), then stands.
+        let other = next.get_mut(&a).expect("a body");
+        if tick < IN {
+            other.at.x -= STEP;
+            other.velocity = Vec3::new(-SPEED, 0, 0);
+        } else {
+            other.velocity = Vec3::ZERO;
+        }
+        was = next;
+        now += TICK;
+        if to_link && tick == 0 {
+            assert!(
+                matches!(was[&b].fields.get(&F_WAITING), Some(Value::Array(m)) if !m.is_empty()),
+                "the walker to the link marks itself waiting from its first step"
+            );
+        }
+        if first.is_none()
+            && was[&b]
+                .fields
+                .get(&F_GIVES_WAY)
+                .and_then(|v| read_id(v).ok())
+                == Some(a)
+        {
+            first = Some(tick);
+        }
+    }
+    first
+}
+
+/// #7122: by a link taken in turns, the higher id gives way to one that came head-on, whether it is on its way to wait
+/// its turn there itself or the other stands marked waiting for that link on its way back; one waiting at the very
+/// link this walker waits for is that link's queue, and it is not given way to (the link keeps its own turns).
+#[test]
+fn c7122_by_a_link_taken_in_turns_the_higher_id_gives_way_until_the_queue() {
+    let going = held_by_a_link(true, false);
+    let past_one_waiting = held_by_a_link(false, true);
+    let queue = held_by_a_link(true, true);
+    println!(
+        "#7122 strip by a link: the walker to the link gave way at tick {going:?}; one going past a body marked \
+         waiting, at tick {past_one_waiting:?}; one in that body's queue, at tick {queue:?}"
+    );
+    assert!(
+        going.is_some(),
+        "a walker on its way to wait its turn gives way"
+    );
+    assert!(
+        past_one_waiting.is_some(),
+        "a walker gives way to one marked waiting that came head-on"
+    );
+    assert!(
+        queue.is_none(),
+        "one waiting for the same link is the queue: not given way to"
+    );
 }

@@ -121,7 +121,8 @@ function runChain(chain, ctx, state) {
     if ('read' in s) {
       const e = kinds[kindOf(s.read)];
       if (!e) missing.push(`entry ${kindOf(s.read)}`);
-      else if (s.field === 'stock' ? !e.stock : s.field !== undefined && !e.state?.[s.field]) missing.push(`${s.field === 'stock' ? 'stock' : 'field ' + s.field} of ${e.kind}`);
+      // A read names a field, the stock, or a link (who holds it: the piano's player, #7377).
+      else if (s.field === 'stock' ? !e.stock : s.field !== undefined && !e.state?.[s.field] && !e.links?.[s.field]) missing.push(`${s.field === 'stock' ? 'stock' : 'field ' + s.field} of ${e.kind}`);
       continue;
     }
     const self = s.this ?? 'me', kind = kindOf(self), entry = kinds[kind];
@@ -209,7 +210,8 @@ export function judge(ask, kinds, moves) {
     }
   }
   if (missing.length || refused) return {n: ask.n, group: ask.group, ok: false, missing, refused};
-  const r = runChain(ask.chain, {kinds, things}, {actor: 'me', nodes, moves});
+  // At the world's start: a timed field (a planter's water) is read, and a can poured on it, at time 0 (#7264).
+  const r = runChain(ask.chain, {kinds, things}, {actor: 'me', nodes, moves, now_us: 0});
   return {n: ask.n, group: ask.group, ok: !r.missing.length && !r.refused, missing: r.missing, refused: r.refused};
 }
 
