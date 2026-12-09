@@ -45,7 +45,7 @@
     {"def": "core/woodland@1", "placed": 154, "entry": "eden:woodland", "forms": "own", "pr": 3060},
     {"def": "core/dresser@1", "placed": 149, "entry": "eden:dresser", "forms": "own", "pr": 3043, "state": {"open": "default", "garments": "default"}},
     {"def": "core/bed@1", "placed": 117, "entry": "eden:bed", "forms": "own", "pr": 3039, "state": {"covers": "default"}},
-    {"def": "core/sofa@1", "placed": 114, "entry": "eden:sofa", "forms": "own", "pr": 3039, "state": {"cushions": "default"}},
+    {"def": "core/sofa@1", "placed": 114, "entry": "eden:sofa", "forms": "own", "pr": 7268, "state": {"cushions": "default"}},
     {"def": "core/workbench@1", "placed": 112, "entry": "eden:workbench", "forms": "own", "pr": 3038, "state": {"shavings": "default"}},
     {"def": "core/round-table@1", "placed": 110, "entry": "eden:round_table", "forms": "own", "pr": 3038, "state": {"clean": "default"}},
     {"def": "core/bench-seat@1", "placed": 109, "entry": "eden:bench_seat", "forms": "own", "pr": 3039},
