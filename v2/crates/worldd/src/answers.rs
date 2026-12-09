@@ -6241,12 +6241,26 @@ impl Clock {
             };
             self.next_intent += 1;
             // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
-            let at = engine::on_plan(k.place, k.heading);
             let turn = match (finish, k.led.turn) {
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };
+            // #7181: a walk whose ends go beyond their places takes each place from where it begins to where it ends by
+            // the share of the way the front has walked to its goal, as a turn does: the crew's node, between its ends,
+            // keeps to the front's line.
+            let (from, beyond) = match (turn, k.led.goal) {
+                (None, Some(g)) if !finish && k.start != k.place => (k.start, Some([g.x, g.z])),
+                _ => (k.place, None),
+            };
+            let at = engine::on_plan(from, k.heading);
             let mut parameters = BTreeMap::from([(4, Value::Array(vec![int(at[0]), int(at[1])]))]);
+            if let Some(goal) = beyond {
+                let end = engine::on_plan(k.place, k.heading);
+                parameters.insert(
+                    5,
+                    Value::Array(vec![int(goal[0]), int(goal[1]), int(end[0]), int(end[1])]),
+                );
+            }
             if let Some((goal, h)) = turn {
                 let end = engine::on_plan(k.place, h);
                 parameters.insert(
@@ -6271,8 +6285,15 @@ impl Clock {
             };
             match crate::orders::accept(b, &order, walker, id, now) {
                 Ok(()) => {
-                    self.carry_follows
-                        .insert((a, walker), (id, walk, turn.is_some() && !finish, k.place));
+                    self.carry_follows.insert(
+                        (a, walker),
+                        (
+                            id,
+                            walk,
+                            (turn.is_some() || beyond.is_some()) && !finish,
+                            k.place,
+                        ),
+                    );
                 }
                 Err(r) => eprintln!(
                     "worldd: {}'s place in its carry was refused: {r}",

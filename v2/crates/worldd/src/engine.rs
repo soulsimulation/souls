@@ -516,6 +516,9 @@ pub struct Keeps {
     pub walker: Id,
     pub soul: Id,
     pub place: [i64; 2],
+    /// Its place where the leader's walk begins, as `place` (#7181): `place` but for a walk whose ends go beyond their
+    /// places ([`Led::out`]), which they do by the share of the way the leader has walked.
+    pub start: [i64; 2],
     pub heading: [i64; 2],
     pub led: Led,
 }
@@ -3248,10 +3251,7 @@ impl Engine {
                     apart.push(*activity);
                     // #5441: who is off its place, how far, and what is in its way.
                     let lead = self.led.get(activity).map(|l| l.front);
-                    let span = self
-                        .led
-                        .get(activity)
-                        .map_or(carry.span, |l| led_span(carry, l));
+                    let span = span_now(carry, self.led.get(activity), self::apart(f, k));
                     let o = off_place((span, &carry.sides), [(fb, f), (kb, k)], &sides, lead);
                     let thing = in_the_way(tr, carry.ground, *activity, o.at, o.place);
                     offs.insert(*activity, (o, thing));
@@ -6591,38 +6591,44 @@ impl Engine {
             // Each place from the carry's middle (#5373: kept from its leader, whoever it is): the front half its span
             // ahead, the back half behind, each side where it stood at the lift or take.
             let members = self.activities.members(*a).unwrap_or(&[]);
-            // #7181: both ends stand beyond their places on this walk ([`Led::out`]).
-            let from_middle = |k: usize, body: Id| match k {
-                0 => Some([carry.span / 2 + led.out, 0]),
-                1 => Some([-carry.span / 2 - led.out, 0]),
+            // #7181: both ends stand `out` beyond their places, by the walk's end ([`Led::out`]).
+            let from_middle = |k: usize, body: Id, out: i64| match k {
+                0 => Some([carry.span / 2 + out, 0]),
+                1 => Some([-carry.span / 2 - out, 0]),
                 _ => carry
                     .sides
                     .iter()
                     .find(|(s, _)| *s == body)
                     .map(|(_, p)| *p),
             };
-            let Some(lead) = members
-                .iter()
-                .enumerate()
-                .find(|(_, m)| m.body == led.front)
-                .and_then(|(k, m)| from_middle(k, m.body))
-            else {
+            let lead = |out: i64| {
+                members
+                    .iter()
+                    .enumerate()
+                    .find(|(_, m)| m.body == led.front)
+                    .and_then(|(k, m)| from_middle(k, m.body, out))
+            };
+            let (Some(lead), Some(lead0)) = (lead(led.out), lead(0)) else {
                 continue;
             };
             for (k, m) in members.iter().enumerate() {
                 if m.body == led.front {
                     continue;
                 }
-                let Some(at) = from_middle(k, m.body) else {
+                let (Some(at), Some(at0)) =
+                    (from_middle(k, m.body, led.out), from_middle(k, m.body, 0))
+                else {
                     continue;
                 };
                 let place = [at[0] - lead[0], at[1] - lead[1]];
+                let start = [at0[0] - lead0[0], at0[1] - lead0[1]];
                 out.push(Keeps {
                     activity: *a,
                     front: led.front,
                     walker: m.body,
                     soul: m.soul,
                     place,
+                    start,
                     heading,
                     led: *led,
                 });
@@ -6641,9 +6647,7 @@ impl Engine {
         let sides = carry.sides.iter().filter_map(|(b, _)| at(b)).collect();
         Some(off_place(
             (
-                self.led
-                    .get(&activity)
-                    .map_or(carry.span, |l| led_span(carry, l)),
+                span_now(carry, self.led.get(&activity), apart(f, k)),
                 &carry.sides,
             ),
             [(fb, f), (kb, k)],
@@ -7252,6 +7256,12 @@ fn goal_ends(carry: &Carry, led: &Led, front: Id, now: Ends) -> Option<(Ends, bo
 /// their places as far as the walk has them ([`Led::out`], #7181).
 fn led_span(carry: &Carry, led: &Led) -> i64 {
     carry.span + 2 * led.out
+}
+
+/// The span a led carry's ends keep now, standing `now` apart, µm: their span at the lift or take, or as far beyond as
+/// the walk takes them ([`led_span`]), whichever is nearest (#7181: they go beyond by the share of the way walked).
+fn span_now(carry: &Carry, led: Option<&Led>, now: i64) -> i64 {
+    led.map_or(carry.span, |l| now.clamp(carry.span, led_span(carry, l)))
 }
 
 /// [`goal_ends`]'s carriers' ends as the ends of the held outline there (#6152, `Carry::held_ends`): about the node its
