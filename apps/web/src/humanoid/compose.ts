@@ -14,6 +14,7 @@ import {BASE} from '../base-path.ts';
 import {withRetry, type RetryOptions} from '../../../../mars/viewer/lib/retry.ts';
 import {hairPieces, isRecipeHair, type HairRig} from './hair.ts';
 import {LONG_HAIR} from './hair-long.ts';
+import {toneHair} from './hair-tone.ts';
 import {hatPieces, glassesPieces, bagPieces, skinned, facialHairLayers, facialHairPieces, HAT_HIDES, maskLayer, scarfWrap, scarfEndPieces, gloveLayer, earringPieces, necklacePieces, type HeadFit} from './props.ts';
 
 type Landmarks = {min: number[]; max: number[]; cz?: number; rx?: number; rz?: number; top?: number; eye?: [number, number, number]; eyeX?: number; templeX?: number; back?: number; front?: number};
@@ -169,7 +170,7 @@ export function mergeBodyParts(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   let at = 0; merged.userData.parts = geos.map((g, i) => { const part = { name: PART_NAMES[i], start: at, count: g.index!.count }; at += g.index!.count; return part; });
   merged.name = 'body'; return merged;
 }
-const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hairTexture, ...(isRecipeHair(look.hair, LONG_HAIR) ? [look.top] : []), look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look), look.faceWidth, look.faceLength, jawOf(look), look.facialHair === 'beard' ? look.beardLength : 0.35];
+const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hairTexture, look.hairTone, ...(isRecipeHair(look.hair, LONG_HAIR) ? [look.top] : []), look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look), look.faceWidth, look.faceLength, jawOf(look), look.facialHair === 'beard' ? look.beardLength : 0.35];
 const topKey = (look: Look) => ['top', look.frame, look.top, look.bag, look.gloves, look.scarf, necklace(look), ...topGarments(look)];
 export type KitReader = (url: string) => Promise<ArrayBuffer>;
 let shared: HumanoidKit | null = null;
@@ -260,7 +261,8 @@ export class HumanoidKit {
         layers.push(...hairPieces(look.hair, look, face, fit, hr, LONG_HAIR, hidden).map(g => hidden ? withoutFlag(g, HIDE_UNDER_HAT) : g));
       }
       const geo = mergeParts([face, ...(hair ? [HAT_HIDES[look.hat] !== 'none' || gear ? withoutFlag(hair, HIDE_UNDER_HAT) : hair] : []), ...pieces, ...layers]);
-      return scaleHead(geo, [look.headSize * look.faceWidth, look.headSize * look.faceLength, look.headSize], fr.joints.head, fr.index.head);
+      // looks T7: two-tone hair repaints the hair (kit or recipe) into the hair2 slot by region
+      return scaleHead(toneHair(geo, look.hairTone, lf.eye?.[1] ?? fr.joints.head[1] + 0.07), [look.headSize * look.faceWidth, look.headSize * look.faceLength, look.headSize], fr.joints.head, fr.index.head);
     });
   }
   private top(look: Look): Promise<THREE.BufferGeometry> {

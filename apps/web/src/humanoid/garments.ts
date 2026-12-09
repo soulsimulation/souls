@@ -38,15 +38,16 @@ function scaleFrom(p: THREE.Vector3, k: number, c: Chain | null, axis?: THREE.Ve
   p.addScaledVector(off, k);
 }
 
-/** What a repaint turns: cloth (not soles unless `soles`) to skin, or skin to the given cloth [slot, role]. */
-type Paint = {from: 'cloth'; soles?: boolean} | {from: 'skin'; to: [number, number]};
+/** What a repaint turns: cloth (not soles unless `soles`) to skin, skin to the given cloth [slot, role], or the given
+ *  palette slots to another slot (role and roughness kept: two-tone hair, hair-tone.ts). */
+export type Paint = {from: 'cloth'; soles?: boolean} | {from: 'skin'; to: [number, number]} | {from: 'slots'; slots: readonly number[]; to: number};
 const SKIN_PAINT: Paint = {from: 'cloth'};
 /** Repaint whole triangles that `cut` picks (by centroid and the vertices' dominant bones) from cloth to skin (or skin to
  *  cloth), moving each repainted vertex by `move`. Vertices shared with kept triangles are split, so no triangle blends two
  *  palette slots; no triangle is added. Returns `g` itself when nothing is picked. */
 export function repaint(g: THREE.BufferGeometry, cut: (centroid: THREE.Vector3, bones: number[]) => boolean, move: (p: THREE.Vector3, bone: number) => void, paint: Paint = SKIN_PAINT): THREE.BufferGeometry {
-  const from = (i: number) => paint.from === 'skin' ? isSkinSlot(g.attributes.hinfo.getX(i)) : !isSkinSlot(g.attributes.hinfo.getX(i)) && (paint.soles || g.attributes.hinfo.getY(i) !== SOLE_ROLE);
-  const [slot, role, rough] = paint.from === 'skin' ? [...paint.to, 230] : [SKIN, SKIN_ROLE, SKIN_ROUGH];
+  const from = (i: number) => paint.from === 'slots' ? paint.slots.includes(g.attributes.hinfo.getX(i)) : paint.from === 'skin' ? isSkinSlot(g.attributes.hinfo.getX(i)) : !isSkinSlot(g.attributes.hinfo.getX(i)) && (paint.soles || g.attributes.hinfo.getY(i) !== SOLE_ROLE);
+  const [slot, role, rough] = paint.from === 'slots' ? [paint.to, -1, -1] : paint.from === 'skin' ? [...paint.to, 230] : [SKIN, SKIN_ROLE, SKIN_ROUGH];
   const P = g.attributes.position, I = g.index!, n = P.count;
   const mark = new Uint8Array(n), cutTri = new Uint8Array(I.count / 3), c = new THREE.Vector3(), v = new THREE.Vector3();
   for (let t = 0; t < I.count; t += 3) {
@@ -62,7 +63,7 @@ export function repaint(g: THREE.BufferGeometry, cut: (centroid: THREE.Vector3, 
   for (let t = 0; t < I.count; t++) {
     const i = I.getX(t), j = cutTri[Math.floor(t / 3)] ? dup.get(i) ?? i : i; index[t] = j;
     if (!cutTri[Math.floor(t / 3)] || moved[j]) continue;
-    moved[j] = 1; OH.setX(j, slot); OH.setY(j, role); OH.setZ(j, rough);
+    moved[j] = 1; OH.setX(j, slot); if (role >= 0) { OH.setY(j, role); OH.setZ(j, rough); }
     v.fromBufferAttribute(OP, j); move(v, dominant(g, i)); OP.setXYZ(j, v.x, v.y, v.z);
   }
   out.setIndex(new THREE.BufferAttribute(index, 1)); out.userData = {...g.userData, cut: true};
