@@ -136,6 +136,7 @@ jobs:
           tools/speed/texture-storage.test.mjs
           tools/speed/profile-arrival.test.mjs
           tools/first-day/first-day.test.mjs
+          tools/worlds/purpose.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
