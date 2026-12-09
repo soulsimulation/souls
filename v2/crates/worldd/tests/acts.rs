@@ -83,6 +83,8 @@ const PLANTER: &str = "test:planter";
 const MARS_CAN: &str = "mars:can";
 const MARS_SINK: &str = "mars:sink";
 const KETTLE: &str = "test:kettle";
+/// #7192: a seat of two places that two forms take, as Eden's sofa's `sit` and `flop` do.
+const SOFA: &str = "test:sofa";
 
 /// The kinds in pinned order: (plain name, full name).
 fn kinds() -> Vec<(&'static str, String)> {
@@ -106,6 +108,7 @@ fn kinds() -> Vec<(&'static str, String)> {
         MARS_CAN,
         MARS_SINK,
         KETTLE,
+        SOFA,
     ]
     .iter()
     .enumerate()
@@ -333,6 +336,15 @@ fn tree_rules() -> TreeRules {
                 },
             ),
             (
+                fullname(SOFA),
+                Kind {
+                    slots: (1..=2)
+                        .map(|s| (s, BTreeSet::from(["family".to_owned()])))
+                        .collect(),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            (
                 fullname(BAR),
                 Kind {
                     slots: BTreeMap::from([
@@ -524,6 +536,7 @@ fn entries() -> Json {
         (LIFT.into(), lift_entry()),
         (WHEEL.into(), wheel_entry()),
         (BAR.into(), bar_entry()),
+        (SOFA.into(), sofa_entry()),
     ])
 }
 
@@ -579,6 +592,7 @@ fn built() -> Vec<(Id, Change)> {
         create(near_can(), CAN, g, south(1_500_000)),
         create(circle(), CIRCLE, g, circle_at()),
         create(bar(), BAR, g, bar_at()),
+        create(sofa(), SOFA, g, sofa_at()),
         create(lift(), LIFT, g, lift_at()),
         create(wheel(), WHEEL, g, wheel_at()),
         // W14 (#4090), east of the first walker: the Mars can within its reach, the planter, the Mars sink and the
@@ -671,6 +685,9 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
     b.add_body(humanoid(), p2)?;
     b.add_place(circle_place(ground))?;
     for p in bar_places(ground) {
+        b.add_place(p)?;
+    }
+    for p in sofa_places(ground) {
         b.add_place(p)?;
     }
     let (cabin, r) = lift_place(ground);
@@ -775,6 +792,59 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
                 stand: [0, 600_000],
             },
             point: Vec3::new(bar_at().x, 0, bar_at().z + dz),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .collect()
+}
+
+/// #7192: a sofa of two seats 5 m west of the first walker, facing +z, each seat 450 mm up with its front 640 mm ahead.
+fn sofa() -> Id {
+    id(70)
+}
+fn sofa_at() -> Vec3 {
+    Vec3::new(-45_000_000, 0, 30_000_000)
+}
+fn sofa_entry() -> Json {
+    // `posture`: the step that takes the seat, a sit, or a lie along it (#7272).
+    let take = |event: &str, posture: &str| {
+        format!(
+            r#"{{ "who": "anyone", "starts": "act",
+          "takes": {{ "seat": {{ "type": "slot",
+            "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+          "needs": [{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
+          "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "{posture}", "slot": {{ "arg": "seat" }} }}],
+          "effects": [{{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "{event}" }}] }}"#
+        )
+    };
+    parse(&format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:sofa", "owner": "thing",
+      "points": {{ "front_1": {{ "role": "stand", "at_mm": [-500, 0, 740] }},
+        "front_2": {{ "role": "stand", "at_mm": [500, 0, 740] }} }},
+      "slots": {{ "seat_1": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [-500, 450, 100], "stand": "front_1" }},
+        "seat_2": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [500, 450, 100], "stand": "front_2" }} }},
+      "geometry": {{ "bounds_mm": [1800, 900, 880] }},
+      "forms": {{ "sit": {}, "flop": {}, "stretch_out": {} }} }}"#,
+        take("sat_down", "sit"),
+        take("flopped_down", "sit"),
+        take("stretched_out", "lie")
+    ))
+    .unwrap()
+}
+/// The sofa's two seats as a served world registers them.
+fn sofa_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
+    [(1, -500_000), (2, 500_000)]
+        .into_iter()
+        .map(|(slot, dx)| sim::slots::PlaceAt {
+            thing: sofa(),
+            place: replica::moves::Place {
+                slot,
+                height: 450_000,
+                stand: [0, 640_000],
+            },
+            point: Vec3::new(sofa_at().x + dx, 450_000, sofa_at().z + 100_000),
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
@@ -1803,6 +1873,8 @@ mod make_way_one;
 mod mid_turn_copy;
 #[path = "acts/named_args.rs"]
 mod named_args;
+#[path = "acts/seat_held.rs"]
+mod seat_held;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 

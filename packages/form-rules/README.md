@@ -45,7 +45,8 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
 ## The needs
 
 `NEEDS` is one closed list, shared with R2: `state` (a field `is` or is `not` a value, or lies within `at_least` and
-`at_most`, whole numbers), `slot_free`, `within_reach` (of a point, by the reach of the move the form's step makes
+`at_most`, whole numbers), `slot_free` (the place the actor itself sits or lies in counts as free to a form whose one posture step is a sit or
+a lie: it is where it is, #7193), `within_reach` (of a point, by the reach of the move the form's step makes
 there, compared as squares in big integers; reach to another thing is read in this order: of a `thing` argument the
 form walks to, met when the thing is in the actor's place, since the walk is taken as done; else `"of": {"arg": "tap"}`
 names the point of another thing given as a form argument, placed by that node's `at_mm` in the input, with no

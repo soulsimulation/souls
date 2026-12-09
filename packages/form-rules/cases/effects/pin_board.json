@@ -1,0 +1,124 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "A blank notice taken from a pin board (#7194): one blank is spent and a blank eden:calendar_entry is made in the taker's hand, in one batch; with none left the board refuses the next Soul.",
+ "cases": [
+  {
+   "name": "last_blank_taken_then_none_left",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:pin_board",
+      "fields": {
+       "blanks": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1350,
+       250
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1350,
+       250
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "take_notice"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "blanks",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "create",
+        "node": "r1.0",
+        "kind": "eden:calendar_entry",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:blank_used",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:notice_taken",
+        "node": "p1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "take_notice"
+     },
+     "actor": "b2",
+     "receipt": "r2",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 0
+     }
+    }
+   ],
+   "after": {
+    "p1": {
+     "kind": "eden:pin_board",
+     "fields": {
+      "blanks": 0
+     }
+    },
+    "r1.0": {
+     "kind": "eden:calendar_entry"
+    }
+   }
+  }
+ ]
+}
