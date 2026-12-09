@@ -62,8 +62,8 @@ export function parseSs(text) {
   return per;
 }
 const ssBytes = () => { try { return parseSs(execFileSync('ss', ['-tinpH', 'state', 'established'], { encoding: 'utf8', maxBuffer: 64e6, stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return null; } };
-/** pid → the Soul's home, from its environment (Linux). */
-const homeOfPid = (pid) => { try { return /(?:^|\0)SOULS_HOME=([^\0]*)/.exec(readFileSync(`/proc/${pid}/environ`, 'latin1'))?.[1] ?? null; } catch { return null; } };
+/** pid → the Soul's home: its daemon's `--home <dir>` (Linux). */
+const homeOfPid = (pid) => { try { const a = readFileSync(`/proc/${pid}/cmdline`, 'latin1').split('\0'); const i = a.indexOf('--home'); return i >= 0 ? a[i + 1] : null; } catch { return null; } };
 const loadavg = () => { try { return Number(readFileSync('/proc/loadavg', 'utf8').split(' ')[0]); } catch { return null; } };
 
 /** One run's card from its Souls' records. */
