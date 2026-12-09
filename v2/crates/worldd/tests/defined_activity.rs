@@ -623,7 +623,10 @@ async fn an_open_offer_of_a_withdrawn_kind_is_refused_on_accept() {
             actor,
             1,
             copy.version(),
-            vec![define(&w, &entry_as("together/handshake.json", "party:handshake"))],
+            vec![define(
+                &w,
+                &entry_as("together/handshake.json", "party:handshake"),
+            )],
         ),
     )
     .await;

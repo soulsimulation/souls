@@ -1617,7 +1617,8 @@ impl Engine {
         let first = self.out.len();
         let mut tree = live.frozen();
         self.activities.next = tree.next();
-        self.activities.end_withdrawn_offers(&mut tree, &mut self.due, now);
+        self.activities
+            .end_withdrawn_offers(&mut tree, &mut self.due, now);
         for (activity, members) in self.activities.withdrawing() {
             let mut left = Vec::new();
             for m in &members {
