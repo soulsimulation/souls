@@ -482,6 +482,12 @@ impl Commands {
         let (ready, refused) = self.engine.assembled();
         assert!(refused.is_empty(), "{refused:?}");
         for mut r in ready {
+            // #7353: a landing judged off the clock is answered clear, as with no checker; the act held for it runs again.
+            if r.step == worldd::assembly::Step::Probe {
+                let at = self.serial as i64 * 1000;
+                self.engine.probe_answered(&r, Some(Ok(())), at);
+                continue;
+            }
             assert!(
                 matches!(
                     r.step,
