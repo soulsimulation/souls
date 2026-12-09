@@ -848,7 +848,7 @@ fn guarded(
 /// cuts only what the change can affect and judges as the whole-world guard does: each change's verdict, for the
 /// walkers and up to 16 bodies near the thing changed, is compared with the whole-world guard's. Both are timed.
 /// The whole-world guard, about 4 s a change on a fast machine, judges each change on a copy of the tree as it stood
-/// on threads of its own (one per core, `G2B_THREADS` to set them), every change still judged (#7130).
+/// on threads of its own (one per core up to 8, `G2B_THREADS` to set them), every change still judged (#7130).
 /// `G2B_ON_ONLY=1` times the guard on the town alone.
 #[test]
 #[ignore = "needs the exported Eden facts file"]
@@ -866,11 +866,12 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
         let take = things.iter().take(100).enumerate();
         take.map(|(k, &n)| (n, k % 2 == 0)).collect()
     };
-    let threads = std::env::var("G2B_THREADS")
-        .ok()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
-        .max(1);
+    // One a core, at most 8 unless set: each holds a copy of Eden's tree and two whole maps (about 0.3 GB).
+    let threads = match std::env::var("G2B_THREADS") {
+        Ok(n) => n.parse().expect("G2B_THREADS is a count of threads"),
+        Err(_) => std::thread::available_parallelism().map_or(1, |n| n.get().min(8)),
+    }
+    .max(1);
     let only_on = std::env::var_os("G2B_ON_ONLY").is_some();
     // At most one change waits for each thread: each holds a copy of Eden's tree.
     let (to_whole, jobs) = sync_channel::<Oracle>(threads);
@@ -949,7 +950,12 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
         times.whole,
         ms(&g.on)
     );
-    let (whole, differ) = judged.into_inner().unwrap();
+    let (whole, mut differ) = judged.into_inner().unwrap();
+    differ.sort_by_key(|d| {
+        d.split([' ', ':'])
+            .nth(1)
+            .and_then(|k| k.parse::<usize>().ok())
+    });
     if !only_on {
         println!(
             "A2 the whole-world guard: {} changes on {threads} threads, {:.0} s in all; {}",
@@ -976,7 +982,7 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
 
 /// One thread of [`eden_guard_judges_only_what_a_change_can_affect`]'s whole-world guard: each change waiting is judged
 /// on its copy of the tree, timed (µs), and a verdict that differs from the guard on the town's is kept, not thrown,
-/// so the changes still to come are taken and the test reports every one.
+/// so the changes still to come are taken and the test reports every one; so is a panic.
 fn whole_guards(jobs: &Mutex<Receiver<Oracle>>, judged: &Mutex<(Vec<u128>, Vec<String>)>) {
     loop {
         let job = jobs.lock().unwrap().recv();
@@ -984,14 +990,23 @@ fn whole_guards(jobs: &Mutex<Receiver<Oracle>>, judged: &Mutex<(Vec<u128>, Vec<S
             return;
         };
         let t0 = Instant::now();
-        let r = guard(&tree, &header, Some(ground), &p);
+        // A panic is kept as this change's failure: a thread that died would leave the changes still to come waiting.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            guard(&tree, &header, Some(ground), &p).map(|g| g.judge(&bodies))
+        }));
         let us = t0.elapsed().as_micros();
         let differ = match r {
-            Ok(whole) => {
-                let whole = whole.judge(&bodies);
+            Ok(Ok(whole)) => {
                 (whole != on).then(|| format!("change {k}: on the town {on:?}, whole {whole:?}"))
             }
-            Err(e) => Some(format!("change {k}: the whole guard refused: {e}")),
+            Ok(Err(e)) => Some(format!("change {k}: the whole guard refused: {e}")),
+            Err(e) => Some(format!(
+                "change {k}: the whole guard panicked: {}",
+                e.downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| e.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("?")
+            )),
         };
         let mut j = judged.lock().unwrap();
         j.0.push(us);
