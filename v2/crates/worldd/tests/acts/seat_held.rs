@@ -35,5 +35,8 @@ fn i7192_a_sit_while_flopped_on_the_same_sofa_is_refused_with_what_holds_the_bod
     let d = detail.expect("the refusal says what holds the body");
     assert!(d.contains("held by"), "names the hold: {d}");
     assert!(d.contains("try "), "says what would work: {d}");
-    assert!(here.is_ok(), "a sit into the seat it holds is done where it is: {here:?}");
+    assert!(
+        here.is_ok(),
+        "a sit into the seat it holds is done where it is: {here:?}"
+    );
 }
