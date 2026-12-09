@@ -214,6 +214,9 @@ fn rows() -> ActivityKind {
         most: 30,
         ..dance()
     };
+    if let Some(link) = &mut k.roles[1].link {
+        link.most = Some(29);
+    }
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Rows,
         apart: Some(1_500_000),
