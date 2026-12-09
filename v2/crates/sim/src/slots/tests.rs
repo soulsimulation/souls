@@ -2167,6 +2167,47 @@ fn a_rise_keeps_its_distance_from_where_another_body_is_gliding() {
     );
 }
 
+/// #6718: a rise lands clear of the next seat's way where it can: the chair's stand point lies 300 mm from the line
+/// from a second chair's stand point to its seat, so a body standing there would refuse a sit into it (P4e R1); the
+/// riser lands a landing room or more off that line instead.
+#[test]
+fn a_rise_lands_clear_of_the_next_seats_way() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    let next = w.mint.mint().expect("id");
+    let seat = Vec3::new(300_000, chair().height, 0);
+    w.slots
+        .add(PlaceAt {
+            thing: next,
+            point: seat,
+            place: chair(),
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let way = (w.slots.place(next).unwrap().stand().unwrap(), seat);
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    let p = landing(&mut w, b);
+    // The line runs along z at the second chair's x, from its seat (z 0) to its stand point (z 300 mm).
+    assert_eq!((way.0.x, way.1.x), (300_000, 300_000), "the way, along z");
+    let off = if p.z < 0 {
+        (i128::from(p.x - 300_000).pow(2) + i128::from(p.z).pow(2)).isqrt() as i64
+    } else if p.z > way.0.z {
+        (i128::from(p.x - 300_000).pow(2) + i128::from(p.z - way.0.z).pow(2)).isqrt() as i64
+    } else {
+        (p.x - 300_000).abs()
+    };
+    assert!(
+        off >= crate::controller::LANDING_ROOM,
+        "lands {off} µm from the next seat's way, at {p:?}"
+    );
+}
+
 /// #6995: a body is marked among the near where it is held, its place's point on the floor, whether it sat there or a
 /// restart handed it back in: one path. Before, a restart handed it in with its mark left where it had been added
 /// standing; added at the chair's stand point, it took the landing of the chair's own rise, which climbed out instead.

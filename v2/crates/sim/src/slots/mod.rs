@@ -2789,7 +2789,42 @@ impl Slots {
                     .iter()
                     .any(|q| within(p, *q, crate::controller::LANDING_ROOM))
         };
-        if let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &taken)? {
+        // Nor, where it can, in another seat's way (#6718): within LANDING_ROOM of the line from a seat's stand point to
+        // one of its places, a body standing still refuses a sit there (P4e R1, [`way_taken`]), and one who walked
+        // there to sit is left standing beside it. With no point clear of every way, it lands as before.
+        let ways: Vec<(Vec3, Vec3)> = self
+            .places
+            .iter()
+            .filter(|(k, p)| p.floor == at.floor && **k != (at.thing, at.place.slot))
+            .filter(|(_, p)| within(p.point, here.point, reach))
+            .filter_map(|(_, p)| Some((p, p.stand().ok()?)))
+            .flat_map(|(p, s)| {
+                (0..p.most()).filter_map(move |k| {
+                    let d = p.facing.rotate(p.spot(k)).ok()?;
+                    Some((s, Vec3::new(p.point.x + d.x, 0, p.point.z + d.z)))
+                })
+            })
+            .collect();
+        let in_way = |q: Vec3| {
+            ways.iter().any(|&(a, b)| {
+                let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+                let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
+                let len2 = ux * ux + uz * uz;
+                let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+                let (ex, ez) = if len2 == 0 {
+                    (wx, wz)
+                } else {
+                    (wx - ux * t / len2, wz - uz * t / len2)
+                };
+                let room = i128::from(crate::controller::LANDING_ROOM);
+                ex * ex + ez * ez < room * room
+            })
+        };
+        let found = match rise_point_by(floor, &from, body, build, &|q| taken(q) || in_way(q))? {
+            Some(found) => Some(found),
+            None => rise_point_by(floor, &from, body, build, &taken)?,
+        };
+        if let Some((p, on_exit)) = found {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
             // never through another cut (a table in front of the chair); else it stands at the stand point at once.
