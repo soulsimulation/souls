@@ -9,6 +9,11 @@ use super::*;
 /// them); else the parts have none. The folder of entries: the construction kinds (the carry), the carpentry kinds
 /// and the body. Returns the facts and the site's slot numbers, by name.
 fn shade_world(d: &Path, posts: bool) -> (String, BTreeMap<String, u64>) {
+    shade_world_with(d, posts, 0)
+}
+
+/// [`shade_world`] with the cloth lying `cloth_dx` mm east of its slot's place.
+fn shade_world_with(d: &Path, posts: bool, cloth_dx: i64) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -70,7 +75,7 @@ fn shade_world(d: &Path, posts: bool) -> (String, BTreeMap<String, u64>) {
         ("timber-bent-2", 1, [x, 0, z + 1_500, 0]),
         ("timber-rail-1", 2, [x - 1_350, 0, z, 0]),
         ("timber-rail-2", 2, [x + 1_350, 0, z, 0]),
-        ("shade-cloth", 3, [x, 0, z, 0]),
+        ("shade-cloth", 3, [x + cloth_dx, 0, z, 0]),
     ];
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
@@ -977,5 +982,156 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
     assert!(
         apart_mm(b, post) * 1000 >= 340_000,
         "the back stands clear of the west post: {b:?}"
+    );
+}
+
+/// #7181, the cloth: a crew of four stands at the cloth's own places (its end places, the ones the world publishes, and
+/// its sides beside its grips), takes it 5 m east of the site with the frame built, and walks it in from the east as an
+/// agent does (`carry to <crew> x,z`: the leader's walk names the crew and goes to the goal with its own offset), to
+/// beside the site and then 0.6 m east of the cloth's slot, square between the bents; then puts it. The cloth's end
+/// places (1.74 m from its middle) are inside the bents' posts' room (a body's room beyond their outer faces is 1.89 m),
+/// so a walk in at them meets the posts; the world steps each end out along its own line from its hold, within reach.
+#[test]
+fn shade_the_cloth_walked_in_by_its_crew_at_its_own_places_is_seated_on_both_rails() {
+    let d = scratch("shadeclothin");
+    let (facts, slots) = shade_world_with(&d, true, 5_000);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        4,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let site = im.nodes["shade-site"];
+    let bents = [im.nodes["timber-bent-1"], im.nodes["timber-bent-2"]];
+    let rails = [im.nodes["timber-rail-1"], im.nodes["timber-rail-2"]];
+    let cloth = im.nodes["shade-cloth"];
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots[slot]))]);
+    let mut holds = Vec::new();
+    for (k, (faces, holder, slot)) in [
+        ([at(1_350, -1_500), at(-1_350, -1_500)], 1, "bent_a"),
+        ([at(1_350, 1_500), at(-1_350, 1_500)], 2, "bent_b"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, faces[0]), (holder, faces[1])],
+            "beside a bent's edges",
+        );
+        let hold = crew_of_all(&w, &mut hands, 0, &[holder]);
+        done(
+            hands[0].act("part:take", hold, part(bents[k])),
+            "a bent taken",
+        );
+        done(hands[0].act("part:put", hold, into(slot)), slot);
+        done(
+            hands[0].act("activity:leave", hold, BTreeMap::new()),
+            "Soul 1 lets go",
+        );
+        holds.push((holder, hold));
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
+    let load = |file: &str| {
+        let entry = json::parse(&std::fs::read_to_string(root.join(file)).unwrap()).unwrap();
+        sim::activity::carry::Load::of(&entry)
+            .unwrap()
+            .places()
+            .map(|p| p / 1000)
+    };
+    // Each rail at its own end places, carried 0.9 m outside its posts' line and set in (as #7181's rail test).
+    let [back, front] = load("timber_rail.json");
+    for (k, (side, slot)) in [(-1, "rail_l"), (1, "rail_r")].into_iter().enumerate() {
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, at(side * 1_350, back)), (3, at(side * 1_350, front))],
+            "Souls 1 and 4 at a rail's own end places",
+        );
+        let c = crew_of_all(&w, &mut hands, 0, &[3]);
+        done(hands[0].act("part:take", c, part(rails[k])), "a rail taken");
+        walk_all(
+            &mut hands,
+            g,
+            &[
+                (0, at(side * 1_750, back + 40)),
+                (3, at(side * 1_750, front - 40)),
+            ],
+            "a rail carried 0.9 m outside its posts' line",
+        );
+        done(hands[0].act("part:put", c, into(slot)), slot);
+        for k in [0, 3] {
+            done(
+                hands[k].act("activity:leave", c, BTreeMap::new()),
+                "a rail's carrier lets go",
+            );
+        }
+    }
+    for (holder, hold) in holds {
+        done(
+            hands[holder].act("activity:leave", hold, BTreeMap::new()),
+            "a bent's holder lets go",
+        );
+    }
+    // The cloth's own places: its ends' along it, its sides 1.3 m beside two grips.
+    let [back, front] = load("shade_cloth.json");
+    println!("the cloth's end places: {back} mm and {front} mm from its middle");
+    walk_all(
+        &mut hands,
+        g,
+        &[
+            (0, at(5_000, back)),
+            (1, at(5_000, front)),
+            (2, at(5_000 - 1_300, 700)),
+            (3, at(5_000 + 1_300, 250)),
+        ],
+        "four at the cloth's own places",
+    );
+    let c = crew_of_all(&w, &mut hands, 0, &[1, 2, 3]);
+    done(hands[0].act("part:take", c, part(cloth)), "the cloth taken");
+    // The leader's walks, as `carry to <crew> x,z` sends them: to the goal with its own offset, naming the crew.
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    for (dx, what) in [(3_500, "beside the site"), (600, "0.6 m east of the slot")] {
+        let goal = at(dx, back);
+        hands[0].send(
+            "eden:walk",
+            g,
+            BTreeMap::from([
+                (1, Value::Array(vec![int(goal.x), int(0), int(goal.z)])),
+                (4, c.to_value()),
+            ]),
+        );
+        let got = socket_end(&mut hands[0].s);
+        for (k, b) in bodies.iter().enumerate() {
+            println!("{what}: Soul {} at {:?}", k + 1, body_at(&w, *b));
+        }
+        println!("the cloth's crew walks in, {what}: {:?}", set_downs(&w));
+        done(got, what);
+    }
+    done(
+        hands[0].act("part:put", c, into("cloth")),
+        "the cloth onto the rails",
+    );
+    let (parent, slot, _) = where_is(&w, cloth);
+    assert_eq!(
+        (parent, slot),
+        (Some(site), Some(slots["cloth"])),
+        "the cloth in its slot"
+    );
+    assert!(
+        set_downs(&w).is_empty(),
+        "nothing set down: {:?}",
+        set_downs(&w)
     );
 }
