@@ -2,6 +2,7 @@
   {"body": 1, "do": ["act", "walk:?presentation board"]},
   {"do": ["sleep",150]},
   {"body": 1, "do": ["act", "show_interest:?calendar entry", "--wait"]},
+  {"body": 1, "do": ["act", "walk:?poster wall", "--wait"]},
   {"body": 1, "do": ["act", "put_up:?talk poster", "title=Evening talk", "detail=in the annex at dusk", "--wait"]},
   {"body": 1, "do": ["act", "select:?semaphore station", "letter=1", "--wait"]},
   {"body": 1, "do": ["act", "present:?presentation board", "--wait"]},
