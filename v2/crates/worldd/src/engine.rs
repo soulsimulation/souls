@@ -4752,8 +4752,7 @@ impl Engine {
             || self.raising.contains_key(&activity)
             || self.raise_parked(activity);
         if carried
-            && let Err(r) =
-                self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul))
+            && let Err(r) = self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul))
         {
             eprintln!(
                 "worldd: gone {} not let go of {}: {r}",
