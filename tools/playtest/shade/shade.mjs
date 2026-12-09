@@ -71,16 +71,15 @@ export function between(part, bent = entry('timber_bent'), site = entry('shade_s
   return bentSlot(bent, site) - postHalf(bent) - part.geometry.bounds_mm[2] / 2;
 }
 const middle = (part) => Math.round(stance(part).reduce((a, b) => a + b) / 2 / 10_000) / 100;
-/** How far from a rail's middle each of its carriers stands to take it, seat it and unseat it, metres: the middle of
- *  its `stance` (2.0 m for these entries; the window is 1.89 to 2.1 m). At 2.2 m a take was refused 795 mm from its
- *  grip (#7085); at the rail's own end place, 1.89 m, a put's walk beside it was refused as not ground by a post. */
-export const RAIL_FROM = middle(entry('timber_rail'));
 /** How far from the cloth's middle its back and front carriers stand, metres: the middle of its `stance` (1.97 m;
  *  the window is 1.89 to 2.05 m). With a 2.4 m cloth there was none: its end grips 1.1 m out put the reach at 1.8 m,
  *  inside the posts' room (#7179). */
 export const CLOTH_FROM = middle(entry('shade_cloth'));
-/** How far outside its posts' line a rail's crew stands to unseat it, metres: as far as `AT.railIn` sets it in from. */
-export const RAIL_OUT = 0.9;
+/** How far outside its posts' line a rail's crew stands to unseat it, metres: 0.1 m farther than `AT.railIn` sets it in
+ *  from, so each, at the rail's own end place, keeps a body's room from the bent's holder beside the post (1.2 m off the
+ *  bent's middle, the client's own place beside it): at 0.9 m it stands 0.67 m from the holder and its walk there is
+ *  stopped short by that body (#7181). */
+export const RAIL_OUT = 1.0;
 /** The fixed camera on the yard for the clip, from the south. */
 export const CAMERA = { position: [14, 5.5, 25], target: [14, 1.2, 15], fov: 50 };
 export const LABELS = ['ada', 'bo', 'cy', 'di', 'eve', 'fay'];
@@ -108,7 +107,9 @@ async function raise(r, bodies, ids, bent, slot, a, b) {
 
 /** A rail seated by `a` and `b`, set in from beside the site at `stop`. → the crew */
 async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
-  await r.both([a, 'carry', 'grip', rail, 'back', '--from', String(RAIL_FROM)], [b, 'carry', 'grip', rail, 'front', '--from', String(RAIL_FROM)]);
+  // Each at the rail's own end place, the one the world publishes (#7181): the put walks an end whose place beside the
+  // rail would be in a post's room to the nearest place beyond it, within reach.
+  await r.both([a, 'carry', 'grip', rail, 'back'], [b, 'carry', 'grip', rail, 'front']);
   crew ??= await crewOf(r, bodies, a, [b]);
   await r.run(a, 'part', 'take', crew, rail);
   await r.both([a, 'carry', 'to', crew, xz(stop)], [b, 'carry', 'to', crew, xz(stop)]);
@@ -164,7 +165,7 @@ export async function buildSix(r, bodies, ids) {
 
 /** Take-down by four: the cloth off to where it lay, a holder on each bent, the rails out to where they lay, each bent
  *  carried back to where it stood. A rail sits on its posts' line and is unseated to its carriers' middle: they stand
- *  at its ends 0.9 m outside the frame (`--out`, where the build set it in from, `AT.railIn`), so it comes down clear
+ *  at its ends 1.0 m outside the frame (`--out`, just beyond where the build set it in from, `AT.railIn`), so it comes down clear
  *  of the posts and goes straight out; on the posts' line it came down against one and its carry was stopped. */
 export async function takeDown(r, bodies, ids) {
   await cloth(r, bodies, ids, ['ada', 'bo', 'cy', 'di'], 'unseat', [AT.clothIn[0], AT.cloth], [xz(AT.cloth)]);
@@ -177,7 +178,7 @@ export async function takeDown(r, bodies, ids) {
   }
   const crew = await crewOf(r, bodies, 'bo', ['di']);
   for (const k of [1, 0]) {
-    const out = ['--from', String(RAIL_FROM), '--out', String(RAIL_OUT)];
+    const out = ['--out', String(RAIL_OUT)];
     await r.both(['bo', 'carry', 'grip', ids.rails[k], 'back', ...out], ['di', 'carry', 'grip', ids.rails[k], 'front', ...out]);
     await r.run('bo', 'part', 'unseat', crew, ids.rails[k]);
     await r.both(['bo', 'carry', 'to', crew, xz(AT.rails[k])], ['di', 'carry', 'to', crew, xz(AT.rails[k])]);
