@@ -1690,6 +1690,71 @@ mod each_step {
         );
     }
 
+    /// #7270, #7128: a place beside is asked whether the load may rest there with the heights it spans resting there, as
+    /// its landing will judge them: set aside onto a low box, on the box's top, not on the floor under it. On N2's test
+    /// world, its last sample at carrying height over a 0.3 m box: the first place tried, 100 mm aside, is still over
+    /// the box, and is asked from 300 mm up its upright side; refused there, a place off the box is asked from the floor.
+    #[test]
+    fn an_aside_is_judged_at_the_heights_it_rests_at() {
+        use std::cell::RefCell;
+        use std::collections::BTreeSet;
+
+        use replica::world_model::Audience;
+
+        use super::super::{Carry, Fixed, HEIGHT};
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let bx = (1..=40)
+            .map(|n| im.nodes[&format!("box-{n:05}")])
+            .find(|b| tree.node(tree.handle(*b).unwrap()).unwrap().parent() == Some(ground))
+            .expect("a box on the open ground");
+        let gh = tree.handle(ground).unwrap();
+        let at = crate::ground::scene::xform_to(tree, tree.handle(bx).unwrap(), gh)
+            .unwrap()
+            .pos;
+        let load = replica::ids::Id::new(im.nodes["world"].scope(), 999_999).unwrap();
+        let mut carry = Carry::new(
+            im.nodes["world"],
+            load,
+            ground,
+            Audience::Everyone,
+            super::header(im.nodes["world"]),
+            im.rules.clone(),
+        );
+        carry.load = frame();
+        carry
+            .track
+            .push((0, Vec3::new(at.x, HEIGHT, at.z), Quat::IDENTITY));
+        let fixed = Fixed::of(tree, ground).unwrap();
+        let span = 2 * carry.load.rest;
+        let asked = RefCell::new(Vec::new());
+        let no_body = |_: &Quad| BTreeSet::new();
+        // Taken at the first place asked.
+        let first = carry
+            .clear_aside(None, &fixed, no_body, |_, band| {
+                asked.borrow_mut().push(band);
+                true
+            })
+            .unwrap();
+        assert!(first.is_some(), "a place beside");
+        assert_eq!(
+            asked.borrow()[0],
+            [300_000, 300_000 + span],
+            "on the box's top"
+        );
+        // Refused on the box (a body there, as its landing would judge it): off it, asked from the floor.
+        asked.borrow_mut().clear();
+        let off = carry
+            .clear_aside(None, &fixed, no_body, |_, band| {
+                asked.borrow_mut().push(band);
+                band[0] == 0
+            })
+            .unwrap();
+        assert!(off.is_some(), "a place off the box: {:?}", asked.borrow());
+        assert_eq!(asked.borrow().last(), Some(&[0, span]), "on the floor");
+    }
+
     /// A take broken off on its track (#5067, review): a part that rested on the ground goes back along the track to
     /// where it lay; one taken out of a slot or a stand, unjoined as it was taken, never goes back to hang there. It
     /// goes straight down from where the node is, to rest on its carriers' floor.
