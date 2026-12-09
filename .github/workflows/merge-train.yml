@@ -229,7 +229,9 @@ jobs:
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
         run: node .github/scripts/merge-train.mjs next --repo "$REPO" --maintainer "$MAINTAINER" --notify-issue "$NOTIFY_ISSUE" --output "$GITHUB_OUTPUT"
 
-      # Queue mode: a PR GitHub reports in conflict with main. A trial merge names the files; nothing is pushed.
+      # Queue mode: a PR GitHub reports in conflict with main. A trial merge of the two commits names the files, in git's
+      # object store only (`merge-tree`): the working tree stays main's checkout, so the steps after this one run main's
+      # scripts, never the PR's, and nothing is pushed. Exit 1 is a conflict (the file names follow the tree id), 0 none.
       - name: Name the conflicted files
         id: conflict
         if: steps.pick.outputs.mode == 'conflict'
@@ -237,13 +239,14 @@ jobs:
           PR: ${{ steps.pick.outputs.pr }}
           BASE_REF: ${{ steps.pick.outputs.base_ref }}
         run: |
-          set -uo pipefail
-          git fetch -q --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/$PR/head:refs/remotes/pr/head"
-          git checkout -q --detach pr/head
-          git -c user.name=merge-train -c user.email=merge-train@invalid merge -q --no-commit --no-ff "origin/$BASE_REF" >/dev/null 2>&1
-          git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
-          git merge --abort 2>/dev/null || true
-          if [ -s "$RUNNER_TEMP/conflicts.txt" ]; then echo "status=conflict" >> "$GITHUB_OUTPUT"; else echo "status=clean" >> "$GITHUB_OUTPUT"; fi
+          set +e -u # the runner's shell exits on any failure, and merge-tree's exit 1 is the answer, not one
+          git fetch -q --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/$PR/head:refs/remotes/pr/head" || exit 1
+          git merge-tree --write-tree --name-only --no-messages "origin/$BASE_REF" pr/head > "$RUNNER_TEMP/merge-tree.txt"
+          case $? in
+            0) echo "status=clean" >> "$GITHUB_OUTPUT" ;;
+            1) tail -n +2 "$RUNNER_TEMP/merge-tree.txt" | sort -u > "$RUNNER_TEMP/conflicts.txt"; echo "status=conflict" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::warning::merge-tree could not merge #$PR with $BASE_REF; it keeps merge:ready for the next run" ;;
+          esac
 
       - name: Rebase onto main
         id: rebase

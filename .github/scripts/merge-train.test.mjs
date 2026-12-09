@@ -720,7 +720,8 @@ test('workflow (#7400): a queue-mode conflict is named by a trial merge and ejec
   const step = name => { const i = yml.indexOf(`      - name: ${name}`); return yml.slice(i, yml.indexOf('\n      - ', i + 1)); };
   const named = step('Name the conflicted files');
   assert.match(named, /if: steps\.pick\.outputs\.mode == 'conflict'/);
-  assert.doesNotMatch(named, /git push|git commit/);
+  assert.doesNotMatch(named, /git push|git commit|checkout|git merge |git switch|git reset/, 'the working tree stays main\'s: no PR code runs after it');
+  assert.match(named, /git merge-tree --write-tree --name-only/);
   assert.match(step('Rebase onto main'), /steps\.pick\.outputs\.mode != 'conflict'/);
   assert.match(step('Needs a manual rebase'), /steps\.conflict\.outputs\.status == 'conflict'/);
   assert.doesNotMatch(step('Merge'), /mode == 'queue'/, 'the pick enqueues; the merge step does not wait on a queue-mode PR');
