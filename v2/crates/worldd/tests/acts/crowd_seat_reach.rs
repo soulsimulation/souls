@@ -4,7 +4,7 @@
 //! was the move alone, made where the body stood: from farther than its reach it was refused `out-of-reach`, however
 //! free the seat. In a crowd the near seats are claimed first, so Souls were given those, and refused each time. Now
 //! such a sit from afar walks to its place's stand point first, as a form's sit does, then sits: never moved there.
-//! Here the counter's places have stand points and no form of their own; a second Soul stands by them.
+//! Here the counter's places have stand points and no form of their own; a second Soul stands on the way to them.
 use super::*;
 
 #[test]
@@ -18,8 +18,9 @@ fn i7253_a_bare_sit_from_afar_walks_to_its_place_then_sits() {
             .send(answers::Event::ArrivalAt { tick, bytes, reply })
             .unwrap();
     };
-    // The second Soul stands 0.5 m east of the counter's south place's stand point, on the first Soul's way to it.
-    let stand = Vec3::new(bar_at().x + 500_000, 0, bar_at().z - 400_000);
+    // The second Soul stands on the first Soul's line to the counter's north place's stand point (1.6 m north of the
+    // counter's middle), 0.8 m short of it.
+    let stand = Vec3::new(bar_at().x + 300_000, 0, bar_at().z + 2_350_000);
     arrive(w2(), 1, "test:walk", Some(ground()), point(stand), walk.0);
     arrive(w1(), 200, "test:sit", Some(bar()), BTreeMap::new(), sit.0);
     let (done, ran) = std::sync::mpsc::channel();
