@@ -61,7 +61,7 @@ A second run sends nothing (`already`).
 
 ## The measure, before and after
 
-`node v2/tools/import-eden/export/export.ts`, then from `v2/`:
+`node v2/tools/import-eden/export/export.ts`, then in the v2 folder:
 `cargo test -p bench --release --test walkways -- --ignored --nocapture`.
 
 | | before | after |
