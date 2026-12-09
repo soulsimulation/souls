@@ -8121,7 +8121,7 @@ fn body_places(dir: &Path) -> BTreeMap<Id, Vec<(Id, replica::pose::Vec3)>> {
 // A real process on the real clock: the answers' seconds are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+#[ignore = "fails: #7122, the walk back from an old-town floor ends goal-unreachable (Eden facts, see the module doc)"]
 fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();

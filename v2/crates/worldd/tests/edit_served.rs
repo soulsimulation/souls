@@ -2408,7 +2408,7 @@ fn wear(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, preset: &str) {
 /// each edit took 9.7 to 10.2 s, and of two sent at once one was lost); then two edits sent at the same moment, each
 /// answered. `cargo test -p worldd --release --test edit_served eden_6285 -- --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the exported Eden facts file"]
+#[ignore = "fails: #7124, every class's edits over twice the standard's time on a hosted runner (Eden's facts)"]
 async fn eden_6285_edits_with_every_body_class_present_answer_fast() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -3197,7 +3197,7 @@ fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
 /// (replayed whole) the hedge holds its solids and the committed ground has no room for a body inside it. Placed where a Soul
 /// stands it is refused `edit.would-bury`, as g1e's boot wall is (both need BUILDSAFE's served bury check).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the exported Eden facts file (EDEN_FACTS)"]
+#[ignore = "fails: #7121, the form's effect leaves the bell's field unset (EDEN_FACTS)"]
 async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
     use replica::kinds::defined;
     let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS")).unwrap();
