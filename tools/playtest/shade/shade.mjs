@@ -124,9 +124,9 @@ async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
 async function cloth(r, bodies, ids, who, how, to, into) {
   const [a, b, ...sides] = who;
   await Promise.all([
-    r.run(a, 'carry', 'grip', ids.cloth, 'back'),
-    r.run(b, 'carry', 'grip', ids.cloth, 'front'),
-    ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right')),
+    r.run(a, 'carry', 'grip', ids.cloth, 'back', '--from', String(CLOTH_FROM)),
+    r.run(b, 'carry', 'grip', ids.cloth, 'front', '--from', String(CLOTH_FROM)),
+    ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right', '--from', '1.3')),
   ]);
   const crew = await crewOf(r, bodies, a, [b, ...sides]);
   await r.run(a, 'part', how, crew, ids.cloth);
