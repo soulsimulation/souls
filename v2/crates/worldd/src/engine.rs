@@ -6164,6 +6164,12 @@ impl Engine {
                 feet: place,
                 ..*carrier
             };
+            let g = turn.rotate(carrier.grip).ok();
+            eprintln!("DBG7181 hold grip {:?} rotated {g:?} to {to:?} reach {}", carrier.grip, carrier.reach);
+            for r in [1_890_000i64, 1_900_000, 1_950_000] {
+                let q = Vec3::new(place.x, 0, to.z + (place.z - to.z).signum() * r);
+                eprintln!("DBG7181 at {r}: {q:?} ground {} reach {:?}", ground(q), crate::assembly::out_of_reach(&[crate::assembly::Carrier { feet: q, ..*carrier }], (to, turn)).map_err(|e| e.detail));
+            }
             let Some(p) = crate::assembly::step_beyond(&moved, (to, turn), place, &ground) else {
                 continue;
             };
