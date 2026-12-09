@@ -565,3 +565,134 @@ async fn an_undone_definition_withdraws_its_activity_at_the_commit_and_an_older_
     );
     drop(process);
 }
+
+/// Content's entry at `file` (under `content/kinds`), as kind `kind`.
+fn entry_as(file: &str, kind: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds")
+        .join(file);
+    let mut entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let json::Value::Obj(o) = &mut entry else {
+        panic!("an entry")
+    };
+    for (k, v) in o.iter_mut() {
+        if k == "kind" {
+            *v = json::Value::s(kind);
+        }
+    }
+    entry.to_json()
+}
+
+/// #7343: an open offer of a withdrawn kind ends with it. A god defines the handshake; Soul 1 offers it to Souls 2
+/// and 3, and Soul 2 accepts (the offer's own node is their pair). The god undoes the definition: the pair ends, and
+/// Soul 3's accept of the still-unlapsed offer is refused `kind-withdrawn`, making no new pair of a kind the world no
+/// longer knows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_offer_of_a_withdrawn_kind_is_refused_on_accept() {
+    use replica::edit::wire::{Asked, parameters_of};
+    let d = scratch("doffer");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &facts, 3, (5, 5), Some(&entries));
+    let (id, actor) = creator(0xd9);
+    static_creator(&w, id);
+    let socket = d.join("s");
+    let process = serve_with(&w, &socket, None);
+    process.line("listening ", 120);
+    let meta = json::parse(&std::fs::read_to_string(w.dir.join("world.json")).unwrap()).unwrap();
+    let scope: [u8; 16] =
+        replica::encode::from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+    let (url, tokens) = gateway(&socket, &[actor]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+
+    let (copy, _) = served_copy(&w);
+    let (got, _) = send(
+        &mut ws,
+        edit_batch_intent(
+            &w,
+            actor,
+            1,
+            copy.version(),
+            vec![define(&w, &entry_as("together/handshake.json", "party:handshake"))],
+        ),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the handshake is defined: {got:?}");
+    let shake = served(&w, "party:handshake", None);
+    let mut hands: Vec<Hand> = (1..=3)
+        .map(|n| Hand::new(&socket, &w, Id::new(Scope(scope), n).unwrap()))
+        .collect();
+    // Souls 2 and 3 a hand's reach either side of Soul 1.
+    for (h, x) in hands.iter_mut().zip([6_000_000, 6_700_000, 5_300_000]) {
+        h.walk_to(w.ground, v3(x, 0, 6_000_000));
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "a Soul steps: {got:?}");
+    }
+    let asked: Vec<Value> = hands[1..]
+        .iter()
+        .map(|h| body_of(&w, h.soul).to_value())
+        .collect();
+    hands[0].send(
+        "activity:offer",
+        w.ground,
+        BTreeMap::from([
+            (1, Value::Text(Name::new(&shake).unwrap())),
+            (2, Value::Text(Name::new("party:one").unwrap())),
+            (3, Value::Array(asked)),
+        ]),
+    );
+    let got = socket_end(&mut hands[0].s);
+    assert_eq!(got.kind, 1, "offered to two: {got:?}");
+    let mut made = Vec::new();
+    wait("the offer", || {
+        made = activities_of(&w, "party:handshake_activity@");
+        !made.is_empty()
+    });
+    let offer = made[0];
+    hands[1].send("activity:accept", offer, BTreeMap::new());
+    let got = socket_end(&mut hands[1].s);
+    assert_eq!(got.kind, 1, "Soul 2 accepts: {got:?}");
+    wait("their pair", || members(&w, offer).0 == 2);
+
+    let undo = Intent {
+        actor,
+        verb: Name::new(VERB).unwrap(),
+        target: None,
+        parameters: parameters_of(&Asked::Undo),
+        sequence: 2,
+        basis: basis(w.root.scope(), served_copy(&w).0.version()),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let (got, _) = send(&mut ws, encode(&undo.to_value()).unwrap()).await;
+    assert_eq!(got.kind, 1, "the handshake's definition is undone: {got:?}");
+    wait("the pair ends", || members(&w, offer) == (0, false));
+
+    hands[2].send("activity:accept", offer, BTreeMap::new());
+    refused_as(
+        &socket_end(&mut hands[2].s),
+        "kind-withdrawn",
+        "Soul 3 accepts the offer after its kind was withdrawn",
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        activities_of(&w, "party:handshake_activity@").is_empty(),
+        "no new pair of the withdrawn kind"
+    );
+    println!("the withdrawn handshake's open offer was refused on accept, and no pair was made");
+    drop(process);
+}
