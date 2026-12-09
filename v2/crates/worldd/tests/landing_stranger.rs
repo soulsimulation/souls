@@ -1038,6 +1038,16 @@ fn both_carriers_leaving_the_world_at_once_set_the_load_down() {
     c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     c.hands[0].send_to("life:leave", None, BTreeMap::new());
+    // The first one gone sends the landing to be judged (said by name); the last retires while it is out.
+    let said = c
+        .process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.landing-judged", 20);
+    assert!(
+        said.contains("judged"),
+        "the landing went out to be judged: {said}"
+    );
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     for hand in [0, 1] {
         let got = socket_end(&mut c.hands[hand].s);
