@@ -8247,6 +8247,12 @@ pub fn start<S: Storage + 'static>(
             {
                 panic!("worldd: start-up geometry was not written: {reason:?}");
             }
+            // The checkers' copy takes it now, not at the end of the first tick: a lockstep tick waits for that copy to
+            // reach the live version before it runs.
+            let parts = std::mem::take(&mut c.parts);
+            if !parts.is_empty() {
+                c.publisher.publish(parts);
+            }
             // With joins (C3), a body the log placed is stood again only while its node is in the tree: a retired
             // body's last row outlives it.
             let mut placed = placed;

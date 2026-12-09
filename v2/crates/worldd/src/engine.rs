@@ -1154,9 +1154,13 @@ impl Engine {
                 })
             });
             let Some(entry) = entry else { continue };
-            // #7101: the same rule a placement reads: a thing walked by its own stair, shaped, or holding parts rests
-            // with no box from its entry.
-            if crate::buildsafe::rests_unboxed(entry, &node.fields, &structure) {
+            // #7101: the same rule a placement reads: a thing walked by its own stair (its entry's, or the one its
+            // facts seeded), shaped, or holding parts rests with no box from its entry.
+            if crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
+                || tree
+                    .handle(id)
+                    .is_some_and(|h| crate::buildsafe::walked_by_own_stair(tree, h, entry))
+            {
                 continue;
             }
             let Some(solids) = sim::ground::scene::solids_for_entry(entry)

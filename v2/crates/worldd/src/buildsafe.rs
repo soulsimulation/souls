@@ -203,6 +203,30 @@ pub fn rests_unboxed(
         || fields.contains_key(&F_OUTLINE)
 }
 
+/// Whether node `h` of `tree` is walked by a stair, ramp or ladder of its own: one of its floors (a seeded thing's
+/// facts give it floors and stairs, as a building's) holds a link up (`sim::links::F_STAIRS`). A thing whose entry
+/// declares no boxes of its own is then walked by those ways, as [`rests_unboxed`] says of an entry's own stair, and
+/// the resting geometry a world records at start-up gives it no box from its bounds (#7101).
+pub fn walked_by_own_stair(
+    tree: &replica::tree::Tree,
+    h: replica::tree::Handle,
+    entry: &Json,
+) -> bool {
+    use replica::encode::Value;
+    entry
+        .get("geometry")
+        .is_some_and(|g| g.get("solids_mm").is_none())
+        && tree.children(h).unwrap_or(&[]).iter().any(|&c| {
+            tree.node(c).is_some_and(|n| {
+                plain(n.kind().as_str()) == sim::ground::scene::FLOOR
+                    && matches!(
+                        n.fields().get(&sim::links::F_STAIRS),
+                        Some(Value::Array(rows)) if !rows.is_empty()
+                    )
+            })
+        })
+}
+
 /// The bounds outline `s` (field 12's one row from [`replica::kinds::defined::solids_of`], `[0, 0, hx, hz, 0, 0, h]`)
 /// less what `floors` cover from above: the rest of its footprint as boxes of its full height, cut on the floors'
 /// edges and joined where they line up; `None` when the floors cover it all. Each box keeps whole mm and is widened

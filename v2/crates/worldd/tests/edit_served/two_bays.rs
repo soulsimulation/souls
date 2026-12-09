@@ -32,6 +32,9 @@ const JOIST_PLACE: i64 = 1_082;
 /// Where the flight stands before it is set: 0.8 m west of its place, 2.4 m south of it (clear of the beam piles).
 const FLIGHT_OFF: i64 = 800;
 const FLIGHT_SOUTH: i64 = 2_400;
+/// From the flight's middle to each of its carriers, mm: beyond its 2.5 m length by more than a body's radius. Its
+/// stringers are on the walk map from the start (#7101), and a body overlapping where it lay is held there.
+const FLIGHT_END: i64 = 1_600;
 /// A frame's foot is conjured this far off its place, along the way it lies, mm: the raise slides it in.
 const FOOT_OFF: i64 = 60;
 
@@ -768,8 +771,8 @@ impl Row {
         let (x, z) = (self.plan.x("stair") - FLIGHT_OFF, self.plan.z("stair"));
         self.walk(
             &[
-                (0, Row::at(x - 1_350, z - FLIGHT_SOUTH)),
-                (1, Row::at(x + 1_350, z - FLIGHT_SOUTH)),
+                (0, Row::at(x - FLIGHT_END, z - FLIGHT_SOUTH)),
+                (1, Row::at(x + FLIGHT_END, z - FLIGHT_SOUTH)),
             ],
             "Souls 1 and 2 to the flight's ends",
         );
@@ -777,7 +780,10 @@ impl Row {
         let flight = self.nodes["stair"];
         self.take(0, c, flight, "the flight taken");
         self.walk(
-            &[(0, Row::at(x - 1_350, z)), (1, Row::at(x + 1_350, z))],
+            &[
+                (0, Row::at(x - FLIGHT_END, z)),
+                (1, Row::at(x + FLIGHT_END, z)),
+            ],
             "the flight carried beside its place",
         );
         self.put_ok(0, c, "stair");
