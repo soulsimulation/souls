@@ -14,7 +14,8 @@
 //!   `timed` as its three numbers), links by the entry's link names with their far ends (the actor's own Soul stated
 //!   as the actor's body, so `end: actor` reads the actor), slots by name with their occupants: a body a seat holds
 //!   (B3's table) and the tree's children in that slot.
-//! - **The actor**: its body, with its family's hands, each its occupant or null; a two-handed thing fills a second.
+//! - **The actor**: its body, with its family's hands, each its occupant or null; a two-handed thing fills a second;
+//!   and, held in a seat, the posture it holds it in (`fields.posture`: `sit`, `lie` or `stand`, its stance, #7274).
 //!
 //! `within_reach` is not decided here: commit comes before the form's own walk, and reach is measured by the world's
 //! move at its start, from the body's edge (C22, `out-of-reach` by name). The other needs are decided as the form
@@ -264,6 +265,25 @@ impl State<'_> {
             .record(self.body)
             .unwrap_or_else(|| vec![("kind".into(), Value::s("souls:body"))]);
         out.push(("hands".into(), Value::Obj(hands)));
+        // A body a seat holds: the posture it holds it in, its `posture` field, so the rules give it its own seat only
+        // for the posture a form asks (#7274, `sim::forms`).
+        if let Some(stance) = self.bodies.and_then(|b| b.slots.stance(self.body)) {
+            let word = match stance {
+                sim::controller::Stance::Stand => "stand",
+                sim::controller::Stance::Sit => "sit",
+                sim::controller::Stance::Lie => "lie",
+            };
+            match out.iter_mut().find(|(k, _)| k == "fields") {
+                Some((_, Value::Obj(fields))) => {
+                    fields.retain(|(k, _)| k != "posture");
+                    fields.push(("posture".into(), Value::s(word)));
+                }
+                _ => out.push((
+                    "fields".into(),
+                    Value::Obj(vec![("posture".into(), Value::s(word))]),
+                )),
+            }
+        }
         self.nodes.insert(key(self.body), Value::Obj(out));
         things
     }
@@ -501,6 +521,35 @@ pub fn check(
     if let Some(d) = verdict.get("detail") {
         detail.push(' ');
         detail.push_str(&d.to_json());
+    }
+    // A body a seat holds is in the posture the hold keeps it in (its `posture`, stated above, #7274). A need of the
+    // body's own posture that this one does not meet is the hold's to answer, as the hold refuses the legs of a move
+    // not made from a seat (#4143): `resource-held`, naming what holds it and what frees it (#7192), not the posture.
+    let own_posture = |n: &Value| {
+        n.get("need").and_then(Value::str) == Some("state")
+            && n.get("field").and_then(Value::str) == Some("posture")
+            && n.get("of").is_none()
+            && n.get("link").is_none()
+    };
+    if name == "field_differs"
+        && node == body
+        && i.and_then(|i| needs.get(i)).is_some_and(own_posture)
+        && let Some(slots) = bodies.map(|b| &b.slots)
+        && let Some(thing) = slots.held_by(body)
+    {
+        let held = match slots.stance(body) {
+            Some(sim::controller::Stance::Lie) => "lying",
+            Some(sim::controller::Stance::Stand) => "standing",
+            _ => "sitting",
+        };
+        return Err(Refusal {
+            name: "resource-held",
+            detail: format!(
+                "{} is held {held} by {} ({detail}); try again once that ends: a rise ends it",
+                replica::world_model::show(body),
+                replica::world_model::show(thing)
+            ),
+        });
     }
     Err(Refusal { name, detail })
 }

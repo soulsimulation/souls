@@ -376,6 +376,9 @@ pub struct Index {
     nodes: BTreeMap<Id, Node>,
     /// Where each body is entered: node and position.
     bodies: BTreeMap<Id, (Id, [i64; 2])>,
+    /// How many bodies each node holds, for the nodes that hold any (#6719: a walker near a node's edge sees the
+    /// bodies on the nodes beside it).
+    peopled: BTreeMap<Id, usize>,
     /// Where each thing is entered: node, box and kind.
     things: BTreeMap<Id, (Id, Rect, u32)>,
     kinds: BTreeMap<Name, u32>,
@@ -387,6 +390,16 @@ pub struct Index {
 impl Default for Index {
     fn default() -> Index {
         Index::new()
+    }
+}
+
+/// One body fewer on `node`.
+fn unpeople(peopled: &mut BTreeMap<Id, usize>, node: Id) {
+    if let Some(c) = peopled.get_mut(&node) {
+        *c -= 1;
+        if *c == 0 {
+            peopled.remove(&node);
+        }
     }
 }
 
@@ -424,6 +437,7 @@ impl Index {
         Index {
             split: true,
             nodes: BTreeMap::new(),
+            peopled: BTreeMap::new(),
             bodies: BTreeMap::new(),
             things: BTreeMap::new(),
             kinds: BTreeMap::new(),
@@ -455,6 +469,12 @@ impl Index {
 
     /// The grids' part of [`Index::put_body`]: the body was entered at `from`, if anywhere.
     fn grid_put(&mut self, id: Id, from: Option<(Id, [i64; 2])>, node: Id, at: [i64; 2]) {
+        if from.is_none_or(|(n, _)| n != node) {
+            if let Some((from_node, _)) = from {
+                unpeople(&mut self.peopled, from_node);
+            }
+            *self.peopled.entry(node).or_default() += 1;
+        }
         if let Some((from_node, from)) = from {
             let g = &mut node_mut(&mut self.nodes, from_node).bodies;
             let (a, b) = (g.span(&(id, from).area()).0, g.span(&(id, at).area()).0);
@@ -512,6 +532,7 @@ impl Index {
         let Some((node, at)) = self.bodies.remove(&id) else {
             return false;
         };
+        unpeople(&mut self.peopled, node);
         let g = &mut node_mut(&mut self.nodes, node).bodies;
         g.remove(&(id, at));
         settle(g, self.split, false, &mut self.splits, &mut self.merges);
@@ -521,6 +542,11 @@ impl Index {
     /// Where body `id` is entered: node and position.
     pub fn body(&self, id: Id) -> Option<(Id, [i64; 2])> {
         self.bodies.get(&id).copied()
+    }
+
+    /// The nodes that hold a body now, in id order (#6719).
+    pub fn peopled(&self) -> impl Iterator<Item = Id> + '_ {
+        self.peopled.keys().copied()
     }
 
     /// Enters thing `id` of `kind` on `node` by its outline's box, or moves it there.

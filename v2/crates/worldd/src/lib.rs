@@ -3,6 +3,7 @@
 //! machine (O3, #2732), and the thread that answers sync requests (C16, #3450). The binary is `main.rs`.
 #![forbid(unsafe_code)]
 
+pub mod activity_kinds;
 pub mod acts;
 pub mod answers;
 pub mod assembly;
@@ -17,6 +18,7 @@ pub mod directory;
 mod edit_joins;
 mod edit_places;
 pub mod engine;
+pub mod follow_walks;
 pub mod handover;
 pub mod loose;
 pub mod measures;

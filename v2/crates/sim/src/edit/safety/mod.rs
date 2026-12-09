@@ -385,9 +385,7 @@ fn map_after(
         }
         Fresh::Buildings(bs) => (before.clone(), &bs[..]),
     };
-    for (b, _) in bs {
-        map.replace(b, &v);
-    }
+    map.replace_all(bs.iter().map(|(b, _)| b), &v);
     Ok(map)
 }
 

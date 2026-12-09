@@ -599,10 +599,11 @@ fn c4_a2_a_lie_on_a_bed_gets_receipts_like_a_sit() {
     c.send(4, "eden:rise", None);
     let rise = c.answer().expect("the rise is done");
     c.send(5, "eden:lie", None);
+    // A bare lie (#7290) goes to the nearest thing in the world that offers a lie; this bed is the bodies' fixture alone.
     assert_eq!(
         c.answer(),
-        Err("move.no-target".into()),
-        "a lie names its bed"
+        Err("form-not-offered".into()),
+        "a bare lie with nothing in the world offering it"
     );
     world.stop();
     let _ = std::fs::remove_file(&path);

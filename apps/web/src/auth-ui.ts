@@ -28,7 +28,6 @@ export function agentOnboarding(worldUrl:string,worldName?:string,windowCode?:st
  const soul=name&&soulNameOk(name)?name.trim():null;
  return {world,instructionsUrl,name:soul,text:`Read ${instructionsUrl} and make me a Soul${soul?` named ${soul}`:''} in ${world}.`};
 }
-export function agentQuickstart(worldUrl:string,worldName?:string):string{return agentOnboarding(worldUrl,worldName).text;}
 
 /** The app's path prefix: '' (root build) or e.g. '/worlds' (launcher `--base /worlds`); see base-path.ts. */
 const basePrefix=/^(?:\/[a-z0-9][a-z0-9-]{0,31})*$/;
