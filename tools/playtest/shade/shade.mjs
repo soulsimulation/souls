@@ -75,8 +75,11 @@ const middle = (part) => Math.round(stance(part).reduce((a, b) => a + b) / 2 / 1
  *  the window is 1.89 to 2.05 m). With a 2.4 m cloth there was none: its end grips 1.1 m out put the reach at 1.8 m,
  *  inside the posts' room (#7179). */
 export const CLOTH_FROM = middle(entry('shade_cloth'));
-/** How far outside its posts' line a rail's crew stands to unseat it, metres: as far as `AT.railIn` sets it in from. */
-export const RAIL_OUT = 0.9;
+/** How far outside its posts' line a rail's crew stands to unseat it, metres: 0.1 m farther than `AT.railIn` sets it in
+ *  from, so each, at the rail's own end place, keeps a body's room from the bent's holder beside the post (1.2 m off the
+ *  bent's middle, the client's own place beside it): at 0.9 m it stands 0.67 m from the holder and its walk there is
+ *  stopped short by that body (#7181). */
+export const RAIL_OUT = 1.0;
 /** The fixed camera on the yard for the clip, from the south. */
 export const CAMERA = { position: [14, 5.5, 25], target: [14, 1.2, 15], fov: 50 };
 export const LABELS = ['ada', 'bo', 'cy', 'di', 'eve', 'fay'];
@@ -162,7 +165,7 @@ export async function buildSix(r, bodies, ids) {
 
 /** Take-down by four: the cloth off to where it lay, a holder on each bent, the rails out to where they lay, each bent
  *  carried back to where it stood. A rail sits on its posts' line and is unseated to its carriers' middle: they stand
- *  at its ends 0.9 m outside the frame (`--out`, where the build set it in from, `AT.railIn`), so it comes down clear
+ *  at its ends 1.0 m outside the frame (`--out`, just beyond where the build set it in from, `AT.railIn`), so it comes down clear
  *  of the posts and goes straight out; on the posts' line it came down against one and its carry was stopped. */
 export async function takeDown(r, bodies, ids) {
   await cloth(r, bodies, ids, ['ada', 'bo', 'cy', 'di'], 'unseat', [AT.clothIn[0], AT.cloth], [xz(AT.cloth)]);
