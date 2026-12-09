@@ -121,6 +121,10 @@ test('A2: a join in the 2 s after a recovery takes a new picture; a resync is an
   assert.ok(b.seq > primed.seq, 'not the picture from before the recovery');
   assert.deepEqual([b.tick, b.seq], [a.tick, a.seq], 'a picture of now');
   await w.drive(600);
+  // #7300: everything sent before the resync is read first. A log event still in flight when the cached client asks
+  // to resync was dropped with the frames before its new snapshot, which does not carry it again (CI: 51 and 52 missing).
+  const lastLog = (s: Seen) => Math.max(...s.logs);
+  await until(() => on.c.replica.seq === w.host.currentBatchSeq && off.c.replica.seq === w.host.currentBatchSeq && lastLog(on.seen) === lastLog(off.seen), 'both clients caught up before the resync');
   t.mock.timers.tick(2_100);                         // past the per-socket resync spacing
   const before = on.seen.raw.filter((s) => s.startsWith('{"t":"snapshot"')).length;
   on.c.resync('test');
