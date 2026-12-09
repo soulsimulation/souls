@@ -12,7 +12,8 @@
 #   bash install.sh ops <out>                   the placement scripts alone, as $LIB/ops holds them (release.sh bundle)
 #   bash install.sh watch <out>                 the watcher's look alone, as $LIB/watch holds it (release.sh bundle's
 #                                               watch.tar; v2/docs/runbook/alerts.md)
-#   bash install.sh mcp <out> <wasm pkg dir> <version>   the chat-app connector alone, as $LIB/mcp holds it
+#   bash install.sh mcp <out> <wasm pkg dir> <version> <served client>   the chat-app connector alone, as $LIB/mcp
+#                                               holds it, from the pinned client release's served set (pin.mjs served)
 #                                               (release.sh bundle's mcp.tar; v2/docs/runbook/mcp.md)
 #   bash install.sh appearance <out>            release.sh `appearance binding`'s tool alone, as a release's
 #                                               ops/appearance holds it (release.sh bundle; needs zod in packages/ground)
@@ -580,31 +581,32 @@ watch_files() {
 }
 
 # The chat-app connector (K31, #6082; deployed by #6198), as each release (release.sh move, from mcp.tar) puts it in
-# $LIB/mcp for souls-mcp.service: app/ is the client's modules in the repository's layout (v2/client/served/build.mjs
-# payloadFiles: every file of v2/client/src and what it imports, with the packages they import by name under
-# app/node_modules), so app/v2/client/src/mcp/server.mjs and the daemons it starts run as they do in a checkout; pkg/
-# the daemon's library (replica's wasm-bindgen package); ops/proxy/mcp-worlds.mjs writes the connector's worlds from
-# the placement's record, with what it imports beside it as in the repository (ops/is-main.mjs, and
-# origin/world-routes.mjs with world-machines.mjs, the one check of a route's gateway, #6537), so the connector's tree
-# needs no other tree;
+# $LIB/mcp for souls-mcp.service: app/ is the client the worlds serve (#7361), the `soul` release v2/client/release.json
+# pins, from the served set the bundle fetched and checked by its hash (pin.mjs served), unpacked as it unpacks for a
+# person and as pinnedClient (v2/client/test/compat/pinned/source.mjs) unpacks it: its own soul.mjs, run in an empty
+# home, writes bin/client/<version>-<digest>/ (src/, its node_modules/ and tools/), copied whole, so
+# app/src/mcp/server.mjs and the daemons it starts run as they do for a person; pkg/ the daemon's library (replica's
+# wasm-bindgen package); ops/proxy/mcp-worlds.mjs writes the connector's worlds from the placement's record, with what
+# it imports beside it as in the repository (ops/is-main.mjs, and origin/world-routes.mjs with world-machines.mjs, the
+# one check of a route's gateway, #6537), so the connector's tree needs no other tree;
 # version.env the release's version, for the connector's card.
 mcp_files() {
-  local out=${1:?mcp <out> <wasm pkg dir> <version>} pkg=${2:?mcp <out> <wasm pkg dir> <version>} version=${3:?mcp <out> <wasm pkg dir> <version>}
+  local usage="mcp <out> <wasm pkg dir> <version> <served client>"
+  local out=${1:?$usage} pkg=${2:?$usage} version=${3:?$usage} served=${4:?$usage} home client root
   [ -f "$pkg/replica.js" ] || die "mcp: no replica package (replica.js) at $pkg"
   [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "mcp: the version is x.y or x.y.z"
+  [ -f "$served/soul.mjs" ] && [ -f "$served/soul-client.json" ] || die "mcp: no served client (soul.mjs, soul-client.json) at $served"
+  served=$(cd "$served" && pwd)
+  client=$(node -p "require('$served/soul-client.json').version")
   rm -rf "$out"
-  mkdir -p "$out/app" "$out/pkg" "$out/ops/proxy" "$out/origin"
-  MCP_BUILD="$HERE/../../client/served/build.mjs" MCP_REPO="$(cd "$HERE/../../.." && pwd)" MCP_OUT="$out/app" node --input-type=module -e '
-    import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-    import { dirname, join } from "node:path";
-    // by environment, not argv: build.mjs runs its own command when argv[1] names it
-    const { MCP_BUILD: build, MCP_REPO: repo, MCP_OUT: out } = process.env;
-    const { payloadFiles, namedImports, vendored } = await import(build);
-    const files = payloadFiles(), text = Object.fromEntries(files.map((f) => [f, readFileSync(join(repo, f), "utf8")]));
-    for (const [name, from] of namedImports(files)) Object.assign(text, vendored(name, from, { strict: true }));
-    for (const [f, t] of Object.entries(text)) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), t); }
-    if (!text["v2/client/src/mcp/server.mjs"]) throw Error("mcp: the payload has no v2/client/src/mcp/server.mjs");
-  '
+  mkdir -p "$out/pkg" "$out/ops/proxy" "$out/origin"
+  home=$(mktemp -d)
+  env -i PATH="$PATH" SOULS_HOME="$home/.souls" HOME="$home" node "$served/soul.mjs" version > /dev/null \
+    || { rm -rf "$home"; die "mcp: the served client $client did not unpack"; }
+  root=$(find "$home/.souls/bin/client" -mindepth 1 -maxdepth 1 -type d -name "$client-*" | head -n 1)
+  [ -n "$root" ] && [ -f "$root/src/mcp/server.mjs" ] || { rm -rf "$home"; die "mcp: the served client $client has no src/mcp/server.mjs"; }
+  cp -R "$root" "$out/app"
+  rm -rf "$home"
   cp "$pkg"/replica* "$out/pkg/"
   cp "$HERE/is-main.mjs" "$out/ops/"
   cp "$HERE/proxy/mcp-worlds.mjs" "$out/ops/proxy/"

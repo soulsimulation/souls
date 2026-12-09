@@ -21,12 +21,28 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const sha = 'a'.repeat(40);
 const exe = (path, body) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
 const run = (args, env = {}) => spawnSync('bash', [release, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
-/** A stand-in client pin (pin.test.mjs checks the real one): `pin.mjs served --out` writes a one-file served set at
- *  the pinned version, so a bundle needs no network and no installed packages. */
+/** The stand-in client's connector, as its `soul.mjs version` unpacks it (#7361). */
+const STAND_IN_SERVER = "// the pinned client's connector\nexport function mcpService() {}\n";
+/** A stand-in client pin (pin.test.mjs checks the real one): `pin.mjs served --out` writes a served set at the pinned
+ *  version, so a bundle needs no network and no installed packages: its `soul.mjs version` unpacks the client into
+ *  $SOULS_HOME/bin/client/<version>-<digest>/ as the real one does, here only the connector's server. */
 const standInClient = (client) => {
   mkdirSync(client, { recursive: true });
   writeFileSync(join(client, 'release.json'), '{"version": "1.0.0"}\n');
-  writeFileSync(join(client, 'pin.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\nwriteFileSync(out + '/soul-client.json', '{\"version\": \"1.0.0\"}');\n");
+  const soul = [
+    "import { mkdirSync, writeFileSync } from 'node:fs';",
+    "const at = process.env.SOULS_HOME + '/bin/client/1.0.0-0123456789abcdef/src/mcp';",
+    "mkdirSync(at, { recursive: true });",
+    `writeFileSync(at + '/server.mjs', ${JSON.stringify(STAND_IN_SERVER)});`,
+  ].join('\n');
+  writeFileSync(join(client, 'pin.mjs'), [
+    "import { mkdirSync, writeFileSync } from 'node:fs';",
+    "const out = process.argv[process.argv.indexOf('--out') + 1];",
+    "mkdirSync(out, { recursive: true });",
+    "writeFileSync(out + '/eden.mjs', '// client');",
+    `writeFileSync(out + '/soul.mjs', ${JSON.stringify(soul + '\n')});`,
+    "writeFileSync(out + '/soul-client.json', '{\"version\": \"1.0.0\"}');",
+  ].join('\n') + '\n');
 };
 
 test('checks: the merge queue\'s green ci run at the head counts for ci-ok and the v2 legs', () => {
@@ -219,14 +235,14 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
   assert.doesNotMatch(moved.stdout, /warn: /);
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
-  // #6198: the chat-app connector, installed by its first release: its unit, its copy of the client's modules (which
-  // load where they are), the daemon's library and the release's version; enabled once it answered its card
+  // #6198: the chat-app connector, installed by its first release: its unit, the pinned client release unpacked (#7361;
+  // its modules load where they are), the daemon's library and the release's version; enabled once it answered its card
   assert.match(moved.stdout, /souls-mcp\.service answers 200/);
   assert.equal(read(join(ok.units, 'souls-mcp.service')), read(join(unitsDir, 'souls-mcp.service')));
-  assert.equal(read(join(ok.lib, 'mcp/app/v2/client/src/mcp/server.mjs')), read(join(here, '../../../client/src/mcp/server.mjs')));
+  assert.equal(read(join(ok.lib, 'mcp/app/src/mcp/server.mjs')), STAND_IN_SERVER, 'the pinned client\'s own connector (#7361)');
   assert.equal(read(join(ok.lib, 'mcp/pkg/replica.js')), read(join(pkg, 'replica.js')));
   assert.equal(read(join(ok.lib, 'mcp/version.env')), 'MCP_VERSION=0.135.1\n');
-  const mcpLoads = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(join(ok.lib, 'mcp/app/v2/client/src/mcp/server.mjs'))}); console.log(typeof m.mcpService)`], { encoding: 'utf8' });
+  const mcpLoads = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(join(ok.lib, 'mcp/app/src/mcp/server.mjs'))}); console.log(typeof m.mcpService)`], { encoding: 'utf8' });
   assert.equal(mcpLoads.stdout.trim(), 'function', mcpLoads.stderr);
   const routes = join(t, 'routes.json'), mcpWorlds = join(t, 'mcp-worlds.json');
   writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:7330' }, gone: { gateway: 'http://127.0.0.1:7501', archived: true } } }));

@@ -15,7 +15,8 @@
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
 #                                                      unit files) are the directory and the viewers' origin;
 #                                                      watch.tar (install.sh watch) the watcher's look (M10);
-#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198);
+#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198),
+#                                                      from the pinned client (#7361);
 #                                                      proxy.tar the front door's files (v2/tools/ops/proxy:
 #                                                      frontdoor-install.sh and what it reads, #6558);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
@@ -216,8 +217,6 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
-  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version"
-  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
   mkdir -p "$out/proxy"
   for t in "${FRONT_DOOR_FILES[@]}"; do cp "$(dirname "$0")/../proxy/$t" "$out/proxy/$t"; done
   COPYFILE_DISABLE=1 tar -C "$out/proxy" -cf "$out/artifacts/proxy.tar" .
@@ -230,6 +229,10 @@ bundle() {
   local stamp
   stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
+  # The chat-app connector (#7361): that same served client, unpacked (install.sh mcp).
+  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version" "$out/served"
+  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
+  rm -rf "$out/mcp"
   for t in "$out"/served/*; do
     case ${t##*/} in soul-client.json | release.json) continue ;; esac
     served+=("$(printf '{"served":"%s","version":"%s","hash":"%s","bytes":%s}' "${t##*/}" "$stamp" "$(hash "$t")" "$(wc -c < "$t" | tr -d ' ')")")
