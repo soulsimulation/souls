@@ -1090,12 +1090,14 @@ impl Building {
                 by_link.entry(sm.1.link).or_default().push(sm);
             }
         }
-        // Each gate's width, and its height (in the ground's frame: its ends stand on the ground there).
+        // Each gate's width, and its height (in the ground's frame: its ends stand on the ground there): the open
+        // ground's own doorways, as its scene reads them last, not the whole scene (#7076: an edit reads the gates
+        // again; a gate is a doorway of the tree, never a floor's step, whose link is derived).
         let widths: BTreeMap<Id, (i64, i64)> = if by_link.is_empty() {
             BTreeMap::new()
         } else {
-            Scene::of(tree, open.ground)?
-                .doorways
+            let gh = tree.handle(open.ground).ok_or("no such ground")?;
+            Scene::ground_doorways(tree, gh)?
                 .iter()
                 .map(|d| (d.link, (d.width, d.y)))
                 .collect()
