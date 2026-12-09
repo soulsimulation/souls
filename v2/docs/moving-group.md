@@ -124,10 +124,12 @@ names who stands there and the next step (ask them to stand clear, or carry it e
 A member's leave that would break the carry off is judged the same way (#7250), and waits rather than being refused:
 where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding; the
 leave is asked again each tick and goes through once the place is clear. A side carrier the carry goes on without does
-not wait. Every break-off the world starts itself is judged the same way (#7259): carriers apart, a blocked step, a
-carrier gone from the world, a part brought back to carriers who are apart, and a carry found riding after a restart.
-While a body outside the crew stands where the load would come down, the carry is kept, its load held where its last
-sample had it, and judged again each tick; it breaks off once the place is clear. Each time, the world says why on the
+not wait. The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
+part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
+stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
+found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
+A carrier gone from the world (a retire, a Soul whose client is gone) is not kept: nobody holds its end, so its load
+comes down where it is, as before. Each time a carry is kept, the world says why on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
 leave), again only when who stands there changes.
 
