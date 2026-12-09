@@ -61,7 +61,8 @@ impl Unstick for Town {
         };
         let open = |p: Vec3| !Floors::sealed(self, node, p, build);
         let stands = |p: Vec3| s.holds([p.x, p.z]);
-        let ok = |p: Vec3| open(p) && super::leaves_only(at, p, &stands) && super::clear_of(p, taken);
+        let ok =
+            |p: Vec3| open(p) && super::leaves_only(at, p, &stands) && super::clear_of(p, taken);
         if let Some((_, p)) = exits::nearest_where(s.pieces(), at, &open)
             && ok(p)
         {

@@ -184,11 +184,14 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    (`climb-out`), never set down at once; a body logged over its floor but more than 35 mm below it (its ground
    corrected since the log was written, as #5984 raised dry ground beside water, #5993) is placed on it at once and
    named (`resume-lifted`, from the height the log had to the one it stands at); a body off its floor over no seat it
-   could be climbing out of (inside a thing's boxes, as a load set down where it stood) is left where the log had it
-   and named (`resume-overlap`, #7129), held until its own next walk, which first walks it out at walking speed (the
-   ladder's last rung): a restart never moves a body to resolve an overlap; else seated again in the seat it was
+   could be climbing out of (inside a thing's boxes, as a load set down where it stood) is never moved by the restart:
+   it is left where the log had it and named (`resume-overlap`, #7129), held until its own next walk, which first
+   walks it out at walking speed (the ladder's last rung: to the nearest point it may stand on that is out of every
+   sealed pocket, at least a body's room from every other body and from where another walk-out or step aside is
+   going, by a straight line that never crosses ground it may stand on into another cut; with none within 5 m it
+   waits, held, and is asked again each tick, #7145); else, near a seat, seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
-   `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
+   `resume-seated-other`); else, still near a seat, placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
    taken it stands at the seat's stand point, or the nearest legal point to it (`resume-stood`). A body that cannot be
    placed on its own ground at all (its floor or seat gone, no legal point on it) is placed at the world's entry, where

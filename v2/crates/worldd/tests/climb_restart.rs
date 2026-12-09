@@ -1680,7 +1680,8 @@ fn a_walk_out_after_a_restart_never_ends_in_a_sealed_pocket() {
     let (_, nearest) =
         sim::ground::exits::nearest(town.surfaces[&ground].pieces(), inside_box).unwrap();
     assert!(
-        nearest.x < 1_400_000 && sim::mover::Floors::sealed(&town, ground, nearest, Build::STANDARD),
+        nearest.x < 1_400_000
+            && sim::mover::Floors::sealed(&town, ground, nearest, Build::STANDARD),
         "the nearest point it may stand on is in the pen: {nearest:?}"
     );
     let body = id(1);
@@ -1696,7 +1697,9 @@ fn a_walk_out_after_a_restart_never_ends_in_a_sealed_pocket() {
         !sim::mover::Floors::sealed(&b.town, ground, to, Build::STANDARD) && to.x > 1_600_000,
         "out onto the main ground, east of the pen: {to:?}"
     );
-    done[&id(100)].clone().expect("its walk to the entry is done");
+    done[&id(100)]
+        .clone()
+        .expect("its walk to the entry is done");
     let p = b.runner.controller.body(body).unwrap().pose.position;
     assert!(on_after(&b, ground, p), "it stands where it may: {p:?}");
 }
@@ -1738,7 +1741,10 @@ fn two_walk_outs_in_one_tick_never_end_at_one_point() {
     let (ta, tc) = (to(a), to(c));
     let apart = Size::Standard.apart_mm(Size::Standard) * 1000;
     let d = ((i128::from(ta.x - tc.x).pow(2) + i128::from(ta.z - tc.z).pow(2)).isqrt()) as i64;
-    assert!(d >= apart, "{d} µm apart, at least {apart}: {ta:?} and {tc:?}");
+    assert!(
+        d >= apart,
+        "{d} µm apart, at least {apart}: {ta:?} and {tc:?}"
+    );
     for (order, r) in done {
         r.unwrap_or_else(|e| panic!("walk {order:?}: {e}"));
     }
