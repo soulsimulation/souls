@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-07 #6929 an activity says it is over: a form may name `ends`, a text key saying why. New revisions of eden:dance_floor and eden:dance_hall: their `stop_the_music` says `ends: the_music_stopped`, one text entry is added, and the DJ's and the dancer's how-to words now say the world tells each member when the dance is over and that each then leaves. No role, link, slot, state, point, step, effect or shape changes. Each kind's reference changes with its bytes. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

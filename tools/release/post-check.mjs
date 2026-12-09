@@ -68,6 +68,11 @@ try {
     await page.goto(`${SITE}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(8000);
     await shot('01-home');
+    // #6360: an unknown address is the site's "No page here" page for a browser, never a line of JSON
+    const miss = await page.goto(`${SITE}/no-page-check`, { waitUntil: 'domcontentloaded' });
+    const missType = miss?.headers()['content-type'] ?? '', missText = await page.locator('body').innerText().catch(() => '');
+    if (miss?.status() !== 404 || !missType.startsWith('text/html') || !missText.includes('No page here')) log.errors.push(`unknown address: ${miss?.status()} ${missType}, not the "No page here" page`);
+    await shot('missing');
     await page.goto(`${SITE}/w/eden/`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(45000);
     await shot('02-eden-a');

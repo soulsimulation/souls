@@ -1189,7 +1189,9 @@ fn n_g8_the_creator_sets_the_welcome_visitors_are_shown() {
 }
 
 /// Rule 9 (26 Nov): each row's `souls` is what its world's `health.json` on this machine says, read again once
-/// [`SOULS_EVERY`] seconds have passed; a world with no file here, or no folder set, lists `souls: null`.
+/// [`SOULS_EVERY`] seconds have passed; a world with no file here, or no folder set, lists `souls: null`. #6808 A2:
+/// `activities` comes from the same file under the same rule: a fresh file's count on the row; a stale file, a missing
+/// one or one that does not say, `activities: null`.
 #[test]
 fn the_souls_in_each_world_come_from_its_health_file() {
     let (store, gets, forks) = (
@@ -1212,6 +1214,7 @@ fn the_souls_in_each_world_come_from_its_health_file() {
             .expect("listed")
     };
     assert_eq!(row(&w, "busy")["souls"], Json::Null, "no folder set: none");
+    assert_eq!(row(&w, "busy")["activities"], Json::Null);
     let root = std::env::temp_dir().join(format!("directoryd-souls-{}", std::process::id()));
     let busy = row(&w, "busy");
     let folder = folder_of(&busy).expect("a folder name");
@@ -1236,8 +1239,9 @@ fn the_souls_in_each_world_come_from_its_health_file() {
         std::fs::write(
             root.join(&folder).join("health.json"),
             format!(
-                "{{\"at_unix_ms\":{},\"written\":3,\"souls\":{n}}}\n",
-                at_s * 1000
+                "{{\"at_unix_ms\":{},\"written\":3,\"activities\":{},\"souls\":{n}}}\n",
+                at_s * 1000,
+                n / 2
             ),
         )
         .expect("written")
@@ -1246,15 +1250,18 @@ fn the_souls_in_each_world_come_from_its_health_file() {
     health(4);
     w.souls_root = Some(root.clone());
     assert_eq!(row(&w, "busy")["souls"], 4);
+    assert_eq!(row(&w, "busy")["activities"], 2, "a fresh file's count");
     assert_eq!(
         row(&w, "never-started")["souls"],
         Json::Null,
         "no file: none"
     );
+    assert_eq!(row(&w, "never-started")["activities"], Json::Null);
     // Read again only once SOULS_EVERY has passed.
     health(5);
     let t = crate::accounts::serve::now() + 1;
-    let at = |now| w.souls_of(std::slice::from_ref(&folder), now)[&folder];
+    let counts = |now| w.counts_of(std::slice::from_ref(&folder), now)[&folder];
+    let at = |now| counts(now).souls;
     assert_eq!(
         at(t),
         Some(4),
@@ -1267,6 +1274,22 @@ fn the_souls_in_each_world_come_from_its_health_file() {
     // A file not written for more than SOULS_FRESH seconds is a world not running here: none.
     health_at(7, t - SOULS_FRESH - 5);
     assert_eq!(at(t + 2 * SOULS_EVERY), None, "a stale file gives no count");
+    assert_eq!(
+        counts(t + 3 * SOULS_EVERY).activities,
+        None,
+        "nor activities"
+    );
+    // A fresh file that does not say (a worldd whose stream has not counted yet): no activities, its Souls still.
+    std::fs::write(
+        root.join(&folder).join("health.json"),
+        format!(
+            "{{\"at_unix_ms\":{},\"souls\":1}}\n",
+            (t + 4 * SOULS_EVERY) * 1000
+        ),
+    )
+    .expect("written");
+    let c = counts(t + 4 * SOULS_EVERY);
+    assert_eq!((c.souls, c.activities), (Some(1), None));
     let _ = std::fs::remove_dir_all(root);
 }
 

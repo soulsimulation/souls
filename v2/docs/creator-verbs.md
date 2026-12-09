@@ -45,8 +45,8 @@ rule (BUILDSAFE): an edit that would bury a Soul, cut it off or change what it u
 | `place <def> --at x,z` | `place <kind> --in <id> --at x,y,z` (metres in the parent), `--title '<name>'` | has |
 | `place --near/--inside/--on/--along/--against/--between/--facing/--count/--row/--grid` | `place --beside/--on/--facing/--near/--inside/--against/--between`, `--along <path or id> --count n [--step m]`, each chosen on the copy and sent as one edit; `--row n --gap m [--along x\|z]` and `--grid CxR --gap m`, each one all-or-none batch | has (#6463) |
 | `place <path-def> --from --to`, `place <area-def> --rect/--circle/--area` | `place <kind> --path '[[x,z],...]' [--width m]`, `--area`, `--rect`, `--circle` | has |
-| `move <ref> --by / relations / --in` | `move <id> --at`, `move <id> [<id> ...] --by dx,dz [--yaw r]`, `move ... --beside/--facing/--near/--inside/--against/--between` | partial: no move to another parent, #6464 |
-| `set --param --state` | `set <id> <field number> <value>` | partial: params and state by name, #6464 |
+| `move <ref> --by / relations / --in` | `move <id> --at`, `move <id> [<id> ...] --by dx,dz [--yaw r]`, `move ... --beside/--facing/--near/--inside/--against/--between`, `move <id> --in <parent> [--at x,y,z]` (one batch of remove and place: a new id, its words, state and marks kept; refused `move.has-contents` with things in it) | has (soulsimulation/soul#99, #6464) |
+| `set --param --state` | `set <id> <name or number> <value>`, `place ... --state name=v`, `place ... --stocked [n]`, `stock <id> [n]`: a state field by its kind's name for it (`state.unknown` lists them) | has (soulsimulation/soul#99, #6464) |
 | `recolor` | `recolor <id> '#rrggbb' [--part <part>]`: a tint on the thing or one named part (field 145); `undo` takes it back | has |
 | `remove` | `remove <id>` (and its subtree) | has |
 | `clone`, `select [filters] [--remove ...]` | `clone <id> [--at x,z] [--count n] [--step dx,dz] [--yaw r]`; `select [--kind] [--name] [--in] [--area] [--near --radius] [--remove \| --by dx,dz]`, one edit | has |
@@ -78,7 +78,7 @@ on a local copy and on the live world (`src/creator/named.mjs` in soul). Its ops
 - **`remove`** `{"op": "remove", "node": "<name>"}` removes the thing and everything in it. If nothing has that name
   any more, the op is `already`. A thing a Soul owns (an owner mark, field 143, on it or in it) is refused before
   anything is sent (`edit.owned`). The world refuses a thing a Soul stands on, sits or lies in, holds or uses
-  (`edit.in-use`, BUILDSAFE).
+  (`edit.in-use`, BUILDSAFE). Setting a thing's words (an `about`) is not an edit of a thing in use, so it applies.
 
 A name that matches several things is reported and skipped, never guessed. A file of more than one edit (256
 operations) is sent as several all-or-none edits, in file order. A place whose parent an earlier edit placed is sent

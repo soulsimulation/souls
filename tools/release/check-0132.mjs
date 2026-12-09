@@ -49,7 +49,7 @@ need(existsSync(join(MARS_WEB, 'modular/humanoid/kit.json')), `--mars-web ${MARS
 need(existsSync(join(repo, 'tools/world-launcher/v2-switch.mjs')), 'tools/world-launcher/v2-switch.mjs is missing (#4210)');
 const FRONT = readFileSync(join(repo, 'v2/tools/ops/proxy/soul-game.caddy'), 'utf8');
 need(/@pairing path \/v1\/pair\//.test(FRONT) && !/\(v2_world\)/.test(FRONT), 'the front door file is not the one that keeps the old home (#4248)');
-const { chromium } = createRequire(join(repo, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(join(repo, 'apps/web/package.json'))('@playwright/test');
 
 mkdirSync(join(OUT, 'logs'), { recursive: true });
 const procs = [];

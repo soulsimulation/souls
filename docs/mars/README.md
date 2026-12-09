@@ -73,5 +73,4 @@ engine as it is, briefly; read the code for detail.
 
 Other references: `mars/viewer/public/simulation-agent-guide.md` (the guide the Worker serves to MCP agents),
 [`mars/viewer/simulation/README.md`](../../mars/viewer/simulation/README.md),
-[`mars/viewer/e2e/README.md`](../../mars/viewer/e2e/README.md),
 [`worlds/mars/camp/README.md`](../../worlds/mars/camp/README.md) (the camp Souls runs on this engine).

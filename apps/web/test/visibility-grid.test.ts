@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
+import { rng } from '../src/WorldTour.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 
@@ -66,25 +67,21 @@ test('a custom raycast among the occluders: the same answers, and instances vali
 });
 
 test('Broadcast makes the same choices with the grid, frame for frame', () => {
+  // #5366: the town views are what Broadcast still checks against the drawn scenery itself (the planner has its own)
   const scene = { bounds: [-40, -40, 40, 40] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
-  const cast: Record<string, [number, number, number, string]> = { a: [0, 0, 0, 'talk'], b: [1.4, .6, 3, 'listen'], c: [.5, 1.8, 2, 'listen'], d: [-1.2, 1, 1, 'idle'], w: [-14, -4, 1.2, 'walk'] };
   const run = (grid: boolean) => {
-    const roots = [town(9)], camera = new WorldBroadcast(), rendered = (camera as unknown as { rendered: WorldRenderedVisibility }).rendered;
-    (camera as unknown as { tracker: { pose: () => null } }).tracker.pose = () => null;
+    const roots = [town(9)], camera = new WorldBroadcast({ load: () => new Promise<never>(() => {}) }), rendered = (camera as unknown as { rendered: WorldRenderedVisibility }).rendered;
+    camera.hints = () => ({ soulEntity: () => null, eden: true, daylight: .8 });
     if (!grid) everyObject(rendered);
-    const records: Record<string, Entity> = {}, frame: Record<string, SampledEntity> = {};
-    for (const [id, [x, z, yaw, activity]] of Object.entries(cast)) { records[id] = { kind: 'human' } as Entity; frame[id] = { p: [x, 0, z], yaw, pitch: 0, roll: 0, activity, state: {} } as SampledEntity; }
+    (camera as unknown as { tour: { next: () => number } }).tour.next = rng(7); // the same draws of views each run
     const out: unknown[] = [];
-    for (let f = 0; f < 480; f++) {
-      const wall = (f + 1) / 60, k = Math.floor(wall / 2) % 3;
-      ['a', 'b', 'c'].forEach((id, i) => { frame[id].activity = i === k ? 'talk' : 'listen'; });
-      frame.w.p = [-14 + wall * 1.3, 0, -4 + wall * .3];
-      const shot = camera.sample(structuredClone(frame), records, scene, Math.floor(wall * 20), 1 / 20, 16 / 9, wall, 1 / 60, roots);
+    for (let f = 0; f < 60 * 40; f += 4) {
+      const wall = (f + 1) / 60, shot = camera.sample({}, {}, scene, Math.floor(wall * 20), 1 / 20, 16 / 9, wall, 1 / 15, roots);
       out.push([shot?.shot, shot?.pose]);
     }
     return out;
   };
   const a = run(true), b = run(false);
   assert.deepEqual(a, b, 'identical shots and poses');
-  assert.ok(new Set(a.map(x => (x as [string])[0])).size >= 2, 'the script makes editorial changes');
+  assert.ok(new Set(a.map(x => String((x as [string])[0]).split(':')[2])).size >= 2, 'the views change');
 });

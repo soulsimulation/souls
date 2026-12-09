@@ -37,7 +37,7 @@ rather than approximating them.
    checkout at each start (its head lists what it needs, and how to name prebuilt ones).
 3. Browser: Playwright MCP tools (`mcp__playwright__*`) if listed; otherwise a driver script under `.e2e/` that
    loads Playwright the way the harness does (`tools/playtest/lib/platform.mjs` → `resolvePlaywright`, or
-   `createRequire('mars/viewer/package.json')('@playwright/test')`, as `e2e/local-smoke.mjs` does). Browsers come from
+   `createRequire('apps/web/package.json')('@playwright/test')`, as `e2e/local-smoke.mjs` does). Browsers come from
    `PLAYWRIGHT_BROWSERS_PATH`, `/opt/pw-browsers` when present, or an explicit `.e2e/browsers` cache:
    `PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium`.
    Never use a signed-in personal browser profile.

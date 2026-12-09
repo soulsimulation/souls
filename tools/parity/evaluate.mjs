@@ -20,7 +20,7 @@ const request=async(base,path,body,token)=>{
 let token;
 const mint=await request(candidateUrl,'/v1/god/mint',{},'dev:admin');token=mint.token;if(!token)throw Error('fresh fixture owner could not mint runtime token');
 const template=JSON.parse(readFileSync(config.template,'utf8'));
-const initialContent=await loadRepoComparison(world,{root,oldMarsMap:world==='mars'});
+const initialContent=await loadRepoComparison(world,{root});
 save('content.json',initialContent);
 const oldPlaces=initialContent.old.categories.places.records.map(p=>({id:p.id,name:p.name}));
 const input={world,base:candidateUrl,freshWorld:true,oldPlaces,candidatePlaces:template.places??[],historyComplete:false,residents:[],
@@ -51,7 +51,7 @@ const completeHours=visual.hourly.length===24;
 let content;
 try{
   const snapshot=await request(candidateUrl,'/v1/god/snapshot',undefined,token);
-  content=await loadRepoComparison(world,{root,oldMarsMap:world==='mars',date:'2026-10-03',
+  content=await loadRepoComparison(world,{root,date:'2026-10-03',
     candidateSnapshot:{snapshot,source:{kind:'fresh-local-runtime-snapshot',world,base:candidateUrl,seq:snapshot.seq}},
     ...(completeHours?{oldSkyHourly:visual.hourly.map(x=>({hour:x.hour,...x.old})),candidateSkyHourly:visual.hourly.map(x=>({hour:x.hour,...x.candidate}))}:{})});
 }catch(e){

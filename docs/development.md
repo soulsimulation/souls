@@ -44,8 +44,7 @@ The viewer step (`pnpm build:viewer`, `tools/assets/mars-web.mjs`) is skipped wh
 when the site is current. `pnpm dev` runs it too. The server mounts the site only if it exists when it starts and
 warns at startup when the character set is missing: without it every world shows "The world could not be prepared:
 Person … could not be prepared" and draws no people. If you build it while the server runs, restart the server.
-`pnpm --filter mars-campus-viewer build` is the same static build; the standalone Mars site's Cloudflare worker is
-`build:cloudflare`, which needs a release staged by `mars/viewer/deploy/prepare.py`.
+`pnpm --filter mars-campus-viewer build` is the same static build.
 
 For front-end work, `pnpm dev` runs the server with `--watch` and Vite on :5173; open
 <http://localhost:5173/w/toy/?dev=1>. Vite proxies the server's routes to it: everything under a world's path except

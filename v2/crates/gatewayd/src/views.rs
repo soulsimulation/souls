@@ -64,9 +64,20 @@ pub struct Views {
     state: Mutex<State>,
 }
 
-/// A subscription: its subscribe frame to the world, its socket's item queue, and how an agent's socket is told at once
-/// that its queue was full (#4979).
-type Sub = (Vec<u8>, mpsc::Sender<Vec<u8>>, Option<Arc<Notify>>, usize);
+/// A subscription: its subscribe frame to the world, its socket's item queue, how an agent's socket is told at once
+/// that its queue was full (#4979), its largest item, and whose it is, for the log when it is let go (#7045).
+type Sub = (
+    Vec<u8>,
+    mpsc::Sender<Vec<u8>>,
+    Option<Arc<Notify>>,
+    usize,
+    &'static str,
+);
+
+/// Whose a socket's subscription is, in the log.
+const A_SOCKET: &str = "a socket";
+/// Whose an away Soul's kept-words capture is (`inbox_runtime`), in the log: not a socket's (#7045).
+const A_CAPTURE: &str = "an away Soul's kept-words capture";
 
 #[derive(Default)]
 struct State {
@@ -89,7 +100,14 @@ impl Views {
         audiences: &[Id],
         behind: Option<Arc<Notify>>,
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
-        self.subscribe_limited(request, audiences, behind, crate::OUTBOUND, FRAME_MOST)
+        self.subscribe_limited(
+            request,
+            audiences,
+            behind,
+            crate::OUTBOUND,
+            FRAME_MOST,
+            A_SOCKET,
+        )
     }
 
     pub(crate) fn subscribe_inbox(
@@ -97,7 +115,7 @@ impl Views {
         request: Value,
         audiences: &[Id],
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
-        self.subscribe_limited(request, audiences, None, 8, 16 * 1024)
+        self.subscribe_limited(request, audiences, None, 8, 16 * 1024, A_CAPTURE)
     }
 
     fn subscribe_limited(
@@ -107,6 +125,7 @@ impl Views {
         behind: Option<Arc<Notify>>,
         capacity: usize,
         most: usize,
+        whose: &'static str,
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
         let (tx, rx) = mpsc::channel(capacity);
         let mut s = self.state();
@@ -127,7 +146,7 @@ impl Views {
         if let Some(out) = &s.out {
             let _ = out.send(frame.clone());
         }
-        s.subs.insert(n, (frame, tx, behind, most));
+        s.subs.insert(n, (frame, tx, behind, most, whose));
         (n, rx)
     }
 
@@ -160,34 +179,33 @@ impl Views {
         self.state().out = None;
     }
 
-    /// A frame from the world, `{1: n, 2: item}` or `{1: n, 3: name}`, to its socket alone. False when that socket's
-    /// queue is full: it is let go.
-    fn route(&self, frame: &[u8]) -> bool {
+    /// A frame from the world, `{1: n, 2: item}` or `{1: n, 3: name}`, to its socket alone. Whose subscription it
+    /// was when that queue is full: it is let go.
+    fn route(&self, frame: &[u8]) -> Option<&'static str> {
         let Ok(Value::Map(mut m)) = decode(frame).map(|d| d.value) else {
-            return true;
+            return None;
         };
         let Some(Value::Uint(n)) = m.remove(&1) else {
-            return true;
+            return None;
         };
         let to_client = match (m.remove(&2), m.remove(&3)) {
             (Some(item), _) => (ITEM, item),
             (None, Some(name)) => (REFUSED, name),
-            _ => return true,
+            _ => return None,
         };
         let bytes = encode(&Value::Map([to_client].into())).unwrap_or_default();
         let mut s = self.state();
-        let Some((_, tx, behind, most)) = s.subs.get(&n) else {
-            return true;
-        };
+        let (_, tx, behind, most, whose) = s.subs.get(&n)?;
+        let whose = *whose;
         if bytes.len() > *most {
             s.subs.remove(&n);
-            return false;
+            return Some(whose);
         }
         match tx.try_send(bytes) {
-            Ok(()) => true,
+            Ok(()) => None,
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 s.subs.remove(&n);
-                true
+                None
             }
             Err(mpsc::error::TrySendError::Full(_)) => {
                 // Dropping its queue's sender ends the socket's task; an agent's is told at once (#4979).
@@ -195,7 +213,7 @@ impl Views {
                     b.notify_one();
                 }
                 s.subs.remove(&n);
-                false
+                Some(whose)
             }
         }
     }
@@ -232,8 +250,8 @@ pub async fn run(gw: Arc<Gateway>, path: PathBuf) {
             if read.read_exact(&mut frame).await.is_err() {
                 break;
             }
-            if !gw.views.route(&frame) {
-                (gw.log)("a socket's view queue was full; it was let go");
+            if let Some(whose) = gw.views.route(&frame) {
+                (gw.log)(&format!("{whose}'s view queue was full; it was let go"));
             }
         }
         gw.views.disconnected();

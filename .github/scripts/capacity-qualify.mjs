@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The control side of .github/workflows/capacity-qualify.yml (#840): validate the dispatch inputs, decide whether
+// The control side of the removed capacity-qualify workflow (#840, removed in #6562): validate the dispatch inputs, decide whether
 // the self-hosted host is quiet before and after the meetup bench (tools/bench/capacity/meetup/meetup.mjs), and
 // stage a sanitized artifact. It runs from the workflow's own commit, never from the ref under measurement.
 //

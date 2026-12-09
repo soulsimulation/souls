@@ -4,13 +4,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { contamination, pairingIn, personReply, turnSummary, personEnv, say, liveSession, walkHome, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
+import { contamination, pairingIn, personReply, turnSummary, personEnv, signInRoute, hideSignIn, say, liveSession, walkHome, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
 import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable } from './report.mjs';
 import { targetsOf } from './script.mjs';
+import { worldSkipped } from './first-day.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -146,6 +147,20 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 const made = [];
 const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); made.push(d); return d; };
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+
+test('the tester\'s long-lived sign-in token passes when set and no other CLAUDE_* does; the walk never keeps it', () => {
+  const harness = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' };
+  const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }, { home: '/walk' });
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CONFIG_DIR: '/real/.claude', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  assert.deepEqual(personEnv({ PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }), { PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  const without = personEnv({ PATH: '/bin', HOME: '/real', ...harness }, { home: '/walk' });
+  assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in without, false);
+  assert.deepEqual(Object.keys(without).filter((k) => k.startsWith('CLAUDE')), ['CLAUDE_CONFIG_DIR']);
+  assert.equal(signInRoute({ CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), 'token (CLAUDE_CODE_OAUTH_TOKEN)');
+  assert.equal(signInRoute({}), 'config folder (CLAUDE_CONFIG_DIR)');
+  assert.equal(hideSignIn('{"out":"T=tok-123; tok-123"}', { CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), '{"out":"T=[sign-in token]; [sign-in token]"}');
+  assert.equal(hideSignIn('plain', {}), 'plain');
+});
 
 test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names the tester\'s configuration', () => {
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDECODE: '1' }, { home: '/walk' });
@@ -327,4 +342,17 @@ test('the report puts the two headline numbers first and says met or missed for 
   const rows = md.split('\n').filter((l) => l.startsWith('| '));
   assert.match(rows[1], /\*\*Prompts\*\* \| 0 \| 3 \| skipped/); assert.match(rows[2], /\*\*Clicks\*\* \| 1 \| 5/);
   assert.match(md, /\| tActing after the paste \(s\) \| soul \| 300 \| not seen \| missed \|/);
+});
+
+test('#7072: a failed S4 does not skip the World path; a stopped run or no world-making home page names why it was skipped', () => {
+  // S4 failed, nothing stopped the run, the World path's stack is up: it runs
+  assert.equal(worldSkipped({ world: true, aborted: null, home: 'http://w/' }), null);
+  assert.equal(worldSkipped({ world: false }), null, '--no-world asks for no World path');
+  assert.match(worldSkipped({ world: true, aborted: null, home: null }), /no home page that makes worlds/);
+  const why = worldSkipped({ world: true, aborted: 'the page gave no prompt to give the agent', home: 'http://w/' });
+  assert.match(why, /^the run stopped before the World path: the page gave no prompt/);
+  // the report's World column says skipped and why, never a bare "-"
+  const paths = { watch: { prompts: 0, clicks: 1, typed: 0 }, soul: { prompts: 2, clicks: 3, typed: 1, tCard: null }, world: { skipped: why } };
+  const row = pathsTable({ mode: 'auto', paths, targets: targetsOf(paths) }).split('\n').find((l) => l.startsWith('| **Prompts**'));
+  assert.match(row, /\| 0 \| 2 \| skipped: the run stopped before the World path: the page gave no prompt/);
 });

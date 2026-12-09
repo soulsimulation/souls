@@ -28,14 +28,28 @@ The order is fixed:
    (`SuccessExitStatus=75`).
 
 An alarm not acknowledged (no daemon, the store out of reach) is no sleep: the world stays up and waits another quiet
-minute, so no wake is ever missed. An alarm left for a world that stayed up (its stream refused) is harmless: its wake
-finds it running.
+minute, so no wake is ever missed. A world whose alarm was acknowledged and that then stayed up (its stream refused)
+says `awake` again, so the daemon no longer holds it asleep.
+
+The supervisor writes a sleep in the restart record as `asleep` (exit 75), not `stop`: the health record's state is
+then `asleep`, and the watcher's look shows the world asleep and counts its next start as a wake, not an unplanned
+restart.
 
 ## The alarm daemon
 
 `souls-alarms.service` runs `supervisor alarms`, one per machine, on `$WORLDS_ROOT/alarms.sock`. It is the one
 writer of the machine's alarm record, `alarms/$SOULS_MACHINE` (default `local`) in the directory: one line per
 sleeping world, `<world> <due µs from the Unix epoch>` or `<world> none`.
+
+**It starts only a world it knows is asleep (#6377).** A world is asleep from the alarm the daemon acknowledged until
+the world says `awake`, or an operator says `stopped <world>`: its line in the record. `awake` and `stopped` remove
+the line at once in memory; the record is written at the daemon's next idle second, so a crowd waking costs one
+write, and a write that fails is tried again. `wake <world>` for a world with no line is answered `no not-asleep` and
+starts nothing. So a world an operator stops stays stopped while agents at its gateway send intents:
+`world-stop.sh` sends `stopped` first (`supervisor stopped <world>`; best effort, a daemon that is not running holds
+no line), then stops the unit, and `world-start.sh` starts it again. Any other script that stops a world and leaves
+its gateway up must send `stopped` too, or a wake between its stop and its start starts the world. A stale line for
+a world that is up does no harm: starting a running unit does nothing, and its next `awake` removes it.
 
 The install (`install.sh apply`, [install.md](install.md)) puts the unit and its drop-in in place, enables it and
 starts it. The drop-in keeps the daemon root (it starts `worldd@` units) in the group souls with `UMask=0007`, so its
@@ -50,8 +64,8 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   world took about 20 ms each, 2 s for 100). 100 worlds due in one second are started in order, each up before its
   due change. A world woken early waits; it never commits early.
 - **By an intent:** the gateway, started with `--wake $WORLDS_ROOT/alarms.sock --world-name <world>`, holds an
-  intent for a world that is away and asks the daemon, once, to wake it (`wake <world>`); the intent goes when the
-  world is reachable. A sync request asks the same wake (only an agent sends one, and a Soul's client syncs before
+  intent for a world that is away and asks the daemon, once, to wake it (`wake <world>`; only a world asleep is
+  started); the intent goes when the world is reachable. A sync request asks the same wake (only an agent sends one, and a Soul's client syncs before
   its first intent, so a Soul arriving at a sleeping world would otherwise wait forever); it is still answered
   `world.restarting`, and the client asks again a few seconds later, when the world is up. A viewer never reaches
   the daemon.
@@ -64,7 +78,8 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   sleep longer than the step; an intent wakes it at once.
 
 ```text
-WORLDS_ROOT=/var/lib/souls/worlds /usr/local/lib/souls/supervisor wake <world>   # wake one now
+WORLDS_ROOT=/var/lib/souls/worlds /usr/local/lib/souls/supervisor wake <world>   # wake one asleep now
+WORLDS_ROOT=/var/lib/souls/worlds /usr/local/lib/souls/supervisor stopped <world> # an operator stops it: not asleep
 cat /var/lib/souls/worlds/directory/alarms/local                                  # the alarms (folder store)
 ```
 
@@ -111,6 +126,9 @@ launcher and daemon run it. Each mode prints a row per repeat and exits non-zero
 - `burst`: 100 due in one second;
 - `kill`: as `burst`, the daemon killed with SIGKILL mid-sleep;
 - `intent`: 10 worlds asleep with nothing due, each woken by `supervisor wake`, until it serves;
+- `stopped`: 3 worlds asleep, each sleep written `asleep`; one stopped by `world-stop.sh` is not started by a
+  `supervisor wake` (answered `no not-asleep`, no start, no process, no alarm line), another is still woken, and
+  `world-start.sh` starts the stopped one;
 - `arm`, then reboot the machine, then `check`: 100 asleep across a reboot.
 
 A real world (0.133 S3b): `v2/crates/supervisor/runs/real-world-sleep.sh`, on any machine (the daemon starts the

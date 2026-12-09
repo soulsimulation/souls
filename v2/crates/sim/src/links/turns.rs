@@ -11,6 +11,11 @@
 //!   [`PASSED_NARROW`] times at a narrow one, by ones that came to wait after it goes first, the longest waiting of
 //!   those first, so no waiter is out-gapped for ever. A narrow link's waiters stand in a queue, and a grant to one
 //!   behind it waits on the queue stepping aside: it comes later there.
+//! - **A turn taken back** (#6911). A grant whose walker has not come [`NEARER`] nearer its end within [`HELD`] (one
+//!   walled in by standing bodies, or held at an edge) is taken back ([`Turn::TakenBack`]): the walker waits again,
+//!   behind every other at its end (it is let in, or counted waiting, only when none else waits there), and the link
+//!   lets in the next walker at that end or, the run spent, changes direction. The time held counts against the run,
+//!   so the other end, waiting, is let in within [`RUN_TIME`] + [`HELD`]. A held walker never holds both ends.
 //! - **A turn.** The direction changes when the link is empty and the other side waits, or, while the other side
 //!   waits, after [`RUN`] walkers or [`RUN_TIME`] in one direction (then no more are let in, and it changes once the
 //!   link is empty).
@@ -21,7 +26,7 @@
 //!   waits for it and none is inside on its turn; then its state is dropped. Its grants wait for [`WIDE_SPACING`].
 //!
 //! Integers only: µm and µs. Not here: crowds in the open, rides (N12), the order to stay (E3), a walker that waits
-//! too long (N10).
+//! too long (N10, whose rungs come before [`HELD`]).
 
 use super::Link;
 use replica::effects::Refusal;
@@ -47,6 +52,12 @@ pub const PASSED: u32 = 2;
 pub const PASSED_NARROW: u32 = 6;
 /// Time one direction may run before the other side, waiting, gets its turn, µs.
 pub const RUN_TIME: Micros = 10_000_000;
+
+/// A grant whose walker has not come [`NEARER`] nearer its end within this is taken back, µs. Longer than the never-stuck
+/// ladder's last rung (N10, `crate::unstick::END`), so where the ladder runs its rungs come first.
+pub const HELD: Micros = 20_000_000;
+/// How much nearer its end a walker let in must come to count as progress, µm.
+pub const NEARER: i64 = 100_000;
 
 /// The waiter at one end let in next: one passed over [`PASSED`] times ([`PASSED_NARROW`] at a narrow link), the
 /// longest waiting of those (then nearest, then id); else the nearest (then id).
@@ -84,6 +95,8 @@ pub enum Turn {
     },
     /// `who`, waiting at end `end`, was let in.
     Grant { at: Micros, who: Id, end: u8 },
+    /// `who`'s grant at end `end` was taken back: it came no [`NEARER`] its end within [`HELD`].
+    TakenBack { at: Micros, who: Id, end: u8 },
 }
 
 /// A narrow link's turn state, held by its owning node.
@@ -97,7 +110,13 @@ pub struct State {
     pub entered: u32,
     /// The walker let in and not yet inside.
     pub granted: Option<Id>,
-    /// Every change and grant, in order.
+    /// When the walker let in last came [`NEARER`] nearer its end (or was let in), µs, and how far from it it was then,
+    /// µm.
+    pub nearer: (Micros, i64),
+    /// Walkers whose grant was taken back, while they wait: let in, or counted waiting, only when none else waits at
+    /// their end.
+    pub taken: BTreeSet<Id>,
+    /// Every change, grant and grant taken back, in order.
     pub timeline: Vec<Turn>,
     /// Each walker waiting: since when, µs, and how many times one that came to wait after it was let in first.
     pub waits: BTreeMap<Id, (Micros, u32)>,
@@ -155,13 +174,41 @@ impl Turns {
         {
             s.granted = None;
         }
+        // A grant whose walker comes no nearer its end is taken back (#6911).
+        if let Some(g) = s.granted
+            && let Some((end, gap)) = (0..2u8).find_map(|e| {
+                f.waiting[usize::from(e)]
+                    .iter()
+                    .find(|w| w.1 == g)
+                    .map(|w| (e, w.0))
+            })
+        {
+            if gap + NEARER <= s.nearer.1 {
+                s.nearer = (at, gap);
+            } else if at - s.nearer.0 >= HELD {
+                s.granted = None;
+                s.taken.insert(g);
+                s.timeline.push(Turn::TakenBack { at, who: g, end });
+            }
+        }
         // Who waits, and since when: one no longer waiting is dropped.
         s.waits
             .retain(|w, _| f.waiting.iter().flatten().any(|x| x.1 == *w));
         for &(_, w) in f.waiting.iter().flatten() {
             s.waits.entry(w).or_insert((at, 0));
         }
-        let waits = [!f.waiting[0].is_empty(), !f.waiting[1].is_empty()];
+        s.taken
+            .retain(|w| f.waiting.iter().flatten().any(|x| x.1 == *w));
+        // Those whose turn was taken back wait behind every other at their end.
+        let waiting: [Vec<(i64, Id)>; 2] = f.waiting.clone().map(|v| {
+            let rest: Vec<(i64, Id)> = v
+                .iter()
+                .copied()
+                .filter(|w| !s.taken.contains(&w.1))
+                .collect();
+            if rest.is_empty() { v } else { rest }
+        });
+        let waits = [!waiting[0].is_empty(), !waiting[1].is_empty()];
         let empty = f.inside.is_empty() && s.granted.is_none();
         let spent = |s: &State, d: u8| {
             waits[usize::from(1 - d)] && (s.entered >= RUN || at - s.since >= RUN_TIME)
@@ -170,7 +217,7 @@ impl Turns {
             let to = match s.dir {
                 None => (0..2u8)
                     .filter(|&e| waits[usize::from(e)])
-                    .max_by_key(|&e| (f.waiting[usize::from(e)].len(), 1 - e)),
+                    .max_by_key(|&e| (waiting[usize::from(e)].len(), 1 - e)),
                 Some(d) if spent(s, d) || (!waits[usize::from(d)] && waits[usize::from(1 - d)]) => {
                     Some(1 - d)
                 }
@@ -200,14 +247,19 @@ impl Turns {
             && !spent(s, d)
             && clear
             && f.room[usize::from(1 - d)]
-            && let Some(who) = next(s, &f.waiting[usize::from(d)], narrow(link))
+            && let Some(who) = next(s, &waiting[usize::from(d)], narrow(link))
         {
             s.granted = Some(who);
+            let gap = waiting[usize::from(d)]
+                .iter()
+                .find(|w| w.1 == who)
+                .map_or(0, |w| w.0);
+            s.nearer = (at, gap);
             s.entered += 1;
             s.timeline.push(Turn::Grant { at, who, end: d });
             // Each waiting longer at that end is passed over once more.
             let since = s.waits.get(&who).map_or(at, |w| w.0);
-            for &(_, w) in &f.waiting[usize::from(d)] {
+            for &(_, w) in &waiting[usize::from(d)] {
                 if let Some(x) = s.waits.get_mut(&w)
                     && x.0 < since
                 {

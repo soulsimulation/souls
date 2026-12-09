@@ -403,6 +403,7 @@ impl Measures {
         HISTORY_EXPORT.json(&mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
+        ACTIVITIES.json("activities", &mut o);
         if let Some(n) = self.souls.load(Ordering::Relaxed).checked_sub(1) {
             let _ = write!(o, ",\"souls\":{n}");
         }
@@ -1101,6 +1102,34 @@ pub static STREAM_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 /// reports the wall time now less this, so a stream that has stopped writing shows ever further behind.
 pub static STREAM_SHOWN_WALL_MS: AtomicI64 = AtomicI64::new(i64::MIN);
 
+/// A count one thread sets and the health writer reads: the count plus one, 0 before the first (no field).
+#[derive(Default)]
+pub struct Count(AtomicU64);
+
+impl Count {
+    pub const fn new() -> Count {
+        Count(AtomicU64::new(0))
+    }
+
+    /// The count now (`None`: unknown again, no field).
+    pub fn set(&self, n: Option<u64>) {
+        self.0
+            .store(n.map_or(0, |n| n.saturating_add(1)), Ordering::Relaxed);
+    }
+
+    /// `,"name":n`; nothing before the first count.
+    pub fn json(&self, name: &str, o: &mut String) {
+        if let Some(n) = self.0.load(Ordering::Relaxed).checked_sub(1) {
+            let _ = write!(o, ",\"{name}\":{n}");
+        }
+    }
+}
+
+/// The started joint activities with two or more members in the world's public copy (#6808): `activities` in
+/// `health.json`, the number the world list carries beside `souls`. Set by `worldd serve`'s stream thread from its
+/// copy at most every 10 s of world time ([`crate::view_out::PublicWriter::activities`]), never on the clock thread.
+pub static ACTIVITIES: Count = Count::new();
+
 impl Backlog {
     /// The backlog as it stands now.
     pub fn set(&self, queued: u64, queued_bytes: u64, in_log: u64) {
@@ -1396,6 +1425,33 @@ mod tests {
         );
         m.souls(None);
         assert!(!health(&m).contains("\"souls\""));
+    }
+
+    /// #6808 A1: the started joint activities are `activities` in `health.json`, written by the same `Count` the
+    /// health writer reads; unknown, no field; none, 0. (The global is the served world's, so the field's text is
+    /// checked on a count of its own.)
+    #[test]
+    fn the_started_joint_activities_are_in_the_health_file() {
+        let c = Count::new();
+        let json = |c: &Count| {
+            let mut o = String::new();
+            c.json("activities", &mut o);
+            o
+        };
+        assert_eq!(json(&c), "", "unknown: no field");
+        c.set(Some(1));
+        assert_eq!(json(&c), ",\"activities\":1");
+        c.set(Some(0));
+        assert_eq!(json(&c), ",\"activities\":0", "none is 0, not unknown");
+        c.set(None);
+        assert_eq!(json(&c), "");
+        ACTIVITIES.set(Some(0));
+        assert!(
+            Measures::default()
+                .health(steady_us())
+                .contains(",\"activities\":"),
+            "the health file carries the global's field"
+        );
     }
 
     /// A key the public history mirror could not hold is counted in `health.json`, by its key; none, no field.

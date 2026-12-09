@@ -8,6 +8,9 @@ import * as THREE from 'three';
 import {groundPoses} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
 import {FloaterView,settled} from '../../../mars/viewer/app/engine-view/floaters.ts';
 import {floaterPose} from '../../../mars/viewer/engine/bodies/pose.ts';
+import {sampleTake} from '../../../mars/viewer/engine/take/replay.ts';
+import type {Take} from '../../../mars/viewer/engine/take/types.ts';
+import {chunkOf,TICKS,type Body} from '../src/v2-engine/takes.ts';
 
 const DT=0.05,B=100,FLOOR=0.2,SEAT=0.465,LIFT=1.234;
 /** A Little Martian's record (v2/tools/import-body/presets.ts): radius 0.35, hover 1.45, the world's hover 1.234 m. */
@@ -87,4 +90,54 @@ test('a take without inSeat (an older take) is drawn seated while its activity s
  const body={family:'floater' as const,radius:.35,hoverHeight:1.45},{inSeat:_,...old}=frame(2.3).state;
  assert.ok(Math.abs(settled(body,{activity:'sit',state:old},us(2.3)).hoverHeight-(SEAT+0.43))<1e-9);
  assert.equal(settled(body,{activity:'idle',state:{seatMove:RISE}},us(6.7)).hoverHeight,1.45);
+});
+
+// The same sit and rise as the page gets it: the world's samples (the floater glides to the seat at its hover, the
+// world puts it on the seat point in one tick, and lifts it back to its hover in one tick at the rise's contact),
+// through the v2 page's takes (takes.ts chunkOf) and their replay between ticks (replay.ts sampleTake), as LiveWorld
+// draws them. The take blends the track over that one tick, so its `inSeat` is blended the same way.
+const MM=1000,S0:[number,number,number]=[1000,FLOOR*MM+LIFT*MM,-3000],Q:[number,number,number]=[450,FLOOR*MM,-3000];
+const hover=(p:readonly number[]):[number,number,number]=>[p[0],FLOOR*MM+LIFT*MM,p[2]];
+const mix=(a:readonly number[],b:readonly number[],u:number)=>a.map((x,i)=>x+(b[i]-x)*u) as [number,number,number];
+function floaterBody():Body{
+ const seat={height:SEAT*MM,lie:false,heading:Math.PI/2},samples:Body['samples']=[];
+ for(let k=0;k<=10;k++)samples.push({at:us(1+k*0.1),p:mix([2000,S0[1],-3000],S0,k/10)});
+ for(let k=1;k<=11;k++)samples.push({at:us(2+k*0.05),p:hover(mix(S0,Q,k/12))});
+ samples.push({at:us(2.6),p:Q,seat},{at:us(4),p:Q,seat},{at:us(6.45),p:Q,seat},{at:us(6.5),p:hover(Q)});
+ for(let k=1;k<=12;k++)samples.push({at:us(6.5+k*0.05),p:hover(mix(Q,S0,k/12))});
+ samples.push({at:us(7.2),p:S0});
+ return {entity:'m',soul:'soul-m',name:'Kala',heading:Math.PI,samples,turns:[{at:us(2),from:Math.PI,to:Math.PI/2}],
+  seatMoves:[{kind:'sit',start:us(2),contact:us(2.6),end:us(3)},{kind:'rise',start:us(6),contact:us(6.5),end:us(6.8)}]};
+}
+function taken(b:Body){
+ const from=B/DT,chunks=Array.from({length:10},(_,i)=>chunkOf([b],from+i*TICKS,{rulesVersion:'test/1',datetime:null}).take as unknown as Take);
+ return (s:number)=>{const i=Math.min(9,Math.floor(s+1e-9));return sampleTake(chunks[i],s-i).entities[b.entity]!;};
+}
+function drawTaken(v:FloaterView,at:(s:number)=>ReturnType<ReturnType<typeof taken>>,s:number){
+ const e=groundPoses({m:at(s)},{m:{body:MARTIAN}}).m!;
+ v.setPose('m',e as never,tickOf(s),DT);
+ return v.object('m')!.position.clone();
+}
+
+test('A2 through the take: a floater\'s sit and rise drawn at 60 fps from the take never step more than 60 mm',()=>{
+ const at=taken(floaterBody()),v=view();
+ let last:THREE.Vector3|null=null,worst=0,when=0;
+ for(const s of frames(1.5,7.6)){
+  const p=drawTaken(v,at,s);
+  if(last&&p.distanceTo(last)>worst){worst=p.distanceTo(last);when=s;}
+  last=p;
+ }
+ assert.ok(worst<=0.06,`a ${(worst*1000).toFixed(0)} mm step at ${when.toFixed(3)} s`);
+ // and it rests on the seat: centre 0.43 m over the seat point once seated
+ const over=drawTaken(v,at,4.5).y-bob(4.5)-(FLOOR+SEAT);
+ assert.ok(Math.abs(over-0.43)<0.01,`seated, its centre is ${over.toFixed(3)} m over the seat point`);
+ v.dispose();
+});
+
+test('the take\'s inSeat is 0 or 1 at its ticks and blends only over the tick the world moves the body',()=>{
+ const at=taken(floaterBody()),inSeat=(s:number)=>at(s).state.inSeat;
+ for(const s of [1.5,2.5,6.5,7])assert.equal(inSeat(s),0,`${s}`);
+ for(const s of [2.6,4,6.45])assert.equal(inSeat(s),1,`${s}`);
+ assert.ok(Math.abs((inSeat(2.575) as number)-0.5)<1e-9);
+ assert.ok(Math.abs((inSeat(6.475) as number)-0.5)<1e-9);
 });

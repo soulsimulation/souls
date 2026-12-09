@@ -7,7 +7,7 @@
 //   … wait for <dir>/ready, release, then: touch <dir>/released → the probe watches --after-s more seconds (default 60),
 //   stops by itself and writes <dir>/report.json + a summary. (touch <dir>/stop or Ctrl-C aborts early: the bar then fails.)
 //
-// Watchers: real Chrome (headless, Playwright from mars/viewer), one browser per watched page — a desktop page at dpr 1
+// Watchers: real Chrome (headless, Playwright from apps/web), one browser per watched page — a desktop page at dpr 1
 // for every --pages world, a phone page (Pixel 7: 412x915, dpr 2.625, touch, mobile) for every --phone-pages world —
 // and one more browser for the fresh arrivals. One browser each, as every visitor has their own machine: in one shared
 // browser a heavy arrival held the shared GPU process and froze every page's socket events for 13-20 s (run m3). Each
@@ -90,7 +90,7 @@ const report = { origin, startedAt: iso(), host: { start: hostLoad(), end: null 
 const browsers = []; let release = () => {};
 async function openBrowser() {
   if (leasePath && !browsers.length) { const { chromeLease } = await import(leasePath); release = await chromeLease('release-probe'); }   // one lease for the run
-  const chromium = createRequire(join(ROOT, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(join(ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
   const b = await chromium.launch(launchOptions(['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader']));
   browsers.push(b); return b;
 }

@@ -28,6 +28,10 @@ on:
       - .github/workflows/gateway-linux.yml
 permissions:
   contents: read
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   o16:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
@@ -64,7 +68,7 @@ jobs:
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
       - name: Which systemd
         run: |
-          systemctl --version | head -1
+          systemctl --version | head -1 || true
           uid=$(id -u)
           export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$uid}
           if [ -d "$XDG_RUNTIME_DIR" ] && systemctl --user show-environment > /dev/null 2>&1; then

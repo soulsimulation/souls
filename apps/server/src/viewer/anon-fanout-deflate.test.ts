@@ -13,7 +13,7 @@ import { WebSocket } from 'ws';
 import { PROTO, type ServerMsg } from '@souls/protocol';
 import { AnonFanout, deflateMessage, type PublicFeed } from './anon-fanout.ts';
 
-const PINNED = '8.23.0';
+const PINNED = '8.23.1';
 const require = createRequire(import.meta.url);
 
 /** A minimal public feed: a clock that runs and a small join set. */

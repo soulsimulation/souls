@@ -210,6 +210,166 @@ fn a_body_standing_with_no_place_keeps_its_room_from_an_asker() {
     assert_eq!(seated, Vec3::ZERO, "a seated body holds no ground place");
 }
 
+/// #6950: a member at rest of the activity whose place is asked keeps a body's room from it, as every body at rest
+/// does (#5617), but the place is the asker's stepped straight off the member by at most [`NUDGE`] when that clears
+/// it: 460 mm from a standard member, the place is granted 100 mm off it, 560 mm from the member. Nearer (300 mm), a
+/// larger member, a stranger, a member of another activity, or a member asked by one of no activity keep the place:
+/// the asker is granted another, a body's room away.
+#[test]
+fn a_co_member_at_rest_keeps_its_room_and_the_place_is_nudged_off_it() {
+    let id = |n| Id::new(replica::ids::Scope([0x69; 16]), n).unwrap();
+    let (activity, other) = (id(100), id(200));
+    let ask = Ask {
+        who: id(1),
+        order: id(101),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: target(0),
+        carried: false,
+    };
+    let room = |s: Size| {
+        let extra = if s == Size::Standard { 0 } else { 140 };
+        (Size::Standard.radius_mm() + s.radius_mm() + extra) * 1000
+    };
+    let resting = |x, size| [(id(2), node(), Vec3::new(x, 0, 0), size)];
+    let at = |of: &[(Id, Id)], x, size| {
+        let mut spots = Spots::new();
+        spots.places_of = of.iter().copied().collect();
+        spots
+            .write_sized(
+                &mut Open6040,
+                &[(ask, Size::Standard)],
+                &resting(x, size),
+                0,
+            )
+            .unwrap();
+        spots.of(ask.who, &ask.target).unwrap().unwrap()
+    };
+    let both = [(id(1), activity), (id(2), activity)];
+    let p = at(&both, 460_000, Size::Standard);
+    assert_eq!(
+        p,
+        Vec3::new(-100_001, 0, 0),
+        "a co-member 460 mm off: nudged 100 mm"
+    );
+    assert!(flat(p, Vec3::new(460_000, 0, 0)) >= room(Size::Standard));
+    assert!(flat(p, Vec3::ZERO) <= NUDGE);
+    for (of, x, size, why) in [
+        (
+            both.to_vec(),
+            300_000,
+            Size::Standard,
+            "a co-member 300 mm off",
+        ),
+        (both.to_vec(), 460_000, Size::Large, "a larger co-member"),
+        (
+            vec![],
+            460_000,
+            Size::Standard,
+            "a stranger, asked by a stranger",
+        ),
+        (
+            vec![(id(1), activity)],
+            460_000,
+            Size::Standard,
+            "a stranger",
+        ),
+        (
+            vec![(id(1), activity), (id(2), other)],
+            460_000,
+            Size::Standard,
+            "a member of another activity",
+        ),
+        (
+            vec![(id(2), activity)],
+            460_000,
+            Size::Standard,
+            "a member, asked by one of no activity",
+        ),
+    ] {
+        let p = at(&of, x, size);
+        assert!(flat(p, Vec3::ZERO) >= PITCH, "{why}: another place: {p:?}");
+        assert!(flat(p, Vec3::new(x, 0, 0)) >= room(size), "{why}: {p:?}");
+    }
+}
+
+/// #6950, the read's ask: the point a place is stepped to is tested by every rule that keeps a place, not only by the
+/// bodies at rest. A co-member 460 mm off steps the place 100 mm away, as above. With a crew's member holding a claim
+/// (#6940) 350 mm off the place on the other side, the stepped point would stand 250 mm from it, inside the walk's
+/// room: the place is kept and the asker stands elsewhere, clear of both. And a second walker of the activity, whose
+/// own place lies 500 mm from the first's (spaced by the activity, so free of it), is not granted it once the first
+/// was stepped 100 mm toward it: the two stand a body's room apart.
+#[test]
+fn a_stepped_place_is_tested_by_every_rule_that_keeps_a_place() {
+    let id = |n| Id::new(replica::ids::Scope([0x69; 16]), n).unwrap();
+    let activity = id(100);
+    let ask = |who: u64, x: i64| Ask {
+        who: id(who),
+        order: id(100 + who),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: Target::new(node(), Vec3::new(x, 0, 0)),
+        carried: false,
+    };
+    let member = Vec3::new(460_000, 0, 0);
+    let resting = [(id(2), node(), member, Size::Standard)];
+    let body = 2 * Size::Standard.radius_mm() * 1000;
+    let of = |who: &[u64]| who.iter().map(|w| (id(*w), activity)).collect();
+
+    // A claim holder beside the stepped point.
+    let holder = Vec3::new(-350_000, 0, 0);
+    let first = ask(1, 0);
+    let mut spots = Spots::new();
+    spots.places_of = of(&[1, 2]);
+    spots.holding = vec![(id(3), node(), holder, Size::Standard)];
+    spots
+        .write_sized(&mut Open6040, &[(first, Size::Standard)], &resting, 0)
+        .unwrap();
+    let p = spots.of(first.who, &first.target).unwrap().unwrap();
+    assert!(flat(p, holder) >= HOLDER_ROOM, "clear of the holder: {p:?}");
+    assert!(flat(p, member) >= body, "clear of the member: {p:?}");
+    assert!(flat(p, Vec3::ZERO) >= PITCH, "another place: {p:?}");
+
+    // A second walker whose place the activity put 500 mm from the first's.
+    let second = ask(4, -500_000);
+    let mut spots = Spots::new();
+    spots.places_of = of(&[1, 2, 4]);
+    spots
+        .write_sized(
+            &mut Open6040,
+            &[(first, Size::Standard), (second, Size::Standard)],
+            &resting,
+            0,
+        )
+        .unwrap();
+    let a = spots.of(first.who, &first.target).unwrap().unwrap();
+    let b = spots.of(second.who, &second.target).unwrap().unwrap();
+    assert_eq!(a, Vec3::new(-100_001, 0, 0), "the first is stepped 100 mm");
+    assert!(
+        flat(a, b) >= body,
+        "the two stand a body's room apart: {a:?}, {b:?}"
+    );
+    // Unstepped, the activity's own spacing stands: no member at rest, both on their places.
+    let mut spots = Spots::new();
+    spots.places_of = of(&[1, 4]);
+    spots
+        .write_sized(
+            &mut Open6040,
+            &[(first, Size::Standard), (second, Size::Standard)],
+            &[],
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            spots.of(first.who, &first.target).unwrap().unwrap(),
+            spots.of(second.who, &second.target).unwrap().unwrap()
+        ),
+        (Vec3::ZERO, Vec3::new(-500_000, 0, 0)),
+        "unstepped places keep the activity's spacing"
+    );
+}
+
 /// #6040: open ground, every walk straight.
 struct Open6040;
 impl ClassGround for Open6040 {
@@ -337,6 +497,75 @@ fn a_walker_held_with_its_way_in_shut_is_granted_again_from_where_it_stands() {
             ..
         }
     )));
+}
+
+/// #6776: a place not walled in, whose straight way from the asker crosses bodies at rest, is not granted however far
+/// the asker is: the half of #6040's ring on the asker's side stands between it and the target's places, which are
+/// open on the far side. The asker, 12 m off, is granted a place its straight way reaches clear of every body: at the
+/// crowd's edge, not through it.
+#[test]
+fn a_place_whose_way_in_crosses_bodies_at_rest_is_not_granted_from_afar() {
+    let from = Vec3::new(-12_000_000, 0, 0);
+    let ask = ask_6040(from);
+    let crowd: Vec<_> = ring_6040()
+        .into_iter()
+        .filter(|&(_, _, p, _)| p.x <= 0)
+        .collect();
+    let rest: Vec<_> = crowd.iter().map(|&(id, _, p, s)| (id, p, s)).collect();
+    let mut spots = Spots::new();
+    spots
+        .write_sized(&mut Open6040, &[(ask, Size::Standard)], &crowd, 0)
+        .unwrap();
+    let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+    assert!(
+        !way_shut(&rest, ask.who, Size::Standard, from, got),
+        "its way in is open: {got:?}"
+    );
+    assert!(
+        got.x < 0 && flat(got, Vec3::ZERO) > 1_300_000,
+        "at the crowd's edge on the asker's side: {got:?}"
+    );
+    // The places of ring 1 are free and not walled in: the crowd alone keeps them from this asker.
+    let inner = spots
+        .table(&ask.target)
+        .unwrap()
+        .places
+        .iter()
+        .filter(|p| p.ring == 1)
+        .map(|p| p.world)
+        .collect::<Vec<_>>();
+    assert!(!inner.is_empty() && !inner.contains(&got), "{got:?}");
+    assert!(
+        inner
+            .iter()
+            .all(|&p| way_shut(&rest, ask.who, Size::Standard, from, p)),
+        "every place of ring 1 lies across the crowd"
+    );
+}
+
+/// #6776: bodies at rest beside a far asker shut no place: two stand 1 m ahead of it, 12 m from the target, across
+/// its straight way to every place. The asker is granted a place of ring 1 as if they were not there (the walk goes
+/// round them; the line that far off is not yet the walk).
+#[test]
+fn bodies_at_rest_beside_a_far_asker_shut_no_place() {
+    let from = Vec3::new(-12_000_000, 0, 0);
+    let ask = ask_6040(from);
+    let id = |n: u64| Id::new(replica::ids::Scope([0x60; 16]), n).unwrap();
+    let mut rest = ring_6040()[..1].to_vec();
+    for (k, z) in [(0, -300_000), (1, 300_000)] {
+        rest.push((
+            id(200 + k),
+            node(),
+            Vec3::new(-11_000_000, 0, z),
+            Size::Standard,
+        ));
+    }
+    let mut spots = Spots::new();
+    spots
+        .write_sized(&mut Open6040, &[(ask, Size::Standard)], &rest, 0)
+        .unwrap();
+    let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+    assert!(flat(got, Vec3::ZERO) < 1_000_000, "{got:?}");
 }
 
 /// Open ground beyond 1 m of the origin, and a pocket within 0.2 m of it that no walk from outside reaches: the ground

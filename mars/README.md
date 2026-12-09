@@ -14,11 +14,8 @@ Docs: [../docs/mars/README.md](../docs/mars/README.md). Invariants and test comm
 | `viewer/app/` | React + three.js app: `/studio` (campus scenes by year, take replay), `/lab` (live engine sandbox) |
 | `viewer/simulation/` | Cloudflare Worker + Durable Object host with MCP tools ([README](viewer/simulation/README.md)) |
 | `viewer/cinematography/` | Autonomous activity camera ([README](viewer/cinematography/README.md)) |
-| `viewer/e2e/` | Playwright browser tests and visual baselines ([README](viewer/e2e/README.md)) |
-| `viewer/deploy/` | Build, gate, take recording, scene extraction and other Node tools |
 | `viewer/public/engine/` | Generated campus scenes (`campus-<year>.json`) |
-| `components/catalog.json` | Nominal stock dimensions of the rack building components |
-| `scripts/` | Python/Blender asset-preparation scripts; they expect source media that is not in this repository |
+| `scripts/` | `start_viewer.sh` and the Swift reconstruction script |
 
 ## Run
 

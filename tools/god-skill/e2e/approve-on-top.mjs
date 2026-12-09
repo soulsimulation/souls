@@ -23,11 +23,12 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { clerkStandIn } from './clerk-stand-in.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/chrome-lease.mjs');
-const { chromium } = createRequire(`${root}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${root}/apps/web/package.json`)('@playwright/test');
 const port = Number(args.port ?? 6650), range = typeof args.range === 'string' ? args.range : '6651-6655';
 const origin = `http://127.0.0.1:${port}`, BASE = '/worlds';
 const out = resolve(typeof args.out === 'string' ? args.out : `${root}/.lane/e2e-approve/${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -43,7 +44,7 @@ const dir = mkdtempSync(join(tmpdir(), 'approve-clerk-'));
 writeFileSync(join(dir, 'jwks.json'), JSON.stringify({ keys: [keys.jwk] }));
 writeFileSync(join(dir, 'clerk.env'), [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${origin}`,
   `SIM_TEST_JWKS_FILE=${join(dir, 'jwks.json')}`, `NODE_OPTIONS=--import=${resolve(root, 'tools/lib/clerk-jwks-preload.mjs')}`, ''].join('\n'));
-const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', BASE,
+const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', BASE,
   '--web', resolve(args.web), ...(typeof args['mars-web'] === 'string' ? ['--mars-web', resolve(args['mars-web'])] : []), '--auth-env', join(dir, 'clerk.env'), '--public-origin', origin],
 { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let launcherLog = ''; launcher.stdout.on('data', (d) => { launcherLog += d; }); launcher.stderr.on('data', (d) => { launcherLog += d; });
@@ -56,27 +57,9 @@ async function call(url, { sub, body, method } = {}) {
   const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; } return { status: r.status, data };
 }
 
-// ---------- Clerk in the browser: the stand-in of tools/god-skill/e2e/fix-x-walkthrough.mjs, already signed in, and
+// ---------- Clerk in the browser: the shared stand-in (clerk-stand-in.mjs), already signed in, and
 // "loading" for a moment as the real clerk-js is (the page first renders as nobody, then the session arrives)
-const STUB = `(() => {
-  const KEY = 'stubClerk.user', listeners = new Set();
-  const make = () => { const sub = window.Clerk && window.Clerk.loaded ? localStorage.getItem(KEY) : null;
-    if (!sub) return { client: { sessions: [], signedInSessions: [], activeSessions: [], lastActiveSessionId: null }, session: null, user: null, organization: null };
-    const user = { id: sub, firstName: 'Gene', primaryEmailAddress: { emailAddress: 'gene@example.test' }, emailAddresses: [], organizationMemberships: [] };
-    const sid = 'sess_' + sub.replace(/[^A-Za-z0-9]/g, '');
-    const session = { id: sid, status: 'active', user, actor: null, lastActiveToken: { jwt: { claims: { sub, sid, iss: 'https://clerk.example.test' } } }, factorVerificationAge: null,
-      getToken: async () => window.__stubClerkMint(sub), checkAuthorization: () => true };
-    return { client: { sessions: [session], signedInSessions: [session], activeSessions: [session], lastActiveSessionId: sid }, session, user, organization: null }; };
-  let state = make();
-  const emit = () => { state = make(); for (const l of listeners) l({ ...state }); };
-  window.Clerk = { loaded: false, status: 'loading', version: 'stub', sdkMetadata: {}, instanceType: 'production', frontendApi: 'clerk.example.test', isSatellite: false,
-    get client() { return state.client; }, get session() { return state.session; }, get user() { return state.user; }, get organization() { return null; },
-    async load() { await new Promise((r) => setTimeout(r, 1200)); this.loaded = true; this.status = 'ready'; emit(); },
-    addListener(l) { listeners.add(l); l({ ...state }); return () => listeners.delete(l); },
-    on(event, handler) { if (event === 'status' && typeof handler === 'function') setTimeout(() => handler(this.status), 0); }, off() {}, __internal_getOption() {}, __internal_updateProps() {}, telemetry: { record() {} },
-    openSignIn() {}, openSignUp() {}, closeSignIn() {}, async signOut() { localStorage.removeItem(KEY); emit(); },
-    async setActive() {}, buildSignInUrl() { return location.href; }, buildSignUpUrl() { return location.href; }, redirectToSignIn() {} };
-})();`;
+const STUB = clerkStandIn({ loadMs: 1200, name: 'Gene' });
 
 /** One look at the page: is the approval there, visible, and the topmost thing at its centre? */
 const probe = () => {

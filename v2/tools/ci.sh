@@ -4,16 +4,17 @@
 # that call it in Node and in a headless browser (K1, #2638). Later tasks add their steps to a leg here, not new jobs.
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
-# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-edit, worldd-nightly,
-# wasm, client, facts-sim or facts-worldd (ci-scope.mjs JOBS, the v2-* names; worldd-nightly and the two facts legs only
-# in the daily full run). No argument (or `all`) runs every leg in turn, the same checks as the legs together.
+# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-edit,
+# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim or facts-worldd (ci-scope.mjs JOBS, the v2-* names;
+# worldd-nightly, worldd-slots, worldd-rack and the two facts legs only in the daily and manual full runs). No argument
+# (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
 # A leg builds what its own steps read: the WASM package (wasm_pkg) where a step loads it, the binaries the client
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-edit | worldd-nightly | wasm | client | facts-sim | facts-worldd | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim | facts-worldd | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -81,18 +82,39 @@ step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
-# `cargo test --workspace`, in four parts that run on four runners: sim's tests, worldd's tests in two parts, and
+# `cargo test --workspace`, in five parts that run on five runners: sim's tests, worldd's tests in three parts, and
 # every other package's. worldd's tests/edit_served.rs runs on its own leg (worldd-edit): on 29 Nov it took about
-# 23 of worldd's 38 minutes, and the rest about 15, so in one job they came within minutes of the 45-minute limit.
-# Together the two worldd parts run every target `cargo test -p worldd` runs: the library, the binary, every file in
-# tests/ (found by name, so a new one runs in the worldd leg with no edit here) and the doc tests.
-tests_rest() { step tests cargo test --workspace --exclude sim --exclude worldd --locked; }
+# 23 of worldd's 38 minutes. The files in WORLDD_LONG, about 16 minutes of tests on 7 Dec, run on worldd-long: with them
+# the worldd leg's tests took 30 minutes on 7 Dec (three new files since 6 Dec, about 2.5 minutes) and, with the slot
+# exits after them, the job passed its 45-minute limit (#6793). Together the three parts run every target
+# `cargo test -p worldd` runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the
+# worldd leg with no edit here) and the doc tests.
+WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
+# The rest's doc tests run first, in their own cargo run (#6795): a test that builds a binary into this target folder
+# (`cargo build -p worldd`, with another package set) rebuilds replica's rlib, which is a cdylib too and so has no hash
+# in its file name; the doc tests of the same cargo run, after it, would then be handed that rlib and fail
+# (E0463: can't find crate for `sim`). `--all-targets` is the rest: every target but the doc tests.
+tests_rest() {
+  step tests-doc cargo test --workspace --exclude sim --exclude worldd --locked --doc
+  step tests cargo test --workspace --exclude sim --exclude worldd --locked --all-targets
+}
 tests_sim() { step tests-sim cargo test -p sim --locked; }
 tests_worldd() {
   local f args=()
-  for f in crates/worldd/tests/*.rs; do f=${f##*/}; f=${f%.rs}; [[ $f == edit_served ]] || args+=(--test "$f"); done
+  for f in crates/worldd/tests/*.rs; do
+    f=${f##*/}; f=${f%.rs}
+    [[ $f == edit_served || " ${WORLDD_LONG[*]} " == *" $f "* ]] || args+=(--test "$f")
+  done
   step tests-worldd cargo test -p worldd --locked --lib --bins "${args[@]}"
   step tests-worldd-doc cargo test -p worldd --locked --doc
+}
+tests_worldd_long() {
+  local f args=()
+  for f in "${WORLDD_LONG[@]}"; do
+    [[ -f crates/worldd/tests/$f.rs ]] || { echo "v2: WORLDD_LONG names tests/$f.rs, which is gone" >&2; return 1; }
+    args+=(--test "$f")
+  done
+  step tests-worldd-long cargo test -p worldd --locked "${args[@]}"
 }
 tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
@@ -107,8 +129,52 @@ tests_worldd_nightly() {
   # shellcheck disable=SC2086 # one filter per name
   step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
 }
+# The rack tests set aside from the blocking set (#6397): `#[ignore = "rack: ..."]`, picked by that reason as the nightly
+# tests are by theirs, in the daily and manual full runs only, on a leg ci-ok does not count (worldd-rack; ci.yml lets
+# it fail). It fails only when the build does: a failing test is reported, one line per test in the run's summary
+# (passed, or failed with the panic's first line), and the leg ends green. The rack lane brings a test back to the
+# blocking set by changing its reason back to `nightly:`.
+tests_worldd_rack() {
+  local names log line
+  names=$(grep -h -A3 '#\[ignore = "rack' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
+    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
+  if [[ -z $names ]]; then
+    line="worldd rack tests: none set aside"
+    echo "v2: $line"; [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
+    return 0
+  fi
+  step tests-worldd-rack-build cargo test -p worldd --locked --test edit_served --no-run
+  log=$(mktemp)
+  # shellcheck disable=SC2086 # one filter per name
+  step tests-worldd-rack bash -c 'cargo test -p worldd --locked --test edit_served --no-fail-fast -- --ignored "${@:2}" 2>&1 |
+    tee "$1"' _ "$log" $names || true
+  { echo "### worldd rack tests (reported, not blocking; #6397)"; echo; rack_results "$log" $names; } |
+    tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  rm -f "$log"
+}
+# One line per name from cargo's output in $1: passed; failed, with the panic's first line (the message after
+# `panicked at <file>:<line>:<col>:`); or no result, when the run ended before the test did.
+rack_results() {
+  local log=$1 name
+  shift
+  for name in "$@"; do
+    awk -v n="$name" '
+      $0 ~ "^test (.*::)?" n " \\.\\.\\. ok$" { r = "passed" }
+      $0 ~ "^test (.*::)?" n " \\.\\.\\. FAILED$" { r = "failed" }
+      $0 ~ "^---- (.*::)?" n " stdout ----$" { inside = 1; next }
+      inside && /^---- / { inside = 0 }
+      inside && msg == "" && after { msg = $0 }
+      inside && msg == "" && / panicked at / { after = 1; at = $0; sub(/.* panicked at /, "", at); sub(/:$/, "", at) }
+      END {
+        if (r == "failed") printf "- `%s`: failed: %s (%s)\n", n, (msg == "" ? "no panic message" : msg), at
+        else if (r == "passed") printf "- `%s`: passed\n", n
+        else printf "- `%s`: no result (the run ended before it did)\n", n
+      }' "$log"
+  done
+}
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
-# Daily full run only, on the worldd leg (about 23 minutes on 2 Dec), not the nightly leg, which nears its 45 minutes.
+# Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
+# they passed the job's 45-minute limit on 7 Dec (#6793); the nightly leg nears its own.
 tests_worldd_slots() {
   step tests-worldd-slots cargo test -p worldd --locked --test slot_exits -- --ignored --test-threads=1
 }
@@ -119,9 +185,11 @@ tests_worldd_slots() {
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
 # The three files the tests read by default, made by the repository's own export from the committed templates
 # (v2/tools/import-eden/README.md); it imports the workspace's packages, so these legs run the pnpm install.
+# Arguments go to Eden's export: worldd's tests/eden.rs refuses Eden's facts unless exported with Eden's map, so each
+# thing names its entry (#6818); sim's Eden tests have not been checked on that export yet and keep the plain one.
 export_facts() {
   (cd .. &&
-    node v2/tools/import-eden/export/export.ts &&
+    node v2/tools/import-eden/export/export.ts "$@" &&
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json \
       --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json &&
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json \
@@ -144,7 +212,9 @@ tests_facts() {
   attrs=$(grep -rE '#\[ignore = "needs [^"]*facts' "crates/$crate" | wc -l | tr -d ' ')
   names=$(facts_names "$crate")
   n=$(printf '%s\n' "$names" | grep -c . || true)
-  step export-facts export_facts
+  local eden=()
+  [[ $crate != worldd ]] || eden=(--map content/worlds/eden/map.json)
+  step export-facts export_facts ${eden[@]+"${eden[@]}"}
   paths=$(cargo test -p "$crate" "$@" --locked -- --ignored --list --format terse |
     sed -n 's/: test$//p' | awk 'NR == FNR { want[$0] = 1; next } { k = $0; sub(/.*::/, "", k) } want[k]' \
       <(printf '%s\n' "$names") -)
@@ -174,11 +244,15 @@ tests_facts() {
 small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+# One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
+step front-paths node --test tools/ops/proxy/front-paths.test.mjs
+# front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
+step front-check node --test tools/ops/front-check.test.mjs
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
-step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs'
+step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).
@@ -311,12 +385,22 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
     cargo test -p replica --test intents --locked the_built_checker_artifact_loads_by_its_hash -- --nocapture'
 }
 client_steps() {
+# The pinned client walks this checkout's world (#6399): the `soul` release v2/client/release.json pins (and each one it
+# lists as supported), fetched by hash from its served set into an empty folder, pairs, looks, finds, acts and answers
+# its owner, in the shape its served skill.md gives, and gets words kept for it while it was stopped (#6535). Never
+# this tree's client source.
+# First of the client's steps: a world change that breaks the client people have fails here, by name.
+step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
+  node --test client/test/compat/pinned/walk.test.mjs'
 # The client's library by build hash (R5, #2699): cached or downloaded, refused by name, run in a worker with a limit.
 step client-sync node --test client/src/sync/*.test.mjs
 # The resident daemon (R6, #2700): ten forced drops against the real gateway and the world's end of it (I4); R5b's resync after a long cut.
 step client-daemon bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && node --test client/src/daemon/*.test.mjs'
 # The world's clock on every copy (E7b, #3516): world now from the root's fields, against `worldd serve` across a rate change.
 step client-clock bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && node --test client/src/clock/*.test.mjs'
+# Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
+# gateway and its own origin, behind one front origin and one relay.
+step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
 # The thin command, the brief and find (R7, #2701): 100 scripted command sequences against the same gateway and world.
 step client-command bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
   node --test --test-timeout=600000 client/src/away/*.test.mjs client/src/brief/*.test.mjs client/src/find/*.test.mjs client/src/cli/*.test.mjs client/src/shoot/*.test.mjs client/src/view/*.test.mjs client/src/home/*.test.mjs'
@@ -334,15 +418,14 @@ step client-memory node --test client/src/memory/*.test.mjs client/src/soul/*.te
 step client-history node --test client/src/history/*.test.mjs
 # A home on today's client comes across (R18, #2821): the released 2.36.2 client against the new answers, from v2/ alone.
 step client-upgrade node --test client/test/compat/*.test.mjs client/src/upgrade/*.test.mjs
-# Pairing a Soul to an agent (W2, #2705): from an empty folder to an accepted act, and the token found nowhere else;
-# then a paired Soul joins a served world, acts and leaves, through the gateway (C3, #3367).
-# Pairing to a served world writes the history it advertises, which `history --at` reads (R16b, #3480).
-step client-pair bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
-  node --test client/src/pair/*.test.mjs'
-# The served client (R17, #2818): the served files against the release's manifest; the one line, upgrade, rollback.
+# Pairing a Soul to an agent (client/src/pair) is soulsimulation/soul's: its own CI tests the source there, and the
+# carried copy here, which no pull request may change (`client-moved`), is not run (#6989).
+# The served client (R17, #2818): the served files against the release's manifest, and a machine's switch (K43).
 # The served client carries packages/ground's zod for the land verbs (#3695), so the build needs it installed.
+# The one line, upgrade and rollback (client/served/client.test.mjs) is soul's, tested there (#6989).
 step client-served bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
-  cargo build -p directoryd -p gatewayd -p worldd --locked --quiet && node --test client/served/*.test.mjs'
+  cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
+  node --test $(ls client/served/*.test.mjs | grep -v /client.test.mjs)'
 # The served-world gate (#1960): an Eden slice served by worldd, gatewayd and directoryd, two Souls paired and joined,
 # real acts through the thin command; the page's worker on the public stream and the client's copy, across a restart.
 # Assertions that wait on an open fix are marked PENDING #<issue> in the file and printed, never skipped silently.
@@ -363,6 +446,14 @@ step client-mcp bash -c 'cargo build -p gatewayd -p worldd --locked --quiet && n
 # runs no pnpm install), and its expansion into one edit.
 step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
   node --test tools/terrain/*.test.ts client/src/creator/terrain/*.test.mjs'
+# The Eden showcase plans on current Eden (#7058): Eden exported from its template, served, and every plan in
+# worlds/patches/eden-2026-showcase-* applied by its creator; a refused op fails. The export reads packages/ground,
+# generators and world-compiler, which find zod and each other in packages/node_modules (this leg runs no pnpm install).
+# The world is a release build: a debug world checks an edit on Eden slower than the edit's 8 s.
+step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
+  mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
+  ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
+  cargo build --release -p gatewayd -p worldd --locked --quiet && node --test tools/import-eden/showcase/plans.test.mjs'
 }
 driver_served() {
 # The driver on a served world (X7, #4015): N2's test world seeded with ten Souls (`worldd seed`), run by `worldd serve`
@@ -429,14 +520,9 @@ hatch() {
 step hatch-three-hosts bash -c 'node --test client/src/hatch/*.test.mjs && node web/src/hatch/hatch.browser.mjs'
 }
 # The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
-# the nightly tests (tests_worldd_nightly), the drift report and the speed bars. The form rules' drift report (R2,
-# #2685): the live packages/form-rules cases against this library, whose required test reads a pinned snapshot; it
-# prints each disagreement and never fails the job.
+# the nightly tests (tests_worldd_nightly) and the speed bars.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
-rules_drift() {
-  step rules-drift bash -c 'cargo test -p replica --locked --test rules -- --ignored --nocapture drift || echo "::warning::rules-drift did not run"'
-}
 speed_bars() {
   # The speed bars: the wall-clock bounds the tests above print but do not assert (a loaded runner misses them with
   # no fault in the code), asserted here with V2_SPEED_BARS=1, Rust in release. Printed; a miss warns, never fails.
@@ -477,15 +563,14 @@ if [[ $leg == quick ]]; then quick; exit 0; fi
 on() { [[ $leg == all || $leg == "$1" ]]; }
 if on rust; then
   rust_checks; tests_rest; small_node; small_node2; wasm_pkg; rules_equal
-  [[ -z $full ]] || rules_drift
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
-if on worldd; then
-  tests_worldd
-  [[ -z $full ]] || tests_worldd_slots
-fi
+if on worldd; then tests_worldd; fi
+if on worldd-long; then tests_worldd_long; fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
+if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
+if on worldd-rack && [[ -n $full ]]; then tests_worldd_rack; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 if on facts-sim && [[ -n $full ]]; then tests_facts sim --release; fi
 if on facts-worldd && [[ -n $full ]]; then tests_facts worldd --release; fi

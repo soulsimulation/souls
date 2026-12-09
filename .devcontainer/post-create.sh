@@ -11,8 +11,8 @@ corepack prepare pnpm@10.27.0 --activate
 
 pnpm install --frozen-lockfile
 
-# Playwright Chromium at the version the workspace pins (mars/viewer, @playwright/test ^1.63), with its system deps.
-pnpm --filter mars-campus-viewer exec playwright install --with-deps chromium
+# Playwright Chromium at the version the workspace pins (apps/web's @playwright/test), with its system deps.
+pnpm --filter @souls/web exec playwright install --with-deps chromium
 
 # Media is not in git; pull it from the CDN by the manifest (tools/assets).
 pnpm run --if-present assets:pull

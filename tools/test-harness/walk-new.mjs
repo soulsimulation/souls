@@ -8,7 +8,7 @@ const [origin,outArg]=process.argv.slice(2);const out=resolve(outArg);mkdirSync(
 const arg=name=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
 // The release walk exercises account-backed New Soul, so use production-shaped verified auth.
 // A manually supplied dev launcher remains supported when --web is omitted.
-const {chromium}=createRequire(new URL('../../mars/viewer/package.json', import.meta.url).pathname)('@playwright/test');
+const {chromium}=createRequire(new URL('../../apps/web/package.json', import.meta.url).pathname)('@playwright/test');
 const W=1352,H=780,report={origin,runs:[]};
 const geometry=()=>{const c=document.querySelector('canvas[aria-label="Live 3D view of the world"]');const r=c?.getBoundingClientRect();return {window:[innerWidth,innerHeight],dpr:devicePixelRatio,canvasCss:r&&[Math.round(r.width),Math.round(r.height)],buffer:c&&[c.width,c.height]};};
 const cam=()=>{const e=window.__soulsEntity;if(!e)return null;const p=e.camera.position,t=e.controls.target;return {p:[p.x,p.y,p.z],pivot:[t.x,t.y,t.z],view:e.camera.view?.enabled?[Math.round(e.camera.view.offsetX),Math.round(e.camera.view.offsetY)]:null};};
