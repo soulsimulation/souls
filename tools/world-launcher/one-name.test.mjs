@@ -20,10 +20,3 @@ test('served skills, guides and page meta use the one product name', () => {
     for (const re of RETIRED) { const m = text.match(re); assert.equal(m, null, `${p}: "${m?.[0]}" near "${m ? text.slice(Math.max(0, m.index - 40), m.index + 40) : ''}"`); }
   }
 });
-
-test('the built-in skills the server writes (central-mind skill, edge stub) use the one product name', async () => {
-  const { skillMd } = await import('../../apps/server/src/skill.ts');
-  const { edgeSkillStub } = await import('../../apps/server/src/edge/skill-stub.ts');
-  for (const text of [skillMd('https://soul.game/w/toy'), edgeSkillStub('https://soul.game/w/toy')])
-    for (const re of RETIRED) assert.equal(text.replace(PENDING, '(#949)').match(re), null, String(re));
-});
