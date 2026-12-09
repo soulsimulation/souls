@@ -381,6 +381,30 @@ fn i7235_a_named_bicycle_far_from_the_rack_is_not_parked() {
     assert!(moves.is_empty(), "never moved into a stand from afar");
 }
 
+/// #7196: `park` with nothing named, as its usage allows (`park:<rack> [bike=<id>] [stand=<slot>]`), at the rack by
+/// the west gate with its bicycle beside it: the world picks the bicycle and the nearest free stand, and parks it,
+/// never refusing the stand as a missing argument.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7196_a_soul_parks_a_bicycle_naming_neither_it_nor_the_stand() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).expect("the Eden facts file"))
+        .expect("Eden loads");
+    let (rack, bike) = (im.nodes["e_9e923006"], im.nodes["e_a23bb167"]);
+    let (served, mut soul, dir) = serve(&facts, "52.6,3.5", "i7196", rack.scope());
+    let park = soul.act("eden:park", Some(rack), BTreeMap::new());
+    println!("#7196 park with nothing named: {park:?}");
+    let moves = moves_of(&dir, bike);
+    println!("#7196 the bicycle's frames: {moves:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    park.expect("parked, the stand picked by the world");
+    assert!(
+        matches!(moves.as_slice(), [(r, Some(1..=3))] if *r == rack),
+        "parked in one of the rack's stands"
+    );
+}
+
 /// `text` (a facts file) with each thing `(id, def, from, to)` moved from pose `from` to `to` (`[x, y, z, yaw]`, mm
 /// and millidegrees).
 fn moved(text: &str, things: &[(&str, &str, &str, &str)]) -> String {
