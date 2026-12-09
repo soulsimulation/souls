@@ -1,0 +1,97 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:easel (#7202): a Soul with a hand free paints on a blank canvas for twenty seconds, then sets up a fresh one; each refused the other way names the other. The same mark-then-clear as a chalkboard's write and wipe (signage).",
+ "cases": [
+  {
+   "name": "paint_then_a_fresh_canvas",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "e1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "e1": {
+      "kind": "eden:easel"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "e1",
+      "form": "paint"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "e1",
+        "field": "canvas",
+        "n": 28,
+        "to": "painted"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:painted",
+        "node": "e1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "e1",
+      "form": "fresh_canvas"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "e1",
+        "field": "canvas",
+        "n": 28,
+        "to": "blank"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:canvas_changed",
+        "node": "e1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "e1": {
+     "kind": "eden:easel",
+     "fields": {
+      "canvas": "blank"
+     }
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,123 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:hearth (#7202): put out, lit again, warmed by, sat by.",
+ "cases": [
+  {
+   "name": "put_out_light_warm_sit_by",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "h1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "h1": {
+      "kind": "eden:hearth"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "h1",
+      "form": "put_out"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "lit",
+        "n": 28,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:put_out",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "h1",
+      "form": "light"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "lit",
+        "n": 28,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:lit",
+        "node": "h1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "h1",
+      "form": "warm"
+     },
+     "receipt": "r3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [],
+      "events": [],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "h1",
+      "form": "sit_by"
+     },
+     "receipt": "r4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [],
+      "events": [],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "h1": {
+     "kind": "eden:hearth",
+     "fields": {
+      "lit": 1
+     }
+    }
+   }
+  }
+ ]
+}

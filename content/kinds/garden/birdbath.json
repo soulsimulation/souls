@@ -1,0 +1,280 @@
+{
+ "format": "souls-entry/1",
+ "kind": "eden:birdbath",
+ "owner": "thing",
+ "state": {
+  "water": {
+   "n": 28,
+   "type": "int",
+   "unit": "g",
+   "default": 2000,
+   "min": 0,
+   "max": 3000,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "points": {
+  "bowl": {
+   "role": "contact",
+   "at_mm": [
+    0,
+    760,
+    0
+   ]
+  },
+  "stand": {
+   "role": "stand",
+   "at_mm": [
+    0,
+    0,
+    600
+   ],
+   "yaw_mdeg": 180000
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   640,
+   800,
+   640
+  ],
+  "front": "none"
+ },
+ "forms": {
+  "top_up": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "hand",
+     "holds": "eden:watering_can"
+    },
+    {
+     "need": "state",
+     "field": "water",
+     "at_most": 2999,
+     "says": "already_full"
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "stand"
+    },
+    {
+     "step": "move",
+     "move": "pour",
+     "at": "bowl"
+    }
+   ],
+   "effects": [
+    {
+     "change": "set",
+     "field": "water",
+     "to": 3000,
+     "event": "topped_up"
+    }
+   ]
+  },
+  "tip_out": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "state",
+     "field": "water",
+     "at_least": 1,
+     "says": "already_empty"
+    },
+    {
+     "need": "hand",
+     "free": true
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "stand"
+    },
+    {
+     "step": "move",
+     "move": "tug",
+     "at": "bowl"
+    }
+   ],
+   "effects": [
+    {
+     "change": "set",
+     "field": "water",
+     "to": 0,
+     "event": "tipped_out"
+    }
+   ]
+  }
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "shape": {
+   "round": 8,
+   "shapes": [
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      0,
+      0
+     ],
+     "r": 200,
+     "h": 60,
+     "segments": 10,
+     "tint": "stone"
+    },
+    {
+     "kind": "lathe",
+     "at": [
+      0,
+      60,
+      0
+     ],
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       110,
+       0
+      ],
+      [
+       70,
+       200
+      ],
+      [
+       70,
+       520
+      ],
+      [
+       120,
+       620
+      ],
+      [
+       0,
+       620
+      ]
+     ],
+     "segments": 10,
+     "tint": "stone"
+    },
+    {
+     "kind": "lathe",
+     "at": [
+      0,
+      660,
+      0
+     ],
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       140,
+       0
+      ],
+      [
+       300,
+       90
+      ],
+      [
+       320,
+       140
+      ],
+      [
+       0,
+       140
+      ]
+     ],
+     "segments": 12,
+     "tint": "stone"
+    },
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      740,
+      0
+     ],
+     "r": 270,
+     "h": 20,
+     "segments": 12,
+     "tint": "water",
+     "role": "fill",
+     "pivot": [
+      0,
+      700,
+      0
+     ]
+    }
+   ],
+   "palette": {
+    "stone": "#b9b2a4",
+    "water": "#6fa3c7"
+   },
+   "tags": [
+    "garden",
+    "birdbath",
+    "object"
+   ]
+  },
+  "table": [
+   {
+    "part": "fill",
+    "field": "water",
+    "do": "show",
+    "range": [
+     0,
+     1
+    ],
+    "to": [
+     0,
+     1
+    ]
+   },
+   {
+    "part": "fill",
+    "field": "water",
+    "do": "slide",
+    "axis": "y",
+    "range": [
+     0,
+     3000
+    ],
+    "to": [
+     -60,
+     0
+    ]
+   }
+  ]
+ },
+ "text": {
+  "card": "A stone birdbath on a pedestal: top it up from a watering can, tip it out.",
+  "already_full": "The birdbath is already full.",
+  "already_empty": "The birdbath is already empty.",
+  "garden": "garden",
+  "bird_bath": "bird bath"
+ },
+ "card": {
+  "text": "card",
+  "category": "garden",
+  "synonyms": [
+   "bird_bath"
+  ]
+ }
+}
