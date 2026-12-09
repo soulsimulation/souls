@@ -144,6 +144,92 @@ async fn creator_thin_beam_is_recorded_and_walked_round_without_restart() {
         );
     }
 }
+/// #5735 B1 at start-up: a world seeded with a load that has no recorded geometry (the crate, `facts(_, false)`)
+/// records the load's admitted geometry in the canonical tree once, before any body row or intent is logged, and a
+/// walker goes round it. Without it the walkers' map and the tree disagree until the load is moved.
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_records_a_loads_geometry_first_and_walkers_go_round_it() {
+    use replica::effects::{Body, Change};
+    use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+    let mut c = Case::new("cg-start").await;
+    let text = std::fs::read_to_string(c.w.dir.parent().unwrap().join("facts.json")).unwrap();
+    let load = import_eden::load(&text).unwrap().nodes["crate"];
+    let expected = solids_for_entry(&crate_entry())
+        .unwrap()
+        .expect("the crate's admitted geometry");
+    let (copy, _) = served_copy(&c.w);
+    assert_eq!(
+        copy.tree()
+            .node(copy.tree().handle(load).unwrap())
+            .unwrap()
+            .fields()
+            .get(&F_SOLIDS),
+        Some(&expected),
+        "start-up records the exact admitted geometry in the canonical tree"
+    );
+    // The crate stands at (-36, 38) m, 600 by 2,000 mm: a walk across its long side goes round it.
+    c.walk(v3(-38 * M, 0, 38 * M));
+    let before = all_parts(&c.w).len();
+    c.walk(v3(-34 * M, 0, 38 * M));
+    let body = body_of(&c.w, c.hand.soul);
+    let rows: Vec<_> = all_parts(&c.w)[before..]
+        .iter()
+        .flat_map(|r| match r.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => rows
+                .iter()
+                .filter_map(worldd::bodies::read_row)
+                .filter(|(b, _, _)| *b == body)
+                .map(|(_, p, _)| p.position)
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert!(rows.len() > 5, "the walk was observed");
+    let radius = sim::ground::HUMAN_RADIUS * 1000;
+    for row in rows {
+        let dx = ((row.x + 36 * M).abs() - 300_000).max(0);
+        let dz = ((row.z - 38 * M).abs() - 1_000_000).max(0);
+        assert!(
+            i128::from(dx).pow(2) + i128::from(dz).pow(2) >= i128::from(radius).pow(2),
+            "body crossed the crate: {row:?}"
+        );
+    }
+    let records = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    let (mut recorded, mut first_observed) = (None, None);
+    for (index, bytes) in records.iter().enumerate() {
+        if sim::recorder::is_input(bytes) {
+            first_observed.get_or_insert(index);
+            continue;
+        }
+        let part = replica::effects::Part::read(bytes).unwrap();
+        if matches!(part.rest.get(&answers::BODIES), Some(Value::Array(rows)) if !rows.is_empty()) {
+            first_observed.get_or_insert(index);
+        }
+        for effect in part.effects {
+            let Body::Changes(changes) = effect.body else {
+                continue;
+            };
+            for record in changes {
+                if let Change::Set {
+                    node, field, to, ..
+                } = record.change
+                    && node == load
+                    && field == F_SOLIDS
+                {
+                    assert_eq!(to, expected, "the recorded field is the admitted geometry");
+                    assert!(recorded.replace(index).is_none(), "start-up writes it once");
+                }
+            }
+        }
+    }
+    assert!(
+        recorded.expect("a start-up geometry record")
+            < first_observed.expect("a body row or an intent"),
+        "the geometry is recorded before the first body row or intent"
+    );
+}
 #[tokio::test(flavor = "multi_thread")]
 async fn creator_thin_beam_bury_refusal_preserves_tree_and_body() {
     let mut c = Case::new("cg-bury").await;

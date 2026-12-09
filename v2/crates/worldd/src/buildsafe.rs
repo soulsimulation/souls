@@ -150,24 +150,13 @@ pub fn stand_as_kinds(
                 }
             })?;
         }
-        // A kind that declares no boxes of its own and a stair (a stair flight) is walked by its ways, as a seeded one
-        // is: the outline of its bounds would stand over its own stair. One with floors and no stair keeps the outline
-        // where its floors do not cover it, so its walls stay walls (#6000).
-        let ways = entry
-            .get("geometry")
-            .is_some_and(|g| g.get("solids_mm").is_none())
-            .then(|| import_eden::entry_ways(entry).ok().flatten())
-            .flatten()
-            .map(|(_, w, _)| w);
-        let walked = ways.as_ref().is_some_and(|w| !w.stairs.is_empty());
-        if let Some(w) = &ways {
+        // One with floors and no stair keeps the outline where its floors do not cover it, so its walls stay walls
+        // (#6000). One walked by its own stair, shaped, or holding parts gets none ([`rests_unboxed`]).
+        if let Some(w) = own_ways(entry) {
             solids = solids.and_then(|s| off_floors(&s, &w.floors));
         }
-        let shaped = fields.contains_key(&F_LINE) || fields.contains_key(&F_OUTLINE);
         if let Some(s) = solids
-            && !holds_parts(entry, structure)
-            && !walked
-            && !shaped
+            && !rests_unboxed(entry, fields, structure)
         {
             fields.entry(F_SOLIDS).or_insert(s);
         }
@@ -181,6 +170,37 @@ pub fn stand_as_kinds(
         }
     }
     Ok(())
+}
+
+/// The ways a kind's entry declares when it declares no boxes of its own (`geometry.solids_mm`): its floors and stairs
+/// are then its walked shape.
+fn own_ways(entry: &Json) -> Option<replica::kinds::ways::Ways> {
+    entry
+        .get("geometry")
+        .is_some_and(|g| g.get("solids_mm").is_none())
+        .then(|| import_eden::entry_ways(entry).ok().flatten())
+        .flatten()
+        .map(|(_, w, _)| w)
+}
+
+/// Whether a thing of `entry`, with `fields`, rests with no box from its entry at all, whatever its bounds or boxes
+/// say. Placement ([`stand_as_kinds`]) and the resting geometry a world records for a thing that has none (at
+/// start-up, `crate::engine::Engine::resting_solids`, and for a creator's placed load) read this one rule:
+///
+/// - a thing whose slots take parts (`structure`'s): it is the frame its seated parts make, and they cut the ground;
+/// - a thing that declares a stair and no boxes of its own (a stair flight, a ramp): it is walked by its ways, as a
+///   seeded one is, and the outline of its bounds would stand over its own stair (#6000);
+/// - a thing placed along a line or over an outline (fields 16 and 11): its shape is that line or outline, and a
+///   bounds box at its frame's origin would bury whoever stood there (#6732).
+pub fn rests_unboxed(
+    entry: &Json,
+    fields: &BTreeMap<u64, replica::encode::Value>,
+    structure: &sim::structure::Structure,
+) -> bool {
+    holds_parts(entry, structure)
+        || own_ways(entry).is_some_and(|w| !w.stairs.is_empty())
+        || fields.contains_key(&F_LINE)
+        || fields.contains_key(&F_OUTLINE)
 }
 
 /// The bounds outline `s` (field 12's one row from [`replica::kinds::defined::solids_of`], `[0, 0, hx, hz, 0, 0, h]`)

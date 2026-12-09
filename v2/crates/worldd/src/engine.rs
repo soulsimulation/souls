@@ -1138,6 +1138,7 @@ impl Engine {
     /// body observes a new resting placement, and before the first body intent at startup.
     pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         let mut effects = Vec::new();
+        let structure = sim::structure::Structure::from_entries(&self.entries);
         for (id, node) in tree.to_state().nodes {
             if node.fields.contains_key(&sim::ground::scene::F_SOLIDS) {
                 continue;
@@ -1153,6 +1154,11 @@ impl Engine {
                 })
             });
             let Some(entry) = entry else { continue };
+            // #7101: the same rule a placement reads: a thing walked by its own stair, shaped, or holding parts rests
+            // with no box from its entry.
+            if crate::buildsafe::rests_unboxed(entry, &node.fields, &structure) {
+                continue;
+            }
             let Some(solids) = sim::ground::scene::solids_for_entry(entry)
                 .map_err(|detail| refusal("part.geometry", detail))?
             else {
