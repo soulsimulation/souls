@@ -7129,14 +7129,14 @@ impl StandCrew {
 
 /// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
 /// the back west of it, past the stand's end, with no step out of the frame's plane ([`frame_legs`]' `FRAME_OUT`).
-/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place runs through the
-/// stand (1.42 m long, 0.3 m high), so it is held against the stand's west face. Half a metre off its place the walk
-/// stops, refused `souls:crew-held-up` naming the back and the stand, and the crew keeps holding the frame (before,
+/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place is shut by a post
+/// and frame B's column in the stand, so it is held. Half a metre off its place the walk stops, refused
+/// `souls:crew-held-up` naming the back and the stand or the post, and the crew keeps holding the frame (before,
 /// the front walked on and 1 m over its span the carry broke off `souls:carriers-apart`, the frame set down). The front
 /// then walks the crew a metre square to the frame on its outer side and 3 m east: both done, the frame held, the
 /// back within 0.3 m of its span from the end of the step aside on.
 #[test]
-fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
+fn a_crew_held_up_by_a_post_and_a_column_keeps_holding_and_goes_on_from_a_step_aside() {
     // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand: a take
     // is on the walkers' map now, so that place no longer holds anyone up. The post and frame B's column in the stand
     // hold it together, so the refusal may name either.
@@ -7216,13 +7216,13 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     );
 }
 
-/// #5441: the same crew held up by the stand, its front's walk sent again and again into it: each walk is held up
+/// #5441: the same crew held up by the post and frame B's column, its front's walk sent again and again: each walk is held up
 /// [`worldd::engine::HELD_SLACK`] further off than the last began, so a few walks on the back is 1 m off its span and
 /// the carry breaks off `souls:carriers-apart` (the backstop), the frame set down. The refusal names the back, how far
-/// off its place, the stand in its way, where the frame was set down and the next step; the `souls:carry-set-down`
-/// says the back (field 4), how far (5) and the stand (6).
+/// off its place, the stand or the post in its way, where the frame was set down and the next step; the
+/// `souls:carry-set-down` says the back (field 4), how far (5) and the stand or the post (6).
 #[test]
-fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
+fn a_crew_pushed_on_past_a_hold_up_breaks_off_naming_the_back_and_the_stand_or_the_post() {
     // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand, which a
     // take now clears from the walkers' map. The refusal and the set-down (field 6) name the stand or the post, which
     // hold it together.
