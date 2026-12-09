@@ -200,7 +200,8 @@ impl Case {
     }
 
     fn restart(&mut self) {
-        self.hands.clear();
+        // Each Soul's intents go on numbering from where they were: a number used before is answered from its receipt.
+        let sequences: Vec<u64> = self.hands.drain(..).map(|h| h.sequence).collect();
         self.process.take();
         let process = serve_with(&self.w, &self.socket, None);
         process.line("listening ", 120);
@@ -209,7 +210,11 @@ impl Case {
             .w
             .souls
             .iter()
-            .map(|s| Hand::new(&self.socket, &self.w, *s))
+            .zip(sequences)
+            .map(|(s, sequence)| Hand {
+                sequence,
+                ..Hand::new(&self.socket, &self.w, *s)
+            })
             .collect();
         self.settle();
     }
