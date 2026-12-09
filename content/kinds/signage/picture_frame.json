@@ -1,122 +1,231 @@
 {
-  "format": "souls-entry/1",
-  "kind": "eden:picture_frame",
-  "owner": "thing",
-  "state": {
-    "picture": {
-      "n": 28,
-      "type": "text",
-      "default": null,
-      "audience": {
-        "rule": "everyone"
-      }
-    },
-    "title": {
-      "n": 29,
-      "type": "text",
-      "default": null,
-      "audience": {
-        "rule": "everyone"
-      }
-    },
-    "maker": {
-      "n": 30,
-      "type": "text",
-      "default": null,
-      "audience": {
-        "rule": "everyone"
-      }
-    }
+ "format": "souls-entry/1",
+ "kind": "eden:picture_frame",
+ "owner": "thing",
+ "state": {
+  "picture": {
+   "n": 28,
+   "type": "text",
+   "default": null,
+   "audience": {
+    "rule": "everyone"
+   }
   },
-  "geometry": {
-    "bounds_mm": [
-      876,
-      738,
-      50
-    ]
+  "title": {
+   "n": 29,
+   "type": "text",
+   "default": null,
+   "audience": {
+    "rule": "everyone"
+   }
   },
-  "motion": {
-    "how": "two_hands"
+  "maker": {
+   "n": 30,
+   "type": "text",
+   "default": null,
+   "audience": {
+    "rule": "everyone"
+   }
   },
-  "loose": {
-    "ever": true
-  },
-  "looks": {
-    "model": "look:picture_frame",
-    "shape": {
-      "shapes": [
-        {
-          "kind": "extrude",
-          "at": [
-            0,
-            62,
-            0
-          ],
-          "polygon": [
-            [
-              -438,
-              -13
-            ],
-            [
-              438,
-              -13
-            ],
-            [
-              438,
-              13
-            ],
-            [
-              -438,
-              13
-            ]
-          ],
-          "h": 676,
-          "tint": "frame"
-        },
-        {
-          "kind": "box",
-          "at": [
-            0,
-            400,
-            30
-          ],
-          "size": [
-            760,
-            560,
-            20
-          ],
-          "round": 0,
-          "tint": "canvas"
-        }
-      ],
-      "round": 12,
-      "palette": {
-        "frame": "#b8913f",
-        "canvas": "#7fa7c9"
-      },
-      "tags": [
-        "signage",
-        "sign-text",
-        "frame",
-        "art",
-        "display",
-        "media",
-        "wall"
-      ]
-    }
-  },
-  "text": {
-    "card": "A framed picture to hang on a wall; its picture, title and maker by reference.",
-    "art": "art",
-    "painting": "painting",
-    "photo": "photo"
-  },
-  "card": {
-    "text": "card",
-    "category": "art",
-    "synonyms": [
-      "painting",
-      "photo"
-    ]
+  "askew": {
+   "n": 31,
+   "type": "bool",
+   "default": false,
+   "audience": {
+    "rule": "everyone"
+   }
   }
+ },
+ "points": {
+  "edge": {
+   "role": "contact",
+   "at_mm": [
+    430,
+    400,
+    30
+   ]
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   876,
+   738,
+   50
+  ]
+ },
+ "forms": {
+  "straighten": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "state",
+     "field": "askew",
+     "is": true,
+     "says": "already_straight"
+    },
+    {
+     "need": "hand",
+     "free": true
+    }
+   ],
+   "steps": [
+    {
+     "step": "move",
+     "move": "slide",
+     "at": "edge"
+    }
+   ],
+   "effects": [
+    {
+     "change": "set",
+     "field": "askew",
+     "to": false,
+     "event": "straightened"
+    }
+   ]
+  },
+  "nudge": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "state",
+     "field": "askew",
+     "is": false,
+     "says": "already_askew"
+    },
+    {
+     "need": "hand",
+     "free": true
+    }
+   ],
+   "steps": [
+    {
+     "step": "move",
+     "move": "press",
+     "at": "edge"
+    }
+   ],
+   "effects": [
+    {
+     "change": "set",
+     "field": "askew",
+     "to": true,
+     "event": "knocked_askew"
+    }
+   ]
+  }
+ },
+ "motion": {
+  "how": "two_hands"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "model": "look:picture_frame",
+  "shape": {
+   "shapes": [
+    {
+     "kind": "extrude",
+     "at": [
+      0,
+      62,
+      0
+     ],
+     "polygon": [
+      [
+       -438,
+       -13
+      ],
+      [
+       438,
+       -13
+      ],
+      [
+       438,
+       13
+      ],
+      [
+       -438,
+       13
+      ]
+     ],
+     "h": 676,
+     "tint": "frame",
+     "role": "body",
+     "pivot": [
+      0,
+      738,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      400,
+      30
+     ],
+     "size": [
+      760,
+      560,
+      20
+     ],
+     "round": 0,
+     "tint": "canvas",
+     "role": "body",
+     "pivot": [
+      0,
+      738,
+      0
+     ]
+    }
+   ],
+   "round": 12,
+   "palette": {
+    "frame": "#b8913f",
+    "canvas": "#7fa7c9"
+   },
+   "tags": [
+    "signage",
+    "sign-text",
+    "frame",
+    "art",
+    "display",
+    "media",
+    "wall"
+   ]
+  },
+  "table": [
+   {
+    "part": "body",
+    "field": "askew",
+    "do": "rotate",
+    "axis": "z",
+    "at": {
+     "true": 8000,
+     "false": 0
+    },
+    "over_us": 300000
+   }
+  ]
+ },
+ "text": {
+  "card": "A framed picture on a wall: straighten it when it hangs askew, or nudge it.",
+  "art": "art",
+  "painting": "painting",
+  "photo": "photo",
+  "already_straight": "The picture already hangs straight.",
+  "already_askew": "The picture already hangs askew."
+ },
+ "card": {
+  "text": "card",
+  "category": "art",
+  "synonyms": [
+   "painting",
+   "photo"
+  ]
+ }
 }

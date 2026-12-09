@@ -1454,10 +1454,10 @@ mod makes {
             Judged::Again(moved)
         );
         let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
-        assert_eq!(
+        assert!(matches!(
             judge_made(asked, true, Some(moved), Ok(c), Some(&[])),
-            Judged::Plan(MakePlan::Refused(name("setdown.no-room")))
-        );
+            Judged::Plan(MakePlan::Refused(n, w)) if n == name("setdown.no-room") && !w.is_empty()
+        ));
         // Within the walk's tolerance it stands where it was.
         let mut near = asked;
         near.position.z += 100_000;
@@ -1485,10 +1485,10 @@ mod makes {
         ));
         // A body gone is named so.
         let c = h.make(&["loaf"], Size::Standard).expect("placed");
-        assert_eq!(
+        assert!(matches!(
             judge_made(asked, false, None, Ok(c), Some(&[])),
-            Judged::Plan(MakePlan::Refused(name("intent.no-body")))
-        );
+            Judged::Plan(MakePlan::Refused(n, w)) if n == name("intent.no-body") && !w.is_empty()
+        ));
     }
 
     #[test]
