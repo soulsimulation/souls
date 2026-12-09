@@ -66,3 +66,23 @@ records `maxUsd` and `spentUsd`.
 `--items a,b` runs a subset, `--repeats n` repeats, `--port` moves the episode worlds (default 18795). The run folder
 keeps each episode's seat folder and transcript: it stays local. Check a results file with
 `node tools/proof/publication.mjs <file>` before it leaves the machine.
+
+## The day soak (#7158)
+
+`day-soak.mjs` runs one Soul for a day on a local new-engine world (`v2/tools/dev/run.sh`, no mind), paired through
+the client the worlds serve (the pinned release, `v2/client/pin.mjs served`), with `listening yes` and a held
+`stream`. A scripted agent (no model) answers each owner message the stream prints after a fixed think time with real
+commands (look, find, act, plan, schedule) and closes it; a scripted owner writes through the page's mailbox every 5
+to 60 minutes. It counts stalls (no answer in 60 s), hangs (a command past its limit), stream ends and what the replay
+after one lost, daemon restarts, memory and disk of the daemon and the world's programs (every 5 minutes), and wakes
+over the budget.
+
+```sh
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/<name> [--hours 24] [--min 5m] [--max 60m] [--think 5s] [--remind 10m]
+# a pilot: faster owner, and the stream and the daemon killed in turn every 10 minutes, to prove the counts
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/pilot --hours 1 --min 1m --max 5m --remind 3m --sample 2m --chaos 10m
+node tools/client-eval/day-soak.mjs count .local/day-soak/<name>   # counts.json and counts.md again from events.jsonl
+```
+
+The run folder (`events.jsonl`, `counts.json`, `counts.md`, the world and the client's home) holds local addresses
+and stays local; `counts.md` is the table for the issue, checked with `node tools/proof/publication.mjs` first.
