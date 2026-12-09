@@ -330,6 +330,9 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   name. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
 within it behind or beside the seat's place is in the way too. No timeout is added. A sit beyond the move's reach is refused
   `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way. A
+  gateway's bare sit or lie beyond its reach (on a thing whose entry has no walk-then-sit form of its own) first walks,
+  under its own intent, to its place's stand point, as a form's sit walks to its seat, and is asked again where that
+  walk ends; refused `out-of-reach` then, it is answered so (#7253). A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
   when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
