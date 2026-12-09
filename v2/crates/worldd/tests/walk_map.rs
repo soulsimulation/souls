@@ -322,7 +322,40 @@ fn landing(leave: bool, occupied: bool) {
         c.walk(2, center);
     }
     let before = logged(&c.w).len();
-    let got = c.down(crew, leave);
+    // #7250: a leave that would set the load down on a stranger waits, the world saying why on the crew, and is
+    // answered once the stranger steps clear.
+    let got = if leave && occupied {
+        let stranger = body_of(&c.w, c.w.souls[2]);
+        c.hands[1].send_to("activity:leave", Some(crew), BTreeMap::new());
+        let end = Instant::now() + Duration::from_secs(20);
+        while !logged(&c.w)[before..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|e| {
+                e.name.as_str() == "souls:set-down-waiting"
+                    && e.fields.get(&5) == Some(&Value::Array(vec![stranger.to_value()]))
+            })
+        {
+            assert!(
+                Instant::now() < end,
+                "the world never said why the leave waits"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_ne!(
+            parent,
+            Some(c.w.ground),
+            "held while the stranger stands there"
+        );
+        c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+        let got = socket_end(&mut c.hands[1].s);
+        c.settle();
+        got
+    } else {
+        c.down(crew, leave)
+    };
     if leave {
         assert_eq!(got.kind, 1, "leaving is accepted: {got:?}");
         let body = body_of(&c.w, c.w.souls[1]);
@@ -360,52 +393,7 @@ fn landing(leave: bool, occupied: bool) {
     } else {
         assert!(occupied, "an unobstructed set-down must finish");
     }
-    if occupied && leave {
-        let body = body_of(&c.w, c.w.souls[2]);
-        let leave_end = *got.entries.iter().max().expect("accepted Leave entries");
-        let mut point = None;
-        let mut named = false;
-        // Body rows and effects share a committed tick. Keep its actual blocker point,
-        // including earlier rows when a stationary body is omitted from a later part.
-        for (index, part) in logged(&c.w).iter().enumerate() {
-            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
-                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    if id == body {
-                        point = Some(pose.position);
-                    }
-                }
-            }
-            if index < before {
-                continue;
-            }
-            for effect in &part.effects {
-                if effect.envelope.sequence <= leave_end {
-                    continue;
-                }
-                for event in effect.events.iter().flatten().filter(|event| {
-                    event.name.as_str() == "souls:landing-waiting"
-                        && event.fields.get(&1) == Some(&crew.to_value())
-                }) {
-                    assert_eq!(effect.envelope.cause, replica::effects::Cause::World);
-                    assert_eq!(effect.envelope.actor, Actor::World);
-                    assert_eq!(event.fields.len(), 2, "typed landing-wait fields");
-                    let Some(Value::Array(findings)) = event.fields.get(&2) else {
-                        panic!("landing-wait findings are an array");
-                    };
-                    let at = point.expect("blocker has a body row at the wait event");
-                    let expected = Value::Array(vec![
-                        Value::Bytes(b"edit.would-bury".to_vec()),
-                        body.to_value(),
-                        c.w.ground.to_value(),
-                        Value::Array(vec![int(at.x), int(at.y), int(at.z)]),
-                        Value::Array(vec![]), // This standing stranger has no active use.
-                    ]);
-                    named |= findings.contains(&expected);
-                }
-            }
-        }
-        assert!(named, "the World wait names this landing's actual blocker");
-    } else if occupied {
+    if occupied && !leave {
         let body = body_of(&c.w, c.w.souls[2]);
         assert!(
             got.why.contains(&replica::world_model::show(body))
