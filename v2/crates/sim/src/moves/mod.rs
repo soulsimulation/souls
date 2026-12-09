@@ -50,7 +50,7 @@ fn name(s: &'static str) -> Name {
 }
 
 /// How far a body sees a thing an aimed move is made at from afar (#5063), µm: the client's sight by day outdoors
-/// (`client/src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
+/// (soul's `src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
 pub const SIGHT: i64 = 60_000_000;
 
 /// A side of a body: the hand on it (P4e R3).
