@@ -282,6 +282,9 @@ fn start_part(e: &Eden, at: &[Vec3]) -> Vec<u8> {
     .unwrap()
 }
 
+/// A close pair at one tick: the two bodies, how far apart (mm), the tick.
+type Close = (usize, usize, i64, i64);
+
 /// What a scene walks to, found by name in the seeded world.
 struct Places {
     /// Things on the open ground and the point a class stands at by each: `(thing, name, class -> point)`.
@@ -790,9 +793,9 @@ struct Measured {
     rest_pairs: Vec<(usize, usize, i64, i64)>,
     /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first.
     walk_close: usize,
-    walk_close_first: Option<(usize, usize, i64, i64)>,
+    walk_close_first: Option<Close>,
     /// Reported (#6719): bar 5's pair-ticks by what the two bodies were doing, and the first of each.
-    walk_close_kinds: BTreeMap<&'static str, (usize, (usize, usize, i64, i64))>,
+    walk_close_kinds: BTreeMap<&'static str, (usize, Close)>,
     /// Bar 6: walked over measured for each done walk with no hold over 1 s, and the worst.
     ratios: Vec<f64>,
     worst_ratio: (f64, usize, String, i64),
