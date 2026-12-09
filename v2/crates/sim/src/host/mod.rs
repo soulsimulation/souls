@@ -1126,11 +1126,6 @@ impl Geometry for Here<'_> {
     }
 
     fn apart(&self, body: Id, other: Id) -> Option<i64> {
-        // A body being carried across a link is not at rest: rest spacing does not hold it, so no distance is said
-        // (#7359; walkers see crossers since #7380, and a waiter stepped apart from one paused in a doorway).
-        if self.controller.carrying(other).is_some() {
-            return None;
-        }
         let (a, b) = (self.controller.build(body)?, self.controller.build(other)?);
         Some(a.size.apart_mm(b.size) * 1000)
     }
