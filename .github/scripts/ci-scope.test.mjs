@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
-// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack).
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack, the facts legs).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
 /** BY_DIFF less the pick-up check, the playtest tests and the decoder tests, which only their own paths select (K36b, #6669, #5744). */
 const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder');
@@ -321,7 +321,7 @@ test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg',
 test('ci.yml: the v2 job skips the pnpm install and runs v2/tools/ci.sh on the pinned toolchain', () => {
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const qualify = /^  qualify:[\s\S]*?(?=^  \S)/m.exec(workflow)?.[0] ?? '';
-  assert.match(qualify, /if: matrix\.kind != 'v2'\n\s+run: pnpm install --frozen-lockfile/);
+  assert.match(qualify, /if: matrix\.kind != 'v2' \|\| matrix\.pnpm\n\s+run: pnpm install --frozen-lockfile/);
   assert.match(qualify, /^\s+v2\)\n.*\n\s+bash v2\/tools\/ci\.sh "\$V2_LEG"$/m);
   assert.match(qualify, /V2_LEG: \$\{\{ matrix\.leg \}\}/);
   assert.match(qualify, /rust-toolchain\.toml/);
@@ -613,12 +613,14 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_NO_PIN.includes(j.name)).map(j => j.name), 'false'], 'the old server selects no smoke (#6564)');
 });
 
-test('v2-worldd-nightly, v2-worldd-slots and v2-worldd-rack run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
-  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-worldd-rack']) {
+test('v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-worldd-rack', 'v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`)]) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
     for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
-    for (const f of ['v2/crates/worldd/tests/edit_served.rs', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
+    for (const f of ['v2/crates/worldd/tests/edit_served.rs', 'v2/crates/sim/tests/routes.rs', 'v2/tools/import-eden/export/export.ts', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
   }
+  // The facts legs export with the workspace's packages: the matrix carries `pnpm`, and ci.yml installs for it (#6365).
+  for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`)]) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
 });
 
 test('v2-worldd-rack only reports (#6397): ci.yml lets it fail, ci-ok reads it only through qualify, the nightly report skips it', () => {

@@ -1313,7 +1313,7 @@ fn a_seed_whose_stand_point_is_moved_serves() {
 /// (`S3::for_world`) it serves. Two seeds of the same facts stand for the scratch copy and the world's own folder.
 /// Needs Eden's exported facts (`v2/tools/import-eden/export`): the test world tops out at 4.3 MB, under the cap.
 #[test]
-#[ignore = "needs .local/import-eden/eden-2026.facts.json"]
+#[ignore = "fails: #7116, the first start writes no stream recovery objects (Eden's facts)"]
 fn eden_restarts_on_an_s3_store_whose_stream_recovery_object_passes_10_mib() {
     use directoryd::directory::stand_in::{KEY_ID, StandIn};
     use std::ffi::OsStr;

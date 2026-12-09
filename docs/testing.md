@@ -333,7 +333,13 @@ on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-
 and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
 `v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
 failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
-`nightly:` (#6397). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+`nightly:` (#6397). Nine more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+each every second or seventh chosen test, so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
+#6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
+`v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
+`needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
+a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
+to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
 for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
