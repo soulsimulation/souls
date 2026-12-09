@@ -81,20 +81,18 @@ type Bigs = BTreeMap<u64, Hash>;
 /// 80 KB.
 pub const CHUNK: usize = 64;
 
-/// Whether a new tree chunks its child lists ([`CHUNK`]). Off until every client a world serves reads chunk records:
-/// #6675's series lands the readers (this library, the kit, the client and its pin) first, then turns this on.
-/// [`Tree::chunk_children`] turns it on for one tree (tests, measurements).
-pub const CHUNKED: bool = false;
+/// Whether a new tree chunks its child lists ([`CHUNK`]). On since #7165: every client a world accepts (the pin's
+/// `minVersion`) reads chunk records. [`Tree::chunk_children`] sets it for one tree (tests, measurements).
+pub const CHUNKED: bool = true;
 
 /// A field whose value takes this many bytes or more is a record of its own (#6687), as a big field is
 /// ([`BIG_FIELD`]): a change below the node re-sends the node's record, never this field's.
 pub const FIELD_APART: usize = 1024;
 
 /// Whether a new tree holds a node's larger fields apart ([`FIELD_APART`]); a checkpoint written with them apart
-/// is read back so ([`Tree::unseal`]). Off until every client a world serves reads
-/// a node's fields through key 0 wherever it reads them (#6687's series: the readers, the client and its pin first,
-/// then this). [`Tree::hold_fields_apart`] turns it on for one tree (tests, measurements).
-pub const FIELDS_APART: bool = false;
+/// is read back so ([`Tree::unseal`]). On since #7165: every client a world accepts (the pin's `minVersion`) reads a
+/// node's fields through key 0. [`Tree::hold_fields_apart`] sets it for one tree (tests, measurements).
+pub const FIELDS_APART: bool = true;
 
 /// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
 /// `ids`): above every field number.
