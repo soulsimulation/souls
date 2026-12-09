@@ -62,7 +62,7 @@ use crate::ground::{
 use crate::host::Links;
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
+    Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, ground_doors, steps_from,
 };
 use crate::mover::{Body, Surface};
 use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
@@ -1860,9 +1860,9 @@ impl Town {
                 .map(|r| [r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow])
                 .collect()
         };
-        // The buildings within reach of each one of the group, read; the order a whole build reads buildings in.
+        // The buildings within reach of each one of the group, read, and the order a whole build reads buildings in.
         let mut others: BTreeMap<Id, Building> = BTreeMap::new();
-        let mut within: BTreeSet<Id> = BTreeSet::new();
+        let mut close_of: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
         let order = tree_order(after, gh);
         let in_order = |ids: &mut Vec<Id>| ids.sort_by_key(|id| order.get(id).copied());
         let mut queue: Vec<Id> = group.keys().copied().collect();
@@ -1879,30 +1879,35 @@ impl Town {
                     others.insert(o, read(o)?);
                 }
             }
-            within.extend(close.iter().copied());
             // Before the change: one that shared a step with a building within its reach that shared one too.
             let mut with: BTreeSet<Id> = BTreeSet::new();
             if basis.joined.contains(&m) {
                 with.extend(close.iter().filter(|o| basis.joined.contains(o)));
             }
-            // After it: the steps between it and those within its reach.
-            let mut ids: Vec<Id> = group
-                .iter()
-                .filter(|(_, b)| b.is_some())
-                .map(|(id, _)| *id)
-                .chain(close.iter().filter(|o| !group.contains_key(o)).copied())
-                .collect();
-            in_order(&mut ids);
-            let bs: Vec<&Building> = ids
-                .iter()
-                .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
-                .collect();
-            for (i, l) in floor_joins(&bs) {
-                let ends = step_owners(&bs, i, &l);
-                if ends.contains(&m) {
-                    with.extend(ends);
+            // After it: a step from it onto one within its reach, or from one within its reach not yet of the group
+            // onto it.
+            if group.get(&m).is_some_and(Option::is_some) {
+                let mut ids: Vec<Id> = std::iter::once(m)
+                    .chain(close.iter().filter(|o| !group.contains_key(o)).copied())
+                    .collect();
+                in_order(&mut ids);
+                let bs: Vec<&Building> = ids
+                    .iter()
+                    .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
+                    .collect();
+                for (i, b) in bs.iter().enumerate() {
+                    if b.thing != m && b.loose.is_empty() {
+                        continue;
+                    }
+                    for l in steps_from(&bs, i) {
+                        let ends = step_owners(&bs, i, &l);
+                        if ends.contains(&m) {
+                            with.extend(ends);
+                        }
+                    }
                 }
             }
+            close_of.insert(m, close);
             for o in with {
                 if group.contains_key(&o) {
                     continue;
@@ -1918,17 +1923,11 @@ impl Town {
                 queue.push(o);
             }
         }
-        // The steps of the group, found among it and every building within its reach in a whole build's order.
-        let mut ids: Vec<Id> = group
+        // Each one's steps, found among it, the buildings within its reach and those of the group whose reach meets
+        // its own as they are now, in a whole build's order.
+        let reaches: BTreeMap<Id, Vec<[i64; 4]>> = group
             .iter()
-            .filter(|(_, b)| b.is_some())
-            .map(|(id, _)| *id)
-            .chain(within.iter().filter(|o| !group.contains_key(o)).copied())
-            .collect();
-        in_order(&mut ids);
-        let bs: Vec<&Building> = ids
-            .iter()
-            .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
+            .map(|(&id, b)| (id, boxes(id, b.as_ref())))
             .collect();
         let mut joins: Vec<(Id, crate::links::Link)> = Vec::new();
         let mut joined: BTreeSet<Id> = basis
@@ -1937,15 +1936,38 @@ impl Town {
             .filter(|t| !group.contains_key(t))
             .copied()
             .collect();
-        for (i, l) in floor_joins(&bs) {
-            let ends = step_owners(&bs, i, &l);
-            let owner = bs[i].thing;
-            if group.contains_key(&owner) {
-                joined.extend(ends);
-                joins.push((owner, l));
-            } else if ends.iter().any(|e| group.contains_key(e)) {
-                // A step onto the group from a building outside it: the group missed one (never, by the above).
-                return None;
+        for (&m, b) in &group {
+            if b.is_none() {
+                continue;
+            }
+            let meets = |o: &Id| {
+                reaches[&m]
+                    .iter()
+                    .any(|a| reaches[o].iter().any(|r| overlap(*a, *r)))
+            };
+            let mut ids: Vec<Id> = std::iter::once(m)
+                .chain(
+                    close_of[&m]
+                        .iter()
+                        .filter(|o| !group.contains_key(o))
+                        .copied(),
+                )
+                .chain(
+                    group
+                        .iter()
+                        .filter(|(o, b)| **o != m && b.is_some() && meets(o))
+                        .map(|(o, _)| *o),
+                )
+                .collect();
+            in_order(&mut ids);
+            let bs: Vec<&Building> = ids
+                .iter()
+                .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
+                .collect();
+            let i = ids.iter().position(|id| *id == m)?;
+            for l in steps_from(&bs, i) {
+                joined.extend(step_owners(&bs, i, &l));
+                joins.push((m, l));
             }
         }
         let mut out = Vec::new();

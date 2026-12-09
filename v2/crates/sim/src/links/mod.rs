@@ -246,11 +246,20 @@ pub struct LooseStair {
 /// patch. Each is returned with the index in `bs` of the building that owns it. A step over open ground, or over
 /// nothing a body can stand on, joins nothing.
 pub fn floor_joins(bs: &[&Building]) -> Vec<(usize, Link)> {
+    (0..bs.len())
+        .flat_map(|i| steps_from(bs, i).into_iter().map(move |l| (i, l)))
+        .collect()
+}
+
+/// The steps of [`floor_joins`] that `bs[i]` owns, found among `bs` (#7076: an edit finds those of the buildings it
+/// reads again among the buildings within their reach).
+pub fn steps_from(bs: &[&Building], i: usize) -> Vec<Link> {
     let mut out = Vec::new();
-    for (i, b) in bs.iter().enumerate() {
+    let b = bs[i];
+    {
         for s in &b.loose {
             if let Some(st) = &s.stair {
-                out.extend(stair_join(bs, i, s, st).map(|l| (i, l)));
+                out.extend(stair_join(bs, i, s, st));
                 continue;
             }
             let d = 2 * (s.radius + MARGIN + 1) * 1000;
@@ -297,20 +306,17 @@ pub fn floor_joins(bs: &[&Building]) -> Vec<(usize, Link)> {
                 let Ok(there) = there else {
                     continue;
                 };
-                out.push((
-                    i,
-                    Link {
-                        id: s.link,
-                        kind: Kind::Step,
-                        nodes: [s.end.floor, far.floor],
-                        owner: s.end.floor,
-                        width: s.width,
-                        ends: [Some(s.end), Some(far)],
-                        line: vec![s.end.middle(), there],
-                        door: None,
-                        blocked: None,
-                    },
-                ));
+                out.push(Link {
+                    id: s.link,
+                    kind: Kind::Step,
+                    nodes: [s.end.floor, far.floor],
+                    owner: s.end.floor,
+                    width: s.width,
+                    ends: [Some(s.end), Some(far)],
+                    line: vec![s.end.middle(), there],
+                    door: None,
+                    blocked: None,
+                });
             }
         }
     }
