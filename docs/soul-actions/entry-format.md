@@ -836,7 +836,9 @@ not prove visible contact.
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
   starts the act on the world's beat. The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
-  the role in its place and `while` holds, the world starts the act whenever the member does nothing else, ends it
+  the role in its place (for `in: "here"`: the member, or what it sits in, within `within_mm` of the thing, or of what
+  the thing stands on, in their one place, so a toast on a table counts the Souls round the table, #7241) and `while`
+  holds, the world starts the act whenever the member does nothing else, ends it
   when `while` turns false, and starts it again after any act of the member's own. The Soul client still sends the
   act once after a join (#6477). The world reads parts from the entries it starts with; a kind a creator defines in a running
   world does not have its parts run yet.
