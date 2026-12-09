@@ -106,7 +106,7 @@
     {"def": "core/koi@1", "placed": 6, "entry": "eden:koi", "forms": "base", "base": "animal", "card": "description"},
     {"def": "core/lawn@1", "placed": 6, "entry": "eden:lawn", "forms": "base", "pr": 3068},
     {"def": "core/mushrooms@1", "placed": 6, "entry": "eden:mushrooms", "forms": "base", "pr": 3060},
-    {"def": "core/notice-board@1", "placed": 6, "entry": "eden:pin_board", "forms": "base", "pr": 3045, "dropped": {"text": "a notice is a pinned note (eden:pinned_note) on the board now; the board has no text of its own"}},
+    {"def": "core/notice-board@1", "placed": 6, "entry": "eden:notice_board", "forms": "own", "pr": 3045, "dropped": {"text": "a notice is a calendar entry taken from the board (take_notice, eden:calendar_entry); the board has no text of its own"}},
     {"def": "core/rowing-boat@1", "placed": 6, "entry": "eden:rowing_boat", "forms": "own", "pr": 3049},
     {"def": "core/signpost@1", "placed": 6, "entry": "eden:signpost", "forms": "base", "pr": 3062, "state": {"points_to": {"from": "text"}}},
     {"def": "core/tent@1", "placed": 6, "entry": "eden:tent", "forms": "own", "pr": 3039, "state": {"open": {"from": "open"}}},

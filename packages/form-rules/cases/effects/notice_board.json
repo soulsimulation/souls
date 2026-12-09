@@ -1,0 +1,105 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "A street notice board's last blank taken (#7201): Ana takes it into a free hand, the board's blanks fall to none, and a second take is refused for want of blanks.",
+ "cases": [
+  {
+   "name": "last_blank_taken",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:notice_board",
+      "fields": {
+       "blanks": 1
+      }
+     },
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1320,
+       265
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     }
+    },
+    "now_us": 0
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "take_notice"
+     },
+     "now_us": 0,
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "blanks",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "create",
+        "node": "r1.0",
+        "kind": "eden:calendar_entry",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:blank_used",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:notice_taken",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take_notice"
+     },
+     "now_us": 1000000,
+     "receipt": "r2",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs"
+     }
+    }
+   ]
+  }
+ ]
+}

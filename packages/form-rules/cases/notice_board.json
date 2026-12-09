@@ -1,0 +1,169 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:notice_board (Eden's street notice boards, core/notice-board@1, 6 placed; #7201): a Soul takes a blank notice from the board into a free hand while the board has blanks; the notice is an eden:calendar_entry it then posts.",
+ "cases": [
+  {
+   "name": "take_notice_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "take_notice"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:notice_board",
+      "fields": {
+       "blanks": 24
+      }
+     },
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1320,
+       265
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_notice_no_blanks",
+   "act": {
+    "this": "t1",
+    "form": "take_notice"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:notice_board",
+      "fields": {
+       "blanks": 0
+      }
+     },
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1320,
+       265
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0
+   }
+  },
+  {
+   "name": "take_notice_hands_full",
+   "act": {
+    "this": "t1",
+    "form": "take_notice"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:notice_board",
+      "fields": {
+       "blanks": 24
+      }
+     },
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      },
+      "effector_mm": [
+       0,
+       1320,
+       265
+      ]
+     },
+     "x1": {
+      "kind": "eden:cup"
+     },
+     "x2": {
+      "kind": "eden:cup"
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 1
+   }
+  }
+ ]
+}
