@@ -2,7 +2,10 @@
   "format": "souls-entry/1",
   "kind": "eden:counter",
   "owner": "thing",
-  "state": { "clean": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } } },
+  "state": {
+    "clean": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } },
+    "cups": { "n": 29, "type": "int", "unit": "count", "default": 4, "min": 0, "max": 4, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "side": { "role": "stand", "at_mm": [0, 0, 718], "yaw_mdeg": 180000 },
     "top": { "role": "contact", "at_mm": [0, 900, 0] }
@@ -15,17 +18,45 @@
       "needs": [],
       "steps": [{ "step": "walk_to", "point": "side" }, { "step": "move", "move": "slide", "at": "top" }],
       "effects": [{ "change": "set", "field": "clean", "to": true, "event": "wiped" }]
+    },
+    "take": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "cups", "at_least": 1, "says": "no_cups" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [{ "step": "walk_to", "point": "side" }, { "step": "move", "move": "slide", "at": "top" }],
+      "effects": [
+        { "change": "create", "kind": "eden:cup_of_coffee", "into": "actor_hand", "event": "cup_taken" },
+        { "change": "timer", "form": "restock", "after_us": 600000000, "event": "restock_due" }
+      ]
+    },
+    "restock": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "cups", "to": 4, "event": "restocked" }]
     }
   },
+  "stock": { "cups": { "kind": "eden:cup_of_coffee", "count": "cups", "take": "take" } },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
     "model": "look:counter",
-    "shape": {"shapes":[{"kind":"extrude","at":[0,15,0],"polygon":[[-585,-285],[585,-285],[585,285],[-585,285]],"h":810,"tint":"cab"},{"kind":"extrude","at":[0,860,0],"polygon":[[-605,-305],[605,-305],[605,305],[-605,305]],"h":20,"tint":"top"},{"kind":"box","at":[-300,450,302],"size":[560,700,10],"round":0,"tint":"door"},{"kind":"box","at":[300,450,302],"size":[560,700,10],"round":0,"tint":"door"},{"kind":"sphere","at":[-60,620,315],"r":15,"segments":4,"tint":"brass"},{"kind":"sphere","at":[60,620,315],"r":15,"segments":4,"tint":"brass"},{"kind":"cyl","at":[0,902,0],"r":140,"h":3,"segments":12,"tint":"spill","role":"fill"}],"palette":{"cab":"#8ea47f","top":"#9a6b43","door":"#9bb08c","brass":"#b8913f","spill":"#6b4a2e"},"tags":["kitchen","counter","surface","cupboard"],"round":15},
-    "table": [{ "part": "fill", "field": "clean", "do": "show", "at": { "true": 0, "false": 1 } }]
+    "shape": {"shapes":[{"kind":"extrude","at":[0,15,0],"polygon":[[-585,-285],[585,-285],[585,285],[-585,285]],"h":810,"tint":"cab"},{"kind":"extrude","at":[0,860,0],"polygon":[[-605,-305],[605,-305],[605,305],[-605,305]],"h":20,"tint":"top"},{"kind":"box","at":[-300,450,302],"size":[560,700,10],"round":0,"tint":"door"},{"kind":"box","at":[300,450,302],"size":[560,700,10],"round":0,"tint":"door"},{"kind":"sphere","at":[-60,620,315],"r":15,"segments":4,"tint":"brass"},{"kind":"sphere","at":[60,620,315],"r":15,"segments":4,"tint":"brass"},{"kind":"cyl","at":[0,902,0],"r":140,"h":3,"segments":12,"tint":"spill","role":"fill"},{"kind":"cyl","at":[-450,925,-120],"r":40,"h":90,"segments":10,"tint":"cup","role":"shoot.1"},{"kind":"cyl","at":[-350,925,-120],"r":40,"h":90,"segments":10,"tint":"cup","role":"shoot.2"},{"kind":"cyl","at":[-250,925,-120],"r":40,"h":90,"segments":10,"tint":"cup","role":"shoot.3"},{"kind":"cyl","at":[-150,925,-120],"r":40,"h":90,"segments":10,"tint":"cup","role":"shoot.4"}],"palette":{"cab":"#8ea47f","top":"#9a6b43","door":"#9bb08c","brass":"#b8913f","spill":"#6b4a2e","cup":"#f1ede4"},"tags":["kitchen","counter","surface","cupboard"],"round":15},
+    "table": [
+      { "part": "fill", "field": "clean", "do": "show", "at": { "true": 0, "false": 1 } },
+      { "part": "shoot.1", "field": "cups", "do": "show", "range": [0, 1], "to": [0, 1] },
+      { "part": "shoot.2", "field": "cups", "do": "show", "range": [1, 2], "to": [0, 1] },
+      { "part": "shoot.3", "field": "cups", "do": "show", "range": [2, 3], "to": [0, 1] },
+      { "part": "shoot.4", "field": "cups", "do": "show", "range": [3, 4], "to": [0, 1] }
+    ]
   },
   "text": {
-    "card": "A counter with cupboards and a worktop to prepare food on; wipe it clean.",
+    "card": "A counter with cupboards and a worktop: take a cup of coffee, wipe it clean.",
+    "no_cups": "No coffee is ready on the counter: more is made soon.",
     "kitchen": "kitchen",
     "worktop": "worktop",
     "wipe": "wipe",
