@@ -2254,7 +2254,7 @@ fn a_rise_with_no_point_clear_of_a_way_lands_as_before() {
         "no point clear of the way"
     );
     let (handed, climbed, alone) = rise_across_a_way(false);
-    assert!(handed && !climbed, "alone, it rises beside its seat");
+    assert!(handed && !climbed, "alone, it rises beside its place");
     let (handed, climbed, across) = rise_across_a_way(true);
     assert!(handed, "the rise is handed off");
     assert!(!climbed, "never climbed out for the way");
