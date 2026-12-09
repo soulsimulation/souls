@@ -2296,7 +2296,8 @@ fn a_soul_sails_a_marina_sailboat_out_steering_at_the_tiller_and_lands_it() {
     let im = import_eden::load(&text).expect("Eden loads");
     let boat = im.nodes[&facts_id(&text, "marina-sailboat-6")];
     let other = im.nodes[&facts_id(&text, "marina-sailboat-5")];
-    let (served, mut soul, dir) = serve(&facts, "124.0,155.0", "sailboat", im.nodes["world"].scope());
+    let (served, mut soul, dir) =
+        serve(&facts, "124.0,155.0", "sailboat", im.nodes["world"].scope());
     let point = |x: f64, z: f64| {
         BTreeMap::from([(
             1,
@@ -2305,7 +2306,11 @@ fn a_soul_sails_a_marina_sailboat_out_steering_at_the_tiller_and_lands_it() {
     };
     let sailed = soul.act("eden:sail", Some(boat), BTreeMap::new());
     println!("sail: {sailed:?}");
-    let tiller = soul.act("eden:steer", Some(boat), args(&[("toward", other.to_value())]));
+    let tiller = soul.act(
+        "eden:steer",
+        Some(boat),
+        args(&[("toward", other.to_value())]),
+    );
     println!("steer at the tiller: {tiller:?}");
     let out = soul.act("carrier:steer", Some(boat), point(126.6, 175.0));
     println!("steer out: {out:?}");
@@ -2341,7 +2346,10 @@ fn a_soul_sails_a_marina_sailboat_out_steering_at_the_tiller_and_lands_it() {
     );
     let (_, (frame, _, x, _)) = end.into_iter().next().expect("the body");
     assert_eq!(frame, im.nodes["ground"], "on the ground");
-    assert!(x < 126.0, "set down on the pontoon side (x < 126 m), at x {x} m");
+    assert!(
+        x < 126.0,
+        "set down on the pontoon side (x < 126 m), at x {x} m"
+    );
 }
 
 /// A walk to a landform or a region (a range drawn as a line, the sea, the sea's region) goes to
