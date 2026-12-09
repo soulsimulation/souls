@@ -141,6 +141,12 @@ fn humanoid() -> Family {
 /// N2's test world as a town and its ground: the replica's zone is rooted at a place over that ground ([`zone_place`]),
 /// so a body the town stands on the ground stands on the ground's node, as in a served world.
 fn town() -> (Town, Id) {
+    let (town, nodes) = town_named();
+    (town, nodes["ground"])
+}
+
+/// [`town`], with the test world's nodes by name (`building/floor-0`, ...).
+fn town_named() -> (Town, BTreeMap<String, Id>) {
     let w = testworld::generate(1, 0).expect("the test world");
     let Import {
         tree, rules, nodes, ..
@@ -161,7 +167,7 @@ fn town() -> (Town, Id) {
     let next = tree.to_state().next;
     let ground = nodes["ground"];
     let town = Town::new(tree, ground, Doors::new(header, rules, next)).expect("the town");
-    (town, ground)
+    (town, nodes)
 }
 
 fn ground() -> Id {
@@ -669,12 +675,20 @@ fn world_of(g: Id, changes: Vec<(Id, Change)>) -> Replica {
 
 fn bodies() -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
-    let frame = Frame {
-        node: ground,
-        slot: None,
+    bodies_on(town, ground, [(ground, at1()), (ground, at2())])
+}
+
+/// [`bodies`], the two walkers standing where `at` says: each a floor (or the ground) and a point in its frame.
+fn bodies_on(
+    town: Town,
+    ground: Id,
+    at: [(Id, Vec3); 2],
+) -> Result<Bodies, replica::effects::Refusal> {
+    let on = |who: Id, (node, p): (Id, Vec3)| {
+        let frame = Frame { node, slot: None };
+        town.surfaces[&node].place(who, frame, p, Quat::IDENTITY)
     };
-    let p1 = town.surfaces[&ground].place(w1(), frame, at1(), Quat::IDENTITY)?;
-    let p2 = town.surfaces[&ground].place(w2(), frame, at2(), Quat::IDENTITY)?;
+    let (p1, p2) = (on(w1(), at[0])?, on(w2(), at[1])?);
     let mut b = Bodies::new(town, 50_000)?;
     b.add_body(humanoid(), p1)?;
     b.add_body(humanoid(), p2)?;
@@ -1865,6 +1879,8 @@ mod crowd_gate;
 mod effect_refused;
 #[path = "acts/form_walk_bodies.rs"]
 mod form_walk_bodies;
+#[path = "acts/form_walk_marks.rs"]
+mod form_walk_marks;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/kept_timers.rs"]
