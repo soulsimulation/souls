@@ -557,6 +557,9 @@ struct Sight<'a> {
     map: Arc<Versions>,
     /// The forms' things made where the body stands, asked and answered (#6520).
     makes: &'a RefCell<Makes>,
+    /// Each form walker's near bodies and carried loads, as the bodies' own walks see them (`Runner::near`, within
+    /// the walk's [`skills::route::RANGE`]): a form's walk keeps apart from them on the same terms (#7261).
+    near: BTreeMap<Id, Vec<replica::host::Near>>,
 }
 
 impl Sight<'_> {
@@ -1225,7 +1228,23 @@ impl Geometry for Sight<'_> {
                 }
                 Some(Answer::Point(Vec3::new(x, y, z)))
             }
-            Ask::Near { .. } => Some(Answer::Near(Vec::new())),
+            // #7261: the bodies near a form's walker, as near its walk asks, so it steers round them, waits or is held
+            // as a body's own walk is; before, none, and it walked through them.
+            Ask::Near { radius } => {
+                let me = self.bodies.get(&body).map(|b| b.pose.position);
+                let within = |p: Vec3| {
+                    me.is_some_and(|m| {
+                        i128::from(p.x - m.x).pow(2) + i128::from(p.z - m.z).pow(2)
+                            <= i128::from(*radius).pow(2)
+                    })
+                };
+                Some(Answer::Near(
+                    self.near
+                        .get(&body)
+                        .map(|n| n.iter().filter(|n| within(n.position)).copied().collect())
+                        .unwrap_or_default(),
+                ))
+            }
             Ask::Distance { .. } => None,
         }
     }
@@ -3260,8 +3279,16 @@ impl Acts {
         let approaches = self.forms.approaches();
         self.planning.borrow_mut().keep(&context);
         let mut sit_walks = BTreeMap::new();
+        let mut near = BTreeMap::new();
         let (controller, split, slots, map, questions) = match bodies {
             Some(b) => {
+                // #7261: the near bodies of each body with a run open (a walk may begin and step in this call),
+                // before the controller is lent to the forms; none in a batch of starts, which steps no walk.
+                if self.held.is_none() {
+                    for body in context.keys() {
+                        near.insert(*body, b.runner.near(*body, skills::route::RANGE));
+                    }
+                }
                 // #5883: the walkers to one standing slot of several places (a dance floor's), each to its own place,
                 // fixed for its whole walk ([`aim_places`]), so a walk ends where its body will stand and is handed in
                 // there (`Slots` takes the free place nearest it).
@@ -3373,6 +3400,7 @@ impl Acts {
             planning: &self.planning,
             map,
             makes: &self.makes,
+            near,
         };
         let mut w = World {
             tree,
