@@ -95,6 +95,8 @@ export const ASKS = [
   { kind: 'remind', text: 'Remind me later to check on the garden.' },
 ];
 
+const MISSED_IDS = /"(?:id|intentionId|intention)":"(s\d+)"/g;
+
 /** When each owner message was answered: closed, or an act for it accepted and under way. id → ms */
 function answeredOf(events) {
   const answeredAt = new Map(), closedAt = new Map();
@@ -125,7 +127,9 @@ export function faultCounts(events, now = events.at(-1)?.at ?? 0) {
     if (e.ev === 'seen') (seen.get(e.id) ?? seen.set(e.id, []).get(e.id)).push(e);
   }
   const twice = (id) => { const xs = seen.get(id) ?? []; const runs = xs.map((x) => x.run); return xs.some((x) => servedAt.has(id) && x.at > servedAt.get(id)) || new Set(runs).size < runs.length; };
+  // told: in an answer's `missed`, or on the stream (a wake for a missed entry names it as its `intention`)
   const told = new Set(events.filter((e) => e.ev === 'missed-told').flatMap((e) => e.ids ?? []));
+  for (const l of events) if (l.ev === 'line' && /missed/.test(l.raw ?? '')) for (const m of (l.raw ?? '').matchAll(MISSED_IDS)) told.add(m[1]);
   const routine = events.filter((e) => e.ev === 'routine').at(-1)?.entries ?? [];
   const secs = (ms) => (ms == null ? null : Math.round(ms / 100) / 10);
   return events.filter((e) => e.ev === 'fault' && e.phase === 'start').map((s) => {
@@ -134,7 +138,8 @@ export function faultCounts(events, now = events.at(-1)?.at ?? 0) {
     const probe = win.find((m) => m.fault === s.id && m.role === 'after');
     const judged = win.filter((m) => now - m.at >= STALL_MS);
     const due = routine.filter((r) => { const at = Date.parse(r.at); return at >= s.at && at <= lift + STALL_MS && at <= now; });
-    const missed = due.filter((r) => r.status !== 'sent');
+    // ran: sent, or tried at its time and failed or stopped by the local check; the rest were missed
+    const missed = due.filter((r) => !['sent', 'failed', 'stopped'].includes(r.status));
     return {
       id: s.id, kind: s.kind, atH: Math.round(((s.at - t0) / 3_600_000) * 100) / 100, lenS: secs(lift - s.at),
       answeredS: probe && answeredAt.has(probe.id) ? secs(answeredAt.get(probe.id) - lift) : null,
@@ -477,7 +482,7 @@ export async function run(o) {
           let l; try { l = JSON.parse(s); } catch { continue; }
           last = l;
           ev({ ev: 'line', run: n, kind: l.kind ?? null, id: l.id ?? null, replay: l.replay ?? null, ...(l.kind === 'mail' ? {} : { raw: s.slice(0, 400) }) });
-          if (/"missed"/.test(s)) { const ids = [...s.matchAll(/"(?:id|intentionId)":"(s\d+)"/g)].map((x) => x[1]); if (ids.length) ev({ ev: 'missed-told', via: 'stream', ids: [...new Set(ids)] }); }
+          if (/"missed"/.test(s)) { const ids = [...s.matchAll(MISSED_IDS)].map((x) => x[1]); if (ids.length) ev({ ev: 'missed-told', via: 'stream', ids: [...new Set(ids)] }); }
           if (l.kind === 'mail' && l.id) { ev({ ev: 'seen', run: n, id: l.id, replay: l.replay ?? null }); queue.push(l); serveNext(); }
           else if (['wake', 'invite', 'called', 'act-end'].includes(l.kind)) { queue.push(l); serveNext(); }
         }
