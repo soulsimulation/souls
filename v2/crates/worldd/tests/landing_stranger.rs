@@ -1082,7 +1082,8 @@ fn both_carriers_leaving_the_world_at_once_set_the_load_down() {
 
 /// #7408: a member's leave at the pen's mouth. Its break-off is judged before the load goes down: straight down and
 /// each place beside would cut the stranger off, so the remaining carrier keeps holding it (`edit.would-cut-off` said
-/// on the crew), nothing rests across the mouth, the leave is answered, and the world goes on.
+/// on the crew), nothing rests across the mouth, the leave is answered. The last carrier's leave then leaves it where
+/// it was held, never brought down there, and the world goes on.
 #[test]
 fn a_leave_at_a_pen_mouth_never_rests_the_load_across_it() {
     let (mut c, crew, _, inside) = pen("leave-mouth");
@@ -1105,6 +1106,19 @@ fn a_leave_at_a_pen_mouth_never_rests_the_load_across_it() {
             .any(|e| e.fields.get(&3) == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))),
         "the crew is told why it keeps holding, by the guard's rule: {said:?}"
     );
+    // The last carrier leaves too, its landing refused: nobody holds it, and it is left where it was held, never
+    // brought down across the mouth.
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the last leave is answered: {got:?}");
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
+        assert!(
+            at.y > 100_000,
+            "the crate came down across the mouth: {at:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let got = c.aim(2, Vec3::new(inside.x + 500_000, 0, inside.z));
     assert!(
         matches!(got.kind, 1 | 2),
