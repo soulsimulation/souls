@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { runner, templateFacts } from '../rack-bay/rack-bay.mjs';
-import { AT, LABELS, RAIL_OUT, between, buildFour, buildSix, takeDown } from './shade.mjs';
+import { AT, CLOTH_OUT, LABELS, RAIL_OUT, between, buildFour, buildSix, takeDown } from './shade.mjs';
 const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
 
 test('the template exports its shade yard in the carpentry kinds, each named, where the trial expects it', () => {
@@ -79,9 +79,15 @@ test('the rails\' and the cloth\'s carriers stand at their own places, the ones 
     const said = await lines(build, n);
     const rails = said.filter((w) => w[1] === 'carry' && w[2] === 'grip' && /^r[12]$/.test(w[3]));
     assert.ok(rails.length >= 4, `${build.name}: both rails gripped at both ends`);
+    for (const w of rails) assert.ok(!w.includes('--from'), `${build.name}: ${w.join(' ')}`);
     const cloth = said.filter((w) => w[1] === 'carry' && w[2] === 'grip' && w[3] === 'cloth');
-    assert.equal(cloth.filter((w) => /^(back|front)$/.test(w[4])).length, 2, `${build.name}: the cloth gripped at both ends`);
-    for (const w of [...rails, ...cloth]) assert.ok(!w.includes('--from'), `${build.name}: ${w.join(' ')}`);
+    const ends = cloth.filter((w) => /^(back|front)$/.test(w[4]));
+    assert.equal(ends.length, 2, `${build.name}: the cloth gripped at both ends`);
+    // The build walks the cloth in from its own places; only the take-down's ends keep a stand-in (CLOTH_OUT).
+    for (const w of cloth) {
+      const from = w.includes('--from') ? w[w.indexOf('--from') + 1] : undefined;
+      assert.equal(from, build === takeDown && ends.includes(w) ? String(CLOTH_OUT) : undefined, `${build.name}: ${w.join(' ')}`);
+    }
   }
 });
 

@@ -62,6 +62,11 @@ export function between(part, bent = entry('timber_bent'), site = entry('shade_s
  *  bent's middle, the client's own place beside it): at 0.9 m it stands 0.67 m from the holder and its walk there is
  *  stopped short by that body (#7181). */
 export const RAIL_OUT = 1.0;
+/** How far from the cloth's middle its back and front carriers stand to take it off the rails, metres: a stand-in, as
+ *  `RAIL_OUT` is. The cloth seated between the posts has its end places (1.74 m out) inside the posts' room, where no
+ *  body stands; ends gripped there stand crooked, and the crew's walk out turns the cloth onto a post. Its build needs
+ *  no such distance: the world takes the crew's ends beyond their places on the walk in (#7181). */
+export const CLOTH_OUT = 1.97;
 /** The fixed camera on the yard for the clip, from the south. */
 export const CAMERA = { position: [14, 5.5, 25], target: [14, 1.2, 15], fov: 50 };
 export const LABELS = ['ada', 'bo', 'cy', 'di', 'eve', 'fay'];
@@ -102,12 +107,14 @@ async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
 /** The cloth by a crew of four or six: the first at its back, the second at its front, the rest beside it. Taken from
  *  where it lies (`take`) or off the rails (`unseat`), carried through the points `to` in turn, put `into`. The first
  *  offered the crew, so it is the carry's front: its `carry to` alone walks the whole crew, each keeping its place
- *  (PR #5005), and the cloth goes in square, never turned onto a post. */
-async function cloth(r, bodies, ids, who, how, to, into) {
+ *  (PR #5005), and the cloth goes in square, never turned onto a post. The ends stand at the cloth's own end places,
+ *  or `from` metres from its middle when given (`CLOTH_OUT`, the take-down's). */
+async function cloth(r, bodies, ids, who, how, to, into, from) {
   const [a, b, ...sides] = who;
+  const at = from === undefined ? [] : ['--from', String(from)];
   await Promise.all([
-    r.run(a, 'carry', 'grip', ids.cloth, 'back'),
-    r.run(b, 'carry', 'grip', ids.cloth, 'front'),
+    r.run(a, 'carry', 'grip', ids.cloth, 'back', ...at),
+    r.run(b, 'carry', 'grip', ids.cloth, 'front', ...at),
     ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right')),
   ]);
   const crew = await crewOf(r, bodies, a, [b, ...sides]);
@@ -150,7 +157,7 @@ export async function buildSix(r, bodies, ids) {
  *  at its ends 1.0 m outside the frame (`--out`, just beyond where the build set it in from, `AT.railIn`), so it comes down clear
  *  of the posts and goes straight out; on the posts' line it came down against one and its carry was stopped. */
 export async function takeDown(r, bodies, ids) {
-  await cloth(r, bodies, ids, ['ada', 'bo', 'cy', 'di'], 'unseat', [AT.clothIn[0], AT.cloth], [xz(AT.cloth)]);
+  await cloth(r, bodies, ids, ['ada', 'bo', 'cy', 'di'], 'unseat', [AT.clothIn[0], AT.cloth], [xz(AT.cloth)], CLOTH_OUT);
   const holds = [];
   for (const [bent, a, b] of [[ids.bents[0], 'cy', 'di'], [ids.bents[1], 'ada', 'bo']]) {
     await r.both([a, 'carry', 'grip', bent, 'right'], [b, 'carry', 'grip', bent, 'left']);
