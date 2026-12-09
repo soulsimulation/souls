@@ -984,14 +984,16 @@ impl Bodies {
         })?;
         let mut resume = None;
         let mut lifted = None;
+        let mut overlaps = None;
         let body = match placed.get(&body.id) {
             Some((p, _)) => match p.support {
                 Support::Surface { surface, .. } => match surfaces.get(&surface) {
                     // A body the log had where it may not stand (killed mid-climb out of a seat, E11d) climbs on by
                     // the climb's own rule from where it was (`sim::slots::Resumed`); with no clean way on it is never
                     // carried through a cut: it is placed at its floor's nearest legal point, and [`Bodies::begin`]
-                    // seats it again or leaves it standing there, named. Never refused while its floor holds a point,
-                    // so one body never stops the others starting.
+                    // seats it again or leaves it standing there, named. One off its floor over no seat (inside a
+                    // thing's boxes, #7129) is left where it was, held until its own walk walks it out. Never refused
+                    // while its floor holds a point, so one body never stops the others starting.
                     Some(s) => {
                         let r = self.slots.resume(
                             &self.town,
@@ -1007,6 +1009,8 @@ impl Bodies {
                             sim::slots::Resumed::Stood => {}
                             // Below its floor (its ground corrected since, #5993): placed on it at once, named.
                             sim::slots::Resumed::Lifted(_) => lifted = Some((surface, p.position)),
+                            // #7129: inside a thing's boxes, over no seat: left where the log had it, named.
+                            sim::slots::Resumed::Overlaps => overlaps = Some((surface, p.position)),
                             sim::slots::Resumed::Held => resume = Some((surface, None, r)),
                             _ => resume = clean.map(|to| (surface, Some(to), r)),
                         }
@@ -1064,6 +1068,18 @@ impl Bodies {
         {
             let to = b.pose.position;
             self.restarted_as(id, "resume-lifted", floor, was, to);
+        }
+        // Found inside a thing's boxes (#7129): never moved to resolve the overlap, said where it stands.
+        // Held off the ground: its own next walk first walks it out, at walking speed (the ladder's last rung).
+        if let Some((floor, at)) = overlaps {
+            self.restarted_as(id, sim::slots::Resumed::Overlaps.name(), floor, at, at);
+            self.runner.off_ground.insert(id);
+            self.runner
+                .fields
+                .entry(id)
+                .or_default()
+                .insert(replica::host::F_HELD, replica::encode::Value::Uint(1));
+            self.unstuck.found.insert(id);
         }
         match resume {
             // Carried no faster up or down than a walk climbs (#5695): a body killed high on a step down from a raised

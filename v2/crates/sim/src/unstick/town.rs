@@ -37,6 +37,11 @@ impl Unstick for Town {
         exits::nearest(s.pieces(), at).map(|(_, p)| p)
     }
 
+    fn nearest_for(&self, body: Id, node: Id, at: Vec3) -> Option<Vec3> {
+        let s = self.surfaces_for(self.size_of(body))?.get(&node)?;
+        exits::nearest(s.pieces(), at).map(|(_, p)| p)
+    }
+
     fn steps(&self, node: Id, at: Vec3, within: i64) -> Vec<[(Vec3, Vec3); 2]> {
         let near = |e: &crate::links::End| super::to_segment(e.a, e.b, at) <= within;
         self.buildings
