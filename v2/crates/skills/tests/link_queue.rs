@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use replica::effects::{Change, Event, Refusal};
 use replica::encode::{Name, Value};
-use replica::host::{Answer, Ask, F_TURNS, Host, Near, Progress, Seen, Skill};
+use replica::host::{Answer, Ask, F_TURNS, F_WAITING, Host, Near, Progress, Seen, Skill};
 use replica::ids::{Id, Scope};
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
@@ -39,6 +39,8 @@ struct Ground {
     at: Vec3,
     rest: Vec3,
     apart: Option<i64>,
+    /// The body at rest's waiting mark at the link, `[link, distance]`, if it waits.
+    rest_waits: Option<u64>,
     input: Option<ControllerInput>,
     fields: BTreeMap<u64, Value>,
 }
@@ -54,7 +56,13 @@ impl Host for Ground {
         let (position, fields) = if node == walker() {
             (self.at, self.fields.clone())
         } else if node == resting() {
-            (self.rest, BTreeMap::new())
+            let mark = self.rest_waits.map(|g| {
+                (
+                    F_WAITING,
+                    Value::Array(vec![link().to_value(), Value::Uint(g)]),
+                )
+            });
+            (self.rest, mark.into_iter().collect())
         } else if node == link() {
             (Vec3::ZERO, BTreeMap::from([(F_TURNS, Value::Uint(1))]))
         } else {
@@ -111,10 +119,21 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
 /// The walker at `from`, the link's near end at the origin, a body at rest at `rest`, for 80 ticks: where the walker
 /// ends, whether it still moved on the last tick, and the least and most of its distance from the link's near end.
 fn wait_near(world_apart: Option<i64>, from: Vec3, rest: Vec3) -> (Vec3, bool, i64, i64) {
+    wait_queued(world_apart, from, rest, None)
+}
+
+/// As [`wait_near`], the body at rest waiting at the link `rest_waits` from its near end, if given.
+fn wait_queued(
+    world_apart: Option<i64>,
+    from: Vec3,
+    rest: Vec3,
+    rest_waits: Option<u64>,
+) -> (Vec3, bool, i64, i64) {
     let mut g = Ground {
         at: from,
         rest,
         apart: world_apart,
+        rest_waits,
         input: None,
         fields: BTreeMap::new(),
     };
@@ -204,6 +223,39 @@ fn c7359_a_waiter_keeps_the_worlds_distance_apart_from_a_body_at_rest_not_waitin
     assert!(
         apart(at, Vec3::ZERO) <= QUEUE + 400_000,
         "near the link still"
+    );
+}
+
+/// A queue keeps its bodies' sizes apart (as four did not on their way out by the bandstand's steps, #6718): a waiter
+/// 400 mm behind one waiting ahead of it at the same link steps back to their distance apart. One waiting farther
+/// back is not stepped from.
+#[test]
+fn c7359_a_waiter_keeps_apart_from_one_waiting_ahead() {
+    let rest = Vec3::new(0, 0, -450_000);
+    let (at, moved, _, most) = wait_queued(
+        Some(560_000),
+        Vec3::new(0, 0, -850_000),
+        rest,
+        Some(450_000),
+    );
+    println!(
+        "#7359 waiting ahead: ends {} mm from it",
+        apart(at, rest) / 1000
+    );
+    assert!(apart(at, rest) >= 560_000, "apart");
+    assert!(most <= QUEUE);
+    assert!(!moved, "then it stands");
+    let rest = Vec3::new(0, 0, -1_150_000);
+    let (at, ..) = wait_queued(
+        Some(560_000),
+        Vec3::new(0, 0, -750_000),
+        rest,
+        Some(1_150_000),
+    );
+    assert_eq!(
+        at,
+        Vec3::new(0, 0, -750_000),
+        "it stands ahead of one waiting behind"
     );
 }
 
