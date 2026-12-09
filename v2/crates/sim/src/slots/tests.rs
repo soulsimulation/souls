@@ -3960,7 +3960,7 @@ fn i7292_a_body_moving_over_is_named_and_counted_once() {
         "both places its own until contact"
     );
     assert_eq!(w.slots.holders(w.chair), vec![b], "one holder");
-    assert_eq!(w.slots.len(), 1, "one body holds a seat");
+    assert_eq!(w.slots.len(), 1, "one body holds a place");
     let geo = w.geo();
     let ask = Request {
         body: other,
