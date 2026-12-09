@@ -297,7 +297,7 @@ const rssOf = async (pid) => { try { const { stdout } = await exec('ps', ['-o', 
 const duKb = async (dir) => { try { const { stdout } = await exec('du', ['-sk', dir]); return Number(stdout.split(/\s/)[0]); } catch { return null; } };
 
 /** A front on loopback: the served set's addresses from `served`, everything else (HTTP and WebSocket) passed to `upstream`. */
-async function frontFor(served, upstream) {
+export async function frontFor(served, upstream) {
   const { answer } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/served/serve.mjs')).href);
   const up = new URL(upstream);
   const server = createServer((req, res) => {
