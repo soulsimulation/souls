@@ -36,8 +36,8 @@ enum Owner {
 }
 
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
-/// keeps. Past it the oldest are let go; the kept inbox's coverage never claims to be complete, so the client
-/// already reads that words may be missing.
+/// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
+/// gateway's gauge ([`Runtime::let_go`]).
 const WAITING: usize = 64;
 
 /// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
@@ -55,6 +55,8 @@ struct Writing {
     largest: AtomicU64,
     slowest_us: AtomicU64,
     stopped: AtomicBool,
+    /// #7104: addressed words let go past [`WAITING`] while their proofs went unanswered.
+    unproven: AtomicU64,
 }
 
 pub struct Runtime {
@@ -114,10 +116,11 @@ impl Runtime {
     pub fn gauge(&self) -> String {
         let w = &self.writing;
         format!(
-            "kept words: {} writes waiting for the writer, largest burst {}, slowest flush {} ms{}",
+            "kept words: {} writes waiting for the writer, largest burst {}, slowest flush {} ms, {} let go unproven{}",
             w.waiting.load(Ordering::SeqCst),
             w.largest.load(Ordering::SeqCst),
             w.slowest_us.load(Ordering::SeqCst) / 1000,
+            w.unproven.load(Ordering::SeqCst),
             if w.stopped.load(Ordering::SeqCst) {
                 ", the writer has STOPPED"
             } else {
@@ -636,17 +639,33 @@ impl Runtime {
             Owner::Proven(checked, s, _) if checked.body == r.body && stream == Some(s) => {
                 self.hand_waiting(gw, grant, &checked, &s, waiting);
             }
-            Owner::Unanswered => {
-                if waiting.len() > WAITING {
-                    waiting.drain(..waiting.len() - WAITING);
-                    self.gap(grant);
-                }
-            }
+            Owner::Unanswered => self.let_go(gw, grant, waiting),
             _ => {
                 waiting.clear();
                 self.gap(grant);
             }
         }
+    }
+    /// #7104: past [`WAITING`], the oldest words waiting for a proof are let go, and recorded: as overflow for this Soul,
+    /// which its client reads as words lost, and in the gauge.
+    fn let_go(&self, gw: &Gateway, grant: Grant, waiting: &mut Vec<Vec<u8>>) {
+        let over = waiting.len().saturating_sub(WAITING);
+        if over == 0 {
+            return;
+        }
+        waiting.drain(..over);
+        self.writing
+            .unproven
+            .fetch_add(over as u64, Ordering::SeqCst);
+        let waits = {
+            let mut store = self.store();
+            let _ = store.let_go(&grant.to_text(), over as u64);
+            store.waits_for_writer()
+        };
+        if waits {
+            self.hand(gw, Job::Flush);
+        }
+        self.notify();
     }
     fn hand_waiting(
         &self,
@@ -924,6 +943,36 @@ mod retention_tests {
                 .unwrap();
         }
         (path, runtime, gw, grant, token)
+    }
+    /// #7104: 70 words wait while their proofs go unanswered; the 6 past the bound are let go and recorded: as
+    /// overflow in the Soul's kept inbox, on disk, and in the gauge.
+    #[tokio::test]
+    async fn words_let_go_past_the_waiting_bound_are_recorded_as_lost() {
+        let (path, runtime, gw, grant, _token) = fixture("let-go-7104");
+        let overflow = |frame: &str| match contents(frame).1.get("overflow") {
+            Some(Json::Int(n)) => Some(*n),
+            _ => None,
+        };
+        let before = overflow(&runtime.frame(&gw, grant).unwrap()).unwrap();
+        let mut waiting: Vec<Vec<u8>> = (0..70u8).map(|n| vec![n]).collect();
+        runtime.let_go(&gw, grant, &mut waiting);
+        assert_eq!(waiting.len(), WAITING);
+        assert_eq!(waiting[0], vec![6], "the oldest are let go");
+        assert_eq!(
+            overflow(&runtime.frame(&gw, grant).unwrap()),
+            Some(before + 6),
+            "the client reads the words let go as lost"
+        );
+        assert!(runtime.gauge().contains("6 let go unproven"), "{}", runtime.gauge());
+        runtime.settled();
+        let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+        assert_eq!(
+            overflow(&reopened.frame(&gw, grant).unwrap()),
+            Some(before + 6),
+            "the loss is on disk"
+        );
+        runtime.let_go(&gw, grant, &mut waiting);
+        assert!(runtime.gauge().contains("6 let go unproven"), "within the bound, nothing more is let go");
     }
     fn contents(frame: &str) -> (Json, Json, Json) {
         let value = json::parse(frame).unwrap();
