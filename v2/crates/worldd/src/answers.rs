@@ -6375,6 +6375,7 @@ impl Clock {
                     *node,
                     *p,
                 ) {
+                    eprintln!("DBG7181 goal now {to:?}");
                     *p = to;
                 }
             }

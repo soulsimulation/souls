@@ -6174,6 +6174,7 @@ impl Engine {
                 continue;
             };
             outs[k] = apart(place, p);
+            eprintln!("DBG7181 stepped {k} to {p:?} out {}", outs[k]);
             if *end == body {
                 own = Some(Vec3::new(p.x, goal.y, p.z));
             }
@@ -6181,6 +6182,7 @@ impl Engine {
         if outs != [0; 2] {
             self.outs.insert(intent, outs);
         }
+        eprintln!("DBG7181 own {own:?} outs {outs:?}");
         own
     }
 
