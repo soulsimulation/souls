@@ -1,0 +1,55 @@
+// Looks T4 (garments.ts), CPU proof: every garment option composes on both frames; cuts add no triangles and change only the
+// slot and role bytes (and the pulled-in positions) of the intended vertices; layers recolour bare skin; skirts and tunics stay
+// within budget; the heaviest garment combination is no heavier than today's heaviest look; old keys are unchanged.
+// Run: node apps/web/test/humanoid-garments.cpu.mjs
+import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
+const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
+{const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
+ registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
+const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+const {HumanoidKit}=await import('../src/humanoid/compose.ts');
+const L=await import('../src/humanoid/look.ts');
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
+const P=k=>L.HUMANOID_PARAMS[k].values,geos=look=>kit['geometries'](L.resolveLook(look)),tris=g=>g.index.count/3;
+const OPTIONS=['sleeves','hem','legs','feet','legFit','skirt','pattern','bottomPattern'];
+// every option composes on both frames, as one draw
+for(const frame of P('frame'))for(const k of OPTIONS)for(const v of P(k)){const t=await kit.template({frame,top:'tank',bottom:'jeans',[k]:v});let draws=0;t.gltf.scene.traverse(o=>{if(o.isMesh)draws++;});assert.equal(draws,1,`${frame} ${k}=${v}`);}
+ok('every garment option composes on both frames as one draw',true,OPTIONS.map(k=>`${k}:${P(k).length}`).join(' '));
+// old looks keep their keys: every new key at its default is dropped from the key
+for(const look of [{preset:'casual'},{hat:'cap',top1:'#356477'},L.appearanceFromSeed(42)])assert.equal(L.lookKey({...look,sleeves:'auto',hem:'auto',legs:'auto',feet:'shoes',legFit:'regular',skirt:'none',bottomPattern:'plain'}),L.lookKey(look));
+ok('new keys at their defaults keep old template keys',L.lookKey({preset:'casual'})==='humanoid2-7c80d101236c2406');
+// repaint cuts: same triangles; a triangle either keeps its vertices' bytes, or every vertex became skin (slot 0, role 1)
+// and is weighted to the cut limb; nothing else changes
+const rig=await kit.rig('masc'),names=rig.names;
+function cutCheck(before,after,bones,label){
+ assert.equal(tris(after),tris(before),label+': no triangle added');
+ const B=before.attributes,A=after.attributes;let cut=0;
+ for(let t=0;t<before.index.count;t+=3){const a=[0,1,2].map(k=>after.index.getX(t+k)),b=[0,1,2].map(k=>before.index.getX(t+k));
+  const same=a.every((i,k)=>[0,1,2,3].every(c=>A.hinfo.getComponent(i,c)===B.hinfo.getComponent(b[k],c))&&[0,1,2].every(c=>A.position.getComponent(i,c)===B.position.getComponent(b[k],c)));
+  if(same)continue;cut++;
+  for(const [k,i] of a.entries()){assert.equal(A.hinfo.getX(i),0,label+' slot');assert.equal(A.hinfo.getY(i),1,label+' role');
+   for(let c=0;c<4;c++)assert.equal(A.skinIndex.getComponent(i,c),B.skinIndex.getComponent(b[k],c),label+' weights kept');
+   let best=0,bw=-1;for(let c=0;c<4;c++){const w=B.skinWeight.getComponent(b[k],c);if(w>bw){bw=w;best=B.skinIndex.getComponent(b[k],c);}}assert.ok(bones.test(names[best]),label+' cut bone '+names[best]);}}
+ return cut;}
+const base={frame:'masc',top:'shirt',bottom:'jeans',shoes:'boots'},[,top0,bottom0,shoes0]=await geos(base);
+for(const [k,v,part,bones] of [['sleeves','short',1,/^(UpperArm|LowerArm)[LR]$/],['sleeves','none',1,/^(UpperArm|LowerArm)[LR]$/],['hem','crop',1,/^(Body|Hips|Abdomen|Torso|Chest)$/],['legs','knee',2,/^(UpperLeg|LowerLeg)[LR]$/],['legs','shorts',2,/^(UpperLeg|LowerLeg)[LR]$/],['feet','bare',3,/^(LowerLeg|Foot|Toe)[LR]?$/]]){
+ const g=(await geos({...base,[k]:v}))[part];const n=cutCheck([null,top0,bottom0,shoes0][part],g,bones,`${k}=${v}`);ok(`${k}=${v} repaints only its limb, adds nothing`,n>0,`${n} triangles to skin`);}
+// layers: long sleeves on the short-sleeved shirt and long legs on shorts recolour bare skin in place (no triangle added)
+{const g=(await geos({...base,sleeves:'long'}))[1],skin=x=>{let n=0;for(let i=0;i<x.attributes.hinfo.count;i++)if(x.attributes.hinfo.getX(i)<=1)n++;return n;};
+ ok('long sleeves on a short-sleeved top cover the forearm in cloth, no triangle added',tris(g)===tris(top0)&&skin(g)<skin(top0)-300,`${skin(top0)} -> ${skin(g)} skin vertices`);
+ const beach=(await geos({frame:'masc',bottom:'beach'}))[2],long=(await geos({frame:'masc',bottom:'beach',legs:'long'}))[2];
+ ok('long legs on shorts cover the shins, no triangle added',tris(long)===tris(beach)&&skin(long)<skin(beach)-300,`${skin(beach)} -> ${skin(long)}`);}
+// skirts and tunic: at most 400 triangles added per look (they drop the bottom's triangles they cover)
+{let worst=0,where='';for(const frame of P('frame'))for(const bottom of P('bottom'))for(const skirt of P('skirt'))for(const hem of ['auto','tunic']){
+  const b0=tris((await geos({frame,bottom}))[2]),b=tris((await geos({frame,bottom,skirt,hem}))[2]);if(b-b0>worst){worst=b-b0;where=`${frame}/${bottom}/${skirt}/${hem}`;}}
+ ok('skirts and tunic add at most 400 triangles to any look',worst<=400,`worst +${worst} (${where})`);}
+// budget: the heaviest garment combination ≤ today's heaviest (top with the heaviest props; bottom + shoes)
+for(const frame of P('frame')){let today=0,now=0,nw='';
+ for(const top of P('top'))for(const sleeves of P('sleeves'))for(const hem of ['auto','crop']){const t=tris((await geos({frame,top,bag:'backpack',gloves:'gloves',scarf:'scarf',sleeves,hem}))[1]);if(sleeves==='auto'&&hem==='auto')today=Math.max(today,t);if(t>now){now=t;nw=`${top}/${sleeves}`;}}
+ ok(`${frame}: heaviest garment top ≤ today's heaviest top`,now<=today,`${now} vs ${today} (${nw})`);
+ today=0;now=0;for(const bottom of P('bottom'))for(const shoes of P('shoes'))for(const [feet,legs,skirt,hem] of [['shoes','auto','none','auto'],['sandals','long','mini','tunic'],['bare','shorts','maxi','tunic'],['bare','long','knee','auto'],['sandals','knee','none','tunic']]){
+  const [,,b,s]=await geos({frame,bottom,shoes,feet,legs,skirt,hem}),t=tris(b)+tris(s);if(feet==='shoes')today=Math.max(today,t);if(t>now){now=t;nw=[bottom,shoes,feet,legs,skirt,hem].join('/');}}
+ ok(`${frame}: heaviest garment bottom + shoes ≤ today's heaviest`,now<=today,`${now} vs ${today} (${nw})`);}
+// patterns: the top's id plus 16 × the bottom's, existing ids unchanged
+ok('pattern ids: existing kept, bottom ×16',L.paletteOf(L.resolveLook({pattern:'checks'})).pattern===2&&L.paletteOf(L.resolveLook({pattern:'knit',bottomPattern:'floral'})).pattern===3+16*4);

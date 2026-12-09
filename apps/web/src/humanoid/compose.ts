@@ -4,6 +4,7 @@
 // people.ts templateFromParts. Identical looks share one template; parts and merged geometry are shared.
 import * as THREE from 'three';
 import {calfMissing,calfSkin} from './calves.ts';
+import {dressTop, dressBottom, dressShoes, topGarments, bottomGarments} from './garments.ts';
 import type {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {templateFromPartsAsync, type Template} from '../../../../mars/viewer/app/engine-view/people.ts';
@@ -141,7 +142,7 @@ export function mergeBodyParts(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   merged.name = 'body'; return merged;
 }
 const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look)];
-const topKey = (look: Look) => ['top', look.frame, look.top, look.bag, look.gloves, look.scarf, necklace(look)];
+const topKey = (look: Look) => ['top', look.frame, look.top, look.bag, look.gloves, look.scarf, necklace(look), ...topGarments(look)];
 export type KitReader = (url: string) => Promise<ArrayBuffer>;
 let shared: HumanoidKit | null = null;
 /** The page's kit (one cache for the world view, the picker and portraits). */
@@ -248,11 +249,19 @@ export class HumanoidKit {
       if(!calfMissing(bottom,shoes,rig))return bottom;const skin=calfSkin(bottom,shoes,await this.part('bottom','beach',look.frame),rig);const out=mergeParts([bottom,skin]);out.userData.calfRepair=skin.userData.calfRepair;return out;
     });
   }
+  /** Looks T4 (garments.ts): the shoes with their feet option, the top and the bottom cut, layered and fitted. */
+  private shoes(look: Look) { return look.feet === 'shoes' ? this.part('shoes', look.shoes, look.frame) : this.cache(this.merged, `feet:${look.frame}:${look.shoes}:${look.feet}`, async () => dressShoes(await this.part('shoes', look.shoes, look.frame), look.feet, await this.rig(look.frame))); }
+  private dressed(look: Look, slot: 'top' | 'bottom', geo: Promise<THREE.BufferGeometry>) {
+    if (slot === 'top' ? look.sleeves === 'auto' && look.hem !== 'crop' : look.legs === 'auto' && look.legFit === 'regular' && look.skirt === 'none' && look.hem !== 'tunic') return geo;
+    const key = slot === 'top' ? topKey(look) : ['bottom', look.frame, look.bottom, look.shoes, ...bottomGarments(look)];
+    return this.cache(this.merged, ['dressed', ...key].join(':'), async () => { const [g, rig, m] = await Promise.all([geo, this.rig(look.frame), this.manifest()]), j = m.frames[look.frame].joints;
+      return slot === 'top' ? dressTop(g, look, rig, j.chest[1]) : dressBottom(g, look, rig, j.hips[1]); });
+  }
   private async geometries(look: Look) {
-    const base = await Promise.all([this.head(look), this.top(look), this.calfBottom(look), this.part('shoes', look.shoes, look.frame)]);
+    const base = await Promise.all([this.head(look), this.dressed(look, 'top', this.top(look)), this.dressed(look, 'bottom', this.calfBottom(look)), this.shoes(look)]);
     const shaped = SHAPE_KEYS.some(k => look[k] !== 1);
     if (look.build === 1 && !shaped) return base;
-    const rig = await this.rig(look.frame), keys = [headKey(look), topKey(look), ['bottom', look.frame, look.bottom, look.shoes], ['shoes', look.frame, look.shoes]];
+    const rig = await this.rig(look.frame), keys = [headKey(look), topKey(look), ['bottom', look.frame, look.bottom, look.shoes, ...bottomGarments(look)], ['shoes', look.frame, look.shoes, look.feet]];
     return Promise.all(base.map((g, i) => { const key = [...keys[i], 'build', look.build, ...SHAPE_KEYS.map(k => look[k])].join(':'); let p = this.merged.get(key); if (!p) this.merged.set(key, p = Promise.resolve(withShape(withGirth(g, look.build, rig), look, rig))); return p; }));
   }
   private async compose(look: Look, key: string): Promise<Template> {

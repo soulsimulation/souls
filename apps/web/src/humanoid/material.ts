@@ -24,15 +24,27 @@ varying float hSlot;
 varying float hRough;
 uniform vec3 hPalette[16];
 uniform float hPattern;`;
-// Palette colour, then an optional procedural pattern on the cloth of the top (bind space: glued to the garment).
+// Palette colour, then an optional procedural pattern (bind space: glued to the garment): the top's (hPattern mod 16) on the
+// cloth of its two slots, the bottom's (hPattern / 16, looks T4) on the bottom slot's cloth and denim. Mirrored on the CPU by
+// portrait.ts patternMask; keep the two in step.
 const PALETTE = /* glsl */`
 {
  int hs=int(hSlot+.5);vec3 hc=hPalette[hs];
- if(hPattern>.5&&(hs==6||hs==7)&&edenHumanRole>1.5&&edenHumanRole<2.5){
-  vec3 ho=hPalette[hs==6?7:6],hp=vHumanP;float hm=0.,hf=0.;
-  if(hPattern<1.5){float q=hp.y*16.;hm=step(.5,fract(q));hf=fwidth(q);} // stripes
-  else if(hPattern<2.5){vec2 q=vec2(hp.y,hp.x+hp.z*.6)*13.;hm=mod(floor(q.x)+floor(q.y),2.);hf=max(fwidth(q.x),fwidth(q.y));} // checks
-  else{float q=atan(hp.x,hp.z-.04)*26.;hm=smoothstep(.25,.75,abs(fract(q)-.5)*2.)*.55+.2*step(.5,fract(hp.y*40.));hf=fwidth(q);} // knit ribs
+ bool hTop=(hs==6||hs==7)&&edenHumanRole>1.5&&edenHumanRole<2.5,hBot=hs==8&&edenHumanRole>1.5&&edenHumanRole<3.5;
+ float hk=hTop?mod(hPattern,16.):hBot?floor(hPattern/16.+.01):0.;
+ if(hk>.5){
+  vec3 ho=hk>8.5&&hk<9.5?hPalette[11]:hPalette[hs==7?6:7],hp=vHumanP;float hm=0.,hf=0.;
+  vec2 hq=vec2(hp.x+hp.z*.6,hp.y),hc2=hBot?vec2(.09,.74):vec2(0.,1.25); // 2D garment coordinates; a print's centre
+  if(hk<1.5){float q=hp.y*16.;hm=step(.5,fract(q));hf=fwidth(q);} // stripes
+  else if(hk<2.5){vec2 q=vec2(hp.y,hp.x+hp.z*.6)*13.;hm=mod(floor(q.x)+floor(q.y),2.);hf=max(fwidth(q.x),fwidth(q.y));} // checks
+  else if(hk<3.5){float q=atan(hp.x,hp.z-.04)*26.;hm=smoothstep(.25,.75,abs(fract(q)-.5)*2.)*.55+.2*step(.5,fract(hp.y*40.));hf=fwidth(q);} // knit ribs
+  else if(hk<4.5){vec2 q=hq*11.;q.x+=.5*mod(floor(q.y),2.);vec2 c=fract(q)-.5;float r=length(c);hm=step(r,.2+.12*cos(5.*atan(c.y,c.x)))*step(.07,r);hf=fwidth(q.y);} // floral
+  else if(hk<5.5){vec2 q=hq*8.;q.x+=.5*mod(floor(q.y),2.);vec2 c=fract(q)-.5;float r=length(c+vec2(.1*c.y,0.));hm=step(r,.27-.35*max(c.y,0.))*step(.09,abs(r-.15))+step(length(c-vec2(.2,.3)),.05);hf=fwidth(q.y);} // paisley
+  else if(hk<6.5){vec2 c=hp.xy-hc2;float q=length(c)*30.+atan(c.y,c.x)*2.;hm=.5+.5*sin(q);hf=fwidth(q)*.3;} // tie-dye
+  else if(hk<7.5){vec2 q=hq*9.;float n=sin(q.x+sin(q.y*1.7))+sin(q.y*1.3+sin(q.x*1.9+1.));hm=step(.3,n)*.55+step(1.1,n)*.45;hf=fwidth(q.x)*.5;} // camo
+  else if(hk<8.5){vec2 q=hq*18.;q.x+=.5*mod(floor(q.y),2.);hm=step(length(fract(q)-.5),.2);hf=fwidth(q.y);} // dots
+  else if(hk<9.5){vec2 c=hp.xy-hc2;float r=length(c);hm=step(1.,hp.z*10.)*max(max(step(abs(r-.045),.01),step(r,.016)),step(abs(c.y+.075),.009)*step(abs(c.x),.06));hf=fwidth(r*40.);} // print (front)
+  else{vec2 q=hq*12.;q.x+=.5*mod(floor(q.y),2.);vec2 id=floor(q),c=fract(q)-.5+.12*sin(id.yx*3.7+id*1.3);float r=length(c);hm=step(abs(r-.2),.06)*step(.3,fract(atan(c.y,c.x)*.48+id.x*.37));hf=fwidth(q.y);} // animal (leopard rosettes)
   hm=mix(hm,.5,smoothstep(.35,.9,hf));
   hc=mix(hc,ho,hm*.85);
  }
