@@ -187,7 +187,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
   const shot = (name) => (out ? page.screenshot({ path: join(out, `${name}.png`) }).catch(() => {}) : null);
   const site = `${origin}/w/${world}/`;
   const folder = mkdtempSync(join(tmpdir(), 'look-home-'));
-  let home = null, code = null, soul = null, failed = false;
+  let home = null, code = null, failed = false;
   const run = async (name, fn) => {
     if (failed) { rows.push({ part: 'first day', step: name, result: 'skipped', s: null, note: 'an earlier step failed' }); return false; }
     const ok = await step('first day', name, fn);
@@ -207,7 +207,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       if (signIn.kind === 'test-person') {
         page.once('dialog', (d) => d.accept(signIn.name).catch(() => {}));
-        await page.locator('.account-sign-in').first().click({ timeout: 15_000 });
+        await page.locator('.account-sign-in').first().click({ force: true, timeout: 15_000 });
       } else {
         const loaded = await until(() => page.evaluate(() => !!window.Clerk?.loaded), 30_000);
         if (!loaded) return ['fail', 'the provider\'s script did not load in 30 s'];
@@ -249,7 +249,6 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       await home.cli('start');
       const s = await until(async () => { const x = await home.cli('status'); return x.connected && !x.syncing && x.body ? x : null; }, 90_000, 1000);
       if (!s) return ['fail', 'the client never stood in the world'];
-      soul = s.soul ?? null;
       const seen = await until(async () => (await souls(page)).find((x) => x.name === SOUL_NAME) ?? null, 30_000, 1000);
       await shot('first-day-seen');
       return seen ? ['pass', `${SOUL_NAME} on the page`] : ['fail', `${SOUL_NAME} stood in the world, not on the page`];
@@ -271,14 +270,15 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
   } catch (e) {
     rows.push({ part: 'first day', step: 'run', result: 'fail', s: null, note: String(e?.message ?? e).split('\n')[0].slice(0, 200) });
   } finally {
-    // the test Soul is retired, also when a step failed: by the owner, as the page's Retire sends it
+    // the test Soul is retired, also when a step failed: by the owner, as the page's Retire sends it. Every Soul of the
+    // test person's named so goes, so one an interrupted run left behind goes with it.
     const t0 = Date.now();
     let note = 'no Soul was made';
     let result = 'pass';
     if (home && code) {
       try {
         const listed = await account('/v1/account/souls', {});
-        const rows2 = Array.isArray(listed.body?.souls) ? listed.body.souls.filter((r) => r.name === SOUL_NAME && (!soul || r.soul === soul)) : [];
+        const rows2 = Array.isArray(listed.body?.souls) ? listed.body.souls.filter((r) => r.name === SOUL_NAME) : [];
         let retired = 0;
         for (const r of rows2) if ((await account('/v1/account/souls/retire', { soul: r.soul, confirm: true })).status === 200) retired++;
         const left = await account('/v1/account/souls', {});
