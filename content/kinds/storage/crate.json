@@ -9,7 +9,12 @@
       "unit": "count",
       "min": 0,
       "max": 6,
-      "default": 6,
+      "default": 6
+    },
+    "open": {
+      "n": 29,
+      "type": "bool",
+      "default": false,
       "audience": {
         "rule": "everyone"
       }
@@ -42,10 +47,88 @@
     ]
   },
   "forms": {
+    "open": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "open",
+          "is": false
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "stand"
+        },
+        {
+          "step": "move",
+          "move": "slide",
+          "at": "top"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "open",
+          "to": true,
+          "event": "lid_opened"
+        },
+        {
+          "change": "link",
+          "link": "opener",
+          "from": "actor",
+          "event": "looked_inside"
+        }
+      ]
+    },
+    "close": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "open",
+          "is": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "stand"
+        },
+        {
+          "step": "move",
+          "move": "press",
+          "at": "top"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "open",
+          "to": false,
+          "event": "lid_shut"
+        },
+        {
+          "change": "unlink",
+          "link": "opener",
+          "from": "actor",
+          "event": "stopped_looking"
+        }
+      ]
+    },
     "take": {
       "who": "anyone",
       "starts": "act",
       "needs": [
+        {
+          "need": "state",
+          "field": "open",
+          "is": true,
+          "says": "lid_shut"
+        },
         {
           "need": "state",
           "field": "apples",
@@ -97,6 +180,25 @@
       ]
     }
   },
+  "links": {
+    "opener": {
+      "n": 1,
+      "from": "soul",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "closed": {
+    "audience": {
+      "rule": "linked",
+      "link": "opener"
+    },
+    "fields": [
+      "apples"
+    ]
+  },
   "stock": {
     "apples": {
       "kind": "eden:apple",
@@ -125,17 +227,149 @@
           0,
           1
         ]
+      },
+      {
+        "part": "lid",
+        "field": "open",
+        "do": "rotate",
+        "axis": "x",
+        "at": {
+          "true": -100000,
+          "false": 0
+        },
+        "over_us": 400000
       }
     ],
-    "shape": {"round":15,"shapes":[{"kind":"box","at":[0,225,0],"size":[520,420,420],"round":0,"tint":"wood"},{"kind":"box","at":[0,80,0],"size":[570,60,470],"round":0,"tint":"band"},{"kind":"box","at":[0,370,0],"size":[570,60,470],"round":0,"tint":"band"},{"kind":"sphere","at":[-120,460,50],"r":100,"segments":6,"tint":"fruit","role":"fill"},{"kind":"sphere","at":[80,470,-60],"r":100,"segments":6,"tint":"fruit2","role":"fill"},{"kind":"sphere","at":[130,460,100],"r":100,"segments":6,"tint":"fruit","role":"fill"}],"palette":{"wood":"#a47a4c","band":"#7f5a36","fruit":"#d24a3a","fruit2":"#e88a3a"},"tags":["prop","street","crate","container","market","item"]}
+    "shape": {
+      "round": 15,
+      "shapes": [
+        {
+          "kind": "box",
+          "at": [
+            0,
+            225,
+            0
+          ],
+          "size": [
+            520,
+            420,
+            420
+          ],
+          "round": 0,
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            80,
+            0
+          ],
+          "size": [
+            570,
+            60,
+            470
+          ],
+          "round": 0,
+          "tint": "band"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            370,
+            0
+          ],
+          "size": [
+            570,
+            60,
+            470
+          ],
+          "round": 0,
+          "tint": "band"
+        },
+        {
+          "kind": "sphere",
+          "at": [
+            -120,
+            400,
+            50
+          ],
+          "r": 80,
+          "segments": 6,
+          "tint": "fruit",
+          "role": "fill"
+        },
+        {
+          "kind": "sphere",
+          "at": [
+            80,
+            410,
+            -60
+          ],
+          "r": 80,
+          "segments": 6,
+          "tint": "fruit2",
+          "role": "fill"
+        },
+        {
+          "kind": "sphere",
+          "at": [
+            130,
+            400,
+            100
+          ],
+          "r": 80,
+          "segments": 6,
+          "tint": "fruit",
+          "role": "fill"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            490,
+            0
+          ],
+          "size": [
+            570,
+            40,
+            470
+          ],
+          "round": 0,
+          "tint": "band",
+          "role": "lid",
+          "pivot": [
+            0,
+            490,
+            -235
+          ]
+        }
+      ],
+      "palette": {
+        "wood": "#a47a4c",
+        "band": "#7f5a36",
+        "fruit": "#d24a3a",
+        "fruit2": "#e88a3a"
+      },
+      "tags": [
+        "prop",
+        "street",
+        "crate",
+        "container",
+        "market",
+        "item"
+      ]
+    }
   },
   "text": {
-    "card": "A wooden crate of apples: take an apple, or carry the crate in both hands.",
+    "card": "A crate of apples: open its lid to take one, or carry it in both hands.",
     "storage": "storage",
     "box": "box",
     "apples": "apples",
-    "howto_apple": "With a hand free, take an apple from the crate.",
-    "apple_crate": "apple crate"
+    "howto_apple": "Open the crate's lid, then with a hand free take an apple.",
+    "apple_crate": "apple crate",
+    "lid_shut": "Its lid is shut: open it first."
   },
   "card": {
     "text": "card",
@@ -149,6 +383,9 @@
     "apple": {
       "text": "howto_apple",
       "steps": [
+        {
+          "form": "open"
+        },
         {
           "form": "take"
         }

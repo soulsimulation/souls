@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::ops::RangeInclusive;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -338,6 +339,71 @@ fn a2_a_soul_parks_and_takes_out_a_bicycle_through_edens_own_rack() {
     park_and_unpark(&mut soul, &dir, rack, bike);
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #7235: a bicycle named for `park` (`bike=<id>`) standing loose on the same ground as the Soul but nearly 10 m from
+/// the rack is refused at the put by name (`not-held`): the put measures beside from where the body stands at the
+/// stand's front, never anywhere on the same ground. It stays where it stands: nothing is put into a stand from afar.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7235_a_named_bicycle_far_from_the_rack_is_not_parked() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    // The rack by the west gate (e_9e923006, at (53.8, 1.6) m); its bicycle moved from 400 mm west of it to 9.6 m east.
+    let far = moved(
+        &text,
+        &[(
+            "e_a23bb167",
+            "core-bicycle@1",
+            "[53400,0,1600,2865]",
+            "[63400,0,1600,2865]",
+        )],
+    );
+    let path = std::env::temp_dir().join(format!("eden-i7235-{}.json", std::process::id()));
+    std::fs::write(&path, &far).unwrap();
+    let (rack, bike) = (im.nodes["e_9e923006"], im.nodes["e_a23bb167"]);
+    let (served, mut soul, dir) = serve(path.to_str().unwrap(), "52.6,3.5", "i7235", rack.scope());
+    let park = soul.act(
+        "eden:park",
+        Some(rack),
+        args(&[("bike", bike.to_value()), ("stand", Value::Uint(1))]),
+    );
+    println!("#7235 park a bicycle 9.6 m from the rack: {park:?}");
+    let moves = moves_of(&dir, bike);
+    println!("#7235 the bicycle's frames: {moves:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        park.as_ref().is_err_and(|e| e.contains("not-held")),
+        "refused at the put, by name: {park:?}"
+    );
+    assert!(moves.is_empty(), "never moved into a stand from afar");
+}
+
+/// #7196: `park` with nothing named, as its usage allows (`park:<rack> [bike=<id>] [stand=<slot>]`), at the rack by
+/// the west gate with its bicycle beside it: the world picks the bicycle and the nearest free stand, and parks it,
+/// never refusing the stand as a missing argument.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7196_a_soul_parks_a_bicycle_naming_neither_it_nor_the_stand() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).expect("the Eden facts file"))
+        .expect("Eden loads");
+    let (rack, bike) = (im.nodes["e_9e923006"], im.nodes["e_a23bb167"]);
+    let (served, mut soul, dir) = serve(&facts, "52.6,3.5", "i7196", rack.scope());
+    let park = soul.act("eden:park", Some(rack), BTreeMap::new());
+    println!("#7196 park with nothing named: {park:?}");
+    let moves = moves_of(&dir, bike);
+    println!("#7196 the bicycle's frames: {moves:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    park.expect("parked, the stand picked by the world");
+    assert!(
+        matches!(moves.as_slice(), [(r, Some(1..=3))] if *r == rack),
+        "parked in one of the rack's stands"
+    );
 }
 
 /// `text` (a facts file) with each thing `(id, def, from, to)` moved from pose `from` to `to` (`[x, y, z, yaw]`, mm
@@ -2058,11 +2124,17 @@ fn c22_a2_the_desks_write_ends_done() {
 /// Soul rides the boat (a walk to that point, then the sit), rises, and is set down on that ground, the bank. The rise
 /// answers before its step off lands (P4d), and a step of metres is walked (#6823, `sim::slots::step_off_time`): the
 /// body is read once it stands still.
-fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank: f64) {
+fn boards_from_the_bank_and_rises_onto_it(
+    at: &str,
+    today: &str,
+    tag: &str,
+    bank: RangeInclusive<f64>,
+) {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (served, mut soul, dir) = serve(&facts, at, tag, im.nodes["world"].scope());
-    let rode = soul.act("eden:ride", Some(im.nodes[today]), BTreeMap::new());
+    let today = facts_id_or(&facts, today);
+    let rode = soul.act("eden:ride", Some(im.nodes[today.as_str()]), BTreeMap::new());
     println!("ride {today}: {rode:?}");
     let seated = track(&dir).last().map(|b| (b.2, b.3));
     let rose = soul.act("eden:rise", None, BTreeMap::new());
@@ -2085,23 +2157,51 @@ fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank
     rose.expect("rose");
     let (x, _) = off.expect("the body's track");
     assert!(
-        x <= bank,
-        "set down on the bank (x <= {bank} m), at {off:?}"
+        bank.contains(&x),
+        "set down on the bank (x in {bank:?} m), at {off:?}"
     );
+}
+
+/// `today` as it is when it is today's id (`e_…`), else the facts' id of the thing so named.
+fn facts_id_or(facts: &str, today: &str) -> String {
+    match today.starts_with("e_") {
+        true => today.to_owned(),
+        false => facts_id(&std::fs::read_to_string(facts).unwrap(), today),
+    }
 }
 
 /// The canal's canoe (today's e_21e423f2, at (136.5, 42.0) m): its bank is 3.5 m west of its back seat.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
-    boards_from_the_bank_and_rises_onto_it("132.5,42.0", "e_21e423f2", "seatcanoe", 133.2);
+    boards_from_the_bank_and_rises_onto_it(
+        "132.5,42.0",
+        "e_21e423f2",
+        "seatcanoe",
+        f64::MIN..=133.2,
+    );
 }
 
 /// The harbour's first rowing boat (today's e_4b754b5c, at (16.0, 166.0) m): its quay is 3.6 m west of its oars.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_rowing_boat_from_the_quay_and_gets_off_onto_it() {
-    boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", 12.7);
+    boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", f64::MIN..=12.7);
+}
+
+/// #7260: the harbour's motorboat (at (4.0, 168.0) m) lies off the west pier's end platform, its seats 3.1 to 3.9 m
+/// west of the platform's edge (x 7.5 m), and its stand point on the water west of the hull: its seats' `board_mm`
+/// lets the world find the platform to board from. Born on the pier, a Soul takes the helm (`ride`), rises, and is set
+/// down on the platform, not on the water.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_motorboat_from_the_pier_and_gets_off_onto_it() {
+    boards_from_the_bank_and_rises_onto_it(
+        "10.0,165.0",
+        "harbour-motorboat",
+        "seatmotor",
+        7.4..=12.6,
+    );
 }
 
 /// The facts' id of the thing or the place named `name` (its `things`, then its `places`): today's ids change with
@@ -8339,7 +8439,8 @@ fn imported_fields(dir: &Path) -> BTreeMap<Id, BTreeMap<u64, Value>> {
 /// (`content/worlds/eden/stock.json`, with one row put first here: the street crate nearest the market seeded at 1).
 /// Each stocked copy starts with its row's count in its import (a fridge 3 pies, the office's parcel crate 0, a library
 /// bookcase 120); two takes from one library bookcase give two different books and leave it two lower; the crate
-/// seeded at 1 gives one apple and then refuses by its need; the parcel crate whose row says 0 refuses the first take.
+/// seeded at 1, its lid opened (#7264: a crate shows and gives its apples to the one who opened it), gives one apple and
+/// then refuses by its need; the parcel crate whose row says 0, opened, refuses the first take.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
@@ -8467,6 +8568,12 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
         BTreeMap::new(),
         300_000_000,
     );
+    let opened = crater.act_within(
+        "eden:open",
+        Some(crate_of_one),
+        BTreeMap::new(),
+        300_000_000,
+    );
     let one = crater.act_within(
         "eden:take",
         Some(crate_of_one),
@@ -8479,7 +8586,8 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
         BTreeMap::new(),
         300_000_000,
     );
-    println!("crate of one: walk {walked:?}; take {one:?}; take {none:?}");
+    println!("crate of one: walk {walked:?}; open {opened:?}; take {one:?}; take {none:?}");
+    opened.expect("its lid is opened");
     one.expect("the crate's one apple is taken");
     let none = none.expect_err("an empty crate refuses");
     assert!(
@@ -8493,8 +8601,10 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
         .set_read_timeout(Some(Duration::from_secs(600)))
         .unwrap();
     let walked = emptier.act_within("eden:walk", Some(empty_crate), BTreeMap::new(), 300_000_000);
+    let opened = emptier.act_within("eden:open", Some(empty_crate), BTreeMap::new(), 300_000_000);
     let refused = emptier.act_within("eden:take", Some(empty_crate), BTreeMap::new(), 300_000_000);
-    println!("empty crate: walk {walked:?}; take {refused:?}");
+    println!("empty crate: walk {walked:?}; open {opened:?}; take {refused:?}");
+    opened.expect("the parcel crate's lid is opened");
     let refused = refused.expect_err("a crate whose row says 0 refuses its first take");
     assert!(
         refused.contains("field_differs"),

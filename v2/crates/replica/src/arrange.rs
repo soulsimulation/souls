@@ -199,8 +199,10 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
 const ROOM_SPARE: i64 = 50_000;
 
 /// The room places of a body of `a` and one of `b` keep, µm: [`Size::room_mm`], and [`ROOM_SPARE`] more when that is
-/// more than two standard bodies keep (two standard bodies keep theirs exactly, as shapes always have).
-fn room_um(a: Size, b: Size) -> i64 {
+/// more than two standard bodies keep (two standard bodies keep theirs exactly, as shapes always have). A shape that
+/// closes up keeps its places this far from bodies at rest that are not its members, too (#7111,
+/// `sim::activity::places::clear_of`).
+pub fn room_um(a: Size, b: Size) -> i64 {
     let room = a.room_mm(b) * 1000;
     if room > Size::Standard.room_mm(Size::Standard) * 1000 {
         room + ROOM_SPARE

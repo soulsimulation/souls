@@ -1,0 +1,49 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:football_pitch (#7234): a Soul with empty hands warms up on the centre spot (a stretch, then jumping jacks); holding something refuses. The same as a practice mat's stretch (camp).",
+ "cases": [
+  {
+   "name": "warm_up",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "f1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "f1": {
+      "kind": "eden:football_pitch"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "f1",
+      "form": "warm_up"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [],
+      "events": [],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "f1": {
+     "kind": "eden:football_pitch"
+    }
+   }
+  }
+ ]
+}

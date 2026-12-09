@@ -136,6 +136,7 @@ jobs:
           tools/speed/texture-storage.test.mjs
           tools/speed/profile-arrival.test.mjs
           tools/first-day/first-day.test.mjs
+          tools/first-day/break.test.mjs
           tools/worlds/purpose.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
 
@@ -292,7 +293,8 @@ jobs:
           # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
           # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
           # (contents: read on it) is what reads it.
-          GH_TOKEN: ${{ (matrix.kind == 'pickup' || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          # #7363: the playtest, client-cli and launcher legs' tests read the pinned client too (pinnedClient).
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast"]'), matrix.kind) || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -483,8 +485,11 @@ jobs:
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    # #7312: the smoke's `gh release download` of the pinned `soul` client goes with a token (read only: the workflow's
+    # `contents: read`), as the v2-client leg's does; unauthenticated, a busy runner meets the rate limit.
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.e2e/browsers
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).

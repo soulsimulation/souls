@@ -134,7 +134,7 @@ fn metres(p: Vec3) -> String {
 }
 
 #[test]
-#[ignore = "fails: #7123, the walk out of Mimos never reaches the ground (Mars facts, see the module doc)"]
+#[ignore = "needs the Mars template's facts file and a built worldd (see the module doc)"]
 fn a_soul_walks_out_of_mimos_from_each_of_its_floors() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("MARS_FACTS")

@@ -136,6 +136,9 @@ export const danceOver = {
   clearedMs: 1500,
 };
 
+/** souls#6714: the DJ and two dancers, no presets; the DJ leaves first, the music still on, then the dancers. */
+export const danceDjLeaves = { ...dance, name: 'dance-dj-leaves', title: 'Dance floor, the DJ leaves while the music plays', people: dance.people.slice(0, 3).map(({ body, ...p }) => p) };
+
 /** #5873 review: the dance, where the first dancer leaves as soon as its turn ends while the later ones still dance. */
 export const danceLeave = { ...dance, name: 'dance-leave', title: 'Dance floor, one leaves early', leavesEarly: 'Ash' };
 
@@ -290,6 +293,6 @@ export const panel = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-twelve': danceTwelve, conference,
+export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
   lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector,
   'lecture-hearing': lectureHearing, panel };
