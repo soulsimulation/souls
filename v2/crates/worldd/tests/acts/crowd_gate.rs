@@ -1278,6 +1278,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let mut idx = vec![0usize; n];
     let mut pos: Vec<Vec3> = s.at.clone();
     let mut seated = vec![false; n];
+    let mut frame: Vec<Option<Id>> = vec![None; n];
     let mut moved_at = vec![0i64; n];
     let mut rest_seen: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut radii_rest: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -1292,6 +1293,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 }
                 pos[k] = r.at;
                 seated[k] = r.seated;
+                frame[k] = Some(r.frame);
                 idx[k] += 1;
             }
         }
@@ -1323,6 +1325,12 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                             "both walking"
                         } else {
                             "walking by one standing"
+                        };
+                        let kind = match (frame[a] == frame[b], kind) {
+                            (true, k) => k,
+                            (false, "both walking") => "both walking, in two frames",
+                            (false, "walking by one standing") => "walking by one standing, in two frames",
+                            (false, k) => k,
                         };
                         m.walk_close_kinds.entry(kind).or_insert((0, (a, b, d / 1000, t))).0 += 1;
                     }
