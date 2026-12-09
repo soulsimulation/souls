@@ -1736,6 +1736,7 @@ fn t6591_a3_with_one_machines_agent_stopped_the_list_answers_within_3_s_with_the
 /// with both full, or the second's agent not answering, a create is refused `world-limit-machine`, every machine full.
 /// A machine not accepting new worlds is passed over though it has room.
 #[test]
+#[allow(clippy::disallowed_methods)] // Waits, in wall time, for the probe that brings a machine back.
 fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
     let cap = 18 * GIB;
     let (store, gets, forks) = (
@@ -1865,6 +1866,17 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
             .expect_err("m2 does not answer"),
     );
     stand_in.stopped.lock().unwrap().clear();
+    // Its first answer to the probe brings it back.
+    let hosts = w.hosts.clone().unwrap();
+    for _ in 0..100 {
+        // A call while it is marked down starts the probe; its answer brings the machine back.
+        let _ = hosts.call(Some("m2"), "facts", &json!({}));
+        if !hosts.down(Some("m2")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!hosts.down(Some("m2")), "m2 answers again");
     // m2's agent cannot read its numbers (`null`): not checked, as on this machine, so it takes the world.
     stand_in.slices.lock().unwrap().remove("m2");
     assert_eq!(
