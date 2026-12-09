@@ -717,10 +717,9 @@ impl Skill for Route {
                     let l = len(o).max(1);
                     let half = self.speed / 2;
                     // Straight back, else square to it either way: a step that keeps the waiter out of the mouth
-                    // (KEEP) and in the queue (QUEUE, or where it is when already past it), never takes it back from
-                    // the link's end (it keeps its place in the queue: one that backs off is walled in by those who
-                    // came out and stood, #7384), brings it nearer to no body it is already nearer than their
-                    // distance apart, and does not reverse last tick's step; else it stands.
+                    // (KEEP) and in the queue (QUEUE, or where it is when already past it), brings it nearer to no
+                    // body it is already nearer than their distance apart, and does not reverse last tick's step;
+                    // else it stands.
                     let side = if body < n.id { 1 } else { -1 };
                     let ways = [
                         [o[0], o[1]],
@@ -758,9 +757,7 @@ impl Skill for Route {
                             let back = self
                                 .apart_step
                                 .is_some_and(|w| w[0] * s[0] + w[1] * s[1] < 0);
-                            // Never back from the link's end: square to it or toward it only.
-                            let keeps = s[0] * (leg.to.x - p.x) + s[1] * (leg.to.z - p.z) >= 0;
-                            *s != [0, 0] && g >= KEEP && g <= most && keeps && !closes && !back
+                            *s != [0, 0] && g >= KEEP && g <= most && !closes && !back
                         })
                         .unwrap_or([0, 0]);
                     self.apart_step = (step != [0, 0]).then_some(step);
