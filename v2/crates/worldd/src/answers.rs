@@ -5581,13 +5581,10 @@ impl Clock {
             return refused("body-unknown", replica::world_model::show(body));
         };
         let root = tree.root();
-        let Some(from) = tree
+        let from = tree
             .handle(frame)
             .and_then(|h| sim::ground::scene::xform_to(tree, h, root).ok())
-            .and_then(|x| x.point(at).ok())
-        else {
-            return refused("body-unknown", replica::world_model::show(body));
-        };
+            .and_then(|x| x.point(at).ok());
         let soul = self.soul_of(asked.actor, body);
         let c = &b.runner.controller;
         let may = |t: Id| {
@@ -5595,9 +5592,15 @@ impl Clock {
                 && c.body(t).is_none()
                 && replica::who_may::private_to(tree, t, soul).is_none()
         };
-        let all = self.forms.offering(tree, form, from, &may);
+        // What offers the form is said first: a world where nothing does refuses it so, wherever the body stands.
+        let all = self
+            .forms
+            .offering(tree, form, from.unwrap_or(Vec3::ZERO), &may);
         if all.is_empty() {
             return refused("form-not-offered", format!("nothing here offers {form}"));
+        }
+        if from.is_none() {
+            return refused("body-unknown", replica::world_model::show(body));
         }
         // Near: a thing with places has one free on the floor the body stands on (the walk's own floor, as a sit by
         // kind keeps to its room); every place held, or on another floor, it is passed over before any try.
