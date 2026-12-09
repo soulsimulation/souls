@@ -60,7 +60,8 @@ fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
 /// among them; before, only a standing place named so was, and a Soul that rose stayed a player.
 #[test]
 fn i7417_an_own_seat_a_sit_takes_by_name_is_a_tie_with_its_links() {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/games/card_table.json");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/games/card_table.json");
     let entry = replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap();
     let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
     let soul = Id::new(replica::ids::Scope([8; 16]), 1).unwrap();
@@ -2570,10 +2571,17 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
     let imported = import_eden::load(&generated.text).expect("the imported world");
     let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
-    let town = Town::new(imported.tree, imported.nodes["ground"], Doors::new(header, imported.rules, 0))
-        .expect("the town");
+    let town = Town::new(
+        imported.tree,
+        imported.nodes["ground"],
+        Doors::new(header, imported.rules, 0),
+    )
+    .expect("the town");
     let bodies = Bodies::new(town, 50_000).expect("the bodies");
-    let node = tree.link(member).map(|(_, ends, ..)| ends[1]).expect("the member link");
+    let node = tree
+        .link(member)
+        .map(|(_, ends, ..)| ends[1])
+        .expect("the member link");
     let ty = |l: Id| tree.link(l).expect("a link").0.as_str().to_owned();
     acts.tied = true;
     acts.ties.insert(

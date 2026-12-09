@@ -2176,7 +2176,11 @@ fn ends_at<'t>(
     body: Id,
     soul: Id,
 ) -> impl Iterator<Item = &'t replica::tree::Entry> + 't {
-    let souls = if soul == body { &[][..] } else { tree.links_at(soul) };
+    let souls = if soul == body {
+        &[][..]
+    } else {
+        tree.links_at(soul)
+    };
     tree.links_at(body).iter().chain(souls.iter())
 }
 
