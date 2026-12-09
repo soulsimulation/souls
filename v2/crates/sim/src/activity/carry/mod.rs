@@ -2321,7 +2321,26 @@ impl Carry {
     /// (#7129: what a set-down must find clear of every body that does not hold it). A load lying level has its own
     /// rectangle; one turned off level, the box on the plan round its corners.
     pub fn landing(&self, front: Vec3, back: Vec3) -> R<Quad> {
-        let (c, q) = self.node_at(front, back)?;
+        self.outline(self.node_at(front, back)?)
+    }
+
+    /// The load's outline on the plan where breaking the carry off now would rest it, as [`Carry::release`] lowers it:
+    /// straight down from its last sample, or from where its lift's track has the node (#7250: a leave that breaks a
+    /// carry off must find it clear of every body that does not hold it, as an asked set-down must; #7259: every
+    /// break-off). With no sample, from `here`, the node's pose as [`Carry::release`] is given it (a carry found riding
+    /// after a restart). None when it keeps a track already (on its way down, or back along its lift to where it lay) or
+    /// has no sample and no `here`.
+    pub fn release_landing(&self, here: Option<(Vec3, Quat)>) -> R<Option<Quad>> {
+        let from = match self.hoist {
+            Some(h) if h.phase == Phase::Lift && !self.back => Some(h.at),
+            Some(_) => None,
+            None => self.track.last().map(|t| (t.1, t.2)).or(here),
+        };
+        from.map(|p| self.outline(p)).transpose()
+    }
+
+    /// The outline on the plan of the load resting under its node held at `(c, q)` ([`Carry::landing`]).
+    fn outline(&self, (c, q): (Vec3, Quat)) -> R<Quad> {
         let o = q.then(self.load.turn).map_err(pose_refusal)?;
         let h = self.load.half;
         let corner = |x: i64, y: i64, z: i64| -> R<Xz> {

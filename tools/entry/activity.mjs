@@ -13,12 +13,14 @@
 // into the place); a role near the activity with no posture and no slots stays where it is: link and unlink alone. A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
 // stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
-// entry (state, geometry, extra points, extra forms, looks, text) is carried as written.
+// entry (state, geometry, extra points, extra forms, looks, text) is carried as written. The cases: per role (casesOf),
+// and for each form the file adds, every need met, each need unmet and done (ownFormCases, #7244); a form it cannot
+// write them for is named under `cases_not_written` with why, and one with rule cases in another file is left to them.
 //
 // --check: an entry written by this tool (first key "from") must equal the expansion byte for byte. A hand-written
 // entry of the same kind (the four the short files were made from) must equal it apart from form names and key order:
 // regenerating those is a comparison, never a replacement.
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {basename, dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
@@ -238,10 +240,75 @@ export function expandFile(file, {activities = ACTIVITIES_DIR} = {}) {
 
 // ---- cases ----------------------------------------------------------------------------------------------------------
 
+/** A field's value as a change writes it (as @souls/form-rules stores it): a bool as 1 or 0, anything else as given. */
+const storedTo = (def, v) => (def?.type === 'bool' && typeof v === 'boolean' ? Number(v) : v);
+
+/** What doing `form` on t1 gives, as an effect case expects it: its changes, events and timers. An effect this writer
+ *  does not spell out (a value from an argument, `by`, a timed field, a move other than the role's) leaves the
+ *  expectation at the verdict, and the run is still checked by it. */
+function expectedOf(entry, form, receipt, actor, {holder = 't1', slot = null} = {}) {
+  const ns = entry.kind.split(':')[0], state = entry.state ?? {};
+  const changes = [], events = [], timers = [];
+  for (const e of entry.forms[form].effects) {
+    let c = null;
+    if (e.change === 'link' || e.change === 'unlink') c = {change: e.change, node: 't1', link: e.link, n: entry.links[e.link].n, end: actor};
+    else if (e.change === 'reparent' && (e.into === 'here' || slot)) c = {change: 'reparent', node: actor, to: e.into === 'here' ? {node: 'room'} : {node: holder, slot}};
+    else if (e.change === 'set' && state[e.field] && state[e.field].type !== 'timed' && e.by === undefined && !isObj(e.to)) c = {change: 'set', node: 't1', field: e.field, n: state[e.field].n, ...(e.to !== undefined && {to: storedTo(state[e.field], e.to)})};
+    else if (e.change === 'timer' && !e.keep_pending) timers.push({node: 't1', form: e.form, after_us: e.after_us, event: events.length});
+    else return {verdict: 'yes'};
+    if (c) changes.push(c);
+    if (e.event) events.push({event: `${ns}:${e.event}`, node: 't1', changes: c ? [changes.length - 1] : []});
+  }
+  return {verdict: 'yes', changes, events, ...(timers.length && {timers}), receipt};
+}
+
+/** Another value of field `def` than `v`, for a case where a need of it is unmet; undefined when there is none to pick. */
+function otherValue(def, v) {
+  if (def?.type === 'bool') return !v;
+  if (def?.type === 'enum') return (def.values ?? []).find((x) => x !== v);
+  if (def?.type === 'int' && Number.isSafeInteger(v)) return v === (def.max ?? Infinity) ? v - 1 : v + 1;
+  return undefined;
+}
+
+/**
+ * The cases of the forms a short file adds itself (#7244): for each, a rule case with every need met, one per need
+ * unmet, and an effect case doing it. Written for a form whose `who` is anyone, the world or a role's link and whose
+ * needs are each a field that `is` a value (the thing's own state); any other form is left out, with why (`skipped`),
+ * for its cases to be written by hand.
+ */
+export function ownFormCases(entry, names) {
+  const local = entry.kind.split(':')[1], state = entry.state ?? {};
+  const rules = [], effects = [], skipped = [];
+  for (const fn of names) {
+    const f = entry.forms[fn];
+    const who = f.who ?? 'anyone';
+    const link = isObj(who) && typeof who.link === 'string' ? who.link : null;
+    if (!(who === 'anyone' || who === 'world' || link)) { skipped.push({form: fn, why: `who ${JSON.stringify(who)}: only anyone, the world or a role's link are written`}); continue; }
+    const needs = f.needs ?? [];
+    const odd = needs.findIndex((n) => !(n.need === 'state' && state[n.field] && 'is' in n && otherValue(state[n.field], n.is) !== undefined));
+    if (odd >= 0) { skipped.push({form: fn, why: `need ${odd} (${needs[odd].need}): only a field of the thing's state that "is" a value is written`}); continue; }
+    const met = () => {
+      const t1 = {kind: entry.kind, ...(needs.length && {fields: Object.fromEntries(needs.map((n) => [n.field, n.is]))}), ...(link && {links: {[link]: ['b1']}})};
+      return {room: {loose: ['b1', 't1']}, t1, b1: {hands: {left: null, right: null}}};
+    };
+    const asker = {sees: who === 'world' ? 'all' : ['public']};
+    rules.push({name: `${local}/${fn}_every_need_met`, act: {this: 't1', form: fn}, state: {actor: 'b1', nodes: met()}, asker, expect: {verdict: 'yes'}});
+    needs.forEach((n, i) => {
+      const nodes = met();
+      nodes.t1.fields[n.field] = otherValue(state[n.field], n.is);
+      rules.push({name: `${local}/${fn}_refused_when_${n.field}_is_not_${String(n.is)}`, act: {this: 't1', form: fn}, state: {actor: 'b1', nodes}, asker, expect: {verdict: 'no', reason: 'field_differs', need: i}});
+    });
+    const receipt = `${local}_${fn}_1`;
+    effects.push({name: `${local}/${fn}`, state: {actor: 'b1', nodes: met()}, do: [{act: {this: 't1', form: fn}, receipt, expect: expectedOf(entry, fn, receipt, 'b1')}]});
+  }
+  return {rules, effects, skipped};
+}
+
 /** The rule and effect cases of a generated entry, per role: joined, refused (its place taken, another role's place,
- *  and each `unlinked` need unmet), full (the link at its most), and left. Needs of other kinds get no case here; prove names them. */
-export function casesOf(entry) {
-  const ns = entry.kind.split(':')[0], local = entry.kind.split(':')[1];
+ *  and each `unlinked` need unmet), full (the link at its most), and left; and the forms of its own (`ownFormCases`)
+ *  but those in `written` (cases written by hand elsewhere), with `skipped` naming each it wrote none for. Needs of other kinds get no case here; prove names them. */
+export function casesOf(entry, {written = new Set()} = {}) {
+  const local = entry.kind.split(':')[1];
   const body = () => ({hands: {left: null, right: null}});
   const roles = Object.entries(entry.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const rules = [], effects = [];
@@ -279,21 +346,7 @@ export function casesOf(entry) {
     }
     rule(`${leave}_every_need_met`, leave, sat(linked(base(seated))), {verdict: 'yes'});
     // The effect cases: joined and left, then refused when the role is full.
-    const state = entry.state ?? {};
-    const expected = (form, receipt, actor) => {
-      const f = entry.forms[form];
-      const changes = [], events = [];
-      for (const e of f.effects) {
-        let c;
-        if (e.change === 'link' || e.change === 'unlink') c = {change: e.change, node: 't1', link: e.link, n: entry.links[e.link].n, end: actor};
-        else if (e.change === 'reparent') c = {change: 'reparent', node: actor, to: e.into === 'here' ? {node: 'room'} : {node: holder, slot}};
-        else if (e.change === 'set' && state[e.field]) c = {change: 'set', node: 't1', field: e.field, n: state[e.field].n, to: e.to};
-        else return {verdict: 'yes'}; // an effect this writer does not spell out: its run is still checked by verdict
-        changes.push(c);
-        if (e.event) events.push({event: `${ns}:${e.event}`, node: 't1', changes: [changes.length - 1]});
-      }
-      return {verdict: 'yes', changes, events, receipt};
-    };
+    const expected = (form, receipt, actor) => expectedOf(entry, form, receipt, actor, {holder, slot});
     effects.push({
       name: `${local}/${join}_then_${leave}`,
       state: {actor: 'b1', nodes: base(seated)},
@@ -313,8 +366,25 @@ export function casesOf(entry) {
       do: [{act: {this: 't1', form: join, ...(args && {args})}, receipt: `${local}_${name}_full`, expect: {verdict: 'no', reason: 'link_full'}}],
     });
   }
-  const about = `${entry.kind}, written by tools/entry/activity.mjs from ${entry.from ?? 'its short file'}: per role, joined, refused when its place is taken, another role's or the role is full, and left.`;
-  return {rules: {format: 'souls-form-cases/1', about, cases: rules}, effects: {format: 'souls-effect-cases/1', about, cases: effects}};
+  // The forms the short file adds itself (#7244).
+  const made = new Set(roles.flatMap(([n]) => [`join_${n}`, `leave_${n}`]));
+  const own = ownFormCases(entry, Object.keys(entry.forms).filter((f) => !made.has(f) && !written.has(f)));
+  rules.push(...own.rules);
+  effects.push(...own.effects);
+  const about = `${entry.kind}, written by tools/entry/activity.mjs from ${entry.from ?? 'its short file'}: per role, joined, refused when its place is taken, another role's or the role is full, and left${own.rules.length ? '; each form of its own, every need met, each need unmet, and done' : ''}.`;
+  return {rules: {format: 'souls-form-cases/1', about, cases: rules}, effects: {format: 'souls-effect-cases/1', about, cases: effects}, skipped: own.skipped};
+}
+
+/** The forms of `kind` that rule cases in `dir` already name, but in the file `mine` (this tool's own). */
+function formsWithCases(dir, kind, mine) {
+  const out = new Set();
+  if (!existsSync(dir)) return out;
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.json') && n !== mine)) {
+    let file;
+    try { file = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { continue; }
+    for (const c of Array.isArray(file?.cases) ? file.cases : []) if (c?.state?.nodes?.[c.act?.this]?.kind === kind) out.add(c.act.form);
+  }
+  return out;
 }
 
 /** Write a short file's entry under `out` and its cases under `cases`. Refuses to overwrite a hand-written entry. */
@@ -327,11 +397,12 @@ export function write(file, {out, cases = CASES_DIR, activities = ACTIVITIES_DIR
     const was = JSON.parse(readFileSync(at, 'utf8'));
     if (was.from !== entry.from) return {ok: false, errors: [{path: relative(ROOT, at), reason: `an entry not written from ${entry.from} is there; existing entries keep their bytes`}]};
   }
-  const {rules, effects} = casesOf(entry);
+  const {rules, effects, skipped} = casesOf(entry, {written: formsWithCases(cases, entry.kind, `${local}.json`)});
   // An activity of standing places only has no form, so no case file.
   const files = {[at]: entryText(entry), ...(rules.cases.length && {[join(cases, `${local}.json`)]: `${JSON.stringify(rules)}\n`}), ...(effects.cases.length && {[join(cases, 'effects', `${local}.json`)]: `${JSON.stringify(effects)}\n`})};
   for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(f), {recursive: true}); writeFileSync(f, text); }
-  return {ok: true, kind: entry.kind, files: Object.keys(files).map((f) => relative(ROOT, f) || f)};
+  // A form of its own whose cases this tool does not write is named, with why: its cases are written by hand.
+  return {ok: true, kind: entry.kind, files: Object.keys(files).map((f) => relative(ROOT, f) || f), ...(skipped.length && {cases_not_written: skipped})};
 }
 
 // ---- the check ------------------------------------------------------------------------------------------------------

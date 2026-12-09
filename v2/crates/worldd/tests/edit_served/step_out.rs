@@ -692,7 +692,8 @@ fn base_used(end: Vec3, feet: Vec3, place: Vec3, places: &[Vec3; 2]) -> Option<(
 
 /// After a put went in: the part is in its place, and each carrier, at rest, is clear of it, on the ground as cut round
 /// it, within reach of where it held it, and two radii from the other; one who moved is at most [`CAP`] from the one
-/// base its step was from ([`base_used`]), and nothing is shown when that is not known.
+/// base its step was from ([`base_used`]). A step on neither base's own line is on a line turned from one (#7187):
+/// its base is then the nearer of the two, which must itself be in the cut.
 fn stepped_clear(
     c: &StandCrew,
     goes: &Goes,

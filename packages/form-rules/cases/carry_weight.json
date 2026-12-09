@@ -1,0 +1,66 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:carry_weight (#7234): a Soul holding the weight lifts it three times and the count of lifts grows; a weight not held refuses. The same hold-then-use as juggling balls' juggle (play).",
+ "cases": [
+  {
+   "name": "lift_every_need_met",
+   "act": {
+    "this": "w1",
+    "form": "lift"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:carry_weight"
+     },
+     "b1": {
+      "hands": {
+       "left": "w1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "lift_not_held",
+   "act": {
+    "this": "w1",
+    "form": "lift"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:carry_weight"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_held"
+   }
+  }
+ ]
+}

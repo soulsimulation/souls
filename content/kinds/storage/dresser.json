@@ -211,6 +211,7 @@
         }
       ]
     },
+    "put_away": {"who": "anyone", "starts": "act", "takes": {"garment": {"type": "thing"}}, "needs": [{"need": "state", "field": "open", "not": "shut", "says": "open_a_drawer"}, {"need": "state", "field": "garments", "at_most": 11, "says": "drawers_full"}, {"need": "held_by_actor", "thing": {"arg": "garment"}}, {"need": "hand", "holds": "eden:garment"}], "steps": [{"step": "walk_to", "point": "stand"}, {"step": "move", "move": "press", "at": "middle"}], "effects": [{"change": "remove", "what": {"arg": "garment"}, "event": "put_away"}, {"change": "set", "field": "garments", "by": 1, "event": "drawer_filled"}]},
     "restock": {
       "who": "world",
       "starts": "timer",
@@ -297,10 +298,12 @@
     "shape": {"round":15,"shapes":[{"kind":"box","at":[0,420,0],"size":[970,730,450],"round":0,"tint":"wood"},{"kind":"box","at":[0,200,242],"size":[900,200,10],"round":0,"tint":"front","role":"blind"},{"kind":"box","at":[0,430,242],"size":[900,200,10],"round":0,"tint":"front","role":"flip"},{"kind":"box","at":[0,660,242],"size":[900,200,10],"round":0,"tint":"front","role":"drawer"},{"kind":"sphere","at":[0,200,260],"r":20,"segments":4,"tint":"brass","role":"blind"},{"kind":"sphere","at":[0,430,260],"r":20,"segments":4,"tint":"brass","role":"flip"},{"kind":"sphere","at":[0,660,260],"r":20,"segments":4,"tint":"brass","role":"drawer"},{"kind":"cyl","at":[-400,25,-150],"r":30,"h":50,"segments":6,"r2":24,"tint":"wood"},{"kind":"cyl","at":[400,25,-150],"r":30,"h":50,"segments":6,"r2":24,"tint":"wood"},{"kind":"cyl","at":[-400,25,150],"r":30,"h":50,"segments":6,"r2":24,"tint":"wood"},{"kind":"cyl","at":[400,25,150],"r":30,"h":50,"segments":6,"r2":24,"tint":"wood"}],"palette":{"wood":"#9a6b43","front":"#c49a63","brass":"#b8913f"},"tags":["furniture","storage","dresser","surface"]}
   },
   "text": {
-    "card": "A chest of three drawers: open one, take a garment; things stand on its top.",
+    "card": "A chest of drawers: open one to take or put away a garment; things go on top.",
     "storage": "storage",
     "drawers": "drawers",
     "bureau": "bureau",
+    "open_a_drawer": "Open a drawer first.",
+    "drawers_full": "The drawers are full.",
     "howto_dress": "Open a drawer (top, middle or bottom), take a garment with a hand free, then close it.",
     "chest_of_drawers": "chest of drawers",
     "top": "top",

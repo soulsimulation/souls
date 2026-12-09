@@ -8,7 +8,9 @@
 //! A role may instead stand its members in a shape sized by how many it has (#6481, [`replica::activity::Role::shape`]):
 //! a ring, rows, a line or pairs, worked out by [`replica::arrange::around`] for the members it has now ([`in_shapes`]).
 //! When one joins or leaves such an activity after it started, every member takes its place again, so the shape closes
-//! up; the frame stays the one set at the start.
+//! up; the frame stays the one set at the start, but for a shape that closes up after a leave, which moves off bodies at
+//! rest that are not its members (the leavers, standing where they stood) until its places keep their room from them
+//! ([`clear_of`], #7111).
 
 use std::collections::BTreeSet;
 
@@ -20,7 +22,8 @@ use replica::pose::{Quat, Vec3};
 
 type R<T> = Result<T, Refusal>;
 
-fn len(x: i64, z: i64) -> i64 {
+/// The length of `(x, z)` on the ground, µm.
+pub fn len(x: i64, z: i64) -> i64 {
     (i128::from(x).pow(2) + i128::from(z).pow(2)).isqrt() as i64
 }
 
@@ -162,6 +165,82 @@ pub fn in_shapes(
         }
     }
     out
+}
+
+/// How far apart the shifts a shape that closes up is tried at, µm ([`clear_of`]).
+const SHIFT_STEP: i64 = 100_000;
+/// In how many ways round a shape that closes up is tried shifted ([`clear_of`]).
+const SHIFT_WAYS: i64 = 32;
+
+/// How far to shift a shape that closes up after a leave (#7111), µm on the ground (x, z): none when its places keep
+/// their room ([`replica::arrange::room_um`]) from every body at rest that is not its member, else the least shift
+/// that gives them it, tried 100 mm at a time in 32 ways round, out to the shape's reach from `middle` and the most
+/// room beyond; none when no shift does (then a member whose place is kept is left off it, as before). A shift is
+/// taken only when no fewer of the places can be stood on than unshifted: `stood` counts those of the places shifted
+/// so that the ground holds and their members can reach (the world's own ground, never guessed here). `places` are the
+/// members' places with their bodies' sizes; `still`, each body at rest that is not a member, where it stands and its
+/// size. A leaver stays where it stood, on or beside the smaller shape's places: the shape moves off it, by its
+/// members' ordinary walks, and nobody else is moved.
+pub fn clear_of(
+    places: &[(Vec3, Size)],
+    still: &[(Vec3, Size)],
+    middle: Vec3,
+    mut stood: impl FnMut((i64, i64)) -> usize,
+) -> (i64, i64) {
+    let sq = |x: i64, z: i64| i128::from(x).pow(2) + i128::from(z).pow(2);
+    let most = places
+        .iter()
+        .flat_map(|(_, a)| {
+            still
+                .iter()
+                .map(move |(_, b)| replica::arrange::room_um(*a, *b))
+        })
+        .max()
+        .unwrap_or(0);
+    let reach = places
+        .iter()
+        .map(|(p, _)| len(p.x - middle.x, p.z - middle.z))
+        .max()
+        .unwrap_or(0);
+    let bound = reach.saturating_add(most);
+    // Only a body within the farthest shift, the shape's reach and its room of the middle can keep a place.
+    let far = i128::from(bound.saturating_add(reach).saturating_add(most)).pow(2);
+    let near: Vec<(Vec3, Size)> = still
+        .iter()
+        .filter(|(o, _)| sq(o.x - middle.x, o.z - middle.z) < far)
+        .copied()
+        .collect();
+    let clear = |v: (i64, i64)| {
+        places.iter().all(|(p, a)| {
+            near.iter().all(|(o, b)| {
+                sq(p.x + v.0 - o.x, p.z + v.1 - o.z)
+                    >= i128::from(replica::arrange::room_um(*a, *b)).pow(2)
+            })
+        })
+    };
+    if near.is_empty() || clear((0, 0)) {
+        return (0, 0);
+    }
+    let unshifted = stood((0, 0));
+    let ways: Vec<Vec3> = (0..SHIFT_WAYS)
+        .filter_map(|k| {
+            Quat::from_yaw_mdeg(k * 360_000 / SHIFT_WAYS)
+                .ok()?
+                .rotate(Vec3::new(0, 0, 1_000_000))
+                .ok()
+        })
+        .collect();
+    let mut r = SHIFT_STEP;
+    while r <= bound {
+        for w in &ways {
+            let v = (w.x * r / 1_000_000, w.z * r / 1_000_000);
+            if clear(v) && stood(v) >= unshifted {
+                return v;
+            }
+        }
+        r += SHIFT_STEP;
+    }
+    (0, 0)
 }
 
 /// Where each member of a pair will stand once it has taken its place, before the pair starts (0.134 T1's accept

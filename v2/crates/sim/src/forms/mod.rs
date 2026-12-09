@@ -123,7 +123,7 @@ use replica::world_model::{Audience, End, plain, show};
 use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
 use crate::controller::{Controller, Driver, Part};
-use crate::host::{Geometry, Run, Staged, hand_on, lend, step};
+use crate::host::{Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
 use crate::moves::{Fired, Instance, Moves, Reach};
 use crate::slots::{PlaceAt, Request, Slots, hands};
 use crate::timers::{DueList, Timer};
@@ -705,6 +705,8 @@ pub struct Forms {
     by_timer: BTreeMap<Id, RunId>,
     by_intent: BTreeMap<Id, RunId>,
     walks: Vec<Run>,
+    /// What the walks did to their bodies' marks since the caller last took them (#7273, [`Forms::take_marks`]).
+    marks: Vec<WalkMarks>,
     planning: BTreeSet<RunId>,
     last: RunId,
     /// Runs that ended, in order; the caller drains it.
@@ -890,6 +892,21 @@ impl Forms {
     /// Walks in progress, stepped each tick by [`Forms::tick`].
     pub fn walking(&self) -> usize {
         self.walks.len()
+    }
+
+    /// What the walks did to their bodies' marks since the last call, in order (#7273): the world sets them on the
+    /// bodies as it sets a body's own walk's ([`crate::host::Runner::form_walk_marks`]).
+    pub fn take_marks(&mut self) -> Vec<WalkMarks> {
+        std::mem::take(&mut self.marks)
+    }
+
+    /// Lets go of `body`'s walk, if one runs: it is over, and its marks with it.
+    fn drop_walk(walks: &mut Vec<Run>, marks: &mut Vec<WalkMarks>, body: Id) {
+        let before = walks.len();
+        walks.retain(|r| r.body != body);
+        if walks.len() != before {
+            marks.push(WalkMarks::Over(body));
+        }
     }
 
     /// When run `run` is due to have ended, world time (C20): its start plus its steps' [`span`]. `None` once it
@@ -1319,7 +1336,7 @@ impl Forms {
         let Some(d) = self.runs.get_mut(&run).and_then(|fr| fr.walk.take()) else {
             return false;
         };
-        self.walks.retain(|r| r.body != body);
+        Self::drop_walk(&mut self.walks, &mut self.marks, body);
         let _ = w.controller.release(body, d);
         self.wake(w, run, Woke::Walked(Progress::Failed(name(how))), now);
         true
@@ -1740,11 +1757,41 @@ impl Forms {
             && !steps
                 .iter()
                 .any(|s| matches!(s, Step::Rise | Step::Sit { .. }));
+        // A form that seats the actor in another place of the thing it already sits in, with no rise of its own (a
+        // passenger's `ride` to the helm after its `board`, #7265), moves it over there from its seat (`Slots`): its
+        // walks to the thing's points are dropped, never walked by legs the seat holds, and it never leaves the thing.
+        // Only from a finished sit, never from a seat that moves with its cabin, and only in the posture it already
+        // holds (a sit asked lying is not a move over, #7272): as `Slots` takes it.
+        let seated_here = w
+            .places
+            .as_ref()
+            .and_then(|p| Some((p.slots.seated_in(body)?, p.slots.stance(body)?)))
+            .filter(|((thing, _), _)| *thing == node)
+            .map(|((_, slot), stance)| (slot, stance));
+        let moves_over = seated_here.is_some_and(|(held, stance)| {
+            !steps.iter().any(|s| matches!(s, Step::Rise))
+                && steps.iter().any(|s| match s {
+                    Step::Sit {
+                        slot,
+                        lie,
+                        stand,
+                        on: None,
+                    } => {
+                        let asks = match (lie, stand) {
+                            (true, _) => crate::controller::Stance::Lie,
+                            (_, true) => crate::controller::Stance::Stand,
+                            _ => crate::controller::Stance::Sit,
+                        };
+                        *slot != held && asks == stance
+                    }
+                    _ => false,
+                })
+        });
         if node == body || in_its_slot {
             steps.retain(|s| match s {
                 Step::WalkTo {
                     on: None, approach, ..
-                } => !*approach && !stays,
+                } => !*approach && !stays && !moves_over,
                 // An approach to a thing argument (#6980) is the binding's, not the form's: dropped as the others.
                 Step::WalkTo { approach, .. } => !*approach,
                 _ => true,
@@ -2282,6 +2329,7 @@ impl Forms {
         tree: &Tree,
         controller: &Controller,
         mint: &mut Minter,
+        within_reach: &dyn Fn(Id) -> Option<bool>,
         run: RunId,
         at: Micros,
     ) -> Result<(), Refusal> {
@@ -2360,6 +2408,7 @@ impl Forms {
                 now: at,
                 stocks: &self.stocks,
                 timed: &self.timed,
+                within_reach,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
@@ -2517,7 +2566,11 @@ impl Forms {
             |h| fr.runner.wake(h, why),
         );
         let effect = match fr.runner.take_effect() {
-            true => self.emit(w.tree, w.controller, w.mint, run, now),
+            true => {
+                let (geometry, body) = (w.geometry, fr.body);
+                let within = move |thing: Id| geometry.within_reach(body, thing);
+                self.emit(w.tree, w.controller, w.mint, &within, run, now)
+            }
             false => Ok(()),
         };
         for t in &staged.timers {
@@ -2633,6 +2686,7 @@ impl Forms {
             {
                 Ok(driver) => {
                     fr.walk = Some(driver);
+                    self.marks.push(WalkMarks::Began(body));
                     self.walks.push(Run {
                         body,
                         driver,
@@ -3008,7 +3062,7 @@ impl Forms {
         };
         let body = fr.body;
         if let Some(d) = fr.walk.take() {
-            self.walks.retain(|r| r.body != body);
+            Self::drop_walk(&mut self.walks, &mut self.marks, body);
             let _ = w.controller.release(body, d);
         }
         // A seat's move ends through the places (E11b), as a cancel under it does in `Slots::fire`: a sit not yet in
@@ -3188,6 +3242,11 @@ impl Forms {
             return;
         }
         let staged = step(w.tree, w.geometry, now, w.seed, w.mint, &mut self.walks);
+        // #7273: each walk's own entries (its marks) and its end go to its body as a body's own walk's do.
+        self.marks
+            .extend(staged.emits.iter().cloned().map(WalkMarks::Set));
+        self.marks
+            .extend(staged.ended.iter().map(|(b, _)| WalkMarks::Over(*b)));
         let _ = hand_on(&staged, w.controller);
         self.crossings.extend(staged.crossings.iter().copied());
         let _ = w.due.apply(&staged);

@@ -500,6 +500,7 @@ fn a_restart_reseats_a_body_in_the_place_it_was_climbing_out_of() {
                     sitter,
                     (bench, Some(1)),
                     Some(second),
+                    None,
                     sim::controller::Stance::Sit,
                     0,
                 )
@@ -1052,7 +1053,7 @@ fn a_restart_with_a_seat_gone_stands_the_body_says_so_and_it_walks() {
     b.add_body_at(humanoid(), added, &placed)
         .expect("it starts");
     b.begin(0);
-    let refused = b.seat_placed(&placed, 0);
+    let refused = b.seat_placed(&placed, &Default::default(), 0);
     assert_eq!(refused.len(), 1, "its seat is gone: {refused:?}");
     assert_eq!(b.resumed, vec![(body, "resume-stood")]);
     let p = b.runner.controller.body(body).unwrap().pose;

@@ -3116,8 +3116,9 @@ async fn a6877_a_soul_sits_on_a_creators_own_chair() {
 
 /// #4143 (review of #4902): a Soul seated by the gateway's `eden:sit` stretches and slumps from its seat (moves made
 /// from a seat, `content/moves/stretch.json`'s `seated`), and is still refused a jump `resource-held` by the seat's
-/// hold on its legs: a gateway sit writes no `posture`, so the jump's posture need alone would let it play through the
-/// seat. The body stays seated throughout.
+/// hold on its legs. The world states a seated body's posture (`sit`, #7274), which the jump's posture need (`stand`)
+/// does not meet: that refusal is the hold's, naming the seat and the rise that frees it, not `field_differs`. The
+/// body stays seated throughout.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refused() {
     let (text, chair) = seat_world();
@@ -3199,6 +3200,13 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
         (jumped.kind, jumped.reason.as_str()),
         (2, "resource-held"),
         "a jump never plays through the seat"
+    );
+    let seat = replica::world_model::show(chair);
+    assert!(
+        jumped.detail.contains(&format!("held sitting by {seat}"))
+            && jumped.detail.contains("a rise ends it"),
+        "the refusal names the seat and the rise: {}",
+        jumped.detail
     );
     assert_eq!(stretched.kind, 1, "a seated stretch is made: {stretched:?}");
     assert_eq!(slumped.kind, 1, "a seated slump is made: {slumped:?}");

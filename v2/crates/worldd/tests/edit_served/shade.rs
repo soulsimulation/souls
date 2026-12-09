@@ -9,6 +9,11 @@ use super::*;
 /// them); else the parts have none. The folder of entries: the construction kinds (the carry), the carpentry kinds
 /// and the body. Returns the facts and the site's slot numbers, by name.
 fn shade_world(d: &Path, posts: bool) -> (String, BTreeMap<String, u64>) {
+    shade_world_with(d, posts, 0)
+}
+
+/// [`shade_world`] with the cloth lying `cloth_dx` mm east of its slot's place.
+fn shade_world_with(d: &Path, posts: bool, cloth_dx: i64) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -70,7 +75,7 @@ fn shade_world(d: &Path, posts: bool) -> (String, BTreeMap<String, u64>) {
         ("timber-bent-2", 1, [x, 0, z + 1_500, 0]),
         ("timber-rail-1", 2, [x - 1_350, 0, z, 0]),
         ("timber-rail-2", 2, [x + 1_350, 0, z, 0]),
-        ("shade-cloth", 3, [x, 0, z, 0]),
+        ("shade-cloth", 3, [x + cloth_dx, 0, z, 0]),
     ];
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
@@ -759,6 +764,92 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
 }
 
+/// #7181: a rail's crew stands at the rail's own end places, the ones the world publishes (`carry grip <rail>
+/// back|front` with no `--from`, and a take's "next: stand at"), and sets it in across both bents from 0.9 m outside
+/// its posts' line, as an agent does. Those places are a body's room beyond the bents' posts and no more, so a crew walk
+/// that ends a little short (PR 7177's run: 40 mm; a crew walk ends within 0.3 m of its goal) left each end's place
+/// beside the rail, where the set-in ends, inside a post's room: the put was refused `part.grip-out-of-reach ... is not
+/// ground it can walk`, and only a driver's own rule (stand 2.0 m out) got it in. Now the put walks each end to the
+/// nearest place beyond, on its line from its hold and within reach, and the rail is seated, joined to both bents.
+#[test]
+fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_posts() {
+    let d = scratch("shaderailin");
+    let (facts, slots) = shade_world(&d, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        4,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let site = im.nodes["shade-site"];
+    let bents = [im.nodes["timber-bent-1"], im.nodes["timber-bent-2"]];
+    let rails = [im.nodes["timber-rail-1"], im.nodes["timber-rail-2"]];
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots[slot]))]);
+    for (k, (faces, holder, slot)) in [
+        ([at(1_350, -1_500), at(-1_350, -1_500)], 1, "bent_a"),
+        ([at(1_350, 1_500), at(-1_350, 1_500)], 2, "bent_b"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, faces[0]), (holder, faces[1])],
+            "beside a bent's edges",
+        );
+        let hold = crew_of_all(&w, &mut hands, 0, &[holder]);
+        done(
+            hands[0].act("part:take", hold, part(bents[k])),
+            "a bent taken",
+        );
+        done(hands[0].act("part:put", hold, into(slot)), slot);
+        done(
+            hands[0].act("activity:leave", hold, BTreeMap::new()),
+            "Soul 1 lets go",
+        );
+    }
+    // The rail's own end places, from its middle along it, mm: what the world publishes for it.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
+    let entry =
+        json::parse(&std::fs::read_to_string(root.join("timber_rail.json")).unwrap()).unwrap();
+    let [back, front] = sim::activity::carry::Load::of(&entry).unwrap().places();
+    let (back, front) = (back / 1000, front / 1000);
+    println!("the rail's end places: {back} mm and {front} mm from its middle");
+    // Rail 1 lies 0.5 m west of rail_l (its posts' line, 850 mm west of the site's middle). Souls 1 and 4 at its own
+    // end places take it, and carry it 0.4 m on west, 0.9 m outside the posts' line, each 40 mm short of its place.
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(-1_350, back)), (3, at(-1_350, front))],
+        "Souls 1 and 4 at rail 1's own end places",
+    );
+    let c = crew_of_all(&w, &mut hands, 0, &[3]);
+    done(hands[0].act("part:take", c, part(rails[0])), "rail 1 taken");
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(-1_750, back + 40)), (3, at(-1_750, front - 40))],
+        "rail 1 carried 0.9 m outside its posts' line",
+    );
+    done(
+        hands[0].act("part:put", c, into("rail_l")),
+        "rail 1 set in from 0.9 m out",
+    );
+    assert_eq!(where_is(&w, rails[0]).0, Some(site), "rail 1 in the site");
+    assert_eq!(joints_at(&w, rails[0]), 2, "rail_l joins both bents");
+}
+
 /// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
 /// (the walkers' ground keeps the seeded bents' posts where they stand, so nobody can stand in the first site's bent
 /// places). A crew of two takes bent 1 (its posts' boxes on), its front walks it out of the bent's line, 8 m east and in
@@ -891,5 +982,159 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
     assert!(
         apart_mm(b, post) * 1000 >= 340_000,
         "the back stands clear of the west post: {b:?}"
+    );
+}
+
+/// #7181, the cloth: a crew of four stands at the cloth's own places (its end places, the ones the world publishes, and
+/// its sides beside its grips), takes it 5 m east of the site with the frame built, and walks it in from the east as an
+/// agent does (`carry to <crew> x,z`: the leader's walk names the crew and goes to the goal with its own offset), to
+/// beside the site and then 0.6 m east of the cloth's slot, square between the bents; then puts it. The cloth's end
+/// places (1.74 m from its middle) are inside the bents' posts' room (a body's room beyond their outer faces is 1.89 m),
+/// so walked in at them the leader went round its post's room, the crew came in 0.25 m off the slot's axis, and the
+/// cloth (0.05 m to spare at each end between the posts) met a post, `souls:carry-blocked`. Now each end whose place
+/// where the walk ends is in a post's room stands beyond it on its own line from its hold, within reach, all the way
+/// in: the crew comes in square, and the cloth is put on both rails.
+#[test]
+fn shade_the_cloth_walked_in_by_its_crew_at_its_own_places_is_seated_on_both_rails() {
+    let d = scratch("shadeclothin");
+    let (facts, slots) = shade_world_with(&d, true, 5_000);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        4,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let site = im.nodes["shade-site"];
+    let bents = [im.nodes["timber-bent-1"], im.nodes["timber-bent-2"]];
+    let rails = [im.nodes["timber-rail-1"], im.nodes["timber-rail-2"]];
+    let cloth = im.nodes["shade-cloth"];
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots[slot]))]);
+    let mut holds = Vec::new();
+    for (k, (faces, holder, slot)) in [
+        ([at(1_350, -1_500), at(-1_350, -1_500)], 1, "bent_a"),
+        ([at(1_350, 1_500), at(-1_350, 1_500)], 2, "bent_b"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, faces[0]), (holder, faces[1])],
+            "beside a bent's edges",
+        );
+        let hold = crew_of_all(&w, &mut hands, 0, &[holder]);
+        done(
+            hands[0].act("part:take", hold, part(bents[k])),
+            "a bent taken",
+        );
+        done(hands[0].act("part:put", hold, into(slot)), slot);
+        done(
+            hands[0].act("activity:leave", hold, BTreeMap::new()),
+            "Soul 1 lets go",
+        );
+        holds.push((holder, hold));
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
+    let load = |file: &str| {
+        let entry = json::parse(&std::fs::read_to_string(root.join(file)).unwrap()).unwrap();
+        sim::activity::carry::Load::of(&entry)
+            .unwrap()
+            .places()
+            .map(|p| p / 1000)
+    };
+    // Each rail at its own end places, carried 0.9 m outside its posts' line and set in (as #7181's rail test).
+    let [back, front] = load("timber_rail.json");
+    for (k, (side, slot)) in [(-1, "rail_l"), (1, "rail_r")].into_iter().enumerate() {
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, at(side * 1_350, back)), (3, at(side * 1_350, front))],
+            "Souls 1 and 4 at a rail's own end places",
+        );
+        let c = crew_of_all(&w, &mut hands, 0, &[3]);
+        done(hands[0].act("part:take", c, part(rails[k])), "a rail taken");
+        walk_all(
+            &mut hands,
+            g,
+            &[
+                (0, at(side * 1_750, back + 40)),
+                (3, at(side * 1_750, front - 40)),
+            ],
+            "a rail carried 0.9 m outside its posts' line",
+        );
+        done(hands[0].act("part:put", c, into(slot)), slot);
+        for k in [0, 3] {
+            done(
+                hands[k].act("activity:leave", c, BTreeMap::new()),
+                "a rail's carrier lets go",
+            );
+        }
+    }
+    for (holder, hold) in holds {
+        done(
+            hands[holder].act("activity:leave", hold, BTreeMap::new()),
+            "a bent's holder lets go",
+        );
+    }
+    // The cloth's own places: its ends' along it, its sides 1.3 m beside two grips.
+    let [back, front] = load("shade_cloth.json");
+    println!("the cloth's end places: {back} mm and {front} mm from its middle");
+    walk_all(
+        &mut hands,
+        g,
+        &[
+            (0, at(5_000, back)),
+            (1, at(5_000, front)),
+            (2, at(5_000 - 1_300, 700)),
+            (3, at(5_000 + 1_300, 250)),
+        ],
+        "four at the cloth's own places",
+    );
+    let c = crew_of_all(&w, &mut hands, 0, &[1, 2, 3]);
+    done(hands[0].act("part:take", c, part(cloth)), "the cloth taken");
+    // The leader's walks, as `carry to <crew> x,z` sends them: to the goal with its own offset, naming the crew.
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    for (dx, what) in [(3_500, "beside the site"), (600, "0.6 m east of the slot")] {
+        let goal = at(dx, back);
+        hands[0].send(
+            "eden:walk",
+            g,
+            BTreeMap::from([
+                (1, Value::Array(vec![int(goal.x), int(0), int(goal.z)])),
+                (4, c.to_value()),
+            ]),
+        );
+        let got = socket_end(&mut hands[0].s);
+        for (k, b) in bodies.iter().enumerate() {
+            println!("{what}: Soul {} at {:?}", k + 1, body_at(&w, *b));
+        }
+        println!("the cloth's crew walks in, {what}: {:?}", set_downs(&w));
+        done(got, what);
+    }
+    done(
+        hands[0].act("part:put", c, into("cloth")),
+        "the cloth onto the rails",
+    );
+    let (parent, slot, _) = where_is(&w, cloth);
+    assert_eq!(
+        (parent, slot),
+        (Some(site), Some(slots["cloth"])),
+        "the cloth in its slot"
+    );
+    assert!(
+        set_downs(&w).is_empty(),
+        "nothing set down: {:?}",
+        set_downs(&w)
     );
 }

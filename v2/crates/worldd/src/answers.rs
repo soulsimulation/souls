@@ -124,7 +124,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::acts::{self, Acts};
-use crate::bodies::{self, Ask, Asked, Bodies, Cut, Placed};
+use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
 use crate::buildsafe;
 use crate::checkers::{self, Act, Candidate, Rules, SpotAct};
 use crate::directory::Directory;
@@ -528,6 +528,8 @@ struct Carry {
     sequences: Vec<Kept>,
     next_intent: u64,
     placed: Placed,
+    /// #7265: the place each body moving over moves from, written as its row's fourth item.
+    held: HeldFrom,
     tick: i64,
     orders: Vec<Value>,
     /// The wind-down's state: what [`skills::wind_down::WindDown::resume`] reads before the log's records after it.
@@ -554,6 +556,7 @@ impl Carry {
                 .collect(),
             next_intent,
             placed,
+            held: HeldFrom::new(),
             tick,
             orders: orders.iter().map(Effect::to_value).collect(),
             wind: wind.iter().map(Effect::to_value).collect(),
@@ -588,7 +591,9 @@ impl Carry {
                 Value::Array(
                     self.placed
                         .iter()
-                        .map(|(id, (p, s))| bodies::row(*id, p, *s))
+                        .map(|(id, (p, s))| {
+                            bodies::row_from(*id, p, *s, self.held.get(id).copied())
+                        })
                         .collect(),
                 ),
             ),
@@ -676,10 +681,15 @@ impl Carry {
         }
         c.next_intent = uint(&m, 2)?.unwrap_or(0);
         for r in rows(&m, 3)? {
-            // `bodies::row`: `[body, pose]`, or `[body, pose, stance]` with a stance this build knows.
+            // `bodies::row`: `[body, pose]`, or `[body, pose, stance]` with a stance this build knows, or
+            // `bodies::row_from`'s `[body, pose, stance, from]`.
             let known = match r {
                 Value::Array(p) => {
-                    p.len() == 2 || (p.len() == 3 && matches!(p[2], Value::Uint(1..=3)))
+                    p.len() == 2
+                        || (p.len() == 3 && matches!(p[2], Value::Uint(1..=3)))
+                        || (p.len() == 4
+                            && matches!(p[2], Value::Uint(1..=3))
+                            && matches!(p[3], Value::Uint(_)))
                 }
                 _ => false,
             };
@@ -690,6 +700,9 @@ impl Carry {
             }
             if let Some((id, pose, stance)) = bodies::read_row(r) {
                 c.placed.insert(id, (pose, stance));
+                if let Some(k) = bodies::read_from(r) {
+                    c.held.insert(id, k);
+                }
             }
         }
         if let Some(t) = uint(&m, 4)? {
@@ -1242,6 +1255,10 @@ fn test_step() -> Micros {
     0
 }
 
+/// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
+/// turns, and its place from the front (`Keeps::place`).
+type CarryFollow = (Id, Id, bool, [i64; 2]);
+
 /// The wall clock read once, at start, carried on by the monotonic clock (K7): µs from the Unix epoch, never a step.
 #[derive(Clone, Copy, Debug)]
 pub struct Real {
@@ -1480,8 +1497,9 @@ struct Clock {
     /// Each follow activity running (0.135 G2): its follower and the `souls:follow` order kept for it, by intent.
     follows: BTreeMap<Id, (Id, Id)>,
     /// Each carrier keeping its place from its crew's front (moving-group rule 3), by (carry, carrier): the
-    /// `souls:follow` order kept for it, by intent, the front's walk it was made for, and whether it turns.
-    carry_follows: BTreeMap<(Id, Id), (Id, Id, bool)>,
+    /// `souls:follow` order kept for it, by intent, the front's walk it was made for, whether it turns, and the place
+    /// from the front it keeps (`Keeps::place`).
+    carry_follows: BTreeMap<(Id, Id), CarryFollow>,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
@@ -5492,8 +5510,10 @@ impl Clock {
             // while a hug is accepted) is placed where it stands: the place walk, a walk of its own Soul, would end
             // that act (`claim-taken`, intents rule 10). Its moves, if any, begin from there or are left out, as for
             // a seated member.
+            let moving = b.runner.running_bodies();
+            let place_walks = b.place_walks();
             let (acting, todo): (Vec<_>, Vec<_>) = e
-                .pending_places(&b.runner.controller)
+                .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
             let mut taken = b.take_places(&todo);
@@ -6326,7 +6346,7 @@ impl Clock {
                 .copied()
                 .collect();
             for k in crew {
-                let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+                let Some((order, ..)) = self.carry_follows.remove(&k) else {
                     continue;
                 };
                 if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -6357,7 +6377,7 @@ impl Clock {
             .copied()
             .collect();
         for k in gone {
-            let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+            let Some((order, ..)) = self.carry_follows.remove(&k) else {
                 continue;
             };
             if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -6367,7 +6387,7 @@ impl Clock {
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
         // its carrier is still in the carry.
         self.carry_follows
-            .retain(|(_, f), (order, _, _)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
+            .retain(|(_, f), (order, ..)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
         let basis = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -6385,18 +6405,21 @@ impl Clock {
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
                 // the turn is finished there, each place its turned one.
-                Some((_, made_for, true)) if made_for == walk && !going => (true, true),
-                Some((_, made_for, _)) if made_for == walk => continue,
-                // The front's new walk: a turn either way takes the places again; a straight one keeps them.
-                Some((order, _, turned)) => {
+                Some((_, made_for, true, _)) if made_for == walk && !going => (true, true),
+                Some((_, made_for, ..)) if made_for == walk => continue,
+                // The front's new walk: a turn either way takes the places again; a straight one keeps them, unless
+                // its place from the front is another (#7181: an end stands beyond its place on this walk).
+                Some((order, _, turned, kept)) => {
                     // #5373: an order that follows another member (the crew's last leader) is taken again from this
                     // walk's leader.
                     let same = b.orders.open(walker).is_some_and(|o| {
                         o.intent == order && o.source.target == Some(Target::Node(k.front))
                     });
-                    if same && (!going || (!turned && k.led.turn.is_none())) {
+                    let straight = !turned && k.led.turn.is_none() && kept == k.place;
+                    if same && (!going || straight) {
                         if going {
-                            self.carry_follows.insert((a, walker), (order, walk, false));
+                            self.carry_follows
+                                .insert((a, walker), (order, walk, false, kept));
                         }
                         continue;
                     }
@@ -6421,12 +6444,26 @@ impl Clock {
             };
             self.next_intent += 1;
             // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
-            let at = engine::on_plan(k.place, k.heading);
             let turn = match (finish, k.led.turn) {
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };
+            // #7181: a walk whose ends go beyond their places takes each place from where it begins to where it ends by
+            // the share of the way the front has walked to its goal, as a turn does: the crew's node, between its ends,
+            // keeps to the front's line.
+            let (from, beyond) = match (turn, k.led.goal) {
+                (None, Some(g)) if !finish && k.start != k.place => (k.start, Some([g.x, g.z])),
+                _ => (k.place, None),
+            };
+            let at = engine::on_plan(from, k.heading);
             let mut parameters = BTreeMap::from([(4, Value::Array(vec![int(at[0]), int(at[1])]))]);
+            if let Some(goal) = beyond {
+                let end = engine::on_plan(k.place, k.heading);
+                parameters.insert(
+                    5,
+                    Value::Array(vec![int(goal[0]), int(goal[1]), int(end[0]), int(end[1])]),
+                );
+            }
             if let Some((goal, h)) = turn {
                 let end = engine::on_plan(k.place, h);
                 parameters.insert(
@@ -6451,8 +6488,15 @@ impl Clock {
             };
             match crate::orders::accept(b, &order, walker, id, now) {
                 Ok(()) => {
-                    self.carry_follows
-                        .insert((a, walker), (id, walk, turn.is_some() && !finish));
+                    self.carry_follows.insert(
+                        (a, walker),
+                        (
+                            id,
+                            walk,
+                            (turn.is_some() || beyond.is_some()) && !finish,
+                            k.place,
+                        ),
+                    );
                 }
                 Err(r) => eprintln!(
                     "worldd: {}'s place in its carry was refused: {r}",
@@ -6533,6 +6577,35 @@ impl Clock {
             })
             .map(|(id, a)| (a.body, *id))
             .collect();
+        // #7181: a crew walk that does not turn its crew goes where its walker's place in the crew is ground it may
+        // stand on, each end stepped beyond its place on its own line from its hold when that place is not.
+        if let Some(e) = self.engine.as_mut() {
+            for (id, a) in &mut asks {
+                if self.headings.contains_key(id) {
+                    continue;
+                }
+                let replica::move_check::Ask::Walk {
+                    node,
+                    point: Some(p),
+                    ..
+                } = &mut a.ask
+                else {
+                    continue;
+                };
+                if let Some(to) = e.crew_walk_goal(
+                    self.replica.tree(),
+                    &b.runner.controller,
+                    &b.slots,
+                    &b.town,
+                    *id,
+                    a.body,
+                    *node,
+                    *p,
+                ) {
+                    *p = to;
+                }
+            }
+        }
         // Each walk's gait, so its deadline is its route at that gait's speed (trial 0.137): the slowest of its ask
         // and its fallbacks, whichever of them starts.
         let gaits: BTreeMap<Id, i64> = asks
@@ -7009,9 +7082,9 @@ impl Clock {
                         Value::Array(
                             moved
                                 .iter()
-                                .map(|(id, p, s, on)| match on {
+                                .map(|(id, p, s, on, from)| match on {
                                     Some(on) => bodies::row_on(*id, p, *on),
-                                    None => bodies::row(*id, p, *s),
+                                    None => bodies::row_from(*id, p, *s, *from),
                                 })
                                 .collect(),
                         ),
@@ -7284,6 +7357,11 @@ impl Clock {
                 .unwrap_or_default(),
         );
         carry.away = Some(self.away.to_value());
+        carry.held = self
+            .bodies
+            .as_ref()
+            .map(Bodies::held_from)
+            .unwrap_or_default();
         let version = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -7737,7 +7815,7 @@ impl GiveBack {
 pub static TRIM: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// What a restart reads back from the log besides the tree: each body's last pose off a link and the last tick logged.
-fn read_back(part: &Part, placed: &mut Placed, last: &mut Option<i64>) {
+fn read_back(part: &Part, placed: &mut Placed, held: &mut HeldFrom, last: &mut Option<i64>) {
     if let Some(Value::Array(rows)) = part.rest.get(&BODIES) {
         // A row on a link (FOR-FABLE 8) is where a body was on a stair or a ladder: a restart stands it where its last
         // row off the link has it.
@@ -7747,6 +7825,13 @@ fn read_back(part: &Part, placed: &mut Placed, last: &mut Option<i64>) {
             .filter_map(bodies::read_row)
         {
             placed.insert(id, (pose, stance));
+            held.remove(&id);
+        }
+        // #7265: the place a body moving over moves from, from its row's fourth item; a later row without it ends it.
+        for r in rows.iter().filter(|r| !bodies::on_link(r)) {
+            if let (Some((id, _, _)), Some(k)) = (bodies::read_row(r), bodies::read_from(r)) {
+                held.insert(id, k);
+            }
         }
     }
     if let Some(Value::Uint(n)) = part.rest.get(&TICK) {
@@ -7854,6 +7939,7 @@ pub fn start<S: Storage + 'static>(
     let mut receipts = Receipts::default();
     let mut next_intent = 1;
     let mut placed = Placed::new();
+    let mut held = HeldFrom::new();
     let mut last = None;
     let mut restart = Restart::default();
     let mut blobs = Blobs::default();
@@ -7897,6 +7983,7 @@ pub fn start<S: Storage + 'static>(
                 }
                 next_intent = c.next_intent.max(1);
                 placed = c.placed;
+                held = c.held;
                 if !c.orders.is_empty() {
                     let v = Value::Map(BTreeMap::from([
                         (1, Value::Bytes(world.header().hash().to_bytes())),
@@ -7971,7 +8058,7 @@ pub fn start<S: Storage + 'static>(
                 }
             }
         }
-        read_back(&part, &mut placed, &mut last);
+        read_back(&part, &mut placed, &mut held, &mut last);
         // Nodes an edit placed took their ids on the intents' counter (G1b): never give one out again.
         for e in &part.effects {
             if let Body::Changes(cs) = &e.body {
@@ -8149,6 +8236,7 @@ pub fn start<S: Storage + 'static>(
             );
             carry.wind_since = Some(wind_since);
             carry.away = Some(away_state.to_value());
+            carry.held = held.clone();
             let version = Version {
                 lineage: cfg.lineage,
                 zone,
@@ -8624,7 +8712,7 @@ pub fn start<S: Storage + 'static>(
                         // Kept with any the bodies were made with (a test's late planner, W11 #4087); the log's win.
                         b.schedule.extend(planned_at);
                         // Those the log last had in a seat sit in it again, the seat held (K18c).
-                        for (body, why) in b.seat_placed(&placed, at) {
+                        for (body, why) in b.seat_placed(&placed, &held, at) {
                             eprintln!(
                                 "worldd: {} stands, not seated again: {why}",
                                 replica::world_model::show(body)
@@ -9807,7 +9895,7 @@ mod read_back_tests {
         ]));
         let part = Part::read(&replica::encode::encode(&v).unwrap()).unwrap();
         let (mut placed, mut last) = (Placed::new(), None);
-        read_back(&part, &mut placed, &mut last);
+        read_back(&part, &mut placed, &mut HeldFrom::new(), &mut last);
         assert_eq!(
             placed.get(&body),
             Some(&(foot, None)),
@@ -12709,10 +12797,14 @@ mod standing_order_carry_tests {
         };
         let mut placed = Placed::new();
         placed.insert(body, (pose, None));
+        // #7265: a body moving over, seated, with the place it moves from.
+        let over = Id::new(Scope([0xd1; 16]), 2).unwrap();
+        placed.insert(over, (pose, Some(sim::controller::Stance::Sit)));
         let carry = Carry {
             sequences: vec![(b"actor".to_vec(), 4, vec![(4, b"frame".to_vec())])],
             next_intent: 9,
             placed,
+            held: HeldFrom::from([(over, 2)]),
             tick: 12,
             orders: Vec::new(),
             wind: Vec::new(),
@@ -12724,6 +12816,11 @@ mod standing_order_carry_tests {
             read_carry(&bytes).to_bytes(),
             bytes,
             "what this build writes it reads back whole, byte for byte"
+        );
+        assert_eq!(
+            read_carry(&bytes).held,
+            HeldFrom::from([(over, 2)]),
+            "the place a body moving over moves from (#7265)"
         );
         let with = |change: &dyn Fn(&mut BTreeMap<u64, Value>)| {
             let Value::Map(mut m) = decode(&bytes).unwrap().value else {
