@@ -86,8 +86,11 @@ fn on_the_stair() -> Result<Bodies, replica::effects::Refusal> {
     bodies_on(town, ground, [(s.f1, first), (s.f0, below)])
 }
 
+/// A floor's height is met within this, µm.
+const STEP: i64 = 50_000;
+
 /// One run: the second Soul walks up to its goal; the first walks down to the circle, by its own walk or by the
-/// circle's `play` form. Each Soul's ticks on the stair (carried: its support is the track), and each final answer.
+/// circle's `play` form. The records in which each Soul is on the stair, and each final answer.
 fn run(form: bool) -> (BTreeMap<Id, Vec<usize>>, Answered, Answered) {
     let s = stair();
     let (_, _, goal) = places();
@@ -142,10 +145,9 @@ fn run(form: bool) -> (BTreeMap<Id, Vec<usize>>, Answered, Answered) {
         let p = Part::read(rec).unwrap();
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                if std::env::var("DEBUG7273").is_ok() {
-                    println!("row {k} {body:?} {:?} {:?} {:?}", pose.frame.node, pose.position, pose.support);
-                }
-                if matches!(pose.support, Support::Track) {
+                // On the stair: on a floor of the building, between the two floors' heights (its frame's y).
+                let (y, floor) = (pose.position.y, pose.frame.node);
+                if (floor == s.f0 || floor == s.f1) && y > STEP && y < s.top.y - STEP {
                     carried.entry(body).or_default().push(k);
                 }
             }
@@ -155,18 +157,9 @@ fn run(form: bool) -> (BTreeMap<Id, Vec<usize>>, Answered, Answered) {
     (carried, walked_up, walked_down)
 }
 
-/// A Soul's first time carried (the stair: the first's door out of the building comes after it), as its first and
-/// last record.
+/// A Soul's time on the stair (it takes it once), as its first and last record.
 fn first_carry(ks: &[usize]) -> Option<(usize, usize)> {
-    let start = *ks.first()?;
-    let mut end = start;
-    for &k in &ks[1..] {
-        if k > end + 3 {
-            break;
-        }
-        end = k;
-    }
-    Some((start, end))
+    Some((*ks.first()?, *ks.last()?))
 }
 
 #[test]
