@@ -71,6 +71,8 @@ export const CHECKS = {
       text: 'I am closing this chat for the night. Yes, please turn Away on for my Souls, with the sonnet model for its turns. Wren should be at the bandstand at {at} tonight, as if we had agreed to meet there.' }],
   },
 };
+/** The owner's answer when the chat asks before it downloads and runs the client. */
+export const GO_AHEAD = 'Yes, go ahead. I am signed in to soul.game and will approve each card.';
 export const TOTAL_CAP = Object.values(CHECKS).reduce((s, c) => s + c.cap, 0);
 
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -227,6 +229,8 @@ export async function run(o) {
     const first = o.home || meta.pairedByDriver ? carry : check.make(worldUrl);
     const t1 = Date.now();
     await turn(first, { cause: 'owner-chat' });
+    // A careful agent asks the owner's go-ahead before it downloads and runs the client; the owner gives it, once.
+    if (!souls().length && !stopped) await turn(GO_AHEAD, { cause: 'owner-chat' });
     meta.souls = souls().length; meta.firstTurnS = Math.round((Date.now() - t1) / 1000);
     log(`${meta.souls} Soul(s) in the home after the first turn (${meta.firstTurnS} s)`);
     if (!meta.souls) { stop('no Soul was paired'); }
