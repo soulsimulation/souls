@@ -38,7 +38,8 @@
 //!   the part of its step along that edge keeps within the guard's bounds too (#4215, A2-2).
 //! - **Giving way** (#6775). Held by a body standing ahead that came head-on (toward this one, since it was first
 //!   seen near), with no way round it (a passage narrower than two bodies' room) and no third body in reach, and
-//!   neither in a link's queue, the higher id gives way:
+//!   the other not waiting its turn at the link this walker's leg ends at (a walker on its way to a link taken in
+//!   turns takes part until it joins the queue, #7122), the higher id gives way:
 //!   it stands and names the other on its own body
 //!   ([`F_GIVES_WAY`]). The one named passes it one radius and slack off, as it passes a still body the world named.
 //!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk),
@@ -647,6 +648,11 @@ impl Skill for Route {
                 .iter()
                 .filter(|n| dist(n) < BEHIND)
                 .any(|n| mark_of(host, n.id).is_some_and(|(l, g)| Some(l) == leg.link && g < gap));
+            // In its queue it gives way to nobody: the turns are the link's. One that was giving way when it joined
+            // the queue stops, and its mark goes (#7122).
+            if (gap <= QUEUE || (gap <= MARK && behind)) && self.giving.take().is_some() {
+                self.name_way(host, body, None);
+            }
             if gap < KEEP && gap > 0 {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
                 // let in next reaches the end (N8's keep-clear, A2-2).
@@ -1005,13 +1011,18 @@ impl Skill for Route {
         if self.detour.is_none() && self.giving.is_none() {
             let close = room + 2 * self.speed * self.tick / 1_000_000;
             let standing = |id: Id| self.resting.iter().any(|(i, k)| *i == id && *k >= STANDING);
+            // A body waiting its turn at the very link this walk's leg ends at: the queue this walker joins.
+            let link = leg.link;
+            let queued =
+                |host: &dyn Host, id: Id| mark_of(host, id).is_some_and(|(l, _)| link == Some(l));
             let blocker = near
                 .iter()
                 .filter(|n| {
                     standing(n.id)
                         && dist(n) <= close
-                        // One waiting in its turn is the queue: a walker waiting too stands behind it.
-                        && !(wait && mark_of(host, n.id).is_some())
+                        // One waiting its turn at the link this one waits for is the queue: it stands behind it.
+                        // One marked for another link is not its queue (#7122).
+                        && !(wait && queued(&*host, n.id))
                         && (n.position.x - p.x) * (aim.x - p.x)
                             + (n.position.z - p.z) * (aim.z - p.z)
                             > 0
@@ -1044,10 +1055,11 @@ impl Skill for Route {
                             && b.id < body
                             && head_on
                             && near.iter().all(|n| n.id == b.id || dist(n) > 2 * room)
-                            // One waiting its turn at a link is the queue, not one coming through; nor does
-                            // one in the queue give way.
-                            && !wait
-                            && mark_of(host, b.id).is_none()
+                            // One waiting its turn at this walk's link is the queue ahead, not one coming
+                            // through. A walker on its way to wait its turn (its leg ends at a link taken in
+                            // turns) takes part as any walker does until it is in the queue, where it stands
+                            // ahead of this (#7122): the turns stay the link's.
+                            && !queued(&*host, b.id)
                             && self.giving.is_none()
                             && !self.vain.contains(&b.id);
                         if gives {

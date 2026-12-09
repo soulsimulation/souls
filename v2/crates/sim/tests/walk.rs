@@ -1083,7 +1083,7 @@ fn crossing(arm: [usize; 4]) -> Outcome {
     let t0 = std::time::Instant::now();
     let mut ticks = 0;
     // The overlap measure, on where the bodies stand after each tick: walker-ticks walked (a walk not yet arrived,
-    // not carried across a link), and of them the ones with another centre closer than CLOSE on the same node.
+    // not carried across a link), and of them the ones with another centre closer than CLOSE that it sees (#6719).
     let (mut walked, mut close) = (0u64, 0u64);
     while ticks < cap && !c.runs.is_empty() {
         c.tick(&mut t)
@@ -1094,7 +1094,7 @@ fn crossing(arm: [usize; 4]) -> Outcome {
                 continue;
             }
             walked += 1;
-            if !c.near(r.body, CLOSE).is_empty() {
+            if !c.near(r.body, CLOSE, &t).is_empty() {
                 close += 1;
             }
         }

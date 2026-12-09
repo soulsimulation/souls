@@ -61767,7 +61767,7 @@
         },
         {
           "op": "place",
-          "def": "core/round-carpet-pack@1",
+          "def": "core/round-carpet-pack@2",
           "name": "office-f2-meeting-rug",
           "in": {
             "parent": "eden-office-1",
@@ -73644,7 +73644,7 @@
         },
         {
           "op": "place",
-          "def": "core/round-carpet-pack@1",
+          "def": "core/round-carpet-pack@2",
           "name": "big-top-ring",
           "in": {
             "parent": "region-festival-meadow-big-top",

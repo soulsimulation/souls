@@ -78,6 +78,8 @@ const ANSWER_GRACE_TICKS: i64 = 20 * TPS;
 const REST_APART_UM: i64 = 540_000;
 /// Bar 5: a walking body's centre nearer another's than this, µm.
 const WALK_APART_UM: i64 = 300_000;
+/// Reported with bar 5: two bodies whose heights differ by more than this stand on two levels (#6719).
+const LEVEL_APART_UM: i64 = 500_000;
 /// Bar 6: walked over measured, 99 in 100 at this or less, none over [`WALK_RATIO_MAX`].
 const WALK_RATIO_P99: f64 = 1.3;
 const WALK_RATIO_MAX: f64 = 2.0;
@@ -279,6 +281,9 @@ fn start_part(e: &Eden, at: &[Vec3]) -> Vec<u8> {
     ])))
     .unwrap()
 }
+
+/// A close pair at one tick: the two bodies, how far apart (mm), the tick.
+type Close = (usize, usize, i64, i64);
 
 /// What a scene walks to, found by name in the seeded world.
 struct Places {
@@ -789,7 +794,9 @@ struct Measured {
     rest_pairs: Vec<(usize, usize, i64, i64)>,
     /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first.
     walk_close: usize,
-    walk_close_first: Option<(usize, usize, i64, i64)>,
+    walk_close_first: Option<Close>,
+    /// Reported (#6719): bar 5's pair-ticks by what the two bodies were doing, and the first of each.
+    walk_close_kinds: BTreeMap<&'static str, (usize, Close)>,
     /// Bar 6: walked over measured for each done walk with no hold over 1 s, and the worst.
     ratios: Vec<f64>,
     worst_ratio: (f64, usize, String, i64),
@@ -945,7 +952,9 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             }
             let ok = matches!(tx.orders[o].answered, Some((_, Ok(()))));
             doing[body] = match (scene, verb, ok) {
-                ("indoors-12", Verb::Walk, true) if seat.is_some() => {
+                // A walk to a seat that ends after the scene sits no more: all stand when sent away (#6718: one sat
+                // three ticks before, and its away was refused for its sit).
+                ("indoors-12", Verb::Walk, true) if seat.is_some() && ordering => {
                     let place = tx.orders[o].place.clone();
                     let o2 = tx.send(t + 1, body, Verb::Sit, place, seat, BTreeMap::new(), seat);
                     Doing::Busy(o2)
@@ -1335,11 +1344,26 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         m.first_move_p95_s = first_moves[first_moves.len() * 95 / 100] as f64 / TPS as f64;
     }
     // Bars 4 and 5, and the radii pairs: tick by tick over the ticks with rows.
+    // Each body's orders by the tick sent: what it was doing at a tick is its last one sent by then (#6719).
+    let mut sent: Vec<Vec<(i64, Verb)>> = vec![Vec::new(); n];
+    for o in orders {
+        sent[o.body].push((o.sent, o.verb));
+    }
+    for v in &mut sent {
+        v.sort_by_key(|(t, _)| *t);
+    }
+    let doing = |k: usize, t: i64| -> Option<Verb> {
+        let v = &sent[k];
+        v.partition_point(|(s, _)| *s <= t)
+            .checked_sub(1)
+            .map(|i| v[i].1)
+    };
     let mut ticks: BTreeSet<i64> = tr.iter().flatten().map(|r| r.tick).collect();
     ticks.insert(end);
     let mut idx = vec![0usize; n];
     let mut pos: Vec<Vec3> = s.at.clone();
     let mut seated = vec![false; n];
+    let mut frame: Vec<Option<Id>> = vec![None; n];
     let mut moved_at = vec![0i64; n];
     let mut rest_seen: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut radii_rest: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -1354,6 +1378,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 }
                 pos[k] = r.at;
                 seated[k] = r.seated;
+                frame[k] = Some(r.frame);
                 idx[k] += 1;
             }
         }
@@ -1377,6 +1402,30 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     if d < WALK_APART_UM {
                         m.walk_close += 1;
                         m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        let kind = if (pos[a].y - pos[b].y).abs() > LEVEL_APART_UM {
+                            "on two levels"
+                        } else if [a, b]
+                            .iter()
+                            .any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise)))
+                        {
+                            "one sitting down or rising"
+                        } else if moving[a] && moving[b] {
+                            "both walking"
+                        } else {
+                            "walking by one standing"
+                        };
+                        let kind = match (frame[a] == frame[b], kind) {
+                            (true, k) => k,
+                            (false, "both walking") => "both walking, in two frames",
+                            (false, "walking by one standing") => {
+                                "walking by one standing, in two frames"
+                            }
+                            (false, k) => k,
+                        };
+                        m.walk_close_kinds
+                            .entry(kind)
+                            .or_insert((0, (a, b, d / 1000, t)))
+                            .0 += 1;
                     }
                     if d < radii {
                         m.radii_walk += 1;
@@ -1677,11 +1726,27 @@ fn reported(runs: &[Measured]) -> String {
             *refused.entry(k.clone()).or_default() += c;
         }
     }
+    let mut close: BTreeMap<&str, (usize, String)> = BTreeMap::new();
+    for m in runs {
+        for (k, (c, (a, b, mm, t))) in &m.walk_close_kinds {
+            let e = close.entry(*k).or_insert_with(|| {
+                (
+                    0,
+                    format!("bodies {a} and {b} {mm} mm, seed {}, tick {t}", m.seed),
+                )
+            });
+            e.0 += c;
+        }
+    }
+    let close: Vec<String> = close
+        .iter()
+        .map(|(k, (c, first))| format!("{k} {c} (first {first})"))
+        .collect();
     let p99 = runs.iter().map(|m| m.tick_p99_ms).fold(0.0, f64::max);
     let fm50 = runs.iter().map(|m| m.first_move_p50_s).fold(0.0, f64::max);
     let fm95 = runs.iter().map(|m| m.first_move_p95_s).fold(0.0, f64::max);
     format!(
-        "  reported: ticks off the class's surface, passages included {}; pairs nearer than their two radii at rest {} (pairs), walking {} (pair-ticks); sits asked/sat by class {:?}, refused {:?}; tick p99 {p99:.2} ms; order to first move p50 {fm50:.2} s, p95 {fm95:.2} s; faults {}, panicked {}",
+        "  reported: ticks off the class's surface, passages included {}; pairs nearer than their two radii at rest {} (pairs), walking {} (pair-ticks); sits asked/sat by class {:?}, refused {:?}; tick p99 {p99:.2} ms; order to first move p50 {fm50:.2} s, p95 {fm95:.2} s; faults {}, panicked {}; bar 5's pair-ticks by kind: {}",
         runs.iter().map(|m| m.off_ticks_all).sum::<usize>(),
         runs.iter().map(|m| m.radii_rest).sum::<usize>(),
         runs.iter().map(|m| m.radii_walk).sum::<usize>(),
@@ -1689,6 +1754,7 @@ fn reported(runs: &[Measured]) -> String {
         refused,
         runs.iter().map(|m| m.faults).sum::<u64>(),
         runs.iter().map(|m| m.panicked).sum::<u64>(),
+        close.join("; "),
     )
 }
 

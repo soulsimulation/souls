@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pinnedClient } from '../lib/pinned-client.mjs';
 import { releaseItem, UPGRADE_015X } from './deploy/ship/release-item.mjs';
 import { checkPost } from './feed.mjs';
 
@@ -39,7 +39,7 @@ test('a release that keeps the pinned client says the client is unchanged; a rai
 
 // The client's `news`, run as the client is run (K14: nothing outside v2/ imports from it), against a stand-in site that
 // serves the item; its answer is read as data.
-const CLIENT = fileURLToPath(new URL('../../v2/client/src/cli/souls.mjs', import.meta.url));
+const CLIENT = (await pinnedClient()).cli;   // the client the worlds serve (#7363)
 const news = (home) => new Promise((ok) => {
   const p = spawn(process.execPath, [CLIENT, 'news'], { cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, BRAIN_MODE: 'fake' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';

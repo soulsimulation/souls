@@ -2281,6 +2281,77 @@ fn a_soul_rows_the_harbour_rowing_boat_out_and_gets_off_at_its_landing() {
     assert!(x <= 12.7, "set down on the quay (x <= 12.7 m), at x {x} m");
 }
 
+/// #7376: a marina sailboat (marina-sailboat-6, moored at (126.6, 157.0) m beside the first pontoon) is a vehicle on
+/// deep water by its entry (`content/kinds/vehicles/sailboat.json`), so `worldd serve` gives it a course at its mooring.
+/// Born on the pontoon, a Soul sails it (`sail`: its helm, the sail raised), steers it with its hand on the tiller (the
+/// entry's `steer`, the move at its `tiller`), out over the water (`carrier:steer`), lands it at its mooring
+/// (`carrier:land`) and gets off onto the pontoon. Before, it was a ride that nobody steered: `steer` was no form of
+/// it.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_sails_a_marina_sailboat_out_steering_at_the_tiller_and_lands_it() {
+    use replica::sky::int;
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let boat = im.nodes[&facts_id(&text, "marina-sailboat-6")];
+    let other = im.nodes[&facts_id(&text, "marina-sailboat-5")];
+    let (served, mut soul, dir) =
+        serve(&facts, "124.0,155.0", "sailboat", im.nodes["world"].scope());
+    let point = |x: f64, z: f64| {
+        BTreeMap::from([(
+            1,
+            Value::Array(vec![int((x * 1e6) as i64), int((z * 1e6) as i64)]),
+        )])
+    };
+    let sailed = soul.act("eden:sail", Some(boat), BTreeMap::new());
+    println!("sail: {sailed:?}");
+    let tiller = soul.act(
+        "eden:steer",
+        Some(boat),
+        args(&[("toward", other.to_value())]),
+    );
+    println!("steer at the tiller: {tiller:?}");
+    let out = soul.act("carrier:steer", Some(boat), point(126.6, 175.0));
+    println!("steer out: {out:?}");
+    std::thread::sleep(Duration::from_secs(8));
+    let away = punt_place(&dir, boat);
+    let landed = soul.act("carrier:land", Some(boat), BTreeMap::new());
+    println!("out at {away:?} m; land: {landed:?}");
+    let mut off = Err(String::new());
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_secs(3));
+        off = soul.act("eden:rise", None, BTreeMap::new());
+        if off.as_ref().is_ok() || off.as_ref().is_err_and(|e| e != "boarding-frame-away") {
+            break;
+        }
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    let home = punt_place(&dir, boat);
+    let end = last_places(&dir);
+    println!("off: {off:?}; the boat at {home:?} m; the body {end:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    sailed.expect("took the helm from the pontoon");
+    tiller.expect("steered at the tiller");
+    out.expect("steered out: a sailboat on the water is a carrier");
+    let (_, az) = away.expect("the boat's course");
+    assert!(az > 158.0, "out over the water, at z {az} m");
+    landed.expect("landed");
+    off.expect("got off at its landing");
+    let (hx, hz) = home.expect("the boat's course");
+    assert!(
+        (hx - 126.6).abs() < 0.01 && (hz - 157.0).abs() < 0.01,
+        "back at its mooring: ({hx}, {hz}) m"
+    );
+    let (_, (frame, _, x, _)) = end.into_iter().next().expect("the body");
+    assert_eq!(frame, im.nodes["ground"], "on the ground");
+    assert!(
+        x < 126.0,
+        "set down on the pontoon side (x < 126 m), at x {x} m"
+    );
+}
+
 /// A walk to a landform or a region (a range drawn as a line, the sea, the sea's region) goes to
 /// the nearest walkable point at its edge, not to its middle, and ends facing it: a step ahead of the body is nearer
 /// it than the body is. Before, each walk aimed at the shape's middle (out on the sea, the range's ridge) and was
@@ -8221,7 +8292,7 @@ fn body_places(dir: &Path) -> BTreeMap<Id, Vec<(Id, replica::pose::Vec3)>> {
 // A real process on the real clock: the answers' seconds are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
-#[ignore = "fails: #7122, the walk back from an old-town floor ends goal-unreachable (Eden facts, see the module doc)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();
@@ -8612,4 +8683,18 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     );
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #7321: the big top's round carpet (`big-top-ring`, at (277.0, 52.0) m) is `core/round-carpet-pack@2`, whose slots
+/// match its entry `eden:round_carpet`'s (@1 had none, so no seat was registered): a Soul outside the tent's south door
+/// walks in and sits on it, and another lies down on it, each by the entry's own form. (A body born inside the tent's
+/// footprint is born on the ground outside its walls, not on its floor.)
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7321_a_soul_sits_and_lies_down_on_the_big_tops_round_carpet() {
+    let facts = facts_path();
+    let ring = facts_id_or(&facts, "big-top-ring");
+    act_in(&facts, "277.0,66.0", &ring, "eden:sit", "rugsit").expect("sat on the carpet, done");
+    act_in(&facts, "277.0,66.0", &ring, "eden:lie_down", "ruglie")
+        .expect("lay down on the carpet, done");
 }

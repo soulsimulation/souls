@@ -62,14 +62,12 @@ jobs:
           npm --prefix v2/web ci
           node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets"
           node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
-      - name: Build the served client
-        # The version the client's skill declares (v2/client/skill/SKILL.md); release-v2 stamps its own later.
-        run: |
-          version=$(sed -n 's/^  version: "\([0-9.]*\)"$/\1/p' v2/client/skill/SKILL.md)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the client's skill declares no x.y.z version"; exit 1; }
-          # The land verbs' ground model (packages/ground) rides in the client with its one dependency (#3695).
-          npm install --no-save --no-package-lock --no-audit --no-fund --prefix packages/ground zod@4.6.7
-          node v2/client/served/build.mjs --out "$RUNNER_TEMP/client" --version "$version" --pkg v2/target/wasm-load/pkg
+      - name: The served client
+        # The `soul` release v2/client/release.json pins, fetched and checked by hash (#7362), as release-v2 serves it;
+        # never built from a copy of the client. While soulsimulation/soul is internal, SOUL_READ_TOKEN reads it.
+        env:
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+        run: node v2/client/pin.mjs served --out "$RUNNER_TEMP/client"
       - name: Bundle
         run: bash v2/tools/ops/install.sh bundle "$RUNNER_TEMP/bundle" v2/target/release "$RUNNER_TEMP/page" "" "$RUNNER_TEMP/client"
       - name: SSH

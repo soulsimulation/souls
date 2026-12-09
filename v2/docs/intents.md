@@ -121,7 +121,9 @@ prove interrupted pending operations or crash replay.
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
    its run starts, its route is planned or its move starts, `{.., 3: 3, 4: intent id, 5: µs left}` (W11, #4087: not at
    the deadline it got on arrival), and its receipt or refusal follows by its own deadline. A walk's also carries
-   `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent.
+   `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent. A
+   bare sit or lie from beyond its reach walks to its place first (#7253), so it is answered in progress twice: when
+   that walk's route is planned (with its walk's deadline and expected time), then when its move starts.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.

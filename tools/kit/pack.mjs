@@ -33,12 +33,14 @@ export const SHARE = [
   'packages/ground/src',
   'tools/god-skill/recipes/furnish',
   'tools/world-launcher/owner-overview-data.mjs',   // v2/tools/origin/ops.mjs imports it
+  'tools/world-launcher/world-machines.mjs',        // v2/tools/origin/world-routes.mjs imports it (#6537)
   'v2/tools/origin',
   'v2/tools/teardown/stop.mjs',
   'v2/client/served/serve.mjs',
   'tools/entry/format.mjs',     // the client's define-activity carries these three and checks its copies (#7307)
   'tools/entry/activity.mjs',
   'packages/form-rules/placements.json',   // format.mjs reads it
+  'tools/lib/is-main.mjs',                 // format.mjs and activity.mjs import it
 ];
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -63,7 +65,7 @@ export function nextVersion(protocol, tags) {
 /** This machine's platform as the kit names it: linux-x64, darwin-arm64, … */
 export const hostPlatform = () => `${process.platform}-${process.arch}`;
 
-function shareFiles() {
+export function shareFiles() {
   const out = [];
   for (const shared of SHARE) {
     const deep = shared.endsWith('/**'), entry = deep ? shared.slice(0, -3) : shared;

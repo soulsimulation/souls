@@ -15,7 +15,8 @@
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
 #                                                      unit files) are the directory and the viewers' origin;
 #                                                      watch.tar (install.sh watch) the watcher's look (M10);
-#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198);
+#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198),
+#                                                      from the pinned client (#7361);
 #                                                      proxy.tar the front door's files (v2/tools/ops/proxy:
 #                                                      frontdoor-install.sh and what it reads, #6558);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
@@ -82,7 +83,10 @@
 #                                  release's file (frontdoor-install.sh render) and compares it with the live one
 #                                  ($CADDY_ETC/sites/soul-game.caddy): `front-door: same`, or `front-door: differs`
 #                                  with the path families (front-paths.json) the live file lacks and how many world
-#                                  lines differ, then the one root command that installs it; it never prints a line of
+#                                  lines differ, then, when they differ, the install's own checks run read only
+#                                  (frontdoor-install.sh check, #7336): one that would refuse is `warn:
+#                                  release.front-door: the install would refuse: <its line>`; then the one root
+#                                  command that installs it; it never prints a line of
 #                                  either file (the live one holds the machine's port and proxy ranges, and a run's log
 #                                  is public). move unpacks proxy.tar
 #                                  to $LIB/proxy unless it already holds that tar (its .artifact), then by
@@ -213,8 +217,6 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
-  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version"
-  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
   mkdir -p "$out/proxy"
   for t in "${FRONT_DOOR_FILES[@]}"; do cp "$(dirname "$0")/../proxy/$t" "$out/proxy/$t"; done
   COPYFILE_DISABLE=1 tar -C "$out/proxy" -cf "$out/artifacts/proxy.tar" .
@@ -227,6 +229,10 @@ bundle() {
   local stamp
   stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
+  # The chat-app connector (#7361): that same served client, unpacked (install.sh mcp).
+  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version" "$out/served"
+  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
+  rm -rf "$out/mcp"
   for t in "$out"/served/*; do
     case ${t##*/} in soul-client.json | release.json) continue ;; esac
     served+=("$(printf '{"served":"%s","version":"%s","hash":"%s","bytes":%s}' "${t##*/}" "$stamp" "$(hash "$t")" "$(wc -c < "$t" | tr -d ' ')")")
@@ -999,6 +1005,18 @@ front_door_compare() {
   rm -rf "$tmp"
   return $rc
 }
+# front_door_checks <proxy dir>: the install's own checks, read only (`frontdoor-install.sh check`, #7336): nothing when
+# they pass; when one would refuse, the line the install would refuse with (its addresses hidden), as a warning. A
+# release whose script has no check mode says its checks were not run.
+front_door_checks() {
+  local d=$1 out
+  if ! grep -q '^install | check)' "$d/frontdoor-install.sh"; then
+    echo "front-door: this release's frontdoor-install.sh has no check mode: the install's checks were not run"
+    return 0
+  fi
+  out=$(frontdoor "$d" check 2>&1) && return 0
+  echo "warn: release.front-door: the install would refuse: $(tail -1 <<< "$out" | hidden)"
+}
 # The one root command that installs the release's front door, from where its move puts it.
 front_door_command() { echo "front-door: to install it, as root, once this release's move is done: sudo bash $LIB/proxy/frontdoor-install.sh"; }
 # front-door plan|move <sha>: plan compares, read only, from the release's staged proxy.tar (not a checkout); move is
@@ -1025,6 +1043,7 @@ front_door() {
     return 1
   fi
   front_door_compare "$tmp" || rc=$?
+  [ "$rc" != 1 ] || front_door_checks "$tmp"
   rm -rf "$tmp"
   [ "$rc" != 1 ] || front_door_command
   [ "$rc" != 2 ]
