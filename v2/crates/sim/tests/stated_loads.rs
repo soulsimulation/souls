@@ -65,9 +65,9 @@ fn every_shipped_entry_reads_as_a_world_start_reads_it() {
     );
 }
 
-/// What states a load or a raise: `state.carry_crew` (or a grip's `hand_offsets_mm`) and `state.raise_crew`. Grip
-/// points and a point named `foot` alone do not, so a chest's two drawer pulls or a bed's foot are no load and no
-/// raise, while the same faults under a stated crew do not read.
+/// What states a load or a raise: `state.carry_crew`, `state.hold_crew` with a grip, or a grip's `hand_offsets_mm`;
+/// `state.raise_crew`. Grip points and a point named `foot` alone do not, so a chest's two drawer pulls or a bed's
+/// foot are no load and no raise, while the same faults under a stated crew do not read.
 #[test]
 fn only_a_stated_crew_makes_a_load_or_a_raise_that_must_read() {
     let entry = |state: &str, points: &str| {
@@ -83,6 +83,17 @@ fn only_a_stated_crew_makes_a_load_or_a_raise_that_must_read() {
     let why = Load::stated(&entry(&crew("carry_crew"), pulls))
         .expect_err("a stated load that does not read");
     assert!(why.contains("apart along its longest side"), "{why}");
+    // A crew that holds it, with grips, states a load too (the crew `Load::of` falls back on); without grips, none.
+    let why = Load::stated(&entry(&crew("hold_crew"), pulls))
+        .expect_err("a held load that does not read");
+    assert!(why.contains("apart along its longest side"), "{why}");
+    assert_eq!(
+        Load::stated(&entry(
+            &crew("hold_crew"),
+            r#""j": { "role": "joint", "at_mm": [0, 0, 0] }"#
+        )),
+        Ok(None)
+    );
     let foot = r#""foot": { "at_mm": [0, 0, 450] }"#;
     assert_eq!(Spec::stated(&entry("", foot)), Ok(None));
     let why = Spec::stated(&entry(&crew("raise_crew"), foot))

@@ -343,19 +343,20 @@ pub struct Load {
     pub grip_mid: Vec3,
 }
 
-/// Whether an entry states a load (#7136): it says how many carry it (`state.carry_crew`), or gives a grip lying hand
-/// offsets (`hand_offsets_mm`). Grip points alone do not: a thing held in one hand, a barrow's handles or a chest's
-/// drawer pulls are grips and no load, nor is a part only held where it is seated (`state.hold_crew`). An entry that
+/// Whether an entry states a load (#7136): it says how many carry it (`state.carry_crew`), or how many hold it
+/// (`state.hold_crew`, the crew [`Load::of`] falls back on) and names a grip point, or gives a grip lying hand offsets
+/// (`hand_offsets_mm`). Grip points alone do not: a thing held in one hand, a barrow's handles or a chest's drawer
+/// pulls are grips and no load; nor does a crew that holds a part with no grip where it is seated. An entry that
 /// states no load is left out by [`Load::stated`] when it does not read as one.
 pub fn states_load(entry: &Json) -> bool {
-    entry
-        .get("state")
-        .and_then(|s| s.get("carry_crew"))
-        .is_some()
-        || entry
-            .get("points")
-            .and_then(Json::obj)
-            .unwrap_or(&[])
+    let crew = |field: &str| entry.get("state").and_then(|s| s.get(field)).is_some();
+    let points = entry.get("points").and_then(Json::obj).unwrap_or(&[]);
+    crew("carry_crew")
+        || (crew("hold_crew")
+            && points
+                .iter()
+                .any(|(_, p)| p.get("role").and_then(Json::str) == Some("grip")))
+        || points
             .iter()
             .any(|(_, p)| p.get("hand_offsets_mm").is_some())
 }
