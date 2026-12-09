@@ -57,7 +57,14 @@ while [ $# -gt 0 ]; do
 done
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port <n> is needed"
 [[ "$BUILD" = unpinned || "$BUILD" =~ ^1220[0-9a-f]{64}$ ]] || die "--build is a pinned build hash"
-if [ -n "$DIRECTORY" ]; then [[ "$DIRECTORY" =~ ^(127\.0\.0\.1|localhost):[0-9]+$ ]] || die "--directory is the installed loopback directory"; fi
+# The directory: the installed one on loopback, or on another machine at its listed private address (#6539: the
+# machines list, `SOULS_MACHINES` for a stand-in), which answers only the listed machines.
+MACHINES=${SOULS_MACHINES:-$R/etc/souls/machines.json}
+listed() { [ -f "$MACHINES" ] && grep -Eq "\"address\": *\"${1//./\\.}\"" "$MACHINES"; }
+if [ -n "$DIRECTORY" ]; then
+  [[ "$DIRECTORY" =~ ^(127\.0\.0\.1|localhost):[0-9]+$ ]] || { [[ "$DIRECTORY" =~ ^([0-9.]+):[0-9]+$ ]] && listed "${BASH_REMATCH[1]}"; } \
+    || die "--directory is the installed loopback directory or a listed machine's address"
+fi
 [ "$CONFIG_ONLY" = 0 ] || [ "$DATA_ONLY" = 0 ] || die "placement modes conflict"
 [ "$DATA_ONLY" = 0 ] || [ "$START" = 0 ] || die "data placement does not start units"
 if [ "$CONFIG_ONLY" = 0 ]; then
