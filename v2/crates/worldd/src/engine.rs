@@ -511,6 +511,9 @@ pub struct Engine {
     /// The carries kept by a break-off while their landing is judged or after it was refused, nobody outside the crew
     /// under the load (#7408): a walk of the crew carries such a one on, held.
     kept_judged: BTreeSet<Id>,
+    /// The crews whose load's landing was last refused by its guard (#7408), until one is judged clear: a last
+    /// member's leave never brings such a load straight down, however old the refusal.
+    refused: BTreeSet<Id>,
     /// What each break-off kept while its landing is judged says with its set-down once it goes down (#7408: who was
     /// off its place, what the load met).
     kept_more: BTreeMap<Id, BTreeMap<u64, Value>>,
@@ -1510,6 +1513,7 @@ impl Engine {
             judges: false,
             unjudged: BTreeMap::new(),
             kept_judged: BTreeSet::new(),
+            refused: BTreeSet::new(),
             kept_more: BTreeMap::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
@@ -3907,6 +3911,7 @@ impl Engine {
             self.waiting_said.retain(|a, _| carries.contains_key(a));
             self.no_ground.retain(|a| carries.contains_key(a));
             self.unjudged.retain(|a, _| carries.contains_key(a));
+            self.refused.retain(|a| carries.contains_key(a));
             let kept = &self.kept;
             self.kept_judged.retain(|a| kept.contains_key(a));
             self.kept_more.retain(|a, _| kept.contains_key(a));
@@ -6741,12 +6746,10 @@ impl Engine {
         self.carries.keys().any(|a| self.probe_out(*a))
     }
 
-    /// Whether any place of crew `activity`'s landing was refused by its guard (#7408): a last member's leave never
-    /// brings it straight down then; it is left where it is held.
+    /// Whether crew `activity`'s landing was last refused by its guard (#7408), however long ago: a last member's leave
+    /// never brings it straight down then; it is left where it is held.
     fn landing_refused(&self, activity: Id) -> bool {
-        self.probes
-            .get(&activity)
-            .is_some_and(|p| p.iter().any(|x| matches!(x.answer, Some((_, Err(_))))))
+        self.refused.contains(&activity)
     }
 
     /// Whether crew `activity`'s landing is being judged off the clock (#7353): a probe of it out, its answer not back.
@@ -6768,6 +6771,10 @@ impl Engine {
             match answer {
                 Some(a) => {
                     self.unjudged.remove(&r.activity);
+                    match &a {
+                        Ok(()) => self.refused.remove(&r.activity),
+                        Err(_) => self.refused.insert(r.activity),
+                    };
                     if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
                         p.answer = Some((now, a));
                     }
