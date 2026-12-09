@@ -105,9 +105,10 @@ export function count(events, now = events.at(-1)?.at ?? 0) {
   const programs = [...new Set(samples.flatMap((s) => Object.keys(s.world ?? {})))];
   const memory = { daemonKb: growth((s) => s.daemon?.rssKb) };
   for (const p of programs) memory[`${p}Kb`] = growth((s) => s.world?.[p]);
-  // wakes: lines the stream printed that were not an owner's message; over budget when more than 4 in an hour or 24 in
-  // a day reached the agent (the client's own budget charges them; this counts what arrived)
-  const wakes = by('line').filter((l) => l.kind === 'wake');
+  // wakes: the turns the client started on its own (a `wake` line, or any line with a `wakeId`: a plan's end, say); over
+  // budget when more than 4 in an hour or 24 in a day reached the agent (the client's budget charges them; this counts
+  // what arrived)
+  const wakes = by('line').filter((l) => l.kind === 'wake' || /"wakeId":/.test(l.raw ?? ''));
   const overHour = wakes.filter((w) => wakes.filter((x) => x.at <= w.at && x.at > w.at - 3_600_000).length > BUDGET.hour).length;
   const overDay = wakes.filter((w) => wakes.filter((x) => x.at <= w.at && x.at > w.at - 86_400_000).length > BUDGET.day).length;
   const cmds = by('cmd');
@@ -182,7 +183,7 @@ async function treeRss(rootPid) {
   const kids = new Set([rootPid]);
   for (let grew = true; grew;) { grew = false; for (const p of procs) if (kids.has(p.ppid) && !kids.has(p.pid)) { kids.add(p.pid); grew = true; } }
   const out = {};
-  for (const p of procs) if (kids.has(p.pid) && p.pid !== rootPid && !/^(bash|sh|sleep|tail|cat)$/.test(p.name)) out[p.name] = (out[p.name] ?? 0) + p.rss;
+  for (const p of procs) if (kids.has(p.pid) && p.pid !== rootPid && !/^(bash|sh|sleep|tail|cat|\(.*\))$/.test(p.name)) out[p.name] = (out[p.name] ?? 0) + p.rss;
   return out;
 }
 const rssOf = async (pid) => { try { const { stdout } = await exec('ps', ['-o', 'rss=', '-p', String(pid)]); return Number(stdout.trim()) || null; } catch { return null; } };
