@@ -227,6 +227,17 @@
           0,
           1
         ]
+      },
+      {
+        "part": "lid",
+        "field": "open",
+        "do": "rotate",
+        "axis": "x",
+        "at": {
+          "true": -100000,
+          "false": 0
+        },
+        "over_us": 400000
       }
     ],
     "shape": {
@@ -281,10 +292,10 @@
           "kind": "sphere",
           "at": [
             -120,
-            460,
+            400,
             50
           ],
-          "r": 100,
+          "r": 80,
           "segments": 6,
           "tint": "fruit",
           "role": "fill"
@@ -293,10 +304,10 @@
           "kind": "sphere",
           "at": [
             80,
-            470,
+            410,
             -60
           ],
-          "r": 100,
+          "r": 80,
           "segments": 6,
           "tint": "fruit2",
           "role": "fill"
@@ -305,13 +316,34 @@
           "kind": "sphere",
           "at": [
             130,
-            460,
+            400,
             100
           ],
-          "r": 100,
+          "r": 80,
           "segments": 6,
           "tint": "fruit",
           "role": "fill"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            490,
+            0
+          ],
+          "size": [
+            570,
+            40,
+            470
+          ],
+          "round": 0,
+          "tint": "band",
+          "role": "lid",
+          "pivot": [
+            0,
+            490,
+            -235
+          ]
         }
       ],
       "palette": {
