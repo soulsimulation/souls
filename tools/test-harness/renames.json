@@ -169,6 +169,15 @@
       "reason": "Removed with rankCapabilities (#1921): caps --search ranks with the local catalog's find, tested in catalog.test.mjs",
       "pr": "#2033"
     },
+    {"step": "V4-web", "from": "actual retained wall artwork has a tightly fitted ordinary camera inside the real hall", "removed": true,"reason": "Compiled its fixture with the old server's GodMode, deleted with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V4-web", "from": "actual nested roof-cover fixture permits only classified roof removal from a close interior probe", "removed": true,"reason": "Compiled its fixture with the old server's GodMode, deleted with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "historical input transport resolves original SHAs in an independent Git database", "removed": true,"reason": "The transported inputs were the old server's test fixtures and the four-group collector; both left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "modal fan-out: four V5 tasks queue under the unchanged three-small plus one-large cap", "to": "modal fan-out: one large and one small group, every step in exactly one, no server shards (#2839)", "reason": "No V5 shards any more (#2839); the same check of the groups and their containers", "pr": "#7133"},
+    {"step": "V3-harness", "from": "modal fan-out: a bounded --server-files run keeps V5 and its baseline in one container", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
+    {"step": "V3-harness", "from": "known informational collisions recover only from full retained execution, preserving raw false and assertion failures", "removed": true,"reason": "The historical four-group collector recovery checked V5 shards, which left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "collection recovery fails closed on missing, altered or incomplete retained evidence", "removed": true,"reason": "The historical four-group collector recovery checked V5 shards, which left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "v5 shards are an exact, ordered, non-empty cover balanced by seconds", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
+    {"step": "V3-harness", "from": "v5 shards: unknown files weigh the median; more shards than files leaves empties at the end", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
     {
       "step": "V3-client-cli",
       "from": "\\#1268: a word in an id or name ranks above the same word in a description",
