@@ -12,6 +12,7 @@
 //   node tools/client-eval/day-soak.mjs run --out .local/day-soak/<name> [--hours 24] [--min 5m] [--max 60m]
 //     [--think 5s] [--remind 10m] [--sample 5m] [--seed <n>] [--template worlds/templates/eden-district.json]
 //     [--chaos 10m]   # a pilot only: kills the stream and the daemon in turn, to prove the replay and restart counts
+//     [--faults default|<list>] [--routine 15m]   # #7217: an owner's laptop, below
 //   node tools/client-eval/day-soak.mjs count <out>     # counts.json and counts.md again from events.jsonl
 //
 // Everything is written to <out>/events.jsonl as it happens (one JSON line each: owner message, seen on the stream,
@@ -20,6 +21,17 @@
 // What is counted (the issue's list): stalls (an owner message not closed within 60 s), hangs (a command that did not
 // return within its limit), stream ends and whether the replay after one lost anything, daemon restarts, memory and
 // disk growth of the client's daemon and of the world's programs, wakes over the budget (4 an hour, 24 a day).
+//
+// #7217, an owner's laptop is not steady. `--faults` schedules, each at its hour of the run and counted apart:
+// `sleep@<at>/<len>` (every client process stopped, SIGSTOP, and the agent with it, then continued), `drop@<at>/<len>`
+// (the network between the client and the world goes silent, then its connections are cut: fault-proxy.mjs
+// `startDropGate`), `restart@<at>` (the world stopped and started again on its folder) and `listener~<every>` (the held
+// `stream` ended as an agent app ends it, SIGTERM to its process group, and what is left of that group 2 s later).
+// `default` is DEFAULT_FAULTS. Around each the owner writes once while it lasts and once as it is lifted; the counts
+// per fault: seconds from the lift until that message is answered, what was said and never printed, what was printed
+// again after it was served. `--routine <every>` keeps a routine (`act wave` at each multiple, one-off entries with the
+// default `missed tell`); `schedule list` is read every sample, and each repeat due in a fault is counted ran, missed
+// and listed (told in an answer or a stream line), or missed and not listed.
 // Fake minds, loopback only; the run folder holds local addresses and stays local.
 import { spawn, execFile } from 'node:child_process';
 import { createServer, request } from 'node:http';
@@ -30,6 +42,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
+import { startDropGate } from './fault-proxy.mjs';
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -51,6 +64,27 @@ export function rng(seed) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+/** #7217's schedule for a day's run: two sleeps, two drops, one world restart, the listener ended every 30 minutes. */
+export const DEFAULT_FAULTS = 'sleep@2h/10m,drop@4h/30s,drop@6h/5m,sleep@8h/2h,restart@12h,listener~30m';
+const FAULT_KINDS = ['sleep', 'drop', 'restart', 'listener'];
+
+/** `sleep@2h/10m,drop@4h/30s,restart@12h,listener~30m` → [{ id, kind, at, len }] (ms from the run's start), in time
+ *  order. A listener end due while another fault (or the 2 minutes after it) lasts, or past the run's end, is left out. */
+export function parseFaults(spec, runMs) {
+  const once = [], every = [];
+  for (const part of String(spec).split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = /^([a-z]+)(?:@([^/~]+)(?:\/(.+))?|~(.+))$/.exec(part);
+    if (!m || !FAULT_KINDS.includes(m[1])) throw new Error(`a fault: sleep@2h/10m, drop@4h/30s, restart@12h, listener~30m (got ${part})`);
+    if (m[4]) every.push({ kind: m[1], every: duration(m[4]) });
+    else once.push({ kind: m[1], at: duration(m[2]), len: m[3] ? duration(m[3]) : 0 });
+  }
+  const busy = (at) => once.some((f) => at >= f.at - 60_000 && at <= f.at + f.len + 120_000);
+  const all = [...once];
+  for (const e of every) for (let at = e.every; at < runMs; at += e.every) if (!busy(at)) all.push({ kind: e.kind, at, len: 0 });
+  const n = {};
+  return all.filter((f) => f.at < runMs).sort((a, b) => a.at - b.at).map((f) => ({ id: `${f.kind}-${(n[f.kind] = (n[f.kind] ?? 0) + 1)}`, ...f }));
+}
+
 /** What the owner asks, in turn picked at random: each names the commands the agent answers it with. */
 export const ASKS = [
   { kind: 'look', text: 'What is around you right now?' },
@@ -60,6 +94,72 @@ export const ASKS = [
   { kind: 'plan', text: 'Walk to a bench, then wave from there.', words: 'bench' },
   { kind: 'remind', text: 'Remind me later to check on the garden.' },
 ];
+
+/** When each owner message was answered: closed, or an act for it accepted and under way. id → ms */
+function answeredOf(events) {
+  const answeredAt = new Map(), closedAt = new Map();
+  for (const c of events) if (c.ev === 'closed' && !closedAt.has(c.id)) closedAt.set(c.id, c);
+  for (const a of events) if (a.ev === 'answer' && a.ok !== false && a.phase === 'running' && !answeredAt.has(a.id)) answeredAt.set(a.id, a.at);
+  for (const [id, c] of closedAt) if (!answeredAt.has(id) || c.at < answeredAt.get(id)) answeredAt.set(id, c.at);
+  return answeredAt;
+}
+
+/**
+ * #7217: each fault apart. → [{ id, kind, atH, lenS, answeredS, said, lost, servedTwice, routine, left }]
+ *   answeredS: from the fault's lift (`end`) to the answer of the owner message sent as it was lifted (null: never);
+ *   said / lost / servedTwice: owner messages sent while it lasted, as it was lifted, or in the minute after; lost never
+ *     printed; servedTwice printed again after the agent served it, or twice by one stream;
+ *   routine: the routine's repeats due from its start to a minute after its lift, by the last `schedule list` read:
+ *     ran (sent), listed (missed and told in an answer or on the stream), notListed (missed, or still waiting past due,
+ *     and never told: their ids);
+ *   left: for a listener end, the processes of its group still running 2 s later.
+ */
+export function faultCounts(events, now = events.at(-1)?.at ?? 0) {
+  const t0 = events[0]?.at ?? 0;
+  const ends = new Map(events.filter((e) => e.ev === 'fault' && e.phase === 'end').map((e) => [e.id, e]));
+  const left = new Map(events.filter((e) => e.ev === 'fault-left').map((e) => [e.id, e.procs]));
+  const owner = events.filter((e) => e.ev === 'owner'), answeredAt = answeredOf(events);
+  const servedAt = new Map(), seen = new Map();
+  for (const e of events) {
+    if (e.ev === 'answer' && !servedAt.has(e.id)) servedAt.set(e.id, e.at);
+    if (e.ev === 'seen') (seen.get(e.id) ?? seen.set(e.id, []).get(e.id)).push(e);
+  }
+  const twice = (id) => { const xs = seen.get(id) ?? []; const runs = xs.map((x) => x.run); return xs.some((x) => servedAt.has(id) && x.at > servedAt.get(id)) || new Set(runs).size < runs.length; };
+  const told = new Set(events.filter((e) => e.ev === 'missed-told').flatMap((e) => e.ids ?? []));
+  const routine = events.filter((e) => e.ev === 'routine').at(-1)?.entries ?? [];
+  const secs = (ms) => (ms == null ? null : Math.round(ms / 100) / 10);
+  return events.filter((e) => e.ev === 'fault' && e.phase === 'start').map((s) => {
+    const e = ends.get(s.id), lift = e?.at ?? now;
+    const win = owner.filter((m) => m.fault === s.id || (m.at >= s.at && m.at <= lift + STALL_MS));
+    const probe = win.find((m) => m.fault === s.id && m.role === 'after');
+    const judged = win.filter((m) => now - m.at >= STALL_MS);
+    const due = routine.filter((r) => { const at = Date.parse(r.at); return at >= s.at && at <= lift + STALL_MS && at <= now; });
+    const missed = due.filter((r) => r.status !== 'sent');
+    return {
+      id: s.id, kind: s.kind, atH: Math.round(((s.at - t0) / 3_600_000) * 100) / 100, lenS: secs(lift - s.at),
+      answeredS: probe && answeredAt.has(probe.id) ? secs(answeredAt.get(probe.id) - lift) : null,
+      said: win.length, lost: judged.filter((m) => !seen.has(m.id)).length, servedTwice: win.filter((m) => twice(m.id)).length,
+      routine: { due: due.length, ran: due.length - missed.length, listed: missed.filter((r) => told.has(r.id)).length, notListed: missed.filter((r) => !told.has(r.id)).map((r) => `${r.id}:${r.status}`) },
+      ...(left.has(s.id) ? { left: left.get(s.id) } : {}),
+      ...(e?.note ? { note: e.note } : {}),
+    };
+  });
+}
+
+/** The per-fault counts as a Markdown table; listener ends summed into one row. */
+export function faultTable(fs) {
+  if (!fs.length) return '';
+  const row = (name, xs) => {
+    const ans = xs.map((f) => f.answeredS);
+    const r = xs.reduce((a, f) => ({ due: a.due + f.routine.due, ran: a.ran + f.routine.ran, listed: a.listed + f.routine.listed, notListed: [...a.notListed, ...f.routine.notListed] }), { due: 0, ran: 0, listed: 0, notListed: [] });
+    const sum = (k) => xs.reduce((a, f) => a + f[k], 0);
+    const lefts = xs.filter((f) => f.left).map((f) => f.left.length);
+    return `| ${name} | ${xs.length > 1 ? `${xs.length}×` : `${xs[0].atH} h, ${xs[0].lenS} s`} | ${ans.length > 1 ? `max ${ans.includes(null) ? 'never' : Math.max(...ans)}` : (ans[0] ?? 'never')} | ${sum('said')} / ${sum('lost')} / ${sum('servedTwice')} | ${r.due} / ${r.ran} / ${r.listed} / ${r.notListed.length}${r.notListed.length ? ` (${r.notListed.slice(0, 6).join(' ')})` : ''} | ${lefts.length ? Math.max(...lefts) : '-'} |`;
+  };
+  const listener = fs.filter((f) => f.kind === 'listener');
+  return ['| fault | when, length | answered after lift, s | said / lost / served twice | routine due / ran / missed listed / missed not listed | left running |', '|---|---|---|---|---|---|',
+    ...fs.filter((f) => f.kind !== 'listener').map((f) => row(f.id, [f])), ...(listener.length ? [row('listener ended', listener)] : [])].join('\n');
+}
 
 /**
  * The counts, from the run's events alone (so `count` gives the same numbers again). `now`: the run's end (ms).
@@ -82,9 +182,7 @@ export function count(events, now = events.at(-1)?.at ?? 0) {
   const judged = owner.filter((m) => closedAt.has(m.id) || now - m.at >= STALL_MS);
   // answered: closed, or an act for it accepted and under way (`act --for <id>` closes it at the act's end, which a long
   // walk reaches after the minute)
-  const answeredAt = new Map();
-  for (const a of answers) if (a.ok !== false && a.phase === 'running' && !answeredAt.has(a.id)) answeredAt.set(a.id, a.at);
-  for (const [id, c] of closedAt) if (!answeredAt.has(id) || c.at < answeredAt.get(id)) answeredAt.set(id, c.at);
+  const answeredAt = answeredOf(events);
   const stalls = judged.filter((m) => !answeredAt.has(m.id) || answeredAt.get(m.id) - m.at > STALL_MS);
   // the stream's runs: each end, why, and what was sent while no stream ran (the replay's work)
   const starts = by('stream-start'), ends = by('stream-end');
@@ -168,9 +266,10 @@ export function table(c) {
 
 const readEvents = (out) => readFileSync(join(out, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
 export function writeCounts(out, now) {
-  const c = count(readEvents(out), now);
+  const events = readEvents(out);
+  const c = { ...count(events, now), faults: faultCounts(events, now) };
   writeFileSync(join(out, 'counts.json'), JSON.stringify(c, null, 2) + '\n');
-  writeFileSync(join(out, 'counts.md'), table(c) + '\n');
+  writeFileSync(join(out, 'counts.md'), table(c) + (c.faults.length ? `\n\n${faultTable(c.faults)}` : '') + '\n');
   return c;
 }
 
@@ -228,18 +327,23 @@ export async function run(o) {
   const remind = o.remind ?? '10m', sampleMs = duration(o.sample ?? '5m'), seed = Number(o.seed ?? (t0 % 1e9)), random = rng(seed);
   const log = (s) => console.log(`${new Date().toISOString()} ${s}`);
   const ev = (e) => appendFileSync(join(out, 'events.jsonl'), JSON.stringify({ at: Date.now(), ...e }) + '\n');
-  ev({ ev: 'run', hours: (end - t0) / 3_600_000, min: minMs, max: maxMs, think: thinkMs, remind, seed, template: o.template ?? TEMPLATE });
+  const faults = o.faults ? parseFaults(o.faults === 'default' ? DEFAULT_FAULTS : o.faults, end - t0) : [];
+  const routineMs = o.routine ? duration(o.routine) : null;
+  ev({ ev: 'run', hours: (end - t0) / 3_600_000, min: minMs, max: maxMs, think: thinkMs, remind, seed, template: o.template ?? TEMPLATE,
+    ...(faults.length ? { faults: o.faults === 'default' ? DEFAULT_FAULTS : o.faults } : {}), ...(routineMs ? { routine: o.routine } : {}) });
 
   // the client the worlds serve, and the world
   const served = join(out, 'served');
   await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', served], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
   const release = JSON.parse(readFileSync(join(served, 'soul-client.json'), 'utf8'));
   const { startWorld, stopWorld } = await import('../playtest/arena/new-engine/world.mjs');
-  const world = await startWorld({ template: o.template ?? TEMPLATE, dir: join(out, 'world'), port: o.port ? Number(o.port) : null });
+  let world = await startWorld({ template: o.template ?? TEMPLATE, dir: join(out, 'world'), port: o.port ? Number(o.port) : null });
   // run.sh's world does not answer the client's addresses (`/v1/config`, the served files): a front answers them from
   // the served set as a world's front door does (v2/client/served/serve.mjs `answer`) and passes the rest to run.sh's
   const front = await frontFor(served, world.base);
-  const page = `${front.url}/w/${world.world}/`;
+  // the client reaches the front through a gate a network drop can silence (#7217)
+  const gate = await startDropGate({ target: front.url });
+  const page = `${gate.origin}/w/${world.world}/`;
   ev({ ev: 'world', bootMs: world.bootMs, client: release.version });
   log(`world up in ${Math.round(world.bootMs / 1000)} s; client ${release.version}`);
 
@@ -247,26 +351,41 @@ export async function run(o) {
   mkdirSync(folder, { recursive: true });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: home, BRAIN_MODE: 'fake' };
   const client = join(served, 'soul.mjs');
-  let streamChild = null, stopping = false, holdStream = 0, daemonPid = null;
+  let streamChild = null, stopping = false, holdStream = 0, daemonPid = null, listenerEnded = false, worldDown = false;
   const children = new Set();
+  // #7217's sleep: the agent sleeps with its machine. Time asleep is not counted against a command's limit.
+  let asleep = false, sleptMs = 0, sleepFrom = 0;
+  const slept = () => sleptMs + (asleep ? Date.now() - sleepFrom : 0);
+  const awake = async () => { while (asleep) await sleep(500); };
   /** One client command; every one is an event. A command past its limit is killed and counted a hang. */
-  const cli = (words, { limitMs = HANG_MS, why = null } = {}) => new Promise((ok) => {
-    const at = Date.now();
+  const cli = async (words, opts) => { await awake(); return cli1(words, opts); };
+  const cli1 = (words, { limitMs = HANG_MS, why = null } = {}) => new Promise((ok) => {
+    const at = Date.now(), s0 = slept();
     const child = spawn(process.execPath, [client, ...words.map(String)], { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
     children.add(child);
     let so = '', se = '', hung = false;
-    const t = setTimeout(() => { hung = true; child.kill('SIGKILL'); }, limitMs);
+    const t = setInterval(() => { if (Date.now() - at - (slept() - s0) > limitMs) { hung = true; clearInterval(t); child.kill('SIGKILL'); } }, 1000);
     child.stdout.on('data', (d) => { so += d; });
     child.stderr.on('data', (d) => { se += d; });
     child.on('close', (code, signal) => {
-      clearTimeout(t); children.delete(child);
+      clearInterval(t); children.delete(child);
       let answer = null;
       for (const l of so.trim().split('\n').reverse()) { try { answer = JSON.parse(l); break; } catch { /* not JSON */ } }
-      ev({ ev: 'cmd', words: words.map(String), ms: Date.now() - at, code, signal, hung, why, ok: answer?.ok ?? null, codeName: answer?.ok === false ? (answer.code ?? null) : null, ...(answer ? {} : { raw: (so + se).slice(-300) }) });
+      const asleepMs = slept() - s0;
+      if (answer?.missed?.entries?.length) ev({ ev: 'missed-told', via: why ?? words[0], ids: answer.missed.entries.map((e) => e.id).filter(Boolean) });
+      ev({ ev: 'cmd', words: words.map(String), ms: Date.now() - at - asleepMs, ...(asleepMs ? { asleepMs } : {}), code, signal, hung, why, ok: answer?.ok ?? null, codeName: answer?.ok === false ? (answer.code ?? null) : null, ...(answer ? {} : { raw: (so + se).slice(-300) }) });
       ok(answer ?? { ok: false, code: hung ? 'hung' : 'no-json', raw: (so + se).slice(-300) });
     });
   });
 
+  // #7217's faults. Every process of the client: its home or its served copy on the command line.
+  const clientPids = async () => {
+    const { stdout } = await exec('ps', ['-A', '-ww', '-o', 'pid=,pgid=,args='], { maxBuffer: 16_000_000 });
+    return stdout.trim().split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean)
+      .map(([, pid, pgid, args]) => ({ pid: +pid, pgid: +pgid, args })).filter((p) => p.pid !== process.pid);
+  };
+  const ofClient = (ps) => ps.filter((p) => p.args.includes(served) || p.args.includes(home));
+  const signal = (pids, sig) => { for (const pid of pids) { try { process.kill(pid, sig); } catch { /* gone */ } } };
   const directory = (path, body) => fetch(new URL(path, world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, test_person: owner }), signal: AbortSignal.timeout(30_000) }).then((r) => r.json());
   try {
     // pair as a person does: the agent asks, the owner approves on the page, the client starts
@@ -298,6 +417,7 @@ export async function run(o) {
         while (queue.length) {
           const line = queue.shift();
           await sleep(thinkMs);
+          await awake();
           await answer(line).catch((e) => ev({ ev: 'answer-error', id: line.id, error: String(e?.message ?? e) }));
         }
       } finally { busy = false; }
@@ -342,9 +462,11 @@ export async function run(o) {
     }
     const startStream = () => {
       if (stopping) return;
+      if (asleep) { setTimeout(startStream, 1000); return; }
       const n = ++run, at = Date.now();
       ev({ ev: 'stream-start', run: n });
-      const child = spawn(process.execPath, [client, 'stream'], { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      // its own process group, as an agent app's background shell starts it (#6434), so the app's end reaches it all
+      const child = spawn(process.execPath, [client, 'stream'], { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       streamChild = child;
       let buf = '', err = '', last = null;
       child.stdout.on('data', (d) => {
@@ -355,6 +477,7 @@ export async function run(o) {
           let l; try { l = JSON.parse(s); } catch { continue; }
           last = l;
           ev({ ev: 'line', run: n, kind: l.kind ?? null, id: l.id ?? null, replay: l.replay ?? null, ...(l.kind === 'mail' ? {} : { raw: s.slice(0, 400) }) });
+          if (/"missed"/.test(s)) { const ids = [...s.matchAll(/"(?:id|intentionId)":"(s\d+)"/g)].map((x) => x[1]); if (ids.length) ev({ ev: 'missed-told', via: 'stream', ids: [...new Set(ids)] }); }
           if (l.kind === 'mail' && l.id) { ev({ ev: 'seen', run: n, id: l.id, replay: l.replay ?? null }); queue.push(l); serveNext(); }
           else if (['wake', 'invite', 'called', 'act-end'].includes(l.kind)) { queue.push(l); serveNext(); }
         }
@@ -363,7 +486,8 @@ export async function run(o) {
       child.on('close', (code, signal) => {
         if (streamChild === child) streamChild = null;
         const ranMs = Date.now() - at;
-        ev({ ev: 'stream-end', run: n, code, signal, ranMs, why: stopping ? 'run-end' : holdStream ? 'chaos' : (last?.kind === 'expired' || /expir/.test(JSON.stringify(last ?? '')) ? 'expired' : `exit ${code ?? signal}`), last: last ? JSON.stringify(last).slice(0, 300) : null, err: err.slice(-300) });
+        ev({ ev: 'stream-end', run: n, code, signal, ranMs, why: stopping ? 'run-end' : listenerEnded ? 'listener-ended' : holdStream ? 'chaos' : (last?.kind === 'expired' || /expir/.test(JSON.stringify(last ?? '')) ? 'expired' : `exit ${code ?? signal}`), last: last ? JSON.stringify(last).slice(0, 300) : null, err: err.slice(-300) });
+        listenerEnded = false;
         if (stopping) return;
         log(`stream ${n} ended (${code ?? signal}) after ${Math.round(ranMs / 1000)} s; started again`);
         // at once, as the skill says; a stream that ends at once again waits a little, so a broken one is not a spin
@@ -373,6 +497,19 @@ export async function run(o) {
     };
     startStream();
 
+    // #7217: the routine, every --routine from now to the run's end, one-off entries with the default `missed tell`
+    const readRoutine = async () => {
+      const r = await cli(['schedule', 'list'], { why: 'routine' });
+      const entries = r?.entries ?? r?.schedule?.entries ?? [];
+      ev({ ev: 'routine', entries: entries.filter((e) => e.acts).map((e) => ({ id: e.id, at: e.at, status: e.status })) });
+    };
+    if (routineMs) {
+      const from = Date.now();
+      for (let at = from + routineMs; at < end; at += routineMs) await cli(['schedule', 'add', new Date(at).toISOString(), 'act', 'wave'], { why: 'routine' });
+      await readRoutine();
+      log(`routine: ${Math.floor((end - from) / routineMs)} repeats of a wave, every ${o.routine}`);
+    }
+
     // the owner, and the samples; until the run's end
     let nextMsg = Date.now() + Math.min(minMs, 60_000), nextSample = Date.now();
     // --chaos <every>: the pilot's proof of the counters, never a day's run. Each time, in turn: the stream killed and
@@ -380,7 +517,64 @@ export async function run(o) {
     // 10 s later (a restart, and what the held stream does meanwhile)
     const chaosMs = o.chaos ? duration(o.chaos) : null;
     let nextChaos = chaosMs ? Date.now() + chaosMs : Infinity, chaosTurn = 0;
+    const say = async (ask, extra = {}) => {
+      if (worldDown) { ev({ ev: 'owner-skipped', kind: ask.kind, why: 'world down', ...extra }); return; }
+      try {
+        const r = await directory('/v1/mailbox/put', { soul: mailSoul, text: ask.text });
+        if (!r?.id) ev({ ev: 'owner-refused', kind: ask.kind, answer: JSON.stringify(r).slice(0, 200), ...extra });
+        else { const at = Date.now(); open.set(r.id, { at, kind: ask.kind, ask }); ev({ ev: 'owner', id: r.id, kind: ask.kind, text: ask.text, ...extra }); log(`owner: ${ask.kind}${extra.fault ? ` (${extra.fault}, ${extra.role})` : ''}`); }
+      } catch (e) { ev({ ev: 'owner-error', error: String(e?.message ?? e), ...extra }); }
+    };
+    const askOf = (kind) => ASKS.find((a) => a.kind === kind);
+    const faultStart = async (f) => {
+      if (f.kind === 'sleep') {
+        const pids = ofClient(await clientPids()).map((p) => p.pid);
+        asleep = true; sleepFrom = Date.now();
+        signal(pids, 'SIGSTOP');
+        f.pids = pids;
+        ev({ ev: 'fault', phase: 'start', id: f.id, kind: f.kind, procs: pids.length });
+      } else if (f.kind === 'drop') {
+        gate.drop(true);
+        ev({ ev: 'fault', phase: 'start', id: f.id, kind: f.kind, gate: gate.stats() });
+      } else if (f.kind === 'restart') {
+        ev({ ev: 'fault', phase: 'start', id: f.id, kind: f.kind });
+        worldDown = true;
+        const port = Number(new URL(world.base).port), bootAt = Date.now();
+        await stopWorld(world);
+        world = await startWorld({ template: o.template ?? TEMPLATE, dir: join(out, 'world'), port });
+        worldDown = false;
+        f.ended = true;
+        ev({ ev: 'fault', phase: 'end', id: f.id, kind: f.kind, downMs: Date.now() - bootAt });
+        await say(askOf('look'), { fault: f.id, role: 'after' });
+      } else if (f.kind === 'listener') {
+        f.ended = true;
+        if (!streamChild || asleep || worldDown) { ev({ ev: 'fault-skipped', id: f.id, why: !streamChild ? 'no stream' : 'busy' }); return; }
+        const pgid = streamChild.pid;
+        listenerEnded = true;
+        ev({ ev: 'fault', phase: 'start', id: f.id, kind: f.kind });
+        try { process.kill(-pgid, 'SIGTERM'); } catch { /* gone */ }
+        ev({ ev: 'fault', phase: 'end', id: f.id, kind: f.kind });
+        setTimeout(async () => { const ps = await clientPids().catch(() => []); ev({ ev: 'fault-left', id: f.id, procs: ps.filter((p) => p.pgid === pgid).map((p) => p.args.replace(out, '<run>').slice(0, 160)) }); }, 2000);
+        await sleep(1000);
+        await say(askOf('look'), { fault: f.id, role: 'after' });
+      }
+    };
+    const faultEnd = async (f) => {
+      if (f.kind === 'sleep') {
+        const again = ofClient(await clientPids()).map((p) => p.pid);
+        signal([...new Set([...f.pids, ...again])], 'SIGCONT');
+        sleptMs += Date.now() - sleepFrom; asleep = false;
+        ev({ ev: 'fault', phase: 'end', id: f.id, kind: f.kind });
+      } else if (f.kind === 'drop') {
+        gate.drop(false);
+        ev({ ev: 'fault', phase: 'end', id: f.id, kind: f.kind, gate: gate.stats() });
+      }
+      await sleep(1000);
+      await say(askOf('look'), { fault: f.id, role: 'after' });
+      serveNext();
+    };
     const poll = setInterval(async () => {
+      if (worldDown) return;
       for (const [id, m] of open) {
         if (m.polling) continue;
         m.polling = true;
@@ -393,13 +587,15 @@ export async function run(o) {
     try {
       while (Date.now() < end) {
         if (Date.now() >= nextMsg) {
-          const ask = ASKS[Math.floor(random() * ASKS.length)];
-          try {
-            const r = await directory('/v1/mailbox/put', { soul: mailSoul, text: ask.text });
-            if (!r?.id) ev({ ev: 'owner-refused', kind: ask.kind, answer: JSON.stringify(r).slice(0, 200) });
-            else { const at = Date.now(); open.set(r.id, { at, kind: ask.kind, ask }); ev({ ev: 'owner', id: r.id, kind: ask.kind, text: ask.text }); log(`owner: ${ask.kind}`); }
-          } catch (e) { ev({ ev: 'owner-error', error: String(e?.message ?? e) }); }
+          await say(ASKS[Math.floor(random() * ASKS.length)]);
           nextMsg = Date.now() + minMs + random() * (maxMs - minMs);
+        }
+        for (const f of faults) {
+          const at = t0 + f.at;
+          if (!f.started && Date.now() >= at) { f.started = true; log(`fault: ${f.id}`); await faultStart(f); }
+          // the owner writes once while it lasts (half-way, at most a minute in), from another device
+          if (f.started && !f.ended && !f.said && f.len && Date.now() >= at + Math.min(f.len / 2, 60_000)) { f.said = true; await say(askOf('look'), { fault: f.id, role: 'during' }); }
+          if (f.started && !f.ended && Date.now() >= at + f.len) { f.ended = true; log(`fault over: ${f.id}`); await faultEnd(f); }
         }
         if (Date.now() >= nextChaos) {
           nextChaos += chaosMs;
@@ -408,8 +604,9 @@ export async function run(o) {
           else if (what === 'daemon' && daemonPid) { ev({ ev: 'chaos', what, pid: daemonPid }); try { process.kill(daemonPid, 'SIGKILL'); } catch { /* gone */ } nextMsg = Date.now() + 10_000; }
           log(`chaos: ${what}`);
         }
-        if (Date.now() >= nextSample) {
-          nextSample += sampleMs;
+        if (Date.now() >= nextSample && !asleep && !worldDown) {
+          nextSample = Math.max(nextSample + sampleMs, Date.now());
+          if (routineMs) await readRoutine();
           const st = await cli(['status'], { why: 'sample' });
           const daemons = await cli(['daemons'], { why: 'sample' });
           const pid = st?.daemon?.pid ?? st?.pid ?? (daemons?.daemons ?? []).find((d) => d.pid)?.pid ?? null;
@@ -423,14 +620,18 @@ export async function run(o) {
       }
       // the last messages get their minute
       for (const until = Date.now() + STALL_MS + 5000; open.size && Date.now() < until;) await sleep(1000);
+      if (routineMs) await readRoutine();
     } finally { clearInterval(poll); }
   } finally {
     stopping = true;
-    streamChild?.kill('SIGTERM');
+    if (asleep) { signal(ofClient(await clientPids().catch(() => [])).map((p) => p.pid), 'SIGCONT'); asleep = false; }
+    gate.drop(false);
+    if (streamChild) { try { process.kill(-streamChild.pid, 'SIGTERM'); } catch { streamChild.kill('SIGTERM'); } }
     for (const c of children) c.kill('SIGKILL');
     await cli(['quit'], { limitMs: 30_000 }).catch(() => null);
     await stopWorld(world);
     front.close();
+    await gate.close();
     ev({ ev: 'end' });
     const c = writeCounts(out, Date.now());
     console.log(table(c));
@@ -444,5 +645,5 @@ if (isMain(import.meta.url)) {
   const opt = Object.fromEntries(argv.flatMap((a, i) => (a.startsWith('--') ? [[a.slice(2), argv[i + 1]]] : [])));
   if (verb === 'run' && opt.out) await run(opt).catch((e) => { console.error(e); process.exitCode = 1; });
   else if (verb === 'count' && argv[0]) console.log(table(writeCounts(resolve(argv[0]))));
-  else { console.error('usage: day-soak.mjs run --out <dir> [--hours 24] [--min 5m] [--max 60m] [--think 5s] [--remind 10m] [--sample 5m] [--seed n] | count <dir>'); process.exitCode = 2; }
+  else { console.error('usage: day-soak.mjs run --out <dir> [--hours 24] [--min 5m] [--max 60m] [--think 5s] [--remind 10m] [--sample 5m] [--seed n] [--faults default|<list>] [--routine 15m] | count <dir>'); process.exitCode = 2; }
 }

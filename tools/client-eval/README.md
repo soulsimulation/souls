@@ -84,5 +84,21 @@ node tools/client-eval/day-soak.mjs run --out .local/day-soak/pilot --hours 1 --
 node tools/client-eval/day-soak.mjs count .local/day-soak/<name>   # counts.json and counts.md again from events.jsonl
 ```
 
+An owner's laptop is not steady (#7217). `--faults default` adds, each at its hour and counted apart: the machine
+asleep (every client process stopped) for 10 minutes and for 2 hours, the network dropped for 30 seconds and for 5
+minutes (`fault-proxy.mjs` `startDropGate`, between the client and its world), the world restarted once, and the
+listener ended as an agent app ends it (SIGTERM to its process group) every 30 minutes; `--faults` also takes a list
+(`sleep@2h/10m,drop@4h/30s,restart@12h,listener~30m`). `--routine 15m` keeps a routine of waves. Per fault,
+`counts.md`'s second table gives the seconds from its lift until the owner's next message is answered, what was said
+and lost or served twice, the routine's repeats due and how many ran, were missed and listed, or missed and not listed,
+and what a listener's end left running.
+
+```sh
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/<name> --hours 24 --remind 20m --faults default --routine 15m
+# a pilot of each fault, shortened
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/faults-pilot --hours 0.4 --min 2m --max 5m --remind 3m --sample 1m \
+  --routine 2m --faults 'sleep@3m/3m,drop@8m/30s,drop@11m/90s,restart@15m,listener~4m'
+```
+
 The run folder (`events.jsonl`, `counts.json`, `counts.md`, the world and the client's home) holds local addresses
 and stays local; `counts.md` is the table for the issue, checked with `node tools/proof/publication.mjs` first.
