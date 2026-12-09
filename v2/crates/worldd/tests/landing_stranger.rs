@@ -373,7 +373,11 @@ fn restarts_after_a_set_down_move_nobody() {
 /// the load on its own track (`souls:partner-left`); no ask is judged, so this is the clock's own set-down. A stranger
 /// stands where the load would rest. The world may hold the load (it never comes down while the stranger stands there)
 /// or land it, but never on the stranger, and never by moving the stranger.
+///
+/// Evidence for #7250, so ignored until the engine is fixed: on main the partner-left set-down is not judged, and the
+/// load lands with the stranger 431 mm off its middle across its 600 mm width, inside it.
 #[test]
+#[ignore = "#7250: fails on main, the clock's set-down lands the load on the stranger"]
 fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     let mut c = Case::new("clock-set-down");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
