@@ -1037,7 +1037,6 @@ fn both_carriers_leaving_at_once_set_the_load_down() {
     let mut c = Case::new("both-leave");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
-    let (_, _, held) = where_is(&c.w, c.nodes["crate"]);
     c.hands[0].send_to("activity:leave", Some(crew), BTreeMap::new());
     c.hands[1].send_to("activity:leave", Some(crew), BTreeMap::new());
     for hand in [0, 1] {
@@ -1053,8 +1052,6 @@ fn both_carriers_leaving_at_once_set_the_load_down() {
         assert!(Instant::now() < end, "the crate never came down");
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert!(
-        rest.y < held.y - 200_000,
-        "set down, not left where it was held: {rest:?}, held at {held:?}"
-    );
+    // On the ground at its foot, not left on it at the height it was held (as a load with nowhere clear is).
+    assert!(rest.y < 100_000, "set down, not left where it was held: {rest:?}");
 }
