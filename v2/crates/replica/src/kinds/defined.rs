@@ -63,10 +63,12 @@ pub const TIMER_LEAST_US: i64 = 50_000;
 /// The farthest a creator's place for a body is boarded from (`board_mm`, #6877): content's farthest, a boat moored off
 /// a bank. The world's search for clear ground to board from grows with it (`worldd::places::board_from`).
 pub const BOARD_MOST_MM: i64 = 4_000;
-/// The sections of a record: those the kind loader numbers, and those beside its meaning.
-const SECTIONS: [&str; 15] = [
-    "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "looks", "text", "card",
+/// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
+/// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
+/// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
+const SECTIONS: [&str; 18] = [
+    "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
+    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -230,13 +232,13 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
             format!("{} bytes, over {ENTRY_MOST}", bytes.len()),
         ));
     }
-    // The meaning the kind loader reads: the record less its forms and what sits beside it.
+    // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
     let meaning = Json::Obj(
         entry
             .obj()
             .unwrap_or(&[])
             .iter()
-            .filter(|(k, _)| !["forms", "looks", "text", "card"].contains(&k.as_str()))
+            .filter(|(k, _)| !["forms", "roles", "looks", "text", "card"].contains(&k.as_str()))
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
                 let v = match (k.as_str(), v) {
@@ -940,6 +942,51 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(rows));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #7307: an activity written as a short file (`tools/entry/activity.mjs`, first key `from`) is defined as it is
+    /// written, in the creator's own namespace: its roles and how-tos with it, and its meaning the loader's.
+    #[test]
+    fn an_activity_from_a_short_file_is_defined_with_its_roles() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+        let mut read_ = 0;
+        for group in std::fs::read_dir(dir).unwrap() {
+            for f in std::fs::read_dir(group.unwrap().path())
+                .into_iter()
+                .flatten()
+            {
+                let path = f.unwrap().path();
+                let text = std::fs::read_to_string(&path).unwrap();
+                if !text.starts_with("{\n  \"from\": ") {
+                    continue;
+                }
+                let mut entry = json::parse(&text).unwrap();
+                let Json::Obj(o) = &mut entry else { panic!() };
+                for (k, v) in o.iter_mut() {
+                    if k == "kind" {
+                        let name = v.str().unwrap().split_once(':').unwrap().1.to_owned();
+                        *v = Json::s(&format!("yard:{name}"));
+                    }
+                }
+                // A written entry may stand a body off the thing, which a creator's place may not (#6877): refused by
+                // that rule alone, never for a section.
+                let d = match read(entry.to_json().as_bytes(), &|_| false) {
+                    Ok(d) => d,
+                    Err(("kind.place-outside", _)) => continue,
+                    Err(e) => panic!("{}: {e:?}", path.display()),
+                };
+                assert!(d.entry.get("roles").is_some() && d.entry.get("from").is_some());
+                read_ += 1;
+            }
+        }
+        assert!(read_ >= 3, "the short files' entries: {read_}");
+        let unknown =
+            r#"{"format": "souls-entry/1", "kind": "yard:x", "owner": "thing", "stock": {}}"#;
+        assert_eq!(
+            read(unknown.as_bytes(), &|_| false).err().map(|e| e.0),
+            Some("kind.invalid"),
+            "a section a creator's kind cannot hold is still refused"
+        );
     }
 
     #[test]
