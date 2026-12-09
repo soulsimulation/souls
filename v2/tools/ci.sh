@@ -5,8 +5,9 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-edit,
-# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim, facts-worldd-0 or facts-worldd-1 (ci-scope.mjs JOBS,
-# the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in the daily and manual full runs). No argument
+# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0, facts-sim-1, facts-worldd-0, facts-worldd-1 or
+# facts-worldd-2 (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
+# the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -14,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim | facts-worldd-0 | facts-worldd-1 | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-0 | facts-sim-1 | facts-worldd-0 | facts-worldd-1 | facts-worldd-2 | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -180,9 +181,10 @@ tests_worldd_slots() {
 }
 
 # The tests that read a world's exported facts file (#6365): every test ignored with a reason starting `needs ... facts`,
-# chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: a leg for sim, and
-# two for worldd (facts-worldd-0, -1), each every other chosen test: in one leg tests/eden.rs alone took about 31 minutes
-# on a hosted runner and the leg hit the 45-minute limit (7 Dec). A measure or a timing over the same files starts its reason "a measure:" and is left out;
+# chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: two legs for sim and
+# three for worldd (facts-<crate>-<k>), each every second or third chosen test: on a hosted runner sim's in one leg took
+# 44 minutes (tests/g3b.rs 26 of them), and worldd's hit the 45-minute limit in one leg (tests/eden.rs about 31 minutes)
+# and in two (8 Dec). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
 # The three files the tests read by default, made by the repository's own export from the committed templates
 # (v2/tools/import-eden/README.md); it imports the workspace's packages, so these legs run the pnpm install.
@@ -208,7 +210,7 @@ facts_names() {
 # full paths, `--exact`: the crate's ignored tests as cargo lists them, those whose last segment is a chosen name. The
 # attributes, the names, the paths and the tests cargo ran must all be the same count, or the step fails.
 tests_facts() {
-  local crate=$1 part=$2 attrs names n paths p log ran failing= dir set_aside aside line k of
+  local crate=$1 part=$2 attrs names n paths p log ran failed failing= dir set_aside aside line k of
   shift 2 # part: k/n, this leg runs the chosen tests k, k+n, ... in cargo's order (0/1: all); the rest: cargo's options
   k=${part%/*} of=${part#*/}
   attrs=$(grep -rE '#\[ignore = "needs [^"]*facts' "crates/$crate" | wc -l | tr -d ' ')
@@ -228,14 +230,17 @@ tests_facts() {
   echo "v2: facts-$crate: part $part runs $n of them"
   # The tests with no default path read these (absolute: a test runs in its crate's folder): Eden, and the Mars campus.
   dir=$(cd .. && pwd)/.local/import-eden
-  export COVER_FACTS=$dir/eden-2026.facts.json,$dir/mars-two.facts.json FACTS=$dir/eden-2026.facts.json
+  export COVER_FACTS=$dir/eden-2026.facts.json,$dir/mars-two.facts.json FACTS=$dir/eden-2026.facts.json \
+    EDEN_FACTS=$dir/eden-2026.facts.json
   log=$(mktemp)
+  # step returns its last echo's status, not cargo's: a failure is read from the log (a failed test, or fewer ran).
   # shellcheck disable=SC2086 # one filter per test
   step "tests-facts-$crate" bash -c 'set -o pipefail
     cargo test -p "$1" $3 --locked --no-fail-fast -- --ignored --exact ${@:4} 2>&1 | tee "$2"' _ "$crate" "$log" "$*" $paths ||
     failing=1
-  ran=$(sed -n 's/^test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed;.*/\1 \2/p' "$log" |
-    awk '{ s += $1 + $2 } END { print s + 0 }')
+  read -r ran failed < <(sed -n 's/^test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed;.*/\1 \2/p' "$log" |
+    awk '{ s += $1 + $2; f += $2 } END { print s + 0, f + 0 }')
+  [[ $failed == 0 ]] || failing=1
   rm -f "$log"
   aside=$(grep -rhE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | wc -l | tr -d ' ')
   set_aside=$(grep -rhoE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
@@ -577,9 +582,8 @@ if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 if on worldd-rack && [[ -n $full ]]; then tests_worldd_rack; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
-if on facts-sim && [[ -n $full ]]; then tests_facts sim 0/1 --release; fi
-if on facts-worldd-0 && [[ -n $full ]]; then tests_facts worldd 0/2 --release; fi
-if on facts-worldd-1 && [[ -n $full ]]; then tests_facts worldd 1/2 --release; fi
+for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
+for k in 0 1 2; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/3" --release; fi; done
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
