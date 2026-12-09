@@ -122,7 +122,10 @@ impl Client {
                 .iter()
                 .map(|v| if let Value::Uint(n) = v { *n } else { 0 })
                 .collect()),
-            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
+            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
+                println!("{verb} refused: {a:?}");
+                Err(t.as_str().to_owned())
+            }
             other => panic!("an answer: {other:?}"),
         }
     }
@@ -8612,4 +8615,17 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     );
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #7321: the big top's round carpet (`big-top-ring`, at (277.0, 52.0) m) names the entry `eden:round_carpet` and its
+/// def declares no slots of its own: it takes the entry's seats as the entry places them, so a Soul beside it sits on
+/// it, and another lies down on it, each by the entry's own form.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7321_a_soul_sits_and_lies_down_on_the_big_tops_round_carpet() {
+    let facts = facts_path();
+    let ring = facts_id_or(&facts, "big-top-ring");
+    act_in(&facts, "280.0,54.0", &ring, "eden:sit", "rugsit").expect("sat on the carpet, done");
+    act_in(&facts, "280.0,54.0", &ring, "eden:lie_down", "ruglie")
+        .expect("lay down on the carpet, done");
 }
