@@ -2222,6 +2222,59 @@ fn a_rise_lands_clear_of_the_next_places_way() {
     );
 }
 
+/// Body 0 seated in the chair rises to its contact, with a second chair added first when `across` is set: turned a
+/// quarter, its way into its place (from its stand point to its seat) runs through the chair's stand point, so every
+/// point the rise may land on lies within a landing room of it. Whether the rise was handed off, whether the body
+/// climbed out, and where it lands.
+fn rise_across_a_way(across: bool) -> (bool, bool, Vec3) {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    if across {
+        let facing = Quat::from_yaw_mdeg(90_000).expect("a quarter turn");
+        let [x, z] = chair().stand;
+        let d = facing.rotate(Vec3::new(x, 0, z)).expect("turned");
+        let mine = w.slots.place(w.chair).unwrap().stand().unwrap();
+        let next = w.mint.mint().expect("id");
+        w.slots
+            .add(PlaceAt {
+                thing: next,
+                point: Vec3::new(mine.x - d.x / 2, chair().height, mine.z - d.z / 2),
+                place: chair(),
+                facing,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+    }
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    let climbed = w.slots.climbs().into_iter().any(|cl| cl.body == b);
+    (matches!(handed, Some(Ok(_))), climbed, landing(&mut w, b))
+}
+
+/// #6718 (review of #7355): with no point clear of another seat's way to land on, a rise lands as it did before: where
+/// it lands with no such seat, never climbed out or refused for the way.
+#[test]
+fn a_rise_with_no_point_clear_of_a_way_lands_as_before() {
+    // Every point a rise may land on lies within its bound of the stand point: under a landing room of the way.
+    assert!(
+        super::rise_bound(STANDARD_BUILD) < crate::controller::LANDING_ROOM,
+        "no point clear of the way"
+    );
+    let (handed, climbed, alone) = rise_across_a_way(false);
+    assert!(handed && !climbed, "alone, it rises beside its place");
+    let (handed, climbed, across) = rise_across_a_way(true);
+    assert!(handed, "the rise is handed off");
+    assert!(!climbed, "never climbed out for the way");
+    assert_eq!(
+        (across.x, across.z),
+        (alone.x, alone.z),
+        "where it lands alone"
+    );
+}
+
 /// #6995: a body is marked among the near where it is held, its place's point on the floor, whether it sat there or a
 /// restart handed it back in: one path. Before, a restart handed it in with its mark left where it had been added
 /// standing; added at the chair's stand point, it took the landing of the chair's own rise, which climbed out instead.

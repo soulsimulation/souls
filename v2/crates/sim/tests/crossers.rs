@@ -7,8 +7,10 @@
 mod common;
 
 use common::{humanoid, id, stand, walk};
+use replica::bodies::{Class, SkillShape, Want};
+use replica::encode::Name;
 use replica::ids::Id;
-use replica::pose::Vec3;
+use replica::pose::{Frame, Vec3};
 use sim::host::Runner;
 use sim::walk::World;
 use sim::walk::town::Town;
@@ -146,4 +148,81 @@ fn i6719_a_body_crossing_a_link_is_seen_from_either_side_in_the_seers_frame() {
     assert!(crossing(&c, id(1)), "carried out across the link");
     assert!(c.controller.remove(id(1)), "removed");
     assert!(!crossing(&c, id(1)), "a body removed is no crosser");
+}
+
+/// #7406: a walker on one walked surface is told truly where a body on another is when that body is seated or has
+/// risen. Seated, its position is in its slot's frame; it is seen at its place's point on the floor (where the near
+/// index holds it, #6995) brought into the walker's frame, not at the slot frame's origin carried by the floor's frame.
+/// Risen, it is seen where it stands. On N2's test world: a body sits inside the building, on its ground floor, and a
+/// walker stands on the open ground outside.
+#[test]
+fn i7406_a_seated_or_risen_body_across_a_frame_is_seen_where_it_is() {
+    let (t, nodes) = common::town(b"souls/crossers-test/1");
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let (seat, rise) = (
+        Vec3::new(1_000_000, 0, -3_000_000),
+        Vec3::new(-1_000_000, 0, -2_000_000),
+    );
+    let mut c = Runner::new(TICK);
+    c.add_body(
+        humanoid(),
+        stand(&t, id(1), ground, Vec3::new(-40_000_000, 0, 30_000_000)),
+    )
+    .expect("the walker outside");
+    c.add_body(humanoid(), stand(&t, id(2), floor, seat))
+        .expect("the one inside");
+    let legs = c
+        .controller
+        .claim(
+            id(2),
+            &SkillShape {
+                name: Name::new("souls:seated").unwrap(),
+                claims: vec![Want::All(Class::Locomotion)],
+                blocks: vec![],
+                cancelled_by: vec![],
+            },
+        )
+        .expect("the legs");
+    // Held in a chair's slot, 450 mm up in the slot's frame, and marked among the near at the seat on the floor.
+    let chair = Frame {
+        node: id(50),
+        slot: Some(0),
+    };
+    c.controller
+        .slot_in_at(id(2), legs, chair, Vec3::new(0, 450_000, 0), 0)
+        .expect("seated");
+    assert!(
+        c.controller.mark_held(id(2), floor, [seat.x, seat.z]),
+        "marked held"
+    );
+    let seen = |c: &Runner| {
+        let near = c.near(id(1), 200_000_000, &t);
+        let it = near
+            .iter()
+            .find(|n| n.id == id(2))
+            .unwrap_or_else(|| panic!("the body inside is seen from outside: {near:?}"));
+        (it.position.x, it.position.z)
+    };
+    let truly = |p: Vec3| {
+        let q = up_to(&t.tree, ground, floor, p);
+        (q.x, q.z)
+    };
+    let close =
+        |a: (i64, i64), b: (i64, i64)| (a.0 - b.0).abs() <= 1_000 && (a.1 - b.1).abs() <= 1_000;
+    let (sat, want) = (seen(&c), truly(seat));
+    println!("#7406 seated: seen at {sat:?}, sits at {want:?} (the ground's frame, µm)");
+    assert!(
+        close(sat, want),
+        "seen where it sits: {sat:?}, not {want:?}"
+    );
+    // Risen: stood at another point of the floor, seen there.
+    c.controller
+        .stand(id(2), legs, stand(&t, id(2), floor, rise), 0)
+        .expect("stood");
+    let (stood, want) = (seen(&c), truly(rise));
+    println!("#7406 risen: seen at {stood:?}, stands at {want:?}");
+    assert!(
+        close(stood, want),
+        "seen where it stands: {stood:?}, not {want:?}"
+    );
 }

@@ -612,6 +612,9 @@ mcp_files() {
   cp "$HERE/proxy/mcp-worlds.mjs" "$out/ops/proxy/"
   cp "$HERE/../origin/world-routes.mjs" "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/origin/"
   printf 'MCP_VERSION=%s\n' "$version" > "$out/version.env"
+  # The client unpacks a person's home private (its folders 0700); the release unpacks mcp.tar as root, and the unit
+  # runs as souls, which then could not read app/ and never answered (0.159's move: 000). Readable by all, written by none.
+  chmod -R a+rX,go-w "$out"
 }
 
 # release.sh `appearance binding`'s tool (#6798), as each release (release.sh bundle, into ops/appearance) carries it:
