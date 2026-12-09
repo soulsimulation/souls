@@ -811,25 +811,32 @@ impl Building {
                     } else {
                         facing
                     };
-                    if let Some(e) = joined(&pick, o.ground) {
-                        // No ground across from the floor's end: the floor's end is one of its meets on the patch
-                        // across from the ground's, when one is.
-                        if none_facing
-                            && let (Ok(ga), Ok(gb)) = (back(&o.place, e.a), back(&o.place, e.b))
-                        {
-                            let end = |m: &Meet| End {
-                                floor,
-                                a: um(m.a),
-                                b: um(m.b),
-                            };
-                            if let Some(m) = ms.iter().find(|m| {
-                                m.side == -s
-                                    && on_patch(patch, end(m).middle(), MEET_ON)
-                                    && across(ga, gb, m)
-                            }) {
-                                ends[1 - k] = Some(end(m));
-                            }
+                    // No ground across from the floor's end: the floor's end is one of its meets on the patch across
+                    // from the ground's; where none is, the doorway has no ground beyond it for this body
+                    // (`link-end-off-ground`), never a crossing along its edge.
+                    let faced = joined(&pick, o.ground).filter(|e| {
+                        if !none_facing || floor_end.is_none() {
+                            return true;
                         }
+                        let (Ok(ga), Ok(gb)) = (back(&o.place, e.a), back(&o.place, e.b)) else {
+                            return false;
+                        };
+                        let end = |m: &Meet| End {
+                            floor,
+                            a: um(m.a),
+                            b: um(m.b),
+                        };
+                        let found = ms.iter().find(|m| {
+                            m.side == -s
+                                && on_patch(patch, end(m).middle(), MEET_ON)
+                                && across(ga, gb, m)
+                        });
+                        if let Some(m) = found {
+                            ends[1 - k] = Some(end(m));
+                        }
+                        found.is_some()
+                    });
+                    if let Some(e) = faced {
                         // At the height of the open ground beside the floor's end, in the ground's frame.
                         let y = ends[1 - k]
                             .and_then(|f| o.place.point(f.middle()).ok())
