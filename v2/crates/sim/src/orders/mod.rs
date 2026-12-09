@@ -58,8 +58,12 @@ type R<T> = Result<T, Refusal>;
 /// The longest an order may run, µs of world time: one hour, the silence after which the world winds a body down
 /// (B16). `v2/docs/intents.md` states none; proposed here.
 pub const LONGEST: Micros = 3_600_000_000;
-/// A follow's band when the intent names none, µm: nearest and furthest along the leader's trail.
-pub const BAND: (i64, i64) = (1_000_000, 2_500_000);
+/// A follow's band when the intent names none, µm: the gap it keeps (nearest) and the bound past which it catches
+/// up (furthest), along the leader's trail (#7183).
+pub const BAND: (i64, i64) = (1_200_000, 2_500_000);
+/// The least gap a follow may keep, µm: the walking clearance, two bodies' room and the slack a step keeps on top
+/// (`skills::route`). A nearer gap is refused (#7183).
+pub const GAP_LEAST: i64 = 2 * skills::route::ROOM + skills::route::SLACK;
 /// The farthest a follow's place may be from its leader, µm, beside or at an offset on either axis: well past a crew's
 /// widest span, and far from where a step's sum could overflow.
 pub const PLACE_MOST: i64 = 20_000_000;
@@ -194,6 +198,9 @@ struct Open {
     last: Option<ControllerInput>,
     /// The way refusal its queue last waited for (P4e), so [`WAITS`] is written when it changes.
     waits: Option<Refusal>,
+    /// A follow the world has paused while it walks the body after its leader by a planned walk (#7183): no skill
+    /// runs and no driver holds the legs; its record stays open until the world takes it up again or ends it.
+    paused: bool,
 }
 
 struct Line {
@@ -315,6 +322,10 @@ pub fn read(intent: &Intent, id: Id, now: Micros) -> R<Order> {
                 },
                 Some(_) => return bad("a turn is [goal x, goal z, x, z] µm"),
             };
+            // A gap is kept along the trail only: beside or at a place, the band is not read (#7183).
+            if beside.is_none() && at.is_none() && near.is_some_and(|n| n < GAP_LEAST) {
+                return bad("a gap is at least the walking clearance, 315000 µm");
+            }
             match (near, far) {
                 (Some(n), Some(f)) if 0 <= n && n <= f => What::Follow {
                     leader: node()?,
@@ -433,6 +444,76 @@ impl Orders {
     /// Every open order, by body.
     pub fn opened(&self) -> impl Iterator<Item = &Order> {
         self.open.values().map(|o| &o.order)
+    }
+
+    /// Whether `body`'s open order is a follow the world has paused ([`Orders::pause`]).
+    pub fn paused(&self, body: Id) -> bool {
+        self.open.get(&body).is_some_and(|o| o.paused)
+    }
+
+    /// Pauses `body`'s open follow along a trail (not beside, not at a place) while the world walks the body after
+    /// its leader by a planned walk, the leader standing on another node (#7183: through a doorway, up a stair, which
+    /// a trail never crosses). Its skill stops and its legs are released for the walk; its record stays open, so
+    /// expiry, a leader gone and a cancel still end it. False, and nothing changed, for any other order.
+    pub fn pause(&mut self, c: &mut Controller, body: Id) -> bool {
+        let Some(o) = self.open.get_mut(&body) else {
+            return false;
+        };
+        if o.paused
+            || !matches!(
+                o.order.what,
+                What::Follow {
+                    beside: None,
+                    at: None,
+                    ..
+                }
+            )
+        {
+            return false;
+        }
+        o.paused = true;
+        o.last = None;
+        let driver = o.driver;
+        self.runs.retain(|r| !(r.body == body && r.driver == driver));
+        let _ = c.release(body, driver);
+        true
+    }
+
+    /// Takes `body`'s paused follow up again from where the body stands, its trail begun afresh under a new driver
+    /// (#7183). A claim refused (another skill holds the legs) is returned and leaves it paused.
+    pub fn unpause(&mut self, c: &mut Controller, body: Id) -> R<()> {
+        let Some(o) = self.open.get(&body).filter(|o| o.paused) else {
+            return refuse("order-not-paused", show(body));
+        };
+        let What::Follow {
+            leader,
+            band,
+            beside,
+            at,
+            turn,
+        } = o.order.what.clone()
+        else {
+            return refuse("order-not-paused", show(body));
+        };
+        let skill: Box<dyn Skill> =
+            Box::new(follow(leader, band, beside, at, turn, o.order.expires).with_arrival(o.arrival));
+        let driver = c.claim(body, &skill.shape())?;
+        if let Some(o) = self.open.get_mut(&body) {
+            o.paused = false;
+            o.driver = driver;
+        }
+        self.runs.push(Run {
+            body,
+            driver,
+            skill,
+        });
+        Ok(())
+    }
+
+    /// Ends `body`'s open order by `reason` (the world's own end of a paused follow whose walk after its leader was
+    /// refused or ended short, #7183): its [`ORDER_ENDED`] effect names the reason.
+    pub fn end_by(&mut self, c: &mut Controller, w: &dyn Where, body: Id, reason: &str, now: Micros) {
+        self.end(c, w, body, reason, now);
     }
 
     /// The line for the slot of `slot`, head first.
@@ -696,6 +777,7 @@ impl Orders {
                 driver,
                 last: None,
                 waits: None,
+                paused: false,
             },
         );
         Ok(())
@@ -787,7 +869,8 @@ impl Orders {
             .open
             .iter()
             .filter(|(b, o)| {
-                !c.claims(**b)
+                !o.paused
+                    && !c.claims(**b)
                     .is_some_and(|cl| cl.running().contains_key(&o.driver))
             })
             .map(|(b, _)| *b)
