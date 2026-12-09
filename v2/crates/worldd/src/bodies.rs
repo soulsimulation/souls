@@ -418,9 +418,15 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
 /// K18c, #3176). What a restart builds its bodies at.
 pub type Placed = BTreeMap<Id, (Pose, Option<Stance>)>;
 
+/// Where the log last had each body held in a seat's place away from that place's spot (#7265): moving over from it,
+/// or gliding back to it. A restart hands it back to that place ([`Bodies::seat_placed`]).
+pub type HeldFrom = BTreeMap<Id, u32>;
+
 /// The bodies whose pose changed since the tick's record last read them, a seated one with its stance, one on a link
-/// (a stair, a ladder) with the link and how far along it, in millionths (FOR-FABLE 8) ([`Bodies::moved`]).
-pub type MovedRows = Vec<(Id, Pose, Option<Stance>, Option<(Id, u32)>)>;
+/// (a stair, a ladder) with the link and how far along it, in millionths (FOR-FABLE 8), one moving over to another
+/// place of its thing, or a seated one away from its place's spot, with the place it is held in (#7265)
+/// ([`Bodies::moved`]).
+pub type MovedRows = Vec<(Id, Pose, Option<Stance>, Option<(Id, u32)>, Option<u32>)>;
 
 /// About how often a moving body's motion is written while nothing else about it changes (#3799): 200 ms of world
 /// time, counted in whole ticks.
@@ -498,6 +504,25 @@ pub fn row(body: Id, pose: &Pose, stance: Option<Stance>) -> Value {
     Value::Array(r)
 }
 
+/// A body's row ([`row`]) moving over from place `from` of its seat's slot to another place (#7265): `[body, pose,
+/// stance, from]`.
+pub fn row_from(body: Id, pose: &Pose, stance: Option<Stance>, from: Option<u32>) -> Value {
+    let mut r = row(body, pose, stance);
+    if let (Value::Array(r), Some(_), Some(k)) = (&mut r, stance, from) {
+        r.push(Value::Uint(u64::from(k)));
+    }
+    r
+}
+
+/// The place a row's body moves over from ([`row_from`]), if it names one.
+pub fn read_from(v: &Value) -> Option<u32> {
+    let Value::Array(p) = v else { return None };
+    let [_, _, Value::Uint(1..=3), Value::Uint(k)] = p.as_slice() else {
+        return None;
+    };
+    u32::try_from(*k).ok()
+}
+
 /// A body's row while it is carried across `link`, `along` millionths of the way ([`row`]).
 pub fn row_on(body: Id, pose: &Pose, (link, along): (Id, u32)) -> Value {
     Value::Array(vec![
@@ -535,9 +560,9 @@ pub fn read_row(v: &Value) -> Option<(Id, Pose, Option<Stance>)> {
         _ => return None,
     };
     let stance = match rest {
-        [Value::Uint(1)] => Some(Stance::Sit),
-        [Value::Uint(2)] => Some(Stance::Lie),
-        [Value::Uint(3)] => Some(Stance::Stand),
+        [Value::Uint(1)] | [Value::Uint(1), Value::Uint(_)] => Some(Stance::Sit),
+        [Value::Uint(2)] | [Value::Uint(2), Value::Uint(_)] => Some(Stance::Lie),
+        [Value::Uint(3)] | [Value::Uint(3), Value::Uint(_)] => Some(Stance::Stand),
         _ => None,
     };
     Some((
@@ -1178,6 +1203,7 @@ impl Bodies {
                             id,
                             (thing, Some(s)),
                             Some(spot),
+                            None,
                             sim::controller::Stance::Sit,
                             now,
                         )
@@ -1360,7 +1386,12 @@ impl Bodies {
     /// into that slot (its pose's frame names the thing and the slot, C19) from where it was added, at body time `at`,
     /// and its seat is held again. A seat gone or taken leaves it
     /// standing, named in the result.
-    pub fn seat_placed(&mut self, placed: &Placed, at: Micros) -> Vec<(Id, Refusal)> {
+    pub fn seat_placed(
+        &mut self,
+        placed: &Placed,
+        held: &HeldFrom,
+        at: Micros,
+    ) -> Vec<(Id, Refusal)> {
         let mut out = Vec::new();
         for (&body, (pose, stance)) in placed {
             if pose.support != Support::Slot || self.runner.controller.body(body).is_none() {
@@ -1371,13 +1402,24 @@ impl Bodies {
                 body,
                 (pose.frame.node, pose.frame.slot),
                 Some(pose.position),
+                held.get(&body).copied(),
                 stance.unwrap_or(Stance::Sit),
                 at,
             );
             match r {
-                Ok(()) => {
+                Ok(held) => {
                     if let Some(b) = self.runner.controller.body(body) {
                         self.logged.insert(body, b.pose);
+                    }
+                    // Held where the log had it, off its place's spot, its way back taken (#7265): named on the body.
+                    if let Some(why) = held {
+                        self.restarted_as(
+                            body,
+                            why.name,
+                            pose.frame.node,
+                            pose.position,
+                            pose.position,
+                        );
                     }
                 }
                 // Its seat gone or taken: it stands where it was added, its seat's stand point or the nearest legal
@@ -1448,6 +1490,15 @@ impl Bodies {
 
     /// The bodies whose pose changed since the last call, in id order, a body in a seat's slot with its stance: what
     /// the tick's record keeps of them (K18), so a restart stands each where it last stood or seats it again.
+    /// Each body moving over from one place of its thing to another and the place it moves from (#7265), as a
+    /// checkpoint keeps them beside [`Bodies::placed`].
+    pub fn held_from(&self) -> HeldFrom {
+        let c = &self.runner.controller;
+        c.ids()
+            .filter_map(|id| Some((id, self.slots.held_off_spot(id, c.body(id)?.pose.position)?)))
+            .collect()
+    }
+
     pub fn moved(&mut self) -> MovedRows {
         self.moved_and_poses().0
     }
@@ -1472,14 +1523,20 @@ impl Bodies {
             {
                 if self.crossed.get(&id) != Some(&now) {
                     self.crossed.insert(id, now);
-                    out.push((id, now, None, Some(on)));
+                    out.push((id, now, None, Some(on), None));
                 }
                 continue;
             }
             self.crossed.remove(&id);
             if self.logged.get(&id) != Some(&pose) {
                 self.logged.insert(id, pose);
-                out.push((id, pose, stance, None));
+                out.push((
+                    id,
+                    pose,
+                    stance,
+                    None,
+                    self.slots.held_off_spot(id, pose.position),
+                ));
             }
         }
         (out, poses)

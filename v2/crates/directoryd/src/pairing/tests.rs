@@ -65,10 +65,13 @@ fn a3_the_card_shows_the_request_and_nothing_is_approved_without_the_owner() {
     // A code typed in lower case, without its dash, is the same code.
     let typed = code.replace('-', "").to_lowercase();
     assert!(p.approve("acct_owner", &typed, T0 + 60).is_ok());
-    assert!(matches!(p.poll(&secret, T0 + 70), Poll::Token { .. }));
-    // Handed over once.
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + 70) else {
+        panic!("approved")
+    };
+    // #7283: the same secret is handed the same token again until its window ends, then refused.
+    assert!(matches!(p.poll(&secret, T0 + 80), Poll::Token { token: again, .. } if again == token));
     assert_eq!(
-        p.poll(&secret, T0 + 80),
+        p.poll(&secret, T0 + 70 + AGAIN_WITHIN),
         Poll::Refused("delivered".into(), None)
     );
     for page in ["Device", "Agent", "Soul", "Code", "Asked", "matches"] {
@@ -263,11 +266,287 @@ fn a_request_is_approved_once() {
         p.approve("acct_owner", &code, T0),
         Err(("already-approved", None))
     );
-    assert!(matches!(p.poll(&secret, T0 + INTERVAL), Poll::Token { .. }));
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+        panic!("approved")
+    };
+    // #7283: once used where the directory sees it, its sealed copy is deleted and the secret yields nothing.
+    assert_eq!(handed(&p), 1);
+    assert!(p.token_owner(&token).is_ok());
+    assert_eq!(handed(&p), 0);
     assert_eq!(
         p.poll(&secret, T0 + 2 * INTERVAL),
         Poll::Refused("delivered".into(), None)
     );
+}
+
+/// #7283: the sealed copies of handed-over tokens the store holds.
+fn handed(p: &Pairing) -> i64 {
+    p.db.lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM pair_handed_v1", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// #7283: a token is handed again only to the secret it was asked with, only while it is still the grant's token,
+/// only before its first use and only within [`AGAIN_WITHIN`]; a sweep then forgets the hand-over.
+#[test]
+fn t7283_a_token_is_handed_again_only_to_its_secret_while_current_and_unused() {
+    let (p, tokens) = store();
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    let soul = p.approve("acct_owner", &code, T0).expect("approved");
+    let Poll::Token { token, grant } = p.poll(&secret, T0 + INTERVAL) else {
+        panic!("approved")
+    };
+    assert_eq!(grant, soul);
+    let line = format!("{soul} {}", to_hex(&sha256(token.as_bytes())));
+    assert!(std::fs::read_to_string(&tokens).unwrap().contains(&line));
+    // Another secret, even one a byte away, is handed nothing.
+    let mut other = secret.clone().into_bytes();
+    other[0] = if other[0] == b'0' { b'1' } else { b'0' };
+    let other = String::from_utf8(other).unwrap();
+    assert_eq!(
+        p.poll(&other, T0 + 2),
+        Poll::Refused("unknown-request".into(), None)
+    );
+    // Its own secret: the same token, as often as asked within the window; nothing new is minted or written.
+    for at in [T0 + 3, T0 + 10, T0 + 15] {
+        assert_eq!(
+            p.poll(&secret, at),
+            Poll::Token {
+                token: token.clone(),
+                grant: soul.clone()
+            },
+            "{at}"
+        );
+    }
+    assert_eq!(
+        p.stored_hashes(),
+        vec![(soul.clone(), to_hex(&sha256(token.as_bytes())))]
+    );
+    // The store holds no token: the sealed copy is not the token's random part, and is not the same for two requests.
+    let random_part = token.rsplit('.').next().unwrap().to_owned();
+    let sealed: String =
+        p.db.lock()
+            .unwrap()
+            .query_row("SELECT sealed FROM pair_handed_v1", [], |r| r.get(0))
+            .unwrap();
+    assert_ne!(sealed, random_part);
+    assert!(
+        !format!(
+            "{:?}",
+            p.db.lock()
+                .unwrap()
+                .query_row("SELECT * FROM pair_handed_v1", [], |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?
+                )))
+                .unwrap()
+        )
+        .contains(&random_part)
+    );
+    // A later approval moves the Soul to another device: the old request's token is no longer handed out.
+    let (moved, moved_code) = ask(&p, "garage mini", Some(&soul), false, T0 + 20);
+    assert!(p.approve("acct_owner", &moved_code, T0 + 20).is_ok());
+    let Poll::Token { token: newer, .. } = p.poll(&moved, T0 + 21) else {
+        panic!("the newer approval collects")
+    };
+    assert_ne!(newer, token);
+    // The replaced token's copy went with the replacement: only the newer one is held.
+    assert_eq!(handed(&p), 1);
+    assert_eq!(
+        p.poll(&secret, T0 + 30),
+        Poll::Refused("delivered".into(), None)
+    );
+    // A revoke ends it too, and deletes its copy.
+    assert!(matches!(p.poll(&moved, T0 + 40), Poll::Token { .. }));
+    p.revoke("acct_owner", &soul).expect("revoked");
+    assert_eq!(handed(&p), 0);
+    assert_eq!(
+        p.poll(&moved, T0 + 50),
+        Poll::Refused("delivered".into(), None)
+    );
+    // Past the window: a poll deletes the copy and is refused; the sweep deletes one never asked for again.
+    let (late, late_code) = ask(&p, "studio laptop", None, false, T0 + 60);
+    p.approve("acct_owner", &late_code, T0 + 60)
+        .expect("approved");
+    assert!(matches!(p.poll(&late, T0 + 61), Poll::Token { .. }));
+    let (idle, idle_code) = ask(&p, "garage mini", None, false, T0 + 60);
+    p.approve("acct_owner", &idle_code, T0 + 60)
+        .expect("approved");
+    assert!(matches!(p.poll(&idle, T0 + 61), Poll::Token { .. }));
+    assert_eq!(handed(&p), 2);
+    assert_eq!(
+        p.poll(&late, T0 + 61 + AGAIN_WITHIN),
+        Poll::Refused("delivered".into(), None)
+    );
+    assert_eq!(handed(&p), 1);
+    p.sweep(T0 + 61 + AGAIN_WITHIN).expect("swept");
+    assert_eq!(handed(&p), 0);
+    assert_eq!(
+        p.poll(&idle, T0 + 62 + AGAIN_WITHIN),
+        Poll::Refused("delivered".into(), None)
+    );
+}
+
+/// #7297: the sealed copy is ChaCha20-Poly1305's: a row with one byte of its sealed copy or its nonce changed does not
+/// open. Its poll is handed nothing (refused `delivered`, as a copy past its window is) and the copy is deleted; an
+/// untouched row is handed the same token. The sealed copy is the 32 random bytes and the 16-byte tag.
+#[test]
+fn t7297_a_tampered_sealed_copy_is_refused_and_deleted() {
+    for column in [None, Some("sealed"), Some("nonce")] {
+        let (p, _) = store();
+        let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+        let soul = p.approve("acct_owner", &code, T0).expect("approved");
+        let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+            panic!("approved")
+        };
+        let sealed: String =
+            p.db.lock()
+                .unwrap()
+                .query_row("SELECT sealed FROM pair_handed_v1", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(sealed.len(), 2 * (32 + 16), "the bytes and the tag");
+        if let Some(column) = column {
+            let db = p.db.lock().unwrap();
+            let was: String = db
+                .query_row(&format!("SELECT {column} FROM pair_handed_v1"), [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            // One bit of its first byte flipped.
+            let mut bytes = from_hex(&was).unwrap();
+            bytes[0] ^= 1;
+            db.execute(
+                &format!("UPDATE pair_handed_v1 SET {column} = ?1"),
+                params![to_hex(&bytes)],
+            )
+            .unwrap();
+        }
+        let again = p.poll(&secret, T0 + 3);
+        println!("#7297 {column:?} changed: {again:?}");
+        match column {
+            None => assert_eq!(
+                again,
+                Poll::Token { token, grant: soul },
+                "untouched: the same token"
+            ),
+            Some(c) => {
+                assert_eq!(again, Poll::Refused("delivered".into(), None), "{c}");
+                assert_eq!(handed(&p), 0, "{c}: the copy is deleted");
+            }
+        }
+    }
+}
+
+/// #7297: a sealed copy opens only with the secret, code, grant and nonce it was sealed with and every byte of it,
+/// its tag included: a changed tag byte, another grant (the associated data), another code or secret (the key), or a
+/// copy cut short does not open.
+#[test]
+fn t7297_a_sealed_copy_opens_only_as_it_was_sealed() {
+    let (secret, code, grant) = ("ab".repeat(32), "WXYZ-2345", "soul-aa-0");
+    let nonce = random::<SEAL_NONCE>();
+    let bytes = random::<32>();
+    let sealed = seal(&secret, code, grant, &nonce, &bytes);
+    assert_eq!(sealed.len(), 32 + 16);
+    assert_eq!(open(&secret, code, grant, &nonce, &sealed), Some(bytes));
+    let mut tag = sealed.clone();
+    tag[40] ^= 1;
+    assert_eq!(open(&secret, code, grant, &nonce, &tag), None, "a tag byte");
+    assert_eq!(
+        open(&secret, code, "soul-aa-1", &nonce, &sealed),
+        None,
+        "another grant"
+    );
+    assert_eq!(
+        open(&secret, "WXYZ-2346", grant, &nonce, &sealed),
+        None,
+        "another code"
+    );
+    assert_eq!(
+        open(&"cd".repeat(32), code, grant, &nonce, &sealed),
+        None,
+        "another secret"
+    );
+    assert_eq!(
+        open(&secret, code, grant, &nonce, &sealed[..32]),
+        None,
+        "cut short"
+    );
+}
+
+/// #7283, served: the daemon's poll is answered after it stopped waiting (its answer never read), and its next poll
+/// still brings the Soul in: the same token, the one the gateway's tokens file names. After the agent first uses it,
+/// a poll is refused `delivered`. Before #7283 the next poll was refused `delivered` and the Soul was lost.
+#[test]
+fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_in() {
+    use crate::accounts::serve::{App, now, run};
+    use serde_json::json;
+    use std::io::Write;
+    use std::sync::Arc;
+    let (pairing, tokens) = store();
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = app.clone();
+    std::thread::spawn(move || run(listener, serving));
+    let p = app.pairing.as_ref().unwrap();
+    let (secret, code) = ask(p, "studio laptop", None, false, now());
+    let soul = p.approve("acct_owner", &code, now()).expect("approved");
+    // Past the first interval, the daemon polls and stops waiting before the answer comes: it never reads it, and lets
+    // the connection go.
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let body = json!({ "secret": secret }).to_string();
+    let mut s = std::net::TcpStream::connect(&addr).unwrap();
+    write!(
+        s,
+        "POST /v1/pair/poll HTTP/1.1\r\nhost: {addr}\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    // The directory answered it all the same: the token is in the gateway's file.
+    let handed = || {
+        std::fs::read_to_string(&tokens)
+            .unwrap_or_default()
+            .contains(&format!("{soul} "))
+    };
+    for _ in 0..500 {
+        if handed() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(handed(), "the lost poll was answered");
+    drop(s);
+    // Its next poll, past the interval, is handed the token the gateway admits.
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let (status, got) = served(&addr, "/v1/pair/poll", None, &json!({ "secret": secret }));
+    assert_eq!(status, 200, "{got}");
+    let token = got["token"]
+        .as_str()
+        .expect("a token, not a refusal")
+        .to_owned();
+    assert_eq!(got["grant"], soul.as_str());
+    let line = format!("{soul} {}", to_hex(&sha256(token.as_bytes())));
+    assert!(std::fs::read_to_string(&tokens).unwrap().contains(&line));
+    // The agent uses it (its profile, as the client does next); from then on a poll is refused.
+    let (status, used) = served(&addr, "/v1/pair/profile", None, &json!({ "token": token }));
+    assert_ne!(status, 401, "{used}");
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let (_, after) = served(&addr, "/v1/pair/poll", None, &json!({ "secret": secret }));
+    assert_eq!(after["refused"], "delivered", "{after}");
 }
 
 /// #5914: an answered code is a tombstone for a day: reopened, it shows how it was answered; it is never approved again;
