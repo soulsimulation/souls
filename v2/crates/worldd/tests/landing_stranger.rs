@@ -757,28 +757,35 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
 }
 
 /// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
-/// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk taken
-/// and done. The crew carries the crate lengthways into a walled lane a hand wider than it each side and closed past its
-/// front carrier; the stranger comes in by a gap in one wall, a body wide, to stand under its middle. Aside is a wall
-/// each way across, its front carrier and the lane's end ahead, its back carrier behind. Its last carrier gone too, it
-/// is left in the world where it was held, never taken with the crew.
+/// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk
+/// answered. The crate lies in a walled pen 250 mm wider than it each side, closed past its carriers, with a gap a body
+/// wide where each carrier and the stranger come in; the crew lifts it and carries it 100 mm across, and the stranger
+/// stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it. Its last carrier
+/// gone too, it is left in the world where it was held, never taken with the crew.
 #[test]
 fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
-    let [_, front] = sim::activity::carry::Load::of(&crate_entry())
+    let [back, front] = sim::activity::carry::Load::of(&crate_entry())
         .unwrap()
         .places();
-    let (from, to) = (8 * M, 12 * M);
+    let at = 8 * M;
     let r = sim::ground::HUMAN_RADIUS;
     let mm = |v: i64| v / 1000;
-    // The lane, µm along it from the crate's middle where it is carried to: from a metre behind it to past its front
-    // carrier; its walls 150 mm off the crate's sides, 100 mm thick; the gap a body and 110 mm wide.
-    let (start, end, gap) = (-M, front + (r + 100) * 1000, (2 * r + 110) * 1000);
-    let side = |x: i64, a: i64, b: i64| (p(x, to + (a + b) / 2), [50, mm(b - a) / 2], 2000);
+    // The pen, µm from the crate's middle: its ends 200 mm past a carrier's reach, its walls 250 mm off the crate's
+    // sides and 100 mm thick, each gap a body and 110 mm wide.
+    let (lo, hi, g) = (
+        back - (r + 200) * 1000,
+        front + (r + 200) * 1000,
+        (2 * r + 110) * 1000 / 2,
+    );
+    let side = |x: i64, a: i64, b: i64| (p(x, at + (a + b) / 2), [50, mm(b - a) / 2], 2000);
     let walls = [
-        ("east", side(500_000, start, end)),
-        ("west_back", side(-500_000, start, -gap / 2)),
-        ("west_front", side(-500_000, gap / 2, end)),
-        ("end", (p(0, to + end + 50_000), [550, 50], 2000)),
+        ("east", side(600_000, lo, hi)),
+        ("west_a", side(-600_000, lo, back - g)),
+        ("west_b", side(-600_000, back + g, -g)),
+        ("west_c", side(-600_000, g, front - g)),
+        ("west_d", side(-600_000, front + g, hi)),
+        ("end_back", (p(0, at + lo - 50_000), [650, 50], 2000)),
+        ("end_front", (p(0, at + hi + 50_000), [650, 50], 2000)),
     ];
     let mut c = Case::new_with("no-clear", |d, text| {
         let boxes: Vec<_> = walls
@@ -787,11 +794,8 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
             .collect();
         with_boxes(d, text, &boxes)
     });
-    c.crew("crate", p(0, from), &crate_entry());
-    // Lengthways, half a metre a walk: the back keeps up.
-    for _ in 0..(to - from) / 500_000 {
-        c.carry(Vec3::new(0, 0, 500_000));
-    }
+    c.crew("crate", p(0, at), &crate_entry());
+    c.carry(Vec3::new(100_000, 0, 0));
     let middle = middle_of(c.at(0), c.at(1));
     c.walk(2, Vec3::new(middle.x - 2 * M, 0, middle.z));
     c.walk(2, middle);
