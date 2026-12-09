@@ -1,53 +1,15 @@
-//! #7253: in a crowd, a walk to a free seat ends short of its stand point and the sit is refused `out-of-reach`.
+//! #7253: in a crowd, a Soul given a free seat is refused `out-of-reach`. A form's sit walks to its seat first (and,
+//! since #7261, ends short of it in a crowd only where the sit still reaches), but a bare sit on a thing whose entry
+//! declares no walk-then-sit form of its own (a seat used by its own act: a piano's stool, a swing, a boat's thwart)
+//! was the move alone, made where the body stood: from farther than its reach it was refused `out-of-reach`, however
+//! free the seat. In a crowd the near seats are claimed first, so Souls were given those, and refused each time. Now
+//! such a sit from afar walks to its place's stand point first, as a form's sit does, then sits: never moved there.
+//! Here the counter's places have stand points and no form of their own; a second Soul stands by them.
 use super::*;
 
-/// Bodies at rest round the seat, each where it stands and whether it stays (never stepped aside), and where the first
-/// Soul starts: read by the world's own thread as it builds its bodies.
-static SET: std::sync::Mutex<(Vec<(Vec3, bool)>, Option<Vec3>)> =
-    std::sync::Mutex::new((Vec::new(), None));
-
-fn crowded() -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = town();
-    let frame = Frame {
-        node: ground,
-        slot: None,
-    };
-    let (others, start) = SET.lock().unwrap().clone();
-    let mut placed = Vec::new();
-    for (k, (at, stays)) in others.iter().enumerate() {
-        let who = id(90 + k as u64);
-        placed.push((
-            who,
-            town.surfaces[&ground].place(who, frame, *at, Quat::IDENTITY)?,
-            *stays,
-        ));
-    }
-    let mut b = bodies_on(
-        town,
-        ground,
-        [(ground, start.unwrap_or_else(at1)), (ground, at2())],
-    )?;
-    for (who, p, stays) in placed {
-        b.add_body(humanoid(), p)?;
-        if stays {
-            b.runner.staying.insert(who);
-        }
-    }
-    Ok(b)
-}
-
-/// One Soul walks to `stand` and stands there; then the first asks to sit on the sofa (its nearer seat, seat 2, whose
-/// stand point is `front_2`). Returns the sit's answer, where the first Soul's walk ended (the last place it stood on
-/// the ground), and where the other stood.
-fn sit_by(
-    stand: Vec3,
-) -> (
-    Result<Vec<u64>, String>,
-    Option<Vec3>,
-    Option<Vec3>,
-    (Option<Id>, Option<u64>),
-) {
-    let run = lockstep_with(crowded);
+#[test]
+fn i7253_a_bare_sit_from_afar_walks_to_its_place_then_sits() {
+    let run = lockstep();
     let (walk, sit) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
     let arrive = |who, tick, verb: &str, target, parameters, reply| {
         let bytes = intent_bytes(who, 1, verb, target, parameters);
@@ -56,8 +18,10 @@ fn sit_by(
             .send(answers::Event::ArrivalAt { tick, bytes, reply })
             .unwrap();
     };
+    // The second Soul stands 0.5 m east of the counter's south place's stand point, on the first Soul's way to it.
+    let stand = Vec3::new(bar_at().x + 500_000, 0, bar_at().z - 400_000);
     arrive(w2(), 1, "test:walk", Some(ground()), point(stand), walk.0);
-    arrive(w1(), 200, "test:sit", Some(sofa()), BTreeMap::new(), sit.0);
+    arrive(w1(), 200, "test:sit", Some(bar()), BTreeMap::new(), sit.0);
     let (done, ran) = std::sync::mpsc::channel();
     run.world
         .events
@@ -72,9 +36,14 @@ fn sit_by(
         assert_eq!(ends.len(), 1, "one final answer");
         answer_in(&ends[0]).1
     };
-    let (_, sat) = (final_of(&walk.1), final_of(&sit.1));
+    let (walked, sat) = (final_of(&walk.1), final_of(&sit.1));
+    // Every body row of the log: how far the first Soul ever moved in one tick on the ground (a walk's step, never a
+    // jump), and the nearest the two came while both stood on the ground.
     let log = run.store.0.lock().unwrap().bytes.clone();
-    let (mut a, mut b) = (None, None);
+    let (mut a, mut b, mut nearest, mut most) = (None::<Vec3>, None::<Vec3>, i64::MAX, 0_i64);
+    let apart = |p: Vec3, q: Vec3| {
+        (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
+    };
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -82,64 +51,36 @@ fn sit_by(
         let p = Part::read(&rec).unwrap();
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                if matches!(pose.support, Support::Slot) {
-                    continue;
-                }
-                let seat = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 100_000);
-                if body == w1()
-                    && (i128::from(pose.position.x - seat.x).pow(2)
-                        + i128::from(pose.position.z - seat.z).pow(2))
-                    .isqrt()
-                        > 250_000
-                {
-                    a = Some(pose.position);
+                let on_ground = !matches!(pose.support, Support::Slot);
+                if body == w1() {
+                    if let (Some(was), true) = (a, on_ground) {
+                        most = most.max(apart(was, pose.position));
+                    }
+                    a = on_ground.then_some(pose.position);
                 }
                 if body == w2() {
-                    b = Some(pose.position);
+                    b = on_ground.then_some(pose.position);
                 }
             }
         }
-    }
-    let seated = parent(&run.replay(), w1());
-    run.stop();
-    (sat, a, b, seated)
-}
-
-#[test]
-fn i7253_probe() {
-    let front = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 740_000);
-    let off = |dx: i64, dz: i64| Vec3::new(front.x + dx, 0, front.z + dz);
-    let far = Vec3::new(-30_000_000, 0, 20_000_000);
-    // Start 4 m out, from due east round to due west through the front (+z), every 30 degrees.
-    let starts: Vec<(i64, Vec3)> = (0..=6)
-        .map(|k| {
-            let a = std::f64::consts::PI * k as f64 / 6.0;
-            (k * 30, off((4e6 * a.cos()) as i64, (4e6 * a.sin()) as i64))
-        })
-        .collect();
-    let blocks: Vec<(&str, Vec<Vec3>)> = vec![
-        ("on the point", vec![off(0, 0)]),
-        ("0.3 east", vec![off(300_000, 0)]),
-        ("0.3 west", vec![off(-300_000, 0)]),
-        ("0.3 front", vec![off(0, 300_000)]),
-        ("0.3 front-east", vec![off(210_000, 210_000)]),
-        ("0.3 front-west", vec![off(-210_000, 210_000)]),
-        ("east+west 0.35", vec![off(350_000, 0), off(-350_000, 0)]),
-    ];
-    for (name, others) in &blocks {
-        for (deg, start) in &starts {
-            *SET.lock().unwrap() = (others.iter().map(|p| (*p, true)).collect(), Some(*start));
-            let (sat, a, _, _) = sit_by(far);
-            let d = a.map(|a| {
-                (i128::from(a.x - front.x).pow(2) + i128::from(a.z - front.z).pow(2)).isqrt() / 1000
-            });
-            println!(
-                "#7253 {name}, from {deg} deg: {}, walk ended {d:?} mm from the stand point",
-                match &sat {
-                    Ok(_) => "sat".to_owned(),
-                    Err(e) => e.clone(),
-                }
-            );
+        if let (Some(p), Some(q)) = (a, b) {
+            nearest = nearest.min(apart(p, q));
         }
     }
+    let seated = parent(&run.replay(), w1());
+    println!(
+        "#7253 walk {walked:?}; sit {sat:?} in {seated:?}; nearest {nearest} um; most a row {most} um"
+    );
+    run.stop();
+    walked.expect("the second Soul walked to its place");
+    sat.expect("the first Soul's sit from 5 m off: walked to the place, then sat");
+    assert_eq!(seated.0, Some(bar()), "in the counter's place");
+    assert!(
+        nearest >= 2 * skills::route::ROOM - 20_000,
+        "kept two bodies' room from the standing Soul: {nearest} um"
+    );
+    assert!(
+        most < 500_000,
+        "walked there, never moved there: {most} um in one row"
+    );
 }
