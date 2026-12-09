@@ -1745,11 +1745,11 @@ impl Activities {
         if let Some(leaver) = leaver {
             fields.insert(6, leaver.to_value());
         }
-        if let Some([x, z]) = aside {
-            fields.insert(
-                7,
-                Value::Array(vec![Value::Int(i128::from(x)), Value::Int(i128::from(z))]),
-            );
+        if let Some(xz) = aside {
+            let int = |v: i64| {
+                u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+            };
+            fields.insert(7, Value::Array(xz.map(int).to_vec()));
         }
         let node = if tree.handle(activity).is_some() {
             activity
