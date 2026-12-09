@@ -599,12 +599,26 @@ pub(crate) const STEP_OUT: i64 = 100_000;
 /// How far apart the points [`clear_out`] tries are, µm.
 const STEP_OUT_BY: i64 = 10_000;
 
+/// The turns from a base's own line out of a cut that [`clear_out`] tries next, as cosine and sine in millionths: 15°
+/// to 90° each way (#7187). A carrier beside the end of a long, thin part stands almost on the part's long line from
+/// its middle, so that line runs along the part's side, not away from it: a body 0.34 m beside a bent's post was still
+/// inside its cut 100 mm out along it, while a step about 50 mm straight out from the bent clears it.
+const TURNS: [(i128, i128); 6] = [
+    (965_926, 258_819),
+    (866_025, 500_000),
+    (707_107, 707_107),
+    (500_000, 866_025),
+    (258_819, 965_926),
+    (0, 1_000_000),
+];
+
 /// The first point clear of the ground a crew's part will cut for a carrier whose own places are inside it (#5612):
 /// for each of `bases` in order (its place in the crew, else where it would stand) that is itself `inside` the cut,
 /// every [`STEP_OUT_BY`] out from it along the plan's line from the crew's `middle` through it, at most [`STEP_OUT`]
-/// beyond it. A point is taken when it is not `inside`, the carrier `reaches` its hold from it (asked only when there
-/// is a hold to reach) and it may be `walked` to. The base itself is never taken: it is what the caller tried first. A
-/// base on the middle has no line out. None when there is no such point: nothing is moved here.
+/// beyond it; when no base has such a point on its own line, the same along that line turned each way by each of
+/// [`TURNS`] in turn (#7187). A point is taken when it is not `inside`, the carrier `reaches` its hold from it (asked
+/// only when there is a hold to reach) and it may be `walked` to. The base itself is never taken: it is what the
+/// caller tried first. A base on the middle has no line out. None when there is no such point: nothing is moved here.
 pub(crate) fn clear_out(
     middle: Vec3,
     bases: &[Vec3],
@@ -612,21 +626,32 @@ pub(crate) fn clear_out(
     reaches: Option<&dyn Fn(Vec3) -> bool>,
     walked: &dyn Fn(Vec3) -> R<bool>,
 ) -> R<Option<Vec3>> {
+    let mut lines = Vec::new();
     for base in bases {
         let (dx, dz) = (
             i128::from(base.x) - i128::from(middle.x),
             i128::from(base.z) - i128::from(middle.z),
         );
-        let len = (dx * dx + dz * dz).isqrt();
-        if len == 0 || !inside(*base)? {
+        if dx == 0 && dz == 0 || !inside(*base)? {
             continue;
         }
-        for k in 1..=STEP_OUT / STEP_OUT_BY {
-            // Rounded toward the base: never beyond the cap.
-            let out = |d: i128| (d * i128::from(k * STEP_OUT_BY) / len) as i64;
-            let p = Vec3::new(base.x + out(dx), base.y, base.z + out(dz));
-            if !inside(p)? && reaches.is_none_or(|r| r(p)) && walked(p)? {
-                return Ok(Some(p));
+        lines.push((*base, dx, dz));
+    }
+    let turned = TURNS.iter().flat_map(|&(c, s)| [(c, s), (c, -s)]);
+    for (c, s) in [(1_000_000, 0)].into_iter().chain(turned) {
+        for &(base, dx, dz) in &lines {
+            let (tx, tz) = ((dx * c - dz * s) / 1_000_000, (dx * s + dz * c) / 1_000_000);
+            let len = (tx * tx + tz * tz).isqrt();
+            if len == 0 {
+                continue;
+            }
+            for k in 1..=STEP_OUT / STEP_OUT_BY {
+                // Rounded toward the base: never beyond the cap.
+                let out = |d: i128| (d * i128::from(k * STEP_OUT_BY) / len) as i64;
+                let p = Vec3::new(base.x + out(tx), base.y, base.z + out(tz));
+                if !inside(p)? && reaches.is_none_or(|r| r(p)) && walked(p)? {
+                    return Ok(Some(p));
+                }
             }
         }
     }
@@ -4424,6 +4449,48 @@ mod tests {
         let unread = |_: Vec3| Err(refusal("seating.unread", "no such ground"));
         let r = clear_out(middle, &[at(935_000)], &unread, None, &yes);
         assert_eq!(r.expect_err("unread").name, "seating.unread");
+    }
+
+    /// #7187, on the shade's bent (an assembly that is not a rack): a 1.8 m bent put back upright where it stood, its
+    /// back carrier's place 0.66 m along it from its middle and 0.34 m beside it, inside the cut round its post (the
+    /// post 50 mm deep, the cut 390 mm out from its face here). Out along the line from the middle the cut runs on past
+    /// the cap; the line turned 15° away from the bent clears it, within the cap.
+    #[test]
+    fn clear_out_turns_its_line_when_a_carrier_beside_a_long_parts_end_is_still_inside_at_the_cap()
+    {
+        let middle = Vec3::new(10_000_000, 0, 13_500_000);
+        let cut =
+            |p: Vec3| Ok((p.x - middle.x).abs() < 1_290_000 && (p.z - middle.z).abs() < 440_000);
+        let base = Vec3::new(middle.x - 661_000, 0, middle.z - 341_000);
+        let yes = |_: Vec3| Ok(true);
+        let radial = |d: i64| {
+            let len = (661_000_i64.pow(2) + 341_000_i64.pow(2)).isqrt();
+            Vec3::new(base.x - 661_000 * d / len, 0, base.z - 341_000 * d / len)
+        };
+        assert_eq!(
+            cut(radial(STEP_OUT)),
+            Ok(true),
+            "still inside at the cap on its own line"
+        );
+        let p = clear_out(middle, &[base], &cut, Some(&|_| true), &yes)
+            .expect("read")
+            .expect("a point out");
+        assert_eq!(cut(p), Ok(false), "{p:?}");
+        assert!(dist(base, p) <= STEP_OUT, "{p:?}");
+        assert!(
+            p.z < base.z && p.x < base.x,
+            "out and away from the bent: {p:?}"
+        );
+        // Nothing turned is taken while the line itself has a point: a cut it leaves within the cap.
+        let short =
+            |p: Vec3| Ok((p.x - middle.x).abs() < 1_290_000 && (p.z - middle.z).abs() < 380_000);
+        let q = clear_out(middle, &[base], &short, Some(&|_| true), &yes)
+            .expect("read")
+            .expect("a point");
+        assert!(
+            dist(q, radial(dist(base, q))) <= 2,
+            "on its own line: {q:?}"
+        );
     }
 
     /// #5612: a crew whose places are both inside the ground its frame is cut round, at the engine's own readings of
