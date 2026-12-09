@@ -78,6 +78,8 @@ const ANSWER_GRACE_TICKS: i64 = 20 * TPS;
 const REST_APART_UM: i64 = 540_000;
 /// Bar 5: a walking body's centre nearer another's than this, µm.
 const WALK_APART_UM: i64 = 300_000;
+/// Reported with bar 5: two bodies whose heights differ by more than this stand on two levels (#6719).
+const LEVEL_APART_UM: i64 = 500_000;
 /// Bar 6: walked over measured, 99 in 100 at this or less, none over [`WALK_RATIO_MAX`].
 const WALK_RATIO_P99: f64 = 1.3;
 const WALK_RATIO_MAX: f64 = 2.0;
@@ -789,6 +791,8 @@ struct Measured {
     /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first.
     walk_close: usize,
     walk_close_first: Option<(usize, usize, i64, i64)>,
+    /// Reported (#6719): bar 5's pair-ticks by what the two bodies were doing, and the first of each.
+    walk_close_kinds: BTreeMap<&'static str, (usize, (usize, usize, i64, i64))>,
     /// Bar 6: walked over measured for each done walk with no hold over 1 s, and the worst.
     ratios: Vec<f64>,
     worst_ratio: (f64, usize, String, i64),
@@ -1257,6 +1261,18 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         m.first_move_p95_s = first_moves[first_moves.len() * 95 / 100] as f64 / TPS as f64;
     }
     // Bars 4 and 5, and the radii pairs: tick by tick over the ticks with rows.
+    // Each body's orders by the tick sent: what it was doing at a tick is its last one sent by then (#6719).
+    let mut sent: Vec<Vec<(i64, Verb)>> = vec![Vec::new(); n];
+    for o in orders {
+        sent[o.body].push((o.sent, o.verb));
+    }
+    for v in &mut sent {
+        v.sort_by_key(|(t, _)| *t);
+    }
+    let doing = |k: usize, t: i64| -> Option<Verb> {
+        let v = &sent[k];
+        v.partition_point(|(s, _)| *s <= t).checked_sub(1).map(|i| v[i].1)
+    };
     let mut ticks: BTreeSet<i64> = tr.iter().flatten().map(|r| r.tick).collect();
     ticks.insert(end);
     let mut idx = vec![0usize; n];
@@ -1299,6 +1315,16 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     if d < WALK_APART_UM {
                         m.walk_close += 1;
                         m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        let kind = if (pos[a].y - pos[b].y).abs() > LEVEL_APART_UM {
+                            "on two levels"
+                        } else if [a, b].iter().any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise))) {
+                            "one sitting down or rising"
+                        } else if moving[a] && moving[b] {
+                            "both walking"
+                        } else {
+                            "walking by one standing"
+                        };
+                        m.walk_close_kinds.entry(kind).or_insert((0, (a, b, d / 1000, t))).0 += 1;
                     }
                     if d < radii {
                         m.radii_walk += 1;
@@ -1598,11 +1624,19 @@ fn reported(runs: &[Measured]) -> String {
             *refused.entry(k.clone()).or_default() += c;
         }
     }
+    let mut close: BTreeMap<&str, (usize, String)> = BTreeMap::new();
+    for m in runs {
+        for (k, (c, (a, b, mm, t))) in &m.walk_close_kinds {
+            let e = close.entry(*k).or_insert_with(|| (0, format!("bodies {a} and {b} {mm} mm, seed {}, tick {t}", m.seed)));
+            e.0 += c;
+        }
+    }
+    let close: Vec<String> = close.iter().map(|(k, (c, first))| format!("{k} {c} (first {first})")).collect();
     let p99 = runs.iter().map(|m| m.tick_p99_ms).fold(0.0, f64::max);
     let fm50 = runs.iter().map(|m| m.first_move_p50_s).fold(0.0, f64::max);
     let fm95 = runs.iter().map(|m| m.first_move_p95_s).fold(0.0, f64::max);
     format!(
-        "  reported: ticks off the class's surface, passages included {}; pairs nearer than their two radii at rest {} (pairs), walking {} (pair-ticks); sits asked/sat by class {:?}, refused {:?}; tick p99 {p99:.2} ms; order to first move p50 {fm50:.2} s, p95 {fm95:.2} s; faults {}, panicked {}",
+        "  reported: ticks off the class's surface, passages included {}; pairs nearer than their two radii at rest {} (pairs), walking {} (pair-ticks); sits asked/sat by class {:?}, refused {:?}; tick p99 {p99:.2} ms; order to first move p50 {fm50:.2} s, p95 {fm95:.2} s; faults {}, panicked {}; bar 5's pair-ticks by kind: {}",
         runs.iter().map(|m| m.off_ticks_all).sum::<usize>(),
         runs.iter().map(|m| m.radii_rest).sum::<usize>(),
         runs.iter().map(|m| m.radii_walk).sum::<usize>(),
@@ -1610,6 +1644,7 @@ fn reported(runs: &[Measured]) -> String {
         refused,
         runs.iter().map(|m| m.faults).sum::<u64>(),
         runs.iter().map(|m| m.panicked).sum::<u64>(),
+        close.join("; "),
     )
 }
 
