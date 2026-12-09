@@ -31,7 +31,7 @@ const flag = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[
 const sha = flag('sha'), wantRun = flag('run', null), repo = flag('repo', defaultRepo());
 const origin = (flag('origin', 'https://soul.game')).replace(/\/$/, '');
 const cli = resolve(flag('cli', join(ROOT, '.local/release-probe')));
-// release-min: from ready to the activation; the job's snapshot, stage, rehearsal and backup all run in it
+// release-min: from ready to the activation; the job's snapshot, stage and backup all run in it
 const findMin = Number(flag('find-min', 45)), releaseMin = Number(flag('release-min', 60)), pollMs = Number(flag('poll-s', 15)) * 1000;
 const PAGE = '/w/eden/', SLUGS = ['eden', 'mars-college-2026', 'mars-college-2027'];
 const say = (s) => console.log(`[eyes ${new Date().toISOString().slice(11, 19)}Z] ${s}`);

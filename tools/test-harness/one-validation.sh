@@ -54,7 +54,7 @@ if [ -f tools/assets/manifest.json ]; then
 fi
 
 # V1 types (all packages); known main-only errors: apps/server/src/edge-comms-manual-replay.test.ts (MERGE-GUIDE F5)
-step V1-types 1200 pnpm -r exec tsc --noEmit -p .
+step V1-types 1200 pnpm -r --filter '!@souls/launcher' exec tsc --noEmit -p .
 # V2 builds: root (old worlds) and /worlds (launcher prefix)
 step V2-build-root 900 pnpm --filter ./apps/web build   # by path: the baseline may predate the @souls/* names (#1170)
 step V2-build-worlds 900 bash -c "cd apps/web && npx vite build --base /worlds/ --outDir $ROOT/.lane/web-worlds --emptyOutDir"

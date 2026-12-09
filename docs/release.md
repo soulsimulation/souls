@@ -123,8 +123,8 @@ The job `feed` runs after publish, and alone for `feed_only` (the retry). **Buil
 `release`, the page in `release.yml`'s job `ship` (`tools/world-launcher/deploy/release.sh`, inside ship.sh's stage).
 A re-run of either builds again.
 
-**A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages and rehearses the page with
-`--no-switch` and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the
+**A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages the page with `--no-switch`
+and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the
 new page against the new origin; `tools/world-launcher/release-order.test.mjs` checks the order instead.
 
 **If ship stops after v2-move,** the engine stays moved under the page that stayed live; the summary says so, and
@@ -138,13 +138,11 @@ tools/world-launcher/deploy/ship.sh --label <version> --sha <full sha> [--dry-ru
 
 It ships the page and launcher: exactly the commit, from a clean tree, with no prompt. Its steps, in order:
 **preflight** (local guards), **snapshot** (public healthz and read-only host metadata; writes `ROLLBACK.txt`),
-**stage** (`release.sh production --no-activate`), **rehearse** (boots a copy of every world's database on the staged
-tree, on the host; it runs on every release until the old engine's release step removes it), **backup** (row-verified
-copies; not in a dry run), **probe-start**, **activate** (one `activate.sh --reload`; not in a dry run),
+**stage** (`release.sh production --no-activate`), **backup** (row-verified copies; not in a dry run), **probe-start**, **activate** (one `activate.sh --reload`; not in a dry run),
 **probe-check**, **healthz**, **walks**, **poster**, **stall** and **cdn-walk**. With `--no-eyes` the probe, walks,
 poster and stall are the eyes job's. Before the release is live any failure stops the run; after it, a failed check is
 recorded and the rest still run. `ship-result.json` says `live`, `live-with-failures`, `stopped` or (no-switch)
-`rehearsed`. Options, environment and the activation's exit codes:
+`staged` (`staged-with-failures`). Options, environment and the activation's exit codes:
 [history](history/release-until-0.157.md#shipsh). Tests: `node --test tools/world-launcher/ship-root.test.mjs`.
 
 ## Post-checks

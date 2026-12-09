@@ -108,7 +108,7 @@ du -sh "$OUT" | sed 's/^/   size /'
 echo "   retained all local releases (no automatic pruning)"
 node "$ROOT/tools/world-launcher/deploy/release-manifest.mjs" snapshot "$OUT" > "$OUT/RELEASE-MANIFEST.json"
 if [ -n "$LOCAL" ]; then
-  echo "assembled $BUILD in $OUT (run pnpm install --offline --frozen-lockfile --filter @souls/server... there)"; exit 0
+  echo "assembled $BUILD in $OUT (run pnpm install --offline --frozen-lockfile --filter @souls/launcher... there)"; exit 0
 fi
 
 REL="$RELROOT/$BUILD"
@@ -132,13 +132,13 @@ fi
 echo "== install (user, dirs, unit; idempotent) and Linux dependencies"
 # legacy: never install.sh (it rewrites the shared unit file and daemon-reloads beside the live /worlds unit); the kit's
 # legacy-setup.sh writes the legacy stage's own settings.
-# SIM_RELEASE_NO_INSTALL=1 (ship.sh --no-switch, #1402): stage without install.sh, so a rehearsal that never activates leaves
+# SIM_RELEASE_NO_INSTALL=1 (ship.sh --no-switch, #1402): stage without install.sh, so a staging that never activates leaves
 # the host's unit files and timers exactly as they were; only the release's own dependencies are installed.
 INSTALL="bash $REL/tools/world-launcher/deploy/install.sh${CAPACITY:+ && bash $REL/tools/world-launcher/deploy/install.sh capacity $STAGE $CAPACITY}${UNLOAD:+ && bash $REL/tools/world-launcher/deploy/install.sh unload-still $STAGE $UNLOAD}"; [ "$STAGE" != legacy ] && [ "${SIM_RELEASE_NO_INSTALL:-0}" != 1 ] || INSTALL="id simworlds >/dev/null"
 ssh "$HOST" "set -e; $INSTALL; chown -R simworlds:simworlds $REL; touch $RELROOT/$BUILD.deps.log; chown simworlds:simworlds $RELROOT/$BUILD.deps.log;
-  sudo -u simworlds -H bash -c 'set -euo pipefail; cd $REL; COREPACK_ENABLE_DOWNLOAD_PROMPT=0 nice -n 10 corepack pnpm install --frozen-lockfile --filter @souls/server... > $RELROOT/$BUILD.deps.log 2>&1 && mkdir -p apps/web/node_modules/@souls && ln -sfn ../../../../packages/world-compiler apps/web/node_modules/@souls/world-compiler' || { tail -20 $RELROOT/$BUILD.deps.log; exit 1; }"
-# The server imports apps/web/src/humanoid/look.ts (shared look rules), which imports @souls/world-compiler; the server-only
-# install doesn't link web's workspace deps, so link that one package (2026-10-11: we-39cb14d848af worlds failed to boot).
+  sudo -u simworlds -H bash -c 'set -euo pipefail; cd $REL; COREPACK_ENABLE_DOWNLOAD_PROMPT=0 nice -n 10 corepack pnpm install --frozen-lockfile --filter @souls/launcher... > $RELROOT/$BUILD.deps.log 2>&1' || { tail -20 $RELROOT/$BUILD.deps.log; exit 1; }"
+# The launcher's own install set (#6561): tools/world-launcher/package.json names what the host's launcher code imports
+# (install-set.test.mjs keeps it true), never the old server's.
 # #1340: Eyes' Chromium is the one this release's Playwright expects, installed now if the stage has Eyes on. Never fatal:
 # a failure prints `WARN edenEyes: degraded (...)`, which ship.sh records (ship/eyes-install.sh; nothing is ever removed).
 if [ "$STAGE" != legacy ]; then

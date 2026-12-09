@@ -156,11 +156,6 @@ or proxy examples to this host. Internal `sim-*` service and data names remain u
   `SIM_SOULS_REPAIR=0` stops adoption for worlds that haven't adopted, and is ignored, with a warning, for one that has.
   `SIM_SOULS_REPAIR=1` (or `SIM_SHARED_CARRY=1`, which brings repair) bypasses adoption: an old world then refuses to boot, as
   in 0.120, so don't set it on a server with existing worlds.
-  Before a release that changes what a first boot adopts, rehearse each world on the host:
-  `node tools/world-launcher/deploy/boot-rehearsal.mjs --db <world data>/sim.db --scratch <new empty dir outside it>
-  --from-pid <the world's process>` (or `--env-file`/`--env` with the world's settings) boots an online-backup copy with
-  this tree's code, adopts, runs `--ticks` (default 1200) and prints one JSON line: adopted or refused and why, running or
-  halted, the hashes before and after. The original is opened read-only and the copy is deleted afterwards.
 - `GET /w/<slug>/healthz` also carries `api`: per-route server time (queue and handler p50/p99/p99.9, the last 5–10 min and
   since start) for the Soul and god API, by a closed list of route ids. `live.json` carries the same. Each API answer's
   `Server-Timing` adds `launcher;dur` and `upstream;dur` at the launcher. A main-thread stall over 1 s is a timestamped
