@@ -537,7 +537,7 @@ fn facing_ends(floors: &[Option<[Vec3; 2]>], ground: &[Meet], node: Id) -> Optio
     floors.iter().enumerate().find_map(|(i, f)| {
         let [a, b] = (*f)?;
         let facing: Vec<&Meet> = ground.iter().filter(|m| across(a, b, m)).collect();
-        joined(&facing, node).map(|e| (i, clip_across(e, a, b)))
+        joined(&facing, node).map(|e| (i, if std::env::var("NOCLIP").is_ok() { e } else { clip_across(e, a, b) }))
     })
 }
 
