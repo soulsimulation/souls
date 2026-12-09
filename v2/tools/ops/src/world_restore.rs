@@ -181,7 +181,7 @@ fn restore(args: &[String]) -> R<()> {
         None => {
             io(&to, std::fs::create_dir_all(&to))?;
             let lineage = to_hex(&world.lineage);
-            let got = match Bucket::from_env().transpose()? {
+            let got = match Bucket::from_env().transpose()?.map(Bucket::for_world) {
                 Some(b) => backup::restore_world_store(&ReadOnly(b), &lineage, &to, "generation")?,
                 None => backup::restore_world_store(
                     &ReadOnly(Bucket::from_spec(&spec)?.for_world()),
@@ -231,18 +231,19 @@ fn restore(args: &[String]) -> R<()> {
         |at| Ok(shipping::piece_at(&store, &f.record, at)?.map(|p| p.1)),
     )?;
     io(&to, std::fs::write(to.join("header"), &header))?;
+    // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
+    let lineage = to_hex(&world.lineage);
+    let restored = match Bucket::from_env().transpose()?.map(Bucket::for_world) {
+        Some(b) => backup::restore_world(&ReadOnly(b), &lineage, &to)?,
+        None => backup::restore_world(&store, &lineage, &to)?,
+    };
+    // The label the log was fetched under, written after the world's stores: a shipped label never overrides it.
     if let Some(g) = &generation {
         io(
             &to,
             std::fs::write(to.join(supervisor::GENERATION_FILE), format!("{g}\n")),
         )?;
     }
-    // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
-    let lineage = to_hex(&world.lineage);
-    let restored = match Bucket::from_env().transpose()? {
-        Some(b) => backup::restore_world(&ReadOnly(b), &lineage, &to)?,
-        None => backup::restore_world(&store, &lineage, &to)?,
-    };
     for r in &restored {
         say(&format!(
             "store {}: {} files, {} bytes",

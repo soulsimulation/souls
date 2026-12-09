@@ -661,7 +661,9 @@ pub fn run(
                 "{program}: backup: no bucket ({URL_ENV} is not set); its stores are not shipped"
             ));
         }
-        Some(b) => b?,
+        // A world's stores are whole objects past ureq's 10 MiB cap (a world's uploads: up to 200 MB, #6752): read
+        // and written as a world's are (`for_world`), else the shipper's own check of the last copy fails.
+        Some(b) => b?.for_world(),
     };
     let Some(key) = Key::from_env() else {
         return refuse(

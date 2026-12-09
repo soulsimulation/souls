@@ -64,8 +64,8 @@ restore stays in `v2/tools/ops/backup/`.
 | `SOULS_BACKUP_KEY_FILE` | the recovery passphrase's file (root only) |
 | `SOULS_BACKUP_SHIP_S` | a drill's or a test's shorter interval; never longer than the list's |
 
-Each program says once at start what it ships and where (`<program>: backup: shipping text, removals to the offsite
-bucket`), or `<program>: backup: no bucket (SOULS_BACKUP_URL is not set); its stores are not shipped`, and then
+Each program says once at start what it ships and where (`<program>: backup: shipping text, removals, world-tokens,
+world-soul-notices, uploads, generation to the offsite bucket` for a world), or `<program>: backup: no bucket (SOULS_BACKUP_URL is not set); its stores are not shipped`, and then
 runs as before. A bucket set without a key file refuses the start. A copy that fails is said once and retried each
 second (`backup: not shipped, ...`), and `backup: shipping again` follows when it goes through.
 
