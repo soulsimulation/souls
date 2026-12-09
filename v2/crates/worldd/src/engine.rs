@@ -3083,24 +3083,10 @@ impl Engine {
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
         let in_way = self.release_onto(c, &carry, here.map(|h| h.0));
-        let (activity, load) = (carry.activity, carry.board);
         if in_way.is_empty() {
-            // #7353: and never where its landing would be refused (a Soul it would cut off): judged off the clock
-            // first, kept held meanwhile.
-            let now = by.0;
-            let ground = carry.ground;
-            let judged = self.judge_landing(tree, &carry, now, |p, t| {
-                p.release(t, now, ground, here, why).map(|_| ())
-            });
-            match judged {
-                Ok(Judged::Clear) | Err(_) => return Some(carry),
-                Ok(Judged::Pending) => {}
-                Ok(Judged::Refused(v)) => self.say_refused(tree, (activity, load), why, &v, by),
-            }
-            self.carries.insert(activity, carry);
-            self.kept.insert(activity, (why, here));
-            return None;
+            return Some(carry);
         }
+        let (activity, load) = (carry.activity, carry.board);
         self.carries.insert(activity, carry);
         self.kept.insert(activity, (why, here));
         self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
