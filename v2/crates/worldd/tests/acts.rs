@@ -795,7 +795,8 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
         .collect()
 }
 
-/// #7192: a sofa of two seats 5 m west of the first walker, facing +z, each seat 450 mm up with its front 640 mm ahead.
+/// #7192: a sofa of two seats 5 m west of the first walker, facing +z, each seat 450 mm up with its front 640 mm ahead;
+/// `sit` and `flop` take the nearest free seat, `sit_first` its first seat (#7265).
 fn sofa() -> Id {
     id(70)
 }
@@ -821,10 +822,14 @@ fn sofa_entry() -> Json {
       "slots": {{ "seat_1": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [-500, 450, 100], "stand": "front_1" }},
         "seat_2": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [500, 450, 100], "stand": "front_2" }} }},
       "geometry": {{ "bounds_mm": [1800, 900, 880] }},
-      "forms": {{ "sit": {}, "flop": {}, "stretch_out": {} }} }}"#,
+      "forms": {{ "sit": {}, "flop": {}, "stretch_out": {}, "sit_first": {} }} }}"#,
         take("sat_down", "sit"),
         take("flopped_down", "sit"),
-        take("stretched_out", "lie")
+        take("stretched_out", "lie"),
+        // #7265: a sit in one named seat, as a boat's `ride` takes its helm.
+        r#"{ "who": "anyone", "starts": "act", "needs": [{ "need": "slot_free", "slot": "seat_1" }],
+          "steps": [{ "step": "walk_to", "point": "seat_1" }, { "step": "sit", "slot": "seat_1" }],
+          "effects": [{ "change": "reparent", "what": "actor", "into": "seat_1", "event": "sat_down" }] }"#
     ))
     .unwrap()
 }

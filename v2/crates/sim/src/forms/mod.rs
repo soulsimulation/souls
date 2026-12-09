@@ -1740,11 +1740,41 @@ impl Forms {
             && !steps
                 .iter()
                 .any(|s| matches!(s, Step::Rise | Step::Sit { .. }));
+        // A form that seats the actor in another place of the thing it already sits in, with no rise of its own (a
+        // passenger's `ride` to the helm after its `board`, #7265), moves it over there from its seat (`Slots`): its
+        // walks to the thing's points are dropped, never walked by legs the seat holds, and it never leaves the thing.
+        // Only from a finished sit, never from a seat that moves with its cabin, and only in the posture it already
+        // holds (a sit asked lying is not a move over, #7272): as `Slots` takes it.
+        let seated_here = w
+            .places
+            .as_ref()
+            .and_then(|p| Some((p.slots.seated_in(body)?, p.slots.stance(body)?)))
+            .filter(|((thing, _), _)| *thing == node)
+            .map(|((_, slot), stance)| (slot, stance));
+        let moves_over = seated_here.is_some_and(|(held, stance)| {
+            !steps.iter().any(|s| matches!(s, Step::Rise))
+                && steps.iter().any(|s| match s {
+                    Step::Sit {
+                        slot,
+                        lie,
+                        stand,
+                        on: None,
+                    } => {
+                        let asks = match (lie, stand) {
+                            (true, _) => crate::controller::Stance::Lie,
+                            (_, true) => crate::controller::Stance::Stand,
+                            _ => crate::controller::Stance::Sit,
+                        };
+                        *slot != held && asks == stance
+                    }
+                    _ => false,
+                })
+        });
         if node == body || in_its_slot {
             steps.retain(|s| match s {
                 Step::WalkTo {
                     on: None, approach, ..
-                } => !*approach && !stays,
+                } => !*approach && !stays && !moves_over,
                 // An approach to a thing argument (#6980) is the binding's, not the form's: dropped as the others.
                 Step::WalkTo { approach, .. } => !*approach,
                 _ => true,
