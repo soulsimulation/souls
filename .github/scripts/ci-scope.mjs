@@ -23,8 +23,8 @@
 // Pull request, merge_group and push runs never run the legs JOBS marks `heavy: true` (lightOnly): they run once a day
 // in the scheduled full run on main, on a manual run, and before a release in the remote gate, not per change.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_STEPS, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { SERVER_SHARDS } from './server-test-files.mjs';
@@ -129,6 +129,10 @@ export const JOBS = [
   // #6397), full runs only. `report`: ci.yml lets the job fail and ci-ok does not count it, and the nightly report names
   // no failure of it (REPORT_ONLY in nightly-report.mjs); each test's result is a line in the run's summary.
   { name: 'v2-worldd-rack', kind: 'v2', leg: 'worldd-rack', assets: false, steps: [], fullOnly: true, report: true },
+  // The tests that read a world's exported facts file (#6365: `ci.sh facts-sim-<k>`, `facts-worldd-<k>`, sim's in two
+  // parts and worldd's in seven, so each leg keeps about 15 minutes under the 45-minute limit), each on its own runner. `pnpm`: the leg
+  // exports the facts with the workspace's packages, so it runs the install the v2 legs skip.
+  ...['sim-0', 'sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `worldd-${k}`)].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], fullOnly: true })),
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
@@ -222,7 +226,13 @@ export const REPO_TESTS = ['tools/assets/manifest.test.mjs', 'tools/assets/mars-
   'tools/coordinator/status.test.mjs', 'tools/changelog/compile.test.mjs', 'tools/playtest/conference/owned-seats.test.mjs', 'e2e/local-smoke.test.mjs',
   'tools/speed/intent.test.mjs', 'tools/speed/texture-storage.test.mjs', 'tools/speed/profile-arrival.test.mjs', 'tools/first-day/first-day.test.mjs',
   'tools/test-harness/e2e-controls/controls.test.mjs'];
-const repoChecks = f => REPO_TESTS.includes(f) || REPO_TESTS.includes(f.replace(/\.mjs$/, '.test.mjs'));
+/** The sources a repo test imports from its own folder (`from './x.mjs'`): it checks them too (#6679: first-day.test.mjs
+ * tests report.mjs and script.mjs, which were called checked by nothing). */
+export function repoTestImports(t, read = (f) => readFileSync(join(ROOT, f), 'utf8')) {
+  let text = ''; try { text = read(t); } catch { return []; }
+  return [...text.matchAll(/from '\.\/([\w.-]+\.mjs)'/g)].map((m) => `${posix.dirname(t)}/${m[1]}`);
+}
+const repoChecks = f => REPO_TESTS.includes(f) || REPO_TESTS.includes(f.replace(/\.mjs$/, '.test.mjs')) || REPO_TESTS.some(t => repoTestImports(t).includes(f));
 /** `unscoped` (#6362): the changed files that no job a run of `event` does checks: no qualify job (heavy legs left to the
  * daily run do not count), not the smoke and not the repo job's tests. ci-ok prints them, and fails when there are
  * some and no qualify job or smoke ran. No diff means a full run: nothing is unscoped. */

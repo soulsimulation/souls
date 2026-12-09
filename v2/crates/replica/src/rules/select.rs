@@ -61,6 +61,8 @@ fn chosen_slots(
             continue;
         }
         let slots = entry.get("slots");
+        // Only the argument's own choices, when it lists them (a role's own places, #7036).
+        let of = has(form.get("takes"), key).and_then(|t| t.get("of"));
         let free: Vec<&str> = slots
             .and_then(Value::obj)
             .unwrap_or(&[])
@@ -71,6 +73,9 @@ fn chosen_slots(
                     .map_or(0, |l| l.len() as i128);
                 d.get("admits").and_then(Value::str) == Some("body")
                     && matches!(d.get("most"), Some(Value::Int(m)) if taken < *m)
+                    && of
+                        .and_then(Value::arr)
+                        .is_none_or(|l| l.iter().any(|x| x.str() == Some(name.as_str())))
             })
             .map(|(name, _)| name.as_str())
             .collect();

@@ -232,6 +232,19 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// Whether slot `slot` (1, 2, ... in the entry's order of `names`) is one of slot argument `take`'s choices: any, when
+/// it lists none; else one its `of` names (a role's own places, #7036).
+pub(crate) fn a_choice(take: &Json, names: &[(String, Json)], slot: u64) -> bool {
+    let Some(of) = take.get("of").and_then(Json::arr) else {
+        return true;
+    };
+    let name = usize::try_from(slot)
+        .ok()
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| names.get(i));
+    name.is_some_and(|(n, _)| of.iter().any(|x| x.str() == Some(n.as_str())))
+}
+
 /// The event of the entry a form's timer the world refused writes (#3991): on the timer's thing, at its due time,
 /// changing nothing. Its fields: 1 the timer, 2 the refusal's name (a need's reason, `thing-missing`, a binder's),
 /// 3 the form, 4 the refusal's detail.
@@ -1896,6 +1909,9 @@ pub struct Acts {
     timed: bool,
     /// The world's stocked containers (#4837, [`crate::stock`]): given again to forms read back at a restart.
     stocks: Arc<sim::forms::Stocks>,
+    /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
+    /// thing at its tick; given again to forms read back at a restart.
+    timed_defaults: Arc<sim::timed::Defaults>,
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -2753,6 +2769,8 @@ impl Acts {
         let mut forms = Forms::new();
         forms.kinds(&loaded(&kinds));
         forms.zone(header.clone());
+        let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
+        forms.timed(Arc::clone(&timed_defaults));
         Acts {
             forms,
             kinds,
@@ -2784,6 +2802,7 @@ impl Acts {
             tied: false,
             timed: false,
             stocks: Arc::default(),
+            timed_defaults,
         }
     }
 
@@ -3125,6 +3144,7 @@ impl Acts {
         forms.kinds(&loaded(&self.kinds));
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
+        forms.timed(Arc::clone(&self.timed_defaults));
         self.forms = forms;
     }
 
@@ -3514,12 +3534,15 @@ impl Acts {
                     // A seat another Soul's run is on its way to is not free (#4575): two Souls asking for a seat at
                     // one moment are given different seats. Nor is one whose cabin is away from its own stop now (N14):
                     // a big wheel is boarded at a gondola that waits at the platform.
+                    // Only the argument's own choices, when it lists them (a role's own places, #7036).
                     let forms = &self.forms;
+                    let unlisted = |s: u64| !a_choice(take, names, s);
                     let free = b
                         .slots
                         .free_unless(&b.runner.controller, body, *node, &|s| {
                             forms.seat_taken(&b.slots, *node, s, body)
                                 || !b.slots.at_own_stop(*node, s, now)
+                                || unlisted(s)
                         });
                     match free.and_then(|s| names.get(usize::try_from(s).ok()?.checked_sub(1)?)) {
                         Some((n, _)) => {

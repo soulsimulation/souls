@@ -232,6 +232,8 @@ impl Engine {
             .handle(part)
             .and_then(|h| tree.node(h))
             .ok_or_else(|| refusal("part-missing", show(part)))?;
+        // #7136: a part whose entry does not read is not raised.
+        self.readable(plain(node.kind().as_str()))?;
         let spec = self
             .raise_specs
             .get(plain(node.kind().as_str()))

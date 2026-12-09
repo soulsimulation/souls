@@ -1,4 +1,4 @@
-// #2839 A: the launcher's own Clerk session check, importing nothing from apps/server. It does what the old world
+// #2839 A: the launcher's own Clerk session check, importing nothing of the old world server. It does what the old world
 // server's Auth (apps/server/src/auth.ts init + clerkUser + accountFromToken) did for the old creator check:
 //   - settings: the issuer is an exact https origin, the publishable key is pk_live_ and names the issuer's host, every
 //     authorized party is an exact origin (https, or http on loopback) and the registry path is absolute;

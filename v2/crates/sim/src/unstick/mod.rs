@@ -631,6 +631,12 @@ pub trait Unstick: World {
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)>;
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3>;
+    /// [`Unstick::nearest`] for `body` by its own size class's ground (#7129: a medium body walked out to a point
+    /// only a standard body may stand on would be off its ground still). A world with one class answers `nearest`.
+    fn nearest_for(&self, body: Id, node: Id, at: Vec3) -> Option<Vec3> {
+        let _ = body;
+        self.nearest(node, at)
+    }
     /// Whether `at` is legal on `node`: its own nearest legal point. A world may answer it faster, never otherwise.
     fn legal(&self, node: Id, at: Vec3) -> bool {
         self.nearest(node, at).is_some_and(|q| len(q, at) == 0)
@@ -1219,7 +1225,7 @@ impl Ladder {
         let node = node_of(&b);
         let from = b.pose.position;
         let to = world
-            .nearest(node, from)
+            .nearest_for(who, node, from)
             .ok_or_else(|| refuse("no-ground"))?;
         if to == from {
             return Err(refuse("on-ground"));

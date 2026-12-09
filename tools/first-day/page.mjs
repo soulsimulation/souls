@@ -121,11 +121,16 @@ export async function approveCard(page, card) {
   try { await page.locator(card.button).first().click({ timeout: 5000 }); return 'the card on the page'; } catch { return null; }
 }
 
-/** The ids of the things in the page's state (the world's entities). */
+/** The ids of the things in the page's state (the world's entities): every thing the entity layer draws (its model),
+ *  and the moving ones of the shown take. The take alone holds only what moves, so a thing placed by God mode (a
+ *  bench) was never in it (#6679: a placed bench was never seen). */
 export function thingIds(page) {
   return page.evaluate(() => {
     const e = window.__soulsEntity ?? window.__simEntity;
-    try { return Object.keys(e?.transportFrame?.()?.entities ?? {}); } catch { return []; }
+    const ids = new Set();
+    try { for (const id of e?.layer?.model?.entities?.keys?.() ?? []) ids.add(id); } catch { /* no layer model */ }
+    try { for (const id of Object.keys(e?.transportFrame?.()?.entities ?? {})) ids.add(id); } catch { /* no take */ }
+    return [...ids];
   }).catch(() => []);
 }
 

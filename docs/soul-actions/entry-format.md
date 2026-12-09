@@ -453,8 +453,11 @@ takes it past them. A `transfer` fills to `max` and draws down to `min`. A `time
 time (SA-F5a, [#2845](https://github.com/soulsimulation/souls/issues/2845)): `unit` (a whole-number unit: `count`, `mm`,
 `g`, `mg`, `mC` or `permille`, or `us` for a countdown), and a default
 of three whole numbers, `{"value", "per_s", "set_us"}`: the value in that unit, its rate in that unit per second, and the
-world time it was set, in microseconds. A slow process takes a small unit so its rate stays a whole number a second:
-the planter's water (SA-V4a) is in mg and dries at 5 mg a second (18 g an hour), and its stages come from timers a
+world time it was set, in microseconds. A thing a creator places or a form's `create` makes has each timed field of
+its kind written at the make: the default's value and rate, set at the make's time, so it counts from when it was made,
+never from world time zero ([#6371](https://github.com/soulsimulation/souls/issues/6371)); a field the make sets itself
+keeps the make's value. A slow process takes a small unit so its rate stays a whole number a second:
+the planter's water (SA-V4a) is in mg and dries at 15 mg a second (54 g an hour), and its stages come from timers a
 world day apart. A range need reads it at the state's time; the arithmetic is
 `packages/form-rules/README.md` ("A timed value").
 
@@ -599,7 +602,8 @@ and each next row is `row_mm` further back; a row of eight is centred when the s
 space's middle), `line` (one behind another from the slot's point, its head) and `pairs` (two lines
 `row_mm` apart, filled two by two as a row is, the two of a pair face to face). `apart_mm` spaces places
 along a row or line (else the slot's own `apart_mm`, else a body's clearance diameter); `row_mm` spaces rows and the
-two of a pair (else `apart_mm`); neither is ever under 560 mm. `facing` is `front` (the default but for pairs: each
+two of a pair (else `apart_mm`); neither is ever under 560 mm. On open ground (a role's `places` shape, #6481) a ring or rows also grow to
+the room the world keeps between the bodies who joined (`Size::room_mm`, #7081), so a shape of larger bodies stands wider. `facing` is `front` (the default but for pairs: each
 faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's space), `partner` (pairs only, their
 default) or the name of one of the entry's points, which each place faces. Every shape is laid along the slot's front
 (`yaw_mdeg`), whatever its places face. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the
@@ -646,7 +650,9 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
   `to`, `is` or `not`: every choice is checked against every field it may meet, and the rules refuse an act whose
-  choice is not in the list (`bad_input`, `not_a_choice`), so a form never writes a field it does not name. A field
+  choice is not in the list (`bad_input`, `not_a_choice`), so a form never writes a field it does not name. A `slot`
+  argument may list its choices too, one or more slots of this thing (`of`, #7036: a role's own places): another
+  slot is refused the same way, and one left out is chosen among them. A field
   argument used as a place (`walk_to`, a move's `at`) needs a point, slot or placed area of the same name for each
   choice. A pruning shrub's one `prune` takes `{"shoot": {"type": "field", "of": ["left_low", ..., "right_high"]}}`
   and sets `{"field": {"arg": "shoot"}, "to": false}`; a sand garden's `brush` takes a `cell` (field) and a `pattern`
@@ -803,8 +809,11 @@ not prove visible contact.
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
-  starts the act on the world's beat. Neither key is read by the engine yet: the Soul client reads both (#6477), and
-  the world keeping a part running is #6482.
+  starts the act on the world's beat. The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
+  the role in its place and `while` holds, the world starts the act whenever the member does nothing else, ends it
+  when `while` turns false, and starts it again after any act of the member's own. The Soul client still sends the
+  act once after a join (#6477). The world reads parts from the entries it starts with; a kind a creator defines in a running
+  world does not have its parts run yet.
 - **places** say where a member of the role may be, in a fixed order. `in: "this"`: the activity's own `slots`, in
   the order listed, so a body becomes the activity's child. `in: "here"`: the slots of things in the same place as
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the
@@ -872,7 +881,9 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
   it is (a band's player at its instrument, #6484): its join is the link alone and its leave the unlink alone.
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
-  `leave_<role>` (rise if seated; unlink; reparent into the place). `join` and `leave` (`{"events", "needs", "steps",
+  `leave_<role>` (rise if seated; unlink; reparent into the place). Where two or more roles have places of the
+  activity's own, a join's `place` lists its role's own as its choices (`of`, #7036): another role's place is refused
+  `bad_input` (`not_a_choice`), and one left out is chosen among them only. `join` and `leave` (`{"events", "needs", "steps",
   "effects"}`) add needs, steps and effects after the written ones and name the link and place events (left out:
   `joined_as_<role>`, `left_as_<role>`, `sat_down`, `stood_up`, `took_place`, `left_place`).
 - `howto`: `{"<verb>": "<line>"}`, the how-to `<verb>` through the role's join and leave.
@@ -915,7 +926,8 @@ classes `locomotion`, `manipulator`, `gaze`, `voice`, never anatomy), `cancels_o
 for `aim`) and `phases` in whole microseconds:
 `start_up_us`, `recovery_us` and for a slide `slide_us`. `seated: true` (#4143) marks a move made from a seat (a
 stretch, a slump): a body a seat, a bed or a standing slot holds makes it with its legs left to the slot, which its
-`locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. Contact is the one instant at the end of start-up; a phase
+`locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. `ground: true` (#5729) marks a move done on the ground (push-ups, yoga): a body a
+slot holds standing is refused it `move-needs-ground`. Contact is the one instant at the end of start-up; a phase
 includes its start and excludes its end. A key or unit in ticks is refused. `press` goes to a point; `slide` goes to a
 point and then to a second one. Five more hand moves share that shape (SA-D4b, [#2857](https://github.com/soulsimulation/souls/issues/2857)):
 `swing` (a hinged leaf pushed through its arc), `stroke` (a hand drawn along a line), `tug` (a handle drawn down) and

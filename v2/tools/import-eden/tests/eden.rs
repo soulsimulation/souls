@@ -842,7 +842,7 @@ fn e16_a_slot_of_several_bodies_has_a_place_for_each_inside_its_thing() {
     );
     assert!(more_places(tent, 2, Some([800_000, 800_000]), None).is_empty());
     assert!(more_places(tent, 2, None, None).is_empty());
-    // A petanque circle (`most: 6`) on a 3 m wide piste: five more, all inside it, each 560 mm or more from the rest.
+    // A slot of six bodies (`most: 6`) on a thing 3 m wide: five more, all inside it, each 560 mm or more from the rest.
     let circle = Vec3::new(0, 0, -5_400_000);
     let more = more_places(circle, 6, Some([3_000_000, 12_000_000]), None);
     assert_eq!(more.len(), 5);
