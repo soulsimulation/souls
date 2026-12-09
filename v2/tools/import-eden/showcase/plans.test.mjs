@@ -20,14 +20,16 @@ import { fileURLToPath } from 'node:url';
 import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 // #6739: the client the world serves, the pinned release, never v2/client/src.
 const client = await pinnedClient();
-const { DEFAULT_PKG, request } = await client.module('daemon/client.mjs');
+const { request } = await client.module('daemon/client.mjs');
 const { runtimeOf } = await client.module('home/home.mjs');
 import { stopThenRemove } from '../../teardown/stop.mjs';
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const root = resolve(v2, '..');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/release', n);
-const PKG = process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG;
+// The library this checkout's world serves (a person's client fetches it by the world's build hash; the pinned set
+// carries none).
+const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
 const GOD = join(client.src, 'creator/souls-god.mjs');
 const PATCHES = join(root, 'worlds/patches');
 /** A showcase plan's folder, as showcase.mjs `plansIn` reads them. */

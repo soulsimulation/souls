@@ -26,7 +26,9 @@ const { pinnedClient } = await import(join(v2, 'client/test/compat/pinned/source
 const pinned = await pinnedClient();
 const client = await pinned.module('daemon/client.mjs');
 const { runtimeOf } = await pinned.module('home/home.mjs');
-const PKG = process.env.SOULS_REPLICA_PKG ?? client.DEFAULT_PKG;
+// The library this checkout's world serves (a person's client fetches it by the world's build hash; the pinned set
+// carries none).
+const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
 const SOUL = 's_w10test';
 const WORLD_SCOPE = '2b'.repeat(16);
 const LAMP = `${WORLD_SCOPE}-3`; // the Soul's own lamp (R13's mail.test.mjs)

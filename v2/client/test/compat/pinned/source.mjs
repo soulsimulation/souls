@@ -2,9 +2,11 @@
 // the `soul` release v2/client/release.json pins, never the copy of an older client left under v2/client/src. The
 // release is fetched by its hash through pin.mjs's served set (pin.mjs `served`: checked file by file, its kit's protocol
 // the world's), and its client is unpacked once, by that hash, the way it unpacks for a person: its own `soul.mjs`, run
-// in an empty home, writes `bin/client/<version>-<digest>/` (the client's `src/`, `kit/lib/` and its `node_modules/`).
+// in an empty home, writes `bin/client/<version>-<digest>/` (the client's `src/` and its `node_modules/`). The set holds
+// no replica library: a person's client fetches it from the world by build hash, so a test passes this checkout's
+// (`target/wasm-load/pkg`, or SOULS_REPLICA_PKG) as `--pkg`.
 //
-//   const client = await pinnedClient();     // {version, root, src, pkg, cli, daemon}
+//   const client = await pinnedClient();     // {version, root, src, cli, daemon, module}
 //   const { request } = await client.module('daemon/client.mjs');
 //
 // Fetching needs gh's sign-in or GH_TOKEN (pin.mjs); SOUL_RELEASE_FROM names a local release file instead.
@@ -35,7 +37,7 @@ export async function pinnedClient({ pin = readPin(), release = pin, cache = CAC
   }
   const src = join(root, 'src');
   return {
-    version: release.version, root, src, pkg: join(root, 'kit', 'lib'),
+    version: release.version, root, src,
     cli: join(src, 'cli', 'souls.mjs'), daemon: join(src, 'daemon', 'daemon.mjs'),
     /** One of the client's modules, by its path under `src/`. */
     module: (path) => import(pathToFileURL(join(src, path)).href),
