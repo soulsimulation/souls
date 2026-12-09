@@ -143,6 +143,36 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   assert.deepEqual(turnSummary(b).final, 'did sit (2)');
 });
 
+test('an ask sent while a background notice\'s turn runs is answered by its own turn, not by the notice\'s result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'first-day-busy-')), bin = join(dir, 'fake-claude');
+  // after the first answer, a notice starts a turn of its own that ends 300 ms on; the next line waits its turn
+  writeFileSync(bin, `#!/usr/bin/env node
+const out = (e) => console.log(JSON.stringify({ session_id: 's9', ...e }));
+let free = Promise.resolve();
+require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const text = JSON.parse(l).message.content[0].text;
+  free = free.then(() => new Promise((ok) => setTimeout(() => {
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } });
+    out({ type: 'result', result: 'did ' + text });
+    if (text === 'walk') {
+      free = new Promise((done) => setTimeout(() => {
+        out({ type: 'system', subtype: 'task_notification' });
+        out({ type: 'assistant', message: { content: [{ type: 'text', text: 'no change' }] } });
+        setTimeout(() => { out({ type: 'result', result: 'no change: a repeat of the arrival' }); done(); }, 300);
+      }, 50));
+    }
+    ok();
+  }, 20)));
+});
+`); chmodSync(bin, 0o755);
+  const live = liveSession({ cwd: dir, bin });
+  const a = await live.say('walk');
+  await new Promise((ok) => setTimeout(ok, 150));   // the notice's turn is running now
+  const b = await live.say('say hello');
+  live.close();
+  assert.deepEqual([a.final, b.final], ['did walk', 'did say hello']);
+});
+
 // #6411: the walk's own home, the person's hand, the tally, both pairing flows, the clocks and the table
 
 const made = [];
