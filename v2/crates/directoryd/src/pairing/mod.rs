@@ -5,8 +5,9 @@
 //! `<grant> <sha-256 hex>` lines), never the token.
 //! - #7283: an answer the daemon never read (its poll timed out while the directory was slow) does not lose the Soul.
 //!   The token is random, as before. For [`AGAIN_WITHIN`] seconds after the hand-over the store keeps a sealed copy
-//!   (`pair_handed_v1`): its random part encrypted under an HMAC of the daemon's poll secret, which the directory never
-//!   keeps, so only a poll with that secret opens it, and that poll is handed the same token again. The copy is deleted
+//!   (`pair_handed_v1`): its random part sealed with ChaCha20-Poly1305 (`ring::aead`) under a key derived from the
+//!   daemon's poll secret, which the directory never keeps, so only a poll with that secret opens it, and that poll is
+//!   handed the same token again (#7297). The copy is deleted
 //!   at the token's first use where the directory sees it (the agent's profile, retire or creator calls), at the end of
 //!   the window, and when the grant's token is replaced, revoked or retired; then the poll is refused `delivered`, as
 //!   before, and the secret yields nothing.
@@ -250,21 +251,65 @@ pub fn is_creator_grant(text: &str) -> bool {
     is_grant("creator-", text)
 }
 
-/// #7283: seals (or opens) a token's 32 random bytes for its request: XOR with an HMAC-SHA256, keyed by the daemon's
-/// poll secret, of the request's code and a random nonce kept beside the sealed bytes. Without the secret the sealed
-/// bytes say nothing of the token; each nonce seals one token.
-fn seal(secret: &str, code: &str, nonce: &[u8; 16], bytes: &[u8; 32]) -> [u8; 32] {
-    use ring::hmac;
+/// The nonce of a sealed copy: ChaCha20-Poly1305's, 96 bits, fresh for each seal.
+const SEAL_NONCE: usize = ring::aead::NONCE_LEN;
+
+/// #7283, #7297: the AEAD key of the sealed copies for one request: an HMAC-SHA256, keyed by the daemon's poll secret,
+/// of the request's code. Without the secret there is no key; each request has its own.
+fn seal_key(secret: &str, code: &str) -> ring::aead::LessSafeKey {
+    use ring::{aead, hmac};
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-    let pad = hmac::sign(
-        &key,
-        format!("soul-pair-seal/1\n{code}\n{}", to_hex(nonce)).as_bytes(),
-    );
-    let mut out = *bytes;
-    for (o, p) in out.iter_mut().zip(pad.as_ref()) {
-        *o ^= p;
-    }
+    let derived = hmac::sign(&key, format!("soul-pair-seal/2\n{code}").as_bytes());
+    // An HMAC-SHA256 is 32 bytes, ChaCha20-Poly1305's key length: never refused.
+    aead::LessSafeKey::new(
+        aead::UnboundKey::new(&aead::CHACHA20_POLY1305, derived.as_ref()).expect("a 32-byte key"),
+    )
+}
+
+/// What a sealed copy is bound to besides its key: its grant, so a copy moved to another grant's row is refused.
+fn seal_aad(grant: &str) -> ring::aead::Aad<Vec<u8>> {
+    ring::aead::Aad::from(format!("soul-pair-seal/2\n{grant}").into_bytes())
+}
+
+/// #7297: seals a token's 32 random bytes for its request with ChaCha20-Poly1305 under [`seal_key`] and `nonce`, bound
+/// to `grant`: the 32 bytes encrypted and the 16-byte tag after them.
+fn seal(
+    secret: &str,
+    code: &str,
+    grant: &str,
+    nonce: &[u8; SEAL_NONCE],
+    bytes: &[u8; 32],
+) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    // ChaCha20-Poly1305 refuses only an input past its 256 GiB limit: 32 bytes never are.
+    seal_key(secret, code)
+        .seal_in_place_append_tag(
+            ring::aead::Nonce::assume_unique_for_key(*nonce),
+            seal_aad(grant),
+            &mut out,
+        )
+        .expect("32 bytes seal");
     out
+}
+
+/// #7297: opens what [`seal`] sealed: the 32 random bytes, or `None` when the secret, the code, the grant, the nonce or
+/// any byte of the copy is not the one it was sealed with (its tag does not hold).
+fn open(
+    secret: &str,
+    code: &str,
+    grant: &str,
+    nonce: &[u8; SEAL_NONCE],
+    sealed: &[u8],
+) -> Option<[u8; 32]> {
+    let mut buf = sealed.to_vec();
+    let plain = seal_key(secret, code)
+        .open_in_place(
+            ring::aead::Nonce::assume_unique_for_key(*nonce),
+            seal_aad(grant),
+            &mut buf,
+        )
+        .ok()?;
+    <[u8; 32]>::try_from(&plain[..]).ok()
 }
 
 fn is_grant(prefix: &str, text: &str) -> bool {
@@ -1082,8 +1127,8 @@ impl Pairing {
                 let minted = random::<32>();
                 let token = format!("{grant}.{}", to_hex(&minted));
                 let token_hash = to_hex(&sha256(token.as_bytes()));
-                let nonce = random::<16>();
-                let sealed = seal(secret, &code, &nonce, &minted);
+                let nonce = random::<SEAL_NONCE>();
+                let sealed = seal(secret, &code, &grant, &nonce, &minted);
                 let stored = (|| -> Result<(), rusqlite::Error> {
                     let tx = db.transaction()?;
                     // #6304 G2: the owner approved this device, so its token replaces whichever device held the seat
@@ -1224,12 +1269,16 @@ impl Pairing {
             forget()?;
             return Ok(None);
         };
-        let (Ok(nonce), Ok(sealed)) = (<[u8; 16]>::try_from(nonce), <[u8; 32]>::try_from(sealed))
+        // #7297: a copy that does not open (a wrong secret, or any byte of the row changed) is deleted, as one past
+        // its window is; one that opens is still checked against the token's stored hash.
+        let Some(opened) = <[u8; SEAL_NONCE]>::try_from(nonce)
+            .ok()
+            .and_then(|nonce| open(secret, &code, grant, &nonce, &sealed))
         else {
             forget()?;
             return Ok(None);
         };
-        let token = format!("{grant}.{}", to_hex(&seal(secret, &code, &nonce, &sealed)));
+        let token = format!("{grant}.{}", to_hex(&opened));
         if !current || to_hex(&sha256(token.as_bytes())) != token_hash {
             forget()?;
             return Ok(None);

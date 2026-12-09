@@ -55,9 +55,17 @@ const SWITCH = join(REPO_ROOT, 'tools/world-launcher/v2-switch.mjs');
 
 /** The client this run's world serves its agents: the pinned release's served set (`v2/client/pin.mjs served`, as a
  *  Souls release bundles it), fetched by hash, never a build of the carried tree under v2/client (#6932).
- *  SOUL_RELEASE_FROM takes the pinned file from a local build, as pin.mjs does; `opts` are pin.mjs `served`'s. */
-export async function pinnedClient(out, { checkout = REPO_ROOT, from = process.env.SOUL_RELEASE_FROM || undefined, ...opts } = {}) {
-  const { served } = await import(pathToFileURL(join(checkout, 'v2/client/pin.mjs')).href);
+ *  SOUL_RELEASE_FROM takes the pinned file from a local build, as pin.mjs does; `opts` are pin.mjs `served`'s.
+ *  SOUL_CLIENT_RELEASE=<dist>/release.json (a candidate built from soulsimulation/soul, `node tools/release.mjs build`)
+ *  serves that release in the pin's place, pinned as a cut pins it: the only release served, and the floor (#7189). */
+export async function pinnedClient(out, { checkout = REPO_ROOT, from = process.env.SOUL_RELEASE_FROM || undefined,
+  candidate = process.env.SOUL_CLIENT_RELEASE || undefined, ...opts } = {}) {
+  const { served, readPin } = await import(pathToFileURL(join(checkout, 'v2/client/pin.mjs')).href);
+  if (candidate && !opts.pin) {
+    const rel = JSON.parse(readFileSync(candidate, 'utf8'));
+    const pin = { ...readPin(), version: rel.version, sha256: rel.sha256, bytes: rel.bytes, minVersion: rel.version, supported: [] };
+    return served({ out, pin, from: join(resolve(candidate), '..', `soul-client-${rel.version}.tar`), ...opts });
+  }
   return served({ out, from, ...opts });
 }
 

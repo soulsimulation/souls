@@ -673,6 +673,9 @@ struct Sight<'a> {
     /// Each form walker's near bodies and carried loads, as the bodies' own walks see them (`Runner::near`, within
     /// the walk's [`skills::route::RANGE`]): a form's walk keeps apart from them on the same terms (#7261).
     near: BTreeMap<Id, Vec<replica::host::Near>>,
+    /// The marks of each form walker and the bodies near it, as a body's own walk reads them (`Runner::marks_of`,
+    /// #7273): waiting for a link, giving way, standing on a granted spot.
+    marks: BTreeMap<Id, BTreeMap<u64, replica::encode::Value>>,
 }
 
 impl Sight<'_> {
@@ -1498,6 +1501,14 @@ impl Geometry for Sight<'_> {
     /// bench's slot goes to the slot); any other thing is read from the tree by the host.
     fn read(&self, node: Id) -> Option<Seen> {
         let Some(b) = self.bodies.get(&node) else {
+            // #7273: a link taken in turns reads as it reads to a body's own walk (its turns, the walker let in).
+            if let Some(seen) = self
+                .split
+                .as_ref()
+                .and_then(|s| s.try_borrow().ok()?.shared.read_link(node))
+            {
+                return Some(seen);
+            }
             let n = self.tree.node(self.tree.handle(node)?)?;
             let slot = slot_at(self.tree, &n)?;
             let at = n.place().map_or(Vec3::ZERO, |p| p.position);
@@ -1509,7 +1520,7 @@ impl Geometry for Sight<'_> {
                 fields: n.fields().clone(),
             });
         };
-        let mut fields = BTreeMap::new();
+        let mut fields = self.marks.get(&node).cloned().unwrap_or_default();
         if self.carrying.contains(&node) {
             fields.insert(F_CROSSING, replica::encode::Value::Uint(1));
         }
@@ -2901,6 +2912,50 @@ impl Acts {
         self.forms.seat_taken(&b.slots, thing, slot, body) || !b.slots.at_own_stop(thing, slot, now)
     }
 
+    /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
+    /// private thing), nearest the point `from` (in the root's frame) first, ties by id, each with its kind and its
+    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once.
+    pub(crate) fn offering(
+        &self,
+        tree: &Tree,
+        form: &str,
+        from: Vec3,
+        may: &dyn Fn(Id) -> bool,
+    ) -> Vec<(i128, Id, String)> {
+        let root = tree.root();
+        let mut offers: BTreeMap<(String, String), bool> = BTreeMap::new();
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(h) = stack.pop() {
+            stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+            let Some(n) = tree.node(h) else { continue };
+            let key = (entry_of(&n).to_owned(), n.kind().as_str().to_owned());
+            let offered = match offers.get(&key) {
+                Some(o) => *o,
+                None => {
+                    let o = entry_in(&self.kinds, tree, &n)
+                        .is_some_and(|e| e.get("forms").and_then(|f| f.get(form)).is_some());
+                    offers.insert(key, o);
+                    o
+                }
+            };
+            if !offered || !may(n.id()) {
+                continue;
+            }
+            let Some(at) = xform_to(tree, h, root)
+                .ok()
+                .and_then(|x| x.point(Vec3::new(0, 0, 0)).ok())
+            else {
+                continue;
+            };
+            let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+            let gap = d(at.x, from.x) + d(at.y, from.y) + d(at.z, from.z);
+            out.push((gap, n.id(), plain(n.kind()).to_owned()));
+        }
+        out.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        out
+    }
+
     /// A bare fixture sit or lie uses its actual entry's approach (a lie in a bed walks to it first, as its sleep does);
     /// explicit arguments and selectors keep their path.
     pub(crate) fn fixture_sit(&self, tree: &Tree, intent: &WireIntent) -> bool {
@@ -3393,13 +3448,20 @@ impl Acts {
         self.planning.borrow_mut().keep(&context);
         let mut sit_walks = BTreeMap::new();
         let mut near = BTreeMap::new();
-        let (controller, split, slots, map, questions) = match bodies {
+        let mut marks = BTreeMap::new();
+        let mut lent = bodies;
+        let (controller, split, slots, map, questions) = match lent.as_deref_mut() {
             Some(b) => {
                 // #7261: the near bodies of each body with a run open (a walk may begin and step in this call),
                 // before the controller is lent to the forms; none in a batch of starts, which steps no walk.
+                // #7273: and their marks, and the walker's own.
                 if self.held.is_none() {
                     for body in context.keys() {
-                        near.insert(*body, b.runner.near(*body, skills::route::RANGE));
+                        let n = b.runner.near(*body, skills::route::RANGE, &b.town);
+                        for id in n.iter().map(|n| n.id).chain([*body]) {
+                            marks.entry(id).or_insert_with(|| b.runner.marks_of(id));
+                        }
+                        near.insert(*body, n);
                     }
                 }
                 // #5883: the walkers to one standing slot of several places (a dance floor's), each to its own place,
@@ -3514,6 +3576,7 @@ impl Acts {
             map,
             makes: &self.makes,
             near,
+            marks,
         };
         let mut w = World {
             tree,
@@ -3533,6 +3596,12 @@ impl Acts {
         if let Some(out) = questions {
             out.retain(|k, _| context.get(&k.body) == Some(&(k.intent, k.stage, k.step)));
             out.extend(std::mem::take(&mut self.planning.borrow_mut().queued));
+        }
+        // #7273: the marks the forms' walks set go on their bodies as a body's own walk's do, for the runner's walks,
+        // its turns and spot tables, and the next forms call to read.
+        let walk_marks = self.forms.take_marks();
+        if let Some(b) = lent {
+            b.runner.form_walk_marks(walk_marks);
         }
         result
     }
@@ -4239,13 +4308,16 @@ impl Acts {
         for t in fired {
             self.timer_fired(tree, bodies.as_deref_mut(), &t, tick);
         }
-        // The walks' crossings, carried by the town's links as the bodies' own walks are (C17).
+        // The walks' crossings, carried by the town's links as the bodies' own walks are (C17), past the same queue
+        // (#7273).
         let mut staged = Staged::default();
         staged.crossings.append(&mut self.forms.crossings);
         if let Some(b) = bodies
             && !staged.crossings.is_empty()
         {
-            let _ = sim::host::carry(&staged, &mut b.runner.controller, &mut b.town, now);
+            let queued = b.runner.queued();
+            let _ =
+                sim::host::carry_past(&staged, &mut b.runner.controller, &mut b.town, now, &queued);
         }
     }
 

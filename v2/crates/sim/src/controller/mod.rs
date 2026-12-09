@@ -1094,6 +1094,8 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
+        // Among the near where it now stands, at once (#6718): another handed out of its seat this tick sees it there.
+        self.near.put_moved(&placed);
         Ok(h)
     }
 
@@ -1426,6 +1428,26 @@ impl Controller {
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
         Ok(())
+    }
+
+    /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides.
+    pub fn gliding_to(&self, body: Id) -> Option<Vec3> {
+        let s = self.bodies.get(&body).or_else(|| self.rested.get(&body))?;
+        s.glide.as_ref().map(|(g, _)| g.to)
+    }
+
+    /// Where the world itself is moving bodies onto a floor, by node (#6718): each glide that lands (a step off a seat)
+    /// to its end, and each carry of the world's own (a climb out, a step down: no link) to its end. A body stepping
+    /// off its seat still stands where it sat and one climbing out is on its way, so one choosing where to stand keeps
+    /// its room from where they are going. A glide into a seat lands nowhere: it is not one.
+    pub fn landings(&self) -> impl Iterator<Item = (Id, Id, Vec3)> + '_ {
+        self.bodies.iter().filter_map(|(id, s)| {
+            if let Some((g, _)) = &s.glide {
+                return g.land.map(|node| (*id, node, g.to));
+            }
+            let t = s.track.as_ref().filter(|t| t.link.is_none())?;
+            Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
+        })
     }
 
     /// The world's own rule when `body`'s node's ground was rebuilt (G3, #2760): it stands as `placed`, found again on

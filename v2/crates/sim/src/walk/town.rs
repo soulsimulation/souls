@@ -2773,6 +2773,14 @@ impl Town {
             .map(|b| b.place)
     }
 
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: &self.tree,
+            surfaces: &self.surfaces,
+        }
+    }
+
     /// The town as the host's questions read it in a tick: the map shared, a route search's scratch behind a cell
     /// (what it finds is cached), the rest shared.
     pub fn view(&mut self) -> View<'_> {
@@ -2904,6 +2912,11 @@ fn wet_on(map: &Map, node: Id, at: Vec3) -> bool {
 }
 
 impl<'a> Shared<'a> {
+    /// A link taken in turns as the walk reads it ([`Town::read_link`]): a form's walk reads it so too (#7273).
+    pub fn read_link(&self, link: Id) -> Option<Seen> {
+        link_seen(self.turns, self.link_at, self.buildings, self.tree, link)
+    }
+
     /// The town as one thread's questions read it: its own scratch, the lines of the walkers it steps, and the costs
     /// it counts.
     pub fn view<'b>(
@@ -4153,6 +4166,14 @@ fn plan_on(
 }
 
 impl<'a> View<'a> {
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: self.tree,
+            surfaces: self.surfaces,
+        }
+    }
+
     /// `body`'s abilities, and its own wet piece when it stands in the water (#3225).
     fn wet(&self, body: &Body) -> (Mask, Option<Spot>) {
         self.water.map_or((super::water::WALKER, None), |w| {

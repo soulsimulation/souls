@@ -6,7 +6,7 @@ import { basename } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { personEnv } from './agent.mjs';
+import { personEnv, signInFrom } from './agent.mjs';
 
 export function judgePrompt({ title, ask, expect, images }) {
   return [
@@ -39,9 +39,9 @@ export function judge({ cwd, model = null, maxSec = 240, ...step }) {
   const t0 = Date.now();
   return new Promise((ok) => {
     // signed in the way the naive agent is: an empty home of its own and the app's own setting (CLAUDE_CONFIG_DIR) for
-    // the sign-in. 7 Dec: with the tester's HOME the judge found an expired login while the agent's answered, and every
-    // verdict was "unclear"
-    const home = mkdtempSync(join(tmpdir(), 'first-day-judge-'));
+    // the sign-in, with the keychains linked as the agent's home has them (#6679: without them, on macOS, every verdict was
+    // "unclear": "OAuth session expired")
+    const home = signInFrom(mkdtempSync(join(tmpdir(), 'first-day-judge-')));
     const p = spawn('claude', args, { cwd, env: personEnv(process.env, { home }), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     const timer = setTimeout(() => p.kill('SIGTERM'), maxSec * 1000);
