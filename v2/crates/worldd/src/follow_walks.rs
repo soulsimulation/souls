@@ -20,6 +20,10 @@ use sim::walk::node_of;
 
 use crate::bodies::{Ask, Asked, Bodies};
 
+/// Walks after a leader in a row that end with the follower still on another node than its leader (the leader went on
+/// again, or the walk ended short of its node): past this, the follow ends `souls:no-way`.
+pub const WALKS_MOST: u32 = 3;
+
 /// The followers the world is walking after their leaders, and how each walk ended.
 #[derive(Default)]
 pub struct Walks {
@@ -27,12 +31,27 @@ pub struct Walks {
     going: BTreeMap<Id, (Id, Id)>,
     /// How each of those walks ended, as the bodies' step said, until it is read.
     ended: BTreeMap<Id, Result<(), String>>,
+    /// By follower: the walks in a row that left it on another node, and its order's intent.
+    tries: BTreeMap<Id, (u32, Id)>,
 }
 
 /// Where `body` stands, when it stands on a floor: that floor's node and its point there.
 fn standing(b: &Bodies, body: Id) -> Option<(Id, Vec3)> {
     let m = b.runner.controller.body(body)?;
     matches!(m.pose.support, Support::Surface { .. }).then(|| (node_of(m), m.pose.position))
+}
+
+/// Whether paused `follower` has a move or a skill of its own: a walk that is not the world's `walk`, a sit, lie or
+/// rise waiting for its reach, or any skill holding its legs while the world walks nothing for it.
+fn own_act(b: &Bodies, follower: Id, walk: Option<Id>) -> bool {
+    b.asking(follower)
+        || b.moving(follower).is_some_and(|m| Some(m) != walk)
+        || (walk.is_none_or(|w| b.moving(follower) != Some(w))
+            && b
+                .runner
+                .controller
+                .claims(follower)
+                .is_some_and(|c| !c.running().is_empty()))
 }
 
 impl Walks {
@@ -49,6 +68,7 @@ impl Walks {
     /// gives each new walk its intent id. The orders' ends go to `b.orders.log`, written with the tick's follow
     /// orders.
     pub fn keep(&mut self, b: &mut Bodies, mut mint: impl FnMut() -> Option<Id>, now: Micros) {
+        let mut done: Vec<Id> = Vec::new();
         for (follower, (walk, order)) in std::mem::take(&mut self.going) {
             let how = self.ended.remove(&walk);
             let leader = match b.orders.open(follower) {
@@ -64,28 +84,43 @@ impl Walks {
                     continue;
                 }
             };
-            match b.moving(follower) {
-                Some(w) if w == walk => {
-                    self.going.insert(follower, (walk, order));
-                    continue;
+            // A move of its own took its legs (its walk replaced the world's, or a sit, lie or rise did): the follow is
+            // over, and the Soul's own move goes on.
+            if own_act(b, follower, Some(walk))
+                || matches!(&how, Some(Err(why)) if why == "claim-taken")
+            {
+                if b.moving(follower) == Some(walk) {
+                    let _ = b.cancel(walk);
                 }
-                // A move of its own took its legs.
-                Some(_) => {
-                    crate::orders::end(b, follower, DISPLACED, now);
-                    continue;
-                }
-                None => {}
+                crate::orders::end(b, follower, DISPLACED, now);
+                continue;
             }
+            if b.moving(follower) == Some(walk) {
+                self.going.insert(follower, (walk, order));
+                continue;
+            }
+            done.push(follower);
             let here = standing(b, follower).map(|s| s.0);
             if here.is_some() && here == standing(b, leader).map(|s| s.0) {
+                self.tries.remove(&follower);
                 if crate::orders::unpause(b, follower).is_err() {
                     crate::orders::end(b, follower, DISPLACED, now);
                 }
             } else if let Some(Err(why)) = how {
+                self.tries.remove(&follower);
                 crate::orders::end(b, follower, &why, now);
+            } else {
+                // Arrived, and the leader has gone on to another node: walked after again below, a bounded number of
+                // times in a row.
+                let t = self.tries.entry(follower).or_insert((0, order));
+                *t = if t.1 == order { (t.0 + 1, order) } else { (1, order) };
+                if t.0 >= WALKS_MOST {
+                    self.tries.remove(&follower);
+                    crate::orders::end(b, follower, sim::orders::NO_WAY, now);
+                }
             }
-            // Arrived, and the leader has gone on to another node: walked after again below.
         }
+        self.tries.retain(|f, (_, o)| b.orders.open(*f).is_some_and(|x| x.intent == *o));
         let open: Vec<(Id, Id, Id, replica::effects::Actor)> = b
             .orders
             .opened()
@@ -100,22 +135,33 @@ impl Walks {
             })
             .collect();
         for (follower, leader, order, actor) in open {
+            let paused = b.orders.paused(follower);
+            // Paused with no walk of the world's: any move or skill of its own ends the follow.
+            if paused && !done.contains(&follower) && own_act(b, follower, None) {
+                crate::orders::end(b, follower, DISPLACED, now);
+                continue;
+            }
             let (Some(here), Some((node, point))) = (standing(b, follower), standing(b, leader))
             else {
+                // A leader or follower on no floor (seated, carried across a link): the trail waits for it standing,
+                // as it always has.
+                if paused && crate::orders::unpause(b, follower).is_err() {
+                    crate::orders::end(b, follower, DISPLACED, now);
+                }
                 continue;
             };
             if here.0 == node {
                 // Paused, and its leader came back onto its node: the trail again.
-                if b.orders.paused(follower) && crate::orders::unpause(b, follower).is_err() {
+                if paused && crate::orders::unpause(b, follower).is_err() {
                     crate::orders::end(b, follower, DISPLACED, now);
                 }
                 continue;
             }
-            if b.moving(follower).is_some() {
+            if b.moving(follower).is_some() || b.asking(follower) {
                 continue;
             }
             let Some(walk) = mint() else { continue };
-            if !b.orders.paused(follower) && !crate::orders::pause(b, follower) {
+            if !paused && !crate::orders::pause(b, follower) {
                 continue;
             }
             let started = b.start(vec![(

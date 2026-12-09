@@ -368,14 +368,9 @@ fn a_follower_stops_by_name_at_a_way_it_cannot_take() {
         apart(stood, f.1) / 1000,
         apart(l0, l.1) / 1000
     );
-    assert!(
-        ![
-            sim::orders::EXPIRED,
-            sim::orders::CANCELLED,
-            sim::orders::TARGET_GONE
-        ]
-        .contains(&why.as_str()),
-        "a reason of the way: {why}"
+    assert_eq!(
+        why, "souls:spot-none-free",
+        "no place for its body near the leader"
     );
     assert!(b.orders.open(id(2)).is_none());
     assert!(
@@ -390,4 +385,84 @@ fn a_follower_stops_by_name_at_a_way_it_cannot_take() {
     assert_ne!(f.0, hall, "it stayed outside");
     assert!(apart(stood, f.1) <= 50_000, "it stands where it stopped");
     assert!(apart(l0, l.1) >= 2_000_000, "the leader walked on");
+}
+
+/// Runs the doorway case until the world is walking the follower after its leader; returns the world's walk.
+fn walking_after(b: &mut Bodies, walks: &mut Walks, now: &mut i64, next: &mut u64, hall: Id) -> Id {
+    walk(b, 11, hall, Vec3::new(5 * M, 0, -14 * M));
+    while *now < 30_000_000 {
+        tick(b, walks, now, next);
+        if b.orders.paused(id(2))
+            && let Some(w) = b.moving(id(2))
+        {
+            return w;
+        }
+    }
+    panic!("never walked after its leader");
+}
+
+/// While the world walks the follower after its leader, the follower's own walk ends the follow `souls:order-displaced`
+/// and goes on as its own: the world's walk never takes its legs back.
+#[test]
+fn a_follower_walking_after_its_leader_that_walks_on_its_own_stops_following() {
+    let (mut b, ground, hall) = world(
+        (false, Vec3::new(2 * M, 0, 36 * M)),
+        (false, Vec3::new(2 * M, 0, 33 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
+    let theirs = walking_after(&mut b, &mut walks, &mut now, &mut next, hall);
+    let own = b.start(vec![(
+        id(50),
+        Asked {
+            body: id(2),
+            actor: Actor::Soul(id(2)),
+            ask: Ask::Walk {
+                node: ground,
+                point: Some(Vec3::new(10 * M, 0, 30 * M)),
+                gait: None,
+            },
+            fallbacks: vec![],
+        },
+    )]);
+    assert!(own.iter().all(|(_, r)| r.is_ok()), "{own:?}");
+    for _ in 0..10 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert_eq!(ended(&b).as_deref(), Some(sim::orders::DISPLACED));
+    assert!(b.orders.open(id(2)).is_none());
+    assert_eq!(b.moving(id(2)), Some(id(50)), "its own walk goes on, not the world's {theirs:?}");
+}
+
+/// A `stop` (a cancel of the order) while the world walks the follower after its leader ends the follow
+/// `souls:order-cancelled` and stops the world's walk where the follower is.
+#[test]
+fn a_follow_cancelled_while_walking_after_its_leader_stops_the_walk() {
+    let (mut b, _, hall) = world(
+        (false, Vec3::new(2 * M, 0, 36 * M)),
+        (false, Vec3::new(2 * M, 0, 33 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
+    walking_after(&mut b, &mut walks, &mut now, &mut next, hall);
+    let mut cancel = follow(BTreeMap::new());
+    cancel.verb = name("souls:cancel");
+    cancel.target = None;
+    cancel.sequence = 2;
+    cancel.replaces = Some(1);
+    worldd::orders::accept(&mut b, &cancel, id(2), id(101), now).unwrap();
+    for _ in 0..4 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert_eq!(ended(&b).as_deref(), Some(sim::orders::CANCELLED));
+    assert_eq!(b.moving(id(2)), None, "the world's walk stopped");
+    let f0 = at(&b, id(2)).1;
+    for _ in 0..20 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert!(apart(f0, at(&b, id(2)).1) <= 20_000, "it stands");
 }
