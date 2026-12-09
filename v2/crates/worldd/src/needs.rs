@@ -522,6 +522,35 @@ pub fn check(
         detail.push(' ');
         detail.push_str(&d.to_json());
     }
+    // A body a seat holds is in the posture the hold keeps it in (its `posture`, stated above, #7274). A need of the
+    // body's own posture that this one does not meet is the hold's to answer, as the hold refuses the legs of a move
+    // not made from a seat (#4143): `resource-held`, naming what holds it and what frees it (#7192), not the posture.
+    let own_posture = |n: &Value| {
+        n.get("need").and_then(Value::str) == Some("state")
+            && n.get("field").and_then(Value::str) == Some("posture")
+            && n.get("of").is_none()
+            && n.get("link").is_none()
+    };
+    if name == "field_differs"
+        && node == body
+        && i.and_then(|i| needs.get(i)).is_some_and(own_posture)
+        && let Some(slots) = bodies.map(|b| &b.slots)
+        && let Some(thing) = slots.held_by(body)
+    {
+        let held = match slots.stance(body) {
+            Some(sim::controller::Stance::Lie) => "lying",
+            Some(sim::controller::Stance::Stand) => "standing",
+            _ => "sitting",
+        };
+        return Err(Refusal {
+            name: "resource-held",
+            detail: format!(
+                "{} is held {held} by {} ({detail}); try again once that ends: a rise ends it",
+                replica::world_model::show(body),
+                replica::world_model::show(thing)
+            ),
+        });
+    }
     Err(Refusal { name, detail })
 }
 
