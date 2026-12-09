@@ -94,6 +94,16 @@ pub const FIELD_APART: usize = 1024;
 /// node's fields through key 0. [`Tree::hold_fields_apart`] sets it for one tree (tests, measurements).
 pub const FIELDS_APART: bool = true;
 
+/// A field whose value takes this many bytes or more is a record of its own (#6687), as a big field is
+/// ([`BIG_FIELD`]): a change below the node re-sends the node's record, never this field's.
+pub const FIELD_APART: usize = 1024;
+
+/// Whether a new tree holds a node's larger fields apart ([`FIELD_APART`]); a checkpoint written with them apart
+/// is read back so ([`Tree::unseal`]). Off until every client a world serves reads
+/// a node's fields through key 0 wherever it reads them (#6687's series: the readers, the client and its pin first,
+/// then this). [`Tree::hold_fields_apart`] turns it on for one tree (tests, measurements).
+pub const FIELDS_APART: bool = false;
+
 /// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
 /// `ids`): above every field number.
 pub const CHUNK_KEY: u64 = 1 << 63;
