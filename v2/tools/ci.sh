@@ -244,8 +244,9 @@ tests_facts() {
     awk '{ s += $1 + $2; f += $2 } END { print s + 0, f + 0 }')
   [[ $failed == 0 ]] || failing=1
   rm -f "$log"
-  aside=$(grep -rhE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | wc -l | tr -d ' ')
-  set_aside=$(grep -rhoE '#\[ignore = "fails: #[0-9]+' "crates/$crate" | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
+  # None set aside is a count of 0, not a failed grep.
+  aside=$({ grep -rhE '#\[ignore = "fails: #[0-9]+' "crates/$crate" || true; } | wc -l | tr -d ' ')
+  set_aside=$({ grep -rhoE '#\[ignore = "fails: #[0-9]+' "crates/$crate" || true; } | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
   line="facts tests ($crate, part $part): $ran ran, $aside set aside as failing${set_aside:+ (issues $set_aside)}"
   echo "v2: $line"
   [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
