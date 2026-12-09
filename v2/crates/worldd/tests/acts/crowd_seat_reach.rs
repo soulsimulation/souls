@@ -4,6 +4,8 @@ use super::*;
 thread_local! {
     /// Bodies at rest round the seat, each where it stands, and whether it stays (never stepped aside).
     static OTHERS: std::cell::RefCell<Vec<(Vec3, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Where the first Soul starts.
+    static START: std::cell::Cell<Option<Vec3>> = const { std::cell::Cell::new(None) };
 }
 
 fn crowded() -> Result<Bodies, replica::effects::Refusal> {
@@ -22,7 +24,14 @@ fn crowded() -> Result<Bodies, replica::effects::Refusal> {
             *stays,
         ));
     }
-    let mut b = bodies_on(town, ground, [(ground, at1()), (ground, at2())])?;
+    let mut b = bodies_on(
+        town,
+        ground,
+        [
+            (ground, START.with(|s| s.get()).unwrap_or_else(at1)),
+            (ground, at2()),
+        ],
+    )?;
     for (who, p, stays) in placed {
         b.add_body(humanoid(), p)?;
         if stays {
@@ -81,7 +90,13 @@ fn sit_by(
                 if matches!(pose.support, Support::Slot) {
                     continue;
                 }
-                if body == w1() {
+                let seat = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 100_000);
+                if body == w1()
+                    && (i128::from(pose.position.x - seat.x).pow(2)
+                        + i128::from(pose.position.z - seat.z).pow(2))
+                    .isqrt()
+                        > 250_000
+                {
                     a = Some(pose.position);
                 }
                 if body == w2() {
@@ -100,44 +115,40 @@ fn i7253_probe() {
     let front = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 740_000);
     let off = |dx: i64, dz: i64| Vec3::new(front.x + dx, 0, front.z + dz);
     let far = Vec3::new(-30_000_000, 0, 20_000_000);
-    for (name, stays, others) in [
-        ("none", false, vec![]),
+    for (name, start, stays, others) in [
+        ("front, none", off(0, 4_000_000), false, vec![]),
         (
-            "east and front",
+            "front, one on the point",
+            off(0, 4_000_000),
             false,
-            vec![off(350_000, 0), off(0, 350_000)],
+            vec![off(0, 0)],
         ),
         (
-            "east, front, corner",
-            false,
-            vec![off(350_000, 0), off(0, 350_000), off(350_000, 350_000)],
-        ),
-        (
-            "ring of 4 at 0.35",
-            false,
-            vec![
-                off(350_000, 0),
-                off(0, 350_000),
-                off(-350_000, 0),
-                off(350_000, 350_000),
-            ],
-        ),
-        (
-            "east and front, staying",
+            "front, one on the point, staying",
+            off(0, 4_000_000),
             true,
-            vec![off(350_000, 0), off(0, 350_000)],
+            vec![off(0, 0)],
         ),
         (
-            "east, front, corner, staying",
+            "front-east, one on the point, staying",
+            off(2_000_000, 3_000_000),
             true,
-            vec![off(350_000, 0), off(0, 350_000), off(350_000, 350_000)],
+            vec![off(0, 0)],
         ),
         (
-            "arc at 0.45",
+            "front, one 0.2 m in front, staying",
+            off(0, 4_000_000),
             true,
-            vec![off(450_000, 0), off(320_000, 320_000), off(0, 450_000)],
+            vec![off(0, 200_000)],
+        ),
+        (
+            "front, two flanking 0.3 m, staying",
+            off(0, 4_000_000),
+            true,
+            vec![off(300_000, 150_000), off(-300_000, 150_000)],
         ),
     ] {
+        START.with(|s| s.set(Some(start)));
         OTHERS.with(|o| *o.borrow_mut() = others.iter().map(|p| (*p, stays)).collect());
         let (sat, a, _, seated) = sit_by(far);
         println!(
