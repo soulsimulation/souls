@@ -646,7 +646,9 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
   `to`, `is` or `not`: every choice is checked against every field it may meet, and the rules refuse an act whose
-  choice is not in the list (`bad_input`, `not_a_choice`), so a form never writes a field it does not name. A field
+  choice is not in the list (`bad_input`, `not_a_choice`), so a form never writes a field it does not name. A `slot`
+  argument may list its choices too, one or more slots of this thing (`of`, #7036: a role's own places): another
+  slot is refused the same way, and one left out is chosen among them. A field
   argument used as a place (`walk_to`, a move's `at`) needs a point, slot or placed area of the same name for each
   choice. A pruning shrub's one `prune` takes `{"shoot": {"type": "field", "of": ["left_low", ..., "right_high"]}}`
   and sets `{"field": {"arg": "shoot"}, "to": false}`; a sand garden's `brush` takes a `cell` (field) and a `pattern`
@@ -872,7 +874,9 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
   it is (a band's player at its instrument, #6484): its join is the link alone and its leave the unlink alone.
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
-  `leave_<role>` (rise if seated; unlink; reparent into the place). `join` and `leave` (`{"events", "needs", "steps",
+  `leave_<role>` (rise if seated; unlink; reparent into the place). Where two or more roles have places of the
+  activity's own, a join's `place` lists its role's own as its choices (`of`, #7036): another role's place is refused
+  `bad_input` (`not_a_choice`), and one left out is chosen among them only. `join` and `leave` (`{"events", "needs", "steps",
   "effects"}`) add needs, steps and effects after the written ones and name the link and place events (left out:
   `joined_as_<role>`, `left_as_<role>`, `sat_down`, `stood_up`, `took_place`, `left_place`).
 - `howto`: `{"<verb>": "<line>"}`, the how-to `<verb>` through the role's join and leave.

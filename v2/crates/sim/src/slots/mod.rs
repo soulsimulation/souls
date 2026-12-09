@@ -14,7 +14,7 @@
 //!   free slot whose stand point is nearest the body (ties by slot number), picked in the tick's stable order, so three
 //!   bodies asking for one sofa in one tick each get their own slot and a fourth is refused `place-taken`, naming the
 //!   holders.
-//! - **A slot that holds several bodies** (E16): a tent's `sleep` slot or a petanque circle declares `most` above one.
+//! - **A slot that holds several bodies** (E16): a tent's `sleep` slot, or any shared slot, declares `most` above one.
 //!   Its seat has that many places ([`PlaceAt::more`]): the slot's own point, then the others its registration found,
 //!   each a body's clearance apart and inside its thing. A body takes the lowest free place, and is handed into the slot
 //!   at that place, so no two bodies are at one point; once every place is held the next is refused `place-taken`,
