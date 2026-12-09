@@ -1,0 +1,251 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:bin, eden:litter and eden:wrapper (#6631): litter is picked up, put in the bin and taken out again.",
+  "cases": [
+    {
+      "name": "bin_put_in_then_take_out",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:bin"
+          },
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "x1": {
+            "kind": "eden:wrapper"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "put_in",
+            "args": {
+              "thing": "x1",
+              "place": "in_1"
+            }
+          },
+          "receipt": "rbin1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "x1",
+                "to": {
+                  "node": "t1",
+                  "slot": "in_1"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:binned",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "take_out",
+            "args": {
+              "thing": "x1"
+            }
+          },
+          "actor": "b2",
+          "receipt": "rbin2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "x1",
+                "to": {
+                  "node": "b2",
+                  "hand": "left"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken_out",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:bin",
+          "slots": {
+            "in_1": []
+          }
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        },
+        "b2": {
+          "hands": {
+            "left": "x1",
+            "right": null
+          }
+        }
+      }
+    },
+    {
+      "name": "litter_taken_from_the_ground",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:litter"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "take"
+          },
+          "receipt": "rlittert",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "t1",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "b1": {
+          "hands": {
+            "left": "t1",
+            "right": null
+          }
+        }
+      }
+    },
+    {
+      "name": "wrapper_taken_from_the_ground",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:wrapper"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "take"
+          },
+          "receipt": "rwrappert",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "t1",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "b1": {
+          "hands": {
+            "left": "t1",
+            "right": null
+          }
+        }
+      }
+    }
+  ]
+}

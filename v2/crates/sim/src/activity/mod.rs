@@ -1826,15 +1826,18 @@ impl Activities {
         self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
-    /// The world's word that member `leaver`'s leave of `activity` waits (#7250): the carry it would break off would
-    /// set `load` down where the bodies `in_way` stand, none of them holding it. `souls:leave-waiting`, `{1: activity,
-    /// 2: load, 3: edit.would-bury, 4: leaver, 5: [in_way]}`, said at the crew's node to its audience.
-    pub fn leave_waiting(
+    /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
+    /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
+    /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
+    /// [in_way], 6: leaver}`, said at the crew's node to its audience.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_down_waiting(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         load: Id,
-        leaver: Id,
+        why: &'static str,
+        leaver: Option<Id>,
         in_way: &BTreeSet<Id>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
@@ -1842,16 +1845,19 @@ impl Activities {
             .live
             .get(&activity)
             .map_or(Audience::Everyone, |l| l.audience);
-        let fields = BTreeMap::from([
+        let mut fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, load.to_value()),
             (3, Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
-            (4, leaver.to_value()),
+            (4, Value::Text(name(why))),
             (
                 5,
                 Value::Array(in_way.iter().map(|b| b.to_value()).collect()),
             ),
         ]);
+        if let Some(leaver) = leaver {
+            fields.insert(6, leaver.to_value());
+        }
         let node = if tree.handle(activity).is_some() {
             activity
         } else {
@@ -1862,7 +1868,7 @@ impl Activities {
             node,
             audience,
             by,
-            "souls:leave-waiting",
+            "souls:set-down-waiting",
             fields,
             Vec::new(),
         )

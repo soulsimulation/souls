@@ -106,8 +106,13 @@ struct Case {
 
 impl Case {
     fn new(tag: &str) -> Self {
+        Self::new_with(tag, |_, text| text)
+    }
+
+    /// [`Case::new`] on the facts `more` makes of N2's test world with the crate (in the scratch folder).
+    fn new_with(tag: &str, more: impl FnOnce(&Path, String) -> String) -> Self {
         let d = scratch(tag);
-        let text = facts(&d);
+        let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
             .unwrap()
             .nodes
@@ -371,7 +376,7 @@ fn restarts_after_a_set_down_move_nobody() {
 
 /// #7250: a load the clock sets down. When a crew's partner leaves mid-carry, the carry breaks off and the world lowers
 /// the load on its own track (`souls:partner-left`), with no set-down asked. A stranger stands where the load would rest:
-/// the leave is taken and waits, and the world says why on the crew (`souls:leave-waiting`, `edit.would-bury`, naming the
+/// the leave is taken and waits, and the world says why on the crew (`souls:set-down-waiting`, `edit.would-bury`, naming the
 /// leaver and the stranger); the crew keeps holding and the stranger is not moved. Once the stranger steps clear, the
 /// waiting leave goes through on its own: the clock lowers the load, clear of every body. Before #7250 the leave went
 /// through at once and the load came down on the stranger.
@@ -399,7 +404,7 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
             .iter()
             .flat_map(|p| p.effects.iter())
             .flat_map(|e| e.events.iter().flatten())
-            .find(|e| e.name.as_str() == "souls:leave-waiting")
+            .find(|e| e.name.as_str() == "souls:set-down-waiting")
             .cloned();
         if let Some(said) = said {
             break said;
@@ -422,6 +427,11 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     );
     assert_eq!(
         said.fields.get(&4),
+        Some(&Value::Text(Name::new("souls:partner-left").unwrap())),
+        "naming the break-off it waits on: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&6),
         Some(&leaver.to_value()),
         "naming the leaver: {said:?}"
     );
@@ -431,6 +441,14 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
         "naming who stands in the way: {said:?}"
     );
     std::thread::sleep(Duration::from_secs(1));
+    // Said once while the same stranger stands there, not every tick the leave is asked again.
+    let times = logged(&c.w)[first..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+        .count();
+    assert_eq!(times, 1, "said once: {times} times");
     let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
     assert_ne!(
         parent,
@@ -459,6 +477,171 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
         assert!(
             !under(c.at(hand), at),
             "the clock set the load down on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
+    }
+}
+
+/// A post 300 mm square and 2 m tall, with no roles: something a carrier can be held up against.
+fn post_entry() -> json::Value {
+    json::parse(
+        r#"{
+      "format":"souls-entry/1", "kind":"test:post", "owner":"thing",
+      "geometry":{"bounds_mm":[300,2000,300],"solids_mm":[[0,0,150,150,0,0,2000]]}
+    }"#,
+    )
+    .unwrap()
+}
+
+/// `text`'s world with a post standing at `at` (the open ground's frame, µm), its entry written beside the others.
+fn with_post(d: &Path, text: String, at: Vec3) -> String {
+    std::fs::write(d.join("entries/post.json"), post_entry().to_json()).unwrap();
+    let mut f = json::parse(&text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let num = |n: i64| json::Value::Int(i128::from(n));
+    for (key, value) in top.iter_mut() {
+        if let ("kinds", json::Value::Arr(kinds)) = (key.as_str(), &mut *value) {
+            kinds.push(
+                json::parse(&format!(
+                    r#"{{"ref":"post@1","hash":"{}","name":"test:post","form":"point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"post@1"))
+                ))
+                .unwrap(),
+            );
+        }
+        if let ("things", json::Value::Arr(things)) = (key.as_str(), value) {
+            things.push(json::Value::Obj(vec![
+                ("id".into(), json::Value::s("post")),
+                ("ref".into(), json::Value::s("post@1")),
+                ("def".into(), json::Value::s("post@1")),
+                ("parent".into(), json::Value::Null),
+                (
+                    "pose".into(),
+                    json::Value::Arr([at.x / 1000, 0, at.z / 1000, 0].map(num).to_vec()),
+                ),
+                ("scale_ppm".into(), num(1_000_000)),
+                ("name".into(), json::Value::s("post")),
+                (
+                    "solids".into(),
+                    json::parse("[[0,0,150,150,0,0,2000,5,0]]").unwrap(),
+                ),
+            ]));
+        }
+    }
+    f.to_json()
+}
+
+/// #7259: a load the world sets down as its carriers walk apart. The back is held up by a post while the front's walk is
+/// sent on east again and again, each held up a little further off, until the carry would break off
+/// `souls:carriers-apart` (#5441's backstop) and the world lower its load where its last sample had it. A stranger stands
+/// under the load: the world keeps the crew holding it and says why (`souls:set-down-waiting`, `edit.would-bury`, the
+/// break-off it waits on, the stranger); the stranger is not moved. Once the stranger steps clear, the carry breaks off and
+/// the load comes down, clear of every body. Before #7259 the load came down on the stranger.
+#[test]
+fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
+    let at = p(0, 8 * M);
+    let [back, _] = sim::activity::carry::Load::of(&crate_entry())
+        .unwrap()
+        .places();
+    // A metre east of where the back stands to lift, in its way as the crew is walked east.
+    let post = Vec3::new(at.x + M, 0, at.z + back);
+    let mut c = Case::new_with("walk-apart", |d, text| with_post(d, text, post));
+    let crew = c.crew("crate", at, &crate_entry());
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let first = logged(&c.w).len();
+    let waiting = |c: &Case| {
+        logged(&c.w)[first..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .find(|e| e.name.as_str() == "souls:set-down-waiting")
+            .cloned()
+    };
+    let mut stood = None;
+    let mut ends = Vec::new();
+    for _ in 0..14 {
+        let f = c.at(0);
+        let got = c.aim(0, Vec3::new(f.x + 3 * M, 0, f.z));
+        c.settle();
+        ends.push(got.why.clone());
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_ne!(
+            parent,
+            Some(c.w.ground),
+            "the load came down: walks ended {ends:?}"
+        );
+        if waiting(&c).is_some() {
+            break;
+        }
+        // Held up once: the stranger goes to stand under the load's middle, between its carriers.
+        if stood.is_none() && got.why.contains("crew-held-up") {
+            let (a, b) = (c.at(0), c.at(1));
+            let middle = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+            c.walk(2, middle);
+            let s = c.at(2);
+            assert!(
+                under(s, middle),
+                "the stranger stands under the held load: {s:?}, middle {middle:?}"
+            );
+            stood = Some(s);
+        }
+    }
+    let stood = stood.unwrap_or_else(|| panic!("the crew was never held up: {ends:?}"));
+    let said = waiting(&c).unwrap_or_else(|| panic!("the carry never came apart: {ends:?}"));
+    assert_eq!(
+        said.fields.get(&1),
+        Some(&crew.to_value()),
+        "on the crew: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&3),
+        Some(&Value::Bytes(b"edit.would-bury".to_vec())),
+        "by the safety rule's name: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&4),
+        Some(&Value::Text(Name::new("souls:carriers-apart").unwrap())),
+        "naming the break-off it waits on: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&5),
+        Some(&Value::Array(vec![stranger.to_value()])),
+        "naming who stands in the way: {said:?}"
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    // Said once while the same stranger stands there, not every tick it is judged again.
+    let times = logged(&c.w)[first..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+        .count();
+    assert_eq!(times, 1, "said once: {times} times");
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(
+        parent,
+        Some(c.w.ground),
+        "the load did not come down: the crew keeps holding it"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    // Once the stranger steps clear, the carry breaks off and the load comes down, clear of every body.
+    c.walk(2, Vec3::new(stood.x, 0, stood.z - 4 * M));
+    let end = Instant::now() + Duration::from_secs(20);
+    let rest = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
+    for hand in 0..3 {
+        assert!(
+            !under(c.at(hand), rest),
+            "the load came down on body {hand}: {:?}, load {rest:?}",
             c.at(hand)
         );
     }
