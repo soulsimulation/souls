@@ -17,7 +17,8 @@
 //!   field's name, and these are two names, so what keeps the total here is this one number.
 //! - **Take and put** are B4's transfer ([`crate::slots::transfer`], called, not edited): T1's leave and arrive under
 //!   one transfer id, into a free hand of the body or a slot of the node. A put moves a thing the body holds, or one
-//!   standing loose on what the body stands on (wheeled or pushed in, C12).
+//!   standing loose on what the body stands on (wheeled or pushed in, C12) within the form's reach of where the body
+//!   stands at the put (#7235: the world's [`crate::host::Geometry::within_reach`]; `not-held` beyond it).
 //! - **Make** creates a thing of a kind into a free hand of the body or a slot of the node, written by its parent's
 //!   entry; a place that is not free is refused (`hands-full`, `slot-occupied`). It writes nothing about how long the
 //!   thing lasts: that is its kind's data (F10). The fields its `create` sets (#4104) are read against the made kind's
@@ -363,6 +364,9 @@ pub(crate) struct Cx<'a> {
     pub stocks: &'a super::Stocks,
     /// Every kind's timed fields' defaults (#6371): a made thing has each set at the make.
     pub timed: &'a crate::timed::Defaults,
+    /// Whether the body, where it stands now, is within a form's reach of a thing (the world's geometry,
+    /// [`crate::host::Geometry::within_reach`]); `None` where it is not measured.
+    pub within_reach: &'a dyn Fn(Id) -> Option<bool>,
 }
 
 fn set(node: Id, field: u64, to: i64, by: Option<i64>) -> Entry {
@@ -791,19 +795,31 @@ impl Cx<'_> {
                 let thing = self.of(*what);
                 let into = on.unwrap_or(self.node);
                 // Held by the body, or standing loose beside it, on what the body stands on (a thing wheeled or
-                // pushed into the slot, C12).
-                let beside = |f: Frame| {
+                // pushed into the slot, C12). Beside is measured at the put (#7235): within the form's reach of where
+                // the body stands now, never anywhere on the same ground, so nothing is put in from afar.
+                let loose = |f: Frame| {
                     f.slot.is_none() && self.view.at(self.body).is_some_and(|b| b.node == f.node)
                 };
-                if self
-                    .view
-                    .at(thing)
-                    .is_none_or(|f| f.node != self.body && !beside(f))
-                {
-                    return refuse(
-                        "not-held",
-                        format!("{} holds no {}", show(self.body), show(thing)),
-                    );
+                match self.view.at(thing) {
+                    Some(f) if f.node == self.body => {}
+                    Some(f) if loose(f) => {
+                        if (self.within_reach)(thing) == Some(false) {
+                            return refuse(
+                                "not-held",
+                                format!(
+                                    "{} is not within reach of {}",
+                                    show(thing),
+                                    show(self.body)
+                                ),
+                            );
+                        }
+                    }
+                    _ => {
+                        return refuse(
+                            "not-held",
+                            format!("{} holds no {}", show(self.body), show(thing)),
+                        );
+                    }
                 }
                 if self.view.within(into, thing) {
                     return refuse(

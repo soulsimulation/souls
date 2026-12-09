@@ -225,7 +225,7 @@ export const REPO_TESTS = ['tools/assets/manifest.test.mjs', 'tools/assets/mars-
   'tools/proof/tier.test.mjs', 'tools/proof/gate.test.mjs', 'tools/proof/acceptance.test.mjs', 'tools/proof/upload.test.mjs',
   'tools/coordinator/status.test.mjs', 'tools/changelog/compile.test.mjs', 'tools/playtest/conference/owned-seats.test.mjs', 'e2e/local-smoke.test.mjs',
   'tools/speed/intent.test.mjs', 'tools/speed/texture-storage.test.mjs', 'tools/speed/profile-arrival.test.mjs', 'tools/first-day/first-day.test.mjs',
-  'tools/worlds/purpose.test.mjs', 'tools/test-harness/e2e-controls/controls.test.mjs'];
+  'tools/first-day/break.test.mjs', 'tools/worlds/purpose.test.mjs', 'tools/test-harness/e2e-controls/controls.test.mjs'];
 /** The sources a repo test imports from its own folder (`from './x.mjs'`, or data `from './x.json'`): it checks them too (#6679: first-day.test.mjs
  * tests report.mjs and script.mjs, which were called checked by nothing). */
 export function repoTestImports(t, read = (f) => readFileSync(join(ROOT, f), 'utf8')) {

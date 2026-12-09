@@ -132,6 +132,7 @@
      }
     }
    ]
-  }
- ]
+  },
+    {"name": "cook_a_meal_until_it_is_ready", "state": {"actor": "b1", "now_us": 0, "nodes": {"room": {"loose": ["b1", "s1"]}, "s1": {"kind": "eden:stove", "fields": {"lit": true}}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "s1", "form": "cook"}, "actor": "b1", "now_us": 0, "receipt": "r1", "expect": {"verdict": "yes", "changes": [{"change": "set", "node": "s1", "field": "cooking", "n": 29, "to": 1}], "events": [{"event": "eden:cooking_started", "node": "s1", "changes": [0]}, {"event": "eden:cooking_due", "node": "s1", "changes": []}], "timers": [{"node": "s1", "form": "finish_cooking", "after_us": 120000000, "event": 1}]}}, {"act": {"this": "s1", "form": "finish_cooking"}, "now_us": 120000000, "receipt": "r2", "expect": {"verdict": "yes", "changes": [{"change": "set", "node": "s1", "field": "cooking", "n": 29, "to": 0}], "events": [{"event": "eden:food_ready", "node": "s1", "changes": [0]}], "timers": []}}], "after": {"s1": {"kind": "eden:stove", "fields": {"lit": true, "cooking": 0}}}}
+  ]
 }

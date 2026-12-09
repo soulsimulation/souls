@@ -354,6 +354,11 @@ pub struct Activities {
     again: BTreeSet<(Id, Id)>,
     frames: BTreeMap<Id, Option<(Id, places::Frame)>>,
     stands: BTreeMap<Id, BTreeMap<Id, usize>>,
+    /// Shapes that closed up after a leave and are still to be laid clear of bodies at rest that are not their members
+    /// (#7111, [`places::clear_of`]); and how far each activity's frame has moved since it was set, µm: a member is
+    /// walked from that much farther from its middle.
+    closing: BTreeSet<Id>,
+    shifted: BTreeMap<Id, i64>,
     /// The member leading each hold that walks hand in hand (0.135 R1), by activity.
     leaders: BTreeMap<Id, Id>,
     /// Activities started, or another joined after they started (a group's later accept), since [`Activities::turns`]
@@ -367,6 +372,16 @@ pub struct Activities {
 }
 
 impl Activities {
+    /// Takes `kind` too (#7309: an activity a creator defined after the start), as `new` takes its kinds.
+    pub fn add_kind(&mut self, kind: ActivityKind) {
+        self.kinds.insert(kind.name.clone(), kind);
+    }
+
+    /// Whether an activity of `kind` can be written.
+    pub fn has_kind(&self, kind: &Name) -> bool {
+        self.kinds.contains_key(kind)
+    }
+
     /// A writer for activities of `kinds`, writing from sequence `next` under `header`, checked by `rules`.
     pub fn new(header: Header, rules: Rules, next: u64, kinds: Vec<ActivityKind>) -> Activities {
         Activities {
@@ -389,6 +404,8 @@ impl Activities {
             placing: BTreeMap::new(),
             again: BTreeSet::new(),
             frames: BTreeMap::new(),
+            closing: BTreeSet::new(),
+            shifted: BTreeMap::new(),
             stands: BTreeMap::new(),
             leaders: BTreeMap::new(),
             to_face: Vec::new(),
@@ -1592,6 +1609,8 @@ impl Activities {
         self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
         self.stands.remove(&activity);
+        self.closing.remove(&activity);
+        self.shifted.remove(&activity);
         self.leaders.remove(&activity);
     }
 
@@ -1710,6 +1729,61 @@ impl Activities {
             load
         };
         self.emit(tree, node, audience, by, event, fields, Vec::new())
+    }
+
+    /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
+    /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
+    /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
+    /// [in_way], 6: leaver, 7: [x, z]}`, said at the crew's node to its audience. Field 7 (#7270): the load is not kept
+    /// but set down that far aside on the plan, µm, on the nearest clear ground (a carrier gone from the world).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_down_waiting(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        why: &'static str,
+        (leaver, aside): (Option<Id>, Option<[i64; 2]>),
+        in_way: &BTreeSet<Id>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let mut fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, load.to_value()),
+            (3, Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
+            (4, Value::Text(name(why))),
+            (
+                5,
+                Value::Array(in_way.iter().map(|b| b.to_value()).collect()),
+            ),
+        ]);
+        if let Some(leaver) = leaver {
+            fields.insert(6, leaver.to_value());
+        }
+        if let Some(xz) = aside {
+            let int = |v: i64| {
+                u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+            };
+            fields.insert(7, Value::Array(xz.map(int).to_vec()));
+        }
+        let node = if tree.handle(activity).is_some() {
+            activity
+        } else {
+            load
+        };
+        self.emit(
+            tree,
+            node,
+            audience,
+            by,
+            "souls:set-down-waiting",
+            fields,
+            Vec::new(),
+        )
     }
 
     /// The world's word of a lift's or a set-down's track on `activity`'s node (#5067, [`carry::Hoist`]):
@@ -2102,11 +2176,16 @@ impl Activities {
     /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds. A member
     /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; on the beat, they all wait
     /// until every move among them has ended, then walk together. `size` is a body's size: a shape is spaced by its
-    /// members' rooms (#7081).
+    /// members' rooms (#7081). `still` gives the bodies at rest by an activity, on a node, each with where it stands
+    /// and its size: a shape that closes up after a leave moves its frame off those that are not its members (#7111,
+    /// [`places::clear_of`]), and only where `stand_at` says no fewer of its members could stand on their places (a
+    /// body, a node and a point: whether the body may stand there and reach it).
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
         size: impl Fn(Id) -> Size,
+        still: impl Fn(Id, Id) -> Vec<(Id, Vec3, Size)>,
+        mut stand_at: impl FnMut(Id, Id, Vec3) -> bool,
     ) -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
         let live = &self.live;
         self.placing.retain(|a, _| live.contains_key(a));
@@ -2176,7 +2255,7 @@ impl Activities {
                 };
                 stands.push((m.clone(), k.and_then(|k| role.get(k).copied()), 0));
             }
-            let frame = *self.frames.entry(*activity).or_insert_with(|| {
+            let mut frame = *self.frames.entry(*activity).or_insert_with(|| {
                 let pos: Option<Vec<(Id, Vec3)>> =
                     l.node.members.iter().map(|m| at(m.body)).collect();
                 let pos = pos?;
@@ -2197,6 +2276,42 @@ impl Activities {
             if kind.beat && kind.shaped() && bodies.iter().any(|b| l.moves.contains_key(b)) {
                 continue;
             }
+            // #7111: a shape that closed up after a leave keeps its places' room from bodies at rest that are not its
+            // members (the leavers stay where they stood, on or beside its smaller places): its frame moves off them.
+            if self.closing.remove(activity)
+                && let Some((node, f)) = frame
+            {
+                let laid: Vec<(Id, Vec3)> = stands
+                    .iter()
+                    .filter_map(|(m, s, _)| {
+                        let (p, yaw) = (*s)?;
+                        Some((m.body, f.place(p, yaw).ok()?.0))
+                    })
+                    .collect();
+                let sized: Vec<(Vec3, Size)> = laid.iter().map(|(b, p)| (*p, size(*b))).collect();
+                let others: Vec<(Vec3, Size)> = still(*activity, node)
+                    .into_iter()
+                    .filter(|(b, _, _)| !l.node.members.iter().any(|m| m.body == *b))
+                    .map(|(_, p, s)| (p, s))
+                    .collect();
+                let stood = |(dx, dz): (i64, i64)| {
+                    laid.iter()
+                        .filter(|(b, p)| stand_at(*b, node, Vec3::new(p.x + dx, p.y, p.z + dz)))
+                        .count()
+                };
+                let (dx, dz) = places::clear_of(&sized, &others, f.origin, stood);
+                if (dx, dz) != (0, 0) {
+                    let o = f.origin;
+                    let moved = places::Frame {
+                        origin: Vec3::new(o.x + dx, o.y, o.z + dz),
+                        yaw: f.yaw,
+                    };
+                    frame = Some((node, moved));
+                    self.frames.insert(*activity, frame);
+                    *self.shifted.entry(*activity).or_default() += places::len(dx, dz);
+                }
+            }
+            let shifted = self.shifted.get(activity).copied().unwrap_or(0);
             for (m, s, reach) in stands {
                 if !bodies.contains(&m.body) {
                     continue;
@@ -2206,7 +2321,7 @@ impl Activities {
                 let within = kind
                     .role(&m.role)
                     .and_then(|r| r.within)
-                    .map(|w| w.saturating_add(reach));
+                    .map(|w| w.saturating_add(reach).saturating_add(shifted));
                 let place = frame.filter(|(node, f)| {
                     at(m.body).is_some_and(|(n, p)| {
                         let (dx, dz) = (i128::from(p.x - f.origin.x), i128::from(p.z - f.origin.z));
@@ -2378,6 +2493,8 @@ impl Activities {
             self.again.retain(|(a, _)| *a != activity);
             self.frames.remove(&activity);
             self.stands.remove(&activity);
+            self.closing.remove(&activity);
+            self.shifted.remove(&activity);
         } else if self.started(activity)
             && self.live.get(&activity).is_some_and(|l| {
                 let kind = &self.kinds[&l.kind];
@@ -2385,8 +2502,10 @@ impl Activities {
             })
         {
             // #6481: a shape sized by its count closes up: every member left takes its place again. In pairs (#6491)
-            // each pair keeps its place, and one whose partner left waits on its own for the next to join.
+            // each pair keeps its place, and one whose partner left waits on its own for the next to join. #7111: it
+            // is laid clear of the leaver, who stays where it stood.
             self.mark_places(activity, None);
+            self.closing.insert(activity);
         } else if self.started(activity) {
             // #6491: one alone that took the free place of another alone walks to it; the two hold on the next beat.
             for b in closed {

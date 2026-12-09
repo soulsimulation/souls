@@ -342,6 +342,11 @@ impl Quat {
         self.wide().iter().map(|n| n * n).sum()
     }
 
+    /// `v` turned back by this turn: its inverse applied (a point in a turned frame's own axes, #7265).
+    pub fn unrotate(self, v: Vec3) -> R<Vec3> {
+        self.conjugate().rotate(v)
+    }
+
     /// The inverse turn: the conjugate, outside the sign rule, used only inside arithmetic.
     fn conjugate(self) -> Quat {
         Quat {

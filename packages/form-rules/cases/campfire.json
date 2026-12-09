@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:campfire (made by eden:fire_laying_site, #1648; the original admitted today's campfire and used its light and put-out). With a hand free a Soul lights it or puts it out. Lighting a burning fire names put_out; putting out a dead one names light.",
+ "about": "eden:campfire (made by eden:fire_laying_site, #1648; the original admitted today's campfire and used its light and put-out). With a hand free a Soul lights it or puts it out. Lighting a burning fire names put_out; putting out a dead one names light. A held firewood log is put on (#7264): the fire's fuel counts the logs on it, at most six, and each burns down after fifteen minutes. A Soul sits on one of the three logs round it.",
  "cases": [
   {
    "name": "light_every_need_met",
@@ -307,6 +307,290 @@
      "form": "light"
     },
     "says": "not_lit"
+   }
+  },
+  {
+   "name": "add_fuel_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "add_fuel",
+    "args": {
+     "log": "w1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:campfire",
+      "fields": {
+       "fuel": 2
+      }
+     },
+     "w1": {
+      "kind": "eden:firewood_log"
+     },
+     "b1": {
+      "hands": {
+       "left": "w1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "add_fuel_when_stacked_high",
+   "act": {
+    "this": "c1",
+    "form": "add_fuel",
+    "args": {
+     "log": "w1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:campfire",
+      "fields": {
+       "fuel": 6
+      }
+     },
+     "w1": {
+      "kind": "eden:firewood_log"
+     },
+     "b1": {
+      "hands": {
+       "left": "w1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "fuel",
+     "found": 6,
+     "wanted": {
+      "at_most": 5
+     }
+    },
+    "fix": null,
+    "says": "fuel_full"
+   }
+  },
+  {
+   "name": "add_fuel_holding_no_log",
+   "act": {
+    "this": "c1",
+    "form": "add_fuel",
+    "args": {
+     "log": "w1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:campfire"
+     },
+     "w1": {
+      "kind": "eden:firewood_log"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_holding_kind",
+    "need": 1,
+    "detail": {
+     "kind": "eden:firewood_log"
+    },
+    "fix": {
+     "step": "take",
+     "kind": "eden:firewood_log"
+    }
+   }
+  },
+  {
+   "name": "burn_down_when_its_time_comes",
+   "act": {
+    "this": "c1",
+    "form": "burn_down"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:campfire",
+      "fields": {
+       "fuel": 3
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "burn_down_with_nothing_left",
+   "act": {
+    "this": "c1",
+    "form": "burn_down"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:campfire"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "fuel",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     }
+    },
+    "fix": {
+     "form": "add_fuel"
+    }
+   }
+  },
+  {
+   "name": "sit_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "sit",
+    "args": {
+     "seat": "log_1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:campfire",
+      "slots": {
+       "log_1": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "sit_when_taken",
+   "act": {
+    "this": "c1",
+    "form": "sit",
+    "args": {
+     "seat": "log_1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:campfire",
+      "slots": {
+       "log_1": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "slot_taken"
    }
   }
  ]

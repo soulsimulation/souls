@@ -72,6 +72,280 @@
       "expect": {
         "verdict": "yes"
       }
+    },
+    {
+      "name": "bin_put_in_a_thing_not_in_hand_is_refused",
+      "act": {
+        "this": "t1",
+        "form": "put_in",
+        "args": {
+          "thing": "x1",
+          "place": "in_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:bin"
+          },
+          "x1": {
+            "kind": "eden:wrapper"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_held",
+        "need": 0
+      }
+    },
+    {
+      "name": "bin_put_in_a_taken_place_is_refused",
+      "act": {
+        "this": "t1",
+        "form": "put_in",
+        "args": {
+          "thing": "x1",
+          "place": "in_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:bin",
+            "slots": {
+              "in_1": [
+                "y1"
+              ]
+            }
+          },
+          "x1": {
+            "kind": "eden:wrapper"
+          },
+          "y1": {
+            "kind": "eden:wrapper"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 1
+      }
+    },
+    {
+      "name": "bin_take_out_with_both_hands_full_is_refused",
+      "act": {
+        "this": "t1",
+        "form": "take_out",
+        "args": {
+          "thing": "x1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "hands": {
+              "left": "y1",
+              "right": "y2"
+            }
+          },
+          "t1": {
+            "kind": "eden:bin",
+            "slots": {
+              "in_1": [
+                "x1"
+              ]
+            }
+          },
+          "x1": {
+            "kind": "eden:wrapper"
+          },
+          "y1": {
+            "kind": "eden:wrapper"
+          },
+          "y2": {
+            "kind": "eden:wrapper"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 0
+      }
+    },
+    {
+      "name": "litter_take_with_a_hand_free",
+      "act": {
+        "this": "t1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:litter"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "litter_take_with_both_hands_full_is_refused",
+      "act": {
+        "this": "t1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": "y1",
+              "right": "y2"
+            }
+          },
+          "t1": {
+            "kind": "eden:litter"
+          },
+          "y1": {
+            "kind": "eden:tomato"
+          },
+          "y2": {
+            "kind": "eden:tomato"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 0
+      }
+    },
+    {
+      "name": "wrapper_take_with_a_hand_free",
+      "act": {
+        "this": "t1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:wrapper"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "wrapper_take_with_both_hands_full_is_refused",
+      "act": {
+        "this": "t1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": "y1",
+              "right": "y2"
+            }
+          },
+          "t1": {
+            "kind": "eden:wrapper"
+          },
+          "y1": {
+            "kind": "eden:tomato"
+          },
+          "y2": {
+            "kind": "eden:tomato"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 0
+      }
     }
   ]
 }
