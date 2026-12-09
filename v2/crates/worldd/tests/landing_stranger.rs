@@ -759,7 +759,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
 /// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
 /// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk
 /// answered. The crate lies in a walled pen 250 mm wider than it each side, closed past its carriers, with a gap a body
-/// wide where each carrier and the stranger come in; the crew lifts it and carries it 100 mm across, and the stranger
+/// wide and more where each carrier and the stranger come in; the crew lifts it and carries it 100 mm across, and the stranger
 /// stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it. Its last carrier
 /// gone too, it is left in the world where it was held, never taken with the crew.
 #[test]
@@ -770,12 +770,12 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     let at = 8 * M;
     let r = sim::ground::HUMAN_RADIUS;
     let mm = |v: i64| v / 1000;
-    // The pen, µm from the crate's middle: its ends 200 mm past a carrier's reach, its walls 250 mm off the crate's
-    // sides and 100 mm thick, each gap a body and 110 mm wide.
+    // The pen, µm from the crate's middle: its ends 600 mm past a carrier's reach, its walls 250 mm off the crate's
+    // sides and 100 mm thick, each gap a body and 400 mm wide.
     let (lo, hi, g) = (
-        back - (r + 200) * 1000,
-        front + (r + 200) * 1000,
-        (2 * r + 110) * 1000 / 2,
+        back - (r + 600) * 1000,
+        front + (r + 600) * 1000,
+        (2 * r + 400) * 1000 / 2,
     );
     let side = |x: i64, a: i64, b: i64| (p(x, at + (a + b) / 2), [50, mm(b - a) / 2], 2000);
     let walls = [
