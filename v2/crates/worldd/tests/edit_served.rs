@@ -7761,11 +7761,12 @@ fn raise_beside_a_walking_crew(busy: bool) {
         logged(&w)
             .iter()
             .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .filter(|ev| ev.fields.get(&1) == Some(&crew.to_value()))
-            .map(|ev| {
+            .flat_map(|e| e.events.iter().flatten().map(move |ev| (e.envelope.at, ev)))
+            .filter(|(_, ev)| ev.fields.get(&1) == Some(&crew.to_value()))
+            .map(|(at, ev)| {
+                // Each word with its world time, µs, last: the order the test waits on is the world's.
                 format!(
-                    "{} {:?} {:?}",
+                    "{} {:?} {:?} @{at}",
                     ev.name.as_str(),
                     ev.fields.get(&3),
                     ev.fields.get(&6)
