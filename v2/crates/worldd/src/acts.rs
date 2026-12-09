@@ -3716,11 +3716,10 @@ impl Acts {
             // off is refused `out-of-reach` by its name before any walk, never moved to the place from afar.
             let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
                 selected.iter().find(|(key, t)| {
+                    let n = tree.handle(*t).and_then(|h| tree.node(h));
                     puts_in_place(f, key)
-                        && tree.node(tree.handle(*t)?)?.parent() != Some(body)
-                        && !tree
-                            .handle(*t)
-                            .and_then(|h| tree.node(h))
+                        && n.as_ref().and_then(|n| n.parent()) != Some(body)
+                        && !n
                             .and_then(|n| entry_in(&self.kinds, tree, &n))
                             .is_some_and(|e| within_reach(tree, &e, body, body_at, *t, more))
                 })
