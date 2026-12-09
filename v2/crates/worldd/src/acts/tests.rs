@@ -2247,12 +2247,6 @@ fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
 /// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
 /// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
 fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
-    let (tree, acts, souls, body, links, _) = story_circle();
-    (tree, acts, souls, body, links)
-}
-
-/// [`story_circle_held`], with the world's bodies on the same tree (nobody seated) for [`Acts::untie`].
-fn story_circle() -> (Tree, Acts, [Id; 2], Id, [Id; 3], Bodies) {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -2287,8 +2281,7 @@ fn story_circle() -> (Tree, Acts, [Id; 2], Id, [Id; 3], Bodies) {
         link(301, "member", 52),
         link(302, "teller", 51),
     );
-    let load = || Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
-    let (tree, rules) = load();
+    let (tree, rules) = Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
     let zone = Id::new(FIXTURE_SCOPE_A, 1).unwrap();
     let pinned: Vec<Value> = rules
         .kinds
@@ -2310,14 +2303,6 @@ fn story_circle() -> (Tree, Acts, [Id; 2], Id, [Id; 3], Bodies) {
     .expect("bytes");
     let header = Header::read(&bytes).expect("a header");
     let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
-    let (town_tree, town_rules) = load();
-    let town = Town::new(
-        town_tree,
-        a(1),
-        Doors::new(Header::read(&bytes).expect("a header"), town_rules, 0),
-    )
-    .expect("the town");
-    let bodies = Bodies::new(town, 50_000).expect("the bodies");
     let acts = Acts::new(
         Json::object([(kind.as_str(), entry)]),
         Vec::new(),
@@ -2331,7 +2316,6 @@ fn story_circle() -> (Tree, Acts, [Id; 2], Id, [Id; 3], Bodies) {
         [soul(51), soul(52)],
         a(2),
         [a(300), a(301), a(302)],
-        bodies,
     )
 }
 
@@ -2581,7 +2565,14 @@ fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
 /// and a joined Soul (its own id, not its body's) kept them: its next sit was refused `already_linked`.
 #[test]
 fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
-    let (tree, mut acts, [s51, _], body, [member, _, teller], bodies) = story_circle();
+    let (tree, mut acts, [s51, _], body, [member, _, teller]) = story_circle_held();
+    // The world's bodies, nobody in any seat (the synthetic test world's: `untie` reads only who holds the tie's seat).
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town = Town::new(imported.tree, imported.nodes["ground"], Doors::new(header, imported.rules, 0))
+        .expect("the town");
+    let bodies = Bodies::new(town, 50_000).expect("the bodies");
     let node = tree.link(member).map(|(_, ends, ..)| ends[1]).expect("the member link");
     let ty = |l: Id| tree.link(l).expect("a link").0.as_str().to_owned();
     acts.tied = true;
