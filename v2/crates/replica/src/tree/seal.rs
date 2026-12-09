@@ -18,6 +18,12 @@
 //!   field's record: a sync after a Soul walks on the ground fetches the ground's small record, not its terrain. The
 //!   tree keeps each big field's hash while the node itself is unchanged, so a seal hashes the terrain once, and gives
 //!   its bytes once. A flight carries its nodes' fields whole.
+//! - **A node's larger fields are records of their own** (#6687, while [`FIELDS_APART`] or
+//!   [`Tree::hold_fields_apart`] says so): a field of [`FIELD_APART`] bytes or more is held apart as a big field is,
+//!   in the same shape (key 0). A change anywhere below a node re-sends its record; this keeps its larger fields out
+//!   of that record. The zone's root (the calendar's offsets, about 5 KB on Eden) is the one every follow re-sent.
+//!   The rule reads the field alone, never the node's children: whether a field is apart never tells a reader of
+//!   one audience, or one outside a closed container, that a child it may not see is there.
 //! - **Public and private are hashed apart** (T3 rule 11): no hash covers a node, a link or a timer of another
 //!   audience. A node whose parent has another audience (and the zone's root) is a **top**, listed by its audience.
 //! - **An audience's record** is `{1: audience, 2: [top hash, ...], 3: links, 4: timers, 5: flights}`, the tops in
@@ -78,6 +84,16 @@ pub const CHUNK: usize = 64;
 /// [`Tree::chunk_children`] turns it on for one tree (tests, measurements).
 pub const CHUNKED: bool = false;
 
+/// A field whose value takes this many bytes or more is a record of its own (#6687), as a big field is
+/// ([`BIG_FIELD`]): a change below the node re-sends the node's record, never this field's.
+pub const FIELD_APART: usize = 1024;
+
+/// Whether a new tree holds a node's larger fields apart ([`FIELD_APART`]); a checkpoint written with them apart
+/// is read back so ([`Tree::unseal`]). Off until every client a world serves reads
+/// a node's fields through key 0 wherever it reads them (#6687's series: the readers, the client and its pin first,
+/// then this). [`Tree::hold_fields_apart`] turns it on for one tree (tests, measurements).
+pub const FIELDS_APART: bool = false;
+
 /// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
 /// `ids`): above every field number.
 pub const CHUNK_KEY: u64 = 1 << 63;
@@ -133,11 +149,13 @@ fn field_record(rec: &NodeRec, n: u64, v: &Value) -> R<(Hash, Vec<u8>)> {
     Ok((Hash::of(purpose(rec.audience), &bytes), bytes))
 }
 
-/// The fields of a node that are big ([`BIG_FIELD`]).
-fn big_fields(rec: &NodeRec) -> impl Iterator<Item = (u64, &Value)> {
+/// The fields of a node held in records of their own: the big ones ([`BIG_FIELD`]), and, with `apart` on, those of
+/// [`FIELD_APART`] bytes or more.
+fn big_fields(rec: &NodeRec, apart: bool) -> impl Iterator<Item = (u64, &Value)> {
+    let most = if apart { FIELD_APART } else { BIG_FIELD };
     rec.fields
         .iter()
-        .filter(|(_, v)| encoded_len(v) >= BIG_FIELD)
+        .filter(move |(_, v)| encoded_len(v) >= most)
         .map(|(n, v)| (*n, v))
 }
 
@@ -325,7 +343,7 @@ impl Tree {
     fn bigs(&mut self, slot: u32, mut out: Option<Giving<'_>>) -> R<Bigs> {
         let rec = &self.nodes[slot as usize];
         let mut hashes = Bigs::new();
-        for (n, v) in big_fields(rec) {
+        for (n, v) in big_fields(rec, self.apart) {
             let kept = self.bigs.entry(slot).or_default();
             match kept.get(&n) {
                 Some(b) if b.given || out.is_none() => {
@@ -437,6 +455,21 @@ impl Tree {
         self.kept = None;
     }
 
+    /// Holds a node's fields of [`FIELD_APART`] bytes or more apart or not ([`FIELDS_APART`] at the start): every
+    /// node is hashed again at the next seal and state hash.
+    pub fn hold_fields_apart(&mut self, on: bool) {
+        if self.apart == on {
+            return;
+        }
+        self.apart = on;
+        for rec in &mut self.nodes {
+            (rec.hash, rec.state) = (None, None);
+        }
+        self.heads.clear();
+        self.bigs.clear();
+        self.kept = None;
+    }
+
     /// Nodes [`Tree::state_hashes`] has hashed again since the tree was built: a measure of its work.
     pub fn rehashed(&self) -> u64 {
         self.rehashed
@@ -450,7 +483,7 @@ impl Tree {
     /// The node's big fields' records worked out whole ([`BIG_FIELD`]), reading and keeping nothing.
     fn whole_bigs(&self, slot: u32) -> R<Vec<(u64, Hash, Vec<u8>)>> {
         let rec = &self.nodes[slot as usize];
-        big_fields(rec)
+        big_fields(rec, self.apart)
             .map(|(n, v)| field_record(rec, n, v).map(|(h, b)| (n, h, b)))
             .collect()
     }
@@ -758,8 +791,10 @@ impl Tree {
         let mut timers = BTreeMap::new();
         let mut flights = Vec::new();
         let mut zone = None;
-        // A checkpoint written chunked is read back chunked, so its nodes' hashes stay the ones it names.
+        // A checkpoint written chunked is read back chunked, so its nodes' hashes stay the ones it names; one with a
+        // field held apart below [`BIG_FIELD`] is read back with its fields apart (#6687), for the same reason.
         let mut chunked = false;
+        let mut apart = false;
         for (a, h) in audiences {
             let mut m = map(read(*a, h)?.0)?;
             if read_audience(&take(&mut m, 1)?)? != *a {
@@ -777,7 +812,7 @@ impl Tree {
                     stack.extend(more);
                     continue;
                 }
-                let v = with_bigs(v, &mut |h| read(*a, h).map(|(v, _)| v))?;
+                let v = with_bigs(v, &mut apart, &mut |h| read(*a, h).map(|(v, _)| v))?;
                 let mut n = node_in(v, &mut links)?;
                 if n.audience != *a {
                     return refuse(
@@ -834,6 +869,7 @@ impl Tree {
         };
         let mut t = Tree::start(root.id, root.kind.clone());
         t.chunked |= chunked;
+        t.apart |= apart;
         let mut hashes = Vec::new();
         t.place_all(nodes, Life::Live, &mut hashes)?;
         for (id, f) in flights {
@@ -1168,7 +1204,8 @@ fn link_in(v: Value) -> R<(Id, LinkIn)> {
 /// A node's record; the links it owns go into `links`.
 /// A node's record with its big fields (key 0, [`BIG_FIELD`]) read from their own records into field 6; each must be
 /// its node's (`checkpoint-record`).
-fn with_bigs(v: Value, read: &mut dyn FnMut(&[u8]) -> R<Value>) -> R<Value> {
+/// `apart` is set when one of them is smaller than [`BIG_FIELD`]: held apart by [`FIELD_APART`] (#6687).
+fn with_bigs(v: Value, apart: &mut bool, read: &mut dyn FnMut(&[u8]) -> R<Value>) -> R<Value> {
     let mut m = map(v)?;
     let Some(bigs) = m.remove(&0) else {
         return Ok(Value::Map(m));
@@ -1202,6 +1239,7 @@ fn with_bigs(v: Value, read: &mut dyn FnMut(&[u8]) -> R<Value>) -> R<Value> {
         }
         closed(&held, "a big field's record, among its fields,")?;
         closed(&r, "a big field's record")?;
+        *apart |= encoded_len(&v) < BIG_FIELD;
         fields.insert(n, v);
     }
     m.insert(6, Value::Map(fields));
