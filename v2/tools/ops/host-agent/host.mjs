@@ -288,10 +288,18 @@ if (isMain(import.meta.url)) setImmediate(async () => {
     const directory = named ? machines.machines[named].address : null;
     if (here && !privateAddress(here)) throw Error('host-address-public');
     const port = Number(process.env.SOULS_HOST_PORT ?? PORT);
-    const agent = verbs(config), calls = { busy: 0 };
+    const agent = verbs(config), calls = { busy: 0 }, servers = [];
+    // A stop (a release's renames) takes no new call and waits for the placement in flight to finish, so a world is
+    // never left half made: the unit's KillMode=mixed spares its children and TimeoutStopSec bounds the wait.
+    process.once('SIGTERM', async () => {
+      for (const http of servers) http.close();
+      for (let last; last !== agent.idle();) { last = agent.idle(); await last; }
+      process.exit(0);
+    });
     for (const address of here && !loopback(here) ? ['127.0.0.1', here] : ['127.0.0.1']) {
       const http = server(agent, { key, directory, calls });
       await new Promise((yes, no) => http.once('error', no).listen(port, address, yes));
+      servers.push(http);
       console.log(`host: listening ${address}:${port}`);
     }
   } catch (error) { console.error(`host: ${error.message}`); process.exitCode = 1; }

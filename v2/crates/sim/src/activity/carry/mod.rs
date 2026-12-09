@@ -2287,6 +2287,43 @@ impl Carry {
         Ok(times)
     }
 
+    /// The load's outline on the plan where a set-down by carriers at `front` and `back` (the open ground's frame, µm)
+    /// rests it, as [`Carry::set_down`] does: its middle under the node held off its carriers, turned as it is held
+    /// (#7129: what a set-down must find clear of every body that does not hold it). A load lying level has its own
+    /// rectangle; one turned off level, the box on the plan round its corners.
+    pub fn landing(&self, front: Vec3, back: Vec3) -> R<Quad> {
+        let (c, q) = self.node_at(front, back)?;
+        let o = q.then(self.load.turn).map_err(pose_refusal)?;
+        let h = self.load.half;
+        let corner = |x: i64, y: i64, z: i64| -> R<Xz> {
+            let v = o
+                .rotate(Vec3::new(x * h.x, y * h.y, z * h.z))
+                .map_err(pose_refusal)?;
+            Ok([c.x + v.x, c.z + v.z])
+        };
+        let [_, ox, _, oz] = o.parts();
+        if ox == 0 && oz == 0 {
+            return Ok([
+                corner(1, 0, 1)?,
+                corner(1, 0, -1)?,
+                corner(-1, 0, -1)?,
+                corner(-1, 0, 1)?,
+            ]);
+        }
+        let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+        for k in 0..8 {
+            let s = |bit: i64| if k & bit == 0 { 1 } else { -1 };
+            let p = corner(s(1), s(2), s(4))?;
+            b = [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ];
+        }
+        Ok([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]])
+    }
+
     /// How far above the floor at `c` its load comes to rest, set down there turned `q` on `node` (0.135 C7, every
     /// set-down: the crew's, and a carry broken off as its partner leaves, its carriers drift apart, the world
     /// restarts or a step is blocked): on the top of a low box under it ([`rest_top`], the fixed geometry of its open

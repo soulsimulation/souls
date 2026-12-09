@@ -260,6 +260,8 @@ struct Row {
     nodes: BTreeMap<String, Id>,
     kinds: BTreeMap<String, Name>,
     maker: UnixStream,
+    /// The creator's id, for the test clock's count of its batches.
+    maker_id: Id,
     actor: Actor,
     edits: u64,
     planned: u64,
@@ -281,10 +283,11 @@ impl Row {
             ((x - 6_000) / 1000, (z - 6_000) / 1000),
             Some(&d.join("entries")),
         );
-        let (c, actor) = creator(0xe3);
-        static_creator(&w, c);
+        let (maker_id, actor) = creator(0xe3);
+        static_creator(&w, maker_id);
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        // #7142: on the test clock, so each act lands on a named tick and a run repeats under any load.
+        let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
             .unwrap()
@@ -330,6 +333,7 @@ impl Row {
             nodes,
             kinds,
             maker,
+            maker_id,
             actor,
             edits: 0,
             planned: 0,
@@ -371,13 +375,19 @@ impl Row {
                 .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
                 .unwrap();
             self.maker.write_all(&bytes).unwrap();
+            clock_sent(
+                &self.maker,
+                clock_of(&self.w.dir).as_ref(),
+                self.maker_id,
+                self.edits,
+            );
             let got = socket_answer(&mut self.maker);
             self.planned = self.planned.max(got.version);
             if got.reason != "edit.stale" {
                 self.ok(&got, what);
                 return got;
             }
-            std::thread::sleep(Duration::from_millis(300));
+            pass(&self.w, Duration::from_millis(300));
         }
         panic!("{what}: the edit stayed stale")
     }
@@ -534,7 +544,7 @@ impl Row {
                 return;
             }
             assert!(Instant::now() < end, "{frames:?} never braced: {b:?}");
-            std::thread::sleep(Duration::from_millis(200));
+            pass(&self.w, Duration::from_millis(200));
         }
     }
 
@@ -602,7 +612,7 @@ impl Row {
                 self.says();
                 panic!("{place} never held: {:?}", where_is(&self.w, frame));
             }
-            std::thread::sleep(Duration::from_millis(200));
+            pass(&self.w, Duration::from_millis(200));
         }
         let (parent, slot, _) = where_is(&self.w, frame);
         assert_eq!(
