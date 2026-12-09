@@ -3948,6 +3948,26 @@ fn n14_a_wheel_is_boarded_at_a_gondola_that_waits_while_gondola_1_is_aloft_throu
     run.stop();
 }
 
+/// #7292: a move over is never made from a seat that moves with its cabin (N14, `Slots::seated_in`): a Soul in a
+/// gondola of the big wheel asking to board another gondola of it is refused by name, and stays in the gondola it
+/// boarded.
+#[test]
+fn i7292_a_move_over_from_a_gondola_is_refused_and_the_soul_stays_in_it() {
+    let (run, mut a, _) = serve("i7292w");
+    let boarded = a.act("test:board", Some(wheel()), BTreeMap::new());
+    println!("#7292 wheel board: {boarded:?}");
+    boarded.expect("boarded at a waiting gondola");
+    let first = parent(&run.replay(), w1());
+    let again = a.act("test:board", Some(wheel()), BTreeMap::new());
+    let detail = a.detail();
+    println!("#7292 board another gondola from {first:?}: {again:?} {detail:?}");
+    let after = parent(&run.replay(), w1());
+    run.stop();
+    assert_eq!(first.0, Some(wheel()), "in a gondola");
+    assert_eq!(again, Err("resource-held".to_owned()), "refused by name");
+    assert_eq!(after, first, "still in the gondola it boarded");
+}
+
 // --- A far approach planned off the clock -----------------------------------------------------------------------------
 
 /// Vessel `k` of two past the ring from the walkers, 2 m apart: no straight walk reaches them, so a place to stand at

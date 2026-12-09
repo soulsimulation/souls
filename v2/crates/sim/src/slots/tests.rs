@@ -3819,3 +3819,85 @@ fn i7265_a_restart_during_the_glide_back_returns_the_body_to_the_place_it_held()
         assert_eq!(w.slots.held_off_spot(b, Vec3::ZERO), None, "at its spot");
     }
 }
+
+/// #7292: while a body moves over between two places of its thing it holds both until contact, but it is one holder:
+/// a sit asked of the thing then, with no place free, is refused `place-taken` naming it once, and the seats count it
+/// once. The other body asks from the floor, gliding past nothing.
+#[test]
+fn i7292_a_body_moving_over_is_named_and_counted_once() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let mut place = chair();
+    place.slot = 2;
+    w.slots
+        .add(PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(-600_000, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let (b, other) = (w.bodies[0], w.bodies[1]);
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+    let x = w.c.body(b).expect("a body").pose.position.x;
+    assert!(x < 0 && x > -600_000, "gliding over: {x} µm");
+    assert_eq!(
+        (w.slots.holder_in(w.chair, 1), w.slots.holder_in(w.chair, 2)),
+        (Some(b), Some(b)),
+        "both places its own until contact"
+    );
+    assert_eq!(w.slots.holders(w.chair), vec![b], "one holder");
+    assert_eq!(w.slots.len(), 1, "one body holds a seat");
+    let geo = w.geo();
+    let ask = Request {
+        body: other,
+        thing: w.chair,
+        slot: None,
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[ask],
+        2_050_000,
+    );
+    let e = out[0].1.as_ref().expect_err("no place free");
+    println!("#7292 a sit during the glide: {e}");
+    assert_eq!(e.name, "place-taken");
+    assert_eq!(
+        e.detail,
+        format!("{}: held by {}", show(w.chair), show(b)),
+        "the mover named once"
+    );
+}
