@@ -7,18 +7,12 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixture } from '../../apps/server/test/native-owner-fixture.ts';
 
 const dir = fileURLToPath(new URL('./soul/', import.meta.url));
 const page = readFileSync(join(dir, 'safety.md'), 'utf8');
 
-test('#3380 A5: <world>/safety.md and eden.mjs help safety give the same text, from safety.md', async (t) => {
-  const f = fixture(':memory:'); f.brain.quiesce(); t.after(() => { f.host.stop(); f.db.close(); });
-  assert.equal((await f.request('/safety.md')).status, 404, 'a world with no skill file has no safety page');
-  Object.assign(f.souls.cfg, { skillFile: join(dir, 'skill.md') });
-  const served = await f.request('/safety.md');
-  assert.equal(served.status, 200); assert.match(served.headers.get('content-type') ?? '', /text\/markdown/);
-  assert.equal(await served.text(), page, 'the world serves safety.md byte for byte');
+// #6563: the old world's own /safety.md went with the old engine; the client's help is checked here.
+test('#3380 A5: eden.mjs help safety gives the text of safety.md', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'souls-safety-')); t.after(() => rmSync(home, { recursive: true, force: true }));
   const help = spawnSync(process.execPath, [join(dir, 'eden.mjs'), 'help', 'safety'], { cwd: home, env: { ...process.env, SOULS_HOME: home }, encoding: 'utf8' });
   assert.equal(help.status, 0, help.stderr);

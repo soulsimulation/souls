@@ -23,7 +23,8 @@
 //! | `any` | at least one of `fields` is `not` the value | `field_differs` |
 //!
 //! A refused need that names its words (`says`, a key of the entry's text table) returns them with its refusal, but
-//! never with `bad_input`. A `field` or `value` argument must be one of its `takes` choices (`not_a_choice`).
+//! never with `bad_input`. A `field` or `value` argument must be one of its `takes` choices (`not_a_choice`), and so
+//! must a `slot` argument that lists them (`of`: a role's own places, #7036), which is chosen among them when left out.
 //! Malformed data is `no` with reason `bad_input` and `detail.what`: the function never panics on any input.
 //!
 //! **A verdict** is `yes`; `no` with `reason`, the need's index, `detail` and one `fix` taken only from data (or
@@ -773,7 +774,8 @@ impl<'a> Rules<'a> {
                 vec![("node".into(), actor_id.cloned().unwrap_or(Value::Null))],
             );
         }
-        // A field or value argument is one of the form's own choices, so a form never writes a field it does not name.
+        // A field or value argument is one of the form's own choices, so a form never writes a field it does not name;
+        // a slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
         let args = self.args();
         for name in sorted(form.get("takes")) {
             let Some(t) = has(form.get("takes"), name) else {
@@ -783,7 +785,8 @@ impl<'a> Rules<'a> {
             let Some(given) = has(args, name) else {
                 continue;
             };
-            if !matches!(ty, Some("field" | "value")) {
+            let listed = ty == Some("slot") && t.get("of").is_some();
+            if !matches!(ty, Some("field" | "value")) && !listed {
                 continue;
             }
             if !includes(t.get("of"), given) {
@@ -1303,12 +1306,23 @@ impl<'a> Rules<'a> {
         }
         let mut fix = Value::Null;
         if let Some(arg_name) = arg_name {
+            // Another of the argument's own choices only, when it lists them (#7036).
+            let form = has(kind.get("forms"), &js_text(self.act.get("form")));
+            let of = matches!(slot_ref, Some(Value::Str(_)))
+                .then(|| has(has(form, "takes"), &arg_name))
+                .flatten()
+                .and_then(|t| t.get("of"));
             for other in sorted(kind.get("slots")) {
                 let Some(d) = has(kind.get("slots"), other) else {
                     continue;
                 };
                 let full = most(d).is_some_and(|m| count(other) >= m);
-                if other == at_slot || !js_eq(d.get("admits"), def.get("admits")) || full {
+                let unlisted = of.is_some_and(|of| !includes(Some(of), &Value::s(other)));
+                if other == at_slot
+                    || !js_eq(d.get("admits"), def.get("admits"))
+                    || full
+                    || unlisted
+                {
                     continue;
                 }
                 self.push(format!("{at_node}/slot/{other}"), Value::Int(count(other)));

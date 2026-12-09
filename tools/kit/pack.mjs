@@ -21,7 +21,7 @@ import { isMain } from '../lib/is-main.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** The world programs the client's tests start, built in release mode (`v2/target/release`). */
-export const PROGRAMS = ['worldd', 'gatewayd', 'directoryd', 'testworld', 'assets-check'];
+export const PROGRAMS = ['worldd', 'gatewayd', 'directoryd', 'register-world', 'testworld', 'assets-check'];
 /** The library, as wasm-bindgen writes it (`v2/target/wasm-load/pkg`). */
 export const LIBRARY = ['replica.js', 'replica_bg.wasm'];
 /**

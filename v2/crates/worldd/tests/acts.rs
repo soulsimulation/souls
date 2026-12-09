@@ -468,11 +468,15 @@ fn entries() -> Json {
       "geometry": { "bounds_mm": [2000, 50, 300] } }"#,
     )
     .unwrap();
-    // A gesture on the body itself, a hand move with no walk (#4171: sent while its Soul walks).
+    // A gesture on the body itself, a hand move with no walk (#4171: sent while its Soul walks); and the body's own
+    // `dance` as Eden's humanoid has it, needing empty hands, which a role's part runs (#6482).
     let walker = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
       "forms": { "wave": { "who": "anyone", "steps": [{ "step": "move", "move": "wave" }] },
-        "jump": { "who": "anyone", "steps": [{ "step": "move", "move": "jump" }] } } }"#,
+        "jump": { "who": "anyone", "steps": [{ "step": "move", "move": "jump" }] },
+        "dance": { "who": "anyone", "starts": "act", "takes": { "for": { "type": "count" } },
+          "needs": [{ "need": "hand", "empty": true, "says": "put_down_first" }],
+          "steps": [{ "step": "move", "move": "dance", "for_s": { "arg": "for", "default": 3600 } }], "effects": [] } } }"#,
     )
     .unwrap();
     // W14 (#4090): a planter watered with a can in hand, a kettle filled from the nearest tap on its ground, and the

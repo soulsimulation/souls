@@ -1439,6 +1439,9 @@ struct Clock {
     /// The world's joined-part rule, read from its kinds at start (B18, B20 #3356): every act, form and creator's edit
     /// is checked on it before it applies.
     structure: Arc<sim::structure::Structure>,
+    /// Every kind's timed fields' defaults, read from its kinds at start (#6371): a creator's place sets each on the
+    /// placed thing at the commit's tick.
+    timed: Arc<sim::timed::Defaults>,
     publisher: Arc<Publisher>,
     acts: Sender<Act>,
     answers: Sender<Tick>,
@@ -1602,6 +1605,9 @@ struct Clock {
     presence: Vec<Input>,
     /// Recorded presence words a replay set for a tick.
     scheduled_inputs: BTreeMap<i64, Vec<Input>>,
+    /// #6482: the role parts the world's entries declare ([`crate::parts`]), the beats a part `on_beat` starts on,
+    /// and what the clock keeps of the parts it started (a cache a restart loses).
+    role_parts: (crate::parts::Parts, Timeline, crate::parts::Kept),
 }
 
 /// The edit checker's queue (S10): each job goes with the tick whose bodies it is checked against, the newest tick
@@ -3625,6 +3631,7 @@ impl Clock {
                         now,
                         &self.structure,
                         current_classes.as_ref().unwrap_or(&classes),
+                        &self.timed,
                     )
                 };
                 let done = match (&mut self.bodies, maps) {
@@ -5718,6 +5725,7 @@ impl Clock {
         }
         self.parts_out(assembled);
         for (id, how, why) in self.forms.ended() {
+            self.role_parts.2.ended(id, how == "done", now);
             self.form_ended(id, how, why, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
@@ -5812,6 +5820,126 @@ impl Clock {
                 a
             });
         }
+    }
+
+    /// #6482: each role part due on the tree ([`crate::parts::Parts::due`]) is kept running. A body that holds a role
+    /// whose part's `while` holds, and stands in the role's place, is started on the part's act whenever it does
+    /// nothing else: no form run, no open intent, no standing order. It is the lowest order: the Soul's own next act
+    /// ends it, and it starts again once that act is done. The act is the body's own form, started through the forms'
+    /// one start as the body's Soul, under an intent minted from the role link and the tick
+    /// ([`crate::parts::intent_id`]), so every entry it writes names the link as its cause. A part `on_beat` starts
+    /// only on a tick that crossed a beat of the world's line. A refused start is silent: nothing is answered, and it
+    /// is asked again no sooner than [`crate::parts::AGAIN`]. An act the world started whose part is no longer due
+    /// (its `while` turned false, its link went) is ended as a Soul's stop ends its run.
+    fn take_parts(&mut self, now: Micros) {
+        let (parts, line, kept) = &mut self.role_parts;
+        if parts.is_empty() {
+            return;
+        }
+        let Some(b) = self.bodies.as_ref() else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let due = parts.due(tree, b.runner.controller.ids());
+        // A beat of the world's line fell in this tick: derived from the tick's own span, so a restart agrees.
+        let beat = |t: Micros| line.beat_of(t).ok();
+        let crossed = beat(now.saturating_sub(self.tick_us)) != beat(now);
+        // A run that is no longer the one the part started (done, or ended by the Soul's own act) is forgotten once
+        // its end is read (the forms name it at the latest as this tick's runs are written; until then it is kept).
+        // One that ended at once, or short of its end within [`crate::parts::AGAIN`] of its start, waits as a refused
+        // start does ([`crate::parts::waits`]); a short act done starts again at once. One still running whose part is
+        // no longer due is stopped.
+        let held: BTreeSet<(Id, Id)> = due.iter().map(|d| (d.body, d.link)).collect();
+        let forms = &self.forms.forms;
+        let tick_us = self.tick_us;
+        let mut stop = Vec::new();
+        let mut short = Vec::new();
+        let ended = &mut kept.ended;
+        kept.started.retain(|body, (intent, link, at)| {
+            if forms.run_intent(*body) != Some(*intent) {
+                let Some((done, end)) = ended.remove(intent) else {
+                    return true;
+                };
+                if crate::parts::waits(*at, end, done, tick_us) {
+                    short.push(*body);
+                }
+                return false;
+            }
+            if held.contains(&(*body, *link)) {
+                return true;
+            }
+            stop.push((*body, *intent));
+            false
+        });
+        kept.refused
+            .extend(short.into_iter().map(|body| (body, now)));
+        kept.refused
+            .retain(|_, at| now.saturating_sub(*at) < crate::parts::AGAIN);
+        let open = &self.open;
+        let starts: Vec<_> = due
+            .into_iter()
+            .filter(|d| {
+                d.placed
+                    && (crossed || !d.on_beat)
+                    && !kept.started.contains_key(&d.body)
+                    && !kept.refused.contains_key(&d.body)
+                    && !forms.running(d.body)
+                    && b.orders.open(d.body).is_none()
+                    && !open.values().any(|o| o.body == d.body)
+            })
+            .collect();
+        for (body, intent) in stop {
+            self.forms.leave(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                Some(intent),
+                now,
+            );
+        }
+        if starts.is_empty() {
+            return;
+        }
+        let tick = u64::try_from(self.tick).unwrap_or(0);
+        // One snapshot of the bodies for every start of the tick (S10), as the Souls' own form starts take.
+        self.forms.hold_sight();
+        for d in starts {
+            // A second due part of the same body this tick (two roles held at once) waits for this one to end.
+            if self.role_parts.2.started.contains_key(&d.body) {
+                continue;
+            }
+            let Some(id) = crate::parts::intent_id(d.link, tick) else {
+                continue;
+            };
+            let bytes = encode(&Value::Array(vec![d.link.to_value(), Value::Uint(tick)]))
+                .unwrap_or_default();
+            let intent = acts::intent(
+                id,
+                now.saturating_add(crate::parts::LASTS),
+                Actor::Soul(d.soul),
+                &bytes,
+            );
+            let started = self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                d.body,
+                &[(d.body, d.act.clone())],
+                &acts::Args::default(),
+                intent,
+                tick,
+                now,
+            );
+            let kept = &mut self.role_parts.2;
+            match started {
+                Ok(_) => {
+                    kept.started.insert(d.body, (id, d.link, now));
+                }
+                Err(_) => {
+                    kept.refused.insert(d.body, now);
+                }
+            }
+        }
+        self.forms.release_sight();
     }
 
     /// 0.135 G2: each follow activity running keeps its follower's own `souls:follow` order on the leader
@@ -6635,6 +6763,7 @@ impl Clock {
         self.start_forms(now);
         self.start_moves(now);
         self.follow_orders(now);
+        self.take_parts(now);
         self.write_forms(now);
         // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
         self.makes_out(now);
@@ -7879,6 +8008,7 @@ pub fn start<S: Storage + 'static>(
         .map(|(at, n)| (i64::try_from(at).unwrap_or(i64::MAX), n))
         .collect();
     let beats = line.clone();
+    let part_beats = line.clone();
     let mut ticker = Ticker::new(line, mapping, last, real0).map_err(time)?;
     let beat = Arc::new(Heartbeat::new(real0));
     let tier = match cfg.views {
@@ -7898,6 +8028,7 @@ pub fn start<S: Storage + 'static>(
     )?;
     let publisher = Arc::new(Publisher::new(&world));
     let structure = Arc::new(sim::structure::Structure::from_entries(&rules.kinds));
+    let timed = Arc::new(sim::timed::defaults_of(&rules.kinds));
     let (header, engine_header) = (world.header().clone(), world.header().clone());
     // The world holds its kind library once (M13, #5512): a form's `create` pinned here as the header pins it, as the
     // forms make things (#3703; no other reader of the entries reads it), and every holder keeps the one parsed copy.
@@ -7906,6 +8037,7 @@ pub fn start<S: Storage + 'static>(
         &header.kinds,
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
+    let role_parts = crate::parts::Parts::read(&rules.kinds);
     let engine_entries = Arc::clone(&rules.kinds);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
@@ -7958,6 +8090,14 @@ pub fn start<S: Storage + 'static>(
         .transpose()?
         .unwrap_or_default();
     let engine_parts = cfg.engine.take();
+    // #7136: the loads, grips and raises the entries state, read once. One that does not read never stops the world:
+    // it is said here by name, and its kind's carries are refused by that name.
+    let stated = engine_parts
+        .as_ref()
+        .map(|_| crate::engine::Stated::read(&engine_entries));
+    for why in stated.iter().flat_map(|s| s.unread().values()) {
+        eprintln!("worldd: {}: {}", why.name, why.detail);
+    }
     let (events, rx) = channel();
     // The edit checker's thread checks edits (with a creator), wear, and set-downs (with the engine's rules, #3604).
     let editing = cfg.edits.is_some();
@@ -8090,6 +8230,7 @@ pub fn start<S: Storage + 'static>(
     let build = move || Clock {
         replica: world,
         structure,
+        timed,
         publisher,
         acts,
         answers,
@@ -8150,11 +8291,12 @@ pub fn start<S: Storage + 'static>(
         by_kind: BTreeMap::new(),
         sat_in: BTreeMap::new(),
         engine: engine_parts
+            .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
-            .map(|(rules, kinds)| {
+            .map(|((rules, kinds), stated)| {
                 Engine::new(engine_header, rules, kinds, engine_scope)
                     .with_beats(beats)
-                    .with_loads(&engine_entries)
+                    .with_stated(&engine_entries, stated)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
             }),
@@ -8198,6 +8340,7 @@ pub fn start<S: Storage + 'static>(
         away: away_state,
         presence: Vec::new(),
         scheduled_inputs: BTreeMap::new(),
+        role_parts: (role_parts, part_beats, crate::parts::Kept::default()),
     };
     let lockstep = cfg.lockstep;
     let thread_beat = Arc::clone(&beat);
@@ -8485,6 +8628,70 @@ pub fn start<S: Storage + 'static>(
         handover: Arc::default(),
         clock: Some(clock),
     })
+}
+
+/// A physical load's resting geometry belongs to the creator's edit, before its map and body guard.
+/// Resolve exact stored or same-batch definitions first; catalogue entries are only for admitted boot kinds.
+/// `edit::check` still admits the definitions and the complete enriched batch together.
+fn creator_resting_solids(
+    edit: &mut edit::Edit,
+    copy: &Replica,
+    world: &edit::World,
+    entries: &replica::rules::json::Value,
+    parts: &BTreeSet<u64>,
+) -> Result<(), Refused> {
+    use replica::kinds::defined;
+    use replica::rules::json::Value as Json;
+    use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+
+    let boot = defined::namespaces(copy.header().kinds.iter().map(Name::as_str));
+    let mut made = BTreeMap::new();
+    for op in &edit.ops {
+        if let edit::Op::Place { kind, fields, .. } = op
+            && defined::is_definition(kind.as_str())
+            && let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY)
+            && let Ok(d) = defined::read(sent, &|ns| boot.contains(ns))
+        {
+            made.insert(d.full, d.entry);
+        }
+    }
+    for (i, op) in edit.ops.iter_mut().enumerate() {
+        let edit::Op::Place {
+            name, kind, fields, ..
+        } = op
+        else {
+            continue;
+        };
+        if fields.contains_key(&F_SOLIDS) || parts.contains(name) {
+            continue;
+        }
+        let exact = made
+            .get(kind.as_str())
+            .cloned()
+            .or_else(|| defined::entry_named(copy.tree(), kind.as_str()));
+        let entry = exact.as_ref().or_else(|| {
+            world.kinds.get(kind.as_str())?;
+            entries.obj()?.iter().find_map(|(_, e)| {
+                (e.get("kind").and_then(Json::str)
+                    == Some(replica::world_model::plain(kind.as_str())))
+                .then_some(e)
+            })
+        });
+        let Some(entry) = entry else { continue };
+        // Ordinary ways and building plans retain their existing normalization. Physical carry loads,
+        // including loads which also declare a floor way, use the same geometry as startup.
+        if sim::activity::carry::Load::of(entry).is_err() {
+            continue;
+        }
+        if let Some(solids) = solids_for_entry(entry).map_err(|detail| Refused {
+            op: Some(i),
+            name: "part.geometry",
+            detail,
+        })? {
+            fields.insert(F_SOLIDS, solids);
+        }
+    }
+    Ok(())
 }
 
 /// A creator's definitions' forms (#3697) pass the entry checker content entries pass: the import check, and each form
@@ -8980,6 +9187,7 @@ fn edit_checker(
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
                                     )?;
+                                    creator_resting_solids(&mut e, &copy, world, &entries, &parts)?;
                                     edit::check(e, &copy, world)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))

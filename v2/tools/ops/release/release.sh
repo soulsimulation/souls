@@ -102,7 +102,7 @@
 #                                  kinds as its entries, E105) seeded, published
 #                                  by the release's publish-template and dry-run forked by its worldd, in a folder
 #                                  beside the catalogue; check stops there and changes nothing. run then, with
-#                                  souls-place.path stopped (a placement in flight waited for) and the directory down
+#                                  souls-host.service stopped (an operator's placement in flight waited for) and the directory down
 #                                  when the catalogue it reads changes, renames into place the library's worldd and
 #                                  ops/ (the previous: .worldd.prev, .ops.prev), the pin (.placement.json.prev) and each
 #                                  template (templates/.aside/<name>), and starts them again; if a rename fails or the
@@ -120,7 +120,8 @@ ETC=${RELEASE_ETC:-/etc/souls}
 UNITS=${RELEASE_UNITS:-/etc/systemd/system}
 export WORLDS_ROOT
 # The artifacts of a release, by their names under builds/<hash>/; worldd's hash is its build (O1, O7). directoryd,
-# origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service) are the directory,
+# origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service, souls-mcp.service,
+# souls-host.service: the placement step lays the last) are the directory,
 # the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
@@ -207,7 +208,8 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/origin" -cf "$out/artifacts/origin.tar" .
   mkdir -p "$out/units"
   cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" \
-    "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" "$out/units/"
+    "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" \
+    "$(dirname "$0")/../units/souls-host.service" "$out/units/"
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
@@ -1286,14 +1288,14 @@ unswap() {
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
 quiet() { systemctl is-active --quiet "$1" 2> /dev/null && systemctl stop "$1" && STOPPED+=("$1"); }
-# A path unit placement() reset (REVIVED) must still be up once started: one failing again names itself.
+# A host agent placement() reset (REVIVED) must still be up once started: one failing again names itself.
 REVIVED=
 resume() {
   local i
   for ((i = ${#STOPPED[@]} - 1; i >= 0; i--)); do systemctl start "${STOPPED[i]}" || true; done
   STOPPED=()
-  if [ -n "$REVIVED" ] && ! systemctl is-active --quiet souls-place.path; then
-    echo "placement: warning: souls-place.path is not active after its reset: New world is still not placing (journalctl -u souls-place.service)"
+  if [ -n "$REVIVED" ] && ! systemctl is-active --quiet souls-host.service; then
+    echo "placement: warning: souls-host.service is not active after its reset: New world is still not placing (journalctl -u souls-host.service)"
   fi
   REVIVED=
 }
@@ -1349,6 +1351,8 @@ placement() {
   [ -x "$rel/bin/templates" ] && [ -d "$rel/ops" ] || refuse "release.no-placement: release ${sha:0:12} carries no publish-template or ops/ (staged by an older release-v2)"
   lib=$(conf "$cfg" library) tpl=$(conf "$cfg" templates) pin=$(conf "$cfg" build)
   [ -n "$lib" ] && [ -n "$tpl" ] || refuse "release.placement-config: $cfg names no library or templates"
+  # The directory reaches this machine's worlds only through its host agent (#6591), which takes a call only with its key.
+  [ -f "$ETC/host.key" ] || refuse "release.host-agent-missing: no $ETC/host.key: the directory reaches no world here (install.sh apply makes it)"
   h=$(artifact "$rel/manifest.json" worldd) w=$WORLDS_ROOT/builds/$h/worldd
   # Made beside the catalogue, never in it (the directory would list a stray folder there), on its disk: each swap
   # below is a rename. Whatever is left of it, or of a new file not renamed into place, goes when this ends.
@@ -1402,13 +1406,33 @@ placement() {
   # Then the renames, back to back, with nothing creating: no placement starts, one already placing finishes (a template
   # renamed under its fork would leave that world half made), and the directory, which takes a create under the lineage
   # it read at its start, is down until it reads the new catalogue (a create under the old lineage is refused for good).
-  quiet souls-place.path || true
-  # A path unit failed by systemd's start limit (26 Nov: placed nothing after that until someone noticed) is cleared
-  # here and started again with the others, so each release leaves New world placing.
-  if systemctl is-failed --quiet souls-place.path 2> /dev/null; then
-    echo "placement: souls-place.path had failed (New world was not placing): reset, started again with the others"
-    systemctl reset-failed souls-place.path souls-place.service || true
-    STOPPED+=(souls-place.path)
+  # The host agent (#6591) places the directory's creates and runs the library's ops/: stopped for the renames, so it
+  # takes no request meanwhile and starts again on the new ones.
+  # The release's host agent unit (units.tar) is laid first, so the stop below waits for a placement in flight
+  # (KillMode=mixed, TimeoutStopSec) on a machine installed before it; the previous one is kept in the release's prev/.
+  mkdir -p "$rel/units" "$rel/prev"
+  tar --no-same-owner -xf "$WORLDS_ROOT/builds/$(artifact "$rel/manifest.json" units.tar)/units.tar" -C "$rel/units"
+  if [ -f "$rel/units/souls-host.service" ] && ! cmp -s "$rel/units/souls-host.service" "$UNITS/souls-host.service"; then
+    if [ -f "$UNITS/souls-host.service" ]; then cp -p "$UNITS/souls-host.service" "$rel/prev/souls-host.service"; fi
+    install -m 644 "$rel/units/souls-host.service" "$UNITS/.souls-host.service.new"
+    mv "$UNITS/.souls-host.service.new" "$UNITS/souls-host.service"
+    systemctl daemon-reload
+    echo "placement: souls-host.service's unit is the release's"
+  fi
+  # A host agent that was never started is started now; one that does not come up stops the release, nothing renamed.
+  if ! systemctl is-active --quiet souls-host.service 2> /dev/null && ! systemctl is-failed --quiet souls-host.service 2> /dev/null; then
+    echo "placement: souls-host.service was not running: enabled and started"
+    systemctl enable --now souls-host.service || true
+    systemctl is-active --quiet souls-host.service 2> /dev/null \
+      || refuse "release.host-agent-missing: souls-host.service does not start (journalctl -u souls-host.service); nothing renamed"
+  fi
+  quiet souls-host.service || true
+  # A host agent failed by systemd's start limit is cleared here and started again with the others, so each release
+  # leaves New world placing.
+  if systemctl is-failed --quiet souls-host.service 2> /dev/null; then
+    echo "placement: souls-host.service had failed (New world was not placing): reset, started again with the others"
+    systemctl reset-failed souls-host.service || true
+    STOPPED+=(souls-host.service)
     REVIVED=1
   fi
   s=$((SECONDS + ${RELEASE_PLACE_WAIT_S:-300}))
