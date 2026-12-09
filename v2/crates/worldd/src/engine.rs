@@ -6111,9 +6111,10 @@ impl Engine {
     }
 
     /// #7181: where crew walk `intent` of `body` (on `node`, to `goal`, µm) goes, when it leads a lifted load whose end
-    /// carrier, at its place in the crew where the walk ends, would stand on ground it may not stand on (a body's room
-    /// round a post beside where the part goes, say): that end stands instead at the nearest point beyond its place on
-    /// its own line from its hold, within reach ([`crate::assembly::step_beyond`], as a set-in's carrier does). Each
+    /// carrier's straight way from where it stands to its place in the crew where the walk ends is not ground it may
+    /// stand on (it passes a body's room round a post beside where the part goes, say): that end goes instead to the
+    /// nearest point beyond its place on its own line from its hold whose straight way is, within reach
+    /// ([`crate::assembly::step_beyond`], as a set-in's carrier does). Each
     /// end is judged with the crew where the walk ends: its node moved as `body`'s walk moves it, not turned. What each
     /// end stands beyond its place is kept for the walk ([`Led::outs`]), so the other carriers keep their places from
     /// it; the walk's own goal is returned when `body` is such an end. None leaves the walk as it was asked: a walk that
@@ -6130,9 +6131,7 @@ impl Engine {
         node: Id,
         goal: Vec3,
     ) -> Option<Vec3> {
-        eprintln!("DBG7181 ask {} body {} goal {goal:?} marked {:?}", show(intent), show(body), self.marked.get(&intent).map(|x| show(*x)));
         let a = *self.marked.get(&intent)?;
-        eprintln!("DBG7181 carry {:?}", self.carries.get(&a).map(|k| (k.ground == node, k.lowering(), k.lifting(), k.track.last().map(|t| t.1))));
         let carry = self
             .carries
             .get(&a)
@@ -6155,8 +6154,9 @@ impl Engine {
                 carrier.feet.y,
                 carrier.feet.z - at.z + to.z,
             );
-            let ground = |p: Vec3| way_is_ground(c, town, node, *end, p, p);
-            eprintln!("DBG7181 end {k} {} place {place:?} ground {}", show(*end), ground(place));
+            // Its straight way there from where it stands, as a set-in's carrier is judged ([`crate::assembly::ways_turning`]): a way
+            // bent round a body's room would bend the crew's node with it.
+            let ground = |p: Vec3| way_is_ground(c, town, node, *end, carrier.feet, p);
             if ground(place) {
                 continue;
             }
@@ -6164,17 +6164,10 @@ impl Engine {
                 feet: place,
                 ..*carrier
             };
-            let g = turn.rotate(carrier.grip).ok();
-            eprintln!("DBG7181 hold grip {:?} rotated {g:?} to {to:?} reach {}", carrier.grip, carrier.reach);
-            for r in [1_890_000i64, 1_900_000, 1_950_000] {
-                let q = Vec3::new(place.x, 0, to.z + (place.z - to.z).signum() * r);
-                eprintln!("DBG7181 at {r}: {q:?} ground {} reach {:?}", ground(q), crate::assembly::out_of_reach(&[crate::assembly::Carrier { feet: q, ..*carrier }], (to, turn)).map_err(|e| e.detail));
-            }
             let Some(p) = crate::assembly::step_beyond(&moved, (to, turn), place, &ground) else {
                 continue;
             };
             outs[k] = apart(place, p);
-            eprintln!("DBG7181 stepped {k} to {p:?} out {}", outs[k]);
             if *end == body {
                 own = Some(Vec3::new(p.x, goal.y, p.z));
             }
@@ -6182,7 +6175,6 @@ impl Engine {
         if outs != [0; 2] {
             self.outs.insert(intent, outs);
         }
-        eprintln!("DBG7181 own {own:?} outs {outs:?}");
         own
     }
 

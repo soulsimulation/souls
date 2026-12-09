@@ -6353,7 +6353,6 @@ impl Clock {
         // stand on, each end stepped beyond its place on its own line from its hold when that place is not.
         if let Some(e) = self.engine.as_mut() {
             for (id, a) in &mut asks {
-                eprintln!("DBG7181 start {} heading {}", replica::world_model::show(*id), self.headings.contains_key(id));
                 if self.headings.contains_key(id) {
                     continue;
                 }
@@ -6375,7 +6374,6 @@ impl Clock {
                     *node,
                     *p,
                 ) {
-                    eprintln!("DBG7181 goal now {to:?}");
                     *p = to;
                 }
             }

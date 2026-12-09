@@ -1120,11 +1120,6 @@ fn shade_the_cloth_walked_in_by_its_crew_at_its_own_places_is_seated_on_both_rai
             println!("{what}: Soul {} at {:?}", k + 1, body_at(&w, *b));
         }
         println!("the cloth's crew walks in, {what}: {:?}", set_downs(&w));
-        while let Ok(l) = s.lines.try_recv() {
-            if l.contains("DBG7181") || l.contains("carry") {
-                println!("WORLDD {l}");
-            }
-        }
         done(got, what);
     }
     done(
