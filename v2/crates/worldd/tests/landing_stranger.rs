@@ -753,8 +753,6 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
 /// and the stranger stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it.
 /// Its last carrier gone too, it is left in the world where it was held, never taken with the crew.
 #[test]
-#[ignore = "waits on #7128 (PR 7139): until a take reaches the walkers' map, no body can stand where the lifted crate \
-            lay (walk.no-ground-there), so the stranger cannot get under it in the pen"]
 fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
     let [back, front] = sim::activity::carry::Load::of(&crate_entry())
         .unwrap()
