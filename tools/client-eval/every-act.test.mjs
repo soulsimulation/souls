@@ -50,6 +50,8 @@ test('argsFor: an agent fills a text and a part from the offer; optional ones ar
   const { argsFor, optionalArgs } = await import('./every-act.mjs');
   assert.deepEqual(optionalArgs('act park:x [bike=<id>] [stand=<slot>]'), ['bike', 'stand']);
   assert.deepEqual(argsFor({ usage: 'act go_to_room:x room=<part>', params: { room: { type: 'part' } } }, [{ id: 'p-1' }]), ['room=p-1']);
+  // A client that lists a part's names (soul#158) gives the first of them, never a part id (#7195).
+  assert.deepEqual(argsFor({ usage: 'act go_to_room:x room=<living|kitchen>', params: { room: { type: 'part', of: ['living', 'kitchen'] } } }, [{ id: 'p-1' }]), ['room=living']);
   assert.deepEqual(argsFor({ usage: 'act write:x words=<text>', params: { words: { type: 'text' } } }), ['words=hello']);
   assert.deepEqual(argsFor({ usage: 'act park:x [stand=<slot>]', params: { stand: { type: 'slot' } } }), []);
   assert.deepEqual(argsFor({ usage: 'act take_out:x thing=<id>', params: { thing: { type: 'id' } } }), []);
