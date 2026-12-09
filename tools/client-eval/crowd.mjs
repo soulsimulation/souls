@@ -26,6 +26,9 @@ export const TEMPLATE = 'worlds/templates/eden-2026.json';
  *  how far past it a Soul still gets somewhere). */
 export const DEADLINE_MS = 5 * 60_000;
 export const BAR_MS = 2 * 60_000;
+/** How a Soul looks for a seat: by use and state, so the nearest comes first (`help find`). `find a free seat` ranks
+ *  things NAMED seat first, wherever they are: in Eden 2026 that is the big top's theatre rows, 280 m from the entry. */
+export const SEAT_WORDS = ['somewhere to sit', '--state', 'free'];
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 /** `90s`, `5m` → ms */
@@ -124,7 +127,7 @@ function command(client, soul, words, limitMs = 180_000) {
       let a = null;
       for (const l of out.trim().split('\n').reverse()) { try { a = JSON.parse(l); break; } catch { /* not JSON */ } }
       a ??= { ok: false, code: hung ? 'hung' : 'no-json', raw: (out + err).slice(-300) };
-      soul.ev({ ev: 'cmd', k: soul.k, words: words.map(String), ms: Date.now() - t0, ok: a.ok ?? null, code: a.ok === false ? codeOf(a) : null, phase: a.phase ?? null });
+      soul.ev({ ev: 'cmd', k: soul.k, words: words.map(String), ms: Date.now() - t0, ok: a.ok ?? null, code: a.ok === false ? codeOf(a) : null, phase: a.phase ?? null, ...(a.found ? { found: a.found.length, first: a.found[0] ? { name: a.found[0].name, kind: a.found[0].kind, m: a.found[0].metres, in: a.found[0].in } : null } : {}) });
       ok(a);
     });
   });
@@ -154,16 +157,19 @@ async function visit(soul, client, t0) {
     }
     return { ok: false, code: 'past-deadline' };
   };
-  // a seat: the nearest free ones, three as fallbacks, looked for again after each refusal
+  // a seat: the nearest free ones, three as fallbacks, looked for again after each refusal, without those refused
+  // (an agent does not ask again for the seat it was just refused); found none, it forgets them and looks again
+  const refused = new Set();
   while (rec.seatedMs == null && Date.now() < deadline) {
-    const found = ((await cli(['find', 'a free seat'])).found ?? []).filter((r) => r.id && !String(r.kind ?? '').includes('body'));
-    if (!found.length) { rec.refusals.push({ step: 'seat', code: 'none-found' }); await sleep(2000); continue; }
+    const found = ((await cli(['find', ...SEAT_WORDS])).found ?? []).filter((r) => r.id && !String(r.kind ?? '').includes('body') && !refused.has(r.id));
+    if (!found.length) { rec.refusals.push({ step: 'seat', code: 'none-found' }); refused.clear(); await sleep(2000); continue; }
     const pick = found.slice(0, 3);
     rec.wanted.push(areaOf(pick[0]));
     const end = await settle(await cli(['act', ...pick.map((r) => `sit:${r.id}`), '--wait'], 240_000));
     if (end.ok) { rec.seatedMs = since(); rec.seatArea = areaOf(pick.find((r) => r.id === end.held?.id) ?? pick[0]); rec.seat = end.held?.name ?? null; }
-    else rec.refusals.push({ step: 'seat', code: end.code });
+    else { rec.refusals.push({ step: 'seat', code: end.code }); for (const r of pick) refused.add(r.id); }
   }
+  refused.clear();
   // an open activity: the nearest with a free place, by its own `join` command; nothing open, the Soul opens one
   // (`find something to host`, its leading act), as the client's `help together` teaches
   while (rec.joinedMs == null && Date.now() < deadline) {
@@ -174,13 +180,13 @@ async function visit(soul, client, t0) {
       words = String(row.join).replace(/^(node \S+|soul(\.mjs)?|souls)\s+/, '').split(/\s+/).filter(Boolean);
     } else {
       rec.refusals.push({ step: 'join', code: 'none-open' });
-      row = ((await cli(['find', 'something to host'])).found ?? []).find((r) => r.id && /^does: /.test(r.why?.[0] ?? ''));
+      row = ((await cli(['find', 'something to host'])).found ?? []).find((r) => r.id && /^does: /.test(r.why?.[0] ?? '') && !refused.has(r.id));
       if (!row) { await sleep(3000); continue; }
       words = ['act', `${row.why[0].slice(6)}:${row.id}`];
     }
     const end = await settle(await cli([...words, ...(words.includes('--wait') ? [] : ['--wait'])], 240_000));
     if (end.ok) { rec.joinedMs = since(); rec.joinArea = areaOf(row); rec.joined = row.name ?? row.kind ?? null; rec.opened = !open.length; }
-    else { rec.refusals.push({ step: 'join', code: end.code }); await sleep(1000); }
+    else { rec.refusals.push({ step: 'join', code: end.code }); if (row?.id) refused.add(row.id); await sleep(1000); }
   }
 }
 
