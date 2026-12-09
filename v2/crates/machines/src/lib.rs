@@ -66,6 +66,12 @@ pub fn private_network(a: &Ipv4Addr) -> bool {
     a.is_private() || a.is_loopback() || (x == 100 && (64..128).contains(&y))
 }
 
+/// Whether a service may listen for the machines at `a` (#7348): a private network's address (RFC 1918 or 100.64/10);
+/// loopback only for a stand-in on one machine (`stand_in`: a list that is not root's, `SOULS_MACHINES_OWNER`).
+pub fn listenable(a: &Ipv4Addr, stand_in: bool) -> bool {
+    private_network(a) && (stand_in || !a.is_loopback())
+}
+
 /// Where a service listens for the machines (#6539, #7348): machine `name`'s listed address in the list `file`, at
 /// `port`; refused, by why, when the list is not taken, does not name it, or names a public address for it.
 pub fn private_listen(file: &Path, name: &str, port: u16) -> Result<SocketAddr, String> {
@@ -77,7 +83,7 @@ fn private_listen_as(file: &Path, name: &str, port: u16, owner: u32) -> Result<S
     let address = listed
         .get(name)
         .ok_or("--machine is not in the machines list")?;
-    if !private_network(address) {
+    if !listenable(address, owner != 0) {
         return Err(
             "--machine's listed address is not a private one (10/8, 172.16/12, 192.168/16, 100.64/10)".into(),
         );
@@ -148,6 +154,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #7348: loopback is a listed address only for a stand-in's list; a private network's address for any.
+    #[test]
+    fn loopback_is_listened_on_only_for_a_stand_in() {
+        let (lo, net) = (Ipv4Addr::new(127, 0, 0, 2), Ipv4Addr::new(10, 0, 0, 1));
+        assert!(!listenable(&lo, false), "a root-owned list naming loopback");
+        assert!(listenable(&lo, true), "the stand-in's list");
+        assert!(listenable(&net, false) && listenable(&net, true));
+        assert!(!listenable(&Ipv4Addr::new(8, 8, 8, 8), true)); // scrub-guard: allow: address under test
+    }
+
     /// #7348: a service listens for the machines only at its own machine's private listed address.
     #[test]
     fn only_a_listed_private_address_is_listened_on() {
@@ -155,11 +171,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let me = std::fs::metadata(&dir).unwrap().uid();
         let text = r#"{"schema": "souls/machines/1", "machines": {
-            "m1": {"address": "10.0.0.1"}, "m2": {"address": "100.64.0.2"}, "m3": {"address": "8.8.8.8"}}}"#;
+            "m1": {"address": "10.0.0.1"}, "m2": {"address": "100.64.0.2"}, "m3": {"address": "8.8.8.8"}}}"#; // scrub-guard: allow: addresses under test
         let f = list(&dir, "machines.json", text, 0o644);
         assert_eq!(
             private_listen_as(&f, "m2", 7431, me).unwrap(),
-            "100.64.0.2:7431".parse().unwrap()
+            "100.64.0.2:7431".parse().unwrap() // scrub-guard: allow: address under test
         );
         assert!(private_listen_as(&f, "m1", 7431, me).is_ok());
         assert_eq!(

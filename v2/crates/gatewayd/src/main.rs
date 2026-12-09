@@ -305,6 +305,8 @@ async fn main() {
     if let Ok(addr) = listener.local_addr() {
         println!("listening {addr}");
     }
+    // The machines' listener, awaited in the same drain as the sockets: on another machine every request comes through it.
+    let mut machines_served = None;
     if let Some((at, list)) = private {
         let machines = match tokio::net::TcpListener::bind(at).await {
             Ok(l) => l,
@@ -315,7 +317,7 @@ async fn main() {
         };
         println!("listening on {at} for the listed machines");
         let (app, mut closing) = (socket::router(gw.clone()), gw.closing.subscribe());
-        tokio::spawn(async move {
+        machines_served = Some(tokio::spawn(async move {
             let stopped = async move {
                 let _ = closing.wait_for(|c| *c).await;
             };
@@ -326,7 +328,7 @@ async fn main() {
             {
                 eprintln!("gatewayd: the machines' listener: {e}");
             }
-        });
+        }));
     }
     // Stop accepting first, then close every signed-in socket with 1012; exit once they are closed, or after DRAIN.
     let stopping = {
@@ -346,6 +348,9 @@ async fn main() {
     }
     // #7045: within the same drain, the words handed to the kept-words writer are written before the process ends.
     let _ = tokio::time::timeout(DRAIN, async {
+        if let Some(served) = machines_served {
+            let _ = served.await;
+        }
         while gw.closing.receiver_count() > 0
             || gw.inbox.get().is_some_and(|inbox| inbox.waiting() > 0)
         {
