@@ -26,6 +26,7 @@ const events = [
   { at: 60 * M, ev: 'sample', daemon: { pid: 11, rssKb: 300 }, world: { worldd: 1600 }, disk: { homeKb: 15, worldKb: 80 } },
   ...[1, 2, 3, 4].map((k) => ({ at: (10 + k) * M, ev: 'line', kind: 'wake' })),
   { at: 15 * M, ev: 'line', kind: 'plan', raw: '{"kind":"plan","wakeId":"wake-3"}' }, { at: 16 * M, ev: 'line', kind: 'plan', raw: '{"kind":"plan"}' },
+  { at: 17 * M, ev: 'line', kind: 'plan', raw: '{"kind":"plan","wakeId":"wake-3","replay":true}' },
   // sent just before the end: not judged
   { at: 60 * M + 10_000, ev: 'owner', id: 'e', kind: 'look' },
 ];
@@ -47,6 +48,7 @@ test('the counts: stalls, losses, the replay, restarts, growth and wakes', () =>
   assert.deepEqual(c.acts, { asked: 2, accepted: 1, refused: ['wave: refused'] });
   assert.equal(c.wakes.n, 5);
   assert.equal(c.wakes.overHour, 1);
+  assert.equal(c.wakes.printedAgain, 1);
   assert.match(table(c), /\| stalls \(no answer in 60 s\) \| 2: /);
 });
 

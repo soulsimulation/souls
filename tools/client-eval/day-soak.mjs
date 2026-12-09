@@ -108,7 +108,10 @@ export function count(events, now = events.at(-1)?.at ?? 0) {
   // wakes: the turns the client started on its own (a `wake` line, or any line with a `wakeId`: a plan's end, say); over
   // budget when more than 4 in an hour or 24 in a day reached the agent (the client's budget charges them; this counts
   // what arrived)
-  const wakes = by('line').filter((l) => l.kind === 'wake' || /"wakeId":/.test(l.raw ?? ''));
+  // A wake printed again (the same wakeId) is counted apart: it is a repeat, not a turn the budget allowed.
+  const wakeLines = by('line').filter((l) => l.kind === 'wake' || /"wakeId":/.test(l.raw ?? ''));
+  const wakeIds = new Set(), wakes = [];
+  for (const l of wakeLines) { const id = /"wakeId":"([^"]+)"/.exec(l.raw ?? '')?.[1]; if (id && wakeIds.has(id)) continue; if (id) wakeIds.add(id); wakes.push(l); }
   const overHour = wakes.filter((w) => wakes.filter((x) => x.at <= w.at && x.at > w.at - 3_600_000).length > BUDGET.hour).length;
   const overDay = wakes.filter((w) => wakes.filter((x) => x.at <= w.at && x.at > w.at - 86_400_000).length > BUDGET.day).length;
   const cmds = by('cmd');
@@ -133,7 +136,7 @@ export function count(events, now = events.at(-1)?.at ?? 0) {
     daemon: { restarts, forced: by('chaos').filter((x) => x.what === 'daemon').length, pids: [...new Set(pids)].length, lines: by('line').filter((l) => l.kind === 'daemon').length },
     memory,
     disk: { homeKb: growth((s) => s.disk?.homeKb), worldKb: growth((s) => s.disk?.worldKb) },
-    wakes: { n: wakes.length, overHour, overDay },
+    wakes: { n: wakes.length, overHour, overDay, printedAgain: wakeLines.length - wakes.length },
     errors: by('line').filter((l) => l.kind === 'error').length,
   };
 }
@@ -157,7 +160,7 @@ export function table(c) {
     ['daemon restarts', `${c.daemon.restarts}${c.daemon.forced ? ` (${c.daemon.forced} forced)` : ''} (${c.daemon.pids} pids, ${c.daemon.lines} daemon lines)`],
     ...Object.entries(c.memory).map(([k, v]) => [`memory ${k.replace(/Kb$/, '')}, KB`, g(v)]),
     ['disk client home, KB', g(c.disk.homeKb)], ['disk world folder, KB', g(c.disk.worldKb)],
-    ['wakes (over 4/h, over 24/day)', `${c.wakes.n} (${c.wakes.overHour}, ${c.wakes.overDay})`],
+    ['wakes (over 4/h, over 24/day; printed again)', `${c.wakes.n} (${c.wakes.overHour}, ${c.wakes.overDay}; ${c.wakes.printedAgain})`],
     ['error lines on the stream', c.errors],
   ];
   return ['| measure | count |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${String(v).replace(/\|/g, '/')} |`)].join('\n');
