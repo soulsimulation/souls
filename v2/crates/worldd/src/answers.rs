@@ -1933,6 +1933,36 @@ pub struct PartMaps {
     maps: buildsafe::PreparedMaps,
     guard: sim::edit::safety::Guard,
     souls: Vec<sim::edit::safety::Who>,
+    /// The bodies the guard does not judge: a lift's or landing's own carriers (#7128), [`crew_holders`].
+    holders: BTreeSet<Id>,
+}
+
+/// The bodies holding the load of a crew's lift or landing (#7128): the members of each crew its entries are on.
+/// The guard does not judge them for it: a holder stands where it holds, and steps out of the load's footprint once it
+/// is down, as before. A take or seating has none.
+fn crew_holders(tree: &replica::tree::Tree, r: &crate::assembly::Ready) -> BTreeSet<Id> {
+    use crate::assembly::Step;
+    if !matches!(
+        r.step,
+        Step::GenericLift | Step::GenericLanding | Step::Together
+    ) {
+        return BTreeSet::new();
+    }
+    let crews: BTreeSet<Id> = std::iter::once(r.activity)
+        .chain(r.effects.iter().map(|e| e.envelope.node))
+        .collect();
+    crews
+        .into_iter()
+        .flat_map(|crew| {
+            tree.links_at(crew)
+                .iter()
+                .filter(|e| tree.ty(e).as_str() == replica::activity::MEMBER)
+                .filter_map(|e| tree.link(e.link))
+                .filter(|(_, ends, _, _)| ends[1] == crew)
+                .map(|(_, ends, _, _)| ends[0])
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// A form's arguments from an intent's parameter 1: `[[name as bytes, id or slot number], ...]`, a thing by its id
@@ -3351,7 +3381,8 @@ impl Clock {
         match done {
             Ok(part) => {
                 self.unsealed = true;
-                if let (Some(w), Some(town)) = (&self.walkers, town) {
+                let town = town.unwrap_or_else(|| Arc::clone(&part));
+                if let Some(w) = &self.walkers {
                     w.committed(town, self.replica.version(), None);
                 }
                 self.receipts.index(&part.effects);
@@ -3408,7 +3439,9 @@ impl Clock {
     /// rebuilt with it; then its intent is answered and the engine told, or refused by name, nothing written.
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
-        for (r, checked) in std::mem::take(&mut self.seated) {
+        for (mut r, checked) in std::mem::take(&mut self.seated) {
+            // #7128: a lift written after the tick it was prepared for starts now.
+            engine::Engine::lift_from(&mut r.effects, now);
             let mut checked = checked;
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies)
                 && let Err(e) = b.check_map(&pm.maps)
@@ -3422,7 +3455,8 @@ impl Clock {
             }
             // G2's guard, judged again against the bodies as they stand now (lookups only), as a set-down's is.
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
-                let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
+                let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
+                bodies.retain(|w| !pm.holders.contains(&w.body));
                 if let Err(e) = crate::setdown::part_verdict(&pm.guard.judge(&bodies)) {
                     kept.push(std::mem::take(&mut pm.maps.surfaces));
                     checked = Err(e);
@@ -3538,6 +3572,12 @@ impl Clock {
             match done {
                 Ok(part) => {
                     self.unsealed = true;
+                    // A lift or landing written without prepared maps (its holder's place left in its footprint)
+                    // goes to the walkers whole, as an ordinary part does.
+                    let town = town.or_else(|| {
+                        let generic = !crew_holders(self.replica.tree(), &r).is_empty();
+                        generic.then(|| Arc::clone(&part))
+                    });
                     if let (Some(w), Some(town)) = (&self.walkers, town) {
                         w.committed(town, self.replica.version(), None);
                     }
@@ -9124,8 +9164,11 @@ fn edit_checker(
                                     e.envelope.sequence = copy.version() + k as u64;
                                 }
                                 // G2's rule on the seating as walkers see it, its guard kept for the commit.
-                                let souls = buildsafe::souls(&copy, &kinds);
-                                let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                let holders = crew_holders(copy.tree(), &r);
+                                let mut souls = buildsafe::souls(&copy, &kinds);
+                                souls.retain(|w| !holders.contains(&w.body));
+                                let mut bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                bodies.retain(|w| !holders.contains(&w.body));
                                 part_of(copy.header(), &effects).and_then(|p| {
                                     let ground = buildsafe::open_ground(&copy);
                                     let t = town.on(&copy, ground, false).ok_or(Refusal {
@@ -9149,17 +9192,34 @@ fn edit_checker(
                                         unsafe_bodies = error.unsafe_bodies;
                                         return Err(error.reason);
                                     }
-                                    let maps = buildsafe::PreparedMaps::prepare_part(
+                                    let maps = match buildsafe::PreparedMaps::prepare_part(
                                         &copy,
                                         Arc::new(p),
                                         source,
                                         &snapshot.movers,
-                                    )
-                                    .map_err(|e| Refusal {
-                                        name: e.name,
-                                        detail: e.detail,
-                                    })?;
-                                    Ok(Some(PartMaps { maps, guard, souls }))
+                                    ) {
+                                        Ok(maps) => maps,
+                                        // #7128: a landing's own holder left inside its footprint has no place on
+                                        // the prepared ground; the part is written and the walkers' ground rebuilt
+                                        // from it, which steps the holder out, as a set-down's always was.
+                                        Err(e)
+                                            if e.name == "off-surface" && !holders.is_empty() =>
+                                        {
+                                            return Ok(None);
+                                        }
+                                        Err(e) => {
+                                            return Err(Refusal {
+                                                name: e.name,
+                                                detail: e.detail,
+                                            });
+                                        }
+                                    };
+                                    Ok(Some(PartMaps {
+                                        maps,
+                                        guard,
+                                        souls,
+                                        holders,
+                                    }))
                                 })
                             }
                             // A seating changes what walkers go round: never written without their maps, as a set-down's.

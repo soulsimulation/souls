@@ -224,14 +224,7 @@ fn lifted(
         .iter()
         .find(|w| w.phase == "souls:lifted")
         .expect("souls:lifted");
-    // #7128: the lift is written with the walkers' maps at the tick it is prepared for; where the map's check comes
-    // back after that tick (a loaded machine) it is written, and said, then, its track unchanged.
-    assert!(
-        lift.at >= lift.t0,
-        "{name}: said as the lift began, or as it was written: {} for {}",
-        lift.at,
-        lift.t0
-    );
+    assert_eq!(lift.at, lift.t0, "{name}: said as the lift began");
     assert_eq!(
         (up.t0, up.t1, up.at),
         (lift.t0, lift.t1, lift.t1),

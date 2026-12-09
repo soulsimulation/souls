@@ -5766,16 +5766,59 @@ impl Engine {
         Ok(())
     }
 
+    /// A lift's own entries moved to `now` when it is written after the tick it was prepared for (#7128): its
+    /// `souls:lift` word's track (fields 4 and 5) and its crew's first sample, at the track's start, by how late it
+    /// is. Nothing else in the part is a time of the track.
+    pub fn lift_from(effects: &mut [Effect], now: Micros) {
+        let Some(lift) = Name::new("souls:lift").map(Value::Text) else {
+            return;
+        };
+        let time = |v: Option<&Value>| match v {
+            Some(Value::Uint(t)) => Micros::try_from(*t).ok(),
+            _ => None,
+        };
+        let starts: BTreeMap<Id, Micros> = effects
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.fields.get(&3) == Some(&lift))
+            .filter_map(|ev| {
+                let crew = read_id(ev.fields.get(&1)?).ok()?;
+                Some((crew, time(ev.fields.get(&4))?))
+            })
+            .filter(|(_, t0)| *t0 < now)
+            .collect();
+        for e in effects.iter_mut() {
+            for ev in e.events.iter_mut().flatten() {
+                let crew = ev.fields.get(&1).and_then(|v| read_id(v).ok());
+                let Some(t0) = crew.and_then(|c| starts.get(&c)).copied() else {
+                    continue;
+                };
+                if ev.fields.get(&3) != Some(&lift) {
+                    continue;
+                }
+                for k in [4, 5] {
+                    if let Some(t) = time(ev.fields.get(&k)) {
+                        let moved = u64::try_from(t + now - t0).unwrap_or(0);
+                        ev.fields.insert(k, Value::Uint(moved));
+                    }
+                }
+            }
+            if let replica::effects::Body::Changes(cs) = &mut e.body {
+                for c in cs.iter_mut() {
+                    if let replica::effects::Change::Motion(m) = &mut c.change
+                        && starts.get(&m.node) == Some(&m.at)
+                    {
+                        m.at = now;
+                    }
+                }
+            }
+        }
+    }
+
     /// A crew's lift was written with the walkers' maps or refused (#7128): written, its carry begins now, its
     /// track said from now for as long as it was to take; refused, nothing of it was written and the crew holds
     /// nothing. Either way the acts held meanwhile run again.
-    fn lift_written(
-        &mut self,
-        r: &crate::assembly::Ready,
-        written: bool,
-        now: Micros,
-        live: &Tree,
-    ) {
+    fn lift_written(&mut self, r: &crate::assembly::Ready, written: bool, now: Micros) {
         self.retried.remove(&r.activity);
         if self
             .carry_commits
@@ -5788,30 +5831,12 @@ impl Engine {
             return;
         };
         if written {
-            // The map's check takes no motion time. A lift written a tick or two after the tick it was prepared for
-            // (the check came back late) keeps its track, its next sample a little higher; one written later (its map
-            // went stale and was prepared again) starts once it is written, and is said again with its times.
-            let late = 2 * sim::activity::carry::HOIST_TICK;
-            if let Some(h) = carry.hoist.as_mut().filter(|h| h.t0 + late < now) {
+            // The map's check takes no motion time: a lift written after the tick it was prepared for starts when
+            // it is written, its entries moved to then before they were ([`lift_from`]).
+            if let Some(h) = carry.hoist.as_mut().filter(|h| h.t0 < now) {
                 let duration = h.t1 - h.t0;
                 h.t0 = now;
                 h.t1 = now + duration;
-                let mut tree = live.frozen();
-                self.activities.next = tree.next();
-                let word = by.map_or((now, Actor::World, Cause::World), |(i, s)| {
-                    (now, Actor::Soul(s), Cause::Intent(i))
-                });
-                if let Err(error) = self.activities.carry_track(
-                    &mut tree,
-                    r.activity,
-                    carry.board,
-                    "souls:lift",
-                    (h.t0, h.t1),
-                    None,
-                    word,
-                ) {
-                    eprintln!("worldd: a written lift's start was not said: {error}");
-                }
             }
             self.collect(by);
             if let Some(last) = carry.track.last_mut() {
@@ -5860,7 +5885,7 @@ impl Engine {
             return;
         }
         if r.step == crate::assembly::Step::GenericLift {
-            self.lift_written(r, written, now, live);
+            self.lift_written(r, written, now);
             return;
         }
         let Some((intent, soul)) = r.by else {
