@@ -4,8 +4,8 @@
 use replica::activity::{ActivityKind, Role, RoleLink};
 use replica::bodies::{Class, Want};
 use replica::encode::{Name, to_hex};
-use replica::moves::Move;
 use replica::ids::sha256;
+use replica::moves::Move;
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
 use replica::world_model::plain;
@@ -305,10 +305,15 @@ pub fn admit(
                 hands: None,
                 fields: Default::default(),
             });
-        let on: Vec<&str> = a.roles.iter().filter_map(|r| Some(r.link.as_ref()?.on.as_str())).collect();
+        let on: Vec<&str> = a
+            .roles
+            .iter()
+            .filter_map(|r| Some(r.link.as_ref()?.on.as_str()))
+            .collect();
         if let Some(tree) = tree {
             for (_, full, _) in replica::kinds::defined::nodes(tree) {
-                if on.contains(&plain(&full)) && !kinds.contains_key(&full)
+                if on.contains(&plain(&full))
+                    && !kinds.contains_key(&full)
                     && let Some(k) = replica::kinds::defined::kind_named(tree, &full)
                 {
                     kinds.insert(full, k);
@@ -329,7 +334,11 @@ pub fn admit(
 /// offerer plays (the first one member plays) and how many it asks; `near_m`, how close (m) two members stand for its
 /// moves to reach, the shortest reach among its roles' moves (none: no distance is checked); and `at`, the kind of
 /// thing it is played at when its entry plays it through forms (`crate::engine::at_its_thing`), else none: anywhere.
-pub fn served_activities(entries: &[(String, Json)], kinds: &[ActivityKind], moves: &[Move]) -> Json {
+pub fn served_activities(
+    entries: &[(String, Json)],
+    kinds: &[ActivityKind],
+    moves: &[Move],
+) -> Json {
     let by_kind: BTreeMap<&str, &Json> = entries.iter().map(|(k, e)| (k.as_str(), e)).collect();
     let entries_obj = Json::Obj(entries.to_vec());
     let mut out = Vec::new();

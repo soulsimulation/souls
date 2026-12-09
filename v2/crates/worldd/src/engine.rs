@@ -1530,6 +1530,11 @@ impl Engine {
         self
     }
 
+    /// The activity kinds the engine writes: the start's and those defined since.
+    pub fn activity_kinds(&self) -> Vec<ActivityKind> {
+        self.kinds.clone()
+    }
+
     /// #7309: the activities a creator defined after the start (`definitions`, from `tree`), taken as the start takes
     /// its entries' ([`crate::activity_kinds::admit`]): each a kind of the rules, its activities written as theirs.
     /// Returns those it did not have.

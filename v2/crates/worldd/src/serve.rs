@@ -821,7 +821,13 @@ fn build_from(
     }
     // Each activity a kind of its own, taken by the ground and by its entry's own thing (B10), as a creator's later
     // definition's is (#7309).
-    worldd::activity_kinds::admit(&mut im.rules.kinds, None, entries, &activities, import_eden::GROUND);
+    worldd::activity_kinds::admit(
+        &mut im.rules.kinds,
+        None,
+        entries,
+        &activities,
+        import_eden::GROUND,
+    );
     let mut kinds_text = String::new();
     for line in im
         .kind_lines
@@ -4233,7 +4239,10 @@ fn serve(args: &[String]) -> R<()> {
     if !made.is_empty() {
         println!(
             "activities defined in the world: {}",
-            made.iter().map(|a| plain(a.name.as_str())).collect::<Vec<_>>().join(", ")
+            made.iter()
+                .map(|a| plain(a.name.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     built.activities.extend(made);
@@ -4364,6 +4373,7 @@ fn serve(args: &[String]) -> R<()> {
         things
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
+    let served_from = kinds.clone();
     let served = served_activities(
         &[kinds.as_slice(), defined.as_slice()].concat(),
         &built.activities,
@@ -4542,6 +4552,7 @@ fn serve(args: &[String]) -> R<()> {
     let tmp = served_path.with_extension("json.tmp");
     std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
+    cfg.served_activities = Some((served_path, served_from));
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -7624,7 +7635,7 @@ mod tests {
                 assert_eq!(exported[target].owner, "place");
                 exported.insert(
                     activity.to_owned(),
-                    Kind {
+                    replica::world_model::Kind {
                         owner: "activity".into(),
                         children: Default::default(),
                         slots: Default::default(),

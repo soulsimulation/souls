@@ -837,6 +837,9 @@ pub struct Config {
     /// pin: written at this start's first tick as definitions in the world's history ([`Clock::put_kinds`]), so things
     /// and activities of them are made and every copy applies them.
     pub define: Definitions,
+    /// #7309: where the start wrote the activities it serves (`activities.json`) and the entries it served them from,
+    /// so the clock writes them again when a creator defines one.
+    pub served_activities: Option<(PathBuf, Vec<(String, replica::rules::json::Value)>)>,
     /// The view subscriptions' tier (#3292), handed each tick's part once it is on the disk.
     pub served: Option<crate::views::served::Feed>,
     /// K16's text store, where an intent's words are kept (V1b); a store in memory when none is given.
@@ -1128,6 +1131,7 @@ impl Config {
             batch_bytes: BATCH_BYTES,
             sky: None,
             define: Vec::new(),
+            served_activities: None,
             served: None,
             text: None,
             public_names: Arc::new(Default::default()),
@@ -1591,6 +1595,8 @@ struct Clock {
     sky: Option<Heavens>,
     /// The kinds this start defines at its first tick ([`Config::define`]), and the minter of their nodes' ids.
     define: Option<(Definitions, Minter)>,
+    /// [`Config::served_activities`].
+    served_activities: Option<(PathBuf, Vec<(String, replica::rules::json::Value)>)>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
     /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
@@ -3536,6 +3542,8 @@ impl Clock {
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
                     }
+                    // #7309: a definition the edit made, or its undo brought back, makes its activities.
+                    self.define_activities();
                     if weather {
                         self.weather_back(now);
                     }
@@ -3689,6 +3697,8 @@ impl Clock {
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
                     }
+                    // #7309: a definition the edit made, or its undo brought back, makes its activities.
+                    self.define_activities();
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
@@ -4919,6 +4929,16 @@ impl Clock {
         let Some((define, mut mint)) = self.define.take() else {
             return;
         };
+        if !define.is_empty() {
+            self.put_pins(now, define, &mut mint);
+        }
+        // Kept for the activities a creator defines later (#7309, [`Clock::define_activities`]).
+        self.define = Some((Vec::new(), mint));
+    }
+
+    /// [`Clock::put_kinds`]' writing: each of `define` its world neither pins nor defines, a `souls:kind` node named by
+    /// it, its ids minted by `mint`.
+    fn put_pins(&mut self, now: Micros, define: Definitions, mint: &mut Minter) {
         let tree = self.replica.tree();
         let Some(root) = tree.node(tree.root()).map(|n| n.id()) else {
             return;
@@ -4984,6 +5004,58 @@ impl Clock {
         if let Some(w) = &self.walkers {
             for part in &self.parts[first..] {
                 w.committed(Arc::clone(part), self.replica.version(), None);
+            }
+        }
+    }
+
+    /// #7309: after a creator's edit or its undo, the activities of its definitions are made as the start makes its
+    /// entries' ([`crate::activity_kinds`]): the engine takes each new one, with its role parts, and its pin is defined
+    /// at the next tick as an added kind's is ([`Clock::put_kinds`]); the served activities are written again, so the
+    /// gateway hands them out with the entries. A changed definition is a new revision with an activity of its own.
+    fn define_activities(&mut self) {
+        let tree = self.replica.tree();
+        let definitions = crate::activity_kinds::definitions(tree);
+        let made = crate::activity_kinds::of_definitions(&definitions);
+        let Some(e) = self.engine.as_mut() else {
+            return;
+        };
+        let new = e.add_activities(tree, &definitions, made, import_eden::GROUND);
+        if new.is_empty() {
+            return;
+        }
+        let header = self.replica.header();
+        let pins: Vec<Name> = new
+            .iter()
+            .map(|a| a.name.clone())
+            .filter(|n| !header.kinds.contains(n) && !replica::kinds::defined::defines(tree, n))
+            .collect();
+        if let Some((define, _)) = self.define.as_mut() {
+            define.extend(pins);
+        }
+        self.role_parts.0.extend(crate::parts::Parts::read(
+            &replica::rules::json::Value::Obj(definitions.clone()),
+        ));
+        println!(
+            "activities defined in the world: {}",
+            new.iter()
+                .map(|a| replica::world_model::plain(a.name.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if let Some((path, entries)) = &self.served_activities {
+            let all = [entries.as_slice(), definitions.as_slice()].concat();
+            let kinds = self
+                .engine
+                .as_ref()
+                .map(|e| e.activity_kinds())
+                .unwrap_or_default();
+            let moves = crate::moves::library().unwrap_or_default();
+            let served = crate::activity_kinds::served_activities(&all, &kinds, &moves);
+            let tmp = path.with_extension("json.tmp");
+            if let Err(e) =
+                std::fs::write(&tmp, served.to_json()).and_then(|()| std::fs::rename(&tmp, path))
+            {
+                eprintln!("worldd: the activities were not served again: {e}");
             }
         }
     }
@@ -8081,7 +8153,11 @@ pub fn start<S: Storage + 'static>(
         &header.kinds,
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
-    let role_parts = crate::parts::Parts::read(&rules.kinds);
+    let mut role_parts = crate::parts::Parts::read(&rules.kinds);
+    // #7309: and the parts of the roles a creator defined, as a start's entries' (the clock adds later ones).
+    role_parts.extend(crate::parts::Parts::read(
+        &replica::rules::json::Value::Obj(crate::activity_kinds::definitions(world.tree())),
+    ));
     let engine_entries = Arc::clone(&rules.kinds);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
@@ -8268,6 +8344,7 @@ pub fn start<S: Storage + 'static>(
         .map_err(io)?;
     let sky = Heavens::of(&world, cfg.sky.take());
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
+    let served_activities = cfg.served_activities.take();
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
@@ -8366,6 +8443,7 @@ pub fn start<S: Storage + 'static>(
         measures: clock_measures,
         sky,
         define,
+        served_activities,
         family_put: false,
         point_put: false,
         tick_us,
@@ -8759,6 +8837,12 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
             detail,
         };
         let d = defined::read(b, &|_| false).map_err(|(_, why)| no(why))?;
+        // #7309: its roles make its activity as a start's entry's do, or it is refused by why they do not.
+        crate::activity_kinds::activity_kinds(&[(
+            replica::world_model::plain(&d.full).to_owned(),
+            d.entry.clone(),
+        )])
+        .map_err(|why| no(format!("roles: {why}")))?;
         skills::form_runner::check(&d.entry)
             .map_err(|r| no(format!("{}: {}", r.name, r.detail)))?;
         for (form, f) in d
