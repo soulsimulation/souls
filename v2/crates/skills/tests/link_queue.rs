@@ -13,7 +13,7 @@ use replica::host::{Answer, Ask, F_TURNS, Host, Near, Progress, Seen, Skill};
 use replica::ids::{Id, Scope};
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
-use skills::route::{Leg, QUEUE, Route};
+use skills::route::{KEEP, Leg, QUEUE, Route};
 
 const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
@@ -108,12 +108,12 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
     (x * x + z * z).isqrt() as i64
 }
 
-/// The walker 800 mm short of the link's near end, the body at rest 468 mm beside it (as at the bandstand's steps,
-/// #6718), for 60 ticks: where the walker ends, and whether it still moved on the last tick.
-fn wait_beside(world_apart: Option<i64>) -> (Vec3, Vec3, bool) {
+/// The walker at `from`, the link's near end at the origin, a body at rest at `rest`, for 80 ticks: where the walker
+/// ends, whether it still moved on the last tick, and the least and most of its distance from the link's near end.
+fn wait_near(world_apart: Option<i64>, from: Vec3, rest: Vec3) -> (Vec3, bool, i64, i64) {
     let mut g = Ground {
-        at: Vec3::new(0, 0, -800_000),
-        rest: Vec3::new(468_000, 0, -800_000),
+        at: from,
+        rest,
         apart: world_apart,
         input: None,
         fields: BTreeMap::new(),
@@ -132,8 +132,8 @@ fn wait_beside(world_apart: Option<i64>) -> (Vec3, Vec3, bool) {
         SPEED,
         TICK,
     );
-    let mut moved = false;
-    for _ in 0..60 {
+    let (mut moved, mut least, mut most) = (false, i64::MAX, 0);
+    for _ in 0..80 {
         g.input = None;
         assert_eq!(run.step(&mut g), Progress::Going, "it waits its turn");
         let v = g.input.map_or(Vec3::ZERO, |i| i.velocity);
@@ -144,8 +144,50 @@ fn wait_beside(world_apart: Option<i64>) -> (Vec3, Vec3, bool) {
         );
         moved = next != g.at;
         g.at = next;
+        let gap = apart(g.at, Vec3::ZERO);
+        (least, most) = (least.min(gap), most.max(gap));
     }
-    (g.at, g.rest, moved)
+    (g.at, moved, least, most)
+}
+
+/// As at the bandstand's steps (#6718): the walker 800 mm short of the link's near end, the body at rest 468 mm
+/// beside it.
+fn wait_beside(world_apart: Option<i64>) -> (Vec3, Vec3, bool) {
+    let rest = Vec3::new(468_000, 0, -800_000);
+    let (at, moved, ..) = wait_near(world_apart, Vec3::new(0, 0, -800_000), rest);
+    (at, rest, moved)
+}
+
+/// The body at rest behind the waiter, farther from the link: straight back from it is into the link's mouth, which
+/// the waiter never enters; it steps aside instead, and stands once apart.
+#[test]
+fn c7359_a_waiter_never_steps_into_the_mouth_to_keep_apart() {
+    let rest = Vec3::new(0, 0, -950_000);
+    let (at, moved, least, _) = wait_near(Some(560_000), Vec3::new(0, 0, -470_000), rest);
+    println!(
+        "#7359 body behind: ends {} mm from it, {} mm from the link at least",
+        apart(at, rest) / 1000,
+        least / 1000
+    );
+    assert!(least >= KEEP, "never in the mouth: {least}");
+    assert!(apart(at, rest) >= 560_000, "apart");
+    assert!(!moved, "then it stands");
+}
+
+/// The body at rest between the waiter and the link: straight back from it leaves the queue, which the waiter never
+/// does; it keeps as far as the queue allows and stands.
+#[test]
+fn c7359_a_waiter_never_steps_out_of_the_queue_to_keep_apart() {
+    let rest = Vec3::new(0, 0, -700_000);
+    let (at, moved, _, most) = wait_near(Some(560_000), Vec3::new(0, 0, -1_100_000), rest);
+    println!(
+        "#7359 body between: ends {} mm from it, {} mm from the link at most",
+        apart(at, rest) / 1000,
+        most / 1000
+    );
+    assert!(most <= QUEUE, "never out of the queue: {most}");
+    assert!(apart(at, rest) > 400_000, "farther than it began");
+    assert!(!moved, "then it stands");
 }
 
 #[test]

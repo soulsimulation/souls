@@ -707,14 +707,36 @@ impl Skill for Route {
                     };
                     let l = len(o).max(1);
                     let half = self.speed / 2;
-                    let step = guard(
-                        [p.x, p.z],
-                        [o[0] * half / l, o[1] * half / l],
-                        self.tick,
-                        &near,
-                        2 * self.room + SLACK,
-                        None,
-                    );
+                    // Straight back, else square to it either way: a step that keeps the waiter out of the mouth
+                    // (KEEP) and in the queue (QUEUE, or where it is when already past it), else it stands.
+                    let side = if body < n.id { 1 } else { -1 };
+                    let ways = [
+                        [o[0], o[1]],
+                        [-o[1] * side, o[0] * side],
+                        [o[1] * side, -o[0] * side],
+                    ];
+                    let most = QUEUE.max(gap);
+                    let step = ways
+                        .iter()
+                        .map(|w| {
+                            guard(
+                                [p.x, p.z],
+                                [w[0] * half / l, w[1] * half / l],
+                                self.tick,
+                                &near,
+                                2 * self.room + SLACK,
+                                None,
+                            )
+                        })
+                        .find(|s| {
+                            let q = [
+                                p.x + s[0] * self.tick / 1_000_000,
+                                p.z + s[1] * self.tick / 1_000_000,
+                            ];
+                            let g = len([leg.to.x - q[0], leg.to.z - q[1]]);
+                            *s != [0, 0] && g >= KEEP && g <= most
+                        })
+                        .unwrap_or([0, 0]);
                     walk(host, step);
                     return Progress::Going;
                 }
