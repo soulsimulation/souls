@@ -2782,7 +2782,7 @@ impl Acts {
         node: Id,
         form: &str,
         args: &Args,
-    ) -> Option<Result<(Id, replica::kinds::place::Word, Option<Id>), &'static str>> {
+    ) -> Option<Result<crate::setdown::PutDown, &'static str>> {
         let n = tree.node(tree.handle(node)?)?;
         let entry = entry_in(&self.kinds, tree, &n)?;
         let f = entry.get("forms").and_then(|f| f.get(form))?;

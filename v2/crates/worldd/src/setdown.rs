@@ -226,6 +226,9 @@ pub fn read(
     })
 }
 
+/// What a put that names a place sets down: the thing, the word and the anchor ([`of_form`]).
+pub type PutDown = (Id, Word, Option<Id>);
+
 /// A form's put that names a place, not a slot (#7246): `{"step": "put", "place": {"at": .., "anchor": ..}}`, as a
 /// body's `put thing=<id> at=<placement> [anchor=<id>]` is written (SA-F11, #2883). It is the set-down this module
 /// checks: the thing the step's `what` names (else the form's `reparent` effect's `what`, as the form runner reads a
@@ -236,7 +239,7 @@ pub fn of_form(
     form: &Json,
     things: &BTreeMap<String, Id>,
     values: &skills::form_runner::Args,
-) -> Option<Result<(Id, Word, Option<Id>), &'static str>> {
+) -> Option<Result<PutDown, &'static str>> {
     let step =
         form.get("steps").and_then(Json::arr)?.iter().find(|s| {
             s.get("step").and_then(Json::str) == Some("put") && s.get("slot").is_none()
