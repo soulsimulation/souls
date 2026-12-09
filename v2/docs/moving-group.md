@@ -118,6 +118,10 @@ orders.
 A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
 restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
 was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
+A crew's set-down whose load would rest on a body outside the crew (its outline where it would lie, each body by its
+own class's radius) is refused `edit.would-bury` before the load moves (#7129): the crew keeps holding, and the refusal
+names who stands there and the next step (ask them to stand clear, or carry it elsewhere, then `carry:set-down` again).
+A carry that breaks off is not judged so yet: a leave is always accepted.
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks

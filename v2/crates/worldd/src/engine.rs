@@ -1047,6 +1047,58 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
     })
 }
 
+/// Bodies standing in a load's way, for a refusal's detail (E16): two at most, and only those everyone may see, the
+/// rest counted, so it fits an answer.
+fn named(tree: &Tree, in_way: &BTreeSet<Id>) -> String {
+    let seen = |b: &Id| {
+        tree.handle(*b)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone)
+    };
+    let mut who: Vec<String> = in_way
+        .iter()
+        .filter(|b| seen(b))
+        .take(2)
+        .map(|b| show(*b))
+        .collect();
+    let more = in_way.len() - who.len();
+    match (who.is_empty(), more) {
+        (_, 0) => {}
+        (true, 1) => who.push("someone".to_owned()),
+        (true, _) => who.push(format!("{more} others")),
+        (false, _) => who.push(format!("{more} more")),
+    }
+    who.join(" and ")
+}
+
+/// The bodies on `ground` outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame),
+/// each by its own class's radius (#7129: where a load would land on a body that does not hold it).
+fn under(
+    c: &Controller,
+    ground: Id,
+    outline: &sim::activity::carry::Quad,
+    holders: &[Id],
+) -> BTreeSet<Id> {
+    c.ids()
+        .filter(|id| !holders.contains(id))
+        .filter(|id| {
+            let Some(m) = c.body(*id) else { return false };
+            let (on, p) = sim::index::place_of(m);
+            let r = c
+                .build(*id)
+                .map_or(sim::ground::HUMAN_RADIUS, |b| b.size.radius_mm())
+                * 1000;
+            let square = [
+                [p[0] - r, p[1] - r],
+                [p[0] + r, p[1] - r],
+                [p[0] + r, p[1] + r],
+                [p[0] - r, p[1] + r],
+            ];
+            on == ground && sim::activity::carry::overlap(outline, &square)
+        })
+        .collect()
+}
+
 fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
     c.body(body)
         .map(|m| (sim::index::place_of(m).0, m.pose.position))
@@ -2355,6 +2407,7 @@ impl Engine {
                 // 0.135 C5: the members after the first two carry beside the load, in join order. Only a lift reads
                 // where they stand: a set-down never waits on a side whose body is gone.
                 let side_bodies: Vec<Id> = members[2..].iter().map(|m| m.body).collect();
+                let holders: Vec<Id> = members.iter().map(|m| m.body).collect();
                 if !self.activities.started(activity) {
                     // Never without its reason: a member held by another activity, say, or no accept yet.
                     let why = self.activities.unstarted_why(activity).unwrap_or_default();
@@ -2518,6 +2571,22 @@ impl Engine {
                         }
                         return Err(refusal("not-carried", show(activity)));
                     };
+                    // #7129: a load never lands on a body that does not hold it. Refused by the safety rule's name
+                    // before the load moves, naming who stands there and the next step; the crew keeps holding.
+                    let in_way = under(c, ground, &carry.landing(f, k)?, &holders);
+                    if !in_way.is_empty() {
+                        return Err(refusal(
+                            replica::edit::BURIES,
+                            format!(
+                                "{}: {} stand{} where its load would rest; next: ask them to stand clear, or carry it \
+                                 elsewhere, then carry:set-down {} again",
+                                show(activity),
+                                named(&tree, &in_way),
+                                if in_way.len() == 1 { "s" } else { "" },
+                                show(activity)
+                            ),
+                        ));
+                    }
                     let by = (a.id, a.soul);
                     // A set-down's track straight down to rest, said at once; the load leaves the slot at its end.
                     let times = carry.set_down(&tree, now, ground, f, k, Some(by), transfer)?;
@@ -5101,28 +5170,10 @@ impl Engine {
             // side only the holder stands on: it steps aside. With every side walled, another Soul joining the crew
             // can take it down with this one.
             let detail = if !in_way.is_empty() {
-                let seen = |b: &Id| {
-                    tree.handle(*b)
-                        .and_then(|h| tree.node(h))
-                        .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone)
-                };
-                let mut who: Vec<String> = in_way
-                    .iter()
-                    .filter(|b| seen(b))
-                    .take(2)
-                    .map(|b| show(*b))
-                    .collect();
-                let more = in_way.len() - who.len();
-                match (who.is_empty(), more) {
-                    (_, 0) => {}
-                    (true, 1) => who.push("someone".to_owned()),
-                    (true, _) => who.push(format!("{more} others")),
-                    (false, _) => who.push(format!("{more} more")),
-                }
                 format!(
                     "{}: {} stand{} where it would lie; next: ask them to stand clear, then lay it down again",
                     show(part),
-                    who.join(" and "),
+                    named(tree, &in_way),
                     if in_way.len() == 1 { "s" } else { "" }
                 )
             } else if own_only {
