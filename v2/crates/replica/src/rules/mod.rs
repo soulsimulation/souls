@@ -402,8 +402,11 @@ fn measure<'a>(
     }
     let (from_def, into_def) = (defs[0], defs[1]);
     let (there, held) = (values[0], values[1]);
-    let unit = |d: &Value| d.get("unit").and_then(Value::str);
-    let Some(scale) = unit_scale(unit(from_def), unit(into_def)).map(i128::from) else {
+    let (from_unit, into_unit) = (
+        from_def.get("unit").and_then(Value::str),
+        into_def.get("unit").and_then(Value::str),
+    );
+    let Some(scale) = unit_scale(from_unit, into_unit).map(i128::from) else {
         return Err(("units_differ", vec![("field".into(), Value::Str(field))]));
     };
     let mut room = None;
