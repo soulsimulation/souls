@@ -124,6 +124,23 @@ test('configuration-only placement writes exact existing units without reading o
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
+test('#6539: a world on another machine is given the directory at its listed private address; an unlisted one is refused',async()=>{
+  const f=await fixture();
+  try {
+    const root=join(f.dir,'install');await mkdir(join(root,'etc/souls'),{recursive:true});
+    await writeFile(join(root,'etc/souls/machines.json'),JSON.stringify({schema:'souls/machines/1',machines:{m1:{address:'10.1.0.1',memory_bytes:1,accepts:false},m2:{address:'10.1.0.2',memory_bytes:1,accepts:true}}}));
+    const script=join(import.meta.dirname,'place-world.sh');
+    const place=(directory)=>spawnSync('/bin/bash',[script,'--configuration-only','--instance',f.instance,'--creator',`${'2'.repeat(32)}-0`,'--port','7500','--build',f.config.build,'--directory',directory,'--resume'],{env:{...process.env,PLACE_ROOT:root,SOULS_MACHINES:''},encoding:'utf8'});
+    const unlisted=place('10.1.0.9:7310');
+    assert.notEqual(unlisted.status,0);assert.match(unlisted.stderr,/a listed machine's address/);
+    const r=place('10.1.0.1:7310');
+    assert.equal(r.status,0,r.stderr);
+    const env=await readFile(join(root,'etc/souls',`gateway-${f.instance}.env`),'utf8');
+    assert.match(env,/ --directory 10\.1\.0\.1:7310 /,'the creator\'s sign-in reaches the directory on machine 1');
+    assert.match(env,/ --mailbox 10\.1\.0\.1:7310 /,'the owner\'s messages too');
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
 test('public routing and private backup carry the same placed identity while preserving preview Eden',async()=>{
   const f=await fixture();
   try {

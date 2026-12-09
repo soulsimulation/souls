@@ -413,6 +413,9 @@ step client-clock bash -c 'cargo build -p gatewayd -p worldd -p testworld --lock
 # Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
 # gateway and its own origin, behind one front origin and one relay.
 step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
+# A gateway reaches the directory from another machine (#6539): the directory at its machine's listed address answers
+# a world on another machine (an owner's message, a creator's sign-in) and refuses an address the list does not name.
+step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && bash tools/ops/tests/directory-remote.sh target/debug target/wasm-load/pkg'
 # The thin command, the brief and find (R7, #2701): 100 scripted command sequences against the same gateway and world.
 step client-command bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
   node --test --test-timeout=600000 client/src/away/*.test.mjs client/src/brief/*.test.mjs client/src/find/*.test.mjs client/src/cli/*.test.mjs client/src/shoot/*.test.mjs client/src/view/*.test.mjs client/src/home/*.test.mjs'

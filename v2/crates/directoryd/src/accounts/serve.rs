@@ -92,6 +92,16 @@ pub const SERVING_MOST: usize = 256;
 
 /// Serves until the listener fails.
 pub fn run(listener: TcpListener, app: Arc<App>) {
+    run_on(listener, None, app);
+}
+
+/// [`run`], and with `private` (#6539) a second listener on this machine's listed address, which answers only a
+/// listed machine: any other source is answered `403 {"refused":"not-a-listed-machine"}`, nothing of it read.
+pub fn run_on(
+    listener: TcpListener,
+    private: Option<(TcpListener, std::path::PathBuf)>,
+    app: Arc<App>,
+) {
     if configure_current_authority(&app).is_err() {
         eprintln!("directoryd: refusing to serve: world-authority-unavailable");
         return;
@@ -100,6 +110,14 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
     let weak = Arc::downgrade(&app);
     if let Err(e) = std::thread::Builder::new().spawn(move || sweeper(weak)) {
         eprintln!("directoryd: degraded: feedback sweep not started: {e}");
+    }
+    if let Some((at, machines)) = private {
+        let app = app.clone();
+        if let Err(e) = std::thread::Builder::new()
+            .spawn(move || serve_from(at, &app, SERVING_MOST, Some(&machines)))
+        {
+            eprintln!("directoryd: degraded: the private listener not started: {e}");
+        }
     }
     serve(listener, &app, SERVING_MOST);
 }
@@ -117,9 +135,27 @@ impl Drop for Serving {
 /// cannot be started, is answered `503 {"refused":"busy"}` from here, nothing of it read, and the listener goes on.
 /// The gauge: how many were refused, logged at most once a minute.
 fn serve(listener: TcpListener, app: &Arc<App>, most: usize) {
+    serve_from(listener, app, most, None);
+}
+
+/// [`serve`], answering only a source the machines list names when `machines` is given (#6539).
+fn serve_from(
+    listener: TcpListener,
+    app: &Arc<App>,
+    most: usize,
+    machines: Option<&std::path::Path>,
+) {
     let serving = Arc::new(AtomicUsize::new(0));
     let (mut refused, mut said) = (0u64, 0u64);
     for stream in listener.incoming().flatten() {
+        if let Some(list) = machines
+            && !stream
+                .peer_addr()
+                .is_ok_and(|p| crate::machines::listed(list, p.ip()))
+        {
+            not_listed(stream, app);
+            continue;
+        }
         let stream = if serving.load(Ordering::Acquire) < most {
             serving.fetch_add(1, Ordering::AcqRel);
             let held = Serving(serving.clone());
@@ -156,6 +192,28 @@ fn serve(listener: TcpListener, app: &Arc<App>, most: usize) {
                 .write_all(line.as_bytes());
         }
     }
+}
+
+/// The answer to a connection on the private listener from a source the machines list does not name (#6539), written
+/// at once and closed; nothing of it is read. Logged with its address, which is no person's.
+fn not_listed(mut stream: TcpStream, app: &App) {
+    let peer = stream
+        .peer_addr()
+        .map_or_else(|_| "unknown".to_string(), |p| p.ip().to_string());
+    let line = format!("directoryd: refused a connection from {peer}: not a listed machine\n");
+    let _ = app
+        .log
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .write_all(line.as_bytes());
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    let _ = respond(
+        &mut stream,
+        403,
+        &json!({"refused": "not-a-listed-machine"}),
+        "no-store",
+        app.origin.as_deref(),
+    );
 }
 
 /// The answer to a connection over the limit, written at once and closed; nothing of it is read.

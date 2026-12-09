@@ -38,11 +38,21 @@ pub struct Config {
     /// Pairing's store (W2), and the gateway's tokens file it writes; pairing is off without the store.
     pub pairing: Option<PathBuf>,
     pub gateway_tokens: Option<PathBuf>,
+    /// #6539: with `--machines <list> --machine <name>`, the directory listens on that machine's listed private address
+    /// too (the port of `--listen`), and answers there only a listed machine (`crate::machines`).
+    pub private: Option<Private>,
+}
+
+/// The directory's private listener: its address, from the machines list, and the list its sources are checked by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Private {
+    pub listen: SocketAddr,
+    pub machines: PathBuf,
 }
 
 pub const USAGE: &str = "directoryd --listen <addr:port> --public-url <origin> --store <absolute path> \
 (--issuer <https origin> --parties <origin,origin> | --test-sign-in [--test-own <name>=<grant>[@<body>]]...) \
-[--view-key <file>] [--pairing <path> [--gateway-tokens <path>]] [--mailbox-key <file>]";
+[--view-key <file>] [--pairing <path> [--gateway-tokens <path>]] [--mailbox-key <file>] [--machines <list> --machine <name>]";
 
 /// Reads the arguments (without the program's name) and refuses what must not run. A refusal starts with
 /// "refusing to start".
@@ -57,6 +67,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     let mut test_own = Vec::new();
     let mut mailbox_key = None;
     let (mut pairing, mut gateway_tokens) = (None, None);
+    let (mut machines, mut machine) = (None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || {
@@ -89,6 +100,8 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             "--mailbox-key" => mailbox_key = Some(PathBuf::from(value()?)),
             "--pairing" => pairing = Some(PathBuf::from(value()?)),
             "--gateway-tokens" => gateway_tokens = Some(PathBuf::from(value()?)),
+            "--machines" => machines = Some(PathBuf::from(value()?)),
+            "--machine" => machine = Some(value()?),
             _ => return Err(format!("refusing to start: unknown argument {a}; {USAGE}")),
         }
     }
@@ -127,7 +140,32 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
         }
         _ => return refuse("--issuer and --parties go together"),
     };
+    let private = match (machines, machine) {
+        (None, None) => None,
+        (Some(machines), Some(machine)) => {
+            let listed = crate::machines::read(&machines)
+                .map_err(|why| format!("refusing to start: {why}"))?;
+            let Some(address) = listed.get(&machine) else {
+                return refuse("--machine is not in the machines list");
+            };
+            let at = SocketAddr::new(IpAddr::V4(*address), listen.port());
+            if at.ip() == listen.ip() {
+                return refuse("--machine's listed address is the --listen address");
+            }
+            Some(Private {
+                listen: at,
+                machines,
+            })
+        }
+        _ => return refuse("--machines and --machine go together"),
+    };
     if test_sign_in {
+        if private
+            .as_ref()
+            .is_some_and(|p| !p.listen.ip().is_loopback())
+        {
+            return refuse("--test-sign-in listening on a machine address that is not loopback");
+        }
         if provider.is_some() {
             return refuse("--test-sign-in with the real provider (--issuer)");
         }
@@ -156,6 +194,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
         mailbox_key,
         pairing,
         gateway_tokens,
+        private,
     })
 }
 
