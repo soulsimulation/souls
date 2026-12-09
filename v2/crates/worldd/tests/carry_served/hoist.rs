@@ -278,19 +278,10 @@ fn set_down(
         .find(|w| w.phase == "souls:released" && w.at >= after)
         .expect("souls:released");
     assert_eq!(down.why.as_deref(), why, "{name}: why");
-    // #7128: the landing is written with the walkers' maps, prepared the tick before the track ends; where the map's
-    // check comes back after that tick (a loaded machine, a restart's start-up maps) the load is held at the track's
-    // end until it is written, so it is released then, never before.
     assert_eq!(
-        (rest.t0, rest.t1),
-        (down.t0, down.t1),
-        "{name}: released with the set-down's track"
-    );
-    assert!(
-        rest.at >= down.t1,
-        "{name}: released as the set-down ended or after, never before: {} < {}",
-        rest.at,
-        down.t1
+        (rest.t0, rest.t1, rest.at),
+        (down.t0, down.t1, down.t1),
+        "{name}: released as the set-down ended, when it said it would"
     );
     let ss = one_track(
         &format!("{name}'s set-down"),

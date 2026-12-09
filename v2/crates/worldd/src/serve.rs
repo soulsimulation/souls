@@ -1178,26 +1178,6 @@ pub(crate) fn added_kinds(
     out
 }
 
-/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_solids`, #7101),
-/// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
-/// canonical starting replica, the log mark and the checkpoint selection stay as they are.
-fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
-    let engine = worldd::engine::Engine::new(
-        built.header.clone(),
-        built.rules.clone(),
-        Vec::new(),
-        built.root.scope(),
-    )
-    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
-    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
-    for (offset, effect) in geometry.iter_mut().enumerate() {
-        effect.envelope.sequence = live.version() + offset as u64;
-    }
-    let projected = replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
-        .map_err(refusal)?;
-    live.apply(&projected).map_err(refusal)
-}
-
 /// The normal restart's movement geometry follows the same validated durable canonical parts as its writer.
 /// The reader's initial replica, log mark, mapping and checkpoint selection remain unchanged.
 /// `classes` are the body classes whose grounds are cut with them (S12).
@@ -1206,7 +1186,6 @@ fn recovered_towns(
     initial: &Replica,
     records: &[Vec<u8>],
     classes: &[replica::kinds::sizes::Size],
-    entries: &[(String, Json)],
 ) -> R<(Town, Town)> {
     let mut live = initial.frozen();
     for bytes in records {
@@ -1216,7 +1195,6 @@ fn recovered_towns(
             live.apply(&part).map_err(refusal)?;
         }
     }
-    project_resting(built, &mut live, entries)?;
     let doors = Doors::new(
         built.header.clone(),
         built.rules.clone(),
@@ -4174,7 +4152,6 @@ fn serve(args: &[String]) -> R<()> {
         }
         stamp("log applied");
         built.header = header.clone();
-        project_resting(&built, &mut live, &kinds)?;
         let doors = Doors::new(header, built.rules.clone(), live.tree().next());
         let towns = Town::with_planner_classes_on(
             live.tree().frozen(),
@@ -4219,7 +4196,7 @@ fn serve(args: &[String]) -> R<()> {
                 let mut at =
                     Replica::restored(initial.header().clone(), r.tree, r.root.version.sequence);
                 at.tree_for_seal().set_carried_kinds(built.carried.clone());
-                let towns = recovered_towns(&built, &at, found.after(record), &classes, &kinds)?;
+                let towns = recovered_towns(&built, &at, found.after(record), &classes)?;
                 (initial, Some((at, record)), None, None, towns)
             }
             None if found.first > 0 => {
@@ -4229,7 +4206,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
             }
             None => {
-                let towns = recovered_towns(&built, &initial, &found.records, &classes, &kinds)?;
+                let towns = recovered_towns(&built, &initial, &found.records, &classes)?;
                 (initial, None, None, None, towns)
             }
         }
@@ -5219,7 +5196,6 @@ fn test_clock_listen(
     });
     Ok(())
 }
-
 #[cfg(test)]
 fn stream_writer(
     views: &Path,
@@ -5858,14 +5834,8 @@ mod tests {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (before, _) = recovered_towns(
-            &built,
-            &initial,
-            std::slice::from_ref(&built.part),
-            &[],
-            &[],
-        )
-        .unwrap();
+        let (before, _) =
+            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
         assert!(before.surfaces.contains_key(&floor));
         let mut live = initial.frozen();
         live.apply(&replica::effects::Part::read(&built.part).unwrap())
@@ -5892,8 +5862,7 @@ mod tests {
         )
         .unwrap();
         let records = vec![built.part.clone(), edited.stored().to_vec()];
-        let (mut town, mut planner) =
-            recovered_towns(&built, &initial, &records, &[], &[]).unwrap();
+        let (mut town, mut planner) = recovered_towns(&built, &initial, &records, &[]).unwrap();
         for one in [&mut town, &mut planner] {
             one.prepare_classes([Size::Large]).unwrap();
             assert_eq!(one.tree.to_state(), live.tree().to_state());
@@ -5906,7 +5875,7 @@ mod tests {
         }
         let mut invalid = records;
         invalid.push(vec![0xff]);
-        assert!(recovered_towns(&built, &initial, &invalid, &[], &[]).is_err());
+        assert!(recovered_towns(&built, &initial, &invalid, &[]).is_err());
     }
 
     #[test]
@@ -7481,14 +7450,8 @@ mod tests {
         let facts = testworld::generate(1, 0).unwrap();
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, mut planner) = recovered_towns(
-            &built,
-            &initial,
-            std::slice::from_ref(&built.part),
-            &[],
-            &[],
-        )
-        .unwrap();
+        let (mut town, mut planner) =
+            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
         let mut copy = town.copy().unwrap();
         for t in [&mut town, &mut planner, &mut copy] {
             t.prepare_classes([replica::kinds::sizes::Size::Large])
@@ -8411,14 +8374,8 @@ mod s10c_lockstep {
             let n = log.append(built.part.clone()).unwrap();
             log.wait_durable(n + 1).unwrap();
             let store = log.close();
-            let (mut town, planner) = recovered_towns(
-                &built,
-                &initial,
-                std::slice::from_ref(&built.part),
-                &[],
-                &kinds,
-            )
-            .unwrap();
+            let (mut town, planner) =
+                recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
@@ -8823,14 +8780,8 @@ mod s10c_lockstep {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, planner) = recovered_towns(
-            &built,
-            &initial,
-            std::slice::from_ref(&built.part),
-            &[],
-            &[],
-        )
-        .unwrap();
+        let (mut town, planner) =
+            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
         let (places, ..) = worldd::places::register(&mut town, &[]);
         let (link, door) = town
             .buildings

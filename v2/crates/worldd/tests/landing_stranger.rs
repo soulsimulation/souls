@@ -3,8 +3,9 @@
 //!
 //! - **A set-down onto a stranger** is refused by name before the load moves, naming the body in the way and the next
 //!   step; the crew keeps holding, the stranger stands where it stood, and the load comes down once it steps clear.
-//! - **A restart moves nobody.** A walker sent to the middle of a set-down load stops outside it (the walkers' map holds
-//!   the landing, #7128), and every body stays where it stands across restarts, with no transient move published.
+//! - **A restart moves nobody.** A body found inside a resting load's outline (here: a walker that reached the middle
+//!   of a set-down load, which the walkers' map does not yet hold) stays where it stands across restarts, with no
+//!   transient move published, and the overlap is reported by the world; its own next walk takes it out.
 //!
 //! The load is a plain two-grip crate with no assembly roles: the rule is the general one. Adapted from the #5735
 //! walk-map cases (b3, b5) on the V1 integration branch.
@@ -302,19 +303,7 @@ fn restarts_after_a_set_down_move_nobody() {
     let got = c.set_down(crew);
     assert_eq!(got.kind, 1, "free set-down: {got:?}");
     let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
-    let start = c.at(2);
-    // Up to 0.7 m off the load's west face first, then on toward its middle.
-    let beside = c.aim(2, Vec3::new(at.x - 1_000_000, 0, at.z));
-    assert_eq!(
-        beside.kind, 1,
-        "the walker walks up beside the load: {beside:?}"
-    );
-    let middle = c.aim(2, at);
-    println!("sent on to the load's middle: {middle:?}");
-    assert!(
-        middle.kind == 2 && middle.why.starts_with("walk.no-ground-there"),
-        "the load's middle is not ground to stand on: {middle:?}"
-    );
+    c.aim(2, at);
     let before: Vec<_> = (0..3).map(|i| c.at(i)).collect();
     let saved: BTreeMap<_, _> =
         c.w.souls
@@ -322,24 +311,12 @@ fn restarts_after_a_set_down_move_nobody() {
             .zip(&before)
             .map(|(soul, position)| (body_of(&c.w, *soul), *position))
             .collect();
+    let stranger = body_of(&c.w, c.w.souls[2]);
     let inside = under(before[2], at);
-    // #7128: the walkers' map holds a crew's landing now, so a walker sent on to the load's middle stays outside it
-    // (before, it stood inside, and each restart reported the overlap and its own walk took it out). No walk reaches inside a
-    // resting load any more; what is left to check is that a restart moves nobody.
+    // Until the walkers' map holds a crew's load (#6392's map cut), a walker sent to its middle stands inside it.
     assert!(
-        !inside,
-        "the walker stops outside the set-down load: {:?}, load {at:?}",
-        before[2]
-    );
-    // It got there by walking: within a metre of the load's outline, and nearer it than it started (squared µm).
-    let off = |b: Vec3| {
-        let dx = ((b.x - at.x).abs() - 300_000).max(0);
-        let dz = ((b.z - at.z).abs() - M).max(0);
-        i128::from(dx).pow(2) + i128::from(dz).pow(2)
-    };
-    assert!(
-        off(before[2]) <= i128::from(M).pow(2) && off(before[2]) < off(start),
-        "the walker walked up to the load: from {start:?} to {:?}, load {at:?}",
+        inside,
+        "the walker stands inside the set-down load: {:?}, load {at:?}",
         before[2]
     );
     for restart in 1..=5 {
@@ -348,6 +325,7 @@ fn restarts_after_a_set_down_move_nobody() {
         let after: Vec<_> = (0..3).map(|i| c.at(i)).collect();
         assert_eq!(after, before, "restart {restart} moved a body");
         // Answer-only and empty-effect records too: a startup jump followed by a correction back fails here.
+        let mut reported = false;
         for part in &logged(&c.w)[first..] {
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
@@ -359,8 +337,41 @@ fn restarts_after_a_set_down_move_nobody() {
                     }
                 }
             }
+            // The overlap is said by the world on the body, where it stands (`souls:restarted`, `resume-overlap`).
+            reported |= part
+                .effects
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|e| {
+                    e.name.as_str() == worldd::unstick::RESTARTED
+                        && e.fields.get(&1) == Some(&stranger.to_value())
+                        && e.fields.get(&2) == Some(&Value::Bytes(b"resume-overlap".to_vec()))
+                        && e.fields.get(&4) == e.fields.get(&5)
+                });
         }
+        assert!(
+            reported,
+            "restart {restart}: the body found inside the load is reported"
+        );
     }
+    // Never stuck: its own next walk takes it out and on.
+    let goal = Vec3::new(before[2].x + 3 * M, 0, before[2].z);
+    let first = logged(&c.w).len();
+    let got = c.aim(2, goal);
+    c.settle();
+    let said: Vec<String> = logged(&c.w)[first..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter(|e| e.envelope.node == stranger)
+        .flat_map(|e| e.events.iter().flatten())
+        .map(|e| e.name.as_str().to_owned())
+        .collect();
+    assert_eq!(got.kind, 1, "its walk is done: {got:?}, said {said:?}");
+    assert!(
+        !under(c.at(2), at),
+        "its own walk took it out of the load: {:?}, said {said:?}",
+        c.at(2)
+    );
 }
 
 /// #7250: a load the clock sets down. When a crew's partner leaves mid-carry, the carry breaks off and the world lowers
@@ -534,7 +545,12 @@ fn with_boxes(d: &Path, text: String, boxes: &[(&str, Vec3, [i64; 2], i64)]) -> 
     f.to_json()
 }
 
-/// #7259: a load the world sets down as its carriers walk apart. The back is held up by a wall while the front's walk is
+/// `text`'s world with a post 300 mm square standing at `at`: something a carrier can be held up against.
+fn with_post(d: &Path, text: String, at: Vec3) -> String {
+    with_boxes(d, text, &[("post", at, [150, 150], 2000)])
+}
+
+/// #7259: a load the world sets down as its carriers walk apart. The back is held up by a post while the front's walk is
 /// sent on east again and again, each held up a little further off, until the carry would break off
 /// `souls:carriers-apart` (#5441's backstop) and the world lower its load where its last sample had it. A stranger stands
 /// under the load: the world keeps the crew holding it and says why (`souls:set-down-waiting`, `edit.would-bury`, the
@@ -547,14 +563,8 @@ fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
         .unwrap()
         .places();
     // A metre east of where the back stands to lift, in its way as the crew is walked east.
-    // #7128: a carrier's walk is on the walkers' map, so the back walked round the 300 mm post this scene first used
-    // and the crew carried on together, never apart. The wall runs along z from 4 m before the back's place to 1 m past
-    // it, toward the front: going round means leaving its crew. It is 300 mm thick and 500 mm tall: the load, carried
-    // at the hands, passes over it.
-    let wall = Vec3::new(at.x + M, 0, at.z + back - 3 * M / 2);
-    let mut c = Case::new_with("walk-apart", |d, text| {
-        with_boxes(d, text, &[("wall", wall, [150, 2500], 500)])
-    });
+    let post = Vec3::new(at.x + M, 0, at.z + back);
+    let mut c = Case::new_with("walk-apart", |d, text| with_post(d, text, post));
     let crew = c.crew("crate", at, &crate_entry());
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
@@ -753,6 +763,8 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
 /// and the stranger stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it.
 /// Its last carrier gone too, it is left in the world where it was held, never taken with the crew.
 #[test]
+#[ignore = "waits on #7128 (PR 7139): until a take reaches the walkers' map, no body can stand where the lifted crate \
+            lay (walk.no-ground-there), so the stranger cannot get under it in the pen"]
 fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
     let [back, front] = sim::activity::carry::Load::of(&crate_entry())
         .unwrap()

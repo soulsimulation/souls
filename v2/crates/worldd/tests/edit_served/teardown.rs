@@ -1178,17 +1178,6 @@ impl Kinds {
         let c = crew.unwrap();
         self.leave(0, c);
         self.leave(5, c);
-        // #7101: the frames' posts are on the walk map from the start, so their holders stand clear of them, within a
-        // body of where the 2x4s' ends are carried from (j1 and j5 lie by the frames): they step out of the way first.
-        self.walk(
-            &[
-                (1, (KBESIDE + 1_000, -1_448)),
-                (2, (-KBESIDE - 1_000, -1_448)),
-                (3, (KBESIDE + 1_000, 1_448)),
-                (4, (-KBESIDE - 1_000, 1_448)),
-            ],
-            "the holders clear of the 2x4s' ends",
-        );
         let high = [self.beam("beam_high_l"), self.beam("beam_high_r")];
         for (k, dz) in KJ_Z.iter().enumerate() {
             // The back 20 mm off the front's line, as `deck_kinds.rs`'s joist crew stands.
