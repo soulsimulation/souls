@@ -13,10 +13,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { atSocket, runtimeOf } from '../../client/src/home/home.mjs';
-import { installJob, removeJob } from '../../client/src/away/install.mjs';
+import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
 
-const CLI = fileURLToPath(new URL('../../client/src/cli/souls.mjs', import.meta.url));
+// the real client is the one people are served (v2/client/release.json; #7364), fetched by hash (gh's sign-in or GH_TOKEN)
+const client = await pinnedClient();
+const { atSocket, runtimeOf } = await client.module('home/home.mjs');
+const { installJob, removeJob } = await client.module('away/install.mjs');
+const CLI = client.cli;
 const STUB = fileURLToPath(new URL('./stub-claude.mjs', import.meta.url));
 const SOUL = 's_native1';
 const opt = (name, fallback) => { const k = process.argv.indexOf(`--${name}`); return k >= 0 ? process.argv[k + 1] : fallback; };
