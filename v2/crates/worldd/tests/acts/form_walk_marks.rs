@@ -176,7 +176,10 @@ fn i7273_a_form_walk_takes_its_turn_on_a_narrow_stair_as_a_plain_walk_does() {
         );
         up.1.expect("the second Soul walked up");
         down.1.expect("the first Soul walked down");
-        let (a, b) = (a.expect("the first took the stair"), b.expect("the second took the stair"));
+        let (a, b) = (
+            a.expect("the first took the stair"),
+            b.expect("the second took the stair"),
+        );
         // One at a time on the 1.0 m stair, from its two ends.
         assert!(
             a.0 > b.1 || b.0 > a.1,

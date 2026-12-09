@@ -3434,8 +3434,6 @@ impl Acts {
             places,
         };
         let result = f(&mut self.forms, &mut w);
-        drop(w);
-        drop(sight);
         let context = self.forms.planning_context();
         self.planning.borrow_mut().keep(&context);
         if let Some(out) = questions {
@@ -4067,13 +4065,8 @@ impl Acts {
             && !staged.crossings.is_empty()
         {
             let queued = b.runner.queued();
-            let _ = sim::host::carry_past(
-                &staged,
-                &mut b.runner.controller,
-                &mut b.town,
-                now,
-                &queued,
-            );
+            let _ =
+                sim::host::carry_past(&staged, &mut b.runner.controller, &mut b.town, now, &queued);
         }
     }
 
