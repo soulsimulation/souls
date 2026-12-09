@@ -936,6 +936,7 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         let started = std::time::Instant::now();
         last = Some(run_to(&s.run, t));
         tick_ns.push(started.elapsed().as_nanos());
+        follow(&s, &tag, t);
         for o in tx.read(t) {
             let (body, verb, seat) = (tx.orders[o].body, tx.orders[o].verb, tx.orders[o].seat);
             // Only the body's latest order moves it on (a meetup replaces a walk).
@@ -1015,7 +1016,12 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         let started = std::time::Instant::now();
         last = Some(run_to(&s.run, t));
         tick_ns.push(started.elapsed().as_nanos());
-        tx.read(t);
+        follow(&s, &tag, t);
+        for o in tx.read(t) {
+            if std::env::var("CROWD_GATE_WHY").is_ok() {
+                eprintln!("answer {tag} tick {t} body {}: {:?}", tx.orders[o].body, tx.orders[o].answered);
+            }
+        }
     }
     let there = here_all(&s);
     let mut m = measure(&s, &tx.orders, seed);
@@ -1065,6 +1071,31 @@ fn here_all(s: &Served) -> Vec<Vec3> {
         .enumerate()
         .map(|(k, t)| t.last().map_or(s.at[k], |r| r.at))
         .collect()
+}
+
+/// `CROWD_GATE_FOLLOW=<scene>-<seed>:<body>[,<body>][;…]` prints those bodies' points once a second (a diagnosis aid).
+fn follow(s: &Served, tag: &str, t: i64) {
+    let Ok(f) = std::env::var("CROWD_GATE_FOLLOW") else {
+        return;
+    };
+    if t % TPS != 0 {
+        return;
+    }
+    let mine: Vec<usize> = f
+        .split(';')
+        .filter_map(|x| x.split_once(':'))
+        .filter(|(at, _)| *at == tag)
+        .flat_map(|(_, b)| b.split(',').filter_map(|b| b.parse::<usize>().ok()))
+        .collect();
+    if mine.is_empty() {
+        return;
+    }
+    let here = here_all(s);
+    for b in mine {
+        if let Some(p) = here.get(b) {
+            eprintln!("follow {tag} tick {t} body {b}: ({}, {}, {}) mm", p.x / 1000, p.y / 1000, p.z / 1000);
+        }
+    }
 }
 
 fn on_ground(town: &Town, ground: Id, size: Size, p: Vec3) -> bool {
