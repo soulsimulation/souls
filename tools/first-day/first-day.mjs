@@ -387,12 +387,14 @@ export async function firstDay(opts) {
       }
       return Date.now();
     })();
+    let cardShot = null;
     const p = await pairToApproval({
       prompt, name: SOUL_NAME,
       turn: (text) => agent.turn('S4', text, { onEvent: firstEventCheck }),
       told: (text) => agent.turn('S6', text, { live: true }),
       cardOnPage: () => (contaminated ? null : readCard(page, 'soul')),
-      approve: async (c) => { const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
+      // S5 is judged on the card as it came, with its code: shot before the click, as the approved card shows none
+      approve: async (c) => { cardShot ??= await capture(page, 'S5', 'card'); const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
       onReply: (reply) => { if (reply.addRule) agent.settings = personRule(reply.rule); },
     });
     if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
@@ -423,7 +425,7 @@ export async function firstDay(opts) {
 
     // S5 the approval card on the open page
     s = def('S5');
-    s.shots = [await capture(page, 'S5', 'after')];
+    s.shots = [...(cardShot ? [cardShot] : []), await capture(page, 'S5', 'after')];
     s.checks = [{ check: 'card-on-page', ok: !!p.cardAt, detail: p.cardAt ? `the card showed ${((p.cardAt - paste) / 1000).toFixed(1)} s after the paste` : `no approval card came on the open Eden page${pairing?.code ? ` for code ${pairing.code}` : ''}`, severity: 'major' }];
     steps.push(s);
 
