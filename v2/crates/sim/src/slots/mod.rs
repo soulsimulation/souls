@@ -2789,17 +2789,22 @@ impl Slots {
                     .iter()
                     .any(|q| within(p, *q, crate::controller::LANDING_ROOM))
         };
-        // Nor, where it can, in another seat's way (#6718): within LANDING_ROOM of the line from a seat's stand point to
-        // one of its places, a body standing still refuses a sit there (P4e R1, [`way_taken`]), and one who walked
-        // there to sit is left standing beside it. With no point clear of every way, it lands as before.
+        // Nor, where it can, in the way into another seat's free place (#6718): within LANDING_ROOM of the line from a
+        // seat's stand point to a place no one holds, a body standing still refuses a sit there (P4e R1,
+        // [`way_taken`]), and one who walked there to sit is left standing beside it. With no point clear of every such
+        // way, it lands as before.
+        let held = &self.held;
         let ways: Vec<(Vec3, Vec3)> = self
             .places
             .iter()
             .filter(|(k, p)| p.floor == at.floor && **k != (at.thing, at.place.slot))
             .filter(|(_, p)| within(p.point, here.point, reach))
-            .filter_map(|(_, p)| Some((p, p.stand().ok()?)))
-            .flat_map(|(p, s)| {
+            .filter_map(|(k, p)| Some((k, p, p.stand().ok()?)))
+            .flat_map(|((thing, slot), p, s)| {
                 (0..p.most()).filter_map(move |k| {
+                    if held.contains_key(&(*thing, *slot, k)) {
+                        return None;
+                    }
                     let d = p.facing.rotate(p.spot(k)).ok()?;
                     Some((s, Vec3::new(p.point.x + d.x, 0, p.point.z + d.z)))
                 })
