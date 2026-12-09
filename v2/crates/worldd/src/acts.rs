@@ -2912,6 +2912,50 @@ impl Acts {
         self.forms.seat_taken(&b.slots, thing, slot, body) || !b.slots.at_own_stop(thing, slot, now)
     }
 
+    /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
+    /// private thing), nearest the point `from` (in the root's frame) first, ties by id, each with its kind and its
+    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once.
+    pub(crate) fn offering(
+        &self,
+        tree: &Tree,
+        form: &str,
+        from: Vec3,
+        may: &dyn Fn(Id) -> bool,
+    ) -> Vec<(i128, Id, String)> {
+        let root = tree.root();
+        let mut offers: BTreeMap<(String, String), bool> = BTreeMap::new();
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(h) = stack.pop() {
+            stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+            let Some(n) = tree.node(h) else { continue };
+            let key = (entry_of(&n).to_owned(), n.kind().as_str().to_owned());
+            let offered = match offers.get(&key) {
+                Some(o) => *o,
+                None => {
+                    let o = entry_in(&self.kinds, tree, &n)
+                        .is_some_and(|e| e.get("forms").and_then(|f| f.get(form)).is_some());
+                    offers.insert(key, o);
+                    o
+                }
+            };
+            if !offered || !may(n.id()) {
+                continue;
+            }
+            let Some(at) = xform_to(tree, h, root)
+                .ok()
+                .and_then(|x| x.point(Vec3::new(0, 0, 0)).ok())
+            else {
+                continue;
+            };
+            let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+            let gap = d(at.x, from.x) + d(at.y, from.y) + d(at.z, from.z);
+            out.push((gap, n.id(), plain(n.kind()).to_owned()));
+        }
+        out.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        out
+    }
+
     /// A bare fixture sit or lie uses its actual entry's approach (a lie in a bed walks to it first, as its sleep does);
     /// explicit arguments and selectors keep their path.
     pub(crate) fn fixture_sit(&self, tree: &Tree, intent: &WireIntent) -> bool {
@@ -3413,7 +3457,7 @@ impl Acts {
                 // #7273: and their marks, and the walker's own.
                 if self.held.is_none() {
                     for body in context.keys() {
-                        let n = b.runner.near(*body, skills::route::RANGE);
+                        let n = b.runner.near(*body, skills::route::RANGE, &b.town);
                         for id in n.iter().map(|n| n.id).chain([*body]) {
                             marks.entry(id).or_insert_with(|| b.runner.marks_of(id));
                         }

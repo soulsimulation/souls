@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A crew of four or six humanoid Souls builds a timber shade in a Mars College world and takes it down again, each Soul
-// driven only by its own client commands (`v2/client/src/cli/souls.mjs`: `carry …`, `part …`), each from its own
+// driven only by its own client commands (`src/cli/souls.mjs`, seat.mjs `seatClient`: `carry …`, `part …`), each from its own
 // folder. Nothing reaches into the world any other way: every step below is one Soul's own command line, logged with
 // its answer.
 //

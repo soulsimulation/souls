@@ -9,7 +9,7 @@
 //! | need | meets when | unmet reason |
 //! |---|---|---|
 //! | `state` | a field (or a `field` argument) `is` / is `not` a value (or a `value` argument), or lies in `at_least`..`at_most` (a `timed` field at `state.now_us`); with `of`, a field of the thing an argument names; with `link`, of the place this thing is linked to | `field_differs`, `not_linked` |
-//! | `slot_free` | a slot (of this thing, or `{node, slot}` of another) has fewer occupants than its `most`, or is the one the actor sits or lies in | `slot_taken` |
+//! | `slot_free` | a slot (of this thing, or `{node, slot}` of another) has fewer occupants than its `most`, or is the one the actor sits or lies in, held in the posture the form asks (the body's `posture`, else the slot's) | `slot_taken` |
 //! | `within_reach` | a point is within the reach of the move the form's step makes there, as squares in `i128`; a thing the form walks to first is reached when it is in the actor's place | `out_of_reach` |
 //! | `hand` | the actor has a free hand (`free: true`), every hand empty (`empty: true`) or a hand holding a kind (`holds`) | `no_free_hand`, `hand_not_empty`, `not_holding_kind` |
 //! | `held_by_actor` | this thing (or the `thing` argument) is in one of the actor's hands | `not_held` |
@@ -1305,12 +1305,12 @@ impl<'a> Rules<'a> {
             return Outcome::Ok;
         }
         // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps
-        // it (a sleep asked by a Soul lying in the bed, #7193): it is where it is.
+        // it, the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked
+        // lying, #7272): it is where it is.
         let me = self.state.get("actor").and_then(Value::str);
         let form = has(kind.get("forms"), &js_text(self.act.get("form")));
         if at_node == this_id
-            && def.get("posture").and_then(Value::str).is_some()
-            && select::seats_once(form)
+            && select::held_as_asked(form, def, self.node(self.state.get("actor")))
             && me.is_some_and(|me| {
                 has(holder.get("slots"), &at_slot)
                     .and_then(Value::arr)
